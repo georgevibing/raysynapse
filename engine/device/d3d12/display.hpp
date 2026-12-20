@@ -22,7 +22,7 @@ class Display {
     [[nodiscard]] ComPtr<IDXGISwapChain3>& chain() { return swap; }
 
     // Switch between 8-bit sRGB and FP16 scRGB. Drains the queue when the format changes.
-    void encode(Context& context, Descriptors& rtvs, bool hdr);
+    void encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_CLEAR_VALUE& hint);
     [[nodiscard]] bool hdr() const { return format == HDR_FORMAT; }
     struct Capability {
         bool hdr = false;

@@ -107,6 +107,9 @@ struct Quality {
     bool screenReflections = false;
     // Replace the sun gather with setIndirectSurfaces. See engine_stage_indirect_light.
     bool indirectSurfaces = false;
+    // Fitted cascades at construction. Zero for both leaves page selection to the caller.
+    unsigned sunCascades = 0;
+    float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -148,6 +151,18 @@ struct Finish {
 };
 
 // World-space bounds of the directional light. One texel covers 2*extent/resolution.
+// A caller can explicitly opt out of a derived setting. Reads retain bool semantics.
+struct InferredFlag {
+    bool enabled = false, supplied = false;
+    constexpr InferredFlag() = default;
+    constexpr InferredFlag(bool value) : enabled(value), supplied(true) {}
+    constexpr operator bool() const { return enabled; }
+    constexpr void infer(bool value) {
+        if (!supplied)
+            enabled = value;
+    }
+};
+
 struct Effects {
     glm::vec3 center{0};       // World-space focus point (metres) for the non-cascaded sun shadow map.
     float extent = 6;          // Half-width of the non-cascaded sun shadow map in metres.
@@ -161,12 +176,12 @@ struct Effects {
     float reflections = 1;
     bool shadows = true;       // Enable sun shadow casting.
     unsigned samples = 16;     // Sampling count for indirect/shadow integration.
-    bool packedMotion = false; // Decode previous position and RGB8 in a suffix of the dynamic draws.
+    InferredFlag packedMotion{}; // Decode previous position and RGB8 in a suffix of the dynamic draws.
     float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
     bool traceLocalShadows = false;
-    bool filterNormals = false;
+    InferredFlag filterNormals{};
     // The host guarantees continuous lighting within this take. Explicit cuts
     // and exposure changes still reset the pre-exposed colour history.
     bool continuousLighting = false;
@@ -297,6 +312,9 @@ class Pipeline final {
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
+    // Select a prepared profile and fit the shared page pool. Zero disables
+    // directional pages. Invalid or unprepared requests leave the old set live.
+    void selectRaster(RasterProfile profile, unsigned cascades, float distance);
     // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
@@ -497,6 +515,7 @@ class Pipeline final {
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
     unsigned pageCount = 0, pageSize = 0;
+    bool pagesSelected = false;
     struct MapState {
         uint64_t revision{};
         bool normal{}, overrideAlpha{}, pendingAlpha{};
@@ -565,10 +584,13 @@ class Pipeline final {
     [[nodiscard]] std::optional<ExposureReading> manualReading(const History& history) const;
     template <class Policy>
     void run(render::Renderer<1, Packet>& active, History& history, unsigned target, unsigned w,
-             unsigned h, render::ViewInput input, const Lighting& lighting, const Effects& effects,
+             unsigned h, render::ViewInput input, const Lighting& lighting, Effects effects,
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats) {
+        effects.packedMotion.infer(gpuDeformation || active.source().deform.packedMotion ||
+                                   effects.firstPackedDraw != UINT32_MAX);
+        effects.filterNormals.infer(effects.jointFiltering);
         if (input.camera.orthographic() && (!photometric || tracing() || reversedDepth || atmosphereHeight > 0))
-            throw std::invalid_argument("Orthographic Pipeline views require photometric raster without reverse depth or atmosphere");
+            throw std::invalid_argument("Use a perspective camera or turn off Quality::reversedDepth and Quality::atmosphere for orthographic photometric raster");
         if (input.width != w || input.height != h || input.gpuDriven ||
             input.sampling == render::Sampling::progressive)
             throw std::invalid_argument("Pipeline requires a matching single or temporal view");

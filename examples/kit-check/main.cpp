@@ -16,6 +16,7 @@
 #include "vertex.hpp"
 #include "fog.hpp"
 #include "indirect.hpp"
+#include "options.hpp"
 #include "reflect.hpp"
 
 #include <array>
@@ -197,7 +198,7 @@ namespace exposure {
 enum Kind { card, spot, stepped, temporalAuto, temporalManual, toggle, toggleFresh, bloomAuto, bloomManual, targetAuto,
             targetSwap, hdr, variant, refused };
 // Pipelines the steps need. Each is made when a step first asks for it.
-enum Setup { base, fourSamples, atmosphere, atmosphereFour };
+enum Setup { base, fourSamples, atmosphere, atmosphereFour, clearDisplay };
 struct Step {
     const char* name;
     Kind kind;
@@ -241,6 +242,7 @@ struct ExposureCheck {
         Step{"hdr-dark", hdr, .25f, 3},
         Step{"hdr-mid", hdr, 1, 3},
         Step{"hdr-bright", hdr, 16, 3},
+        Step{"hdr-clear", hdr, 0, 3, false, clearDisplay},
         // Other resolve programs: four scene samples, the atmosphere and both.
         Step{"samples-4", variant, 1, 12, false, fourSamples},
         Step{"atmosphere", variant, 1, 12, false, atmosphere},
@@ -325,7 +327,7 @@ struct ExposureCheck {
         pipeline.reset(); // One pipeline per window.
         gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
-        config.offscreenClear = {0, 0, 0, 1};
+        config.offscreenClear = setup == clearDisplay ? glm::vec4(.25f, .5f, .75f, 1) : glm::vec4(0, 0, 0, 1);
         gpu::Quality quality{.photometric = true, .outputPass = true};
         if (setup == fourSamples || setup == atmosphereFour)
             quality.sceneSamples = 4;
@@ -479,6 +481,10 @@ struct ExposureCheck {
                 pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 1000});
             panel.clear();
             panel.rect({20, 20, 120, 80}, {.2f, .6f, .9f, 1});
+            if (step.level == 0) {
+                pipeline->present(panel, {.25f, .5f, .75f, 1});
+                return "null";
+            }
             pipeline->setHud(panel);
             break;
         case variant:
@@ -932,6 +938,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReceiver(int setup, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+optioncheck::Check& optionCheck() {
+    static optioncheck::Check check("/", false);
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* optionNames() {
+    static std::string names;
+    names.clear();
+    for (const auto& pair : optionCheck().pairs)
+        names += pair.name + ",";
+    return names.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawOptions(int index) try {
+    optionCheck().draw(unsigned(index));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 indirectcheck::Check& indirectCheck() {
     static indirectcheck::Check check("/shaders", false, "#view");
     return check;
@@ -1136,6 +1160,7 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
+    const bool options = std::ranges::find(args, "--options") != args.end();
     const bool indirect = std::ranges::find(args, "--indirect") != args.end();
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
@@ -1145,10 +1170,10 @@ int main(int argc, char** argv) try {
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + occlusion + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections ||
-        int(exposure) + occlusion + indirect + fog + bloom + temporal + ground + receivers + reflections > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion | --indirect | --fog [--games] | "
+        int(exposure) + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --terrain | --receiver | --reflections] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
@@ -1158,6 +1183,16 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (occlusion)
         return occlusionMain(root, out, debug);
+    if (options) {
+        optioncheck::Check check(root, debug);
+        for (unsigned i = 0; i < check.pairs.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.pairs[i].name + ".png"));
+        }
+        std::cout << "options " << check.pairs.size() << " allowed, " << check.refused << " refused, "
+                  << check.pipeline->adapter() << '\n';
+        return 0;
+    }
     if (indirect) {
         indirectcheck::Check check(root / "shaders", debug);
         for (std::size_t i = 0; i < check.shots.size(); ++i) {

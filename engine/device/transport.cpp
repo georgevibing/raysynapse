@@ -1,4 +1,6 @@
 #include "transport.hpp"
+#include "raster-options.hpp"
+#include <iostream>
 #include "terrain-layers.hpp"
 #include "../materials/environment.hpp"
 #include "../render/atmosphere.hpp"
@@ -71,6 +73,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
     pageSize = quality.pageSize;
+    if (quality.sunCascades)
+        setSunCascades(quality.sunCascades, quality.sunDistance);
     renderer.output().casters.resize(scene.draws.size());
 }
 
@@ -128,7 +132,7 @@ bool Pipeline::selectMaterialMaps(const MaterialMapVersion& version, bool enable
 
 void Pipeline::setShadowPages(const render::shadows::Options& options) {
     if (!shadowSet)
-        throw std::logic_error("Reserve a shadow page pool on the photometric raster pipeline");
+        throw std::invalid_argument("Pipeline::setShadowPages and Pipeline::setSunCascades require Quality::shadowPages. Reserve a pool at construction");
     detail::validatePages(pageCount, pageSize, directionalRefinement, options);
     (void)render::shadows::requirePages(pageCount, options, sources);
     if (options != shadowOptions) {
@@ -137,6 +141,7 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
         shadowOptions = options;
         reset();
     }
+    pagesSelected = true;
 }
 
 bool Pipeline::selectRaster(RasterProfile profile) {
@@ -150,6 +155,20 @@ bool Pipeline::selectRaster(RasterProfile profile) {
     std::swap(activeRaster, *spareRaster);
     reset();
     return true;
+}
+
+void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float distance) {
+    if (batch || preparing)
+        throw std::logic_error("Change the raster profile between frames");
+    if (activeRaster != profile && spareRaster != profile)
+        throw std::invalid_argument("Pipeline::selectRaster needs a prepared Quality::alternateRaster. Keep the current profile or reserve this one at construction");
+    if (cascades > pageCount || cascades > 4 || !std::isfinite(distance) ||
+        (cascades ? distance <= 0 : distance != 0))
+        throw std::invalid_argument("Pipeline::selectRaster needs enough Quality::shadowPages for 1..4 cascades and positive metres, or both zero");
+    // All operations which can reject a request precede the profile swap.
+    if (shadowSet)
+        setSunCascades(cascades, distance);
+    (void)selectRaster(profile);
 }
 
 void Pipeline::reset() {
@@ -214,9 +233,9 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     if (std::ranges::equal(list, targets))
         return;
     if (!list.empty() && spareRaster)
-        throw std::logic_error("Prepared raster profiles require direct rendering without offscreen targets");
+        throw std::invalid_argument("Pipeline::setTargets cannot use Quality::alternateRaster. Choose direct rendering");
     if (!list.empty() && (!photometric || tracing() || !mapState.empty() || bendSize))
-        throw std::logic_error("Use photometric raster with fixed maps and no compute bend for render targets");
+        throw std::invalid_argument("Pipeline::setTargets needs photometric raster. Disable Quality::materialMaps and Quality::computeBend");
     std::vector<RenderTarget> specs(list.begin(), list.end());
     std::vector<std::unique_ptr<View>> next;
     next.reserve(list.size());
@@ -278,6 +297,12 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
         if (packet.motion.moved(i))
             packet.casters[i].revision += detail::VertexMotion::revision(packet.view.eyeTime.w);
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
+    if (active && !pagesSelected) {
+        std::clog << "Quality::shadowPages reserved but unused. Set Quality::sunCascades with Quality::sunDistance, "
+                     "call Pipeline::setShadowPages or Pipeline::setSunCascades, or set shadowPages to zero. "
+                     "Using the sun map.\n";
+        pagesSelected = true;
+    }
     shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view, &camera,
@@ -483,7 +508,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (effects.jointFiltering &&
         (!jointFiltering || !effects.filterNormals || effects.measurement == Measurement::illuminance))
         throw std::invalid_argument(
-            "Joint filtering requires its pipeline, normal filtering and colour output");
+            "Effects::jointFiltering requires Quality::jointFiltering and Effects::filterNormals. Disable Effects::measurement illuminance");
     if (!photometric &&
         (effects.measurement != Measurement::none || effects.traceLocalShadows || effects.filterNormals ||
          effects.continuousLighting || effects.environmentScale != 1))
@@ -491,7 +516,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if ((effects.preciseShadowDepth || effects.extendSunReceivers) && (!photometric || tracing()))
         throw std::invalid_argument("Reflective shadow options require photometric raster lighting");
     if (effects.extendSunReceivers && shadowOptions.directional)
-        throw std::invalid_argument("Extended receivers require the directional reflective map");
+        throw std::invalid_argument("Disable Effects::extendSunReceivers with Pipeline::setSunCascades or directional Pipeline::setShadowPages");
     if (atmosphereHeight > 0) {
         const float altitude = input.camera.eye.y - effects.seaLevel;
         if (!(altitude >= 0 && altitude <= atmosphereHeight) || !effects.atmosphereSteps ||
@@ -543,46 +568,26 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
         throw std::invalid_argument("Enable Quality::directionalRefinement when creating the pipeline");
     render::shadows::validate(count, size, options);
 }
-void validateQuality(const Quality& quality) {
-    if (quality.indirectSurfaces) {
-        auto refuse = [](const char* option) {
-            throw std::invalid_argument(std::string("Quality::indirectSurfaces incompatible with ") + option);
-        };
-        if (!quality.photometric)
-            throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");
-        if (quality.tracing != Tracing::raster)
-            refuse("Tracing::automatic or Tracing::required");
-        if (quality.atmosphere)
-            refuse("Quality::atmosphere");
-        if (quality.differentialMotion)
-            refuse("Quality::differentialMotion");
-        if (quality.sampleCutouts)
-            refuse("Quality::sampleCutouts");
-        if (quality.jointFiltering)
-            refuse("Quality::jointFiltering");
-        if (quality.directionalRefinement)
-            refuse("Quality::directionalRefinement");
-        if (quality.pageFilter != PageFilter::soft)
-            refuse("PageFilter::compact or PageFilter::hard");
-        if (!quality.shaders.empty())
-            refuse("Quality::shaders");
+Quality& prepareQuality(Quality& quality) {
+    resolveCascades(quality);
+    validateQuality(quality);
+    if (quality.sunCascades) {
+        const auto sun = render::shadows::Options::sun(quality.sunCascades, quality.sunDistance);
+        validatePages(quality.shadowPages, quality.pageSize, quality.directionalRefinement, sun);
+        (void)render::shadows::requirePages(quality.shadowPages, sun, {});
     }
-    if (std::ranges::count(quality.shaders, std::string(terrainLayersShader)) &&
-        (quality.tracing != Tracing::raster || quality.computeBend || quality.materialMaps ||
-         quality.alternateRaster || quality.atmosphere))
-        throw std::invalid_argument("Quality::shaders lists terrain_layers, which needs Tracing::raster, "
-                                    "Quality::computeBend = false, Quality::materialMaps = false, no "
-                                    "Quality::alternateRaster and no Quality::atmosphere");
+    return quality;
+}
+void validateQuality(const Quality& quality) {
+    rasterOptions(quality).validate();
+    // Pair exclusions are shared with the portable test and the compatibility guide.
+    if (quality.indirectSurfaces && !quality.photometric)
+        throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");
+    if (quality.indirectSurfaces && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::indirectSurfaces requires raster. Disable Tracing::automatic or Tracing::required");
     if (const auto& other = quality.alternateRaster) {
-        if (quality.shadowPages)
-            throw std::invalid_argument("Quality::alternateRaster does not support Quality::shadowPages. Choose one "
-                                        "raster profile when shadow pages or fitted sun cascades are on");
-        if (!quality.photometric || quality.tracing != Tracing::raster || quality.computeBend ||
-            quality.shadowPages || quality.materialMaps || quality.atmosphere ||
-            quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion ||
-            quality.separateCoverage || quality.layerInspection)
-            throw std::invalid_argument(
-                "Prepared profiles require direct photometric raster without bends and with fixed maps");
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::alternateRaster requires Quality::photometric and Tracing::raster");
         if (other->sceneSamples != 1 && other->sceneSamples != 4)
             throw std::invalid_argument("Use one or four alternate scene samples");
         if (other->shadowResolution < 32 || other->shadowResolution > 8192)
@@ -590,71 +595,21 @@ void validateQuality(const Quality& quality) {
         if (*other == RasterProfile{quality.sceneSamples, quality.shadowResolution})
             throw std::invalid_argument("Choose a distinct alternate raster profile or omit it");
     }
-    if (quality.ambientOcclusion) {
-        // Each refusal is a row of docs/game-api.md#which-features-work-together.
-        const auto refuse = [](const char* other) {
-            throw std::invalid_argument(std::string("Quality::ambientOcclusion cannot be combined with ") + other +
-                                        ". See docs/ambient-occlusion.md");
-        };
-        if (!quality.photometric)
-            throw std::invalid_argument("Quality::ambientOcclusion requires Quality::photometric");
-        if (quality.tracing != Tracing::raster)
-            refuse("Tracing::automatic or Tracing::required");
-        if (quality.alternateRaster)
-            refuse("Quality::alternateRaster");
-        if (quality.differentialMotion)
-            refuse("Quality::differentialMotion");
-        if (quality.jointFiltering)
-            refuse("Quality::jointFiltering");
-        if (quality.materialMaps)
-            refuse("Quality::materialMaps");
-        if (quality.sampleCutouts)
-            refuse("Quality::sampleCutouts");
-        if (quality.separateCoverage)
-            refuse("Quality::separateCoverage");
-        if (quality.directionalRefinement)
-            refuse("Quality::directionalRefinement");
-        if (quality.pageFilter != PageFilter::soft)
-            refuse("PageFilter::compact or PageFilter::hard");
-    }
+    if (quality.ambientOcclusion && !quality.photometric)
+        throw std::invalid_argument("Quality::ambientOcclusion requires Quality::photometric");
+    if (quality.ambientOcclusion && quality.tracing != Tracing::raster)
+        throw std::invalid_argument("Quality::ambientOcclusion requires raster. Disable Tracing::automatic or Tracing::required");
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);
-    if (quality.fogTile) {
-        if (!quality.photometric || quality.tracing != Tracing::raster)
-            throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
-        if (quality.atmosphere)
-            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::atmosphere");
-        if (quality.alternateRaster)
-            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::alternateRaster");
-        if (quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion)
-            throw std::invalid_argument("Quality::fogTile cannot be combined with Quality::sampleCutouts, "
-                                        "jointFiltering or differentialMotion");
-    }
+    if (quality.fogTile && (!quality.photometric || quality.tracing != Tracing::raster))
+        throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
     if (quality.bloomPyramid && !quality.outputPass)
         throw std::invalid_argument("Quality::bloomPyramid requires Quality::outputPass");
-    if (quality.screenReflections) {
-        // Each refusal names the row in docs/game-api.md#which-features-work-together.
-        if (!quality.photometric || quality.tracing != Tracing::raster)
-            throw std::invalid_argument("Quality::screenReflections requires Quality::photometric and Tracing::raster");
-        if (quality.atmosphere)
-            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::atmosphere");
-        if (quality.alternateRaster)
-            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::alternateRaster");
-        if (quality.sampleCutouts || quality.jointFiltering || quality.differentialMotion)
-            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::sampleCutouts, "
-                                        "jointFiltering or differentialMotion");
-        if (quality.shadowPages && (quality.directionalRefinement || quality.pageFilter != PageFilter::soft))
-            throw std::invalid_argument("Quality::screenReflections cannot be combined with "
-                                        "Quality::directionalRefinement or a compact or hard Quality::pageFilter");
-        // No program both traces and occludes yet: the occlusion must darken the environment
-        // fallback once and leave the traced reflection alone.
-        if (quality.ambientOcclusion)
-            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::ambientOcclusion "
-                                        "yet: turn one of them off");
-    }
+    if (quality.screenReflections && (!quality.photometric || quality.tracing != Tracing::raster))
+        throw std::invalid_argument("Quality::screenReflections requires Quality::photometric and Tracing::raster");
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
     if (quality.differentialMotion) {

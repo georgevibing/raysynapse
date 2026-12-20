@@ -26,6 +26,8 @@ bool pyramidBloom(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
 void validateQuality(const Quality& quality);
+// Both backends run this before Impl creates a context, a surface or a queue.
+Quality& prepareQuality(Quality& quality);
 void validatePages(unsigned count, unsigned size, bool directionalRefinement,
                    const render::shadows::Options& options);
 inline const char* pageProgram(const Quality& quality) {

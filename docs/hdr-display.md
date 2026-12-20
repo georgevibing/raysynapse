@@ -76,7 +76,7 @@ hdr-probe frame=90 hdr=1 format=R16G16B16A16_FLOAT scRGB (linear Rec.709, 1 = 80
 hdr-probe frame=102 hdr=0 format=R8G8B8A8_UNORM sRGB peak=0 displayPeak=0 paperWhite=0 reason=""
 ```
 
-`kit-check <new folder> --exposure --debug` renders three HDR cards and a HUD panel offscreen with `Hdr::always`, saves `.pfm` and `.png` files, and `node examples/kit-check/check.mjs --exposure <folder>` compares each value with the CPU reference within one FP16 code. The browser run checks the canvas configuration and the screenshot codes. See [automatic exposure](exposure.md#tests).
+`kit-check <new folder> --exposure --debug` renders three HDR cards and a HUD panel offscreen with `Hdr::always`, saves `.pfm` and `.png` files, and `node examples/kit-check/check.mjs --exposure <folder>` compares each value with the CPU reference within one FP16 code. The browser run checks the canvas configuration and the screenshot codes. With no view, `pipeline.present(hud, {.25f, .5f, .75f, 1})` should show a coloured background and HUD at the same paper white. Set `Config::offscreenClear` to that colour before creating a D3D12 offscreen pipeline to match the resource clear hint. The check reads both regions separately on each backend. See [automatic exposure](exposure.md#tests).
 
 ## Sources
 

@@ -33,7 +33,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `void* window = nullptr` — A borrowed HWND on Windows. Null selects offscreen rendering.
 - `std::string canvas = "#view"` — CSS selector for the WebGPU canvas on the web.
 - `bool debug = false` — Enable D3D12 debug layer validation on Windows.
-- `glm::vec4 offscreenClear = Lighting{}.clear` — Optimisation hint for an offscreen Device.
+- `glm::vec4 offscreenClear = Lighting{}.clear` — Offscreen clear hint in scene units.
 - `bool materialMaps = false` — Forward Device only. Pipeline uses Quality::materialMaps.
 - `bool vsync = true` — Windows swap chains only.
 - `bool gpuCulling = false` — Forward Device::render only.

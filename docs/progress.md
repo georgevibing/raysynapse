@@ -2,6 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Compose raster options
+
+**20 December 2026 · adoption P1.2 · `738aa84` plus the option changes.** Run `ctest -R raster-options` and [kit-check](../examples/kit-check/README.md#raster-options). The matrix covers 75 fields and calls, 2,775 pairs and 69 direct conflicts. The RTX 4090 ran 13 of 15 feature pairs on D3D12 with debug and Chromium WebGPU. Occlusion with reflections and indirect light with layered terrain refused at setup. A separate eight-frame check alternated two prepared profiles with cascades. These are colour-range and validation checks. They do not prove every field combination on hardware.
+
+`--exposure` first counted earlier draws and then exposed a clear-hint warning on D3D12. Omitting the hint still warned. A fresh no-view check and a hint encoded at the configured paper white passed on both players. The background measured 64, 127, 191 and the panel 51, 153, 229 in the 8-bit checks.
+
+On the Windows starter, `review/live.mjs` with a reused build measured 2.7 s for the surface edit, 2.3 s for the correction and 2.6 s for a vertex edit. All three missed the 2 s budget. Keep this and the intermittent Chromium District lap gap [open](roadmap.md#parked-issues). Next check the same transitions in a running game.
+
 ## Track parked checks on each player
 
 **20 December 2026 · adoption P1.2 · `88730c0`.** On an RTX 4090, `kit-check --fog` still misses the stability, pan, target and resize limits. With a fixed centre the 99th percentile deviation was 1.48445 codes on D3D12 and 1.48594 on Chromium WebGPU. The three block errors were 16.546875, 14.0625 and 15.375 codes on each. With `--games` both players measured 1.83303, 19.546875, 13.46875 and 14.78125. Limits stay at 1, 2, 2 and 2. Compare each new capture to its own record. The occlusion pan has separate Windows and Chromium records of 423 and 426 pixels. A lower error is reported even when still above the limit. See [fog](fog.md) before treating a nonzero exit as a new failure.

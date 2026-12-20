@@ -855,6 +855,7 @@ class Stage {
             }
             if (firstMovingVertex == none) {
                 firstMovingVertex = scene_.deform.firstVertex = std::uint32_t(scene_.vertices.size());
+                scene_.deform.packedMotion = true;
                 firstMovingDraw = scene_.deform.firstDraw = std::uint32_t(scene_.draws.size());
             }
             pose->vertices = {takeEnd(movingVertices, scene_.vertices, vertices, render::Vertex{}), vertices};

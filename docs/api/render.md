@@ -137,6 +137,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
   - `static constexpr Change POISONED{UINT32_MAX, 0}`
   - `std::array<Change, HISTORY> history{}`
   - `std::uint64_t recorded{}`
+  - `bool packedMotion = false` — Producer stores previous positions in the dynamic tail’s COLOR.
   - `static constexpr std::size_t index(std::uint64_t r) noexcept`
   - `bool record(std::uint32_t first, std::uint32_t count) noexcept` — Record [first, first + count) as changed by the current revision. Returns false for an empty, before-tail or overflowing range and poisons the current revision so that it, and later valid records under it, upload the whole tail. Returns false without effect before any publication.
 - `const void* poser = nullptr` — The render::Skinning that poses the deformed part on the GPU, or null when the vertices in the scene are the ones to draw. A device created without that setup would draw the rest pose, so it refuses the scene instead.

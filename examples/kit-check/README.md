@@ -1,5 +1,17 @@
 # Check shaders and text on a GPU
 
+## Raster options
+
+Use fresh output directories for each command.
+
+```sh
+out/kit-check/player/kit-check.exe out/options-win --options --debug
+node examples/kit-check/check.mjs --options out/options-win
+node examples/kit-check/check.mjs --options --web out/kit-check-web/player out/options-web
+```
+
+Each permitted pair draws eight frames. Inspect the skinning, cutout, glass, light and shade in the PNGs. The automatic check rejects flat or empty images. The prepared profile case switches the map size, coverage and cascade fit and tries an invalid selection. For the larger field list run the `engine-raster-options-tests` CTest. Edit `engine/device/raster-options.def` and run `node tools/raster-options.mjs --write` when adding a setting.
+
 ## Indirect light
 
 With the builds below, use fresh directories for each capture.

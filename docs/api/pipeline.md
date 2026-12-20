@@ -53,6 +53,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
+- `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
+- `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -72,9 +74,17 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
 - `bool inspectsSurface() const`
 
+### `engine::gpu::InferredFlag` — World-space bounds of the directional light. One texel covers 2*extent/resolution.
+- `bool enabled = false`
+- `bool supplied = false`
+- `constexpr InferredFlag() = default`
+- `constexpr InferredFlag(bool value)`
+- `constexpr operator bool() const`
+- `constexpr void infer(bool value)`
+
 ### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
-- `float extent = 6` — Half-width of the non-cascaded sun shadow map in metres. World-space bounds of the directional light. One texel covers 2*extent/resolution.
+- `float extent = 6` — Half-width of the non-cascaded sun shadow map in metres.
 - `float bias = .002f` — Receiver depth bias in metres for directional shadows.
 - `float penumbra = 1.5f` — Shadow filter penumbra scale.
 - `float indirect = 1` — Single-bounce indirect diffuse light weight (0 disables).
@@ -83,12 +93,12 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float reflections = 1` — Dynamic reflection strength (0 disables): DXR reflections when tracing, screen-space reflections, 0 to 1, with Quality::screenReflections.
 - `bool shadows = true` — Enable sun shadow casting.
 - `unsigned samples = 16` — Sampling count for indirect/shadow integration.
-- `bool packedMotion = false` — Decode previous position and RGB8 in a suffix of the dynamic draws.
+- `InferredFlag packedMotion{}` — Decode previous position and RGB8 in a suffix of the dynamic draws.
 - `float environmentScale = 1` — Multiplier for Quality::environment sky/IBL radiance.
 - `Measurement measurement = Measurement::none`
 - `unsigned channel = 0`
 - `bool traceLocalShadows = false`
-- `bool filterNormals = false`
+- `InferredFlag filterNormals{}`
 - `bool continuousLighting = false` — The host guarantees continuous lighting within this take.
 - `float seaLevel = 0` — World-space Y in metres, relative to the current origin.
 - `unsigned atmosphereSteps = 24`
@@ -130,6 +140,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
+- `void selectRaster(RasterProfile profile, unsigned cascades, float distance)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages.
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare persistent offscreen views before recording a batch. Each target has independent camera cuts and linear history.
 - `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.

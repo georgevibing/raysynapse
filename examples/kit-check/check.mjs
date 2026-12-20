@@ -428,6 +428,23 @@ function checkExposure(dir) {
       assert(shown.every((c, i) => Math.abs(c - code(colour[i])) <= 1), `${name}: HUD rendition ${shown}`);
     }
   }
+  // A HUD-only present takes encoded clear colour, even on an HDR display.
+  const loading = step['hdr-clear'];
+  assert(loading?.output.hdr && loading.output.frames === 0, 'hdr-clear: expected HDR with no scene draw');
+  if (loading.canvas) {
+    assert.equal(loading.canvas.format, 'rgba16float');
+    assert.equal(loading.canvas.toneMapping?.mode, 'extended');
+  }
+  for (const [x, y, colour] of [[480, 270, [.25, .5, .75]], [60, 50, [.2, .6, .9]]]) {
+    const got = pixel(png('hdr-clear'), x, y);
+    assert(got.every((c, i) => Math.abs(c - code(colour[i])) <= 1), 'hdr-clear: unexpected colour ' + got);
+    if (!loading.canvas) {
+      const linear = readPfm(join(dir, 'hdr-clear.pfm')).at(x, y);
+      assert(linear.every((v, i) => Math.abs(v / (((colour[i] + .055) / 1.055) ** 2.4 *
+        loading.output.paperWhite / 80) - 1) < .002), 'hdr-clear: scRGB ' + linear);
+    }
+    results.push('hdr-clear ' + x + ',' + y + ' shows ' + got);
+  }
   for (const line of results) console.log(line);
   console.log('exposure: metering, emitter, adaptation, temporal, toggle, target, variant and HDR checks passed');
   return step;
@@ -514,6 +531,11 @@ if (args[0] === '--indirect') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect [--web <player folder>] <directory>');
   check(args.at(-1));
+} else if (args[0] === '--options') {
+  const { capture, check } = await import('./options.mjs');
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --options [--web <player folder>] <directory>');
+  check(args.at(-1));
 } else if (args[0] === '--occlusion') {
   const { captureOcclusion, occlusion } = await import('./occlusion.mjs');
   if (args[1] === '--web' && args.length === 4) await captureOcclusion(args[2], args[3], serve);
@@ -553,4 +575,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');

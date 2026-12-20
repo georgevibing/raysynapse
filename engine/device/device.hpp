@@ -34,7 +34,8 @@ struct Config {
     void* window = nullptr; // A borrowed HWND on Windows. Null selects offscreen rendering.
     std::string canvas = "#view";           // CSS selector for the WebGPU canvas on the web.
     bool debug = false;                     // Enable D3D12 debug layer validation on Windows.
-    // Optimisation hint for an offscreen Device. Lighting::clear still sets the actual colour.
+    // Offscreen clear hint in scene units. Match Lighting::clear or the clear passed to present.
+    // The D3D12 HDR output encodes the hint at the configured paper white.
     glm::vec4 offscreenClear = Lighting{}.clear;
     bool materialMaps = false; // Forward Device only. Pipeline uses Quality::materialMaps.
     // Windows swap chains only. False presents immediately, with tearing where supported.

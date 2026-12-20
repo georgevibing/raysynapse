@@ -36,10 +36,10 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 | HDR and temporal resolve | Photometric raster in [Pipeline](../engine/device/README.md) | Set `Quality::photometric` and stage the photometric shaders in addition to the base shaders. The default is off. |
 | Changing the scene while playing | [Stage and Pipeline edits](stage.md) | Use raster, CPU or GPU skinning and fixed map bindings. Updating authored model data differs from live texture overrides. |
 | A monitor or split view | [Photometric display targets](display.md) | Share one pose, CPU or GPU, with fixed maps. Prepared raster profile switching requires direct rendering. |
-| Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. `Quality::alternateRaster` refuses `Quality::shadowPages`, so it cannot have sun cascades. |
+| Changing coverage and shadow resolution | [Prepared raster profiles](quality-plan.md#change-coverage-during-gameplay) | Prepare a supported pair during setup. Check the return value before changing the settings menu. Both profiles can use the same `Quality::shadowPages` pool. Pass the count and distance to `selectRaster` to change cascades with the profile. |
 | Sun shadows over a whole level | [Sun cascades](sun-shadows.md) in shadow pages | Photometric raster only. Works with Stage and edits, CPU and GPU skinning, surface shaders, render targets, 4× samples and local pages in the same pool. `sunDistance` refuses `refineDirectional`, and `Effects::extendSunReceivers` refuses directional pages. A still view keeps its cascades when the pool has `cascades` pages per view. An animated caster redraws the cascades it reaches every frame. |
 | Ground from a grid of heights | [Heightfield terrain](terrain.md) in a Scene or on a Stage | Works with the sun map, sun cascades, shadow pages from local lights, 4× samples, render targets, local lights and Stage, on D3D12 and WebGPU. Sun cascades work on terrain. Under a low sun, kit check finds 1 of 27,933 deep-lit pixels dark, down from 63 before 20 December 2026; a few specks can remain on steep curved ground ([parked](roadmap.md#parked-issues)). Placed by `Heights::origin`: a moved, rotated or scaled terrain throws in `update` and `sync`. The material must be opaque and single-sided; a blended or double-sided one throws naming the material. One scene per `Terrain`. Layer weights reach a [surface shader](shaders.md) through the vertex colour, so blended layers need the photometric Pipeline. |
-| [Textured terrain layers](terrain.md#layers) (`terrain_layers` in `Quality::shaders`) | Photometric raster Pipeline, 1× and 4×, sun map, shadow pages and cascades, render targets, Stage, D3D12 and WebGPU | With ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere` the Pipeline is refused at construction naming them. With ambient occlusion, layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects. At most four materials with layers. Maps of one kind must match in size, mip count and format; UASTC needs `ENGINE_BASIS_TRANSCODER`, and no UASTC layer has been drawn in a check. Layers do not change depth. `Effects::filterNormals` does not average sun highlights within a pixel on layers, as for any host shader. |
+| [Textured terrain layers](terrain.md#layers) (`terrain_layers` in `Quality::shaders`) | Photometric raster Pipeline, 1× and 4×, sun map, shadow pages and cascades, render targets, Stage, GPU skinning, automatic exposure and pyramid bloom as used by Hills, D3D12 and WebGPU | With ray tracing, `computeBend`, `materialMaps`, `alternateRaster` (the starter's optional Enter switch) or `atmosphere` the Pipeline is refused at construction naming them. With ambient occlusion, layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects. At most four materials with layers. Maps of one kind must match in size, mip count and format; UASTC needs `ENGINE_BASIS_TRANSCODER`, and no UASTC layer has been drawn in a check. Layers do not change depth. `Effects::filterNormals` does not average sun highlights within a pixel on layers, as for any host shader. |
 | Terrain with ray tracing, `Quality::computeBend` or `Quality::materialMaps` | Refused | Terrain chunks change through scene edits, which these settings refuse. `TerrainScene::sync` and `render::checkTerrainDevice(pipeline)` throw naming `Tracing::raster`, `Quality::computeBend` and `Quality::materialMaps` before anything is sent. |
 | Terrain on the forward `gpu::Device` | Refused | The Device has no `edit` and would keep its first chunks. `TerrainScene::sync` does not compile for it (`render::TerrainDevice`). Draw terrain with the Pipeline. |
 | GPU visibility | [Direct forward culling](culling.md) | Pipeline and offscreen views take direct packets. Check the actual path and fallback counters. |
@@ -58,6 +58,96 @@ Follow the [working starter loop](../examples/starter/template/main.cpp) for the
 [Signal Crossing](../examples/stage-check/README.md#signal-crossing) exercises both rows together. Switch size using preallocated targets. For a single view, see [automatic resolution and touch](reach.md). Compare [coverage bloom and history rejection](lighting-motion.md) with key 4 in a new starter.
 
 Validate combinations early in a small scene. A working example for each feature separately does not establish that they can share one frame.
+
+### Choose your features
+
+Build a photometric `Quality` before creating the pipeline. Request `sunCascades = 3` and `sunDistance = 40` for three depth pages out to 40 metres. A zero pool size then reserves exactly three pages. Set `shadowPages` yourself to share capacity with local shadows or more cascades. A bare pool still supports `setShadowPages` and `setSunCascades`. The first draw without either fit prints a warning and uses the sun map.
+
+For example, reserving both `Quality::ambientOcclusion` and `Quality::screenReflections` throws `std::invalid_argument` at setup naming both. Turn off one reservation before retrying. Check frame and view choices before submitting them. For Stage animation, let the renderer infer `Effects::packedMotion` from the producer of previous positions. Raw dynamic vertices alone cannot identify that convention. `Quality::jointFiltering` also requests normal filtering. An explicit `false` overrides either inference.
+
+### Raster option reference
+
+This table covers photometric raster. Ray tracing and non-photometric paths are outside its scope. A dash means no direct exclusion in the matrix. Check the dependencies in the middle column and the view, resource and sampling limits above. The page filter row concerns compact and hard filtering. The terrain row refers to the built-in layered shader. Refresh this table with `node tools/raster-options.mjs --write`.
+
+<!-- raster-options -->
+| Option or call | Use | Direct exclusions |
+|---|---|---|
+| `Quality::shadowResolution` | Map side, 32 to 8192 | — |
+| `Quality::tracing` | Only raster covered | — |
+| `Quality::computeBend` | Supply the bend field and packed motion | `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning` |
+| `Quality::sceneSamples` | One or four samples | — |
+| `Quality::photometric` | Required for this table | — |
+| `Quality::reversedDepth` | Perspective depth | — |
+| `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
+| `Quality::pageSize` | Pixels per page | — |
+| `Quality::environment` | Borrow a validated baked atlas | — |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter` |
+| `Quality::benchmark` | Benchmark builds only | — |
+| `Quality::sampleCutouts` | Four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders` |
+| `Quality::directionalRefinement` | Reserve shadow pages | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders` |
+| `Quality::pageFilter` | Compact and hard require pages | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement` |
+| `Quality::jointFiltering` | Reserve the integrated shader | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::shadowPages`, `Quality::atmosphere`, `Quality::shaders` |
+| `Quality::materialMaps` | Requires ENGINE_MATERIAL_MAPS | `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Pipeline::setTargets`, `Pipeline::edit` |
+| `Quality::differentialMotion` | Use the photometric map pass | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::shadowPages`, `Quality::directionalRefinement`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::shaders` |
+| `Quality::separateCoverage` | Four scene samples | `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::layerInspection`, `Quality::shaders` |
+| `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
+| `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
+| `Quality::shaders` | Stage every named surface | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets` |
+| `Quality::outputPass` | Reserve display output and exposure | — |
+| `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::screenReflections` |
+| `Quality::fogTile` | Reserve the fog grid | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
+| `Quality::fogSlices` | Depth samples in that grid | — |
+| `Quality::bloomPyramid` | Reserve outputPass and stage bloom | — |
+| `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion` |
+| `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere` |
+| `Quality::sunCascades` | One to four fitted cascades | — |
+| `Quality::sunDistance` | Positive metres with sunCascades | — |
+| `Effects::center` | Focus of the directional map | — |
+| `Effects::extent` | Positive extent in metres | — |
+| `Effects::bias` | Receiver offset | — |
+| `Effects::penumbra` | Directional filter width | — |
+| `Effects::indirect` | Diffuse return strength | — |
+| `Effects::bounceRadius` | Return radius in metres | — |
+| `Effects::feedback` | Temporal view | — |
+| `Effects::reflections` | Reflection strength | — |
+| `Effects::shadows` | Enable shadowing | — |
+| `Effects::samples` | Stock sun gather sample count | — |
+| `Effects::packedMotion` | Explicit override or derive from a known packed tail | — |
+| `Effects::environmentScale` | Scale baked environment light | — |
+| `Effects::measurement` | Use fixed exposure and SDR | `Effects::exposure`, `Effects::recenter` |
+| `Effects::channel` | Measurement channel | — |
+| `Effects::traceLocalShadows` | Ray tracing only, outside this table | — |
+| `Effects::filterNormals` | Normal-footprint filtering | — |
+| `Effects::continuousLighting` | Keep history across smooth edits | — |
+| `Effects::seaLevel` | Origin for atmosphere | — |
+| `Effects::atmosphereSteps` | One to 128 steps | — |
+| `Effects::preciseShadowDepth` | Reflective map depth | — |
+| `Effects::extendSunReceivers` | Use the directional reflective map | `Pipeline::setSunCascades` |
+| `Effects::jointFiltering` | Reserve Quality::jointFiltering | — |
+| `Effects::exposedPeak` | Positive photometric peak | — |
+| `Effects::finish` | Display finish | — |
+| `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
+| `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |
+| `Effects::probes` | Requires environment | — |
+| `Effects::guardHistory` | Photometric raster | — |
+| `Effects::exposure` | Requires outputPass | `Effects::measurement` |
+| `Effects::ambientOcclusion` | Requires Quality::ambientOcclusion | — |
+| `Effects::fog` | Requires fogTile | — |
+| `Effects::screenReflections` | Requires Quality::screenReflections | — |
+| `Effects::indirectGrid` | One to eight cells per dimension | — |
+| `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
+| `Pipeline::setSunCascades` | Alternatively set sunCascades and sunDistance | `Effects::extendSunReceivers` |
+| `Pipeline::setShadowPages` | Explicit options also let you select local casters | — |
+| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
+| `Pipeline::setIndirectSurfaces` | Requires Quality::indirectSurfaces | — |
+| `Pipeline::setLights` | Supply validated local lights | — |
+| `Pipeline::setOutput` | HDR requires outputPass | — |
+| `Pipeline::setTriangleOrder` | CPU-visible geometry | `Quality::skinning`, `Quality::computeBend` |
+| `Pipeline::edit` | No live material maps | `Quality::materialMaps`, `Quality::computeBend` |
+| `Pipeline::setMaterialMaps` | Reserve materialMaps | — |
+| `Pipeline::selectRaster` | Preallocate alternateRaster | — |
+<!-- /raster-options -->
 
 ## What can I add later?
 

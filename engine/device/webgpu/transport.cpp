@@ -188,7 +188,13 @@ struct Pipeline::Impl final : MapScene {
     Impl(render::Scene& scene, const Config& cfg, Quality quality)
         : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
           skin(scene), scene(scene) {
-        detail::validateQuality(quality);
+        if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end()) {
+            wgpu::Limits limits;
+            if (gpu.GetLimits(&limits) != wgpu::Status::Success || limits.maxSampledTexturesPerShaderStage < 11 ||
+                limits.maxStorageBuffersPerShaderStage < 4 || limits.maxBindGroups < 3)
+                throw std::invalid_argument("Quality::shaders terrain_layers needs 11 sampled textures, 4 storage buffers "
+                                            "and 3 bind groups on WebGPU. Use a stock ground material instead.");
+        }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
@@ -487,8 +493,6 @@ struct Pipeline::Impl final : MapScene {
         if (!lit) {
             sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
-        } else if (pageTable) {
-            sun.shading = shadingGroup(sun, noOcclusion);
         } else {
             sun.shading = shadingGroup(sun, noOcclusion);
             if (spareSun)
@@ -1034,7 +1038,7 @@ struct Pipeline::Impl final : MapScene {
 };
 
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
-    : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
+    : impl_(std::make_unique<Impl>(scene, config, detail::prepareQuality(quality))), renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;

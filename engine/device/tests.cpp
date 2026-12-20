@@ -545,7 +545,9 @@ void options() {
     invalidProfile([](auto& q) { q.alternateRaster->shadowResolution = 8193; });
     invalidProfile([](auto& q) { q.photometric = false; });
     invalidProfile([](auto& q) { q.tracing = gpu::Tracing::automatic; });
-    invalidProfile([](auto& q) { q.shadowPages = 1; });
+    auto withPages = prepared;
+    withPages.shadowPages = 4;
+    gpu::detail::validateQuality(withPages);
     invalidProfile([](auto& q) { q.layerInspection = true; });
     invalidProfile([](auto& q) { q.materialMaps = true; });
     invalidProfile([](auto& q) { q.computeBend = true; });

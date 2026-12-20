@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- Choose sun cascades at setup with `Quality::sunCascades` and `sunDistance`. Prepared raster profiles now share shadow pages. Stage motion and normal filtering can supply their own defaults. The [compatibility table](docs/game-api.md#raster-option-reference) and `kit-check --options` cover invalid combinations. Offscreen D3D12 HDR now honours the configured clear hint.
+
 - The fog and occlusion checks report parked errors per backend. Starter state snapshots require `rendering.fog` even when disabled.
 - WebGPU rejects fog grids that exceed device storage limits at setup, resize or target replacement. D3D12 forgets the old medium on a disabled frame. Both players recheck available HDR on target and HUD-only presents.
 

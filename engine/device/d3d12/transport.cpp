@@ -503,6 +503,21 @@ struct Pipeline::Impl {
     Output request;
     OutputState state;
     bool hdrActive = false;
+    glm::vec4 clearHint{};
+    static glm::vec4 encodeClear(glm::vec4 clear, float scale) {
+        if (scale > 0) {
+            for (int c = 0; c < 3; ++c) {
+                const float x = std::max(clear[c], 0.f);
+                clear[c] = (x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f)) * scale;
+            }
+        }
+        return clear;
+    }
+    D3D12_CLEAR_VALUE displayHint(bool hdr) const {
+        using namespace d3d12;
+        const auto color = hdr ? encodeClear(clearHint, request.paperWhite / detail::scRgbWhite) : glm::vec4(0, 0, 0, 1);
+        return {hdr ? HDR_FORMAT : OUTPUT_FORMAT, {{color.r, color.g, color.b, color.a}}};
+    }
     unsigned checks = 0;
     bool vsync = true;
     unsigned width = 0, height = 0, write = 0;
@@ -523,7 +538,6 @@ struct Pipeline::Impl {
                                                         : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
           scene(scene), skin(scene) {
         using namespace d3d12;
-        detail::validateQuality(quality);
         moving = detail::movingShaders(config.shaderDirectory, quality);
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
@@ -561,7 +575,8 @@ struct Pipeline::Impl {
             alternate->profile = *quality.alternateRaster;
             alternate->srv = firstMaterial;
             alternate->rtv += COUNT;
-            alternate->dsv = 2;
+            // Page slices own slots [2, 2 + shadowPages).
+            alternate->dsv = 2 + quality.shadowPages;
             firstMaterial += RESERVED;
             if (alternate->profile.sceneSamples == primary.profile.sceneSamples) {
                 alternate->states = primary.states;
@@ -640,6 +655,7 @@ struct Pipeline::Impl {
             occlusion.create(context, config.shaderDirectory, quality.sceneSamples);
             readableDepth = true;
         }
+        clearHint = config.offscreenClear;
         display.create(context, static_cast<HWND>(config.window), config.width, config.height);
         resize(config.width, config.height);
         if (quality.outputPass)
@@ -668,7 +684,7 @@ struct Pipeline::Impl {
             return;
         }
         if (use != display.hdr()) {
-            display.encode(context, rtvs, use);
+            display.encode(context, rtvs, use, displayHint(use));
             rendered = false;
         }
         hdrActive = use;
@@ -921,8 +937,8 @@ struct Pipeline::Impl {
                 windowImages(second, w, h, alternate->profile.sceneSamples);
         }
         // Only presentTargets clears the window. The hint matches its usual opaque black.
-        const D3D12_CLEAR_VALUE black{OUTPUT_FORMAT, {{0, 0, 0, 1}}};
-        display.resize(context, rtvs, w, h, &black);
+        const auto hint = displayHint(display.hdr());
+        display.resize(context, rtvs, w, h, &hint);
         rendered = false;
         if (alternate) {
             primary.window = std::move(first);
@@ -1104,10 +1120,7 @@ struct Pipeline::Impl {
         const float scale = hdrScale();
         if (scale > 0) {
             v.hud.enableHdr(context);
-            for (int c = 0; c < 3; ++c) {
-                const float x = std::max(clear[c], 0.f);
-                clear[c] = (x <= .04045f ? x / 12.92f : std::pow((x + .055f) / 1.055f, 2.4f)) * scale;
-            }
+            clear = encodeClear(clear, scale);
         }
         list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
         v.hud.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
@@ -1604,7 +1617,7 @@ struct Pipeline::Impl {
 };
 
 Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
-    : impl_(std::make_unique<Impl>(scene, config, quality)), renderer(scene), width(config.width),
+    : impl_(std::make_unique<Impl>(scene, config, detail::prepareQuality(quality))), renderer(scene), width(config.width),
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;

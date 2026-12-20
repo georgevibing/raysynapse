@@ -54,15 +54,6 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
                                       context.tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0U),
                   "Resize swap chain");
     }
-    // The hint must name the surface format. HDR surfaces start black.
-    D3D12_CLEAR_VALUE clear{};
-    if (offscreenClear) {
-        clear = *offscreenClear;
-        clear.Format = format;
-        if (format != OUTPUT_FORMAT)
-            clear.Color[0] = clear.Color[1] = clear.Color[2] = 0;
-    }
-    offscreenClear = offscreenClear ? &clear : nullptr;
     const auto display = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
     if (swap) {
         for (UINT i = 0; i < FRAME_COUNT; ++i) {
@@ -76,7 +67,7 @@ void Display::resize(Context& context, Descriptors& rtvs, UINT w, UINT h,
     }
 }
 
-void Display::encode(Context& context, Descriptors& rtvs, bool hdr) {
+void Display::encode(Context& context, Descriptors& rtvs, bool hdr, const D3D12_CLEAR_VALUE& hint) {
     const auto next = hdr ? HDR_FORMAT : OUTPUT_FORMAT;
     if (next == format)
         return;
@@ -94,8 +85,7 @@ void Display::encode(Context& context, Descriptors& rtvs, bool hdr) {
             (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))
             check(swap->SetColorSpace1(space), "Set swap chain colour space");
     }
-    const D3D12_CLEAR_VALUE black{format, {{0, 0, 0, 1}}};
-    resize(context, rtvs, width, height, &black);
+    resize(context, rtvs, width, height, &hint);
 }
 
 Display::Capability Display::probe() noexcept try {
