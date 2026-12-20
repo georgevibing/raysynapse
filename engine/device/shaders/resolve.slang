@@ -387,6 +387,23 @@ float heldWeightLimit(float2 uv) {
     // a >= .5(1-r)/(1-.5r); the history weight is 1-a.
     return 1.-.5*(1.-r)/(1.-.5*r);
 }
+// Does everything within two pixels move with this pixel? A thin feature on a surface moves with
+// it. Near a moving edge the history may hold that edge's old place, which must not be kept.
+bool movesTogether(int2 pixel,float2 velocity) {
+#ifdef FOUR_SAMPLES
+    return false; // Four scene samples refuse holdDetail.
+#else
+    int2 size=int2(frame.screen.xy);
+    [unroll] for(int k=0;k<16;++k) {
+        int2 d=int2(k%4<2 ? (k%2)*2-1 : 0,k%4<2 ? 0 : (k%2)*2-1)*(k<8 ? 1 : 2);
+        if(k>=4 && k<8) d=int2(k%2*2-1,(k/2)%2*2-1);
+        if(k>=12) d=int2(k%2*4-2,(k/2)%2*4-2);
+        float4 m=motion.Load(int3(clamp(pixel+d,0,size-1),0));
+        if(m.w>0. && any(abs(m.xy-velocity)*frame.screen.xy>.25)) return false;
+    }
+    return true;
+#endif
+}
 // Is the history at uv a line or a point: brighter or darker than the history one pixel away on
 // both sides along one of four directions, with surroundings inside the current neighbourhood?
 // Then the current samples missed it, and it stays. A real change moves the surroundings.
@@ -511,6 +528,8 @@ Resolved psResolve(float4 position:SV_Position) {
                 confidence=min(confidence,1.-coeff*(1.-historySupport(error/tolerance)));
             reuse+=float4(c.rgb,1)*coeff;
         }
+        // holdDetail keeps a footprint that fails the depth test only for a thin feature below.
+        bool depthValid=reuse.w>.99999;
         if(holding())
             reuse=heldHistory(uv);
         // Require effectively the entire bilinear footprint. Allow for
@@ -547,10 +566,11 @@ Resolved psResolve(float4 position:SV_Position) {
             float3 low=max(lo,mean-span),high=min(hi,mean+span);
 #ifdef PHOTOMETRIC
 #ifdef LINEAR_OUTPUT
-            if(holding() && thinInHistory(uv,old,lo,hi,abs(frame.temporal.w))) {
+            bool thin=holding() && movesTogether(pixel,mv.xy) && thinInHistory(uv,old,lo,hi,abs(frame.temporal.w));
 #else
-            if(holding() && thinInHistory(uv,old,lo,hi,1.)) {
+            bool thin=holding() && movesTogether(pixel,mv.xy) && thinInHistory(uv,old,lo,hi,1.);
 #endif
+            if(thin) {
                 low=min(low,old);
                 high=max(high,old);
             }
@@ -562,6 +582,9 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef PHOTOMETRIC
             historyWeight*=confidence;
             if(holding()) historyWeight=min(historyWeight,heldWeightLimit(uv));
+            // Another surface's history: a sub-pixel wire the current samples missed stays, a
+            // moving edge's old place does not.
+            if(holding() && !depthValid && !thin) historyWeight=0;
 #endif
             value=lerp(value,max(0,history),historyWeight);
         }
