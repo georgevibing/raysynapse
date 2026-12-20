@@ -220,6 +220,9 @@ class Pipeline final {
     // quality or shader change that makes new pipelines.
     [[nodiscard]] unsigned compiling() const noexcept;
     [[nodiscard]] bool tracing() const;
+    // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
+    // Quality::materialMaps = false. render::checkTerrainDevice asks it.
+    [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
     void resize(unsigned width, unsigned height);
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.

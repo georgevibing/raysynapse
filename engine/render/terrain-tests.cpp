@@ -244,10 +244,36 @@ void neighbours(const Terrain& t, const std::function<void(const Mesh&, const Me
 void checkCracks(const Terrain& t, const char* name) {
     std::uint32_t pairs = 0;
     std::vector<std::uint32_t> combos;
-    float worst = 0, gap = 0, noSkirt = 0, shortSkirt = 0;
+    float worst = 0, gap = 0, noSkirt = 0, shortSkirt = 0, shared = 0, levelStep = 0;
     const float step = t.spacing();
+    const auto V = std::size_t(t.settings().chunk + 1) * (t.settings().chunk + 1);
+    // Normal from central differences over `s` samples, as each level drew them before.
+    const auto stepped = [&](std::uint32_t c, std::uint32_t r, std::uint32_t s) {
+        const auto H = [&](std::uint32_t x, std::uint32_t z) { return t.heights()[std::size_t(z) * t.columns() + x]; };
+        const auto l = std::min(c, s), rr = std::min(t.columns() - 1 - c, s), d = std::min(r, s), u = std::min(t.rows() - 1 - r, s);
+        return glm::normalize(glm::vec3(-(H(c + rr, r) - H(c - l, r)) / (float(l + rr) * t.spacing()), 1,
+                                        -(H(c, r + u) - H(c, r - d)) / (float(d + u) * t.spacing())));
+    };
+    // Degrees between unit vectors, from the chord: exact near zero, where acos of a dot is not.
+    const auto angle = [](glm::vec3 x, glm::vec3 y) { return 2 * std::asin(std::min(1.f, glm::length(x - y) / 2)) * 57.29578f; };
     neighbours(t, [&](const Mesh& a, const Mesh& b, int axis, float line, float from, float to) {
         worst = std::max(worst, crack(a, b, axis, line, from, to, step));
+        // Vertices both chunks draw on the shared line get one normal, so light does not step.
+        const auto stepOf = [&](const Mesh& m) {
+            return std::uint32_t(std::lround((m.first[1].position.x - m.first[0].position.x) / t.spacing()));
+        };
+        for (std::size_t i = 0; i < V; ++i) {
+            const auto& u = a.first[i];
+            if ((axis == 0 ? u.position.x : u.position.z) != line)
+                continue;
+            for (std::size_t j = 0; j < V; ++j)
+                if (b.first[j].position == u.position) {
+                    shared = std::max(shared, angle(u.normal, b.first[j].normal));
+                    const auto c = std::uint32_t(std::lround((u.position.x - t.origin().x) / t.spacing()));
+                    const auto r = std::uint32_t(std::lround((u.position.z - t.origin().z) / t.spacing()));
+                    levelStep = std::max(levelStep, angle(stepped(c, r, stepOf(a)), stepped(c, r, stepOf(b))));
+                }
+        }
         // The gap the skirts must cover: the largest step between the two surfaces.
         auto flat = a, flatB = b;
         const auto V = (t.settings().chunk + 1) * (t.settings().chunk + 1);
@@ -279,14 +305,17 @@ void checkCracks(const Terrain& t, const char* name) {
         for (std::uint32_t lb = 0; lb < t.levels(); ++lb)
             covered += combos[la * t.levels() + lb] > 0;
     std::printf("%s: %u neighbour pairs over %u level combinations of %u; widest gap %.4f m; uncovered %.6f m; "
-                "without skirts %.4f m; last segment missing %.4f m\n",
-                name, pairs, covered, t.levels() * t.levels(), gap, worst, noSkirt, shortSkirt);
+                "without skirts %.4f m; last segment missing %.4f m; shared vertices' normals within %.4f degrees, "
+                "%.2f degrees with each level's own step\n",
+                name, pairs, covered, t.levels() * t.levels(), gap, worst, noSkirt, shortSkirt, shared, levelStep);
+    check(shared <= 1e-3f, std::string(name) + ": two chunks give a shared vertex different normals");
     check(pairs > 0, std::string(name) + ": no neighbour pairs");
     check(worst <= 1e-4f, std::string(name) + ": a crack between chunks is not covered by a skirt");
     // Negative controls: the same check must see the cracks a broken skirt leaves.
     if (t.levels() > 1) {
         check(noSkirt > 1e-3f, std::string(name) + ": the crack check cannot see a missing stitch");
         check(shortSkirt > 1e-3f, std::string(name) + ": the crack check cannot see an off-by-one skirt");
+        check(levelStep > 1, std::string(name) + ": the normal check cannot see normals taken over each level's step");
     }
 }
 
@@ -297,6 +326,12 @@ void checkSamples(const Terrain& t, const char* name) {
         for (const auto c : chunks(t, level)) {
             const auto m = mesh(t, c);
             worst = std::max(worst, sampleError(t, c, m.first));
+            // Every surface triangle faces up.
+            for (std::size_t i = 0; i < 6 * std::size_t(t.settings().chunk) * t.settings().chunk; i += 3) {
+                const auto a = m.first[m.second[i]].position, b = m.first[m.second[i + 1]].position,
+                           d = m.first[m.second[i + 2]].position;
+                check(glm::cross(b - a, d - a).y >= 0, std::string(name) + ": a chunk triangle faces down"); // 0: clamped
+            }
             ++visited;
             // Frames the device accepts: unit normal, unit orthogonal tangent, handedness.
             for (const auto& v : m.first) {
@@ -374,7 +409,36 @@ void checkQueries(const Terrain& t, const char* name, bool curved) {
           std::string(name) + ": height() answered outside the grid");
 }
 
-// Ray query against every finest triangle.
+// Ray against one triangle, written apart from Terrain::triangle: the plane first, then the
+// three edge tests. Returns the distance (or -1) and the barycentric weights of a, b and c.
+// `shrink` pulls the corners toward the centre by that fraction: the negative control.
+double planeHit(glm::dvec3 o, glm::dvec3 d, glm::dvec3 a, glm::dvec3 b, glm::dvec3 c, glm::dvec3& w, double shrink = 0) {
+    if (shrink > 0) {
+        const auto centre = (a + b + c) / 3.;
+        a += (centre - a) * shrink;
+        b += (centre - b) * shrink;
+        c += (centre - c) * shrink;
+    }
+    const auto n = glm::cross(b - a, c - a);
+    const double area = glm::length(n);
+    const double facing = glm::dot(n, d);
+    if (area == 0 || std::abs(facing) < 1e-12 * area)
+        return -1;
+    const double t = glm::dot(n, a - o) / facing;
+    if (t < 0)
+        return -1;
+    const auto p = o + d * t;
+    const double wa = glm::dot(glm::cross(c - b, p - b), n), wb = glm::dot(glm::cross(a - c, p - c), n),
+                 wc = glm::dot(glm::cross(b - a, p - a), n);
+    const double tolerance = -1e-9 * area * area;
+    if (wa < tolerance || wb < tolerance || wc < tolerance)
+        return -1;
+    const double sum = wa + wb + wc;
+    w = {wa / sum, wb / sum, wc / sum};
+    return t;
+}
+
+// Ray query against every finest triangle, with its own intersection and its own normals.
 void checkRays(const Terrain& t, const char* name, int count) {
     std::mt19937 random(11);
     std::uniform_real_distribution<float> unit(0, 1);
@@ -384,29 +448,47 @@ void checkRays(const Terrain& t, const char* name, int count) {
         low = std::min(low, h + t.origin().y);
         high = std::max(high, h + t.origin().y);
     }
-    std::vector<glm::dvec3> corners;
-    for (std::uint32_t r = 0; r < t.rows(); ++r)
-        for (std::uint32_t c = 0; c < t.columns(); ++c)
-            corners.emplace_back(t.position(c, r));
-    const auto at = [&](std::uint32_t c, std::uint32_t r) { return corners[std::size_t(r) * t.columns() + c]; };
-    // `coarse` brute-forces the level-1 surface instead: the negative control.
-    const auto brute = [&](const Ray& ray, bool coarse) {
-        double best = -1;
+    const auto H = [&](std::uint32_t c, std::uint32_t r) { return double(t.heights()[std::size_t(r) * t.columns() + c]); };
+    const auto at = [&](std::uint32_t c, std::uint32_t r) {
+        return glm::dvec3(t.origin().x + double(c) * t.spacing(), t.origin().y + H(c, r), t.origin().z + double(r) * t.spacing());
+    };
+    // Vertex normals from central differences of the finest heights, one-sided at the border.
+    const auto vertexNormal = [&](std::uint32_t c, std::uint32_t r) {
+        const auto c0 = c ? c - 1 : c, c1 = c + 1 < t.columns() ? c + 1 : c;
+        const auto r0 = r ? r - 1 : r, r1 = r + 1 < t.rows() ? r + 1 : r;
+        const double dx = (H(c1, r) - H(c0, r)) / (double(c1 - c0) * t.spacing());
+        const double dz = (H(c, r1) - H(c, r0)) / (double(r1 - r0) * t.spacing());
+        return glm::normalize(glm::dvec3(-dx, 1, -dz));
+    };
+    struct Reference {
+        double distance = -1;
+        glm::dvec3 normal{0};
+    };
+    // `step` 2 brute-forces the level-1 surface instead, and `shrink` smaller triangles: the
+    // negative controls.
+    const auto brute = [&](const Ray& ray, std::uint32_t step, double shrink) {
+        Reference best;
         glm::dvec3 w;
-        const std::uint32_t s = coarse ? 2 : 1;
-        for (std::uint32_t r = 0; r + s < t.rows(); r += s)
-            for (std::uint32_t c = 0; c + s < t.columns(); c += s)
+        for (std::uint32_t r = 0; r + step < t.rows(); r += step)
+            for (std::uint32_t c = 0; c + step < t.columns(); c += step)
                 for (int tri = 0; tri < 2; ++tri) {
-                    const auto a = at(c, r), b = tri == 0 ? at(c + s, r + s) : at(c, r + s),
-                               d = tri == 0 ? at(c + s, r) : at(c + s, r + s);
-                    const double hit = Terrain::triangle(glm::dvec3(ray.origin), glm::dvec3(ray.direction), a, b, d, w);
-                    if (hit >= 0 && hit <= ray.distance && (best < 0 || hit < best))
-                        best = hit;
+                    const glm::uvec2 ca{c, r}, cb = tri == 0 ? glm::uvec2{c + step, r + step} : glm::uvec2{c, r + step},
+                                     cc = tri == 0 ? glm::uvec2{c + step, r} : glm::uvec2{c + step, r + step};
+                    const double hit = planeHit(glm::dvec3(ray.origin), glm::dvec3(ray.direction), at(ca.x, ca.y),
+                                                at(cb.x, cb.y), at(cc.x, cc.y), w, shrink);
+                    if (hit >= 0 && hit <= ray.distance && (best.distance < 0 || hit < best.distance)) {
+                        best.distance = hit;
+                        best.normal = glm::normalize(w.x * vertexNormal(ca.x, ca.y) + w.y * vertexNormal(cb.x, cb.y) +
+                                                     w.z * vertexNormal(cc.x, cc.y));
+                    }
                 }
         return best;
     };
-    int hits = 0, misses = 0, wrong = 0, coarseWrong = 0;
-    double worst = 0;
+    const auto differ = [](const Reference& a, const Reference& b) {
+        return (a.distance < 0) != (b.distance < 0) || (a.distance >= 0 && std::abs(a.distance - b.distance) > 1e-3);
+    };
+    int hits = 0, misses = 0, wrong = 0, coarseWrong = 0, shrunkWrong = 0;
+    double worst = 0, worstNormal = 0;
     for (int i = 0; i < count; ++i) {
         const glm::vec3 from(t.origin().x + (unit(random) * 1.4f - .2f) * sizeX, low + (unit(random) * 2 - .5f) * (high - low + 1),
                              t.origin().z + (unit(random) * 1.4f - .2f) * sizeZ);
@@ -420,28 +502,32 @@ void checkRays(const Terrain& t, const char* name, int count) {
         dir = glm::normalize(dir);
         const Ray ray{from, dir, (sizeX + sizeZ) * (.3f + unit(random))};
         const auto hit = t.raycast(ray);
-        const double reference = brute(ray, false);
-        if (reference < 0) {
+        const auto reference = brute(ray, 1, 0);
+        if (reference.distance < 0) {
             ++misses;
             wrong += hit.has_value();
         } else {
             ++hits;
             if (!hit)
                 ++wrong;
-            else
-                worst = std::max(worst, std::abs(double(hit->distance) - reference));
+            else {
+                worst = std::max(worst, std::abs(double(hit->distance) - reference.distance));
+                worstNormal = std::max(worstNormal, glm::length(glm::dvec3(hit->normal) - reference.normal));
+            }
         }
         if (i < 2000) {
-            const double other = brute(ray, true);
-            coarseWrong += (other < 0) != (reference < 0) || (other >= 0 && std::abs(other - reference) > 1e-3);
+            coarseWrong += differ(brute(ray, 2, 0), reference);
+            shrunkWrong += differ(brute(ray, 1, .02), reference);
         }
     }
-    std::printf("%s: %d rays, %d hits, %d misses, %d disagree, worst distance %.6f m; against the level-1 surface %d of "
-                "2000 disagree\n",
-                name, hits + misses, hits, misses, wrong, worst, coarseWrong);
+    std::printf("%s: %d rays, %d hits, %d misses, %d disagree, worst distance %.6f m, worst normal %.6f; of 2000, the "
+                "level-1 surface disagrees on %d and triangles shrunk by 2%% on %d\n",
+                name, hits + misses, hits, misses, wrong, worst, worstNormal, coarseWrong, shrunkWrong);
     check(hits > count / 5 && misses > count / 20, std::string(name) + ": ray sample does not exercise hits and misses");
     check(wrong == 0 && worst < 1e-3, std::string(name) + ": raycast differs from the brute-force triangle test");
+    check(worstNormal < 1e-3, std::string(name) + ": raycast normal differs from the interpolated vertex normals");
     check(coarseWrong > 0, std::string(name) + ": the ray check cannot tell the finest surface from a coarser one");
+    check(shrunkWrong > 0, std::string(name) + ": the ray check cannot see triangles shrunk by 2%");
 }
 
 // `control`: the drawn chunks reach the patch's neighbours, so a too-narrow marking must miss one.
@@ -494,6 +580,9 @@ void checkEdit(const Grid& grid, const char* name, bool control) {
                 name, w, hgt, marked, drawnChunks, changed, missed, naiveMissed);
     check(changed > 0 && missed == 0, std::string(name) + ": an edit changed a chunk it did not mark");
     check(marked < fine.slots() / 2, std::string(name) + ": an edit marked most of the terrain");
+    // Marked chunks that do not change cost an upload for nothing: at most as many as change.
+    check(marked <= 2 * changed, std::string(name) + ": an edit marked " + std::to_string(marked) + " chunks to change " +
+                                     std::to_string(changed));
     check(!control || naiveMissed > 0, std::string(name) + ": the edit check cannot see a too-narrow marking");
     // Errors after the edit equal a terrain built from the edited heights.
     auto edited = grid;
@@ -671,9 +760,33 @@ void checkScene() {
     std::vector<float> bad(4, std::numeric_limits<float>::infinity());
     rejects([&] { (void)ground.edit(0, 0, 2, 2, bad); }, "Terrain edit metres[0]");
     check(std::memcmp(copy.data(), scene.vertices.data(), copy.size() * sizeof(Vertex)) == 0, "A refused edit changed the scene");
-    // Moving a chunk node is refused by name.
+    // A device without edit(), like the forward gpu::Device, cannot follow the chunks.
+    struct Forward {
+        void draw() {}
+    };
+    static_assert(!TerrainDevice<Forward> && TerrainDevice<Accept>);
+    // A device that takes no scene edits (ray tracing, computeBend, materialMaps) is refused
+    // by name before anything is sent, and the change stays pending. One that does is not.
+    struct Pipeline {
+        bool open = false;
+        std::size_t sent = 0;
+        [[nodiscard]] bool editable() const { return open; }
+        int edit(const SceneEdit& e) {
+            sent += e.vertices.size();
+            return 1;
+        }
+    } pipeline;
+    const std::vector<float> raise(4, 1.f);
+    (void)ground.edit(0, 0, 2, 2, raise);
+    check(!ground.edit().vertices.empty(), "An edit changed no chunk");
+    rejects([&] { (void)ground.sync(pipeline); }, "Tracing::raster, Quality::computeBend = false and Quality::materialMaps");
+    check(pipeline.sent == 0 && !ground.edit().vertices.empty(), "A refused device was sent the terrain change");
+    pipeline.open = true;
+    check(ground.sync(pipeline).has_value() && pipeline.sent > 0, "An editable device was refused");
+    // Moving a chunk node is refused by name, by update and by sync.
     scene.nodes[ground.firstNode()].local = glm::translate(glm::mat4(1), glm::vec3(1, 0, 0));
     rejects([&] { (void)ground.update(camera, 720); }, "identity transform");
+    rejects([&] { (void)ground.sync(accept); }, "identity transform");
 }
 
 void checkInputs() {
@@ -694,6 +807,13 @@ void checkInputs() {
     rejects([&] { Terrain t(grid.view(), {.chunk = 24}); }, "TerrainSettings::chunk");
     rejects([&] { Terrain t(grid.view(), {.pixelError = 0}); }, "TerrainSettings::pixelError");
     rejects([&] { Terrain t(grid.view(), {.chunks = 0}); }, "TerrainSettings::chunks");
+    {
+        // Slot geometry is capped at 128 MiB: the 409 chunks of this grid at chunk 64 need 152 MiB.
+        Grid wide{1089, 1089, 1, {}, std::vector<float>(1089 * 1089, 0.f)};
+        rejects([&] { Terrain t(wide.view(), {.chunk = 64, .chunks = 4096}); }, "TerrainSettings::chunks = 4096 and TerrainSettings::chunk = 64");
+        Terrain fits(wide.view(), {.chunk = 64, .chunks = 256});
+        check(fits.vertexBytes() + fits.indexBytes() <= Terrain::maxSlotBytes, "The slot cap let too much through");
+    }
     // Negative control: the same grid with valid values is accepted.
     Terrain good(grid.view());
     check(!good.empty(), "A valid grid was refused");

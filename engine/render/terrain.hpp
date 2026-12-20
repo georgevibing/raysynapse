@@ -76,6 +76,9 @@ class Terrain {
     static constexpr std::uint64_t maxSamples = 1ull << 26;   // 256 MiB of heights.
     static constexpr float maxHeight = 1.e5f;                 // Metres either side of origin.y.
     static constexpr std::uint32_t none = UINT32_MAX;
+    // Largest chunk slot geometry, vertices plus indices, so it fits one WebGPU storage binding
+    // beside the rest of the scene. The default 256 slots of chunk 32 take 26.6 MiB.
+    static constexpr std::uint64_t maxSlotBytes = 128ull << 20;
 
     Terrain(const Heights& heights, const TerrainSettings& settings = {}) : settings_(settings) {
         checkSettings(settings);
@@ -99,6 +102,7 @@ class Terrain {
         tilesX_ = (columns_ - 2) / Q_ + 1;
         tilesZ_ = (rows_ - 2) / Q_ + 1;
         top_ = std::uint32_t(std::bit_width(std::bit_ceil(std::max(tilesX_, tilesZ_)) - 1));
+        checkMemory();
         // Every level's node grid, finest first.
         std::uint32_t offset = 0;
         for (std::uint32_t level = 0; level <= top_; ++level) {
@@ -477,9 +481,21 @@ class Terrain {
             std::ranges::copy(metres.subspan(std::size_t(r) * columns, columns),
                               height_.begin() + std::ptrdiff_t(std::size_t(row + r) * columns_ + column));
         refresh(column, row, column + columns - 1, row + rows - 1);
-        // Normals read one level step around, skirts the coarsest level's cell.
-        const std::int64_t far = std::int64_t(1) << top_;
-        return mark(column, row, columns, rows, [far](std::uint32_t) { return far; });
+        // Vertices and their normals read one finest sample around. A skirt reads every level's
+        // surface along its edge, and a level's surface there moves only where the edit holds
+        // one of that level's lattice samples: up to one cell of the coarsest such level away.
+        const std::uint32_t c1 = column + columns - 1, r1 = row + rows - 1;
+        std::uint32_t coarsest = 0;
+        for (std::uint32_t level = top_; level > 0; --level) {
+            const std::uint32_t s = 1u << level;
+            const bool across = (column + s - 1) / s * s <= c1 || c1 == columns_ - 1;
+            const bool along = (row + s - 1) / s * s <= r1 || r1 == rows_ - 1;
+            if (across && along) {
+                coarsest = level;
+                break;
+            }
+        }
+        return markEdit(column, row, c1, r1, coarsest);
     }
 
   private:
@@ -515,6 +531,72 @@ class Terrain {
             if (slots_[s].node != none && slots_[s].dirty)
                 pending_.push_back(s);
         return marked;
+    }
+    // Mark drawn chunks whose vertices read the edited samples c0..c1, r0..r1 (their normals
+    // read one sample around), or whose skirts read a level's surface that moved: within one
+    // cell of a level's lattice sample in the edit, for levels up to `coarsest`.
+    std::uint32_t markEdit(std::int64_t c0, std::int64_t r0, std::int64_t c1, std::int64_t r1, std::uint32_t coarsest) {
+        const std::int64_t lastC = columns_ - 1, lastR = rows_ - 1;
+        // Whether a lattice of step s from lo, plus the clamped hi, has a point in [a, b].
+        const auto lattice = [](std::int64_t a, std::int64_t b, std::int64_t lo, std::int64_t hi, std::int64_t s) {
+            const std::int64_t from = std::max(a, lo), to = std::min(b, hi);
+            return from <= to && (lo + (from - lo + s - 1) / s * s <= to || to == hi);
+        };
+        // The level's lattice samples inside [a, b], as a range, or empty.
+        const auto inside = [](std::int64_t a, std::int64_t b, std::int64_t last, std::int64_t s) {
+            std::int64_t lo = (a + s - 1) / s * s, hi = b / s * s;
+            if (b == last) {
+                hi = b;
+                lo = std::min(lo, b);
+            }
+            return std::pair{lo, hi};
+        };
+        std::uint32_t marked = 0;
+        for (auto& slot : slots_) {
+            if (slot.node == none)
+                continue;
+            const auto c = describe(slot.node);
+            const std::int64_t span = std::int64_t(Q_) << c.level, step = std::int64_t(1) << c.level;
+            const std::int64_t x0 = c.column * span, z0 = c.row * span;
+            const std::int64_t x1 = std::min(x0 + span, lastC), z1 = std::min(z0 + span, lastR);
+            bool hit = lattice(c0 - 1, c1 + 1, x0, x1, step) && lattice(r0 - 1, r1 + 1, z0, z1, step);
+            for (std::uint32_t level = 0; level <= coarsest && !hit; ++level) {
+                const std::int64_t s = std::int64_t(1) << level;
+                const auto [a, b] = inside(c0, c1, lastC, s);
+                const auto [e, f] = inside(r0, r1, lastR, s);
+                if (a > b || e > f)
+                    continue;
+                // Edge samples that read them lie strictly within one cell: an open rectangle.
+                const std::int64_t A = a - s, B = b + s, C = e - s, D = f + s;
+                const bool meets = A < x1 && B > x0 && C < z1 && D > z0;
+                const bool within = A >= x0 && B <= x1 && C >= z0 && D <= z1;
+                hit = meets && !within;
+            }
+            if (hit) {
+                marked += !slot.dirty;
+                slot.dirty = true;
+            }
+        }
+        pending_.clear();
+        for (std::uint32_t s = 0; s < slots(); ++s)
+            if (slots_[s].node != none && slots_[s].dirty)
+                pending_.push_back(s);
+        return marked;
+    }
+    void checkMemory() const {
+        std::uint64_t nodes = 0;
+        for (std::uint32_t level = 0; level <= top_; ++level) {
+            const auto n = nodesAt(level);
+            nodes += std::uint64_t(n.x) * n.y;
+        }
+        const std::uint64_t slots = std::min<std::uint64_t>(settings_.chunks, nodes);
+        const std::uint64_t geometry = slots * (std::uint64_t(chunkVertices()) * sizeof(Vertex) +
+                                                std::uint64_t(chunkIndices()) * sizeof(std::uint32_t));
+        if (geometry > maxSlotBytes)
+            throw std::invalid_argument("Terrain slots need " + std::to_string(geometry >> 20) +
+                                        " MiB of vertices and indices at TerrainSettings::chunks = " +
+                                        std::to_string(settings_.chunks) + " and TerrainSettings::chunk = " +
+                                        std::to_string(Q_) + "; the limit is 128 MiB. Lower either");
     }
     // Rebuild the coarser weight levels over a rectangle of finest samples changed.
     void filter(std::uint32_t c0, std::uint32_t r0, std::uint32_t c1, std::uint32_t r1) {
@@ -753,8 +835,10 @@ class Terrain {
         const float dz = (h(c, r + up) - h(c, r - down)) / (float(down + up) * spacing_);
         return glm::normalize(glm::vec3(-dx, 1, -dz));
     }
+    // Normals come from the finest heights at every level, so the vertices two chunks of
+    // different levels share get the same normal and lighting does not step at the border.
     [[nodiscard]] Vertex vertex(std::uint32_t c, std::uint32_t r, std::uint32_t step) const {
-        const auto n = slope(c, r, step);
+        const auto n = slope(c, r, 1);
         // Tangent along +x in the surface. u follows +x and v follows +z, so the bitangent
         // cross(n, t) * w must point along +z: w = -1.
         auto t = glm::vec3(1, 0, 0) - n * n.x;
@@ -792,7 +876,8 @@ class Terrain {
     }
 
   public:
-    // Möller and Trumbore, inclusive edges, both sides. Shared with the tests' brute force.
+    // Möller and Trumbore, inclusive edges, both sides. The tests check it against a plane and
+    // edge test of their own.
     static double triangle(glm::dvec3 o, glm::dvec3 d, glm::dvec3 a, glm::dvec3 b, glm::dvec3 c, glm::dvec3& w) {
         const auto e1 = b - a, e2 = c - a;
         const auto p = glm::cross(d, e2);
@@ -904,6 +989,24 @@ class Terrain {
     }
 };
 
+// A device that can redraw terrain: chunks change through edit(SceneEdit). The forward
+// gpu::Device has no edit() and would keep the first chunks it uploaded, so it is refused.
+template <class Device>
+concept TerrainDevice = requires(Device& device) { device.edit(SceneEdit{}); };
+
+// Refuse a device that cannot follow terrain chunks, by name, before anything is sent.
+// TerrainScene::sync calls it. With stage::TerrainModel, call it once after making the
+// pipeline. A device with editable() (gpu::Pipeline) is asked whether it takes scene edits:
+// ray tracing, Quality::computeBend and Quality::materialMaps refuse them.
+template <class Device> void checkTerrainDevice(const Device& device) {
+    static_assert(TerrainDevice<Device>, "Terrain needs a device with edit(SceneEdit), such as gpu::Pipeline. "
+                                         "The forward gpu::Device cannot redraw terrain chunks");
+    if constexpr (requires { bool(device.editable()); })
+        if (!device.editable())
+            throw std::invalid_argument("Terrain chunks change through scene edits, which need Tracing::raster, "
+                                        "Quality::computeBend = false and Quality::materialMaps = false");
+}
+
 // Terrain slots in a scene you own: one node, one draw and one block of vertices and indices
 // for each slot, appended at construction. Create it before the renderer or device that draws
 // the scene. Keep the scene and the terrain alive and at the same address while it is used.
@@ -984,8 +1087,12 @@ class TerrainScene {
   public:
     // What the device has not been sent yet. Valid until the next update, edit or sync.
     [[nodiscard]] SceneEdit edit() const noexcept { return {vertexRanges_, {}, {}, drawRanges_}; }
-    // Send the pending change through device.edit(). A throwing device keeps it pending.
-    template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(SceneEdit{}))> {
+    // Send the pending change through device.edit(). Refuses a device that cannot follow the
+    // terrain (checkTerrainDevice) and moved chunk nodes first. A throwing device keeps the
+    // change pending.
+    template <TerrainDevice Device> auto sync(Device& device) -> std::optional<decltype(device.edit(SceneEdit{}))> {
+        checkTerrainDevice(device);
+        checkNodes();
         if (vertexRanges_.empty() && drawRanges_.empty())
             return std::nullopt;
         auto result = device.edit(edit());
