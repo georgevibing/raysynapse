@@ -192,7 +192,7 @@ When the whole application compiles and links with `-pthread`, each stream start
 
 ## Recovery
 
-- Byte and file loads throw `std::runtime_error` with matching messages, for example `Truncated asset pack` or `Trailing data in asset pack`. Your scene is untouched. Correct the bytes and call again.
+- Byte and file loads throw `std::runtime_error` with matching messages on identical options, for example `Truncated asset pack` or `Trailing data in asset pack`. Both `SCENE002` (v2) / `SKIN0002` (v2) and previous `SCENE001` (v1) / `SKIN0001` (v1) packs load cleanly; newer format versions (`v3+`), unknown `requiredFeatures` bits or unknown required extension chunks throw a message naming the file (`ReadOptions::sourceName` or the loaded path), its version, the reader's supported versions (`v1..v2`) and the rebuild command. See [Compiled asset format stability](releases.md#compiled-asset-format-stability-0x). Your scene is untouched. Correct the bytes and call again.
 - A failed stream load reports `LoadStatus::failed` and the message in `error()`. A missing file reports `Cannot read asset source` with its path. An oversized input reports `Asset source exceeds the stream byte limit`, so raise `StreamOptions::maxBytes` if the pack is trusted. Call `take()` to clear the status and submit again.
 - An empty path, a null buffer, no sources, or a zero byte limit or chunk size throw `std::invalid_argument` at the call without changing the stream.
 - If `threaded()` is false and `fallback()` is not empty, loads still complete in `poll()`.

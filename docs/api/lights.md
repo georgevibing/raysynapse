@@ -19,9 +19,14 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
 - `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
+- `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
+- `inline constexpr uint32_t engine::materials::kMinEnvironmentVersion = 1`
+- `inline constexpr uint32_t engine::materials::kMaxEnvironmentVersion = 2`
+- `inline constexpr uint32_t engine::materials::EnvironmentFeature::none = 0`
+- `inline constexpr uint32_t engine::materials::EnvironmentFeature::knownMask = 0`
 - `inline void engine::materials::validateEnvironment(const Environment& p)` — Call once before staging caller-provided data.
-- `inline std::vector<std::byte> engine::materials::encodeEnvironment(const Environment& p)` — Offline packet. The 16-byte little-endian header stores magic/version, width, height and payload CRC-32.
-- `inline Environment engine::materials::decodeEnvironment(std::span<const std::byte> bytes)`
+- `inline std::vector<std::byte> engine::materials::encodeEnvironment(const Environment& p, std::string_view toolRevision = kEnvironmentToolRevision)` — Offline packet. RSE2 stores a 32-byte little-endian header plus UTF-8 toolRevision: magic ("RSE2"), version (2), requiredFeatures, headerFlags, width, height, payload CRC-32, toolRevisionLength, toolRevision[len], followed by linear RGBA16F texels. decodeEnvironment accepts both RSE1 (v1, 16-byte header) and RSE2 (v2).
+- `inline Environment engine::materials::decodeEnvironment(std::span<const std::byte> bytes, std::string_view sourceName = {}, EnvironmentInfo* info = nullptr)`
 - `inline Environment engine::materials::bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation. Linear scene radiance with +Y up, +X at (0.5,0.5), +Z at (0.75,0.5). Equirectangular texel centres are half a pixel in.
 
 ### `engine::render::lights::Light` — Same world-space metres and origin as the view. Linear RGB on-axis candela. radius limits near-source irradiance. A zero range means no distance cut. outer == 0 selects a point. Spot half-angles are radians from the emission axis.
@@ -82,7 +87,14 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `uint32_t draws{}`
 - `uint32_t bytes{}`
 
-### `engine::materials::Environment` — RSE1. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
+### `engine::materials::EnvironmentInfo`
+- `std::string magic`
+- `uint32_t version = 0`
+- `uint32_t requiredFeatures = 0`
+- `uint32_t headerFlags = 0`
+- `std::string toolRevision`
+
+### `engine::materials::Environment`
 - `uint32_t width{}`
 - `uint32_t height{}`
 - `std::vector<uint16_t> rgba16f`

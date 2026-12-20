@@ -147,15 +147,19 @@ void bytesMatchFile(const std::filesystem::path& path, const std::vector<std::by
     check(same(fromFile, loadScene(std::span<const std::byte>(framed).subspan(16, bytes.size()))),
           "Embedded byte range differs from file load");
 
-    // Options reject identically on both paths.
+    // Options reject identically on both paths when both supply the same sourceName.
     const auto vertices = static_cast<uint32_t>(fromFile.vertices.size());
     const auto textures = static_cast<uint32_t>(fromFile.textures.size());
+    const std::string pathName = path.string();
     for (const auto& bad :
          {ReadOptions{.magic = "UNKNOWN1"}, ReadOptions{.minimumTextures = textures + 1},
           ReadOptions{.expectedVertices = vertices + 1}, ReadOptions{.coordinateLimit = 1e-6f}}) {
+        auto memBad = bad;
+        memBad.sourceName = pathName;
         const auto file = failure([&] { return loadScene(path, bad); });
-        const auto memory = failure([&] { return loadScene(std::span(bytes), bad); });
-        check(!file.empty() && file == memory, "Byte and file loads disagree on rejected options");
+        const auto memory = failure([&] { return loadScene(std::span(bytes), memBad); });
+        check(!file.empty() && file == memory && file.find(pathName) != std::string::npos,
+              "Byte and file loads disagree on rejected options");
     }
 }
 
@@ -177,12 +181,14 @@ void truncatedAndTrailing(const std::filesystem::path& path, const std::vector<s
     check(failure([&] { return loadScene(longer); }) == "Trailing data in asset pack",
           "Accepted trailing data");
 
-    // The file overload reports the same errors for the same bytes.
+    // The file overload reports the same errors prefixed with the file path.
     const auto scratch = std::filesystem::path(path).concat(".bytes-check");
+    const std::string scratchName = scratch.string();
     writeFile(scratch, shortened);
-    check(failure([&] { return loadScene(scratch); }) == truncated, "File and byte truncation errors differ");
+    check(failure([&] { return loadScene(scratch); }) == scratchName + ": " + truncated,
+          "File and byte truncation errors differ");
     writeFile(scratch, longer);
-    check(failure([&] { return loadScene(scratch); }) == "Trailing data in asset pack",
+    check(failure([&] { return loadScene(scratch); }) == scratchName + ": Trailing data in asset pack",
           "File and byte trailing errors differ");
     std::filesystem::remove(scratch);
 

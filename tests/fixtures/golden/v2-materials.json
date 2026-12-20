@@ -1,0 +1,42 @@
+{
+  "format": "engine.materials.v2",
+  "materials": {
+    "Paper": {
+      "albedo": "Ink",
+      "base": [
+        0.800000011920929,
+        0.7200000286102295,
+        0.6000000238418579,
+        1.0
+      ],
+      "doubleSided": true,
+      "metallic": 0.0,
+      "roughness": 0.699999988079071
+    },
+    "Pigment0": {
+      "base": [
+        1.0,
+        0.02500000037252903,
+        0.009999999776482582,
+        1.0
+      ],
+      "coat": 0.30000001192092896,
+      "extends": "Paper"
+    },
+    "Pigment1": {
+      "albedo": "",
+      "base": [
+        0.009999999776482582,
+        0.02500000037252903,
+        1.0,
+        1.0
+      ],
+      "extends": "Paper"
+    }
+  },
+  "project": "golden",
+  "requiredFeatures": [],
+  "scene": "cards",
+  "toolRevision": "raysynapse 0.1.0-alpha.3",
+  "version": 2
+}

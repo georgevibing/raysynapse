@@ -45,12 +45,12 @@ jobs:
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
       # The stage needs the pack reader and the animation runtime, which the core build leaves out.
-      - name: Test loading, spawning and removing models on the CPU
+      - name: Test loading, spawning, golden fixtures and fuzz stability on the CPU
         shell: bash
         run: |
-          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build out/stage --config Release --parallel --target engine-stage-tests
-          ctest --test-dir out/stage -C Release -R engine-stage-tests --output-on-failure --no-tests=error
+          cmake -S . -B out/stage -DBUILD_TESTING=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build out/stage --config Release --parallel --target engine-stage-tests golden-assets-tests engine-pack-stability-tests engine-stability-tests engine-environment-tests engine-material-tests
+          ctest --test-dir out/stage -C Release -R "engine-stage-tests|golden-assets-tests|golden-v2-tests|tool-revision-tests|engine-pack-stability-tests|engine-stability-tests|engine-environment-tests|engine-material-tests|engine-material-io-tests" --output-on-failure --no-tests=error
 
       - name: Build and run first-frame example
         shell: bash
@@ -101,10 +101,12 @@ jobs:
       - name: Check JavaScript syntax, local links, release version, tag, the starter and its package
         run: node tools/lint.mjs
 
-      - name: Test offline glTF conversion
+      - name: Test offline glTF conversion and import support matrix
         run: |
+          node engine/assets/basis.mjs --fetch
           node engine/assets/gltf-tests.mjs out/offline
           node engine/animation/gltf-tests.mjs out/offline-rig
+          node --test tools/import-matrix.test.mjs
 
       - name: Run model viewer Node tests
         shell: bash

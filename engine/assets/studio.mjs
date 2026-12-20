@@ -2,7 +2,11 @@
 import assert from 'node:assert/strict';
 import { writePack } from './pack.mjs';
 
-assert.equal(process.argv.length, 3, 'Usage: node studio.mjs output.pack');
+assert(
+  process.argv.length === 3 || (process.argv.length === 5 && process.argv[3] === '--tool-revision'),
+  'Usage: node studio.mjs output.pack [--tool-revision <rev>]',
+);
+const toolRevision = process.argv.length === 5 ? process.argv[4] : undefined;
 const corners = [
   [-0.5, -0.6, 0, 1],
   [0.5, -0.6, 1, 1],
@@ -44,4 +48,4 @@ writePack(process.argv[2], {
   vertices: [vertices],
   indices: [new Uint32Array([0, 1, 2, 0, 2, 3])],
   textures: [{ name: 'Ink', width: 4, height: 4, format: 1, mips: [image] }],
-});
+}, toolRevision !== undefined ? { toolRevision } : {});

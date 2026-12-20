@@ -13,3 +13,6 @@ __pycache__/
 *.wasm
 *.pack
 *.rig
+!tests/fixtures/golden/*.pack
+!tests/fixtures/golden/*.rig
+!tests/fixtures/golden/*.rse
