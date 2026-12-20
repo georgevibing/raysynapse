@@ -1,0 +1,158 @@
+#pragma once
+// Ambient occlusion of the WebGPU Pipeline, with Quality::ambientOcclusion only. Mirrors
+// d3d12/ambient-occlusion.hpp. After the camera pass, which then stores its depth, two
+// compute passes write the view's occlusion field. The next frame's camera pass reads
+// it through its own copy of the scene bind group. See docs/ambient-occlusion.md.
+
+#include "scene-pass.hpp"
+#include "../ambient-occlusion.hpp"
+#include "../output.hpp"
+#include <functional>
+#include <vector>
+
+namespace engine::webgpu {
+
+class OcclusionPass {
+  public:
+    static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
+
+    void create(const wgpu::Device& device, const wgpu::ShaderModule& horizonModule,
+                const wgpu::ShaderModule& filterModule, unsigned samples) {
+        using namespace wgpu;
+        gpu = device;
+        const auto compute = ShaderStage::Compute;
+        const auto texture = [&](unsigned id) {
+            return BindGroupLayoutEntry{.binding = id, .visibility = compute,
+                                        .texture = {.sampleType = TextureSampleType::UnfilterableFloat,
+                                                    .multisampled = samples > 1}};
+        };
+        const auto buffer = [&](unsigned id, BufferBindingType type) {
+            return BindGroupLayoutEntry{.binding = id, .visibility = compute, .buffer = {.type = type}};
+        };
+        const std::array entries{uniform(0, compute), texture(1), texture(2), buffer(3, BufferBindingType::Storage),
+                                 buffer(4, BufferBindingType::ReadOnlyStorage), buffer(5, BufferBindingType::Storage)};
+        const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
+        layout = gpu.CreateBindGroupLayout(&shape);
+        const PipelineLayoutDescriptor pipelineShape{.bindGroupLayoutCount = 1, .bindGroupLayouts = &layout};
+        const auto pipelines = gpu.CreatePipelineLayout(&pipelineShape);
+        const ComputePipelineDescriptor horizonDesc{.layout = pipelines,
+                                                    .compute = {.module = horizonModule, .entryPoint = "horizonPass"}};
+        horizon = gpu.CreateComputePipeline(&horizonDesc);
+        const ComputePipelineDescriptor filterDesc{.layout = pipelines,
+                                                   .compute = {.module = filterModule, .entryPoint = "filterPass"}};
+        filter = gpu.CreateComputePipeline(&filterDesc);
+        const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 256 * SLOTS};
+        constants = gpu.CreateBuffer(&frames);
+        // Bound in place of a field while a view has none. Never read: the strength is zero.
+        const BufferDescriptor none{.usage = BufferUsage::Storage, .size = 16};
+        empty = gpu.CreateBuffer(&none);
+        views.resize(SLOTS);
+    }
+    [[nodiscard]] bool ready() const { return bool(horizon); }
+    [[nodiscard]] const wgpu::Buffer& unused() const { return empty; }
+
+    // Before the camera pass of a view. Allocates the view's buffers on first use or a new size.
+    // Returns the camera pass constant.
+    glm::vec4 prepare(unsigned slot, unsigned width, unsigned height, const gpu::AmbientOcclusion& settings, bool cut,
+                      bool reset, const gpu::detail::OcclusionCamera& camera, bool accumulate) {
+        auto& view = views.at(slot);
+        step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
+        if (!step.run)
+            return glm::vec4(0);
+        if (view.width != width || view.height != height) {
+            release(slot);
+            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage, .size = uint64_t(width) * height * 4};
+            view.raw = gpu.CreateBuffer(&desc);
+            const wgpu::BufferDescriptor fieldDesc{.usage = wgpu::BufferUsage::Storage,
+                                                   .size = desc.size + gpu::detail::occlusionHeader * 4};
+            for (auto& field : view.fields)
+                field = gpu.CreateBuffer(&fieldDesc);
+            view.width = width;
+            view.height = height;
+            step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
+        }
+        return gpu::detail::occlusionConstant(step, settings, width, height);
+    }
+    [[nodiscard]] bool running() const { return step.run; }
+    [[nodiscard]] bool history() const { return step.history; }
+
+    // The camera pass's scene group for this view, reading the field last frame wrote.
+    // make builds the stock scene group around a field buffer; generation changes when the
+    // stock group is made again.
+    const wgpu::BindGroup& shading(unsigned slot, unsigned generation,
+                                   const std::function<wgpu::BindGroup(const wgpu::Buffer&)>& make) {
+        auto& view = views.at(slot);
+        auto& cached = view.shading[step.read];
+        if (!cached.group || cached.generation != generation)
+            cached = {make(view.fields[step.read]), generation};
+        return cached.group;
+    }
+
+    // After the camera pass, which stored its depth.
+    void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot,
+                const wgpu::TextureView& depth, const wgpu::TextureView& motion, const gpu::detail::OcclusionFrame& frame,
+                const gpu::AmbientOcclusion& settings) {
+        auto& view = views.at(slot);
+        queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
+        auto& images = view.passes[step.write];
+        if (!images.group || images.depth.Get() != depth.Get() || images.motion.Get() != motion.Get()) {
+            auto uniforms = bind(0, constants);
+            uniforms.offset = slot * 256;
+            uniforms.size = sizeof(frame);
+            const std::array entries{uniforms,
+                                     bind(1, depth),
+                                     bind(2, motion),
+                                     bind(3, view.raw),
+                                     bind(4, view.fields[step.read]),
+                                     bind(5, view.fields[step.write])};
+            const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
+            images = {gpu.CreateBindGroup(&desc), depth, motion};
+        }
+        const unsigned groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
+        auto pass = encoder.BeginComputePass();
+        pass.SetBindGroup(0, images.group);
+        pass.SetPipeline(horizon);
+        pass.DispatchWorkgroups(groupsX, groupsY, 1);
+        pass.SetPipeline(filter); // Dispatches in one pass see each other's storage writes.
+        pass.DispatchWorkgroups(groupsX, groupsY, 1);
+        pass.End();
+        gpu::detail::occlusionRecorded(view.track, settings, view.width, view.height, step);
+    }
+    void release(unsigned slot) {
+        auto& view = views.at(slot);
+        for (auto* buffer : {&view.raw, &view.fields[0], &view.fields[1]})
+            if (*buffer)
+                buffer->Destroy();
+        view = {};
+    }
+    [[nodiscard]] uint64_t bytes(unsigned slot) const {
+        const auto& view = views.at(slot);
+        return view.raw ? uint64_t(view.width) * view.height * 12 + 2 * gpu::detail::occlusionHeader * 4 : 0;
+    }
+
+  private:
+    struct Shading {
+        wgpu::BindGroup group;
+        unsigned generation = 0;
+    };
+    struct Images {
+        wgpu::BindGroup group;
+        wgpu::TextureView depth, motion;
+    };
+    struct View {
+        wgpu::Buffer raw;
+        std::array<wgpu::Buffer, 2> fields;
+        std::array<Shading, 2> shading;
+        std::array<Images, 2> passes;
+        unsigned width = 0, height = 0;
+        gpu::detail::OcclusionTrack track;
+    };
+    wgpu::Device gpu;
+    wgpu::BindGroupLayout layout;
+    wgpu::ComputePipeline horizon, filter;
+    wgpu::Buffer constants, empty;
+    std::vector<View> views;
+    gpu::detail::OcclusionStep step; // Of the view being recorded.
+};
+
+} // namespace engine::webgpu

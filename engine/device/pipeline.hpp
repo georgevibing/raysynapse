@@ -1,4 +1,5 @@
 #pragma once
+#include "ambient-occlusion.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
@@ -82,6 +83,10 @@ struct Quality {
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, two
+    // compute programs and 12 bytes a pixel for each view that turns it on. Requires
+    // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
+    bool ambientOcclusion = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
@@ -175,6 +180,8 @@ struct Effects {
     bool guardHistory = false;
     // Manual by default. Automatic needs Quality::outputPass. See docs/exposure.md.
     Exposure exposure{};
+    // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
+    AmbientOcclusion ambientOcclusion{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
     bool operator==(const Effects&) const = default;
@@ -515,6 +522,7 @@ class Pipeline final {
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
+    bool occlusionReserved = false; // Quality::ambientOcclusion
     unsigned fogTile = 0; // Quality::fogTile.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;

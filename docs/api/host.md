@@ -49,6 +49,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::uint32_t localLights = 0`
 - `unsigned cascades = 0`
 - `bool autoExposure = false`
+- `bool ambientOcclusion = false` — Effects::ambientOcclusion of the last drawn frame.
 - `bool fog = false`
 - `engine::gpu::FrameStats::Totals* statsPtr() noexcept` — Returns a totals pointer for Pipeline::draw / renderTo while capturing, or nullptr in normal play.
 - `void record(const engine::render::Perspective& cam, const engine::gpu::Lighting& light, unsigned sunCascades = 0, bool autoExp = false, std::uint32_t locals = 0) noexcept` — Record camera, lighting and counts when using Pipeline::renderTo / present instead of Observed::draw.
@@ -148,6 +149,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
+- `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
 
 ### `Moves`
 - `bool drive(host::World& world, const host::Model& model, const glm::mat4& placed, float seconds, float speed, float turn, glm::vec3 eye)` — Pose the player for this frame. speed is 0 standing to 1 walking, turn is radians per second (left is positive) and eye is a point in the world the head follows. False when the model has no animation or its graph cannot be built: play a clip instead.

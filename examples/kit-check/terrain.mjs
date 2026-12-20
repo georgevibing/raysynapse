@@ -22,6 +22,9 @@ const SAME = 2;            // Codes between frames that must match.
 // A skirt and its neighbour's surface meet at equal depth on the seam line, so draw order decides a
 // few seam pixels. Stage orders draws by its own spatial chunks; without skirts the frames are equal.
 const SEAM = 4;            // Pixels per frame a Stage may resolve differently from the fixed scene.
+// Ambient occlusion on stock terrain (valley frames), frozen before their first run: pixels at
+// least 3 codes darker with it on, and none more than 1 code lighter.
+const VALLEY_DARKER = 1000;
 
 const frames = (mode) => {
   const out = [];
@@ -31,6 +34,7 @@ const frames = (mode) => {
     out.push('ridge-fine', 'ridge-coarse', 'target', 'weights', 'weights-swapped', 'weights-0', 'weights-1',
       'weights-2', 'weights-3');
   if (layers.LAYER_MODES.includes(mode)) out.push(...layers.layerFrames(mode));
+  if (mode === 'stage') out.push('valley-off', 'valley-on');
   return out;
 };
 const masked = (name) => name.startsWith('shadow') || name === 'target' || name.startsWith('layers') ||
@@ -192,7 +196,7 @@ export function check(dir) {
   assert.equal(target.pixels, 0, `render target differs from the window by ${target.worst} codes`);
   let worst = 0, seam = 0, frames_ = 0;
   lines.push(...layers.check(dir, (mode, frame) => read(dir, mode, frame), log));
-  for (const name of frames('stage')) {
+  for (const name of frames('stage').filter((f) => !f.startsWith('valley'))) {
     const d = differ(read(dir, 'stage', name), read(dir, 'fixed', name));
     assert(d.pixels <= SEAM, `terrain on a Stage differs from the fixed scene at ${d.pixels} pixels in ${name}`);
     worst = Math.max(worst, d.worst);
@@ -222,8 +226,23 @@ export function check(dir) {
   assert(control > SAME, `the weight check cannot see red and blue swapped (${control} codes)`);
   lines.push(`weights: four quadrants within ${blend} codes of materials of their colours (limit ${SAME}); ` +
     `with red and blue swapped ${control} codes`);
+  // Ambient occlusion darkens stock terrain in a trench and at a cliff's foot, and lightens nothing.
+  {
+    const on = read(dir, 'stage', 'valley-on'), off = read(dir, 'stage', 'valley-off');
+    let darker = 0, lighter = 0, most = 0;
+    for (let i = 0; i < on.length; i += 4) {
+      const d = Math.max(off[i] - on[i], off[i + 1] - on[i + 1], off[i + 2] - on[i + 2]);
+      if (d >= 3) ++darker;
+      most = Math.max(most, d);
+      if (Math.max(on[i] - off[i], on[i + 1] - off[i + 1], on[i + 2] - off[i + 2]) > 1) ++lighter;
+    }
+    assert(darker >= VALLEY_DARKER && !lighter,
+      `valley: ${darker} pixels darker with ambient occlusion (at least ${VALLEY_DARKER}), ${lighter} lighter`);
+    lines.push(`valley: ambient occlusion darkens ${darker} pixels of stock terrain by 3 codes or more (most ${most}), ` +
+      `lightens none`);
+  }
   lines.push(`render target within ${target.worst} codes of the window; Stage within ${SAME} codes of the fixed ` +
     `scene except at most ${seam} seam pixels in ${frames_} frames (largest ${worst} codes)`);
   for (const line of lines) console.log(line);
-  console.log('terrain: cracks, popping, shadow holes, weights, layers, render target and Stage passed');
+  console.log('terrain: cracks, popping, shadow holes, weights, layers, render target, Stage and valley occlusion passed');
 }
