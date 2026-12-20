@@ -25,11 +25,13 @@ struct Level {
     // Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through
     // its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01
     // keeps 37% of the light from 100 m away. See docs/fog.md in the RaySynapse repository.
+    // Off by default: beam edges still widen while the camera pans (docs/fog.md#limits). To try
+    // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
 };
 inline constexpr Level levels[]{
-    {512, 0, false}, {1024, .15f, true, 3, 512, 40, 16, .01f}, {2048, .15f, true, 4, 1024, 80, 8, .01f}};
+    {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }

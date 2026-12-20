@@ -25,7 +25,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - [main.cpp](main.cpp) — game rules, camera, lighting, input handling and `Game::state(host::StateWriter&)` for custom state assertions.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
-- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`), shadow map size and bloom.
+- [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), shadow map size and bloom.
 - `models/` — `.glb` files (player and scenery). Export walks in place; apply transforms in Blender.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
 - `fonts/` — TTF fonts for HUD text.
