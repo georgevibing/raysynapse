@@ -1,4 +1,5 @@
-// appendActor from caller bytes. Pass one valid rig pack.
+// appendActor from caller bytes. Pass one valid rig pack, and optionally the same rig with a
+// sheen material whose lobe maps use its two textures.
 #include "import.hpp"
 
 #include <algorithm>
@@ -205,9 +206,23 @@ void exercise(const std::filesystem::path& path) {
 }
 } // namespace
 
+// An actor appended after scene textures moves its MaterialLobes maps with its own textures.
+void lobeMaps(const std::filesystem::path& path) {
+    auto scene = host();
+    scene.textures.push_back({"floor", 1, 1, 1, engine::render::Format::srgb8, {255, 255, 255, 255}});
+    scene.textures.push_back({"floor normal", 1, 1, 1, engine::render::Format::rgba8, {128, 128, 255, 255}});
+    (void)appendActor(scene, path);
+    const auto& m = scene.materials.back();
+    check(scene.textures.size() == 4 && m.albedo == 2, "The lobed actor's textures follow the scene's");
+    check(m.lobes.sheenColourMap == 2 && m.lobes.anisotropyMap == 3 && m.lobes.transmissionMap == -1,
+          "The actor's lobe maps move with its textures");
+}
+
 int main(int argc, char** argv) try {
-    check(argc == 2, "Expected one rig pack path");
+    check(argc == 2 || argc == 3, "Expected one rig pack path and an optional lobed rig pack");
     exercise(argv[1]);
+    if (argc == 3)
+        lobeMaps(argv[2]);
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

@@ -73,6 +73,9 @@ void checkAssembly() {
     cards.materials[0].albedo = 0;
     cards.materials[0].normal = 1;
     cards.materials[1].orm = 1;
+    cards.materials[0].lobes.sheenColour = {1, 1, 1};
+    cards.materials[0].lobes.sheenColourMap = 0;
+    cards.materials[0].lobes.anisotropyMap = 1;
     const auto* pixels = cards.textures[0].bytes.data();
     const auto part = appendStatic(host, std::move(cards), 0);
     check(part.firstNode == 4 && part.nodeCount == 4 && part.firstDraw == 3 && part.drawCount == 3 &&
@@ -85,6 +88,9 @@ void checkAssembly() {
               host.materials[2].albedo == 1 && host.materials[2].normal == 2 && host.materials[2].orm == -1 &&
               host.materials[3].orm == 2,
           "Move image payloads, rebase texture slots, retain missing maps and reserved storage");
+    check(host.materials[2].lobes.sheenColourMap == 1 && host.materials[2].lobes.anisotropyMap == 2 &&
+              host.materials[2].lobes.transmissionMap == -1 && host.materials[3].lobes.sheenColourMap == -1,
+          "Rebase MaterialLobes maps with the other texture slots");
     check(host.nodes[4].parent == 0 && host.nodes[5].parent == 4 && host.nodes[6].parent == 0 &&
               host.nodes[7].parent == 0 && host.nodes[1].world == at(1, 4) &&
               host.nodes[5].world == at(0, 4) && host.nodes[5].local == at(0, 3) &&

@@ -20,9 +20,10 @@ if(TARGET engine-assets)
     if(BUILD_TESTING OR ENGINE_BUILD_SAMPLE)
         find_program(ENGINE_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
         set(ribbon "${CMAKE_CURRENT_BINARY_DIR}/ribbon.rig")
-        add_custom_command(OUTPUT "${ribbon}"
-            COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/ribbon.mjs" "${ribbon}"
-            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs
+        set(lobedRibbon "${CMAKE_CURRENT_BINARY_DIR}/lobed-ribbon.rig")
+        add_custom_command(OUTPUT "${ribbon}" "${lobedRibbon}"
+            COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/ribbon.mjs" "${ribbon}" "${lobedRibbon}"
+            DEPENDS ribbon.mjs pack.mjs ../assets/pack.mjs ../assets/lobes.mjs
             COMMENT "Packing the independent skeletal animation fixture"
             VERBATIM)
         add_custom_target(engine-animation-pack DEPENDS "${ribbon}")
@@ -73,6 +74,8 @@ if(BUILD_TESTING)
             add_dependencies(${test} engine-animation-pack)
             if(component STREQUAL "skinning")
                 add_test(NAME ${test} COMMAND ${test})
+            elseif(component STREQUAL "byte")
+                add_test(NAME ${test} COMMAND ${test} "${ribbon}" "${lobedRibbon}")
             else()
                 add_test(NAME ${test} COMMAND ${test} "${ribbon}")
             endif()
