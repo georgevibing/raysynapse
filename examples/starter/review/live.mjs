@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Saves files in a project while ./dev runs and checks what the running game did with each.
 //   node examples/starter/review/live.mjs <new project folder> [--web] [--out <folder>] [--budget <seconds>]
-// It creates the project, starts ./dev, then saves game.json, models, a shader and C++, good and
-// broken. Every save must end as expected, and a save the game can take must reach the screen
+// It creates the project, starts ./dev, then saves game.json, models, the level, a shader and C++,
+// good and broken. Every save must end as expected, and a save the game can take must reach the screen
 // within the budget, 2 seconds unless given. --web needs Playwright. Set STARTER_PLAYWRIGHT to
 // its folder if it is not installed here. With --out the browser run saves a picture per step.
 import assert from 'node:assert/strict';
@@ -25,6 +25,14 @@ if (options.out) mkdirSync(options.out, { recursive: true });
 
 createProject(project);
 const original = readFileSync(join(project, 'models/robot.glb'));
+const yard = readFileSync(join(project, 'levels/yard.glb'));
+const { KHRLightsPunctual } = await import('@gltf-transform/extensions');
+// The level as Blender would save it again: a crate moved and the lamps brighter.
+async function level(change) {
+  const io = new NodeIO().registerExtensions([KHRLightsPunctual]), doc = await io.readBinary(new Uint8Array(yard));
+  change(doc.getRoot());
+  writeFileSync(join(project, 'levels/yard.glb'), await io.writeBinary(doc));
+}
 
 // A box with a checked texture and a clip that lifts it, for the texture and clip saves.
 async function crate(path, { light = [250, 240, 200], dark = [70, 76, 88], lift = 0.3 } = {}) {
@@ -94,6 +102,15 @@ const steps = [
   ['A damaged model', refused('could not be imported'), () => writeFileSync(join(project, 'models/robot.glb'), original.subarray(0, 3000))],
   ['The Walk clip renamed to Pace', refused('no clip named "Walk"'), () => robot((file) => file.listAnimations().find((clip) => clip.getName() === 'Walk').setName('Pace'))],
   ['The good model again', updated, () => writeFileSync(join(project, 'models/robot.glb'), original)],
+  ['The level with a crate moved and brighter lamps', updated, () => level((root) => {
+    root.listNodes().find((node) => node.getName() === 'Crate.000').setTranslation([-1.5, 0, 1]);
+    for (const node of root.listNodes()) if (node.getExtension('KHR_lights_punctual')?.getType() === 'point') node.getExtension('KHR_lights_punctual').setIntensity(40);
+  })],
+  ['A damaged level', refused('levels/yard\\.glb was not imported'), () => writeFileSync(join(project, 'levels/yard.glb'), yard.subarray(0, 900))],
+  ['A level with a spot cone Blender cannot make', refused('spot "Gate spot" has an inner cone'), () => level((root) => {
+    root.listNodes().find((node) => node.getName() === 'Gate spot').getExtension('KHR_lights_punctual').setInnerConeAngle(0.6);
+  })],
+  ['The good level again', updated, () => writeFileSync(join(project, 'levels/yard.glb'), yard)],
   ['A new model with a texture and a clip, placed twice', updated, async () => {
     await crate(join(project, 'models/crate.glb'));
     json((game) => { game.scene.objects = [{ model: 'crate.glb', at: [-2, 0, -1], size: 1 }, { model: 'crate.glb', at: [2.5, 0, -2], turn: 30, size: 2 }]; });
@@ -173,6 +190,9 @@ try {
       await page.keyboard.press('Digit3');
       await picture('wobble');
     }
+    // A level save keeps the player where it is. The browser reports it.
+    const where = async () => (await page.evaluate(() => globalThis.game.snapshot())).objects.find((object) => object.name === 'player').position;
+    const before = page && label.includes('level') ? await where() : null;
     const mark = text.length;
     await save();
     let outcome = 'as expected', time = null;
@@ -188,6 +208,11 @@ try {
       }
     } catch (error) {
       outcome = `UNEXPECTED: ${error.message}`;
+    }
+    if (before && outcome === 'as expected') {
+      await sleep(300);
+      const after = await where();
+      if (after.some((x, i) => Math.abs(x - before[i]) > 1e-3)) outcome = `MOVED: the player went from ${before} to ${after}`;
     }
     if (outcome !== 'as expected') ++failed;
     rows.push({ label, time, outcome });

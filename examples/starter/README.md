@@ -176,6 +176,17 @@ world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends fo
 
 `world->stage.player(model.object)` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
 
+## Use your own level
+
+The project ships `levels/yard.glb`, which [yard.mjs](yard.mjs) wrote, and `"level": "yard.glb"` in `game.json`. Lay out your own in Blender with linked duplicates (Alt+D), lights and cameras, give an empty the custom property `spawn` = `player`, and export it into `levels/` with **Custom Properties**, **Cameras** and **Punctual Lights** ticked and Lighting Mode **Unitless**. The build prints what the level holds:
+
+```text
+levels/yard.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras
+levels/yard.glb: Crate: 8 placements, 1 draw each
+```
+
+The player starts at the spawn point. Saving the level while `./dev` runs updates the game and keeps the player where it is. A save that cannot be used keeps the last level and shows the reason (`RS-LEVEL-INVALID`). The level's sun replaces the sun in `game.json`. Press C to look through its cameras. [Build a level in Blender](../../docs/levels.md) has the full export settings, light units and limits. Without `"level"` the game shows the tiled ground.
+
 ## Add and remove models during play
 
 The sample keeps its models on a [stage](../../docs/stage.md), which loads, copies, moves, recolours and removes models while the game runs. Nothing is sized ahead. Space in the sample is these lines of [main.cpp](template/main.cpp).

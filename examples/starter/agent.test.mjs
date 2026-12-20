@@ -679,6 +679,7 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const driftedDir = temporary(t);
   const patchedImport = importSrc
     .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
+    .replaceAll("'../../engine/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/level.mjs')).href))
     .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
     .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
     .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");

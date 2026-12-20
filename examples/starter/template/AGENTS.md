@@ -27,6 +27,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
 - [raster.hpp](raster.hpp) — quality presets: sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), shadow map size and bloom.
 - `models/` — `.glb` files (player and scenery). Export walks in place; apply transforms in Blender.
+- `levels/` — `.glb` levels laid out in Blender; `"level"` in [game.json](game.json) picks one. Custom property `spawn` = `player` marks the start. See `docs/levels.md` in the renderer.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
 - `fonts/` — TTF fonts for HUD text.
 - [CMakeLists.txt](CMakeLists.txt) — `GAME_ACTIONS`, extra C++ sources and `engine_stage_material(...)`.

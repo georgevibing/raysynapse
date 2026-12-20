@@ -78,7 +78,7 @@ Copies of a static model share one mesh. The stage keeps them next to each other
 
 | Call | What it does |
 |---|---|
-| `spawn(model, at)` | Adds a copy. `at` is its transform in the world |
+| `spawn(model, at)` | Adds a copy. `at` is its transform in the world. A transform with a negative determinant (a mirror) is drawn facing the right way: the first mirrored copy of a static model adds one reversed set of its indices to `indexBytes`, shared by all its mirrored copies, and `unload` returns it |
 | `move(object, at)` | Places it. The renderer sees continuous motion from the last place |
 | `move(object, at, stage::Motion::teleport)` | Places it without motion blur or reprojection across the jump |
 | `tint(object, {r, g, b})` | Multiplies the colour of every material. `{1, 1, 1}` is the model as made |
@@ -228,7 +228,8 @@ You can keep the same calls to `load`, `spawn`, `play`, `player`, `remove`, `upd
 - Bends, ray tracing and `Quality::materialMaps` cannot be combined with scene edits yet. `Pipeline::edit` throws and names them.
 - A model keeps the shape of its file. Parts cannot be moved separately unless the file animates them.
 - On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used.
-- The stage does not manage lights, cameras, sound or physics.
+- The stage does not manage lights, cameras, sound or physics. A [level](levels.md) brings lights and cameras for your Pipeline and a camera of your own.
+- On a mirrored copy, a normal map's bumps turn the wrong way along one direction (the tangent's handedness is not flipped).
 
 ## Check it
 

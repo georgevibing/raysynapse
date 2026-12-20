@@ -66,16 +66,24 @@ for i in range(1, 4):
     copy.parent = colonnade
     copy.location = (2.0 * i, 0, 1.5)
 
-# Lights in Blender's units: watts for point and spot, W/m² for the sun.
-sun = bpy.data.lights.new('Sun', 'SUN')
+# Lights in Blender's units: watts for point and spot, W/m² for the sun. A light with a node
+# tree exports the colour and strength of its Emission node instead of these, so lights made
+# here use none. docs/levels.md says the same for lights made in the interface.
+def lamp_data(name, kind):
+    data = bpy.data.lights.new(name, kind)
+    data.use_nodes = False
+    return data
+
+
+sun = lamp_data('Sun', 'SUN')
 sun.energy = 3.0
 sun_object = link(bpy.data.objects.new('Sun', sun))
 sun_object.rotation_euler = (math.radians(40), 0, math.radians(30))
-lamp = bpy.data.lights.new('Lamp', 'POINT')
+lamp = lamp_data('Lamp', 'POINT')
 lamp.energy = 100.0
 lamp.color = (1.0, 0.8, 0.6)
 link(bpy.data.objects.new('Lamp', lamp)).location = (0, 0, 2.5)
-spot = bpy.data.lights.new('Spot', 'SPOT')
+spot = lamp_data('Spot', 'SPOT')
 spot.energy = 200.0
 spot.spot_size = math.radians(60)
 spot.spot_blend = 0.2
@@ -114,7 +122,7 @@ bpy.ops.export_scene.gltf(
     export_cameras=True,
     export_lights=True,
     export_extras=True,
-    export_import_convert_lighting_mode='SPEC',
+    export_import_convert_lighting_mode='COMPAT',
     export_animations=False,
     export_gpu_instances=False,
 )

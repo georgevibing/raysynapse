@@ -410,6 +410,8 @@ class RecipeHarness final : public host::Game {
     FollowCamera followCam;
     PlayerControl playerCtrl;
     LevelZone zone;
+    SpawnPoint levelSpawn;
+    std::size_t levelTriggers = 0;
     LevelLoader loader;
     text::Fonts loadFonts;
     text::Fonts::Id loadFont;
@@ -460,6 +462,7 @@ class RecipeHarness final : public host::Game {
     void state(host::StateWriter& out) const override {
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
         if (mode == "loading-state") out.flag("loadingShown", loadingShown);
+        if (mode == "load-a-level") out.flag("spawnFound", levelSpawn.found), out.integer("triggers", std::int64_t(levelTriggers));
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -497,6 +500,8 @@ class RecipeHarness final : public host::Game {
         } else if (mode == "attach-to-hand") {
             if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {0.f, 0.f, 0.f}, 0.f);
             if (extraCopy.slot != UINT32_MAX) (void)attachPropToJoint(*world, player, extraCopy, "HeadJoint");
+        } else if (mode == "load-a-level" && tick == 1) {
+            levelSpawn = findSpawn(*world), levelTriggers = findTriggers(*world, "gate").size();
         } else if (mode == "load-unload-level") {
             const std::array<vec3, 1> pts{{{2.5f, 0.f, -2.f}}};
             if (tick == 1) zone.enter(world->stage, content / "models/robot.pack", pts);
@@ -631,6 +636,10 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
       assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
     } else if (r.id === 'sun-shadow-cascades') {
       assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+    } else if (r.id === 'load-a-level') {
+      assert.equal(state.game.spawnFound, true, 'load-a-level must find the spawn point of the shipped yard');
+      assert.equal(state.game.triggers, 1, 'load-a-level must find the gate trigger');
+      assert.equal(state.level?.name, 'yard.level');
     } else if (r.id === 'loading-state') {
       assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
     } else if (r.id === 'save-screenshot') {
