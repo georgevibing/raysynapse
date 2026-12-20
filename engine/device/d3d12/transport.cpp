@@ -11,6 +11,7 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "targets.hpp"
+#include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -360,6 +361,25 @@ struct Pipeline::Impl {
         detail::MapBudget<d3d12::Bindings, d3d12::FRAME_COUNT> budget;
     };
     std::unique_ptr<MapSets> sets;
+    // The terrain_layers host shader reads each material's layers through the MAPS table.
+    d3d12::TerrainLayerSet terrainLayers;
+    int terrainHost = -1;
+    template <class Emit>
+    void layered(d3d12::List& list, const d3d12::Descriptors& table, std::span<const unsigned> ids, int shader,
+                 Emit&& emit) const {
+        if (shader < 0 || shader != terrainHost) {
+            emit(ids);
+            return;
+        }
+        size_t first = 0;
+        for (size_t i = 1; i <= ids.size(); ++i)
+            if (i == ids.size() || scene.draws[ids[i]].material != scene.draws[ids[first]].material) {
+                const auto material = scene.draws[ids[first]].material;
+                list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(terrainLayers.first(material)));
+                emit(ids.subspan(first, i - first));
+                first = i;
+            }
+    }
     struct WindowImages {
         d3d12::Resource depth;
         std::array<d3d12::Resource, d3d12::COUNT - d3d12::HDR> color;
@@ -480,6 +500,12 @@ struct Pipeline::Impl {
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
+        for (size_t i = 0; i < quality.shaders.size(); ++i)
+            if (quality.shaders[i] == terrainLayersShader) {
+                terrainHost = int(i);
+                terrainLayers.base = firstMaterial;
+                firstMaterial += TerrainLayerSet::DESCRIPTORS;
+            }
         if (quality.atmosphere)
             ++firstMaterial;
         if (quality.alternateRaster) {
@@ -502,6 +528,10 @@ struct Pipeline::Impl {
         auto bindings = render::bindMaterials(scene);
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
+        if (terrainHost >= 0) {
+            terrainLayers.create(context, geometry.compression, terrainLayers.base);
+            terrainLayers.views(*context.gpu.Get(), heap);
+        }
         if (quality.materialMaps) {
             sets = std::make_unique<MapSets>();
             sets->originals = std::move(bindings);
@@ -709,6 +739,8 @@ struct Pipeline::Impl {
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+        if (terrainLayers)
+            terrainLayers.views(*context.gpu.Get(), table);
     }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
@@ -1294,7 +1326,9 @@ struct Pipeline::Impl {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
             detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
-                draw(ids, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                layered(list, active, ids, shader, [&](auto part) {
+                    draw(part, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
+                });
             });
             finish(NORMALS);
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
@@ -1319,7 +1353,9 @@ struct Pipeline::Impl {
         detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, inspect ? host.layers.value() : host.opaque, opaqueStats);
+                });
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
@@ -1331,7 +1367,9 @@ struct Pipeline::Impl {
         detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                draw(run, inspect ? host.layers.value() : host.blended, transparentStats);
+                layered(list, active, run, shader, [&](auto part) {
+                    draw(part, inspect ? host.layers.value() : host.blended, transparentStats);
+                });
             } else {
                 draw(run, inspect ? solid : states.blended, transparentStats);
             }
@@ -1476,6 +1514,22 @@ bool Pipeline::selectResidentMaps(bool enabled) {
         return false;
     sets.hidden = !enabled;
     return true;
+}
+std::uint64_t Pipeline::layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack) {
+    auto& impl = *impl_;
+    impl.requireUsable();
+    const auto bytes = impl.terrainLayers.place(impl.context, material, slot, pack);
+    impl.terrainLayers.views(*impl.context.gpu.Get(), impl.heap);
+    if (impl.views)
+        for (auto& target : impl.views->targets)
+            impl.terrainLayers.views(*impl.context.gpu.Get(), target.heap);
+    impl.context.diagnostics();
+    return bytes;
+}
+std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::uint32_t row, std::uint32_t columns,
+                                     std::uint32_t rows, std::span<const std::uint8_t> rgba) {
+    impl_->requireUsable();
+    return impl_->terrainLayers.paint(impl_->context, slot, column, row, columns, rows, rgba);
 }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);

@@ -69,6 +69,7 @@ Set `DrawStyle::parameters` in the draw policy instead to give two objects with 
 - Pass time through `parameters`. Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
 - `position` and `normal` in a shadow pass describe the same surface point. The view direction is not available there, so a camera-dependent `discard` is not supported.
 - Use up to 16 shaders. Names take lowercase letters, digits and underscores, up to 32 characters.
+- The name `terrain_layers` is reserved for the engine's [terrain layer program](terrain.md#layers). `engine_stage_material` refuses it; stage it with `engine_stage_terrain_layers`.
 - Every shader adds its own GPU programs. With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set `Quality::pageFilter` to another one, name it, for example `FILTERS compact` or `FILTERS soft compact hard`, and also call `engine_stage_page_filters(my_player)` for the stock surfaces.
 - `Effects::filterNormals` still softens fine normal maps, but the extra pass that averages sun highlights inside a pixel runs only on the stock surface. Very fine maps can sparkle more.
 - Vertices move only in a shader staged with `VERTEX`. See [Move the surface](#move-the-surface).
