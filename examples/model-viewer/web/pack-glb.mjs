@@ -18,6 +18,8 @@ import {
   validateGltfCamera,
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
+// A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
+import { gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
@@ -1472,7 +1474,7 @@ function parseMaterial(json, matIndex, warn) {
       throw new Error(`Material "${name}": invalid extensions object`);
     }
     for (const ext of Object.keys(mat.extensions)) {
-      if (ext !== 'KHR_materials_emissive_strength') {
+      if (ext !== 'KHR_materials_emissive_strength' && !LOBE_EXTENSIONS.includes(ext)) {
         warn(
           `Material "${name}" uses unsupported extension "${ext}"; falling back to standard PBR`,
         );
@@ -1517,7 +1519,7 @@ function parseMaterial(json, matIndex, warn) {
       );
     }
   }
-  const hasRequiredMap = requiredBindings.length > 0;
+  let hasRequiredMap = requiredBindings.length > 0;
   if (aoBinding) {
     if (!uvMapping) {
       uvMapping = aoBinding;
@@ -1529,11 +1531,28 @@ function parseMaterial(json, matIndex, warn) {
     }
   }
 
+  // Transmission, volume, ior, sheen, specular and anisotropy, and their maps when they use the
+  // material's UV set and texture transform, or UV0 without a transform when the material has
+  // no other map. Others are listed.
+  const lobeBindings = {};
+  const plain = { texCoord: 0, offset: [0, 0], scale: [1, 1], rotation: 0 };
+  const lobes = gltfLobes(mat.extensions, name, undefined, (info, map) => {
+    const binding = parseTextureBinding(json, info, `${name}.${map.slot}`, warn);
+    if (!sameUvMapping(uvMapping ?? plain, binding)) return -1;
+    uvMapping ??= binding;
+    lobeBindings[map.field] = { binding, srgb: map.kind === 'srgb' };
+    hasRequiredMap = true;
+    return 0; // The pack texture replaces it in packGlb.
+  });
+  for (const slot of lobeTextures(mat.extensions, lobes))
+    warn(`Material "${name}" uses ${slot}, which is not drawn; its factor is used`);
   return {
     name,
     factors: [...base, ...emissive, roughness, metallic, normalScale, cutoff],
     blend,
     both,
+    lobes,
+    lobeBindings,
     opaque,
     baseBinding,
     normalBinding,
@@ -2398,6 +2417,9 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
+  // The optional LOBE chunk of the extension table, as in engine/assets/pack.mjs.
+  const lobes = lobeSection(materials);
+  if (lobes) totalBytes += 16 + lobes.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     totalBytes += 4 + encodedTexNames[i].byteLength + 16;
@@ -2510,7 +2532,15 @@ function serializeScene001({
     writeU32(t.mips.length);
     for (const mip of t.mips) writeBytes(mip);
   }
-  writeU32(0); // extensionCount
+  // Extension table: the optional LOBE chunk when a material has lobes (lobes.mjs).
+  writeU32(lobes ? 1 : 0); // extensionCount
+  if (lobes) {
+    for (let i = 0; i < 4; ++i) out[pos++] = lobes.tag.charCodeAt(i);
+    writeU32(lobes.version);
+    writeU32(lobes.flags);
+    writeU32(lobes.bytes.byteLength);
+    writeBytes(lobes.bytes);
+  }
 
   if (pos !== totalBytes) {
     throw new Error('Internal serialization size mismatch');
@@ -2834,12 +2864,24 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
       }
     }
 
+    let lobes = mat.lobes;
+    if (lobes) {
+      lobes = { ...lobes };
+      for (const [field, { binding, srgb }] of Object.entries(mat.lobeBindings ?? {})) {
+        const spec = getImageSpec(binding.imageIndex);
+        const key = `lobe:${srgb ? 1 : 0}:${spec.index}`;
+        const existing = texturePlanMap.has(key);
+        lobes[field] = scheduleTexture(key, spec.name, spec.width, spec.height, { kind: 'lobe', spec, srgb });
+        if (!existing) addSourceRef(spec.index);
+      }
+    }
     finalMaterials.push({
       name: mat.name,
       factors: mat.factors,
       maps: [albedoId, normalId, ormId],
       blend: mat.blend,
       both: mat.both,
+      ...(lobes ? { lobes } : {}),
     });
   }
 
@@ -2913,6 +2955,12 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
     if (plan.kind === 'albedo') {
       const pixels = await acquirePixels(plan.spec);
       const tex = useAuthoredOrBuildMips(pixels, true, plan.opaque);
+      releasePixels(plan.spec.index);
+      outTextures.push({ name: plan.name, ...tex });
+      recordCost(plan.name, tex, sourceLabel(plan.spec));
+    } else if (plan.kind === 'lobe') {
+      const pixels = await acquirePixels(plan.spec);
+      const tex = useAuthoredOrBuildMips(pixels, plan.srgb, false);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
       recordCost(plan.name, tex, sourceLabel(plan.spec));

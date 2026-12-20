@@ -26,6 +26,9 @@ void psPage(Varying i
 #else
     float alpha=albedo.Sample(wrap,i.uv).a*i.color.a*a.base.a;
     if(alpha<a.surface.w) discard;
+#ifdef LOBE_SHADOW
+    if(lobeShadowCut(a)) discard;
+#endif
 #endif
 }
 

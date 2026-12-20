@@ -2,12 +2,25 @@
 // for the RaySynapse model viewer. Zero external dependencies, zero network access,
 // zero DOM globals, and zero image pixel decoding.
 
+import { gltfLobes, lobeTextures } from './lobes.mjs';
+
 export const REPORT_SCHEMA_VERSION = 1;
+
+// Material lobes, drawn by the viewer with gpu::Quality::lobes. See lobes.mjs.
+const LOBE_EXTENSIONS = Object.freeze({
+  KHR_materials_transmission: 'see-through glass',
+  KHR_materials_volume: 'glass thickness and tint',
+  KHR_materials_ior: 'refraction index',
+  KHR_materials_sheen: 'cloth sheen',
+  KHR_materials_specular: 'specular strength and tint',
+  KHR_materials_anisotropy: 'brushed highlights',
+});
 
 export const SUPPORTED_EXTENSIONS = Object.freeze([
   'KHR_materials_emissive_strength',
   'KHR_texture_transform',
   'KHR_mesh_quantization',
+  ...Object.keys(LOBE_EXTENSIONS),
   'KHR_texture_basisu',
 ]);
 
@@ -86,12 +99,6 @@ const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const PBR_APPROX_EXTENSIONS = new Set([
   'KHR_materials_clearcoat',
-  'KHR_materials_transmission',
-  'KHR_materials_volume',
-  'KHR_materials_ior',
-  'KHR_materials_specular',
-  'KHR_materials_sheen',
-  'KHR_materials_anisotropy',
   'KHR_materials_iridescence',
   'KHR_materials_dispersion',
   'KHR_materials_pbrSpecularGlossiness',
@@ -215,7 +222,7 @@ const FIX_CATALOG = Object.freeze({
     category: 'extension',
     title: 'Approximate advanced material extensions in base PBR',
     action:
-      'Clearcoat, transmission, sheen, specular, volume, unlit, and similar extensions fall back to standard metallic-roughness PBR. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
+      'Clearcoat, iridescence, unlit and similar extensions fall back to standard metallic-roughness PBR. Transmission, volume, IOR, sheen, specular and anisotropy factors draw at Cinematic. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
   }),
   'realize-gpu-instances': Object.freeze({
     severity: 'approximated',
@@ -1381,7 +1388,7 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
       category: 'extension',
       title: 'Advanced PBR material extensions',
       detail:
-        'Optional PBR extensions (clearcoat, transmission, sheen, volume, specular, IOR, etc.) fall back to metallic-roughness PBR.',
+        'Optional PBR extensions (clearcoat, iridescence, dispersion, specular-glossiness) fall back to metallic-roughness PBR.',
       example: cleanName,
       fixId: 'simplify-pbr-extensions',
     });
@@ -1522,6 +1529,15 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMo
       category: 'extension',
       title: 'Emissive strength (KHR_materials_emissive_strength)',
       detail: 'Emissive intensity multiplier is applied to emissiveFactor.',
+    });
+  }
+  for (const [name, what] of Object.entries(LOBE_EXTENSIONS)) {
+    if (!usedSet.has(name) && !requiredSet.has(name)) continue;
+    builder.addItem('supported', {
+      code: `extension.${name.slice('KHR_materials_'.length)}`,
+      category: 'extension',
+      title: `Material lobe (${name})`,
+      detail: `The ${what} factors are drawn. Their textures are not; the factor is used instead.`,
     });
   }
   if (usedSet.has('KHR_texture_transform') || requiredSet.has('KHR_texture_transform')) {
@@ -2044,6 +2060,29 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMo
           'emissiveTexture is not supported by SCENE001; materials fall back to uniform RGB emissiveFactor.',
         example: matName,
         fixId: 'replace-emissive-texture',
+      });
+    }
+    // Lobe maps on the material's UV set and texture transform are drawn, as packGlb does, or
+    // on UV0 without a transform when the material has no other map.
+    const mapping = (info) => {
+      const t = info?.extensions?.KHR_texture_transform;
+      return JSON.stringify([t?.texCoord ?? info?.texCoord ?? 0, t?.offset ?? [0, 0], t?.scale ?? [1, 1], t?.rotation ?? 0]);
+    };
+    const surface = isPlainObject(mat.pbrMetallicRoughness) ? mat.pbrMetallicRoughness : {};
+    const shared = [surface.baseColorTexture, mat.normalTexture, surface.metallicRoughnessTexture].find(isPlainObject) ?? {};
+    let drawnLobes = null;
+    try {
+      drawnLobes = gltfLobes(mat.extensions, matName, undefined, (info) => (mapping(info) === mapping(shared) ? 0 : -1));
+    } catch {
+      drawnLobes = null; // packGlb names the invalid value.
+    }
+    for (const slot of lobeTextures(mat.extensions, drawnLobes)) {
+      builder.addItem('approximated', {
+        code: 'material.lobe_texture',
+        category: 'material',
+        title: 'Material lobe texture',
+        detail: `${sanitizeText(slot, 80)} is not drawn; its factor is used across the material.`,
+        example: matName,
       });
     }
 

@@ -1,11 +1,14 @@
 #include "json.hpp"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <unordered_set>
 
 namespace engine::materials {
 using detail::Json;
 namespace {
+// Lobe fields need version 2: a version 1 document never carried them.
 constexpr auto FORMAT_V2 = "engine.materials.v2";
 constexpr auto FORMAT_PREFIX = "engine.materials.v";
 constexpr auto SNAPSHOT_V2 = "engine.material-snapshot.v2";
@@ -119,6 +122,20 @@ Json fields(const Patch& p) {
     scalar(doc, "albedo", p.albedo);
     scalar(doc, "normal", p.normal);
     scalar(doc, "orm", p.orm);
+    const auto colour = [&](const char* id, const std::optional<glm::vec3>& v) {
+        if (v)
+            doc[id] = {v->r, v->g, v->b};
+    };
+    scalar(doc, "transmission", p.transmission);
+    scalar(doc, "ior", p.ior);
+    scalar(doc, "thickness", p.thickness);
+    colour("attenuationColour", p.attenuationColour);
+    if (p.attenuationDistance) // 0 means infinite, as in the scene pack.
+        doc["attenuationDistance"] = std::isinf(*p.attenuationDistance) ? 0.f : *p.attenuationDistance;
+    colour("sheenColour", p.sheenColour);
+    scalar(doc, "sheenRoughness", p.sheenRoughness);
+    scalar(doc, "specular", p.specular);
+    colour("specularColour", p.specularColour);
     return doc;
 }
 
@@ -150,8 +167,19 @@ Json detail::parse(std::string_view text, size_t maxBytes) {
     });
 }
 
+// Every field, lobes included, for the editor panel.
 Json detail::values(const Surface& value) {
-    return fields(Patch::complete(value));
+    auto p = Patch::complete(value);
+    p.transmission = value.transmission;
+    p.ior = value.ior;
+    p.thickness = value.thickness;
+    p.attenuationColour = value.attenuationColour;
+    p.attenuationDistance = value.attenuationDistance;
+    p.sheenColour = value.sheenColour;
+    p.sheenRoughness = value.sheenRoughness;
+    p.specular = value.specular;
+    p.specularColour = value.specularColour;
+    return fields(p);
 }
 
 Patch detail::patch(const Json& value) {
@@ -195,6 +223,25 @@ Patch detail::patch(const Json& value) {
             result.normal = v.get<std::string>();
         else if (id == "orm")
             result.orm = v.get<std::string>();
+        else if (id == "transmission")
+            result.transmission = number(v);
+        else if (id == "ior")
+            result.ior = number(v);
+        else if (id == "thickness")
+            result.thickness = number(v);
+        else if (id == "attenuationColour")
+            result.attenuationColour = vector<3>(v);
+        else if (id == "attenuationDistance") {
+            const auto d = number(v);
+            result.attenuationDistance = d == 0 ? std::numeric_limits<float>::infinity() : d;
+        } else if (id == "sheenColour")
+            result.sheenColour = vector<3>(v);
+        else if (id == "sheenRoughness")
+            result.sheenRoughness = number(v);
+        else if (id == "specular")
+            result.specular = number(v);
+        else if (id == "specularColour")
+            result.specularColour = vector<3>(v);
         else
             throw std::invalid_argument("Unknown material property: " + id);
     }
@@ -262,14 +309,23 @@ Library readMaterials(const Json& doc, const Scope& expected, bool complete, uin
             props.erase("extensions");
         }
         if (complete) {
-            require(props.size() == 15, "Incomplete material snapshot");
-            library.define(name, detail::patch(props));
+            require(props.size() >= 15, "Incomplete material snapshot");
+            const auto values = detail::patch(props);
+            require(version >= 2 || !values.hasLobes(), "Material lobe fields need engine.material-snapshot.v2");
+            require(values.base && values.emissive &&
+                        values.roughness && values.metallic && values.normalScale && values.coat &&
+                        values.anisotropy && values.rotation && values.alpha && values.cutoff &&
+                        values.doubleSided && values.unlit && values.albedo && values.normal && values.orm,
+                    "Incomplete material snapshot");
+            library.define(name, values);
             continue;
         }
         const auto parent = props.value("extends", std::string{});
         require(!props.contains("extends") || !parent.empty(), "Empty parent ID");
         props.erase("extends");
-        library.define(name, detail::patch(props), parent);
+        const auto values = detail::patch(props);
+        require(version >= 2 || !values.hasLobes(), "Material lobe fields need engine.materials.v2");
+        library.define(name, values, parent);
     }
     library.validateAll();
     return library;

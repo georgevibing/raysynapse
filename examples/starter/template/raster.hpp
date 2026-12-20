@@ -3,6 +3,8 @@
 
 #include <engine/device/pipeline.hpp>
 
+#include <algorithm>
+
 namespace raster {
 // Set true to reserve both profiles at startup and switch with Enter.
 inline constexpr bool switchQuality = false;
@@ -79,6 +81,25 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
     q.screenReflections = !switchQuality && level().reflections; // Nor can reflections.
     return q;
+}
+// Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
+// Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
+// about 8 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
+inline bool wantsLobes(const engine::render::Scene& scene) {
+    return !switchQuality && host::preset != host::Preset::low &&
+           std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
+}
+inline bool lobesBuilt = false; // Whether the last quality() turned them on.
+inline engine::gpu::Quality quality(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
+    auto q = quality(sky);
+    q.lobes = lobesBuilt = wantsLobes(scene);
+    return q;
+}
+// True when a model saved while the game runs brings the first lobed material. The game then
+// starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
+// the scene copy until the next restart.
+inline bool needsLobes(const engine::render::Scene& scene) {
+    return !lobesBuilt && wantsLobes(scene);
 }
 // The effects a level asks for. main.cpp sets the rest each frame.
 inline engine::gpu::Effects effects() {

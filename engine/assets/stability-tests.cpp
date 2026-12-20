@@ -2,13 +2,17 @@
 #include "../render/renderer.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -67,6 +71,104 @@ std::vector<std::byte> withExtension(const std::vector<std::byte>& v2Pack, std::
     appendU32(out, static_cast<uint32_t>(payload.size()));
     out.insert(out.end(), payload.begin(), payload.end());
     return out;
+}
+
+// A LOBE chunk payload, version 1, for material 0: transmission 1, the other factors stock and
+// no maps. The layout is engine/assets/lobes.mjs lobeSection.
+std::vector<std::byte> lobePayload(float transmission = 1.f, int32_t transmissionMap = -1) {
+    std::vector<std::byte> out;
+    appendU32(out, 1u); // records
+    appendU32(out, 0u); // material
+    const std::array<float, 17> factors{transmission, 1.5f, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0};
+    for (float f : factors)
+        appendU32(out, std::bit_cast<uint32_t>(f));
+    appendU32(out, static_cast<uint32_t>(transmissionMap));
+    for (int i = 0; i < 5; ++i)
+        appendU32(out, 0xffffffffu);
+    return out;
+}
+
+// The LOBE chunk (version 1): loads into Material::lobes; read as an unknown tag (a reader
+// without lobes) or with a newer version it is skipped, counted and the base material drawn;
+// damaged chunks are refused naming the file, the chunk, its version and the rebuild command.
+void testLobeChunk(const std::vector<std::byte>& bytes) {
+    const auto payload = lobePayload();
+    const auto pack = withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, payload);
+    PackInfo info;
+    const auto lobed = loadScene(pack, {.validateSurface = true, .info = &info});
+    check(info.skippedOptionalExtensions == 0 && lobed.materials[0].lobes.transmission == 1.f &&
+              lobed.materials[0].lobes.active(),
+          "LOBE v1 chunk did not load into Material::lobes");
+    // A reader without lobes support takes the unknown-tag path: skipped, counted, base material.
+    for (const auto& [tag, version, flags] : {std::tuple{"XOBE", 1u, 0u}, std::tuple{"LOBE", 2u, 0u}}) {
+        PackInfo skipped;
+        const auto base = loadScene(withExtension(bytes, tag, version, flags, payload), {.info = &skipped});
+        check(skipped.skippedOptionalExtensions == 1 && !base.materials[0].lobes.active() &&
+                  base.materials[0].lobes == engine::render::MaterialLobes{},
+              "An unread optional LOBE chunk must be skipped, counted and leave the base material");
+    }
+    // The known version is read even when marked required; a required newer version is refused.
+    (void)loadScene(withExtension(bytes, "LOBE", 1u, ExtensionFlag::required, payload));
+    {
+        const auto err = expectFailure(
+            [&] { (void)loadScene(withExtension(bytes, "LOBE", 2u, ExtensionFlag::required, payload),
+                                  {.sourceName = "future.pack"}); },
+            "required LOBE v2");
+        for (const auto* needle : {"future.pack", "'LOBE' v2", "compile.mjs"})
+            checkContains(err, needle, "required LOBE v2");
+    }
+    const auto refused = [&](const std::vector<std::byte>& damaged, std::string_view why, const char* context) {
+        const auto err = expectFailure([&] { (void)loadScene(damaged, {.sourceName = "glass.pack"}); }, context);
+        for (const auto needle : {std::string_view("glass.pack"), std::string_view("'LOBE' v1"),
+                                  std::string_view("compile.mjs"), why})
+            checkContains(err, needle, context);
+    };
+    // Truncated: the chunk says 3 bytes, shorter than its record count.
+    refused(withExtension(bytes, "LOBE", 1u, 0, std::span(payload).first(3)), "shorter than its record count",
+            "LOBE truncated");
+    // A record cut short: the length no longer matches the records.
+    refused(withExtension(bytes, "LOBE", 1u, 0, std::span(payload).first(payload.size() - 4)),
+            "length does not match", "LOBE short record");
+    // Length past the file.
+    {
+        auto past = pack;
+        writeU32(past, pack.size() - payload.size() - 4, static_cast<uint32_t>(payload.size() + 64));
+        refused(past, "longer than the file", "LOBE length past the file");
+    }
+    // A map index past the texture count; the last texture is the control.
+    const auto textures = static_cast<int32_t>(lobed.textures.size());
+    refused(withExtension(bytes, "LOBE", 1u, 0, lobePayload(1.f, textures)), "past the texture count",
+            "LOBE map index");
+    if (textures > 0)
+        check(loadScene(withExtension(bytes, "LOBE", 1u, 0, lobePayload(1.f, textures - 1)))
+                      .materials[0].lobes.transmissionMap == textures - 1,
+              "The last texture is a valid lobe map");
+    // NaN and out-of-range factors fail lobes::validate, named by the material and field.
+    refused(withExtension(bytes, "LOBE", 1u, 0, lobePayload(std::numeric_limits<float>::quiet_NaN())),
+            "MaterialLobes::transmission", "LOBE NaN factor");
+    refused(withExtension(bytes, "LOBE", 1u, 0, lobePayload(2.f)), "MaterialLobes::transmission",
+            "LOBE factor out of range");
+    // Record count 0 and a material index past the materials.
+    {
+        auto none = payload;
+        writeU32(none, 0, 0u);
+        refused(withExtension(bytes, "LOBE", 1u, 0, none), "invalid record count", "LOBE zero records");
+        auto far = payload;
+        writeU32(far, 4, 4096u);
+        refused(withExtension(bytes, "LOBE", 1u, 0, far), "past the material count", "LOBE material index");
+    }
+    // Two LOBE v1 chunks.
+    {
+        auto twice = pack;
+        writeU32(twice, bytes.size() - 4, 2u);
+        for (char c : std::string_view("LOBE"))
+            twice.push_back(static_cast<std::byte>(c));
+        appendU32(twice, 1u);
+        appendU32(twice, 0u);
+        appendU32(twice, static_cast<uint32_t>(payload.size()));
+        twice.insert(twice.end(), payload.begin(), payload.end());
+        refused(twice, "repeated chunk", "LOBE repeated");
+    }
 }
 
 void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<std::byte>& bytes) {
@@ -217,6 +319,9 @@ void fuzzScenePack(const std::vector<std::byte>& valid) {
             }
             for (const auto idx : scene.indices)
                 check(idx < scene.vertices.size(), "Fuzz index out of range");
+            for (const auto& material : scene.materials)
+                for (const int map : material.lobes.maps())
+                    check(map >= -1 && map < static_cast<int>(scene.textures.size()), "Fuzz lobe map out of range");
         } catch (const std::runtime_error&) {
             // Expected rejection.
         }
@@ -284,6 +389,8 @@ int main(int argc, char** argv) try {
     fuzzScenePack(bytes);
     const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
     fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
+    testLobeChunk(bytes);
+    fuzzScenePack(withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, lobePayload()));
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

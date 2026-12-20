@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
+import { lobeSection } from './lobes.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { TOOL_REVISION };
@@ -147,6 +148,7 @@ function emit(
 
   assert.equal(endianness(), 'LE');
   assert(version === 1 || version === 2, 'Unsupported scene pack version');
+  assert(version >= 2 || !materials.some((m) => m.lobes), 'Material lobes need a SCENE002 pack: version 1 has no extension table');
   assert.equal(Buffer.byteLength(magic), 8, 'Expected eight magic bytes');
   write(Buffer.from(magic));
   if (version >= 2) {
@@ -204,9 +206,14 @@ function emit(
   }
   for (const source of textures) image(typeof source === 'function' ? source() : source);
   if (version >= 2) {
-    assert(Array.isArray(extensions) && extensions.length <= 64, 'Invalid extensions list');
-    uints(extensions.length);
-    for (const ext of extensions) {
+    assert(Array.isArray(extensions), 'Invalid extensions list');
+    // Material lobes travel as the optional LOBE chunk (engine/assets/lobes.mjs).
+    const lobes = lobeSection(materials);
+    assert(!lobes || !extensions.some((ext) => ext.tag === 'LOBE'), 'The LOBE extension is written from materials');
+    const chunks = lobes ? [lobes, ...extensions] : extensions;
+    assert(chunks.length <= 64, 'Invalid extensions list');
+    uints(chunks.length);
+    for (const ext of chunks) {
       const tag = Buffer.from(ext.tag ?? '', 'ascii');
       assert.equal(tag.length, 4, 'Extension tag must be four ASCII bytes');
       for (const byte of tag) assert(byte >= 0x21 && byte <= 0x7e, 'Invalid extension tag byte');

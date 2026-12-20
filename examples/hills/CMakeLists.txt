@@ -28,6 +28,7 @@ engine_stage_hud(hills)
 engine_stage_skinning(hills)
 engine_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
 engine_stage_terrain_layers(hills) # Textured ground layers (Pipeline::setTerrainLayers).
+engine_stage_lobes(hills) # HILLS=glass: the glass pane (Quality::lobes on Medium and High).
 
 # The starter's robot, imported by the build.
 find_program(HILLS_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

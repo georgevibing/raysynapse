@@ -1,12 +1,14 @@
 // Offline conversion of a default glTF scene to a rig and shared mesh payload.
 import assert from 'node:assert/strict';
 import { statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { NodeIO, Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { decodeJPEG, interleave, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
+import { decodeJPEG, drawableLobeMap, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
+import { gltfLobes } from '../assets/lobes.mjs';
 import {
   compressMipsToUastc,
   describeTextureCost,
@@ -114,7 +116,7 @@ function deltas(target, first, count) {
   return storage.slice(0, length);
 }
 
-function geometry(root, bones, ids, preserveMaterial) {
+function geometry(root, bones, ids, preserveMaterial, file) {
   const bindings = [],
     morphs = [],
     draws = [],
@@ -202,8 +204,16 @@ function geometry(root, bones, ids, preserveMaterial) {
       Number(m?.getAlphaMode() === 'BLEND'),
       Number(m?.getDoubleSided() ?? false),
     ];
+    // Transmission, volume, ior, sheen, specular and anisotropy factors and their maps on UV0
+    // without a transform. Null when neutral. The sheen and specular colours are sRGB images
+    // ('base'), the others linear ('orm'). A map on another UV set stays -1 and is listed.
+    const resolve = (_, entry) => {
+      const found = drawableLobeMap(m, entry);
+      return found ? map(found.texture, found.info, entry.kind === 'srgb' ? 'base' : 'orm', fine) : -1;
+    };
+    const lobes = m ? gltfLobes(lobeExtensionJson(m), name, file, resolve) : null;
     materials.set(m, surfaces.length);
-    surfaces.push({ source: m, name, factors, slots });
+    surfaces.push({ source: m, name, factors, slots, lobes });
     return surfaces.length - 1;
   }
   for (const { node } of bones) {
@@ -383,6 +393,7 @@ export async function compileRig(input, output, options = {}) {
     bones,
     ids,
     preserveMaterial,
+    typeof input === 'string' ? basename(input) : undefined,
   );
   // Only compiled clips count. Source channels may all point outside this scene.
   if (options.requireClip)
@@ -420,12 +431,13 @@ export async function compileRig(input, output, options = {}) {
       min: draw.min,
       max: draw.max,
     })),
-    materials: surfaces.map(({ name, factors, slots }) => ({
+    materials: surfaces.map(({ name, factors, slots, lobes }) => ({
       name,
       factors,
       maps: slots.slice(0, 3),
       blend: !!slots[3],
       both: !!slots[4],
+      ...(lobes ? { lobes } : {}),
     })),
     vertices: draws.map((draw) => draw.vertex),
     indices: draws.map((draw) => draw.index),

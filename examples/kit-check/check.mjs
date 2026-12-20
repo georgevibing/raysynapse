@@ -7,6 +7,9 @@
 //   node check.mjs --exposure <capture directory from kit-check --exposure>
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
+// Material lobes against the CPU references written by kit-check --lobes:
+//   node check.mjs --lobes <directory>
+//   node check.mjs --lobes --web <player folder> <new directory> <native lobes directory>
 // Thin detail in motion under temporal antialiasing against a converged reference. See temporal.mjs.
 //   node check.mjs --temporal <capture directory from kit-check --temporal>
 //   node check.mjs --temporal --web <player folder> <new directory>
@@ -34,6 +37,7 @@ import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
 import { checkTemporal, W, H, MARGIN, EVENT } from './temporal.mjs';
 import { reach } from './reach.mjs';
+import { checkLobes } from './lobes.mjs';
 import { checkReceiver } from './receiver.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
@@ -187,6 +191,27 @@ async function captureExposure(player, out, kind = 'exposure') {
       steps.push(step);
     }
     writeFileSync(join(out, `${kind}.json`), JSON.stringify({ steps }));
+  } finally {
+    await close();
+  }
+}
+
+// Material lobe frames from the browser. The CPU references come from a native run.
+async function captureLobes(player, out) {
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    await open(page, '?lobes');
+    console.log('lobes', JSON.stringify(await page.evaluate(() => window.ready)));
+    const names = await page.evaluate(() => window.lobes.names());
+    for (const [i, name] of names.entries()) {
+      await page.evaluate((step) => window.lobes.draw(step), i);
+      writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
+    }
+    writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
+    const errors = await page.evaluate(() => window.errors);
+    if (errors.length) throw Error(errors.join('\n'));
   } finally {
     await close();
   }
@@ -509,7 +534,11 @@ function temporal(dir, strict = true) {
 const args = process.argv.slice(2);
 const gates = args.includes('--gates') ? 'gates' : true;
 if (gates === 'gates') args.splice(args.indexOf('--gates'), 1);
-if (args[0] === '--occlusion') {
+if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
+else if (args[0] === '--lobes' && args[1] === '--web' && args.length === 5) {
+  await captureLobes(args[2], args[3]);
+  checkLobes(args[3], args[4]);
+} else if (args[0] === '--occlusion') {
   const { captureOcclusion, occlusion } = await import('./occlusion.mjs');
   if (args[1] === '--web' && args.length === 4) await captureOcclusion(args[2], args[3], serve);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --occlusion [--web <player folder>] <directory>');
@@ -548,4 +577,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');

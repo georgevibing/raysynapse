@@ -75,6 +75,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `glm::vec4 parameters{0}` — Four host-defined floats passed to custom surface shaders.
 - `float displacement = 0` — Farthest a host shader's materialVertex moves any vertex of this material, in mesh units: the space the function works in, before the draw's world transform. 0 means it does not move. At most maxDisplacement.
 - `static constexpr float maxDisplacement = 1.e4f`
+- `MaterialLobes lobes{}` — Transmission, volume, sheen, specular, ior and glTF anisotropy.
 - `glm::vec4 surfaceFactors() const`
 - `void checkDisplacement() const` — Throws std::invalid_argument naming the material when displacement is negative, not finite or above maxDisplacement.
 

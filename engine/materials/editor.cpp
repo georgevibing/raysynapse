@@ -39,6 +39,22 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Finish", "anisotropy", "Anisotropy");
     add("Finish", "rotation", "Brush angle (rad)", -3.141593f, 3.141593f, .001f);
     add("Finish", "normalScale", "Normal strength", 0, 8);
+    // render::MaterialLobes. Drawn with gpu::Quality::lobes. The brush above is the stock one.
+    add("Glass, cloth and tint", "transmission", "Transmission");
+    add("Glass, cloth and tint", "ior", "Index of refraction", 1, 5);
+    add("Glass, cloth and tint", "thickness", "Thickness (mesh units, 0 thin)", 0, 1000);
+    add("Glass, cloth and tint", "attenuationColour", "Red after distance", 0, 1, .001f, 0);
+    add("Glass, cloth and tint", "attenuationColour", "Green after distance", 0, 1, .001f, 1);
+    add("Glass, cloth and tint", "attenuationColour", "Blue after distance", 0, 1, .001f, 2);
+    add("Glass, cloth and tint", "attenuationDistance", "Attenuation distance (m, 0 none)", 0, 1000);
+    add("Glass, cloth and tint", "sheenColour", "Sheen red", 0, 1, .001f, 0);
+    add("Glass, cloth and tint", "sheenColour", "Sheen green", 0, 1, .001f, 1);
+    add("Glass, cloth and tint", "sheenColour", "Sheen blue", 0, 1, .001f, 2);
+    add("Glass, cloth and tint", "sheenRoughness", "Sheen roughness");
+    add("Glass, cloth and tint", "specular", "Specular strength");
+    add("Glass, cloth and tint", "specularColour", "Specular red", 0, 1, .001f, 0);
+    add("Glass, cloth and tint", "specularColour", "Specular green", 0, 1, .001f, 1);
+    add("Glass, cloth and tint", "specularColour", "Specular blue", 0, 1, .001f, 2);
     add("Emission", "emissive", "Red emission", 0, 65504, .01f, 0);
     add("Emission", "emissive", "Green emission", 0, 65504, .01f, 1);
     add("Emission", "emissive", "Blue emission", 0, 65504, .01f, 2);

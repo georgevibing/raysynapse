@@ -13,6 +13,7 @@
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "lobes.hpp"
 #include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
@@ -98,10 +99,15 @@ struct StudioTimestamps {
 };
 #endif
 
-// With ambient occlusion the signature ends with its field, at root parameter *field.
-ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky,
+// With Quality::lobes each material table also holds the six lobe maps, t0-t5 in space 2:
+// the scene colour table (t10 on) is unbounded. With ambient occlusion the signature ends with
+// its field, at root parameter *field (t5 in space 1).
+ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
                                                bool occlusion, UINT* field, bool reflect = false) {
-    const D3D12_DESCRIPTOR_RANGE material{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
+    const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 0, 2, 3}};
+    const auto& material = materialRanges[0];
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
     D3D12_ROOT_PARAMETER draw{};
@@ -142,6 +148,8 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     // Photometric programs without atmosphere read the volumetric fog, or a header that says off.
     // Programs that read the occlusion field take it last.
     std::vector<D3D12_ROOT_PARAMETER> chosen(params.begin(), params.begin() + std::ptrdiff_t(count));
+    if (lobes)
+        chosen[MATERIAL].DescriptorTable = {UINT(materialRanges.size()), materialRanges.data()};
     if (physical && !sky) {
         chosen.push_back(srv(8));
         chosen.back().Descriptor.RegisterSpace = 1;
@@ -212,8 +220,8 @@ struct TransportStates {
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
         const bool reflect = quality.screenReflections; // Validated: photometric raster without atmosphere.
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.ambientOcclusion, &occlusionField,
-                                  reflect);
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion,
+                                  &occlusionField, reflect);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         if (reflect) {
             reflectTable = fogVolume + 1;
@@ -353,6 +361,47 @@ struct TransportStates {
                 }
             }
         }
+        if (quality.lobes) {
+            // Last host slot. Its sun map and shadow page programs thin out the shadow of a
+            // transmissive surface. Lobes refuse ray tracing, so the sun map exists.
+            auto& lobed = hosts.emplace_back();
+            const Shader lightVs(dir / "light-vs.dxil"), lightPs(dir / "lobes-light-ps.dxil");
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), lightVs, lightPs.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                lobed.light[side] = build(ctx, desc);
+            }
+            if (pages) {
+                const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "lobes-page-ps.dxil");
+                for (size_t side = 0; side < 2; ++side) {
+                    auto depth = graphics(mesh.Get(), pageVs, pagePs.code(), side != 0);
+                    depth.NumRenderTargets = 0;
+                    depth.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                    lobed.caster[side] = build(ctx, depth);
+                }
+            }
+            // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
+            // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
+            const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
+            const Shader surface(dir / ("lobes-" + lobePass + "-ps.dxil"));
+            if (quality.layerInspection)
+                lobed.layers.emplace();
+            for (size_t side = 0; side < 2; ++side) {
+                auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                desc.NumRenderTargets = 2;
+                desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+                desc.SampleDesc.Count = samples;
+                if (quality.reversedDepth)
+                    desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                desc.RasterizerState.MultisampleEnable = samples > 1;
+                lobed.opaque[side] = build(ctx, desc);
+                lobed.blended[side] = build(ctx, blend(desc));
+                if (lobed.layers)
+                    (*lobed.layers)[side] = build(ctx, countLayers(desc));
+            }
+        }
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
         const D3D12_DESCRIPTOR_RANGE air{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 3, 0, 0};
         const std::array params{descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 0), table(inputs), table(air)};
@@ -413,6 +462,9 @@ struct Pipeline::Impl {
                 emit(ids.subspan(first, i - first));
                 first = i;
             }
+        // Give MAPS back to the pass: lobed programs read the scene-colour copy there.
+        if (colour)
+            list.SetGraphicsRootDescriptorTable(d3d12::MAPS, table.gpu(colour->srv));
     }
     struct WindowImages {
         d3d12::Resource depth;
@@ -457,6 +509,10 @@ struct Pipeline::Impl {
     }
 #endif
     d3d12::Resource environment, localData, atmosphere;
+    // Quality::lobes: the opaque scene colour behind transmissive surfaces, and their program.
+    std::unique_ptr<d3d12::SceneColour> colour;
+    int lobeProgram = -1;
+    std::vector<unsigned> held; // Transmissive draws waiting for the copy.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
@@ -542,6 +598,11 @@ struct Pipeline::Impl {
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
+        if (quality.lobes) {
+            colour = std::make_unique<d3d12::SceneColour>();
+            colour->srv = firstMaterial;
+            firstMaterial += d3d12::SceneColour::VIEWS;
+        }
         if (quality.screenReflections) {
             reflectBase = firstMaterial;
             firstMaterial += 4;
@@ -573,8 +634,10 @@ struct Pipeline::Impl {
             }
         }
         auto bindings = render::bindMaterials(scene);
+        const auto lobeMaps = quality.lobes ? render::bindLobeMaps(scene) : std::vector<render::LobeMaps>{};
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
-        geometry.upload(context, heap, scene, bindings, {.reserved = firstMaterial, .hitRecords = trace});
+        geometry.upload(context, heap, scene, bindings,
+                        {.reserved = firstMaterial, .hitRecords = trace, .lobes = lobeMaps});
         if (terrainHost >= 0) {
             terrainLayers.create(context, geometry.compression, terrainLayers.base);
             terrainLayers.views(*context.gpu.Get(), heap);
@@ -616,7 +679,15 @@ struct Pipeline::Impl {
             skins.create(context, config.shaderDirectory, *quality.skinning, scene);
         }
         const UINT profiles = alternate ? 2 : 1;
-        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, FRAME_COUNT + profiles * COUNT);
+        rtvs.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                    FRAME_COUNT + profiles * COUNT + (colour ? d3d12::SceneColour::TARGETS : 0));
+        if (colour) {
+            colour->rtv = FRAME_COUNT + profiles * COUNT;
+            colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
+            colour->views(context, heap);
+            colour->targets(context, rtvs);
+            lobeProgram = int(primary.states.hosts.size()) - 1;
+        }
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + quality.shadowPages);
         if (quality.shadowPages)
             allocatePages(quality.shadowPages, quality.pageSize);
@@ -798,6 +869,8 @@ struct Pipeline::Impl {
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
+        if (colour)
+            colour->views(context, table);
         if (terrainLayers)
             terrainLayers.views(*context.gpu.Get(), table);
     }
@@ -807,13 +880,14 @@ struct Pipeline::Impl {
         // A monitor's own view keeps the scene textures, so it never samples its attachment.
         const bool monitors = target.shape.material == UINT32_MAX;
         for (const auto m : materials)
-            for (UINT j = 0; j < 3; ++j) {
+            for (UINT j = 0; j < geometry.stride; ++j) {
                 ID3D12Resource* feed = nullptr;
                 if (monitors && j == 0)
                     for (const auto& other : views->targets)
                         if (other.shape.material == m)
                             feed = other.images[TargetView::COLOR].Get();
-                context.gpu->CreateShaderResourceView(feed ? feed : geometry.textures.at(bound[m][j]).Get(),
+                const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
+                context.gpu->CreateShaderResourceView(feed ? feed : geometry.textures.at(image).Get(),
                                                       feed ? &albedo : nullptr,
                                                       target.heap.cpu(geometry.materialOffset[m] + j));
             }
@@ -897,6 +971,20 @@ struct Pipeline::Impl {
         for (UINT i = HDR; i < COUNT; ++i)
             next.color[i - HDR] = makeColor(w, h, i == HDR || i == MOTION ? samples : 1);
     }
+    // Grow the shared transmission copy to cover a view. Drains the queue only when it grows.
+    void growColour(unsigned w, unsigned h) {
+        if (!colour || colour->fits(w, h))
+            return;
+        context.drain();
+        colour->allocate(context, w, h);
+        colour->views(context, heap);
+        colour->targets(context, rtvs);
+        if (views)
+            for (const auto& target : views->targets)
+                colour->views(context, target.heap);
+        if (sets && sets->budget.active())
+            colour->views(context, sets->budget.active()->heap);
+    }
     void windowViews(const Raster& set) {
         using namespace d3d12;
         depthStencilView(*context.gpu.Get(), *set.window.depth.Get(), dsv.cpu(set.dsv));
@@ -936,6 +1024,7 @@ struct Pipeline::Impl {
                           *primary.window.color[HISTORY1 - HDR].Get(), *windowPyramid.Get(), w, h);
         }
         windowViews(primary);
+        growColour(w, h);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -1004,6 +1093,8 @@ struct Pipeline::Impl {
             throw std::length_error("Too many materials for this number of pipeline render targets");
         const auto samples = primary.profile.sceneSamples;
         const auto bytes = checkTargetMemory(context, list, samples);
+        for (const auto& shape : list)
+            growColour(shape.width, shape.height);
 
         // Build the whole replacement first. A failure here leaves the current set intact.
         std::vector<UINT> feeds(offsets.size(), UINT32_MAX);
@@ -1024,10 +1115,11 @@ struct Pipeline::Impl {
             // A monitor's own view keeps the scene textures, so it never samples its attachment.
             const bool monitors = target.shape.material == UINT32_MAX;
             for (UINT m = 0; m < offsets.size(); ++m)
-                for (UINT j = 0; j < 3; ++j) {
+                for (UINT j = 0; j < geometry.stride; ++j) {
                     const bool feed = monitors && j == 0 && feeds[m] != UINT32_MAX;
+                    const auto image = j < 3 ? bound[m][j] : geometry.lobeMaps.at(m)[j - 3];
                     auto* source = feed ? next[feeds[m]].images[TargetView::COLOR].Get()
-                                        : geometry.textures.at(bound[m][j]).Get();
+                                        : geometry.textures.at(image).Get();
                     context.gpu->CreateShaderResourceView(source, feed ? &albedo : nullptr,
                                                           target.heap.cpu(offsets[m] + j));
                 }
@@ -1348,6 +1440,10 @@ struct Pipeline::Impl {
                                                                               : localData->GetGPUVirtualAddress());
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+        if (colour)
+            list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+        const bool needColour = colour && (detail::anyTransmissive(packet.opaque, scene) ||
+                                           detail::anyTransmissive(packet.transparent, scene));
         // Screen-space reflections read the history the previous frame of this view wrote.
         const bool reflecting = reflect.ready() && effects.reflections > 0;
         if (reflect.ready()) {
@@ -1382,6 +1478,8 @@ struct Pipeline::Impl {
                     list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
                     if (atmosphere)
                         list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
+                    if (colour)
+                        list.SetGraphicsRootDescriptorTable(MAPS, table.gpu(colour->srv));
                     // Every bound table must lie in the heap that is set, also one these draws
                     // do not read.
                     if (reflect.ready())
@@ -1398,7 +1496,7 @@ struct Pipeline::Impl {
                     list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
-                    detail::splitShaders(update.draws, scene, custom, [&](auto ids, int shader) {
+                    detail::splitShaders(update.draws, scene, custom, lobeProgram, [&](auto ids, int shader) {
                         drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster);
                     });
                 }
@@ -1439,7 +1537,7 @@ struct Pipeline::Impl {
         } else {
             viewport(list, resolution, resolution);
             start(NORMALS, 1, glm::vec4(0));
-            detail::splitShaders(packet.shadows[0], scene, custom, [&](auto ids, int shader) {
+            detail::splitShaders(packet.shadows[0], scene, custom, lobeProgram, [&](auto ids, int shader) {
                 layered(list, active, ids, shader, [&](auto part) {
                     draw(part, shader < 0 ? states.light : states.hosts[size_t(shader)].light);
                 });
@@ -1466,12 +1564,14 @@ struct Pipeline::Impl {
         const auto& cutouts = inspect ? states.maskedLayers : states.masked;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        detail::splitShaders(packet.opaque, scene, custom, [&](auto run, int shader) {
+        detail::splitShaders(packet.opaque, scene, custom, lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                layered(list, active, run, shader, [&](auto part) {
-                    draw(part, inspect ? host.layers.value() : host.opaque, opaqueStats);
-                });
+                const auto& chosen = inspect ? host.layers.value() : host.opaque;
+                if (shader == lobeProgram && needColour)
+                    detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
+                else
+                    layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
@@ -1480,7 +1580,19 @@ struct Pipeline::Impl {
         });
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, reverse);
-        detail::splitShaders(packet.transparent, scene, custom, [&](auto run, int shader) {
+        if (needColour) {
+            // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
+            colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
+                           active.gpu(raster->srv + HDR), viewWidth, viewHeight, active, rtvs, MATERIAL, DRAW);
+            const auto first = rtv(HDR);
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            viewport(list, viewWidth, viewHeight);
+            const auto& host = states.hosts[size_t(lobeProgram)];
+            draw(held, inspect ? host.layers.value() : host.opaque, opaqueStats);
+            held.clear();
+        }
+        detail::splitShaders(packet.transparent, scene, custom, lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 layered(list, active, run, shader, [&](auto part) {
@@ -1536,9 +1648,9 @@ struct Pipeline::Impl {
                 reflect.record(list, outputSlot, historyWrite, feedback, prefiltered);
                 list.SetDescriptorHeaps(1, heaps);
             }
-            const bool colour = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
             reflect.source(outputSlot).store(packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
-                                             !colour || !reflecting);
+                                             !shaded || !reflecting);
         }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));

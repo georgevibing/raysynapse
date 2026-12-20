@@ -24,6 +24,10 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()` — A pipeline has either a second raster profile or shadow pages.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)`
+- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 8 bytes a pixel per view.
+- `inline bool raster::lobesBuilt = false` — Whether the last quality() turned them on.
+- `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
+- `inline bool raster::needsLobes(const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material. Removing them later keeps the scene copy until the next restart.
 - `inline engine::gpu::Effects raster::effects()` — The effects a level asks for. main.cpp sets the rest each frame.
 - `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
 - `inline void raster::bloom(engine::gpu::Effects& effects, bool motionFilter)`

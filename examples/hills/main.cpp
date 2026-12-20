@@ -8,6 +8,8 @@
 #include "host/world.hpp"
 #include "raster.hpp"
 
+#include <engine/render/mesh.hpp>
+#include <engine/render/primitives.hpp>
 #include <engine/render/terrain.hpp>
 #include <engine/stage/terrain.hpp>
 #include <engine/text/hud.hpp>
@@ -37,6 +39,7 @@ constexpr float walkSpeed = 3, turnSpeed = 1.8f; // Metres and radians a second.
 //   ridge  A fixed camera low in the valley, the main ridge against the sky.
 //   far    A fixed camera high over the hills, level-of-detail borders at mid distance.
 //   slope  A fixed camera beside the robot, which stands on a slope.
+//   glass  A glass pane on the path ahead of the robot, which turns lobes on at Medium and High.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('hills') || ''");
@@ -147,7 +150,7 @@ class Hills final : public host::Game {
     float exposureCompensation = 1;
 
     gpu::Quality quality() const {
-        auto q = raster::quality(sky);
+        auto q = raster::quality(sky, stage.scene()); // Lobes only when a material uses them.
         q.shaders = {gpu::terrainLayersShader};
         q.skinning = stage.skinning();
         return q;
@@ -248,6 +251,17 @@ class Hills final : public host::Game {
             position = {-46, 0, 2}, heading = .4f; // On the big hill's west flank.
         hero = stage.spawn(robot, placed(position, heading));
         (void)stage.play(hero, "Idle");
+        if (asked.contains("glass")) { // Glass tinted by absorption, beside the path ahead of the robot.
+            render::Material glass{.name = "Glass", .base = vec4(1), .roughness = .05f};
+            glass.lobes = {.transmission = 1, .ior = 1.5f, .thickness = .06f, .attenuationColour = {.4f, .75f, .65f},
+                           .attenuationDistance = .06f};
+            render::MeshBuilder b;
+            (void)b.mesh(b.geometry(render::box(1.6f, 1.2f, .06f)), b.material(glass), mat4(1));
+            const vec3 ahead = facing(heading), at = position + ahead * 3.f + vec3(ahead.z, 0, -ahead.x) * 1.1f;
+            const vec3 base(at.x, terrain.height(at.x, at.z).value_or(0.f) + .6f, at.z);
+            (void)stage.spawn(stage.load(b.finish(), "Glass pane"),
+                              glm::rotate(glm::translate(mat4(1), base), heading, vec3(0, 1, 0)));
+        }
         restart();
     }
     gpu::Pipeline& renderer() override { return *pipeline; }

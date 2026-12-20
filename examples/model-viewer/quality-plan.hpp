@@ -85,6 +85,15 @@ enum class QualityFallback : std::uint8_t {
                   : hasFile("physical-scene-ps.dxil"));
 }
 
+// The staged program for gpu::Quality::lobes (engine_stage_lobes).
+[[nodiscard]] inline const char* lobeProgramName() {
+#ifdef __EMSCRIPTEN__
+    return "lobes-scene-ps.wgsl";
+#else
+    return "lobes-scene-ps.dxil";
+#endif
+}
+
 [[nodiscard]] inline bool hasPhotometric4xShaders(const std::filesystem::path& shaderDir, bool pages = false) {
 #ifdef __EMSCRIPTEN__
     constexpr bool webgpu = true;

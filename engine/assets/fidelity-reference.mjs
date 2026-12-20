@@ -65,7 +65,9 @@ export function packed(path) {
       i += 4; // tag
       assert(uword() >= 1, 'Invalid extension chunk version');
       assert.equal(uword(), 0, 'Unsupported extension chunk flags');
-      i += uword();
+      // Read the length first: `i += uword()` would add it to the offset before the read.
+      const length = uword();
+      i += length;
     }
   }
   assert.equal(i, b.length);

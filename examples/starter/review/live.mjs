@@ -19,6 +19,7 @@ if (positionals.length !== 1) throw Error('Name one new folder for the project. 
 const project = resolve(positionals[0]), budget = Number(options.budget);
 const require = createRequire(import.meta.url);
 const { Document, NodeIO } = await import('@gltf-transform/core');
+const { KHRMaterialsTransmission } = await import('@gltf-transform/extensions');
 const { PNG } = (await import('pngjs')).default;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 if (options.out) mkdirSync(options.out, { recursive: true });
@@ -34,8 +35,9 @@ async function level(change) {
   writeFileSync(join(project, 'levels/yard.glb'), await io.writeBinary(doc));
 }
 
-// A box with a checked texture and a clip that lifts it, for the texture and clip saves.
-async function crate(path, { light = [250, 240, 200], dark = [70, 76, 88], lift = 0.3 } = {}) {
+// A box with a checked texture and a clip that lifts it, for the texture and clip saves. With
+// glass, its material lets 90% through (KHR_materials_transmission), the first lobe in the scene.
+async function crate(path, { light = [250, 240, 200], dark = [70, 76, 88], lift = 0.3, glass = false } = {}) {
   const doc = new Document(), buffer = doc.createBuffer();
   const array = (type, data) => doc.createAccessor().setType(type).setArray(data).setBuffer(buffer);
   const image = new PNG({ width: 8, height: 8 });
@@ -56,11 +58,14 @@ async function crate(path, { light = [250, 240, 200], dark = [70, 76, 88], lift 
   const mesh = doc.createMesh('Crate').addPrimitive(doc.createPrimitive().setMaterial(material).setIndices(array('SCALAR', new Uint16Array(index)))
     .setAttribute('POSITION', array('VEC3', new Float32Array(position))).setAttribute('NORMAL', array('VEC3', new Float32Array(normal)))
     .setAttribute('TEXCOORD_0', array('VEC2', new Float32Array(uv))));
+  if (glass)
+    material.setExtension('KHR_materials_transmission', doc.createExtension(KHRMaterialsTransmission)
+      .createTransmission().setTransmissionFactor(0.9));
   const node = doc.createNode('Crate').setMesh(mesh);
   doc.createScene().addChild(node);
   const sampler = doc.createAnimationSampler().setInput(array('SCALAR', new Float32Array([0, 1, 2]))).setOutput(array('VEC3', new Float32Array([0, 0, 0, 0, lift, 0, 0, 0, 0])));
   doc.createAnimation('Bob').addSampler(sampler).addChannel(doc.createAnimationChannel().setTargetNode(node).setTargetPath('translation').setSampler(sampler));
-  await new NodeIO().write(path, doc);
+  await new NodeIO().registerExtensions([KHRMaterialsTransmission]).write(path, doc);
 }
 async function robot(change) {
   const io = new NodeIO(), doc = await io.readBinary(new Uint8Array(original));
@@ -123,6 +128,11 @@ const steps = [
     unlinkSync(join(project, 'models/crate.glb'));
   }],
   ['A new greeting after removal', updated, () => json((game) => { game.text[0].words = 'Clear path'; })],
+  // The first lobed material turns Quality::lobes on: the game starts the renderer again.
+  ['A glass crate, the first lobed model', updated, async () => {
+    await crate(join(project, 'models/glass.glb'), { glass: true });
+    json((game) => { game.scene.objects = [{ model: 'glass.glb', at: [1.5, 0, -1.5], size: 1.2 }]; });
+  }],
   ['A surface shader', updated, () => edit('shaders/toon.slang', (text) => text.replace('return s.color * (stepped', 'return float3(0.2, 1.0, 0.3) * (stepped'))],
   ['A shader that does not compile', refused('toon\\.slang'), () => edit('shaders/toon.slang', (text) => text + '\nthis is not slang;\n')],
   ['The shader corrected', updated, () => edit('shaders/toon.slang', (text) => text.replace('\nthis is not slang;\n', ''))],

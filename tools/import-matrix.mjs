@@ -38,6 +38,7 @@ import {
   report,
 } from '../engine/animation/model-report.mjs';
 import { encodeKtx2, ensureBasisEncoder } from '../engine/assets/basis.mjs';
+import { LOBE_TAG, LOBE_VERSION, readLobeChunk } from '../engine/assets/lobes.mjs';
 import { packGlb } from '../examples/model-viewer/web/pack-glb.mjs';
 
 export const SUPPORT_DOC_PATH = resolve(import.meta.dirname, '../docs/import-support.md');
@@ -178,7 +179,7 @@ export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
   'lights-punctual': 'Preview with warning',
   'emissive-strength': 'Supported',
   clearcoat: 'Preview with warning',
-  'material-lobes-out-of-scope': 'Preview with warning',
+  'material-lobes': 'Supported',
   'unknown-required-extension': 'Stopped by name',
   'unknown-optional-extension': 'Preview with warning',
 });
@@ -307,13 +308,34 @@ export function decodeScenePack(buf, startOffset = 0) {
     }
     textures.push({ name, width, height, format, levels, mips });
   }
+  // The extension table: the LOBE chunk (version 1) sets the material lobes, as the C++ reader
+  // does. Other optional chunks are skipped and counted.
+  const extensions = [];
+  let skippedOptionalExtensions = 0;
   if (version >= 2) {
+    assert(pos + 4 <= bytes.byteLength, 'Truncated extension count');
     const extCount = u32();
     for (let i = 0; i < extCount; ++i) {
-      pos += 4; // tag
-      assert(u32() >= 1, 'Invalid extension chunk version');
-      assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      pos += u32();
+      assert(pos + 16 <= bytes.byteLength, 'Truncated extension chunk header');
+      const tag = bytes.subarray(pos, pos + 4).toString('latin1');
+      pos += 4;
+      const chunkVersion = u32();
+      assert(chunkVersion >= 1, 'Invalid extension chunk version');
+      const flags = u32();
+      assert.equal(flags & ~1, 0, 'Unsupported extension chunk flags');
+      const byteLength = u32();
+      assert(pos + byteLength <= bytes.byteLength, `Extension '${tag}' is truncated`);
+      const payload = bytes.subarray(pos, pos + byteLength);
+      pos += byteLength;
+      extensions.push({ tag, version: chunkVersion, flags, byteLength });
+      if (tag === LOBE_TAG && chunkVersion === LOBE_VERSION) {
+        assert(!extensions.slice(0, -1).some((e) => e.tag === LOBE_TAG && e.version === LOBE_VERSION), 'Repeated LOBE chunk');
+        for (const { material, lobes } of readLobeChunk(payload, materials.length, textures.length))
+          materials[material].lobes = lobes;
+      } else {
+        assert.equal(flags & 1, 0, `Required extension '${tag}' v${chunkVersion} is not supported`);
+        ++skippedOptionalExtensions;
+      }
     }
   }
   assert.equal(pos, bytes.byteLength, 'Unexpected trailing bytes in decoded pack');
@@ -329,6 +351,8 @@ export function decodeScenePack(buf, startOffset = 0) {
     vertices,
     indices,
     textures,
+    extensions,
+    skippedOptionalExtensions,
   };
 }
 
@@ -437,7 +461,9 @@ export function decodeRigPack(buf) {
       pos += 4; // tag
       assert(u32() >= 1, 'Invalid extension chunk version');
       assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      pos += u32();
+      // Read the length first: `pos += u32()` would add it to the offset before the read.
+      const length = u32();
+      pos += length;
     }
   }
   const scene = decodeScenePack(bytes, pos);
@@ -1185,11 +1211,11 @@ export const IMPORT_MATRIX = [
     },
   },
   {
-    id: 'material-lobes-out-of-scope',
+    id: 'material-lobes',
     feature: '`KHR_materials_transmission`, `KHR_materials_sheen`, `KHR_materials_anisotropy`',
-    status: 'Listed, not drawn',
-    behavior: 'Base PBR imports cleanly; both viewer and game list `see-through glass`, `sheen`, `brushed highlights` by name as not shown.',
-    renderable: false,
+    status: 'Supported',
+    behavior: 'Drawn with `Quality::lobes`: both importers write the same optional `LOBE` chunk (version 1) in the `SCENE002` extension table, and a reader without it draws the base material.',
+    renderable: true,
     async buildGlb(dir) {
       const { doc, material } = makeQuadDoc('LobesPanel');
       material.setExtension('KHR_materials_transmission', doc.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(0.7));
@@ -1199,12 +1225,16 @@ export const IMPORT_MATRIX = [
       await (await createIO()).write(file, doc);
       return file;
     },
-    verify({ result, foreseeResult, foreseeText, gameText }) {
-      for (const label of ['see-through glass', 'sheen', 'brushed highlights']) {
-        assert.ok(result.leftOut.includes(label), `Missing ${label} in game leftOut`);
-        assert.ok(foreseeResult.leftOut.includes(label), `Missing ${label} in viewer leftOut`);
-        assert.ok(foreseeText.some((l) => l.includes(label)));
-        assert.ok(gameText.some((l) => l.includes(label)));
+    verify({ outPath, result, foreseeResult, viewerPack }) {
+      assert.deepEqual(result.leftOut, []);
+      assert.deepEqual(foreseeResult.leftOut, []);
+      for (const bytes of [readFileSync(outPath), Buffer.from(viewerPack.bytes)]) {
+        const pack = decodeScenePack(bytes);
+        assert.deepEqual(pack.extensions.map(({ tag, version, flags }) => [tag, version, flags]), [['LOBE', 1, 0]]);
+        assert.equal(pack.skippedOptionalExtensions, 0);
+        const lobes = pack.materials[0].lobes;
+        assert.ok(Math.abs(lobes.transmission - 0.7) < 1e-6 && Math.abs(lobes.sheenRoughness - 0.4) < 1e-6 &&
+          Math.abs(lobes.anisotropy - 0.6) < 1e-6, JSON.stringify(lobes));
       }
     },
   },

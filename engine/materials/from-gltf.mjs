@@ -2,15 +2,21 @@ import assert from 'node:assert/strict';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readGeometry, textureName } from '../assets/geometry.mjs';
+import { lobeExtensionJson, readGeometry, textureName } from '../assets/geometry.mjs';
+import { gltfLobes, LOBE_EXTENSIONS, neutralLobes } from '../assets/lobes.mjs';
 import { TOOL_REVISION } from '../assets/pack.mjs';
 
 const supported = new Set([
   'KHR_materials_emissive_strength',
   'KHR_materials_clearcoat',
-  'KHR_materials_anisotropy',
   'KHR_materials_unlit',
+  ...LOBE_EXTENSIONS,
 ]);
+// Library names of the lobe fields other than the brush (anisotropy and rotation).
+const LOBE_KEYS = ['transmission', 'ior', 'thickness', 'attenuationColour', 'attenuationDistance', 'sheenColour',
+  'sheenRoughness', 'specular', 'specularColour'];
+const lobeTextureGetters = ['getTransmissionTexture', 'getThicknessTexture', 'getSheenColorTexture',
+  'getSheenRoughnessTexture', 'getSpecularTexture', 'getSpecularColorTexture', 'getAnisotropyTexture'];
 
 function extraFactors(source, name, surfaceFiltering) {
   for (const ext of source.listExtensions()) {
@@ -26,6 +32,16 @@ function extraFactors(source, name, surfaceFiltering) {
       !brush?.getAnisotropyTexture(),
     `${name}: bake to scalar coat strength, anisotropy and rotation`,
   );
+  for (const ext of source.listExtensions())
+    for (const getter of lobeTextureGetters)
+      assert(!ext[getter]?.(), `${name}: ${ext.extensionName} textures are not drawn. Bake them to factors`);
+  // Lobe fields that differ from the default. 0 means an infinite attenuation distance.
+  const lobes = gltfLobes(lobeExtensionJson(source), name) ?? neutralLobes();
+  const neutral = neutralLobes();
+  const extraLobes = {};
+  for (const key of LOBE_KEYS)
+    if (JSON.stringify(lobes[key]) !== JSON.stringify(neutral[key]))
+      extraLobes[key] = key === 'attenuationDistance' && lobes[key] === Infinity ? 0 : lobes[key];
   assert(!source.getEmissiveTexture(), `${name}: bake emissive textures to constant radiance`);
   const ao = source.getOcclusionTextureInfo();
   assert(
@@ -42,6 +58,7 @@ function extraFactors(source, name, surfaceFiltering) {
     anisotropy: brush?.getAnisotropyStrength() ?? 0,
     rotation: brush?.getAnisotropyRotation() ?? 0,
     unlit: !!source.getExtension('KHR_materials_unlit'),
+    ...extraLobes,
   };
 }
 

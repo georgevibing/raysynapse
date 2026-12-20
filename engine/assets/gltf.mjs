@@ -31,12 +31,17 @@ export async function compileScene(input, output, options = {}) {
   const basis = hasKtx2 || basisDirectory ? await transcoder(basisDirectory) : undefined;
   const basisEncoder = textureMode === 'compressed' ? await encoder() : undefined;
   const legacyBc7 = Boolean(basisDirectory && options.textures === undefined);
-  const albedo = new Set(scene.materials.map((m) => m.maps[0]).filter((i) => i >= 0));
-  for (const { maps } of scene.materials) {
+  // sRGB: base colour, sheen colour and specular colour maps. Alpha-only lobe maps suit either.
+  const albedo = new Set(scene.materials.flatMap((m) => [m.maps[0], m.lobes?.sheenColourMap ?? -1,
+    m.lobes?.specularColourMap ?? -1]).filter((i) => i >= 0));
+  for (const { maps, lobes, name } of scene.materials) {
     assert(
       !albedo.has(maps[1]) && !albedo.has(maps[2]),
       'Split maps used for linear and sRGB sampling',
     );
+    for (const field of ['transmissionMap', 'anisotropyMap'])
+      assert(!albedo.has(lobes?.[field] ?? -1),
+        `Material '${name}': MaterialLobes::${field} shares an image with a colour map. Give it its own image`);
   }
   const images = options.surfaceFiltering
     ? scene.textures.map((t, i) => () => {

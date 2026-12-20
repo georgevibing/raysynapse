@@ -63,11 +63,17 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | `roughness`, `metallic` | `1`, `0` | Factors in 0–1 multiplying ORM green and blue. |
 | `normalScale` | `1` | Tangent normal XY multiplier, 0–8. |
 | `coat` | `0` | Strength in 0–1 of the secondary clear coat lobe. Film width follows roughness. |
-| `anisotropy`, `rotation` | `0`, `0` | Strength in 0–1 and finite radians from the tangent toward the signed bitangent. |
+| `anisotropy`, `rotation` | `0`, `0` | Strength in 0–1 and finite radians from the tangent toward the signed bitangent. The stock brush in `Instance.detail.xy`, drawn the same with and without `Quality::lobes`. It is not glTF `KHR_materials_anisotropy`, which a pack stores in `Material::lobes`. A brush above 0 replaces that glTF anisotropy. At 0 an apply keeps it. |
+| `transmission`, `ior` | `0`, `1.5` | Fraction 0–1 of the dielectric base that lets light through, and index of refraction 1–5. |
+| `thickness`, `attenuationColour`, `attenuationDistance` | `0`, `[1,1,1]`, `0` | Volume in mesh units 0–1000, linear colour 0–1 reached after the distance in metres. A distance of 0 in JSON means infinite. |
+| `sheenColour`, `sheenRoughness` | `[0,0,0]`, `0` | Linear cloth rim colour and its roughness, each 0–1. |
+| `specular`, `specularColour` | `1`, `[1,1,1]` | Strength and linear tint of the dielectric reflectance, each 0–1. |
 | `alpha`, `cutoff` | `"opaque"`, `0.5` | `opaque`, `mask` or `blend`. Mask discards below the 0–1 cutoff. |
 | `doubleSided`, `unlit` | `false`, `false` | Disable back-face culling or use base plus emission without direct lighting. |
 | `albedo` | `""` | sRGB base colour and linear alpha, sRGB8 or BC7 sRGB. |
 | `normal`, `orm` | `""`, `""` | Linear tangent normal and packed occlusion / roughness / metallic, RGBA8, RGBA16F or BC7. Alpha of `orm` is the emission pattern, 1 for an even glow. |
+
+The lobe fields draw in a photometric Pipeline with `Quality::lobes`. Elsewhere the stock surface draws them as described in [glass, cloth and brushed metal](../../docs/meshes.md#glass-cloth-and-brushed-metal). Lobe fields need format version 2 (`engine.materials.v2`, `engine.material-snapshot.v2`), which the writer always produces; a stock surface writes none of them. A version 1 file that names a lobe field, or a version 3 file, is refused with the field or version in the message. The editor shows the fields under **Glass, cloth and tint** and locks thickness and attenuation without transmission, and sheen roughness without a sheen colour.
 
 The default device uses the single packed UV pair. The [ordinary glTF importers](../../docs/import-report.md#keep-the-right-uv-map) map the material's shared source set to UV0 before collecting the sidecar. Packed occlusion must use that same set. Use white in ORM red when there is no occlusion. [Brush orientation](surface.slang) falls back to isotropic shading for a degenerate tangent. `Instance.detail.xy` holds the brush direction times strength, `.z` the coat and `.w` the unlit flag. These lanes belong to this policy and the corresponding [surface shader](../device/shaders/mesh.slang). Assign different meanings only in matching custom passes. The host retains its existing draw IDs, packed material records and instance stride.
 
@@ -161,7 +167,7 @@ await compileScene('models/cards.glb', 'out/cards.pack', {
 writeFileSync('out/cards.materials.json', library.serialize());
 ```
 
-`describeMaterial(source, record, textures)` runs once per material after `adjustMaterial`. The collector reads the original material extensions, adjusted factors and final names after `prepareTextures`. Keep texture order stable. It supports the existing metallic-roughness inputs, `KHR_materials_emissive_strength`, `KHR_materials_unlit` and scalar `KHR_materials_clearcoat` and `KHR_materials_anisotropy`. Independent clear coat roughness, coat or anisotropy maps, emissive maps, separate AO and other unsupported material extensions must be baked or removed. The collector rejects incompatible inputs. The ordinary compiler keeps its existing behavior. Load the JSON explicitly after loading the pack to activate the extended surface data.
+`describeMaterial(source, record, textures)` runs once per material after `adjustMaterial`. The collector reads the original material extensions, adjusted factors and final names after `prepareTextures`. Keep texture order stable. It supports the existing metallic-roughness inputs, `KHR_materials_emissive_strength`, `KHR_materials_unlit`, scalar `KHR_materials_clearcoat` and the factors of `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` and `_anisotropy`. Independent clear coat roughness, coat maps, lobe maps, emissive maps, separate AO and other unsupported material extensions must be baked or removed. The collector rejects incompatible inputs. The ordinary compiler keeps its existing behavior. Load the JSON explicitly after loading the pack to activate the extended surface data.
 
 For [animated assets](../animation/README.md), pass a fresh collector to `await compileRig(input, output, collector)`. The rig compiler supplies the same callback with its own image names, including any texture prefix. Serialize the collector after compilation.
 

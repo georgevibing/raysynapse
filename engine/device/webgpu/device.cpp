@@ -280,7 +280,8 @@ struct Device::Impl : MapScene {
     }
 };
 
-Device::Device(render::Scene& scene, const Config& config) : impl_(std::make_unique<Impl>(scene, config)) {
+Device::Device(render::Scene& scene, const Config& config)
+    : impl_((detail::checkForwardLobes(scene), std::make_unique<Impl>(scene, config))) { // Before the canvas.
     initMaps(scene, config.materialMaps);
     resize(config.width, config.height, config.offscreenClear);
 }

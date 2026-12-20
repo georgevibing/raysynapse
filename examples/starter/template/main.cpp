@@ -37,7 +37,7 @@ class MyGame final : public host::Game {
     void restart() { host::restartRenderer(pipeline, *world, config, [&] { return quality(); }); raster::shadows(*pipeline); }
 
     gpu::Quality quality() const {
-        auto q = raster::quality(sky);
+        auto q = raster::quality(sky, world->stage.scene());
         q.shaders = looks::shaders;
         return q;
     }
@@ -63,7 +63,7 @@ class MyGame final : public host::Game {
     void reload(host::Saved saved) override {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
-        if (saved == host::Saved::shaders)
+        if (saved == host::Saved::shaders || raster::needsLobes(world->stage.scene())) // Or the first glass model.
             restart();
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.

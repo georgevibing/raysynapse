@@ -66,6 +66,54 @@ inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
     return maps;
 }
 
+// MaterialLobes maps for Quality::lobes, in MaterialLobes::maps() order. A missing map binds
+// white, except the anisotropy direction, which binds a 1 x 1 half-float (1, 0.5, 1, 1): the
+// tangent direction at full strength, so the factors draw unchanged.
+using LobeMaps = std::array<unsigned, 6>;
+inline constexpr const char* lobeDirectionName = "lobe direction";
+inline std::vector<std::uint8_t> lobeDirectionBytes() {
+    // IEEE halves: 1 = 0x3c00, 0.5 = 0x3800, little endian.
+    return {0x00, 0x3c, 0x00, 0x38, 0x00, 0x3c, 0x00, 0x3c};
+}
+// The same bindings for a scene that already has the white map and the direction fallback.
+// Throws naming the material and the map for an index outside the scene.
+inline std::vector<LobeMaps> boundLobeMaps(const Scene& scene) {
+    const auto& images = scene.textures;
+    const auto find = [&](Format format, const std::vector<std::uint8_t>& bytes) {
+        for (unsigned i = 0; i < images.size(); ++i) {
+            const auto& t = images[i];
+            if (t.format == format && t.width == 1 && t.height == 1 && t.levels == 1 && t.bytes == bytes)
+                return i;
+        }
+        throw std::invalid_argument("Keep the white and lobe direction maps the device appended");
+    };
+    const unsigned white = find(Format::rgba8, {255, 255, 255, 255});
+    const unsigned direction = find(Format::rgba16f, lobeDirectionBytes());
+    std::vector<LobeMaps> maps;
+    maps.reserve(scene.materials.size());
+    for (const auto& m : scene.materials) {
+        const auto given = m.lobes.maps();
+        LobeMaps bound{};
+        for (size_t i = 0; i < given.size(); ++i) {
+            if (given[i] < -1 || (given[i] >= 0 && static_cast<size_t>(given[i]) >= images.size()))
+                throw std::invalid_argument("Material '" + m.name + "': MaterialLobes::" +
+                                            MaterialLobes::mapNames[i] + " is not a scene texture");
+            bound[i] = given[i] >= 0 ? static_cast<unsigned>(given[i]) : i == 3 ? direction : white;
+        }
+        maps.push_back(bound);
+    }
+    return maps;
+}
+// Appends the direction fallback once. Call after bindMaterials, which appends white.
+inline std::vector<LobeMaps> bindLobeMaps(Scene& scene) {
+    const auto bytes = lobeDirectionBytes();
+    if (std::ranges::none_of(scene.textures, [&](const Texture& t) {
+            return t.format == Format::rgba16f && t.width == 1 && t.height == 1 && t.levels == 1 && t.bytes == bytes;
+        }))
+        scene.textures.push_back({lobeDirectionName, 1, 1, 1, Format::rgba16f, bytes});
+    return boundLobeMaps(scene);
+}
+
 template <size_t N>
 std::array<unsigned, N> resolveTextures(const Scene& scene, const std::array<const char*, N>& names) {
     std::array<unsigned, N> result{};

@@ -728,10 +728,14 @@ class Stage {
         for (const auto index : mesh.indices)
             if (index >= mesh.vertices.size())
                 throw std::invalid_argument("The mesh has an index outside its vertices");
-        for (const auto& m : mesh.materials)
+        for (const auto& m : mesh.materials) {
             for (const int map : {m.albedo, m.normal, m.orm})
                 if (map < -1 || (map >= 0 && std::size_t(map) >= mesh.textures.size()))
                     throw std::invalid_argument("The mesh has a material without its texture");
+            for (const int map : m.lobes.maps())
+                if (map < -1 || (map >= 0 && std::size_t(map) >= mesh.textures.size()))
+                    throw std::invalid_argument("Material '" + m.name + "': a MaterialLobes map is not a mesh texture");
+        }
         return admit(std::move(mesh), nullptr, std::move(name));
     }
 
@@ -768,6 +772,9 @@ class Stage {
         for (std::uint32_t i = 0; i < next.materials.count; ++i) {
             auto material = std::move(source.materials[i]);
             for (auto* map : {&material.albedo, &material.normal, &material.orm})
+                if (*map >= 0)
+                    *map += int(next.textures.first);
+            for (auto* map : material.lobes.mapSlots())
                 if (*map >= 0)
                     *map += int(next.textures.first);
             scene_.materials[next.materials.first + i] = std::move(material);

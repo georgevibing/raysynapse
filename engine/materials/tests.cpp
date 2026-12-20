@@ -57,6 +57,54 @@ Library presets() {
     return library;
 }
 
+// Lobes through a Policy, from Library::define and resolve so the portable build runs it:
+// they reach Material::lobes, the brush stays stock, and an edit keeps glTF anisotropy with its
+// direction map until a brush replaces it.
+void lobePolicy() {
+    // Applied to a slot: Material::lobes carries the fields. The brush stays stock.
+    Library library;
+    Patch cloth{.roughness = .05f};
+    cloth.transmission = 1;
+    cloth.sheenColour = glm::vec3(.8f, .2f, .2f);
+    cloth.sheenRoughness = .5f;
+    library.define("Velvet", cloth);
+    auto scene = studio();
+    Policy policy(scene);
+    auto surface = library.resolve("Velvet");
+    surface.anisotropy = .5f;
+    surface.rotation = .25f;
+    policy.apply(0, surface);
+    const auto& l = scene.materials[0].lobes;
+    require(l.transmission == 1 && l.sheenRoughness == .5f && l.anisotropy == 0 && policy.read(0) == surface,
+            "Lobes reach the material");
+    // A brushed surface without other lobes leaves Material::lobes inactive, so the stock
+    // program draws it with and without gpu::Quality::lobes.
+    Surface brushed{.roughness = .3f, .metallic = 1, .anisotropy = .8f, .rotation = .4f};
+    policy.apply(0, brushed);
+    require(!scene.materials[0].lobes.active() && policy.read(0) == brushed, "The brush is not a lobe");
+    // Negative control: glTF anisotropy is a lobe.
+    auto packed = studio();
+    packed.materials[0].lobes.anisotropy = .7f;
+    packed.materials[0].lobes.anisotropyRotation = 1;
+    packed.materials[0].lobes.anisotropyMap = 0;
+    require(packed.materials[0].lobes.active(), "glTF anisotropy is a lobe");
+    // It is not the brush and survives an apply that leaves the brush at 0.
+    Policy imported(packed);
+    auto read = imported.read(0);
+    require(read.anisotropy == 0, "glTF anisotropy reads as no brush");
+    read.roughness = .25f;
+    imported.apply(0, read);
+    require(packed.materials[0].lobes.anisotropy == .7f && packed.materials[0].lobes.anisotropyRotation == 1 &&
+                packed.materials[0].lobes.anisotropyMap == 0,
+            "An edit keeps glTF anisotropy, its rotation and its direction map");
+    // A brush replaces it.
+    read.anisotropy = .4f;
+    imported.apply(0, read);
+    require(packed.materials[0].lobes.anisotropy == 0 && packed.materials[0].lobes.anisotropyRotation == 0 &&
+                packed.materials[0].lobes.anisotropyMap == -1 && imported.read(0).anisotropy == .4f,
+            "The brush replaces glTF anisotropy, its rotation and its direction map");
+}
+
 void author() {
     auto scene = studio();
     Policy policy(scene);
@@ -240,6 +288,58 @@ void snapshot() {
 #endif
 }
 
+// Lobe fields: stock surfaces write none, lobes round-trip in v2, a v1 document with lobes is
+// refused while the same document without them parses, apply reaches Material::lobes.
+void lobeFields(const Scope& scope) {
+    Library plain;
+    plain.define("Paint", {.roughness = .4f});
+    const auto v1 = serializeLibrary(plain, scope);
+    require(!v1.contains("transmission") && !v1.contains("sheen"), "Stock library writes no lobe fields");
+    Library glass;
+    Patch window{.roughness = .05f};
+    window.transmission = 1;
+    window.ior = 1.45f;
+    window.thickness = .02f;
+    window.attenuationColour = glm::vec3(.6f, .8f, 1);
+    window.attenuationDistance = .5f;
+    glass.define("Window", window);
+    Patch cloth;
+    cloth.sheenColour = glm::vec3(.8f, .2f, .2f);
+    cloth.sheenRoughness = .5f;
+    glass.define("Velvet", cloth, "Window");
+    Patch reset; // A child returns attenuation to infinite with 0 in JSON.
+    reset.attenuationDistance = std::numeric_limits<float>::infinity();
+    glass.define("Clear", reset, "Window");
+    const auto v2 = serializeLibrary(glass, scope);
+    require(v2.contains("engine.materials.v2"), "Lobes write v2");
+    const auto decoded = parseLibrary(v2, scope);
+    require(serializeLibrary(decoded, scope) == v2, "Lobe round trip");
+    const auto velvet = decoded.resolve("Velvet");
+    require(velvet.transmission == 1 && velvet.ior == 1.45f && velvet.attenuationDistance == .5f &&
+                velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f,
+            "Lobe inheritance");
+    require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
+    const auto asV1 = [](std::string text) {
+        auto doc = Json::parse(text);
+        doc["format"] = "engine.materials.v1";
+        doc.erase("version");
+        doc.erase("requiredFeatures");
+        doc.erase("toolRevision");
+        return doc.dump();
+    };
+    (void)parseLibrary(asV1(v1), scope); // The control: a v1 document without lobes parses.
+    rejects([&] { (void)parseLibrary(asV1(v2), scope); });
+    auto newer = v2;
+    newer.replace(newer.find("engine.materials.v2"), 19, "engine.materials.v3");
+    rejects([&] { (void)parseLibrary(newer, scope); });
+    rejects([&] { (void)Patch{.ior = .5f}.apply(); });
+    rejects([&] {
+        Patch p;
+        p.sheenColour = glm::vec3(2, 0, 0);
+        (void)p.apply();
+    });
+}
+
 void sidecar() {
     auto scene = studio();
     Policy policy(scene);
@@ -267,6 +367,7 @@ void sidecar() {
         bad["materials"]["Cover"] = malformed;
         rejects([&] { (void)parseLibrary(bad.dump(), scope); });
     }
+    lobeFields(scope);
 
     // Self-identification metadata, legacy v1 compatibility, additive extensions, and version/feature errors.
     MaterialDocInfo v2Info;
@@ -517,6 +618,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) try {
     }
 #endif
     author();
+    lobePolicy();
 #ifdef MATERIAL_IO_TESTS
     sidecar();
     snapshot();

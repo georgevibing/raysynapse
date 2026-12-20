@@ -10,8 +10,31 @@
 #include <glm/ext/matrix_transform.hpp>
 
 namespace engine::gpu {
+namespace detail {
+// The forward Device draws the stock surface. It keeps glTF anisotropy as the stock brush
+// and refuses the lobes it would drop. See docs/meshes.md#glass-cloth-and-brushed-metal.
+void checkForwardLobes(const render::Scene& scene) {
+    for (const auto& m : scene.materials) {
+        const auto& l = m.lobes;
+        const char* field = l.transmission > 0                                        ? "transmission"
+                            : l.ior != 1.5f                                            ? "ior"
+                            : l.sheenColour != glm::vec3(0)                            ? "sheenColour"
+                            : l.specular != 1 || l.specularColour != glm::vec3(1)      ? "specular"
+                                                                                       : nullptr;
+        const auto maps = l.maps();
+        for (size_t i = 0; i < maps.size() && !field; ++i)
+            if (maps[i] >= 0)
+                field = render::MaterialLobes::mapNames[i];
+        if (field)
+            throw std::invalid_argument("Material '" + m.name + "': the forward Device does not draw MaterialLobes::" +
+                                        field + ". Use a Pipeline with Quality::lobes");
+    }
+}
+} // namespace detail
+
 void Device::initMaps([[maybe_unused]] const render::Scene& scene, bool enabled) {
     render::checkPoser(scene, nullptr); // The forward Device has no GPU skinning.
+    detail::checkForwardLobes(scene);
     if (!enabled)
         return;
 #ifndef ENGINE_MATERIAL_MAPS
@@ -412,9 +435,13 @@ void detail::checkImages(const render::Scene& scene, std::span<const std::uint32
 }
 
 void detail::checkShaders(const render::Scene& scene, std::size_t count) {
-    for (const auto& material : scene.materials)
+    for (const auto& material : scene.materials) {
         if (material.shader < -1 || (material.shader >= 0 && size_t(material.shader) >= count))
             throw std::invalid_argument("Material shader index is outside Quality::shaders");
+        // A host surface shader owns the instance lanes, so it draws the material without its
+        // lobes. A game can switch a lobed model to a host shader and back.
+        render::lobes::validate(material.lobes, material.name);
+    }
 }
 void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkShaders(scene, shaderCount);
@@ -700,6 +727,34 @@ void validateQuality(const Quality& quality) {
                               quality.shaders.begin() + std::ptrdiff_t(i))
                 throw std::invalid_argument("Name host shaders with unique a-z, 0-9 and _ of at most 32 characters");
         }
+    }
+    if (quality.lobes) {
+        if (!quality.photometric || quality.tracing != Tracing::raster)
+            throw std::invalid_argument("Quality::lobes requires Quality::photometric with Tracing::raster");
+        const std::pair<bool, const char*> refused[]{
+            {quality.atmosphere != nullptr, "Quality::atmosphere"},
+            {quality.sampleCutouts, "Quality::sampleCutouts"},
+            {quality.directionalRefinement, "Quality::directionalRefinement"},
+            {quality.jointFiltering, "Quality::jointFiltering"},
+            {quality.differentialMotion, "Quality::differentialMotion"},
+            {quality.separateCoverage, "Quality::separateCoverage"},
+            {quality.alternateRaster.has_value(), "Quality::alternateRaster"},
+            {quality.pageFilter != PageFilter::soft, "Quality::pageFilter compact or hard"},
+            {quality.materialMaps, "Quality::materialMaps"},
+            {quality.computeBend, "Quality::computeBend"},
+        };
+        for (const auto& [on, name] : refused)
+            if (on)
+                throw std::invalid_argument(std::string("Quality::lobes cannot be combined with ") + name);
+        // The reflection history adds two textures to the lobed pass's 14 (16 of the 16 WebGPU
+        // allows per stage), and the lobe programs have no reflection variant.
+        if (quality.screenReflections)
+            throw std::invalid_argument("Quality::lobes cannot be combined with Quality::screenReflections: on WebGPU "
+                                        "the lobed pass would need 16 of the 16 sampled textures a stage allows, and "
+                                        "lobed surfaces have no reflection variant. Turn one of them off");
+        if (quality.shaders.size() >= maxShaders)
+            throw std::invalid_argument("Quality::lobes needs one of the 16 host shader slots. Use at most 15 "
+                                        "host shaders");
     }
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
         throw std::invalid_argument("Light map resolution must be 32 to 8192");

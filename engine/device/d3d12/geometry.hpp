@@ -21,6 +21,8 @@ struct Layout {
     std::span<const unsigned> images;
     std::span<const Volume> volumes;
     bool hitRecords = false;
+    // Quality::lobes: each material table holds its six lobe maps (space 2) after its three.
+    std::span<const render::LobeMaps> lobes;
 };
 
 struct Binding {
@@ -45,7 +47,7 @@ struct Bindings {
 };
 
 // Storage an edit replaced. Submitted frames may still read it, so keep each entry
-// until `serial` has finished. A table is three descriptors that can then be reused.
+// until `serial` has finished. A table is `Geometry::stride` descriptors that can then be reused.
 struct Retired {
     UINT64 serial = 0;
     ComPtr<IUnknown> object;
@@ -67,6 +69,8 @@ struct Geometry {
     UINT tableFirst = 0, tableEnd = 0;            // Material tables occupy [tableFirst, tableEnd).
     std::vector<UINT> spareTables;
     std::vector<render::MaterialMaps> maps;       // Texture of every material slot.
+    std::vector<render::LobeMaps> lobeMaps;       // With Quality::lobes, its six lobe maps.
+    UINT stride = 3;                              // Descriptors per material table, 9 with lobes.
     std::vector<Retired> retired;
     D3D12_VERTEX_BUFFER_VIEW vbv{};
     D3D12_INDEX_BUFFER_VIEW ibv{};

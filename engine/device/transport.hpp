@@ -69,6 +69,9 @@ inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory
 
 // Throws when a material selects a shader the pipeline does not have.
 void checkShaders(const render::Scene& scene, std::size_t count);
+// The forward Device: throws naming the material and the MaterialLobes field for transmission,
+// ior, sheen or specular, which it would not draw. glTF anisotropy draws as the stock brush.
+void checkForwardLobes(const render::Scene& scene);
 
 // Throws when a listed texture is outside the scene or has a size, mip count or block
 // layout no device accepts. Byte counts are checked by the device that uploads them.
@@ -76,15 +79,19 @@ void checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids)
 
 // Split an ordered pass where the host shader changes. Instanced runs share a
 // material, so a split never divides one. Emit receives -1 for stock surfaces.
+// With Quality::lobes, `lobes` is the program index of lobed stock materials, else -1.
 template <class Emit>
-void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, int lobes, Emit&& emit) {
     if (ids.empty())
         return;
     if (!custom) {
         emit(ids, -1);
         return;
     }
-    const auto shader = [&](unsigned id) { return scene.materials[scene.draws.at(id).material].shader; };
+    const auto shader = [&](unsigned id) {
+        const auto& m = scene.materials[scene.draws.at(id).material];
+        return m.shader < 0 && lobes >= 0 && m.lobes.active() ? lobes : m.shader;
+    };
     size_t first = 0;
     int active = shader(ids.front());
     for (size_t i = 1; i < ids.size(); ++i) {
@@ -96,6 +103,35 @@ void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, boo
         }
     }
     emit(ids.subspan(first), active);
+}
+template <class Emit>
+void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
+    splitShaders(ids, scene, custom, -1, std::forward<Emit>(emit));
+}
+inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene) {
+    for (const auto id : ids) {
+        const auto& m = scene.materials[scene.draws.at(id).material];
+        if (m.shader < 0 && m.lobes.transmission > 0)
+            return true;
+    }
+    return false;
+}
+// Within a lobe run, emit the surfaces drawn before the scene-colour copy and keep the
+// transmissive ones for after it, in their original order.
+template <class Emit>
+void holdTransmissive(std::span<const unsigned> ids, const render::Scene& scene, std::vector<unsigned>& later,
+                      Emit&& emit) {
+    size_t first = 0;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (!(scene.materials[scene.draws.at(ids[i]).material].lobes.transmission > 0))
+            continue;
+        if (i > first)
+            emit(ids.subspan(first, i - first));
+        later.push_back(ids[i]);
+        first = i + 1;
+    }
+    if (first < ids.size())
+        emit(ids.subspan(first));
 }
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);

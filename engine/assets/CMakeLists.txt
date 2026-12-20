@@ -90,5 +90,12 @@ if(BUILD_TESTING)
         set_tests_properties(engine-surface-compile PROPERTIES FIXTURES_SETUP compiled-surfaces)
         add_test(NAME engine-surface-read COMMAND engine-assets-tests --surfaces "${surface_dir}")
         set_tests_properties(engine-surface-read PROPERTIES FIXTURES_REQUIRED compiled-surfaces)
+        # Material lobes from glTF through both importers, then read back.
+        set(lobe_dir "${CMAKE_CURRENT_BINARY_DIR}/lobes")
+        add_test(NAME engine-lobes-compile
+            COMMAND "${ENGINE_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/lobes-tests.mjs" "${lobe_dir}")
+        set_tests_properties(engine-lobes-compile PROPERTIES FIXTURES_SETUP compiled-lobes)
+        add_test(NAME engine-lobes-read COMMAND engine-assets-tests --lobes "${lobe_dir}")
+        set_tests_properties(engine-lobes-read PROPERTIES FIXTURES_REQUIRED compiled-lobes)
     endif()
 endif()

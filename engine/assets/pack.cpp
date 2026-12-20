@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string_view>
 
 namespace engine::assets {
@@ -136,8 +137,55 @@ Texture readTexture(Reader& file) {
     return t;
 }
 
-uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version,
-                        std::string_view rebuild) {
+// The LOBE chunk, version 1 (engine/assets/lobes.mjs lobeSection): a record count, then per
+// material with lobes its index, 17 floats (attenuationDistance 0 means infinite) and six int32
+// texture indices, -1 for none. Reads exactly byteLength bytes.
+void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials, uint32_t textures) {
+    constexpr uint32_t record = 4 + 17 * 4 + 6 * 4;
+    require(byteLength >= 4, "the chunk is shorter than its record count");
+    const auto records = file.scalar<uint32_t>();
+    require(records >= 1 && records <= materials.size(), "invalid record count");
+    require(uint64_t(byteLength) == 4 + uint64_t(records) * record, "the chunk length does not match its records");
+    std::vector<bool> seen(materials.size());
+    for (uint32_t r = 0; r < records; ++r) {
+        const auto index = file.scalar<uint32_t>();
+        require(index < materials.size(), "material index past the material count");
+        require(!seen[index], "repeated material");
+        seen[index] = true;
+        render::MaterialLobes l;
+        l.transmission = file.scalar<float>();
+        l.ior = file.scalar<float>();
+        l.thickness = file.scalar<float>();
+        l.attenuationColour = file.scalar<glm::vec3>();
+        l.attenuationDistance = file.scalar<float>();
+        if (l.attenuationDistance == 0)
+            l.attenuationDistance = std::numeric_limits<float>::infinity();
+        l.sheenColour = file.scalar<glm::vec3>();
+        l.sheenRoughness = file.scalar<float>();
+        l.specular = file.scalar<float>();
+        l.specularColour = file.scalar<glm::vec3>();
+        l.anisotropy = file.scalar<float>();
+        l.anisotropyRotation = file.scalar<float>();
+        for (int* map : {&l.transmissionMap, &l.sheenColourMap, &l.sheenRoughnessMap, &l.anisotropyMap,
+                         &l.specularMap, &l.specularColourMap}) {
+            *map = file.scalar<int32_t>();
+            require(*map >= -1 && *map < int64_t(textures), "lobe map index past the texture count");
+        }
+        try {
+            render::lobes::validate(l, materials[index].name);
+        } catch (const std::invalid_argument& e) {
+            throw std::runtime_error(e.what());
+        }
+        materials[index].lobes = l;
+    }
+}
+
+// Reads the LOBE chunk it knows (version 1), skips and counts any other optional chunk, and
+// refuses a required one by name. A LOBE chunk of another version is optional data this reader
+// cannot draw: it is skipped and counted, and the materials keep their base surface.
+uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
+                        std::vector<render::Material>& materials, uint32_t textures) {
+    bool lobes = false;
     const uint32_t extCount = file.count(64, 0);
     file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
@@ -163,7 +211,25 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                                      ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " + std::string(rebuild));
         }
         require(byteLength <= 64u * 1024u * 1024u, "Oversized extension payload in scene pack");
-        file.requireBytes(byteLength);
+        if (byteLength > file.bytesRemaining())
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
+                                     " is longer than the file (Truncated asset pack). " + std::string(rebuild));
+        if (tagStr == "LOBE" && chunkVersion == 1) {
+            const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                      " extension 'LOBE' v1: ";
+            if (lobes)
+                throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
+            lobes = true;
+            try {
+                readLobes(file, byteLength, materials, textures);
+            } catch (const Cancelled&) {
+                throw;
+            } catch (const std::runtime_error& error) {
+                throw std::runtime_error(where + error.what() + ". " + std::string(rebuild));
+            }
+            continue;
+        }
         if ((flags & ExtensionFlag::required) != 0) {
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " requires unsupported extension '" + tagStr + "' v" +
@@ -335,7 +401,8 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
     for (uint32_t i = 0; i < textures; ++i)
         scene.textures.push_back(readTexture(file));
     if (version >= 2)
-        info.skippedOptionalExtensions = readExtensions(file, options.sourceName, version, rebuild);
+        info.skippedOptionalExtensions =
+            readExtensions(file, options.sourceName, version, rebuild, scene.materials, textures);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);

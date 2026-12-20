@@ -1136,10 +1136,21 @@ test('the same words say what an import will do before it runs', converter, asyn
   assert.deepEqual(foresee(swing).clips, (await importModel(join(folder, 'swing.glb'), join(folder, 'swing.pack'))).clips);
 
   const json = { scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, skin: 0 }], meshes: [{ primitives: [{ attributes: {}, targets: [{}] }] }],
-    extensionsUsed: ['KHR_materials_transmission', 'KHR_lights_punctual'], materials: [{ emissiveTexture: { index: 0 } }] };
-  assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['see-through glass', 'lights'] });
+    extensionsUsed: ['KHR_materials_clearcoat', 'KHR_materials_transmission', 'KHR_lights_punctual'],
+    materials: [{ emissiveTexture: { index: 0 } }] };
+  // Transmission is drawn (Quality::lobes). Clear coat and lights are not.
+  assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['clear coat', 'lights'] });
   assert.deepEqual(foreseeLines('vase.glb', json).slice(-2), ['vase.glb: Its glow texture is kept as a pattern in one colour.',
-    'vase.glb: It also asks for see-through glass, lights. Those are not shown.']);
+    'vase.glb: It also asks for clear coat, lights. Those are not shown.']);
+  // Lobe maps on UV0 without a transform are drawn and not listed. One on UV1, one with a
+  // transform and the volume's thickness map are listed.
+  const cloth = { materials: [{ extensions: {
+    KHR_materials_sheen: { sheenColorTexture: { index: 0 }, sheenRoughnessTexture: { index: 0, texCoord: 1 } },
+    KHR_materials_anisotropy: { anisotropyTexture: { index: 0, extensions: { KHR_texture_transform: { scale: [2, 2] } } } },
+    KHR_materials_volume: { thicknessTexture: { index: 0 } },
+    KHR_materials_specular: { specularTexture: { index: 0, texCoord: 0 } } } }] };
+  assert.deepEqual(foresee(cloth).leftOut, ['the textures KHR_materials_volume.thicknessTexture, ' +
+    'KHR_materials_sheen.sheenRoughnessTexture, KHR_materials_anisotropy.anisotropyTexture']);
   // KTX2 without a PNG or JPEG copy is now accepted out of the box.
   const squeezed = { textures: [{ extensions: { KHR_texture_basisu: { source: 0 } } }], images: [{ mimeType: 'image/ktx2' }] };
   assert.deepEqual(foreseeLines('crate.glb', squeezed), ['crate.glb stands still']);
