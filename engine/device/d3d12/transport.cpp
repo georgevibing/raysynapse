@@ -382,7 +382,10 @@ struct TransportStates {
                     lobed.caster[side] = build(ctx, depth);
                 }
             }
-            const Shader surface(dir / ("lobes-" + scene + "-ps.dxil"));
+            // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
+            // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
+            const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
+            const Shader surface(dir / ("lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {

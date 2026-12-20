@@ -33,6 +33,7 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobe-occlusion.hpp"
 #include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
 #include "lobes.hpp"
@@ -874,14 +875,20 @@ const std::vector<lobecheck::SkinStep>& skinSteps() {
     static const auto steps = lobecheck::skinSteps();
     return steps;
 }
+// Then lobes with ambient occlusion (lobe-occlusion.hpp), in pipelines of their own.
+const std::vector<lobecheck::AoStep>& aoSteps() {
+    static const auto steps = lobecheck::occlusionSteps();
+    return steps;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
-    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size());
+    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size() + aoSteps().size());
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
-    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size();
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
     return i < lobecheck::steps.size() ? lobecheck::steps[i].name
            : i < g                     ? groundSteps().at(i - lobecheck::steps.size()).name.c_str()
-                                       : skinSteps().at(i - g).name.c_str();
+           : i < k                     ? skinSteps().at(i - g).name.c_str()
+                                       : aoSteps().at(i - k).name.c_str();
 }
 lobecheck::Check& lobes() {
     static lobecheck::Check check("/", false);
@@ -896,8 +903,14 @@ lobecheck::SkinCheck& lobeSkin() {
     static lobecheck::SkinCheck check("/", "/robot.rig", false);
     return check;
 }
+lobecheck::OcclusionLobes& lobeOcclusion() {
+    static lobecheck::OcclusionLobes check("/", false);
+    return check;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
-    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size();
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
+    if (i < k)
+        lobeOcclusion().release();
     if (i < lobecheck::steps.size()) {
         lobeGround().release(groundPipeline);
         lobeSkin().release();
@@ -907,11 +920,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
         lobes().current.reset();
         lobeSkin().release();
         lobeGround().draw(groundSteps().at(i - lobecheck::steps.size()).flags, groundPipeline);
-    } else {
+    } else if (i < k) {
         lobes().pipeline.reset();
         lobes().current.reset();
         lobeGround().release(groundPipeline);
         lobeSkin().draw(skinSteps().at(i - g));
+    } else {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeGround().release(groundPipeline);
+        lobeSkin().release();
+        lobeOcclusion().draw(aoSteps().at(i - k));
     }
     return 1;
 } catch (const std::exception& e) {
@@ -949,6 +968,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
     static std::string json;
     lobeGround().release(groundPipeline);
     lobeSkin().release();
+    lobeOcclusion().release();
     json = lobes().refused();
     return json.c_str();
 }
@@ -1075,6 +1095,16 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
         std::ofstream(out / "ground.json") << ground.describe();
     }
     lobeSkinMain(root, out, debug);
+    {
+        lobecheck::OcclusionLobes ao(root, debug);
+        for (const auto& step : lobecheck::occlusionSteps()) {
+            std::cout << step.name << std::flush;
+            ao.draw(step);
+            std::cout << ' ' << ao.pipeline->adapter() << std::endl;
+            ao.pipeline->capture(out / (step.name + ".png"));
+        }
+        ao.release();
+    }
     std::ofstream(out / "refused.json") << check.refused();
     return 0;
 }

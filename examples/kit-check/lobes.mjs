@@ -516,6 +516,73 @@ export function skin(read, ref) {
   return lines;
 }
 
+// Lobes with ambient occlusion (lobe-occlusion.hpp), on the last of AO_FRAMES frames from a cut.
+// Limits, frozen before the first run (S6 merge round):
+//   a. stock surfaces with lobes on are within AO_SAME codes of the same frame with lobes off;
+//   b. the lobed sphere is within AO_SAME codes of the same frame without Quality::ambientOcclusion
+//      (lobed surfaces are not occluded);
+//   c. the blended card drawn after the glass pane is within AO_SAME codes of the frame without it.
+// Controls: occlusion darkens at least AO_PIXELS[part] pixels of each part by more than AO_SEEN
+// codes (green) where it is drawn occluded; the pane differs by more than AO_SEEN where it hangs.
+// With the transmissive pass binding the group without the field (WebGPU), c fails.
+const AO_FRAMES = 6, AO_SAME = 1, AO_SEEN = 3, AO_PIXELS = { stock: 2000, sphere: 300, card: 300, pane: 300 };
+function aoParts(mask, erode = 2) {
+  const { width: w, height: h } = mask;
+  const part = new Uint8Array(w * h); // 1 stock (blue), 2 sphere (green), 3 card (red), 4 pane (yellow).
+  for (let i = 0; i < w * h; ++i) {
+    const [r, g, b] = [mask.rgb[i * 3] > 127, mask.rgb[i * 3 + 1] > 127, mask.rgb[i * 3 + 2] > 127];
+    part[i] = r && g && !b ? 4 : r && !g && !b ? 3 : g && !r && !b ? 2 : b && !r && !g ? 1 : 0;
+  }
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; ++y)
+    for (let x = 0; x < w; ++x) {
+      const i = y * w + x;
+      if (!part[i]) continue;
+      let same = true;
+      for (let dy = -erode; dy <= erode && same; ++dy)
+        for (let dx = -erode; dx <= erode && same; ++dx) {
+          const u = Math.min(w - 1, Math.max(0, x + dx)), v = Math.min(h - 1, Math.max(0, y + dy));
+          same = part[v * w + u] === part[i];
+        }
+      if (same) out[i] = part[i];
+    }
+  return out;
+}
+function darkened(occluded, open, where) {
+  let n = 0;
+  for (let i = 0; i < where.length; ++i)
+    if (where[i] && open.rgb[i * 3 + 1] - occluded.rgb[i * 3 + 1] > AO_SEEN) ++n;
+  return n;
+}
+function aoLobes(read) {
+  const last = (name) => read(`${name}-${AO_FRAMES - 1}`);
+  const parts = aoParts(read('ao-mask'));
+  const on = (k) => select(parts.length, (i) => parts[i] === k);
+  const [stock, sphere, card, pane] = [on(1), on(2), on(3), on(4)];
+  const [lobed, stockOnly, none, plain, glass] = ['ao-lobes', 'ao-stock', 'ao-none', 'ao-plain', 'ao-glass'].map(last);
+  const a = worstOn(lobed, stockOnly, stock), b = worstOn(lobed, none, sphere), c = worstOn(glass, lobed, card);
+  const seen = {
+    stock: darkened(stockOnly, plain, stock), sphere: darkened(stockOnly, plain, sphere),
+    card: darkened(lobed, none, card),
+  };
+  const paneShown = worstOn(glass, lobed, pane);
+  const lines = [
+    `ao-lobes: stock surfaces ${a.worst} codes from lobes off over ${a.count} px; lobed sphere ${b.worst} codes from ` +
+      `no occlusion over ${b.count} px; blended card after glass ${c.worst} codes from no glass over ${c.count} px`,
+    `ao-lobes controls: occlusion darkens ${seen.stock} stock px, ${seen.sphere} px of the sphere drawn stock, ` +
+      `${seen.card} card px; the pane changes ${paneShown.worst} codes over ${paneShown.count} px`,
+  ];
+  for (const [name, part] of Object.entries({ stock, sphere, card, pane }))
+    assert(part.reduce((n, v) => n + v, 0) >= AO_PIXELS[name], `ao-mask: too few ${name} pixels`);
+  assert(a.worst <= AO_SAME, `ao-lobes: stock surfaces are ${a.worst} codes from the frame with lobes off`);
+  assert(b.worst <= AO_SAME, `ao-lobes: the lobed sphere is ${b.worst} codes from the frame without occlusion`);
+  assert(c.worst <= AO_SAME, `ao-glass: the blended card after glass is ${c.worst} codes from the frame without glass`);
+  for (const [name, n] of Object.entries(seen))
+    assert(n >= AO_PIXELS[name], `negative control passed: occlusion darkens only ${n} ${name} pixels`);
+  assert(paneShown.worst > AO_SEEN, 'negative control passed: the glass pane does not draw');
+  return lines;
+}
+
 export function checkLobes(dir, references = dir) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
@@ -562,6 +629,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...hosted(read));
   lines.push(...ground(read, ref, references));
   lines.push(...skin(read, ref));
+  lines.push(...aoLobes(read));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;
