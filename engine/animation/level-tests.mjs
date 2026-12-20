@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: MIT
+// A level from glTF and back, without a GPU. Runs in make portable through CTest, which passes
+// the C++ reader that prints what a level holds (engine-level-tests --dump) as
+// RAYSYNAPSE_LEVEL_DUMP. Outside CTest the test looks for it in out/portable.
+//   node --test engine/animation/level-tests.mjs
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { Document, NodeIO } from '@gltf-transform/core';
+import { KHRLightsPunctual } from '@gltf-transform/extensions';
+import { LevelError, decodeLevel, importLevel, levelReport, readProperties, writeLevel } from './level.mjs';
+
+const ROOT = resolve(import.meta.dirname, '../..');
+const dumper = (() => {
+  if (process.env.RAYSYNAPSE_LEVEL_DUMP) return process.env.RAYSYNAPSE_LEVEL_DUMP;
+  for (const name of ['engine-level-tests.exe', 'engine-level-tests']) {
+    const path = join(ROOT, 'out/portable/engine/stage', name);
+    if (existsSync(path)) return path;
+  }
+  return null;
+})();
+
+function folder(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-level-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// A deterministic stream of numbers, so the level is the same on every run.
+function random(seed) {
+  let s = seed >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+function quaternion(axis, angle) {
+  const n = Math.hypot(...axis), s = Math.sin(angle / 2) / n;
+  return [axis[0] * s, axis[1] * s, axis[2] * s, Math.cos(angle / 2)];
+}
+
+// A mesh of one material from triangles given as [x, y, z] corners.
+function mesh(doc, buffer, name, colour, triangles) {
+  const position = new Float32Array(triangles.flat(2)), normal = new Float32Array(position.length);
+  for (let i = 0; i < position.length; i += 9) {
+    const a = position.subarray(i, i + 3), b = position.subarray(i + 3, i + 6), c = position.subarray(i + 6, i + 9);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n);
+    for (let k = 0; k < 3; ++k) normal.set(n.map((x) => x / l), i + k * 3);
+  }
+  const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const material = doc.createMaterial(name + 'Paint').setBaseColorFactor([...colour, 1]).setRoughnessFactor(0.8).setMetallicFactor(0);
+  return doc.createMesh(name).addPrimitive(doc.createPrimitive().setMaterial(material)
+    .setAttribute('POSITION', accessor('VEC3', position)).setAttribute('NORMAL', accessor('VEC3', normal)));
+}
+const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
+function box(doc, buffer) {
+  const p = (x, y, z) => [x - 0.5, y, z - 0.5];
+  return mesh(doc, buffer, 'Box', [0.6, 0.4, 0.2], [
+    ...quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)), ...quad(p(1, 0, 0), p(0, 0, 0), p(0, 1, 0), p(1, 1, 0)),
+    ...quad(p(0, 1, 1), p(1, 1, 1), p(1, 1, 0), p(0, 1, 0)), ...quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)),
+    ...quad(p(1, 0, 1), p(1, 0, 0), p(1, 1, 0), p(1, 1, 1)), ...quad(p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)),
+  ]);
+}
+// Not symmetric, so a mirror image is a different shape.
+function ramp(doc, buffer) {
+  return mesh(doc, buffer, 'Ramp', [0.3, 0.5, 0.7], [
+    ...quad([0, 0, 1], [2, 0, 1], [0, 1, 1], [0, 1, 1]).slice(0, 1), [[2, 0, 0], [0, 0, 0], [0, 1, 0]],
+    ...quad([0, 1, 1], [2, 0, 1], [2, 0, 0], [0, 1, 0]), ...quad([0, 0, 0], [2, 0, 0], [2, 0, 1], [0, 0, 1]),
+    ...quad([0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]),
+  ]);
+}
+function post(doc, buffer) {
+  const s = 0.15;
+  return mesh(doc, buffer, 'Post', [0.8, 0.8, 0.75], [
+    ...quad([-s, 0, s], [s, 0, s], [s, 2, s], [-s, 2, s]), ...quad([s, 0, -s], [-s, 0, -s], [-s, 2, -s], [s, 2, -s]),
+    ...quad([s, 0, s], [s, 0, -s], [s, 2, -s], [s, 2, s]), ...quad([-s, 0, -s], [-s, 0, s], [-s, 2, s], [-s, 2, -s]),
+  ]);
+}
+
+// The frozen fixture of acceptance check 1: 3 meshes, 50 placements with a mirrored one, a
+// non-uniformly scaled one and a three-level hierarchy, 1 sun, 2 spots, 1 point light,
+// 2 cameras and typed extras.
+async function frozenLevel(file) {
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene('Yard');
+  const next = random(17);
+  const meshes = { Box: box(doc, buffer), Ramp: ramp(doc, buffer), Post: post(doc, buffer) };
+  const add = (node, parent = scene) => (parent.addChild(node), node);
+  let placed = 0;
+  const place = (name, kind, parent, at, turn, scale) => {
+    ++placed;
+    return add(doc.createNode(name).setMesh(meshes[kind]).setTranslation(at).setRotation(quaternion([0, 1, 0], turn)).setScale(scale ?? [1, 1, 1]), parent);
+  };
+  for (let i = 0; i < 27; ++i) place(`Box.${i}`, 'Box', scene, [next() * 30 - 15, 0, next() * 30 - 15], next() * 6.28);
+  place('Box.wide', 'Box', scene, [4, 0, -6], 0.4, [2, 0.5, 1.25]); // Non-uniform scale.
+  for (let i = 0; i < 12; ++i) place(`Ramp.${i}`, 'Ramp', scene, [next() * 20 - 10, 0, next() * 20 - 10], next() * 6.28);
+  place('Ramp.mirrored', 'Ramp', scene, [-6, 0, 5], 0.7, [-1, 1, 1]); // Mirrored.
+  // Three levels: Grounds > Row > Post, each turned and moved, the row scaled.
+  const grounds = add(doc.createNode('Grounds').setTranslation([3, 0.25, 2]).setRotation(quaternion([0, 1, 0], 0.5)));
+  const row = add(doc.createNode('Row').setTranslation([1, 0, -2]).setRotation(quaternion([0, 1, 0.2], -0.3)).setScale([1.5, 1, 0.8]), grounds);
+  for (let i = 0; i < 9; ++i) place(`Post.${i}`, 'Post', row, [i * 1.2 - 5, 0, 0.5 * Math.sin(i)], i * 0.25);
+  assert.equal(placed, 50);
+
+  const lights = doc.createExtension(KHRLightsPunctual);
+  const light = (name, type, colour, intensity, options = {}) => {
+    const l = lights.createLight(name).setType(type).setColor(colour).setIntensity(intensity);
+    if (options.range) l.setRange(options.range);
+    if (options.inner !== undefined) l.setInnerConeAngle(options.inner);
+    if (options.outer !== undefined) l.setOuterConeAngle(options.outer);
+    return l;
+  };
+  add(doc.createNode('Sun').setRotation(quaternion([1, 0.3, 0], -1.1)).setExtension('KHR_lights_punctual', light('Daylight', 'directional', [1, 0.95, 0.9], 3)));
+  add(doc.createNode('Spot.gate').setTranslation([6, 4, -6]).setRotation(quaternion([1, 0, 0], -1.2))
+    .setExtension('KHR_lights_punctual', light('Gate lamp', 'spot', [1, 0.9, 0.7], 500, { range: 20, inner: 0.2, outer: 0.6 })));
+  // A spot with the defaults of the extension (inner 0, outer pi/4) under the scaled row.
+  add(doc.createNode('Spot.row').setTranslation([0, 3, 0]).setRotation(quaternion([1, 0, 0], -1.5707963))
+    .setExtension('KHR_lights_punctual', lights.createLight('Row lamp').setType('spot').setColor([0.9, 0.8, 1]).setIntensity(1200)), row);
+  add(doc.createNode('Lamp').setTranslation([-2, 2.5, 1]).setExtension('KHR_lights_punctual', light('Porch', 'point', [1, 0.7, 0.4], 60)));
+
+  add(doc.createNode('Overview').setTranslation([0, 12, 18]).setRotation(quaternion([1, 0, 0], -0.6))
+    .setCamera(doc.createCamera('Wide').setType('perspective').setYFov(0.8).setAspectRatio(1.5).setZNear(0.1).setZFar(300)));
+  add(doc.createNode('Plan').setTranslation([0, 30, 0]).setRotation(quaternion([1, 0, 0], -1.5707963))
+    .setCamera(doc.createCamera('Map').setType('orthographic').setXMag(10).setYMag(6).setZNear(0.01).setZFar(100)));
+
+  add(doc.createNode('Spawn').setTranslation([1, 0, 3]).setExtras({ spawn: 'player' }));
+  add(doc.createNode('GateTrigger').setTranslation([6, 0, -6]).setExtras({
+    trigger: 'gate', radius: 2.5, count: 3, enabled: false, tint: [0.2, 0.4, 0.6], collider: { shape: 'box', size: [1, 2, 3] }, note: null,
+  }));
+  await new NodeIO().registerExtensions([KHRLightsPunctual]).write(file, doc);
+  return doc;
+}
+
+// The lines engine-level-tests --dump prints.
+function readDump(text) {
+  const out = { nodes: new Map(), properties: new Map(), lights: new Map(), cameras: new Map(), sun: null };
+  for (const line of text.replaceAll('\r', '').split('\n').filter(Boolean)) {
+    const part = line.split('\t'), numbers = (s) => s.trim().split(' ').map(Number);
+    if (line.startsWith('models ')) out.models = Number(line.slice(7));
+    else if (line.startsWith('objects ')) out.objects = Number(line.slice(8));
+    else if (part[0] === 'node') out.nodes.set(part[1], { model: Number(part[3]), light: Number(part[4]), camera: Number(part[5]), world: numbers(part[6]) });
+    else if (part[0] === 'property') out.properties.set(`${part[1]}/${part[2]}`, { type: part[3], value: part[3] === 'numbers' ? numbers(part[4]) : part[3] === 'number' ? Number(part[4]) : part[3] === 'flag' ? part[4] === 'true' : part[4] });
+    else if (part[0] === 'light') out.lights.set(part[1], { intensity: numbers(part[2]), position: numbers(part[3]), direction: numbers(part[4]), range: Number(part[5]), inner: Number(part[6]), outer: Number(part[7]) });
+    else if (part[0] === 'sun') out.sun = { light: numbers(part[1]), toward: numbers(part[2]) };
+    else if (part[0] === 'camera') out.cameras.set(part[1], { name: part[2], type: part[3], yfov: Number(part[4]), aspect: Number(part[5]), znear: Number(part[6]), zfar: Number(part[7]), xmag: Number(part[8]), ymag: Number(part[9]), valid: part[10] === 'valid' });
+  }
+  return out;
+}
+
+const axis = (m, v) => {
+  const r = [0, 1, 2].map((i) => m[i] * v[0] + m[4 + i] * v[1] + m[8 + i] * v[2]), l = Math.hypot(...r);
+  return r.map((x) => x / l);
+};
+
+// Every way a dump can differ from the glTF document, by the KHR_lights_punctual formulas:
+// point and spot intensity is candela times colour, a directional light is lux times colour,
+// lights shine along -Z of their node, cameras look along -Z.
+function compare(doc, dump) {
+  const wrong = [], root = doc.getRoot(), json = (n) => n;
+  const close = (a, b, tolerance, what) => {
+    if (a.length !== b.length || a.some((x, i) => !(Math.abs(x - b[i]) <= tolerance))) wrong.push(`${what}: ${a} against ${b}`);
+  };
+  const relative = (a, b, share, what) => {
+    if (a.some((x, i) => !(Math.abs(x - b[i]) <= share * Math.abs(b[i]) + 1e-9))) wrong.push(`${what}: ${a} against ${b}`);
+  };
+  if (dump.models !== 3) wrong.push(`models: ${dump.models}`);
+  if (dump.objects !== 50) wrong.push(`objects: ${dump.objects}`);
+  for (const node of root.listNodes()) {
+    const seen = dump.nodes.get(node.getName());
+    if (!seen) {
+      wrong.push(`node ${node.getName()} is missing`);
+      continue;
+    }
+    close(seen.world, node.getWorldMatrix(), 1e-5, `world transform of ${node.getName()}`);
+    if (!!node.getMesh() !== seen.model >= 0) wrong.push(`${node.getName()}: mesh`);
+    const light = node.getExtension('KHR_lights_punctual');
+    if (light) {
+      const world = node.getWorldMatrix(), colour = light.getColor(), intensity = light.getIntensity();
+      const expected = colour.map((c) => c * intensity);
+      if (light.getType() === 'directional') {
+        if (!dump.sun) wrong.push('the sun is missing');
+        else {
+          relative(dump.sun.light, expected, 0.01, `lux of ${node.getName()}`);
+          close(dump.sun.toward, axis(world, [0, 0, 1]), 1e-5, `direction of ${node.getName()}`);
+        }
+      } else {
+        const seenLight = dump.lights.get(node.getName());
+        if (!seenLight) {
+          wrong.push(`light ${node.getName()} is missing`);
+          continue;
+        }
+        relative(seenLight.intensity, expected, 0.01, `candela of ${node.getName()}`);
+        close(seenLight.position, world.slice(12, 15), 1e-5, `position of ${node.getName()}`);
+        close(seenLight.direction, axis(world, [0, 0, -1]), 1e-5, `direction of ${node.getName()}`);
+        close([seenLight.range], [light.getRange() ?? 0], 1e-6, `range of ${node.getName()}`);
+        const spot = light.getType() === 'spot';
+        close([seenLight.inner, seenLight.outer], spot ? [light.getInnerConeAngle(), light.getOuterConeAngle()] : [0, 0], 1e-6, `cone of ${node.getName()}`);
+      }
+    }
+    const camera = node.getCamera();
+    if (camera) {
+      const seenCamera = dump.cameras.get(node.getName());
+      if (!seenCamera) wrong.push(`camera ${node.getName()} is missing`);
+      else {
+        if (seenCamera.name !== camera.getName() || seenCamera.type !== camera.getType() || !seenCamera.valid) wrong.push(`camera ${node.getName()}`);
+        const want = camera.getType() === 'perspective'
+          ? [camera.getYFov(), camera.getAspectRatio() ?? 0, camera.getZNear(), camera.getZFar() ?? 0, 0, 0]
+          : [0, 0, camera.getZNear(), camera.getZFar(), camera.getXMag(), camera.getYMag()];
+        close([seenCamera.yfov, seenCamera.aspect, seenCamera.znear, seenCamera.zfar, seenCamera.xmag, seenCamera.ymag], want, 1e-6, `lens of ${node.getName()}`);
+      }
+    }
+    const extras = json(node.getExtras());
+    const flat = readProperties(extras).kept;
+    for (const p of flat) {
+      const seenProperty = dump.properties.get(`${node.getName()}/${p.key}`);
+      if (!seenProperty || seenProperty.type !== p.type || JSON.stringify(seenProperty.value) !== JSON.stringify(p.value))
+        wrong.push(`property ${p.key} of ${node.getName()}: ${JSON.stringify(seenProperty)} against ${JSON.stringify(p)}`);
+    }
+  }
+  const expectedProperties = root.listNodes().reduce((sum, node) => sum + readProperties(node.getExtras()).kept.length, 0);
+  if (dump.properties.size !== expectedProperties) wrong.push(`${dump.properties.size} properties instead of ${expectedProperties}`);
+  return wrong;
+}
+
+test('acceptance 1: a glTF scene round trips through the level file and the C++ reader', async (t) => {
+  if (!dumper) return t.skip('Build engine-level-tests first: make portable, which runs this test through CTest');
+  assert.ok(existsSync(dumper), `RAYSYNAPSE_LEVEL_DUMP names ${dumper}, which does not exist`);
+  const dir = folder(t), glb = join(dir, 'yard.glb'), out = join(dir, 'yard.level');
+  const doc = await frozenLevel(glb);
+  const result = await importLevel(glb, out);
+  assert.deepEqual(result.models.map((m) => [m.name, m.placements, m.mirrored]), [['Box', 28, 0], ['Ramp', 13, 1], ['Post', 9, 0]]);
+  assert.equal(result.lights.length, 4);
+  assert.equal(result.cameras.length, 2);
+  // The property that cannot be kept is named, not dropped.
+  assert.ok(result.skipped.some((line) => line.includes('"GateTrigger"') && line.includes('"note"')), result.skipped.join('\n'));
+  const text = levelReport('levels/yard.glb', result);
+  assert.match(text[0], /3 models, 50 placements, 4 lights, 2 cameras/);
+  assert.ok(text.some((line) => line.includes('Ramp: 13 placements (1 mirrored)')));
+  const dump = readDump(execFileSync(dumper, ['--dump', out], { encoding: 'utf8' }));
+  assert.deepEqual(compare(doc, dump), []);
+
+  // Controls: the comparison catches a dropped mirror, lights in the wrong unit and a retyped property.
+  const unmirrored = structuredClone(dump);
+  unmirrored.nodes = new Map([...dump.nodes].map(([k, v]) => [k, k === 'Ramp.mirrored' ? { ...v, world: v.world.map((x, i) => (i < 3 ? -x : x)) } : v]));
+  assert.ok(compare(doc, unmirrored).some((line) => line.includes('Ramp.mirrored')), 'A lost mirror must be caught');
+  const watts = structuredClone(dump);
+  watts.lights = new Map([...dump.lights].map(([k, v]) => [k, { ...v, intensity: v.intensity.map((x) => x * 1.02) }]));
+  assert.ok(compare(doc, watts).some((line) => line.startsWith('candela of')), 'A light 2% off must be caught');
+  const retyped = structuredClone(dump);
+  retyped.properties.set('GateTrigger/count', { type: 'text', value: '3' });
+  assert.ok(compare(doc, retyped).some((line) => line.includes('count')), 'A retyped property must be caught');
+  const lost = structuredClone(dump);
+  lost.models = 50;
+  assert.ok(compare(doc, lost).some((line) => line.startsWith('models')), 'Fifty loads instead of three must be caught');
+});
+
+// A .glb whose JSON was changed after writing, for files gltf-transform would not write.
+async function patched(file, doc, change) {
+  const bytes = Buffer.from(await new NodeIO().registerExtensions([KHRLightsPunctual]).writeBinary(doc));
+  const length = bytes.readUInt32LE(12), json = JSON.parse(bytes.toString('utf8', 20, 20 + length));
+  change(json);
+  let text = JSON.stringify(json);
+  while (Buffer.byteLength(text) % 4) text += ' ';
+  const head = Buffer.alloc(20), body = Buffer.from(text), rest = bytes.subarray(20 + length);
+  head.write('glTF', 0, 'ascii');
+  head.writeUInt32LE(2, 4);
+  head.writeUInt32LE(20 + body.length + rest.length, 8);
+  head.writeUInt32LE(body.length, 12);
+  head.writeUInt32LE(0x4e4f534a, 16);
+  writeFileSync(file, Buffer.concat([head, body, rest]));
+}
+function small() {
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene('Small');
+  const shape = box(doc, buffer);
+  scene.addChild(doc.createNode('Crate').setMesh(shape));
+  scene.addChild(doc.createNode('Crate.001').setMesh(shape).setTranslation([2, 0, 0]));
+  const lamp = doc.createExtension(KHRLightsPunctual).createLight('Spot').setType('spot').setIntensity(100).setInnerConeAngle(0.2).setOuterConeAngle(0.5);
+  scene.addChild(doc.createNode('Lamp').setTranslation([0, 3, 0]).setExtension('KHR_lights_punctual', lamp));
+  return doc;
+}
+async function refusal(file, reason, needle) {
+  const error = await importLevel(file, file + '.level').then(() => null, (e) => e);
+  assert.ok(error instanceof LevelError, `Expected a LevelError, got ${error}`);
+  assert.equal(error.reason, reason, error.message);
+  assert.match(error.message, needle);
+  assert.ok(!existsSync(file + '.level'), 'A refused level writes nothing');
+}
+
+test('acceptance 3: a required unknown extension, a skinned mesh, an invalid spot cone and a missing mesh stop by name', async (t) => {
+  const dir = folder(t), good = join(dir, 'good.glb');
+  await patched(good, small(), () => {});
+  const fine = await importLevel(good, join(dir, 'good.level'));
+  assert.equal(fine.models.length, 1, 'Control: the unchanged file imports');
+  assert.equal(fine.models[0].placements, 2);
+
+  const required = join(dir, 'required.glb');
+  await patched(required, small(), (json) => {
+    json.extensionsUsed = [...(json.extensionsUsed ?? []), 'VENDOR_level_magic'];
+    json.extensionsRequired = ['VENDOR_level_magic'];
+  });
+  await refusal(required, 'extension', /VENDOR_level_magic/);
+
+  const skinned = join(dir, 'skinned.glb');
+  {
+    const doc = small(), joint = doc.createNode('Bone');
+    doc.getRoot().listScenes()[0].addChild(joint);
+    const skin = doc.createSkin('Rig').addJoint(joint);
+    doc.getRoot().listNodes().find((node) => node.getName() === 'Crate.001').setSkin(skin);
+    await patched(skinned, doc, () => {});
+  }
+  await refusal(skinned, 'skinned', /"Crate\.001" is a skinned mesh/);
+
+  const cone = join(dir, 'cone.glb');
+  await patched(cone, small(), (json) => { json.extensions.KHR_lights_punctual.lights[0].spot = { innerConeAngle: 0.7, outerConeAngle: 0.5 }; });
+  await refusal(cone, 'spotCone', /spot "Spot" has an inner cone of 0\.7 and an outer cone of 0\.5/);
+  const wide = join(dir, 'wide.glb');
+  await patched(wide, small(), (json) => { json.extensions.KHR_lights_punctual.lights[0].spot = { outerConeAngle: 2 }; });
+  await refusal(wide, 'spotCone', /outer cone of 2 radians/);
+
+  const missing = join(dir, 'missing.glb');
+  await patched(missing, small(), (json) => { json.nodes[1].mesh = 9; });
+  await refusal(missing, 'missing', /"Crate\.001" uses mesh 9, which the file does not have/);
+});
+
+test('the level file refuses newer versions, unknown features and damage by name, and round trips exactly', () => {
+  const level = {
+    name: 'Tiny', models: [{ name: 'M', pack: Buffer.from('SCENE002 not read here') }],
+    lights: [{ name: 'L', type: 'spot', colour: [1, 1, 1], intensity: 5, range: 0, inner: 0.1, outer: 0.4 }],
+    cameras: [{ name: 'C', type: 'orthographic', yfov: 0, aspect: 0, znear: 0.1, zfar: 10, xmag: 2, ymag: 1 }],
+    nodes: [{ name: 'N', parent: -1, local: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1], world: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 2, 3, 1], model: 0, light: 0, camera: 0,
+      properties: [{ key: 'a', type: 'flag', value: true }, { key: 'b', type: 'number', value: 0.1 }, { key: 'c', type: 'text', value: 'x' }, { key: 'd', type: 'numbers', value: [1, 2] }] }],
+  };
+  const bytes = writeLevel(level), back = decodeLevel(bytes, 'tiny.level');
+  assert.equal(back.toolRevision.length > 0, true);
+  assert.deepEqual(back.nodes[0].properties, level.nodes[0].properties);
+  assert.deepEqual(writeLevel({ ...back, models: back.models.map((m) => ({ ...m, pack: Buffer.from(m.pack) })) }, { toolRevision: back.toolRevision }), bytes);
+  const change = (at, value) => {
+    const copy = Buffer.from(bytes);
+    copy.writeUInt32LE(value, at);
+    return copy;
+  };
+  const newer = Buffer.from(bytes);
+  newer.write('LEVEL002', 0, 'latin1');
+  assert.throws(() => decodeLevel(newer, 'tiny.level'), /tiny\.level: level file v2 is not supported \(reader supports v1\.\.v1\)/);
+  assert.throws(() => decodeLevel(change(12, 8), 'tiny.level'), /unsupported feature bits 0x00000008/);
+  assert.throws(() => decodeLevel(change(16, 1), 'tiny.level'), /headerFlags 0x00000001/);
+  for (let n = 0; n < bytes.length; ++n) assert.throws(() => decodeLevel(bytes.subarray(0, n), 'tiny.level'), LevelError, `truncated at ${n}`);
+  assert.throws(() => decodeLevel(Buffer.concat([bytes, Buffer.alloc(1)]), 'tiny.level'), /bytes after its last section/);
+});

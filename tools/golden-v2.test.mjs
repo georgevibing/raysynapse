@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { writePack } from '../engine/assets/pack.mjs';
+import { decodeLevel } from '../engine/animation/level.mjs';
 import { bakeSurfaces } from '../examples/game/bake-surfaces.mjs';
+import { goldenLevel } from './golden-level.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const GOLDEN = resolve(ROOT, 'tests/fixtures/golden');
@@ -104,6 +106,27 @@ test('current SCENE002 and SKIN0002 writers reproduce frozen v2 golden fixtures 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('writeLevel reproduces the frozen LEVEL001 fixture byte-for-byte and decodeLevel refuses its damage by name', () => {
+  const frozen = readFileSync(join(GOLDEN, 'v1-level.level'));
+  const revision = readV2ToolRevision(frozen, 'LEVEL001', 'v1-level.level');
+  assert.ok(goldenLevel(revision).equals(frozen), 'writeLevel output drifted from frozen tests/fixtures/golden/v1-level.level');
+  const level = decodeLevel(frozen, 'v1-level.level');
+  assert.equal(level.models.length, 2);
+  assert.ok(level.models.every((m) => m.pack.equals(readFileSync(join(GOLDEN, 'v2-studio.pack')))));
+  assert.deepEqual(level.nodes.map((n) => n.name).slice(0, 3), ['Group', 'Studio', 'Studio.mirrored']);
+  const newer = Buffer.from(frozen);
+  newer.write('LEVEL002', 0, 'latin1');
+  assert.throws(() => decodeLevel(newer, 'v1-level.level'), /v1-level\.level: level file v2 is not supported/);
+  const feature = Buffer.from(frozen);
+  feature.writeUInt32LE(1 << 3, 12);
+  assert.throws(() => decodeLevel(feature, 'v1-level.level'), /unsupported feature bits 0x00000008/);
+  const required = Buffer.concat([frozen.subarray(0, frozen.length - 4), Buffer.from([1, 0, 0, 0]), Buffer.from('NEXT'), Buffer.from([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])]);
+  assert.throws(() => decodeLevel(required, 'v1-level.level'), /requires unsupported extension 'NEXT' v1/);
+  const optional = Buffer.concat([frozen.subarray(0, frozen.length - 4), Buffer.from([1, 0, 0, 0]), Buffer.from('NEXT'), Buffer.from([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])]);
+  assert.equal(decodeLevel(optional, 'v1-level.level').skippedOptionalExtensions, 1);
+  for (let cut = 0; cut < frozen.length; cut += 7) assert.throws(() => decodeLevel(frozen.subarray(0, cut), 'v1-level.level'), /v1-level\.level/);
 });
 
 test('examples/game/bake-surfaces.mjs rejects truncations, bad header/chunk flags and bit flips cleanly (M6)', () => {
