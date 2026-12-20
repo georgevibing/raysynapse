@@ -18,7 +18,7 @@ class MyGame final : public host::Game {
 
     gpu::Config config;
     std::filesystem::path content;
-    std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
+    std::unique_ptr<host::World> world; // The ground or the level, and every .glb in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
     host::Overlay hud;
@@ -50,6 +50,7 @@ class MyGame final : public host::Game {
         : config(config), content(content), world(std::make_unique<host::World>(content)),
           hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         raster::shadows(*pipeline);
+        world->start(position, heading); // The level's node with spawn = "player", if it has one.
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -90,6 +91,8 @@ class MyGame final : public host::Game {
             pipeline->reset(); // A fair comparison starts without history from the other setting.
         }
         output.update(input, seconds);
+        if (input.pressed(host::Key::c))
+            world->nextView(); // The cameras of the level, then the player's again.
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -155,7 +158,7 @@ class MyGame final : public host::Game {
         effects.exposure = output.exposure(raster::level().autoExposure, 1.8f);
         output.apply(*pipeline);
         const float aspect = float(width) / float(height);
-        auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
+        auto shot = flight.active() ? flight.camera(aspect) : world->levelView(aspect).value_or(camera(aspect));
         // Keep at least the horizontal field of a 3:5 window as the player turns.
         if (aspect < .6f)
             shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);
@@ -163,6 +166,7 @@ class MyGame final : public host::Game {
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed before HUD and draw.
+        world->light(*pipeline); // The level's lamps.
         pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
                                   output.status(*pipeline, raster::level().autoExposure)));
         observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::cascades() ? raster::level().cascades : 0);

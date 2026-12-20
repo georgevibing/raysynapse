@@ -245,7 +245,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 **Key names** are the exact enumerators of `host::Key` in `host/game.hpp` (case-sensitive):
 
-`w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`, `digit5`, `digit6`
+`w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`, `digit2`, `digit3`, `digit4`, `digit5`, `digit6`, `c`
 
 ## State format and custom game state
 

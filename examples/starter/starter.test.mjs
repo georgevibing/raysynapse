@@ -13,6 +13,8 @@ import { changedFiles, classify, devServer, develop, message, problemFrom, remov
 import { builtProgram, describe, knownToWindows, fileName, foreign, imports, packageWeb, packageWindows, serveFolder, writeNotices, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, refreshModels, requireActions } from './publish.mjs';
+import { importLevelForGame } from './import.mjs';
+import { buildYard } from './yard.mjs';
 import { check, suggest, tuner } from './template/host/web/support.js';
 import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
 import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
@@ -1422,6 +1424,7 @@ test('live saves and full builds use the same clips, validation and installed fi
   const output = join(project, 'output'), cache = new Map(), messages = [];
   cpSync(join(template, 'models'), models, { recursive: true });
   const game = JSON.parse(readFileSync(join(template, 'game.json')));
+  delete game.level; // Levels have their own test below.
   const save = () => {
     writeFileSync(join(project, 'game.json'), JSON.stringify(game));
     return refreshModels(project, stage, output, 'idle,walk', cache, (line) => messages.push(line));
@@ -1459,6 +1462,7 @@ test('live saves and full builds use the same clips, validation and installed fi
 test('a live HUD edit does not touch any installed pack and a rejected batch retries only dirty inputs', converter, async (t) => {
   const project = temporary(t), models = join(project, 'models'), output = join(project, 'output'), cache = new Map();
   const messages = [], config = JSON.parse(readFileSync(join(template, 'game.json')));
+  delete config.level;
   cpSync(join(template, 'models'), models, { recursive: true });
   const robot = join(models, 'robot.glb'), stock = readFileSync(robot);
   for (let n = 0; n < 12; n++) writeFileSync(join(models, 'prop' + n + '.glb'), stock);
@@ -1496,6 +1500,79 @@ test('a live HUD edit does not touch any installed pack and a rejected batch ret
   assert.equal(recovered.copiedPacks, 1);
   assert.deepEqual(readFileSync(installed), good);
   assert.deepEqual(id('robot.pack'), original[packs.indexOf('robot.pack')]);
+});
+
+test('the shipped level is the one yard.mjs writes', converter, async () => {
+  const { NodeIO } = await import('@gltf-transform/core');
+  const { KHRLightsPunctual } = await import('@gltf-transform/extensions');
+  const bytes = Buffer.from(await new NodeIO().registerExtensions([KHRLightsPunctual]).writeBinary(buildYard()));
+  assert.ok(bytes.equals(readFileSync(join(template, 'levels/yard.glb'))), 'template/levels/yard.glb drifted: run node examples/starter/yard.mjs');
+  assert.equal(JSON.parse(readFileSync(join(template, 'game.json'), 'utf8')).level, 'yard.glb');
+});
+
+test('a level saves live, a broken save keeps the last level with the reason, and a full build installs the same files', converter, async (t) => {
+  const project = temporary(t), stage = join(project, 'imports'), output = join(project, 'output'), cache = new Map(), messages = [];
+  cpSync(join(template, 'models'), join(project, 'models'), { recursive: true });
+  cpSync(join(template, 'levels'), join(project, 'levels'), { recursive: true });
+  const game = JSON.parse(readFileSync(join(template, 'game.json')));
+  const level = join(project, 'levels/yard.glb'), good = readFileSync(level);
+  const save = (...dirty) => {
+    writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+    messages.length = 0;
+    return refreshModels(project, stage, output, 'idle,walk', cache, (line) => messages.push(line), dirty.length ? new Set(dirty) : undefined);
+  };
+  assert.ok((await save()).ok);
+  const installed = () => readFileSync(join(output, 'yard.level'));
+  const first = installed();
+  assert.match(readFileSync(join(output, 'scene.txt'), 'utf8'), /^level\t\tyard\.level$/m);
+  assert.equal(readFileSync(join(output, 'levels.txt'), 'utf8'), 'yard.level\n');
+  assert.ok(messages.some((line) => /levels\/yard\.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras/.test(line)), messages.join('\n'));
+  // A broken save names the file, and the last level stays installed.
+  writeFileSync(level, good.subarray(0, 900));
+  const broken = await save('levels/yard.glb');
+  assert.equal(broken.ok, false);
+  assert.match(broken.output, /^levels\/yard\.glb was not imported\./m);
+  assert.deepEqual(installed(), first);
+  // Control: a save of the good file again is taken.
+  writeFileSync(level, good);
+  const recovered = await save('levels/yard.glb');
+  assert.ok(recovered.ok, recovered.output);
+  assert.deepEqual(installed(), first);
+  // A HUD edit leaves the level alone.
+  game.text[0].words = 'Keep playing';
+  const hud = await save('game.json');
+  assert.ok(hud.ok);
+  assert.equal(hud.copiedPacks, 0);
+  // A level name that is not in levels/ says what is.
+  game.level = 'Yard.glb';
+  const missing = await save('game.json');
+  assert.equal(missing.ok, false);
+  assert.match(missing.output, /names Yard\.glb as its level, but levels\/ holds yard\.glb[\s\S]*Use "yard\.glb"/);
+  game.level = 'yard.glb';
+  assert.ok((await save('game.json')).ok);
+  // A full build installs the same bytes.
+  const full = join(project, 'build');
+  await importForGame(join(project, 'models/robot.glb'), join(full, 'robot.pack'), project);
+  await importLevelForGame(level, join(full, 'yard.level'));
+  writeFileSync(join(full, 'list.txt'), 'robot.pack\n');
+  writeFileSync(join(full, 'levels.txt'), 'yard.level\n');
+  publishModels(full, join(project, 'built'), project, ['idle', 'walk']);
+  for (const name of ['list.txt', 'scene.txt', 'levels.txt', 'yard.level', 'robot.pack'])
+    assert.deepEqual(readFileSync(join(output, name)), readFileSync(join(project, 'built', name)), name);
+  // A level that cannot be a level says so by name with its problem code.
+  const { Document, NodeIO } = await import('@gltf-transform/core');
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene('Hero');
+  const bone = doc.createNode('Bone');
+  const shape = doc.createMesh('Hero').addPrimitive(doc.createPrimitive()
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0])).setBuffer(buffer)));
+  scene.addChild(bone).addChild(doc.createNode('Hero').setMesh(shape).setSkin(doc.createSkin('Rig').addJoint(bone)));
+  const hero = join(project, 'levels/hero.glb');
+  await new NodeIO().write(hero, doc);
+  const skinned = await importLevelForGame(hero, join(project, 'hero.level')).then(() => null, (error) => error);
+  assert.equal(skinned?.code, 'RS-LEVEL-INVALID');
+  assert.match(skinned.message, /levels\/hero\.glb: "Hero" is a skinned mesh/);
+  assert.match(skinned.steps.join(' '), /models\//);
+  assert(!existsSync(join(project, 'hero.level')));
 });
 
 test('starter CMake switches transcoder cleanly in both orders, rejects mismatch, and packs match mode (C-new-1)', converter, async (t) => {

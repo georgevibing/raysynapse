@@ -513,6 +513,25 @@
             "localCount": { "type": "integer", "minimum": 0 }
           }
         },
+        "level": {
+          "description": "The level game.json names, or null without one. camera is the level camera in use, or null for the player's.",
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "models", "placements", "lights", "cameras", "camera"],
+              "properties": {
+                "name": { "type": "string" },
+                "models": { "type": "integer", "minimum": 0 },
+                "placements": { "type": "integer", "minimum": 0 },
+                "lights": { "type": "integer", "minimum": 0 },
+                "cameras": { "type": "integer", "minimum": 0 },
+                "camera": { "type": ["string", "null"] }
+              }
+            }
+          ]
+        },
         "objects": {
           "type": "array",
           "items": {
