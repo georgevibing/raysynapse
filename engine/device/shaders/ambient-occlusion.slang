@@ -59,12 +59,13 @@ float surfaceDepth(float2 pixel) {
     float2 t=pixel-.5, base=floor(t), f=t-base;
     float nearest=depthClamped(int2(floor(pixel)));
     float z[4], k[4];
-    bool plane=true;
+    bool plane=true, sky=false;
     [unroll] for(int i=0;i<4;++i) {
         z[i]=depthClamped(int2(base)+int2(i&1,i>>1));
-        if(isSky(z[i])) return occlusion.depth.z;
+        sky=sky || isSky(z[i]);
         k[i]=depthKey(z[i]);
     }
+    if(sky) return occlusion.depth.z;
     float lo=min(min(k[0],k[1]),min(k[2],k[3])), hi=max(max(k[0],k[1]),max(k[2],k[3]));
     float residual=abs(k[0]+k[3]-k[1]-k[2]);
     plane=plane && lo>0. && hi<=1.5*lo && residual<=.01*(abs(k[0]-k[3])+abs(k[1]-k[2]))+1e-4*lo;
