@@ -1,5 +1,19 @@
 # Check shaders and text on a GPU
 
+## Indirect light
+
+With the builds below, use fresh directories for each capture.
+
+```sh
+out/kit-check/player/kit-check.exe out/indirect-win --indirect --debug
+node examples/kit-check/check.mjs --indirect out/indirect-win
+node examples/kit-check/check.mjs --indirect --web out/kit-check-web/player out/indirect-web
+```
+
+[Indirect light](../../docs/indirect-light.md) uses [these fixtures](indirect.hpp) and an independent [double-precision reference](indirect-reference.mjs). The [checks](indirect.mjs) compare paired linear measurements, track the centre of the floor over a half turn and inspect the whole frame for noise and trails. A missing divider, old light, swapped colour or absent return must fail its control. Compare the same temporal target alone and alongside a different target in one present. Direct window draws would reset the target. For indicative Windows timestamps configure with `-DKIT_CHECK_COST=ON` and run `kit-check.exe --indirect-cost`.
+
+## Other checks
+
 The exposure run includes 30 two-target presents followed by 30 loading screens. Chromium simulates a change in display capability at each boundary and checks the output on every frame. It also checks refusal and recovery for a fog grid 64 bytes over a 128 MiB binding when that limit applies. The fog run compares a restored medium after one empty frame with a fresh view and a continuous-history control.
 
 A test host for [surface shaders](../../docs/shaders.md) and [HUD text](../../docs/text.md). It draws simple shapes, reads the frames back and compares them. It is not a game.

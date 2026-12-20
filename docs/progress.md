@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Bounce light across a room
+
+**20 December 2026 · rendering P4.1 · `f956b85` on `a030394`.** The opt-in [diffuse return](indirect-light.md) lights the asphalt and the first rows of GPU-posed characters under District's screen. Compare `manual,dusk,lamp` and `manual,dusk,bounce` at scripted frame 180. Both leave the monitor visible. Neither changes the default street.
+
+Run [kit-check](../examples/kit-check/README.md#indirect-light) with `--indirect` on D3D12 with debug and Chromium WebGPU. On the RTX 4090, both gave the following results at four cells per axis. The double-precision reference changed by at most 0.022% from 64² to 128² paths per receiver. Mean RGB errors were 7.33% for a red wall in the sun, 2.34% for a spot, 1.03% for a point and 0.50% for a panel at both 1× and 4×. Sun chromaticity error was 0.000005.
+
+The 10 cm separator admitted 0% of the lit room’s indirect irradiance. Omitting its two faces from visibility admitted 34.51%. The stock sun gather admitted 15.58%. Still noise peaked at 0.50 code over frames 30–119. Five frames after moving the spot the image matched fresh. Holding the floor point at the centre during a half turn gave zero step even after the wall left the frame. Occlusion agreed with a single ambient reduction within 0.0011. Two interleaved targets matched the single-target control.
+
+The first harness used a single-sided roof. The closed room had direct sun and the legacy indirect ratio was 15.70%. Making its absorber double-sided removed that light. The first target comparison also differed by one code. A direct window draw intentionally resets temporal targets. Rendering both through `renderTo` before one `present` preserved history. Original limits and controls stayed fixed.
+
+On shared hardware the one-wall camera pass added about 0.065 ms in the [indicative Windows test](indirect-light.md#cost-and-limits). Unregistered blockers, near-contact bands and light through moving silhouettes remain [open](roadmap.md#parked-issues). Test a moving door, a dense list, browser cost and the combination with screen-space reflections next. No production or motion sign-off.
+
 ## Restore fog and follow the display
 
 **20 December 2026 · rendering P4.4 and P1.1 · based on `efffb8b`.** A view that drew an empty medium could show the old light shaft when fog came back on Windows. The D3D12 off path now drops just that view's history and shares the existing off header. In the kit slit room at 960 × 540 the restored image matches fresh. Without the empty frame, the old shaft changes 124,332 bytes on D3D12.

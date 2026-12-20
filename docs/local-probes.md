@@ -4,6 +4,8 @@
 
 An [environment atlas](../engine/materials/README.md#bake-an-environment-light) looks the same from every position. Add one box to make it belong to a room. Diffuse light then varies between eight baked positions, and reflections line up with the walls of the box.
 
+For changing lamps or sunlit walls, supply [indirect light surfaces](indirect-light.md) alongside this bake. Leave their dynamic light out of the baked volume to avoid counting it twice.
+
 ## Bake a room
 
 Supply one function that returns the linear RGB light arriving at a position from a direction. Use the same radiance units as your lights. The function can trace your own geometry or evaluate a simple model.

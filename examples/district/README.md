@@ -4,6 +4,8 @@ A small level that uses the features a game combines, all at once: city blocks t
 
 The window, keyboard and web page are the [starter](../starter/README.md)'s host. Everything about the level is in `main.cpp`. The blocks come from [blocks.mjs](blocks.mjs) and the robot is the starter's, with texture coordinates added by [dress.mjs](dress.mjs).
 
+For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT=manual,dusk,lamp` and walk to the screen. Repeat with `DISTRICT=manual,dusk,bounce`. In the browser use `?district=manual,dusk,bounce`. The lamp, its position and its radiance are the same in both runs. Look for an amber pool on the pavement and light on the first row of moving characters. The fast setting uses 2 × 2 samples on the lamp, fine uses 4 × 4. Clear the variable or remove the query for the usual street.
+
 ## Play it
 
 [Play it in your browser](https://georgevibing.github.io/raysynapse/district/). The site sends about 0.7 MB compressed, which unpacks to 9 MB. Or build it.

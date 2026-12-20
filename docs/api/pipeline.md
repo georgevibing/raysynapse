@@ -17,6 +17,13 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned sceneSamples = 1`
 - `unsigned shadowResolution = 1024`
 
+### `engine::gpu::IndirectSurface` — Opaque rectangular proxy.
+- `glm::vec3 center{}` — World metres, two perpendicular half-axes.
+- `glm::vec3 u{}`
+- `glm::vec3 v{}`
+- `glm::vec3 albedo{}` — Diffuse reflectance and outgoing linear RGB radiance.
+- `glm::vec3 emission{}`
+
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`
 - `Tracing tracing = Tracing::raster`
@@ -44,6 +51,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
+- `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -95,6 +103,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
+- `unsigned indirectGrid = 4` — Cells along each indirect surface axis, 1..8.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous) const` — Surface inspection replaces scene colour before the history write.
 
@@ -134,6 +143,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
 - `std::uint64_t setTerrainLayers(unsigned material, const render::TerrainLayers& layers, const render::Terrain& terrain)` — Textured layers for terrain drawn with `material`, which must select terrainLayersShader in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps into three texture arrays, the terrain's weight map into a texture sampled per pixel and the factors into a small buffer; the host can free its data after the call. Between frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming the layer and field (render::checkTerrainLayers), the material or the setting before anything changes. At most 4 materials; calling it again for a material replaces its layers. Returns the bytes uploaded. Needs Tracing::raster and Quality::materialMaps = false.
 - `std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column, std::uint32_t row, std::uint32_t columns, std::uint32_t rows)` — Send a rectangle of the terrain's weight map after Terrain::paint changed it, in samples. Between frames. Does not wait for the GPU. Returns the bytes uploaded, 4 a sample.
+- `void setIndirectSurfaces(std::span<const IndirectSurface> surfaces)` — Copy up to 32 rectangles between draws. Empty removes the dynamic return.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
