@@ -601,17 +601,21 @@ export const IMPORT_MATRIX = [
       await (await createIO()).write(file, doc);
       return file;
     },
-    verify({ outPath, result, foreseeResult }) {
+    verify({ outPath, result, foreseeResult, viewerPack }) {
       assert.deepEqual(result.dropped, []);
       assert.deepEqual(foreseeResult.refused, []);
       assert.deepEqual(foreseeResult.leftOut, []);
       const pack = decodeScenePack(readFileSync(outPath));
+      const vPack = decodeScenePack(Buffer.from(viewerPack.bytes));
       // Original vertex (0, 1) -> u' = cos(45)*2*0 + sin(45)*2*1 + 0.25, v' = -sin(45)*2*0 + cos(45)*2*1 + 0.125
       const s = Math.SQRT2;
       const v0 = pack.vertices.find((v) => Math.abs(v.position[0] + 0.6) < 1e-4 && Math.abs(v.position[1] + 0.6) < 1e-4);
-      assert.ok(v0, 'Expected bottom-left vertex');
+      const vv0 = vPack.vertices.find((v) => Math.abs(v.position[0] + 0.6) < 1e-4 && Math.abs(v.position[1] + 0.6) < 1e-4);
+      assert.ok(v0 && vv0, 'Expected bottom-left vertex in both game and viewer packs');
       assert.ok(Math.abs(v0.uv[0] - (s + 0.25)) < 1e-4, `Transformed U mismatch: ${v0.uv[0]}`);
       assert.ok(Math.abs(v0.uv[1] - (s + 0.125)) < 1e-4, `Transformed V mismatch: ${v0.uv[1]}`);
+      assert.ok(Math.abs(vv0.uv[0] - v0.uv[0]) < 1e-4 && Math.abs(vv0.uv[1] - v0.uv[1]) < 1e-4,
+        `Viewer pack-glb.mjs rotated UV (${vv0.uv}) disagrees with game importer (${v0.uv})`);
     },
   },
   {

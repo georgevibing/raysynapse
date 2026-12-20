@@ -2033,8 +2033,8 @@ function buildPrimitiveGeometry({
       const s = Math.sin(mapping.rotation);
       const transformed = new Float32Array(rawUvs.length);
       for (let i = 0; i < rawUvs.length; i += 2) {
-        const u = ou + c * su * rawUvs[i] - s * sv * rawUvs[i + 1];
-        const v = ov + s * su * rawUvs[i] + c * sv * rawUvs[i + 1];
+        const u = ou + c * su * rawUvs[i] + s * sv * rawUvs[i + 1];
+        const v = ov - s * su * rawUvs[i] + c * sv * rawUvs[i + 1];
         if (!isFiniteF32(u) || !isFiniteF32(v)) {
           throw new Error('KHR_texture_transform produced non-finite UV coordinates');
         }
