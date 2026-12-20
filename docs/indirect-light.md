@@ -75,7 +75,7 @@ In a room lit only by an emissive panel, the ceiling beside it should darken whe
 
 The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
 
-In the light room at 1920 × 1080 High, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.36 ms still and 0.69 ms moving on Windows, 0.29 and 0.84 ms in Chromium. A fresh process took 1.69 s and 2.80 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
+In the light room at 1920 × 1080 High, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
 
 Large levels can cost more even with reduced coverage. Windows DXR was faster on the GPU in Meridian, but added 118 MB of process memory against 96 MB in the room. Keep automatic on the shared path. See the [room and level results](progress.md#indirect-light-at-level-scale) and [measurement plan](engineering/indirect-light-plan.md).
 

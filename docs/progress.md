@@ -46,6 +46,44 @@ The initial Windows moving comparison added 7.35–7.50 ms GPU and 28.39–28.65
 
 A second control uses a non-shadow-casting light mesh with two triangles, then 204,800, then two again. The old renderer silently omitted the oversized source. The [kit](../examples/kit-check/README.md#automatic-diffuse-light) now requires the coverage flag on the middle draw and full recovery on the third.
 
+The first motion review found abrupt changes on the head in Meridian and District (10.70 and 31.36 codes) and on the starter’s right wheel (53.95). After the fix the old District jump at 108–109 was gone. A new search over all adjacent pairs still found 60.16 codes under the head at 126–127. The yard wheel still flashes at 140–141 and returns at 145. In Meridian the actor’s head changes at 126–127. These observations use the maximum absolute channel mean of the added change in an 8 × 8 tile where every channel of every disabled pixel changed by at most one. A fixed tile does not track a moving point. These are separate from the room’s absolute test. Retain the disabled path. Reopen with pose-aware visibility and persistent surface samples, then repeat the same routes on both players.
+
+### Final checks on the two players
+
+The renderer at `c5c97e4` repeated the room checks on the same RTX 4090. On each player all 748 shot states and 747 PNGs matched the previous build. Only the moved walker changed. The new Windows and browser walker shots agree within one code. Contact and beam measurements above still apply, including all three motion misses. Both players passed the image and option commands, including recovery after an oversized non-casting emitter.
+
+The final room results below use the same three trials and limits as above, with the largest paired increase in ms. Both eight-sample shared runs and Low pass. Sixteen samples still miss the moving median on both players. The cost command reports the Windows DXR memory failure in all six trials (118,124,544 bytes), and the browser’s first disabled frame at 2,351 ms.
+
+| Player | Shared still median / p95 | Shared moving median / p95 | Low moving median | Moving CPU median | Moving at four / sixteen samples |
+|---|---:|---:|---:|---:|---:|
+| D3D12 | 0.385 / 0.561 | 0.692 / 0.728 | 0.165 | 0.033 | 0.540 / 1.0015 |
+| WebGPU | 0.288 / 0.514 | 0.848 / 1.041 | 0.244 | 0.100 | 0.585 / 1.385 |
+
+In fresh processes Windows shared took 1,083 ms to prepare and 427 ms to finish its first frame. Chromium shared took 1,260 and 1,184 ms. The reserved off controls took 234 and 2,554 ms total. Starting shared after off in the kit took 248 and 51 ms. The first shared frame on each already showed the lit ceiling at 87.94 red codes, 87.79 at tick 60. The Windows DXR first run took 445 ms after the preceding shared process. Driver caches may persist across processes.
+
+### Levels in motion
+
+The comparison used local adapters around the stock game loops and the [frozen cameras and controls](engineering/indirect-light-plan.md#real-host-checks-for-rendering-p41). All 12 host and route checks passed, including sensitivity, visibility and the four-copy case. Meridian had 373 draw slots, District 2,416 and the starter yard 41. With 1,492 slots the Meridian copies still drew, the renderer marked reduced coverage and 300,977 pixels in the comparison region differed from off on each API. All 12 disabled images matched preflight. Enhanced fell back to shared in District on Windows and everywhere in WebGPU.
+
+Each row below gives the largest paired increase across three 360-frame trials after 60 warmup frames per route. Times are ms and storage is decimal MB. The p95 delta compares two p95s and can be smaller than the difference of the medians. Negative measured allocation cannot cancel explicit storage. On Windows the two-view District CPU interval includes GPU waits. Browser memory excludes textures and hidden driver allocations. A shared fallback uses the shared limits.
+
+| Level and API | Active | Still GPU median / p95 | Moving GPU median / p95 | Added CPU still / moving | Working / allocation MB | Trials passing |
+|---|---|---:|---:|---:|---:|---:|
+| Meridian D3D12 | shared | 0.939 / 1.175 | 0.948 / 1.169 | 0.073 / 0.099 | 17.039 / -1.180 | 3/6 |
+| Meridian D3D12 | DXR | 0.286 / 0.294 | 0.454 / 0.456 | 0.074 / 0.231 | 30.802 / 127.648 | 6/6 |
+| Meridian WebGPU | shared | 1.282 / 1.276 | 1.287 / 1.322 | 0.100 / 0.100 | 17.039 / 0.000 | 0/6 |
+| Meridian WebGPU | shared fallback | 1.250 / 1.403 | 1.264 / 1.358 | 0.100 / 0.100 | 17.039 / 0.000 | 0/6 |
+| District D3D12 | shared | 1.165 / 1.385 | 1.222 / 1.385 | 1.568 / 1.879 | 17.039 / 0.131 | 0/6 |
+| District D3D12 | shared fallback | 1.170 / 1.420 | 1.222 / 1.375 | 1.686 / 1.600 | 23.855 / 127.603 | 0/6 |
+| District WebGPU | shared | 0.831 / 0.586 | 0.830 / 0.687 | 0.400 / 0.500 | 17.039 / 0.000 | 0/6 |
+| District WebGPU | shared fallback | 0.832 / 0.582 | 0.719 / 0.666 | 0.400 / 0.400 | 17.039 / 0.000 | 0/6 |
+
+Across 72 level trials including controls, 39 missed a limit. The corrected moving District run on WebGPU added up to 0.83 ms on the GPU but 0.50 ms CPU against 0.15. Windows DXR was faster than shared in Meridian and stayed within 256 MB. It did not improve the room images, still missed room memory and showed the wheel flash. Automatic therefore stays on shared. Keep the starter presets unchanged. These results do not meet [release qualification](qualification.md).
+
+### Default images
+
+With the feature off, all 3,222 default kit PNGs per player matched the baseline byte for byte. The Windows debug layer reported zero messages in the default, `--indirect` and `--options` runs. The existing receiver test still reports dark specks on curved ground. Byte equality preserves that defect too. The [receiver check](../examples/kit-check/README.md#shadows-on-curved-ground) distinguishes the zero-speck target from its regression bound.
+
 ## Light a scene from its draws
 
 20 December 2026 · P4.1 and P1.2 · See the [design and frozen limits](engineering/indirect-light-plan.md) and [light room](../examples/light-room/README.md). The reference, controls and thresholds were committed through `fc7c3c1` before lighting code. Photometric automatic local shadows select ray tracing or a page pool. The independent diffuse switch keeps a raster camera and adds a bounded solve with either solid bounds or inline triangle tests. All starter defaults remain unchanged.
