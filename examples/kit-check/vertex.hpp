@@ -38,10 +38,10 @@ constexpr std::array frames{"front", "rest", "top", "top-rest", "drawn", "culled
                             "noplate", "temporal", "velocity", "single", "feed", "layers", "lines",
                             "drawn-small", "drawn-large", "drawn-skew", "shadow-large", "cache", "velocity-front",
                             "trail", "far-shadow", "far-unshadowed", "far-noplate", "trail-guard",
-                            "trail-recenter", "trail-held"};
+                            "trail-recenter"};
 enum Frame { front, rest, top, topRest, drawn, culled, shadow, unshadowed, noplate, temporal, velocity, single,
              feed, layers, lines, drawnSmall, drawnLarge, drawnSkew, shadowLarge, cache, velocityFront, trail,
-             farShadow, farUnshadowed, farNoplate, trailGuard, trailRecenter, trailHeld };
+             farShadow, farUnshadowed, farNoplate, trailGuard, trailRecenter };
 // Node scales of the lifted plate copies and of the large dropped plate. The mesh is scaled
 // inversely, so every copy has the same world size and the same world move.
 constexpr std::array plateScales{glm::vec3(.1f), glm::vec3(10), glm::vec3(.5f, 2, 1)};
@@ -300,13 +300,10 @@ struct Check {
             fx.finish.debug = 2;
             break;
         case trail: // 60 jittered temporal frames in the front view. Nothing may trail the edges.
-        case trailGuard: // The same with Effects::guardHistory, Effects::recenter and Effects::holdDetail.
-        case trailRecenter:
-        case trailHeld: {
+        case trailGuard: // The same with Effects::guardHistory and with Effects::recenter.
+        case trailRecenter: {
             fx.guardHistory = frame == trailGuard;
             fx.recenter = frame == trailRecenter;
-            // Four scene samples refuse holdDetail (kit-check --temporal checks it): msaa draws without it.
-            fx.holdDetail = frame == trailHeld && mode != 2;
             show({ground, wave, wall});
             light.direction = glm::normalize(glm::vec3(0, 1, -1)); // Shadows fall toward the camera, off the wall.
             view.sampling = render::Sampling::temporal;

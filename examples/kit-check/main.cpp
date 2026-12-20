@@ -754,7 +754,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFrame(int sun, int frame) try {
     return 0;
 }
 // The temporal check, one frame per call. temporalStep returns the step as JSON, with the
-// exposure readings or refusals of its frames drawn so far.
+// exposure readings of its frames drawn so far.
 std::unique_ptr<temporalcheck::Check> temporal;
 const std::vector<temporalcheck::Step> temporalSteps = temporalcheck::makeSteps();
 extern "C" EMSCRIPTEN_KEEPALIVE int temporalFrame(int step, int frame) try {

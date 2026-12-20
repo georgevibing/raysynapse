@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 // check.mjs --temporal: temporal antialiasing of thin detail, from the frames of kit-check --temporal.
+// It measures the stock resolve, which does not meet the frozen gates: those are reported as
+// "GATE NOT MET" and fail only with --gates. The run fails on a regression: history crossing a
+// cut, a second render target changing the first, or the walk losing history.
 // The reference is current-time spatial sampling: the still scene drawn 16 times larger with one
 // sample per pixel and Measurement::exposed, box-filtered 16x16 per pixel in linear light, then
 // mapped like the view (Reinhard, then sRGB). The pan moves 6/16 pixel a frame, so every frame's
@@ -18,10 +21,14 @@
 // contrast and the missing-line test, in every mode (a single jittered sample after a cut cannot
 // hold a line it missed); the ratio uses the red channel (the scene is grey); a tile is 8x8
 // pixels of the view.
-// History with a sun map that follows the view: the walk runs fail when more than a quarter of the
-// pixels have no history after frame 2. The first version allowed 5%; the stock resolve, with the
-// footprint fix, measured 5.3% there because it rejects history at every thin wire (see
-// docs/progress.md, "Keep thin detail in motion"); a cut every frame measures 99%.
+// History with a sun map that follows the view: the walk run fails when more than a quarter of the
+// pixels have no history after frame 2. This is a regression bound for the history predicate, not a
+// quality limit, and it was chosen after the first run: the first version allowed 5%, the stock
+// resolve with the footprint fix measured 5.29% because it rejects history at every thin wire, and a
+// cut every frame measures 100% (docs/progress.md, "Keep thin detail in motion").
+// Edge flash at four samples: the largest frame-to-frame swing on the dark card's top edge and on
+// the view's bottom border, which the card's lower edge meets. Reported, not a gate: see
+// docs/roadmap.md#parked-issues.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -130,7 +137,7 @@ export function checkTemporal(dir, { strict = true } = {}) {
     results.push(`${step.name}: frame-difference RMS ${t.rms.toFixed(3)} codes, ${ratio.toFixed(3)} of single sampling; ` +
       `contrast ${(100 * t.contrast).toFixed(1)}% of the reference; ${t.missing} missing tile-frames`);
   }
-  for (const step of steps.filter((s) => s.event === 'pan' && s.mode.startsWith('held'))) {
+  for (const step of steps.filter((s) => s.event === 'pan' && s.mode !== 'single')) {
     const t = table[step.name];
     if (t.ratio > 0.7) gate(`${step.name}: frame-difference RMS is ${t.ratio.toFixed(3)} of single sampling, above 0.70`);
     if (t.contrast < 0.9) gate(`${step.name}: ${(100 * t.contrast).toFixed(1)}% of reference edge contrast, below 90%`);
@@ -180,7 +187,7 @@ export function checkTemporal(dir, { strict = true } = {}) {
     if (step.event === 'occluder') line += `, ghost ${ghost.toFixed(0)} codes over ${ghostPixels} revealed uniform pixel-frames`;
     results.push(line);
     table[step.name] = { contrast: c, missing: contrast.missing.length, ghost };
-    if (step.mode.startsWith('held')) {
+    if (step.mode !== 'single') {
       if (contrast.missing.length) gate(`${step.name}: ${contrast.missing.length} tile-frames lost more than half of a line, first ${JSON.stringify(contrast.missing[0])}`);
       if (c < 0.9) gate(`${step.name}: ${(100 * c).toFixed(1)}% of reference edge contrast, below 90%`);
       if (step.event === 'occluder' && ghost > 2) gate(`${step.name}: a ghost of ${ghost} codes two frames after a reveal`);
@@ -192,12 +199,12 @@ export function checkTemporal(dir, { strict = true } = {}) {
       for (let p = 0; p < W * H; ++p) worst = Math.max(worst, Math.abs(coldFrame[p] - test[cutAt][p]));
       results.push(`${step.name}: frame ${cutAt} is ${worst} codes from a new pipeline's first frame`);
       table[step.name].cold = worst;
-      if (worst > 1) gate(`${step.name}: frame ${cutAt} is ${worst} codes from a cold start, more than 1: history crossed the cut`);
+      if (worst > 1) fail(`${step.name}: frame ${cutAt} is ${worst} codes from a cold start, more than 1: history crossed the cut`);
     }
   }
   // Render targets keep their own history: a second target drawing the pan backwards leaves the
   // first target's frames unchanged, byte for byte.
-  for (const [samples, mode] of [[1, 'held'], [4, 'stock']].filter(([s, m]) => steps.some((t) => t.name === `pan-${m}-${s}x-targets`))) {
+  for (const [samples, mode] of [[1, 'stock'], [4, 'stock']].filter(([s, m]) => steps.some((t) => t.name === `pan-${m}-${s}x-targets`))) {
     const name = `pan-${mode}-${samples}x`;
     let worst = 0;
     for (let i = 0; i < 120; ++i) {
@@ -223,27 +230,21 @@ export function checkTemporal(dir, { strict = true } = {}) {
     table[step.name] = { noHistory: worst };
     if (worst > 0.25) fail(`${step.name}: ${(100 * worst).toFixed(1)}% of pixels lost history while the sun map followed the view`);
   }
-  // Refusals name the setting and the alternative; a good pipeline draws afterwards.
-  const { refusals = '' } = steps.find((s) => s.event === 'refused') ?? {};
-  for (const expected of ['four samples: Effects::holdDetail requires one scene sample',
-    'guardHistory: Effects::holdDetail cannot be combined with Effects::guardHistory or Finish::coverageBloom',
-    'coverageBloom: Effects::holdDetail cannot be combined with Effects::guardHistory or Finish::coverageBloom',
-    'atmosphere: Effects::holdDetail requires photometric raster without atmosphere',
-    'single-frame lighting: Effects::holdDetail requires photometric raster without atmosphere',
-    'one sample: accepted'])
-    if (!refusals.includes(expected)) fail(`Missing refusal: ${expected}\n${refusals}`);
-  results.push('refusals: ' + refusals.trim().split('\n').join('; '));
-  // Regressions: Effects::holdDetail must do better than the stock resolve in every one-sample
-  // run, on each measure, and keep every cut.
-  for (const [name, t] of Object.entries(table)) {
-    if (!/-held-1x$/.test(name)) continue;
-    const stock = table[name.replace('-held-', '-stock-')];
-    if (!stock || t.contrast === undefined) continue;
-    if (t.ratio !== undefined && !(t.ratio < stock.ratio)) fail(`${name}: frame-difference ratio ${t.ratio.toFixed(3)} is not below the stock ${stock.ratio.toFixed(3)}`);
-    if (!(t.contrast > stock.contrast)) fail(`${name}: contrast ${(100 * t.contrast).toFixed(1)}% is not above the stock ${(100 * stock.contrast).toFixed(1)}%`);
-    if (!(t.missing < stock.missing)) fail(`${name}: ${t.missing} missing tile-frames, not fewer than the stock ${stock.missing}`);
-    if (t.cold > 1) fail(`${name}: history crossed the cut`);
-    if (t.ghost > 2 && !(t.ghost <= stock.ghost)) fail(`${name}: a ghost of ${t.ghost.toFixed(0)} codes, more than the stock ${stock.ghost.toFixed(0)}`);
+  // Edge flash: rows 109-110 hold the dark card's top edge, row 179 the bottom border it meets and
+  // row 160 its flat inside. Columns 200-289 stay clear of its upright edges and emitters.
+  for (const name of ['pan-stock-1x', 'pan-stock-4x'].filter((n) => steps.some((t) => t.name === n))) {
+    const test = frames(name, 64);
+    const swing = (rows) => {
+      let worst = 0;
+      for (let i = SETTLE; i < 64; ++i)
+        for (const y of rows)
+          for (let x = 200; x < 290; ++x) worst = Math.max(worst, Math.abs(test[i][y * W + x] - test[i - 1][y * W + x]));
+      return worst;
+    };
+    const top = swing([109, 110]), bottom = swing([H - 1]), inside = swing([160]);
+    results.push(`${name}: largest frame-to-frame swing on the dark card, frames ${SETTLE}-63: top edge ${top} codes, ` +
+      `bottom border ${bottom}, inside ${inside}`);
+    table[name].flash = { top, bottom, inside };
   }
   if (strict && (failures.length || (strict === 'gates' && gates.length)))
     throw Error(`temporal check failed:\n${[...failures, ...gates].join('\n')}\n\n${results.join('\n')}`);

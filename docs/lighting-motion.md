@@ -8,40 +8,31 @@ For bloom on moving lights, use [`BloomFilter::pyramid`](finish.md#bloom-pyramid
 
 ## Keep thin detail in motion
 
-**20 December 2026 · rendering P1.4 · Opt-in, off in the starter. Qualification not met.** With one jittered sample per pixel, a wire, a railing slat or a small lamp narrower than a pixel is hit in some frames and missed in others. The stock resolve then rejects history at the wire, because the stored depth belongs to whichever surface the last sample hit, and the wire turns into dashes that crawl as the view pans. Set `Effects::holdDetail` to keep it:
+**20 December 2026 · rendering P1.4 · Not solved on the stock path.** With one jittered sample per pixel, a wire, a railing slat or a small lamp narrower than a pixel is hit in some frames and missed in others. The stock resolve then rejects history at the wire, because the stored depth belongs to whichever surface the last sample hit. In a pan the wire turns into dashes that crawl, and small lights flash. No setting fixes this today. An opt-in that held thin features was tried and removed: it failed the frozen gates, and it made the starter robot's edges noisier in a turn. The trials are in the [test log](progress.md#keep-thin-detail-in-motion), and the work is [parked](roadmap.md#parked-issues).
 
-```cpp
-gpu::Quality quality{.photometric = true}; // One scene sample, the default.
-gpu::Effects effects;
-effects.holdDetail = true; // Set it every frame. Changing it starts history again.
-pipeline->draw({.camera = camera, .width = w, .height = h, .sampling = render::Sampling::temporal},
-               lighting, effects);
+What did improve: colour history now survives a walk, because a sun map that follows the player no longer restarts it. Edges, shadow edges and District's monitor are antialiased in motion.
+
+**Measure it.** `kit-check --temporal` measures the stock resolve against a converged reference:
+
+```sh
+kit-check <new folder> --temporal --debug
+node examples/kit-check/check.mjs --temporal <folder>          # add --gates to fail on the frozen gates
+node examples/kit-check/check.mjs --temporal --web <player folder> <new folder>
 ```
 
-What it does, in the [resolve](../engine/device/shaders/resolve.slang):
+It pans an orthographic view at 0.375 pixel a frame over dark wires 0.35 to 1 pixel wide, twelve 0.5 pixel slats 2.3 pixels apart and four emitters of 0.5 and 1 pixel. The pan runs 120 frames out and back. It also runs an occluder, a turning sun, a 1 EV exposure jump (manual and automatic), a resize and a cut, each at one and four scene samples. The reference is the same scene drawn 16 times larger with one sample per pixel, box-filtered. The check prints one line per run and a `GATE NOT MET` line for each frozen gate the stock resolve misses. It ends with `temporal: cuts, render targets and the walk passed; 46 frozen gate results not met by the stock resolve`. It fails only on a regression: history crossing a cut, a second render target changing the first, or more than a quarter of the pixels losing history while the sun map follows the view. On the RTX 4090, D3D12 with the debug layer and Chromium WebGPU gave the same figures:
 
-- **Sharper history.** History is fetched with Catmull-Rom over 4×4 texels instead of bilinear, held within the four nearest texels so it cannot ring.
-- **A lock on thin features.** Where the history is darker or brighter than the history one pixel away on both sides, along one of four directions, and the surroundings match the current frame, the current samples missed a line: the history is kept outside the neighbourhood clamp and across the depth test. The lock applies only where every pixel within two pixels moves with this one (within a quarter pixel), so a moving edge's old place is not kept.
-- **A bound on resampling loss.** Moving history by a fraction of a texel loses detail near the pixel frequency every frame. The history weight is capped so a one-pixel alternation keeps at least half of its contrast in the steady state, the frozen missing-line limit. A still view keeps the full weight.
-
-Use it with photometric raster at one scene sample, with or without `recenter`, the output pass, automatic exposure, render targets (each target keeps its own history), skinned and vertex-moving surfaces, the sun map, shadow pages and cascades. It throws and names both settings with four scene samples (also a 4× raster profile), the atmosphere, `guardHistory` or `coverageBloom`, and on a non-photometric or traced pipeline. The refused call draws nothing. The check draws a good held frame after the refusals on a new pipeline; recovery on the same pipeline was not tested. The [starter](../examples/starter/template/raster.hpp) leaves it off. Turned on there, wires were not the problem: in a turn the robot's antenna and head edges showed ragged single-pixel speckle that the stock resolve does not (consecutive frames of a scripted turn at High, 6× zoom, in the [test log](progress.md#keep-thin-detail-in-motion)). The cap on the history weight lets more of each jittered frame through while the image moves by a fraction of a pixel. To try it in a starter, set `effects.holdDetail = true` after `raster::bloom` in `main.cpp`, at one scene sample and with key 4 off.
-
-**Measured.** `kit-check --temporal` pans an orthographic view at 0.375 pixel a frame over dark wires 0.35 to 1 pixel wide, twelve 0.5 pixel slats 2.3 pixels apart and four emitters of 0.5 and 1 pixel, 120 frames out and back, and separately through an occluder, a turning sun, a 1 EV exposure jump (manual and automatic), a resize and a cut. The reference is the same scene drawn 16 times larger with one sample per pixel, box-filtered. On the RTX 4090, D3D12 with the debug layer:
-
-| One scene sample | Frame-difference RMS against the reference, of single sampling | Edge contrast of the reference | Tile-frames below half a line |
+| Pan | Frame-difference RMS against the reference | Edge contrast of the reference | Tile-frames below half a line |
 |---|---|---|---|
-| Single sampling | 1.000 (11.84 codes) | 79.8% | 3,999 |
-| Stock temporal | 1.379 | 80.2% | 4,137 |
-| `holdDetail` | **0.870** | **91.8%** | **1,450** |
-| `holdDetail` and `recenter` | 0.674 | 86.5% | 2,190 |
+| Single sampling, one sample | 11.84 codes | 79.8% | 3,999 |
+| Stock temporal, one sample | 16.32 (1.379 of single) | 80.2% | 4,137 |
+| `recenter`, one sample | 11.48 (0.969) | 79.7% | 4,186 |
+| Single sampling, four samples | 2.44 | 96.0% | 170 |
+| Stock temporal, four samples | 8.18 (3.358 of four-sample single, 0.691 of one-sample single) | 92.6% | 776 |
 
-It beat the stock resolve on every measure in every run, kept every cut within one code of a cold start and left no ghost after the occluder. It does **not** meet the frozen gates of [qualification](qualification.md): the frame difference is 0.870 of single sampling where 0.70 is required, and lines still fall below half their contrast in 1,450 tile-frames of the pan. The grille slats, 2.3 pixels apart, still shimmer and show three or four of twelve slats in a frame. Wires stay continuous but fade in places. See the [test log](progress.md#keep-thin-detail-in-motion) for the earlier variations and the cause: history moved by a fraction of a pixel each frame cannot keep detail near the pixel frequency.
+The frozen gates are at most 0.70 of single sampling, at least 90% contrast and no lines below half. The stock resolve meets none of them at one sample. `guardHistory` gives the same numbers as stock here.
 
-**Four scene samples.** Keep the stock resolve. The variations tried there lost contrast (78% against 93%) and were refused rather than shipped.
-
-**Cost.** The held path reads 16 history texels instead of 4, eight bilinear history taps for the lock and 16 motion texels, in the existing resolve pass. No target or pass is added. GPU time was not measured separately.
-
-**Research.** [Yang, Liu and Salvi](https://www.leiy.cc/publications/TAA/TemporalAA.pdf) survey history rejection and resampling. [Karis 2014](https://de45xmedrsdbp.cloudfront.net/Resources/files/TemporalAA_small-59732822.pdf) uses a Catmull-Rom history fetch with neighbourhood clamping. [Yang et al. 2009, Amortized supersampling](https://hhoppe.com/supersample.pdf) model the blur of repeated resampling and bound it through the history weight. [FSR2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2/blob/master/src/ffx-fsr2-api/shaders/ffx_fsr2_lock.h) locks thin features found in the current frame and stores the lock. The simple production approach, Catmull-Rom with clamping alone, faded lines to half (49.7% contrast); a stored lock like FSR2's needs another history channel and is the next candidate.
+**Workaround: four scene samples.** Where a game can afford it, `Quality::sceneSamples = 4` holds lines best: 92.6% contrast and 776 tile-frames below half a line, against 80.2% and 4,137 at one sample. It still misses the gates. Its frame difference is more than three times that of four-sample single sampling. The turning sun keeps 69.2% contrast. An edge that lies on a pixel boundary flashes by up to 78 codes in some jitter phases, at the view's border and inside it alike, where one sample changes by 3. This flash is the "thin highlights can flash" limit of the 4× games.
 
 ## Try it in a game
 

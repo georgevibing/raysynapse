@@ -57,7 +57,7 @@ float4 readMotion(int2 p,out float confidence) {
             float2 depth=abs(next.zw-mv.zw);
             float2 tolerance=min(next.zw,mv.zw)*(1./1024.);
             if(any(movement > 1./128.) || any(depth > tolerance)) return 0;
-            if((uint(frame.finishBloom.w)&2u)!=0u) {
+            if(frame.finishBloom.w>=2.) {
                 float2 uncertainty=max(movement*128.,depth/tolerance);
                 confidence=min(confidence,historySupport(max(uncertainty.x,uncertainty.y)));
             }
@@ -349,85 +349,6 @@ float3 layerColor(float count) {
     return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
 }
 
-#ifdef PHOTOMETRIC
-// Effects::holdDetail, one scene sample. The current samples miss a wire or a point narrower than a
-// pixel in some jitter phases. Keep it in history instead of discarding it. See
-// docs/lighting-motion.md#keep-thin-detail-in-motion.
-bool holding() {return (uint(frame.finishBloom.w)&4u)!=0u;}
-// Catmull-Rom over the 4x4 history texels round uv, held within the four nearest, so reuse does
-// not blur a line away. Every texel counts whatever depth it stored: a sub-pixel wire stores the
-// depth of whichever surface its last sample hit, so the neighbourhood clamp decides instead.
-float4 heldHistory(float2 uv) {
-    int2 size=int2(frame.screen.xy);
-    float2 at=uv*frame.screen.xy-.5;
-    int2 start=int2(floor(at));
-    float4 wx=catmullWeights(frac(at).x),wy=catmullWeights(frac(at).y);
-    float3 sum=0,lo=1e10,hi=-1e10;
-    [unroll] for(int j=0;j<4;++j) {
-        [unroll] for(int i=0;i<4;++i) {
-            float4 c=previous.Load(int3(clamp(start+int2(i-1,j-1),0,size-1),0));
-            sum+=c.rgb*(wx[i]*wy[j]);
-            if(i>=1 && i<=2 && j>=1 && j<=2) {
-                lo=min(lo,c.rgb);
-                hi=max(hi,c.rgb);
-            }
-        }
-    }
-    return float4(clamp(sum,lo,hi),1);
-}
-// Resampling history at a fraction of a texel loses detail near the pixel frequency, and the
-// loss compounds every frame the image moves (Yang et al. 2009, "Amortized supersampling").
-// The Catmull-Rom response to a one-pixel alternation at offset f is w0-w1-w(-1)+w2. Bound the
-// history weight so the accumulated response stays at least half, the frozen missing-line limit:
-// a current weight a keeps a/(1-(1-a)r) of it in the steady state.
-float heldWeightLimit(float2 uv) {
-    float2 f=frac(uv*frame.screen.xy-.5);
-    float4 wx=catmullWeights(f.x),wy=catmullWeights(f.y);
-    float r=abs(wx.y-wx.z-wx.x+wx.w)*abs(wy.y-wy.z-wy.x+wy.w);
-    // a >= .5(1-r)/(1-.5r); the history weight is 1-a.
-    return 1.-.5*(1.-r)/(1.-.5*r);
-}
-// Does everything within two pixels move with this pixel? A thin feature on a surface moves with
-// it. Near a moving edge the history may hold that edge's old place, which must not be kept.
-bool movesTogether(int2 pixel,float2 velocity) {
-#ifdef FOUR_SAMPLES
-    return false; // Four scene samples refuse holdDetail.
-#else
-    int2 size=int2(frame.screen.xy);
-    [unroll] for(int k=0;k<16;++k) {
-        int2 d=int2(k%4<2 ? (k%2)*2-1 : 0,k%4<2 ? 0 : (k%2)*2-1)*(k<8 ? 1 : 2);
-        if(k>=4 && k<8) d=int2(k%2*2-1,(k/2)%2*2-1);
-        if(k>=12) d=int2(k%2*4-2,(k/2)%2*4-2);
-        float4 m=motion.Load(int3(clamp(pixel+d,0,size-1),0));
-        if(m.w>0. && any(abs(m.xy-velocity)*frame.screen.xy>.25)) return false;
-    }
-    return true;
-#endif
-}
-// Is the history at uv a line or a point: brighter or darker than the history one pixel away on
-// both sides along one of four directions, with surroundings inside the current neighbourhood?
-// Then the current samples missed it, and it stays. A real change moves the surroundings.
-bool thinInHistory(float2 uv,float3 old,float3 lo,float3 hi,float scale) {
-    float best=0;
-    float3 around=0;
-    [unroll] for(int k=0;k<4;++k) {
-        float2 axis=k==0 ? float2(1,0) : k==1 ? float2(0,1)
-                   : k==2 ? float2(.70710678,.70710678) : float2(.70710678,-.70710678);
-        float2 d=axis*frame.screen.zw;
-        float3 a=yCoCg(previous.SampleLevel(linearClamp,uv-d,0).rgb*scale);
-        float3 b=yCoCg(previous.SampleLevel(linearClamp,uv+d,0).rgb*scale);
-        float da=old.x-a.x,db=old.x-b.x;
-        float strength=da*db>0. ? min(abs(da),abs(db)) : 0.;
-        if(strength>best) {
-            best=strength;
-            around=.5*(a+b);
-        }
-    }
-    float3 slack=.1*max(abs(hi.x),abs(lo.x))+1e-5;
-    return best>.01*abs(around.x)+1e-5 && all(around>=lo-slack) && all(around<=hi+slack);
-}
-#endif
-
 Resolved psResolve(float4 position:SV_Position) {
     int2 pixel=int2(position.xy);
     // Inspect the actual covered samples over black, without sky, colour
@@ -524,14 +445,10 @@ Resolved psResolve(float4 position:SV_Position) {
             float error=abs(c.w-mv.z), tolerance=max(.005,.015*mv.z);
             float coeff=c.w>0 && error<tolerance ? w.x*w.y : 0.;
             // Soften only valid, contributing taps. Missing support still rejects the entire footprint.
-            if((uint(frame.finishBloom.w)&6u)==2u)
+            if(frame.finishBloom.w>=2.)
                 confidence=min(confidence,1.-coeff*(1.-historySupport(error/tolerance)));
             reuse+=float4(c.rgb,1)*coeff;
         }
-        // holdDetail keeps a footprint that fails the depth test only for a thin feature below.
-        bool depthValid=reuse.w>.99999;
-        if(holding())
-            reuse=heldHistory(uv);
         // Require effectively the entire bilinear footprint. Allow for
         // floating point summation of the weights at pixel boundaries.
         if(reuse.w>.99999) {
@@ -563,28 +480,12 @@ Resolved psResolve(float4 position:SV_Position) {
 #else
             float3 old=yCoCg(previous.SampleLevel(linearClamp,uv,0).rgb);
 #endif
-            float3 low=max(lo,mean-span),high=min(hi,mean+span);
-#ifdef PHOTOMETRIC
-#ifdef LINEAR_OUTPUT
-            bool thin=holding() && movesTogether(pixel,mv.xy) && thinInHistory(uv,old,lo,hi,abs(frame.temporal.w));
-#else
-            bool thin=holding() && movesTogether(pixel,mv.xy) && thinInHistory(uv,old,lo,hi,1.);
-#endif
-            if(thin) {
-                low=min(low,old);
-                high=max(high,old);
-            }
-#endif
-            float3 history=fromYCoCg(clamp(old,low,high));
+            float3 history=fromYCoCg(clamp(old,max(lo,mean-span),min(hi,mean+span)));
             // Reduce history for fast motion and partially covered surfaces.
             float speed=length(mv.xy*frame.screen.xy);
             historyWeight=weight*saturate(current.a)/(1+.05*speed);
 #ifdef PHOTOMETRIC
             historyWeight*=confidence;
-            if(holding()) historyWeight=min(historyWeight,heldWeightLimit(uv));
-            // Another surface's history: a sub-pixel wire the current samples missed stays, a
-            // moving edge's old place does not.
-            if(holding() && !depthValid && !thin) historyWeight=0;
 #endif
             value=lerp(value,max(0,history),historyWeight);
         }

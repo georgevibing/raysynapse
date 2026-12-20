@@ -438,13 +438,14 @@ function bloom(dir) {
   console.log('bloom: pyramid halo, routes, variants, flat card, dark field and refusals passed');
 }
 
-// Fails on a regression of Effects::holdDetail. The frozen gates of docs/qualification.md are
-// listed; --gates fails on them too.
+// Measures the stock resolve. Fails on a regression: history across a cut, a second target changing
+// the first, or a walk that loses history. The frozen gates of docs/qualification.md are not met by
+// the stock path and are listed; --gates fails on them too.
 function temporal(dir, strict = true) {
   const { results, gates } = checkTemporal(dir, { strict });
   for (const line of results) console.log(line);
-  console.log(`temporal: holdDetail beat the stock resolve in every run, kept every cut and refused its combinations; ` +
-    `${gates.length} frozen gate results not met (docs/roadmap.md#parked-issues)`);
+  console.log(`temporal: cuts, render targets and the walk passed; ${gates.length} frozen gate results ` +
+    `not met by the stock resolve (docs/roadmap.md#parked-issues)`);
 }
 
 const args = process.argv.slice(2);

@@ -480,7 +480,7 @@ The [field](../render/README.md#local-bend-field) is borrowed for this call. The
 
 `Pipeline::localMemoryHeadroom()` returns an optional byte count. D3D12 queries the active adapter's current DXGI local segment budget minus current usage, clamped to zero. A query failure or WebGPU returns `std::nullopt`. This is a snapshot, with no reservation or prediction of throughput. The [starter](../../docs/reach.md) checks once at startup and leaves the choice with the player.
 
-Two [experimental raster switches](../../docs/lighting-motion.md) default to false. `Finish::coverageBloom` uses partial coverage for bloom extraction. `Effects::guardHistory` softens the confidence boundary in photometric temporal resolve. Leave both disabled when tracing. Reset history between comparisons. Neither restores missing geometry samples. A third, `Effects::holdDetail`, keeps wires, slats and small lights that one jittered sample per pixel misses: photometric raster at one scene sample only, without the atmosphere, `guardHistory` or `coverageBloom`. Other combinations throw and name both settings. See [keep thin detail in motion](../../docs/lighting-motion.md#keep-thin-detail-in-motion).
+Two [experimental raster switches](../../docs/lighting-motion.md) default to false. `Finish::coverageBloom` uses partial coverage for bloom extraction. `Effects::guardHistory` softens the confidence boundary in photometric temporal resolve. Leave both disabled when tracing. Reset history between comparisons. Neither restores missing geometry samples.
 
 ## Edit a scene under its pipeline
 

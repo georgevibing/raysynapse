@@ -166,10 +166,6 @@ struct Effects {
     bool guardHistory = false;
     // Manual by default. Automatic needs Quality::outputPass. See docs/exposure.md.
     Exposure exposure{};
-    // Photometric raster temporal sampling only. Keep wires, slats and small lights that the
-    // current frame's samples miss, and fetch history with a sharper filter. See
-    // docs/lighting-motion.md#keep-thin-detail-in-motion.
-    bool holdDetail = false;
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
     bool operator==(const Effects&) const = default;

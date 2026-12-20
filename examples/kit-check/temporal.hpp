@@ -2,14 +2,14 @@
 // kit-check --temporal: temporal antialiasing of thin detail on the GPU.
 // An orthographic view pans over wires, grille slats and small emitters, 120 frames out and
 // back, then separately through an occluder, a moving light, a 1 EV exposure jump (manual and
-// automatic), a resize and a cut. Each run is drawn with single sampling (the control), the
-// stock temporal resolve and the opt-ins. A separate pipeline draws the same scene 8 and 16
+// automatic), a resize and a cut. Each run is drawn with single sampling (the control) and the
+// stock temporal resolve, and the pan also with Effects::guardHistory and Effects::recenter.
+// It measures the stock path: the frozen gates are not met (docs/roadmap.md#parked-issues). A separate pipeline draws the same scene 8 and 16
 // times larger with one sample per pixel and Measurement::exposed: check.mjs --temporal
 // box-filters that into the current-time reference. The scene is grey, so one channel holds
 // all of its light. See temporal.mjs for the limits and docs/lighting-motion.md.
 #pragma once
 #include <engine/device/pipeline.hpp>
-#include <engine/render/atmosphere.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
@@ -31,10 +31,9 @@ constexpr float pixel = .01f; // Metres per pixel at the view's scale.
 constexpr float pan = .375f;  // Pixels per frame. 8 and 16 times it are whole numbers.
 
 // single: Sampling::single, the control. stock: temporal with the default resolve.
-// guarded, centred: Effects::guardHistory, Effects::recenter. held: Effects::holdDetail, which
-// runs at one scene sample only.
-enum Mode { single, stock, guarded, centred, held, heldCentred };
-constexpr std::array modeNames{"single", "stock", "guarded", "centred", "held", "held-centred"};
+// guarded, centred: Effects::guardHistory, Effects::recenter.
+enum Mode { single, stock, guarded, centred };
+constexpr std::array modeNames{"single", "stock", "guarded", "centred"};
 // What happens during a run. Each starts with a cut.
 //  pan: 120 frames out and back. occluder: a dark card crosses the view. light: the sun turns
 //  a degree a frame with Effects::continuousLighting. exposure: Lighting::exposure doubles at
@@ -43,10 +42,9 @@ constexpr std::array modeNames{"single", "stock", "guarded", "centred", "held", 
 //  walk: the sun map follows the view each frame, shadows on, history view (Finish::debug 4).
 //  cold: a new pipeline draws one frame of an event run, at the frame given by `at`.
 //  reference: the separate one-sample pipeline, `samples` times larger (8 or 16).
-//  refused: the combinations Effects::holdDetail refuses, then a good frame on the same pipeline.
-enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, refused };
+enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference };
 constexpr std::array eventNames{"pan", "occluder", "light", "exposure", "automatic", "resize", "cut", "walk", "cold",
-                                "reference", "refused"};
+                                "reference"};
 // window: Pipeline::draw. target: Pipeline::renderTo target 0, shown by the HUD.
 // targets: the same, while target 1 draws the pan backwards with its own history.
 enum Route { window, target, targets };
@@ -74,28 +72,22 @@ inline std::vector<Step> makeSteps() {
         steps.push_back({name, e, m, samples, route, e == pans ? 120 : e == walk ? 30 : eventFrames});
     };
     for (unsigned samples : {1u, 4u}) {
-        for (Mode m : {single, stock, held})
+        for (Mode m : {single, stock})
             for (Event e : {pans, occluder, light, exposure, automatic, resize, cut})
-                if (m != held || samples == 1)
-                    add(e, m, samples);
-        for (Mode m : {guarded, centred, heldCentred})
-            if (m != heldCentred || samples == 1)
-                add(pans, m, samples);
-        add(pans, samples == 1 ? held : stock, samples, target);
-        add(pans, samples == 1 ? held : stock, samples, targets);
+                add(e, m, samples);
+        for (Mode m : {guarded, centred})
+            add(pans, m, samples);
+        add(pans, stock, samples, target);
+        add(pans, stock, samples, targets);
         // A cut, a manual exposure jump and a resize start history again: one cold frame each.
-        for (Mode m : {single, stock, held})
+        for (Mode m : {single, stock})
             for (Event e : {exposure, resize, cut}) {
-                if (m == held && samples != 1)
-                    continue;
                 const int at = e == resize ? eventFrame + 3 : eventFrame;
                 steps.push_back({std::string("cold-") + eventNames[e] + "-" + modeNames[m] + "-" + std::to_string(samples) + "x",
                                  cold, m, samples, window, 1, e, at});
             }
     }
     add(walk, stock, 1);
-    add(walk, held, 1);
-    steps.push_back({"refused", refused, held, 1, window, 1});
     // References: the still scene, and the turning sun at four frames.
     for (unsigned scale : {8u, 16u})
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
@@ -113,8 +105,6 @@ struct Check {
     unsigned current = 0; // samples * 4 + route + 1 of the pipeline, or 100 + scale for a reference.
     gpu::Hud hud;
     std::string readings; // Exposure readings of the latest run, as JSON.
-    std::string refusals; // What the refused step's attempts threw, one per line.
-    std::unique_ptr<render::atmosphere::Atlas> air;
 
     explicit Check(const fs::path& directory, bool debugLayer) : root(directory), debug(debugLayer) {
         render::MeshBuilder b;
@@ -205,56 +195,9 @@ struct Check {
     static void configure(Mode m, gpu::Effects& effects) {
         effects.feedback = .9f;
         effects.guardHistory = m == guarded;
-        effects.recenter = m == centred || m == heldCentred;
-        effects.holdDetail = m == held || m == heldCentred;
-    }
-    void refuse(const char* what, auto&& attempt) {
-        try {
-            attempt();
-            refusals += std::string(what) + ": accepted\n";
-        } catch (const std::invalid_argument& e) {
-            refusals += std::string(what) + ": " + e.what() + "\n";
-        }
-    }
-    // Each refused combination on its own pipeline, then a held frame on the first one again.
-    void drawRefused() {
-        refusals.clear();
-        gpu::Lighting light;
-        gpu::Effects effects;
-        state(pans, 0, light, effects);
-        configure(held, effects);
-        // A perspective view: orthographic views have their own refusals.
-        render::ViewInput view{.camera = camera(0, width, height), .width = width, .height = height,
-                               .sampling = render::Sampling::temporal, .cut = true};
-        view.camera.orthoHeight = 0;
-        const auto attempt = [&](const char* what, auto&& setup, auto&& change) {
-            refuse(what, [&] {
-                pipeline.reset();
-                current = 0;
-                gpu::Quality quality{.photometric = true, .outputPass = true};
-                setup(quality);
-                pipeline = std::make_unique<gpu::Pipeline>(scene, config(width, height), quality);
-                auto e = effects;
-                change(e);
-                pipeline->draw(view, light, e);
-            });
-        };
-        const auto keep = [](auto&) {};
-        attempt("four samples", [](gpu::Quality& q) { q.sceneSamples = 4; }, keep);
-        attempt("guardHistory", keep, [](gpu::Effects& e) { e.guardHistory = true; });
-        attempt("coverageBloom", keep, [](gpu::Effects& e) { e.finish.coverageBloom = true; });
-        if (!air)
-            air = std::make_unique<render::atmosphere::Atlas>(render::atmosphere::bake());
-        attempt("atmosphere", [&](gpu::Quality& q) { q.atmosphere = air.get(); }, keep);
-        attempt("single-frame lighting", [](gpu::Quality& q) { q.photometric = q.outputPass = false; }, keep);
-        // Recovery: after the refusals, a good pipeline draws the held frame.
-        attempt("one sample", keep, keep);
+        effects.recenter = m == centred;
     }
     void draw(const Step& step, int i) {
-        if (step.event == refused) {
-            drawRefused();
-            return;
-        }
         if (step.event == reference) {
             const unsigned w = (width + margin) * step.samples, h = height * step.samples;
             use(100 + step.samples, config(w, h), {.photometric = true});
@@ -326,14 +269,6 @@ struct Check {
                       step.frames, step.at, eventNames[step.of]);
         return std::string(text) + (step.event == automatic ? ",\"gains\":[" + gains + "]}" : "}");
     }
-    std::string json(const Step& step) const {
-        if (step.event != refused)
-            return describe(step, readings);
-        std::string quoted;
-        for (const char c : refusals)
-            quoted += c == '"' ? std::string("\\\"") : c == '\n' ? std::string("\\n") : std::string(1, c);
-        auto text = describe(step);
-        return text.substr(0, text.size() - 1) + ",\"refusals\":\"" + quoted + "\"}";
-    }
+    std::string json(const Step& step) const { return describe(step, readings); }
 };
 } // namespace temporalcheck
