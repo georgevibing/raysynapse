@@ -1,13 +1,13 @@
 # Draw a picture on screen
 
-Upload an RGBA/sRGB image into the scene and queue it as a HUD sprite on `host::Overlay` so the starter HUD and `./dev` problem channel remain visible.
+Upload an RGBA/sRGB image into the scene, sync it to the pipeline, and queue it as a HUD sprite on `host::Overlay` so the starter HUD and `./dev` problem channel remain visible.
 
 ```cpp
 #include "host/hud.hpp"
 #include <engine/render/mesh.hpp>
 
-// Call once in MyGame's constructor (or reload) to register an icon texture on the stage.
-inline unsigned loadBadgeTexture(host::World& world) {
+// Call once in MyGame's constructor (or reload) to register and upload an icon texture.
+inline unsigned loadBadgeTexture(host::World& world, engine::gpu::Pipeline& pipeline) {
     engine::render::Texture icon{"badge", 2, 2, 1, engine::render::Format::srgb8, {
         255, 80, 60, 255,   255, 220, 80, 255,
         80, 200, 255, 255,  80, 255, 140, 255,
@@ -17,6 +17,7 @@ inline unsigned loadBadgeTexture(host::World& world) {
     const auto mat = b.material({.name = "Badge"}, {.albedo = tex});
     b.mesh(engine::render::triangles({{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}}), mat);
     const auto model = world.stage.load(b.finish(), "badge");
+    (void)world.stage.sync(pipeline); // Upload the new texture before Hud::sprite references it.
     return static_cast<unsigned>(world.stage.materials(model)[0].albedo);
 }
 
@@ -35,5 +36,5 @@ An 88×88 pixel coloured badge framed by a dark translucent border appears in th
 
 ## Likely mistakes
 
+- **Referencing a newly loaded texture in `Hud::sprite` before `world->stage.sync(*pipeline)` runs**: the pipeline rejects unsynced texture indices with `HUD sprites need an 8-bit UNORM or block-compressed scene texture`. Call `world.stage.sync(pipeline)` after `stage.load(...)` and keep `stage.sync(*pipeline)` before `pipeline->setHud(...)`.
 - **Calling `pipeline->setHud(myOwnHud)` instead of `hud.rect`/`hud.sprite`**: replacing `Pipeline`'s HUD wipes `host::Overlay` and hides `./dev` reload errors.
-- **Passing an `rgba16f` or unresolved `uastc` texture index, or negative box dimensions**: `Hud::sprite` accepts 8-bit UNORM or native block-compressed textures and throws `std::invalid_argument` on invalid rects or colours outside `[0, 1]`.

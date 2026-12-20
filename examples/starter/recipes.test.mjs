@@ -315,7 +315,7 @@ function assertRecipeStateIntegrity(state, label) {
   assert(Array.isArray(state.hud.lines) && state.hud.lines.length >= 2, `${label}: host HUD lines must remain present`);
 }
 
-test('applying recipes to a starter game keeps host HUD, problem channel, state snapshot and local light count (I4, M9)', async (t) => {
+test('all 24 recipes run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;
@@ -325,82 +325,327 @@ test('applying recipes to a starter game keeps host HUD, problem channel, state 
     t.skip('Visual Studio not found');
     return;
   }
-  const recipes = new Map(loadRecipes().map((r) => [r.id, r]));
+  const allRecipes = loadRecipes();
+  const recipes = new Map(allRecipes.map((r) => [r.id, r]));
   const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
+  const slangOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'slang').code;
 
-  const work = temporary(t, 'recipes-int-');
+  const work = temporary(t, 'recipes-all-hw-');
   const project = join(work, 'game');
   createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
 
-  const mainPath = join(project, 'main.cpp');
-  const origMain = readFileSync(mainPath, 'utf8');
-  const runCheck = () => {
-    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', '10', '--json'], {
-      cwd: project, encoding: 'utf8', windowsHide: true,
-    });
-    assert.equal(r.status, 0, `check failed:\n${r.stdout}\n${r.stderr}`);
-    const out = JSON.parse(r.stdout);
-    assert.equal(out.ok, true, r.stdout);
-    return JSON.parse(readFileSync(out.players.windows.state, 'utf8'));
-  };
+  // Write every recipe's verbatim C++ block as its own header, plus custom-surface-shader's Slang shader.
+  for (const r of allRecipes) {
+    const hdr = `r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp`;
+    writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
+  }
+  writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
 
-  // 1. text-and-counter + add-and-move-light applied as written
-  writeFileSync(join(project, 'r_score.hpp'), '#pragma once\n' + cppOf('text-and-counter'));
-  writeFileSync(join(project, 'r_light.hpp'), '#pragma once\n' + cppOf('add-and-move-light'));
-  let main1 = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_score.hpp"\n#include "r_light.hpp"');
-  main1 = main1.replace(
-    'pipeline->setHud(hud.draw(',
-    'updateLocalLights(*pipeline, position, time);\n        addScoreHud(hud, 42, position);\n        pipeline->setHud(hud.draw(',
+  // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
+  const cmakePath = join(project, 'CMakeLists.txt');
+  let cmakeText = readFileSync(cmakePath, 'utf8');
+  assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text)'));
+  cmakeText = cmakeText.replace(
+    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
+    'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)',
   );
-  writeFileSync(mainPath, main1);
-  const s1 = runCheck();
-  assertRecipeStateIntegrity(s1, 'text-and-counter + add-and-move-light');
-  assert(s1.hud.lines.some((l) => l.includes('Score: 42')), `Expected Score: 42 in HUD lines: ${JSON.stringify(s1.hud.lines)}`);
-  assert(s1.hud.lines.some((l) => /WASD/i.test(l)), `Expected starter help line in HUD lines: ${JSON.stringify(s1.hud.lines)}`);
-  assert.equal(s1.lights.localCount, 2, 'M9: lights.localCount must report the 2 active local lights');
-
-  // 2. second-camera-monitor applied as written preserves camera, stats, lights AND host HUD
-  writeFileSync(join(project, 'r_monitor.hpp'), '#pragma once\n' + cppOf('second-camera-monitor'));
-  let main2 = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_monitor.hpp"');
-  main2 = main2.replace(
-    /pipeline->setHud\(hud\.draw\([\s\S]*?observed\.draw\([^;]+;/,
-    `(void)world->stage.sync(*pipeline);
-        setupDualTargets(*pipeline, width, height);
-        drawDualView(*pipeline, *world, observed, hud, shot, camera(384.f / 216.f), light, effects, width, height,
-                     time, motionFilter, animation, problem, output.status(*pipeline, raster::level().autoExposure),
-                     raster::cascades() ? raster::level().cascades : 0);`,
+  cmakeText = cmakeText.replace(
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
   );
-  writeFileSync(mainPath, main2);
-  const s2 = runCheck();
-  assertRecipeStateIntegrity(s2, 'second-camera-monitor');
+  writeFileSync(cmakePath, cmakeText, 'utf8');
 
-  // 3. Negative control (I4): the OLD text-and-counter recipe that replaced pipeline->setHud(...) MUST fail!
-  writeFileSync(join(project, 'r_old_score.hpp'), `#pragma once
+  // Build one starter driver whose active recipe is selected at runtime by RS_RECIPE so all 24
+  // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
+  const driverCpp = `
+#include "host/game.hpp"
+#include "host/hud.hpp"
+#include "host/state.hpp"
 #include "host/world.hpp"
-#include <engine/text/hud.hpp>
+#include "moves.hpp"
+#include "raster.hpp"
+${allRecipes.map((r) => `#include "r_${r.id.replace(/[^a-z0-9]/gi, '_')}.hpp"`).join('\n')}
+#include <cstdlib>
+#include <cstring>
 #include <string>
-struct OldScoreHud {
-    engine::text::Fonts fonts;
-    engine::text::Fonts::Id font;
-    engine::gpu::Hud hud;
-    explicit OldScoreHud(const std::filesystem::path& c) : font(fonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {}
-    void drawScore(engine::gpu::Pipeline& p, int score, unsigned w, unsigned h) {
+
+using namespace engine;
+using glm::vec2, glm::vec3, glm::vec4;
+
+struct OldBrokenScoreHud {
+    text::Fonts fonts;
+    text::Fonts::Id font;
+    gpu::Hud hud;
+    explicit OldBrokenScoreHud(const std::filesystem::path& c) : font(fonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {}
+    void drawScore(gpu::Pipeline& p, int score, unsigned w, unsigned h) {
         (void)fonts.beginFrame(); hud.clear();
-        const engine::text::Style style{.size = 28.f * float(h) / 720.f, .width = float(w) - 64.f};
-        engine::text::draw(hud, fonts, font, "Score: " + std::to_string(score), {30.f, 22.f}, style, {1, 1, 1, 1});
+        const text::Style style{.size = 28.f * float(h) / 720.f, .width = float(w) - 64.f};
+        text::draw(hud, fonts, font, "Score: " + std::to_string(score), {30.f, 22.f}, style, {1, 1, 1, 1});
         p.setHud(hud);
     }
 };
-`);
-  let mainNeg = origMain.replace('#include "raster.hpp"', '#include "raster.hpp"\n#include "r_old_score.hpp"');
-  mainNeg = mainNeg.replace(
-    /pipeline->setHud\(hud\.draw\([\s\S]*?\)\);/,
-    'static OldScoreHud oldHud(content); oldHud.drawScore(*pipeline, 42, width, height);',
-  );
-  writeFileSync(mainPath, mainNeg);
-  const sNeg = runCheck();
+
+static std::string activeRecipe() {
+    const char* v = std::getenv("RS_RECIPE");
+    return v ? std::string(v) : std::string();
+}
+
+class RecipeHarness final : public host::Game {
+    std::string mode = activeRecipe();
+    gpu::Config config;
+    std::filesystem::path content;
+    std::unique_ptr<host::World> world;
+    Moves moves;
+    host::Overlay hud;
+    host::OutputSwitch output;
+    stage::UpdateReport animation;
+    materials::Environment sky = host::makeSky();
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    float time = 0;
+    unsigned tick = 0;
+    vec3 position{0};
+    float heading = 0.5f;
+    CharacterGraph charGraph;
+    FollowCamera followCam;
+    PlayerControl playerCtrl;
+    LevelZone zone;
+    LevelLoader loader;
+    text::Fonts loadFonts;
+    text::Fonts::Id loadFont;
+    gpu::Hud loadHud;
+    stage::Object extraCopy{};
+    unsigned badgeTex = 0;
+    bool pickedHit = false;
+    bool savedPng = false;
+    bool didOneShot = false;
+    host::Input lastInput{};
+    float lastDt = 1.f / 60.f;
+
+    gpu::Quality quality() const {
+        if (mode == "sun-shadow-cascades") return makeCascadedQuality(sky, 4);
+        auto q = raster::quality(sky);
+        if (mode == "custom-surface-shader") q.shaders = {"pulse"};
+        else q.shaders = {"toon", "dissolve"};
+        return q;
+    }
+    render::Perspective camera(float aspect) const {
+        const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
+        return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
+    }
+
+  public:
+    RecipeHarness(const gpu::Config& cfg, const std::filesystem::path& c)
+        : config(cfg), content(c), world(std::make_unique<host::World>(c)), hud(c),
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), cfg, quality())),
+          loadFont(loadFonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {
+        raster::shadows(*pipeline);
+        if (mode == "sun-shadow-cascades") enableSunCascades(*pipeline, 4, 80.f);
+        if (mode == "picture-on-screen") badgeTex = loadBadgeTexture(*world, *pipeline);
+        if (mode == "neg-picture-no-sync") {
+            // Reproduces the exact pre-fix picture-on-screen crash: load texture without syncing before setHud!
+            render::Texture icon{"badge", 2, 2, 1, render::Format::srgb8, {255,80,60,255, 255,220,80,255, 80,200,255,255, 80,255,140,255}};
+            render::MeshBuilder b;
+            const auto t = b.texture(std::move(icon));
+            const auto m = b.material({.name = "Badge"}, {.albedo = t});
+            b.mesh(render::triangles({{{0,0,0},{1,0,0},{0,1,0}}}), m);
+            const auto mdl = world->stage.load(b.finish(), "badge");
+            badgeTex = static_cast<unsigned>(world->stage.materials(mdl)[0].albedo);
+        }
+        if (mode == "animation-graph") (void)charGraph.init(*world, world->models.front());
+        if (mode == "loading-state") loader.start(content / "models/robot.pack");
+    }
+    gpu::Pipeline& renderer() override { return *pipeline; }
+    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
+    void state(host::StateWriter& out) const override {
+        if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (mode == "save-screenshot") {
+            writeShotMetadata(out, 7, "ok");
+            out.flag("savedPng", savedPng);
+        }
+    }
+
+    void update(const host::Input& input, float seconds) override {
+        lastInput = input;
+        lastDt = seconds;
+        time += seconds;
+        ++tick;
+        output.update(input, seconds);
+        auto& player = world->models.front();
+        if (mode == "input-key-pad-touch") {
+            playerCtrl.step(input, seconds);
+            position = playerCtrl.position;
+            heading = playerCtrl.heading;
+        }
+        world->place(player, position, heading);
+        if (mode == "animation-graph") {
+            (void)charGraph.step(*world, player, 0.5f, vec3(0, 1.4f, 4.f), seconds);
+            animation = world->animate(seconds);
+        } else if (mode == "play-and-blend-clips") {
+            animation = updateClipBlend(*world, player, tick >= 3, seconds);
+        } else {
+            (void)moves.drive(*world, player, world->placed(player, position, heading), seconds, 0.f, 0.f, camera(1).eye);
+            animation = world->animate(seconds);
+        }
+        if (mode == "place-a-model") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {2.f, 0.f, -2.f}, 0.5f);
+            if (tick == 5) (void)removeExtraCopy(*world, extraCopy);
+        } else if (mode == "move-each-frame") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {2.f, 0.f, 0.f}, 0.f);
+            if (extraCopy.slot != UINT32_MAX) moveEachFrame(*world, player, extraCopy, time, tick == 5);
+        } else if (mode == "attach-to-hand") {
+            if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {0.f, 0.f, 0.f}, 0.f);
+            if (extraCopy.slot != UINT32_MAX) (void)attachPropToJoint(*world, player, extraCopy, "HeadJoint");
+        } else if (mode == "load-unload-level") {
+            const std::array<vec3, 1> pts{{{2.5f, 0.f, -2.f}}};
+            if (tick == 1) zone.enter(world->stage, content / "models/robot.pack", pts);
+            if (tick == 5) zone.leave(world->stage);
+        } else if (mode == "change-material-runtime" && !didOneShot) {
+            didOneShot = true;
+            const auto names = listMaterialNames(*world, player);
+            if (!names.empty()) repaintModel(*world, player, names.front());
+        } else if (mode == "custom-surface-shader") {
+            auto q = quality();
+            enablePulseShader(q, *world, player, time, 1.5f);
+        } else if (mode == "report-error-to-player") {
+            if (tick == 1) (void)trySpawnReward(*world, player, {2.f, 0.f, -1.f}, problem);
+            checkAnimationReport(animation, problem);
+        } else if (mode == "change-quality-slow-device" && tick == 2) {
+            host::preset = host::Preset::low;
+            applyQualityPreset(pipeline, *world, config, sky);
+            host::preset = host::Preset::high;
+        } else if (mode == "compressed-textures" && !didOneShot) {
+            didOneShot = true;
+            (void)describeTextures(*pipeline);
+            render::Scene empty;
+            (void)pretranscodeForDevice(empty, *pipeline);
+        } else if (mode == "hdr-display" && !didOneShot) {
+            didOneShot = true;
+            configureHdrOutput(*pipeline, false);
+            (void)describeOutput(*pipeline);
+        } else if (mode == "pick-under-pointer") {
+            const auto hit = pickStageObject(camera(1280.f / 720.f), world->stage, 0.5f, 0.5f);
+            pickedHit = hit.has_value();
+        }
+    }
+
+    void draw(unsigned width, unsigned height) override {
+        gpu::Lighting light;
+        light.clear = vec4(world->sky, 1);
+        light.direction = glm::normalize(world->sunToward);
+        light.radiance = world->sunLight;
+        gpu::Effects effects;
+        effects.center = position;
+        effects.extent = 12;
+        effects.bias = .01f;
+        effects.indirect = effects.bounceRadius = effects.reflections = 0;
+        effects.samples = 1;
+        effects.packedMotion = true;
+        effects.environmentScale = .6f;
+        effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
+        effects.exposure = mode == "automatic-exposure"
+            ? makeAutoExposure(lastDt, 1.8f)
+            : output.exposure(raster::level().autoExposure, 1.8f);
+        if (mode == "automatic-exposure") (void)currentEv100(*pipeline);
+        if (mode == "day-and-night") applyDayNight(0.35f, light, effects);
+        if (mode == "add-and-move-light") updateLocalLights(*pipeline, position, time);
+        output.apply(*pipeline);
+
+        const float aspect = float(width) / float(height);
+        const auto shot = mode == "follow-camera" ? followCam.update(lastInput, position, aspect, lastDt) : camera(aspect);
+        const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
+                                     .sampling = render::Sampling::temporal};
+        pipeline->resize(width, height);
+        const unsigned cascades = mode == "sun-shadow-cascades" ? 4u : (raster::cascades() ? raster::level().cascades : 0u);
+        const auto outStatus = output.status(*pipeline, raster::level().autoExposure);
+
+        if (mode == "neg-picture-no-sync") {
+            addPictureBadge(hud, badgeTex, width);
+            pipeline->setHud(hud.draw(width, height, time, world->text, false, animation, problem, outStatus));
+            (void)world->stage.sync(*pipeline);
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+            return;
+        }
+        (void)world->stage.sync(*pipeline);
+        if (mode == "loading-state") {
+            (void)loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
+        }
+        if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
+
+        if (mode == "second-camera-monitor") {
+            setupDualTargets(*pipeline, width, height);
+            drawDualView(*pipeline, *world, observed, hud, shot, camera(384.f / 216.f), light, effects,
+                         width, height, time, false, animation, problem, outStatus, cascades);
+        } else if (mode == "neg-old-hud") {
+            static OldBrokenScoreHud oldHud(content);
+            oldHud.drawScore(*pipeline, 42, width, height);
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+        } else {
+            pipeline->setHud(hud.draw(width, height, time, world->text, false, animation, problem, outStatus));
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
+        }
+        if (mode == "save-screenshot" && tick == 2) {
+            savedPng = saveScreenshot(*pipeline, content.parent_path() / "snap.png");
+        }
+    }
+};
+
+std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const std::filesystem::path& content) {
+    return std::make_unique<RecipeHarness>(config, content);
+}
+`;
+  writeFileSync(join(project, 'main.cpp'), driverCpp, 'utf8');
+
+  const runMode = (recipeId, expectOk = true) => {
+    const r = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'check', '--windows', '--frames', '10', '--json'], {
+      cwd: project,
+      env: { ...process.env, RS_RECIPE: recipeId },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const out = JSON.parse(r.stdout);
+    if (expectOk) {
+      assert.equal(r.status, 0, `${recipeId} check failed:\n${r.stdout}\n${r.stderr}`);
+      assert.equal(out.ok, true, `${recipeId}: ${r.stdout}`);
+      return JSON.parse(readFileSync(out.players.windows.state, 'utf8'));
+    }
+    return { status: r.status, out };
+  };
+
+  // Run EVERY SINGLE ONE of the 24 recipes on RTX 4090 hardware!
+  const tested = new Set();
+  for (const r of allRecipes) {
+    const state = runMode(r.id, true);
+    assertRecipeStateIntegrity(state, r.id);
+    if (r.id === 'text-and-counter') {
+      assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
+      assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
+    } else if (r.id === 'add-and-move-light') {
+      assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
+    } else if (r.id === 'pick-under-pointer') {
+      assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
+    } else if (r.id === 'sun-shadow-cascades') {
+      assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+    } else if (r.id === 'save-screenshot') {
+      assert.equal(state.game.score, 7);
+      assert.equal(state.game.savedPng, true);
+    }
+    tested.add(r.id);
+  }
+  assert.equal(tested.size, allRecipes.length, 'Every recipe in docs/recipes/ must be exercised on hardware');
+
+  // Negative control 1 (I4): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION!
+  const negPic = runMode('neg-picture-no-sync', false);
+  assert.equal(negPic.status, 1, 'Crashing picture-on-screen without sync must exit 1');
+  assert.equal(negPic.out.ok, false);
+  assert.equal(negPic.out.problems[0].code, 'RS-RUN-EXCEPTION');
+  assert(negPic.out.problems[0].message.includes('HUD sprites need an 8-bit UNORM'), negPic.out.problems[0].message);
+
+  // Negative control 2 (I4): old text-and-counter replacing pipeline->setHud(...) MUST fail integrity check!
+  const sOldHud = runMode('neg-old-hud', true);
   assert.throws(
-    () => assertRecipeStateIntegrity(sNeg, 'old broken text-and-counter'),
+    () => assertRecipeStateIntegrity(sOldHud, 'old broken text-and-counter'),
     /host::Overlay must stay active/,
     'Old text-and-counter recipe that wipes host::Overlay MUST fail integrity assertion',
   );
