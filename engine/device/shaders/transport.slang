@@ -58,6 +58,9 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #include "shadow-pages.slang"
 #endif
 #include "lights.slang"
+#ifdef INDIRECT_SURFACES
+#include "indirect.slang"
+#endif
 #include "environment.slang"
 [[vk::binding(6,0)]] Texture2D<float4> irradianceAtlas : register(t1,space1);
 #endif
@@ -433,8 +436,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         direct*=sunVisibility(i.position,s.n);
 #endif
 #ifdef PHOTOMETRIC
+#ifdef INDIRECT_SURFACES
+        diffuse+=frame.bounce.x*patchLight(i.position,s.n);
+#else
         // Flux already carries this frame's exposure from the light pass.
         exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+#endif
 #else
         diffuse+=frame.bounce.x*indirectLight(i.position,s.n);
 #endif

@@ -1,4 +1,4 @@
-add_library(engine-device STATIC lighting.cpp transport.cpp transcode.cpp)
+add_library(engine-device STATIC lighting.cpp indirect.cpp transport.cpp transcode.cpp)
 add_library(engine::device ALIAS engine-device)
 target_link_libraries(engine-device PUBLIC engine::render)
 if(ENGINE_BASIS_TRANSCODER)
@@ -205,6 +205,25 @@ engine_shader(bloomDown "${dir}" bloom-down "${bloom}" bloomDown compute)
 engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
 add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
 set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
+
+# Same camera layouts and local-light storage. Only staged for indirect surface users.
+set(indirectPrograms)
+foreach(prefix IN ITEMS "" "occlusion-")
+    set(flags -DPHOTOMETRIC=1 -DINDIRECT_SURFACES=1)
+    if(prefix)
+        list(APPEND flags -DOCCLUSION=1)
+    endif()
+    engine_shader(scene "${dir}" physical-indirect-${prefix}scene-ps "${advanced}" psScene fragment ${flags})
+    engine_shader(pages "${dir}" physical-indirect-${prefix}center-pages-ps "${advanced}" psScene fragment
+                  ${flags} -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+    list(APPEND indirectPrograms "${scene}" "${pages}")
+endforeach()
+add_custom_target(engine-indirect-shaders DEPENDS ${indirectPrograms})
+set_property(TARGET engine-indirect-shaders PROPERTY FILES "${indirectPrograms}")
+
+function(engine_stage_indirect_light target)
+    engine_stage_shaders(${target} engine-indirect-shaders)
+endfunction()
 
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.

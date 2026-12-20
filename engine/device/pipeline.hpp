@@ -40,6 +40,13 @@ struct RasterProfile {
     unsigned sceneSamples = 1, shadowResolution = 1024;
     bool operator==(const RasterProfile&) const = default;
 };
+// Opaque rectangular proxy. Cross(u, v) faces the emitting/reflecting side.
+struct IndirectSurface {
+    glm::vec3 center{}, u{}, v{}; // World metres, two perpendicular half-axes.
+    glm::vec3 albedo{}, emission{}; // Diffuse reflectance and outgoing linear RGB radiance.
+    bool operator==(const IndirectSurface&) const = default;
+};
+
 struct Quality {
     unsigned shadowResolution = 1024;
     Tracing tracing = Tracing::raster;
@@ -94,6 +101,8 @@ struct Quality {
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
+    // Replace the sun gather with setIndirectSurfaces. See engine_stage_indirect_light.
+    bool indirectSurfaces = false;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -184,6 +193,7 @@ struct Effects {
     AmbientOcclusion ambientOcclusion{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
+    unsigned indirectGrid = 4; // Cells along each indirect surface axis, 1..8.
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -345,6 +355,9 @@ class Pipeline final {
     std::uint64_t paintTerrainLayers(unsigned material, const render::Terrain& terrain, std::uint32_t column,
                                      std::uint32_t row, std::uint32_t columns, std::uint32_t rows);
 
+    // Copy up to 32 rectangles between draws. Empty removes the dynamic return.
+    void setIndirectSurfaces(std::span<const IndirectSurface> surfaces);
+
     // Copies the sources. The view determines clustering at draw time.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
     [[nodiscard]] render::lights::Stats lightStats() const { return localSet.stats(); }
@@ -423,6 +436,8 @@ class Pipeline final {
         // Read by automatic exposure and by the fog. See detail::hostCut for what sets it.
         bool hostCut = false;
         std::span<const uint32_t> lightWords;
+        unsigned patchOffset = 0;
+        bool hasLocalLights() const { return (patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
         bool plainSpots = false;
         std::vector<uint8_t> masks;
@@ -460,6 +475,10 @@ class Pipeline final {
     render::lights::Options selection;
     bool reconstructedList = false;
     render::lights::Set localSet;
+    bool patchesReserved = false;
+    std::vector<IndirectSurface> patches;
+    std::vector<uint32_t> patchWords;
+    void prepareIndirect(Packet& packet, const Lighting& light, const Effects& effects);
     const render::Scene* shadowScene = nullptr;
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
@@ -583,6 +602,8 @@ class Pipeline final {
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
+                if (patchesReserved)
+                    prepareIndirect(active.output(), lighting, effects);
                 active.output().reconstructSpots = selection.reconstructSpots;
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
             }

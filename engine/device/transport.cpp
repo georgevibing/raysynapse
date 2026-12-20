@@ -422,6 +422,8 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
+    if (effects.indirectGrid < 1 || effects.indirectGrid > 8)
+        throw std::invalid_argument("Effects::indirectGrid must be 1..8");
     detail::validateFinish(effects.finish);
     detail::validateExposure(effects.exposure);
     if (effects.ambientOcclusion.enabled) {
@@ -538,6 +540,29 @@ void validatePages(unsigned count, unsigned size, bool directionalRefinement,
     render::shadows::validate(count, size, options);
 }
 void validateQuality(const Quality& quality) {
+    if (quality.indirectSurfaces) {
+        auto refuse = [](const char* option) {
+            throw std::invalid_argument(std::string("Quality::indirectSurfaces incompatible with ") + option);
+        };
+        if (!quality.photometric)
+            throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");
+        if (quality.tracing != Tracing::raster)
+            refuse("Tracing::automatic or Tracing::required");
+        if (quality.atmosphere)
+            refuse("Quality::atmosphere");
+        if (quality.differentialMotion)
+            refuse("Quality::differentialMotion");
+        if (quality.sampleCutouts)
+            refuse("Quality::sampleCutouts");
+        if (quality.jointFiltering)
+            refuse("Quality::jointFiltering");
+        if (quality.directionalRefinement)
+            refuse("Quality::directionalRefinement");
+        if (quality.pageFilter != PageFilter::soft)
+            refuse("PageFilter::compact or PageFilter::hard");
+        if (!quality.shaders.empty())
+            refuse("Quality::shaders");
+    }
     if (std::ranges::count(quality.shaders, std::string(terrainLayersShader)) &&
         (quality.tracing != Tracing::raster || quality.computeBend || quality.materialMaps ||
          quality.alternateRaster || quality.atmosphere))

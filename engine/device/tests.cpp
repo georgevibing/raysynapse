@@ -155,6 +155,31 @@ void transport() {
     effects = legacy;
     packet.view.sampling = render::Sampling::single;
     require(pack().temporal.x == 0, "Single sample excludes history");
+    // The indirect variants use the ordinary camera vertex program and soft pages.
+    gpu::Quality patches{.sceneSamples = 4, .photometric = true, .shadowPages = 4};
+    patches.indirectSurfaces = patches.ambientOcclusion = true;
+    gpu::detail::validateQuality(patches);
+    const auto incompatible = [&](auto change, std::string_view expected) {
+        auto q = patches;
+        change(q);
+        try {
+            gpu::detail::validateQuality(q);
+        } catch (const std::invalid_argument& error) {
+            const std::string_view reason = error.what();
+            require(reason.contains("indirectSurfaces") && reason.contains(expected), "Name both settings");
+            return;
+        }
+        throw std::runtime_error("Accepted unsupported indirect program");
+    };
+    incompatible([](auto& q) { q.photometric = false; }, "photometric");
+    incompatible([](auto& q) { q.tracing = gpu::Tracing::automatic; }, "Tracing");
+    incompatible([](auto& q) { q.shaders = {"custom"}; }, "shaders");
+    incompatible([](auto& q) { q.differentialMotion = true; }, "differentialMotion");
+    incompatible([](auto& q) { q.sampleCutouts = true; }, "sampleCutouts");
+    incompatible([](auto& q) { q.jointFiltering = true; }, "jointFiltering");
+    incompatible([](auto& q) { q.directionalRefinement = true; }, "directionalRefinement");
+    incompatible([](auto& q) { q.pageFilter = gpu::PageFilter::hard; }, "PageFilter");
+    incompatible([](auto& q) { static render::atmosphere::Atlas sky{}; q.atmosphere = &sky; }, "atmosphere");
     rejects([] { gpu::detail::validateQuality({.shadowResolution = 0}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .separateCoverage = true}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .separateCoverage = true});

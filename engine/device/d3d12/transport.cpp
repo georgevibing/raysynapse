@@ -207,7 +207,8 @@ struct TransportStates {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
-        const std::string scene = std::string(quality.ambientOcclusion ? "occlusion-" : "") +
+        const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
+                                  (quality.ambientOcclusion ? "occlusion-" : "") +
                                   (trace ? "ray" : pages ? detail::pageProgram(quality) : "scene");
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs.dxil"
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
@@ -1166,8 +1167,10 @@ struct Pipeline::Impl {
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
+        if (packet.patchOffset)
+            frame.bounce.w = -float(packet.patchOffset);
         if (localData)
-            detail::configurePhotometry(frame, effects, hasEnvironment, packet.lightWords.size() > 4,
+            detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
                                         packet.reconstructSpots);
         if (packet.plainSpots)
             frame.reserved[0].x = 2;
@@ -1529,6 +1532,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
     occlusionReserved = quality.ambientOcclusion;
+    patchesReserved = quality.indirectSurfaces;
     fogTile = quality.fogTile;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);

@@ -274,7 +274,8 @@ struct Pipeline::Impl final : MapScene {
                                  load("light-ps"), outputs, "vsLight", "psLight"});
         const auto shaders = pipelineLayout({sceneLayout, materialLayout});
         // Ambient occlusion has its own camera programs. The stock ones stay as they are.
-        const std::string scenePass = std::string(quality.ambientOcclusion ? "occlusion-" : "") +
+        const std::string scenePass = std::string(quality.indirectSurfaces ? "indirect-" : "") +
+                                  (quality.ambientOcclusion ? "occlusion-" : "") +
                                       (quality.shadowPages ? std::string(detail::pageProgram(quality)) + "-ps"
                                                            : "scene-ps");
         // load adds the physical prefix only for fragment programs.
@@ -775,6 +776,8 @@ struct Pipeline::Impl final : MapScene {
         if (linear && pyramid)
             mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
+        if (packet.patchOffset)
+            uniforms.bounce.w = -float(packet.patchOffset);
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -791,7 +794,7 @@ struct Pipeline::Impl final : MapScene {
         }
         Submission submission(*this);
         if (localData) {
-            detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.lightWords.size() > 4,
+            detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.hasLocalLights(),
                                         packet.reconstructSpots);
             if (packet.plainSpots)
                 uniforms.reserved[0].x = 2;
@@ -986,6 +989,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
     occlusionReserved = quality.ambientOcclusion;
+    patchesReserved = quality.indirectSurfaces;
     fogTile = quality.fogTile;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
