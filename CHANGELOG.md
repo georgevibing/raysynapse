@@ -4,6 +4,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.5...HEAD)
 
+### Added
+
+- Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and keeps a separate indirect-light estimate for each view. Existing sampling and lighting defaults stay in place.
+- [Replay a moving surface](examples/kit-check/README.md) against earlier CPU poses, or compare scaled images with a native pan, a still view and a moving light over a dark wall.
+
 ## [0.1.0-alpha.5](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) · 2026-12-20
 
 This is a developer prerelease. See the [changes since alpha 4](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...v0.1.0-alpha.5).

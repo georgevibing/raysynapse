@@ -35,6 +35,14 @@ function decode(data, i) {
   return [(data[i] / 255 - .5) * 32, (data[i + 1] / 255 - .5) * 32];
 }
 
+// Debug 2 shows uncovered pixels as black. A covered pixel's own motion
+// can saturate after a seek. That vector goes back one frame too far.
+function requireCoverage(data, u, v) {
+  assert(u >= 0 && v >= 0 && u < width && v < height, 'reprojection left the previous image');
+  const i = address(Math.floor(u), Math.floor(v));
+  assert(data[i] || data[i + 1] || data[i + 2], 'reprojection landed on the previous sky');
+}
+
 export function check(out) {
   const report = {};
   for (const name of names) {
@@ -70,7 +78,8 @@ export function check(out) {
           const [dx, dy] = decode(data, address(x, y));
           // Verify that the observed vector lands on the previous object.
           const u = x + .5, v = y + .5;
-          decode(previous, address(Math.floor(u + dx), Math.floor(v + dy)));
+          requireCoverage(previous, px, py);
+          requireCoverage(previous, u + dx, v + dy);
           const error = (factor) => Math.hypot(u + factor * dx - px, v + factor * dy - py);
           const distance = error(1);
           if (distance > result.maximum) {

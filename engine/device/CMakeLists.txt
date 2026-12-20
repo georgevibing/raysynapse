@@ -36,8 +36,17 @@ add_custom_target(engine-bend-shaders DEPENDS "${bend}")
 set_property(TARGET engine-bend-shaders PROPERTY FILES "${bend}")
 # Opt-in compute programs. Only hosts that call the staging functions below
 # compile and ship them.
-engine_shader(skin "${dir}" skin "${CMAKE_CURRENT_SOURCE_DIR}/shaders/skin.slang" skinVertices compute)
-add_custom_target(engine-skinning-shaders DEPENDS "${skin}")
+set(skinSource "${CMAKE_CURRENT_SOURCE_DIR}/shaders/skin.slang")
+# A runtime branch in DXIL perturbs earlier pose arithmetic even when disabled.
+# Keep the original program for existing pipelines. WebGPU can share one module.
+if(EMSCRIPTEN)
+    engine_shader(skin "${dir}" skin "${skinSource}" skinVertices compute -DRETAIN_POSED=1)
+else()
+    engine_shader(skin "${dir}" skin "${skinSource}" skinVertices compute)
+    engine_shader(posed "${dir}" skin-posed "${skinSource}" skinVertices compute -DRETAIN_POSED=1)
+    list(APPEND skin "${posed}")
+endif()
+add_custom_target(engine-skinning-shaders DEPENDS ${skin})
 set_property(TARGET engine-skinning-shaders PROPERTY FILES "${skin}")
 engine_shader(cull "${dir}" cull "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cull.slang" cullMain compute)
 add_custom_target(engine-culling-shaders DEPENDS "${cull}")

@@ -10,6 +10,26 @@ The new resolve validates each previous tap and stores the thin-sample classific
 
 Replay [the kit](../examples/kit-check/README.md#thin-detail-in-motion) with `--vectors` and `--temporal` in different empty directories. Use `--gates` on the saved temporal captures for the strict result. Keep the 0.70 error ratio, 90% contrast, zero lost tile-frames and four-code contact ceiling unchanged. The [vendor tier](engineering/temporal-plan.md#enhanced-tier-decision) stays parked on D3D12. WebGPU uses the same shared baseline. No vendor comparison or capable-device forced fallback was run.
 
+### Reprojection on both players
+
+`84314ab` includes the release branch at `6844f3b`. On the RTX 4090, D3D12 and Chromium WebGPU gave identical results at 960 × 540. The [vector replay](../examples/kit-check/vectors.hpp) uses an orthographic camera. For skinned points the current and previous triangles must each cover a 3 × 3 neighbourhood. The worst error, including the 8-bit view's quantization, must stay within 0.25 output pixel.
+
+| Route | Tested points | D3D12 maximum px | WebGPU maximum px |
+| --- | ---: | ---: | ---: |
+| Rigid pan | 7,500 | 0.085008 | 0.085008 |
+| CPU Walk | 1,853 | 0.089211 | 0.089211 |
+| Four GPU Walk phases, second view after a cut | 915 | 0.083161 | 0.083161 |
+| Stream edit | 2,500 | 0.083052 | 0.083052 |
+| Vertex displacement by time and phase | 7,500 | 0.074295 | 0.074295 |
+
+All five met the limit. Reversing motion or zeroing it failed every route. The recycled page lost history for one draw and recovered on the next. The other page stayed warm. The first grader also tried to decode the earlier frame's own velocity, saturated at 98 walk destinations after seeking to 0.28 s. That tests a different interval. Check earlier coverage at both the reference and observed destinations. Reject missing coverage, stale replacement history and any saturated current vector. All points from the same raw captures were retained.
+
+These results cover the measured interiors. They do not qualify arbitrary topology changes, deformation with no earlier positions, motion of shading within stationary geometry or a shape edit concurrent with reallocating the posed stream. On a palette restart the prior transform acts on the current rest shape. Explicitly invalidate edits with no valid correspondence.
+
+### Disabled path
+
+The first Windows District run changed 106 pixels at tick 60, including one above two codes at (877,410), from (45,58,73) to (73,90,106). Its monitor also showed changes. Geometry, draw counts, rigs and lens agreed. Replacing only the resolve or only the scene shaders kept all 106 differences. Replacing only the skin shader restored exact PNG bytes. A disabled branch can affect the compiled pose calculation. Compile a separate posed variant on D3D12 and keep the original DXIL for disabled settings. Both shader hashes match their respective controls. The original WebGPU program already reproduced all 540 disabled game frames across both lighting requests.
+
 ## Indirect light at level scale
 
 20 December 2026 · Rendering P4.1 and P1.2 · [Design and additional frozen checks](engineering/indirect-light-plan.md) · [Player guide](indirect-light.md). The finish comparison starts from `1cfc2e9`. Limits were recorded in `46292a5` before tuning. Keep the two original hierarchy allocations and the 64-code supplied-panel failure below. The legacy camera-turn strip still measured 64 codes at frame 3 against four on each player. The combined check now logs that retired result, retains its negative control and exercises an unsplit mesh opening on the scene-derived replacement. No tolerance changed.

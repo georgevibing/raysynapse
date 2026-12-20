@@ -248,6 +248,8 @@ For local shadows on a separate photometric camera, `Tracing::automatic` with `E
 
 ### Reconstruct a temporal view
 
+When GPU skinning is enabled, stage the entire `engine_stage_skinning` group again after updating the engine. D3D12 uses `skin.dxil` for the default and `skin-posed.dxil` for a Pipeline that reserves reconstruction. WebGPU shares `skin.wgsl`. All three use the `skinVertices` entry. A missing shader fails during creation. Rebuild and restage the player.
+
 For [experimental reconstruction](../../docs/lighting-motion.md), create a photometric raster Pipeline with `quality.temporalScale = TemporalScale::percent67;` and draw a temporal view at the output size. The same setting works on D3D12 and WebGPU. `off` retains stock sampling. `native`, `percent67` and `percent50` select the shared resolve. Each dimension rounds up independently. A single-sample view always draws full size. The optional profile switch resets history and the four-sample path scales jitter to a quarter of its ordinary amplitude. Keep the published output extent and camera aspect when resizing or drawing to a target.
 
 `pipeline.temporalState()` returns a copy for the last successfully submitted window or target view. Read it immediately after that draw. Its `width` and `height` count scene pixels and start at zero. `technique` distinguishes `single`, `stock` and `shared`. `scale` is the effective setting. A policy sees the internal size in `FrameView::screen`. Screen-space footprints in custom shaders must use this size. The HUD, presentation, history and output pass use full dimensions. Existing attachments retain their full allocation.

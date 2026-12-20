@@ -82,7 +82,7 @@ Stage the compute shader next to the stock shaders.
 
 ```cmake
 engine_stage_pipeline(my-game)
-engine_stage_skinning(my-game) # skin.dxil / skin.wgsl, entry skinVertices
+engine_stage_skinning(my-game) # skin.dxil and skin-posed.dxil on Windows, skin.wgsl on WebGPU
 ```
 
 ## Add and remove actors while the game runs

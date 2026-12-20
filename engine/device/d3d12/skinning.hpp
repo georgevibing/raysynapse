@@ -40,7 +40,7 @@ class SkinPass {
                                     descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
                                     descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0)};
         root = signature(*context.gpu.Get(), parameters, {});
-        Shader shader(shaderDirectory / "skin.dxil");
+        Shader shader(shaderDirectory / (retainPositions ? "skin-posed.dxil" : "skin.dxil"));
         D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
         desc.pRootSignature = root.Get();
         desc.CS = shader.code();
