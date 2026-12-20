@@ -34,6 +34,12 @@ Harness fixes made after the first run, none widening a limit: measured shots us
 
 **Cost** (`kit-check --reflections-cost`, D3D12, 1672 × 941, shared GPU): medium on a mirror floor adds 0.14 ms, on a roughness 0.4 floor 0.48 ms; high on rough 0.80 ms. Pyramid 5.5 MB per 1080p view.
 
+### Merge round
+
+**20 December 2026 · S3 merge round.** Approved for merge as an opt-in Experimental feature, off by default. Merged `stock-baseline` `efffb8b`, which brings ambient occlusion; the conflict that mattered was `transport.slang`, where the occlusion programs multiply the whole environment term, including the reflection blended into it. `Quality::screenReflections` with `Quality::ambientOcclusion` now throws at construction, `Quality::screenReflections cannot be combined with Quality::ambientOcclusion yet: turn one of them off` (unit test in `engine/device/tests.cpp`; a shader `#error` guards the pair), until a combined program exists and a check passes that the environment fallback is occluded once and the traced reflection not at all. The bindings coexist: WebGPU storage 13 beside 14–17, D3D12 t5 in space1 after the reflection table and b2. Guide wording: an orthographic camera whose eye plane dips below the floor draws no floor below that row with or without reflections, and rough reflections show a fine diagonal pattern across the lobe, speckled at its edge (workaround: `maxRoughness` 0.3).
+
+Reruns after the merge: kit-check `--reflections` gives the same 107 and 10 on D3D12 (no debug messages) and WebGPU (0 errors), line for line as before; `--occlusion` reports no new failures and 7 parked checks at or below their records; the default run passes. Byte-identical against `efffb8b` builds: kit-check default 3,237 files, starter 180 frames at each tier, District 501 frames. `DISTRICT=manual,wet` 501 frames under the debug layer with no messages, and frames 150 and 300 in Chromium with 0 errors. `make check` (476 Node tests passed, 4 skipped, 5 more and every ctest), `make portable` (62), boundary, lint, digest and a fresh game's `check --all` pass.
+
 ### Fix round 1
 
 **20 December 2026 · S3 fix round 1, after an independent review (Critical 1, Important 3, Minor 9).** Merged `stock-baseline` `4ecb889` (ambient occlusion is not in it yet, so the reflections-with-occlusion step does not apply). Both backends give the same results: 107 checks and controls as required, 10 not.
