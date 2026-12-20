@@ -62,6 +62,14 @@ Reruns after the merge: kit-check `--reflections` gives the same 107 and 10 on D
 
 **Off path, in a game, checks.** Byte-identical against builds of the merged base `4ecb889`: kit-check default run 3,237 files, stage-check 138, starter 180 frames at each of Low, Medium and High, District 501 frames (`DISTRICT=manual`). `DISTRICT=manual,wet` drew 501 frames under the D3D12 debug layer with no messages, and frames 150 and 300 with `wet` in Chromium had 0 WebGPU errors, with the crowd reflected in the street. A fresh game from `dev new` passes `check --all`. The kit-check reflections run had no D3D12 debug messages and 0 WebGPU errors on Chromium. `make check`, `make portable`, the boundary test, lint and the API digest pass. The starter keeps reflections off: the thin-post check, which a player would see on thin posts and railings, and the mirror tip still fail.
 
+## Restore fog and follow the display
+
+**20 December 2026 · rendering P4.4 and P1.1 · based on `efffb8b`.** A view that drew an empty medium could show the old light shaft when fog came back on Windows. The D3D12 off path now drops just that view's history and shares the existing off header. In the kit slit room at 960 × 540 the restored image matches fresh. Without the empty frame, the old shaft changes 124,332 bytes on D3D12.
+
+Run [kit-check](../examples/kit-check/README.md) with `--fog --games` for the restored medium and `--exposure` for display changes. The RTX 4090 Chromium check changes the reported capability after setup, counts 30 two-target presents, then 30 HUD-only presents. Only the window advances the display check. The first 29 frames stay SDR, frame 30 switches to HDR and frame 60 returns to SDR. Windows runs the same sequence against its real display. A physical monitor move remains unverified.
+
+WebGPU also refuses a 1024² view with 4 px tiles and 256 slices against the granted 128 MiB binding, including on resize and target replacement. The 64-byte header previously made submission invalid. The test draws again at the retained size. At this resolution use 255 slices or a larger tile. The CPU test accepts the exact byte limit and rejects one byte less. No motion threshold changed. Retest the [existing fog misses](roadmap.md#parked-issues) separately before enabling it in a game.
+
 ## Ambient occlusion as the games run it
 
 **20 December 2026 · rendering S2, merge round · One history regime, layered terrain drawn, the no-history field on the image.** Based on `fb2e07c`, which merged `stock-baseline` (`7444827`: the cascade receiver fix, colour history that survives a moving `Effects::center`, `Packet::hostCut`, a HUD-only present). The occlusion step reads `Packet::hostCut` as the host's cut.

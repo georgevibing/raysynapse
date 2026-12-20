@@ -871,12 +871,13 @@ inline void Check::makeShots() {
     // other bytes: the clamp limits the old beam to this frame's neighbours but cannot remove it.
     struct Signal {
         std::string name, check;
-        bool cut = false, reset = false;
+        bool cut = false, reset = false, disabledFrame = false;
         unsigned fromWidth = width;
         float fromX = 0, centre = 0, fromExposure = 1, exposure = 1, anisotropy = 0;
         std::string fresh;
     };
     const std::vector<Signal> signals{
+        {.name = "restored", .check = "settings", .disabledFrame = true, .fresh = "fresh"},
         {.name = "host-cut", .check = "host", .cut = true, .fresh = "fresh"},
         {.name = "host-reset", .check = "host", .reset = true, .fresh = "fresh"},
         {.name = "size", .check = "size", .fromWidth = 640, .fresh = "fresh"},
@@ -911,6 +912,11 @@ inline void Check::makeShots() {
             }
             const auto [l0, f0] = signalState(sig, true);
             c.settleView(view, l0, f0, settle);
+            if (sig.disabledFrame) {
+                auto off = f0;
+                off.fog = {};
+                c.frame(view, l0, off);
+            }
             c.slit(3);
             c.pipeline->resize(width, height);
             view = single(across());

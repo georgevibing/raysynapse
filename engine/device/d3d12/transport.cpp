@@ -1067,6 +1067,14 @@ struct Pipeline::Impl {
         v.failed = false;
     }
 
+    // Count window frames once, regardless of how many targets were drawn for the HUD.
+    void checkDisplay() {
+        if (request.hdr == Hdr::available && ++checks == 30) {
+            checks = 0;
+            evaluate();
+        }
+    }
+
     void presentTargets(const Hud& hud, glm::vec4 clear) {
         using namespace d3d12;
         requireUsable();
@@ -1074,6 +1082,7 @@ struct Pipeline::Impl {
         validateLighting({.clear = clear});
         auto& v = ensureViews();
         detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats(), geometry.sourceFormats());
+        checkDisplay();
         v.failed = true;
         auto& slot = v.slots[v.cursor];
         auto& list = openCommands(context, slot);
@@ -1180,8 +1189,8 @@ struct Pipeline::Impl {
         const auto& states = raster->states;
         const auto resolution = raster->profile.shadowResolution;
         // The output pass takes over the display mapping for automatic exposure and an HDR window.
-        if (!offscreen && request.hdr == Hdr::available && ++checks % 30 == 0)
-            evaluate();
+        if (!offscreen)
+            checkDisplay();
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
         const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid);
@@ -1440,6 +1449,8 @@ struct Pipeline::Impl {
         }
         const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
                             effects.finish.debug != Finish::layers;
+        if (fog.ready() && !fogged)
+            fog.disable(outputSlot);
         if (states.fogVolume)
             list.SetGraphicsRootShaderResourceView(
                 states.fogVolume, fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,

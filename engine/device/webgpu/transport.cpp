@@ -605,6 +605,7 @@ struct Pipeline::Impl final : MapScene {
         checkMaps();
         if (!w || !h)
             throw std::invalid_argument("Invalid pipeline extent");
+        fog.validateExtent(w, h);
         // Render targets keep their own size, images and history.
         if (!configure(w, h, camera.samples))
             return;
@@ -655,6 +656,8 @@ struct Pipeline::Impl final : MapScene {
         if (gpu.GetLimits(&supported) != wgpu::Status::Success)
             throw std::runtime_error("WebGPU device limits unavailable");
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
+        for (const auto& target : list)
+            fog.validateExtent(target.width, target.height);
         validateTargetMemory(list, camera.samples);
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
@@ -718,6 +721,14 @@ struct Pipeline::Impl final : MapScene {
             old.destroy();
     }
 
+    // Count window frames once, regardless of how many targets were drawn for the HUD.
+    void checkDisplay() {
+        if (request.hdr == Hdr::available && ++checks == 30) {
+            checks = 0;
+            evaluate();
+        }
+    }
+
     void presentTargets(const Hud& hud, glm::vec4 clear) {
         validateLighting({.clear = clear});
         requireFixedMaps();
@@ -725,6 +736,7 @@ struct Pipeline::Impl final : MapScene {
             createOverlay();
         // A rejected HUD leaves the recorded views ready for another present.
         detail::checkHud(hud.quads(), modes, display.rendered, formats, sourceFormats());
+        checkDisplay();
         const auto output = acquire();
         if (!output) {
             display.recorded = 0;
@@ -763,8 +775,8 @@ struct Pipeline::Impl final : MapScene {
     bool record(const Packet& packet, const Lighting& lights, const Effects& effects, FrameStats::Totals* stats) {
         auto* const target = select(packet);
         auto& images = target ? target->scene : camera.window;
-        if (!target && request.hdr == Hdr::available && ++checks % 30 == 0)
-            evaluate();
+        if (!target)
+            checkDisplay();
         // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
