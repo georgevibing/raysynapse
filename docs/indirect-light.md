@@ -8,7 +8,7 @@ Medium and High already give you sun cascades, automatic exposure, subtle bloom 
 
 A lit red wall should tint nearby white flooring. A ceiling lamp should light a block even when the lamp leaves the picture. The renderer can estimate both from the meshes, materials and lights you already draw. Leave openings in the mesh. A doorway can be part of a single indexed wall.
 
-Start with a source checkout containing the [light room](../examples/light-room/README.md#run). The original C++ SDK 0.1.0-cpp.1 and alpha 4 predate these shaders. Run the example, turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
+Start with a source checkout containing the [light room](../examples/light-room/README.md#run). Releases before alpha 5 predate these shaders. Run the example, turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
 
 [![The white sphere picks up red and green light from the walls and casts a soft shadow on the floor](indirect-room.png)](../examples/light-room/README.md)
 

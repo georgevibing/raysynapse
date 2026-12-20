@@ -97,7 +97,8 @@ if (createHash("sha256").update(data).digest("hex") !== viewer.sha256) {
   throw new Error(`Checksum mismatch for ${archive}. Verify the archive against the official release.`);
 }
 if (!existsSync(archive)) writeFileSync(archive,data);
-if (process.platform === "win32") execFileSync("tar",["-xf",archive,"-C",output+"/viewer"]);
+// Windows ships a tar that reads ZIP files. Name it, because a POSIX shell such as the one make uses puts another tar first.
+if (process.platform === "win32") execFileSync((process.env.SystemRoot ?? "C:\\Windows")+"\\System32\\tar.exe",["-xf",archive,"-C",output+"/viewer"]);
 else execFileSync("unzip",["-qo",archive,"-d",output+"/viewer"]);
 writeFileSync(output+"/index.html",home());
 docs(output);

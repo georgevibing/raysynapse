@@ -7,7 +7,7 @@ import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
-import {channel, label, legacySdk, names} from "../packaging/names.mjs";
+import {channel, label, names} from "../packaging/names.mjs";
 import {restamp} from "../packaging/release.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
@@ -59,17 +59,16 @@ test("the version, release badge, downloads and viewer agree", () => {
 // One release carries one version. See docs/releases.md#maintain-a-release.
 const sdk = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
 test("the C++ SDK, its vcpkg port and its Conan recipe carry the release version", () => {
-  // One SDK was published under its own version before releases were unified. The next release replaces it.
-  assert.ok(sdk === version || (sdk === legacySdk && version === "0.1.0-alpha.4"),
+  assert.equal(sdk, version,
     `The vcpkg port is ${sdk} and the release is ${version}. Set one version everywhere.`);
   assert.ok(read("engine/cmake/install.cmake").includes(`set(RAYSYNAPSE_PACKAGE_VERSION "${sdk}"`));
   assert.ok(read("packaging/conan/conanfile.py").includes(`version = "${sdk}"`));
   assert.equal(JSON.parse(read("versions/baseline.json")).default.raysynapse.baseline, sdk);
   const entries = JSON.parse(read("versions/r-/raysynapse.json")).versions;
   assert.equal(entries[0]["version-semver"], sdk);
-  // A published registry entry is never rewritten or removed.
-  assert.deepEqual(entries.find(entry => entry["version-semver"] === legacySdk),
-    {"git-tree": "265e4299a387b559159d6596afad647cf7a5e5cf", "version-semver": legacySdk, "port-version": 0});
+  // The registry lists released versions only, each once, newest first.
+  for (const entry of entries) assert.ok(channel(entry["version-semver"]) && /^[a-f0-9]{40}$/.test(entry["git-tree"]), JSON.stringify(entry));
+  assert.equal(new Set(entries.map(entry => entry["version-semver"])).size, entries.length);
 });
 
 test("the port, the install guides and the release guide name the same tag and assets", () => {
@@ -89,16 +88,24 @@ test("the port, the install guides and the release guide name the same tag and a
   assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
 });
 
-test("the install guide pins the registry commit of the published release", t => {
-  // Checked where the tag is present and later commits exist: after publishing, before main is pushed.
-  let tagged, head;
+test("the install guide pins a commit whose registry installs this version", t => {
+  const git = (...args) => execFileSync("git", args, {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+  const guide = read("docs/distribution.md");
+  const pin = /"kind": "git",[^}]*?"baseline": "([0-9a-f]{40})"/.exec(guide)?.[1];
+  assert.ok(pin, "The install guide names a registry baseline.");
+  assert.ok(guide.includes("/commit/" + pin + ")"), "The guide links the commit it pins.");
+  let head, registered, pinned;
   try {
-    const git = (...args) => execFileSync("git", args, {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
-    tagged = git("rev-parse", "--verify", "--quiet", "refs/tags/" + names(sdk).tag + "^{commit}");
     head = git("rev-parse", "HEAD");
-  } catch { return t.skip("The release tag is not in this checkout."); }
-  if (tagged === head) return t.skip("This is the release commit.");
-  assert.ok(read("docs/distribution.md").includes(`"baseline": "${tagged}"`), "Pin the vcpkg registry to " + tagged);
+    registered = git("log", "-1", "--format=%H", "--", "ports/raysynapse", "versions");
+    pinned = {baseline: JSON.parse(git("show", pin + ":versions/baseline.json")),
+              versions: JSON.parse(git("show", pin + ":versions/r-/raysynapse.json")), port: git("rev-parse", pin + ":ports/raysynapse")};
+  } catch { return t.skip("The pinned commit is not in this checkout."); }
+  // A commit cannot name itself. The commit that registers a version is followed by the one that pins it.
+  if (registered === head && pin !== head) return t.skip("This commit registers the version. The next one pins it.");
+  assert.equal(pinned.baseline.default.raysynapse.baseline, sdk, "Pin the vcpkg registry to the commit that registered " + sdk);
+  assert.equal(pinned.versions.versions.find(entry => entry["version-semver"] === sdk)?.["git-tree"], pinned.port);
+  assert.equal(pinned.port, git("rev-parse", "HEAD:ports/raysynapse"), "The port changed after the pinned commit.");
 });
 
 test("the examples page planet is the exact compiled C++ example", () => {

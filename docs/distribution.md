@@ -1,10 +1,10 @@
 # Install the C++ SDK
 
-Use the [C++ SDK prerelease](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) to add rendering to an application. You need CMake 3.28 or newer and a C++23 toolchain. The default package prepares frames on the CPU and depends only on GLM. Enable **device** for a visible result. If you want a ready-made game with input, assets and live editing, [start a game](../examples/starter/README.md) instead.
+Use the C++ SDK in the [current release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) to add rendering to an application. You need CMake 3.28 or newer and a C++23 toolchain. The default package prepares frames on the CPU and depends only on GLM. Enable **device** for a visible result. If you want a ready-made game with input, assets and live editing, [start a game](../examples/starter/README.md) instead.
 
 ## Start with vcpkg
 
-[Download the two ready-to-build projects](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-vcpkg-0.1.0-cpp.1.zip). Open `cpu` or `device` and follow the included README. Each directory includes both manifests with the exact pins. To set up an existing application, follow the steps below.
+[Download the two ready-to-build projects](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.5/raysynapse-0.1.0-alpha.5-vcpkg.zip). Open `cpu` or `device` and follow the included README. Each directory includes both manifests with the exact pins. To set up an existing application, follow the steps below.
 
 Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started) with Git. The project maintains its own [Git registry](https://learn.microsoft.com/en-us/vcpkg/consume/git-registries). Only the name `raysynapse` comes from it. Pin the registry and commit both JSON files with your project.
 
@@ -18,7 +18,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
 }
 ```
 
-3. Save this as `vcpkg-configuration.json`. The baseline pins the [SDK release commit](https://github.com/georgevibing/raysynapse/commit/ad9073493e2efa8fa6c6e1edafc6530df4c55b4c).
+3. Save this as `vcpkg-configuration.json`. The baseline pins the [commit that registered this version](https://github.com/georgevibing/raysynapse/commit/4fc028b901e0512ed1f450f510f2f6e5d2b8fb01).
 
 ```json
 {
@@ -26,7 +26,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
     {
       "kind": "git",
       "repository": "https://github.com/georgevibing/raysynapse.git",
-      "baseline": "ad9073493e2efa8fa6c6e1edafc6530df4c55b4c",
+      "baseline": "4fc028b901e0512ed1f450f510f2f6e5d2b8fb01",
       "packages": ["raysynapse"]
     }
   ]
@@ -96,17 +96,17 @@ The [module table](../engine/README.md#choose-modules) describes the APIs. Insta
 
 ## Conan 2
 
-Use the [recipe and external consumer test](../packaging/conan/README.md) in the [source archive](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-0.1.0-cpp.1.tar.gz). Extract it and run this from the extracted directory with a configured Conan profile.
+Use the [recipe and external consumer test](../packaging/conan/README.md) in the [source archive](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.5/raysynapse-0.1.0-alpha.5-sdk.tar.gz). Extract it and run this from the extracted directory with a configured Conan profile.
 
 ```sh
 conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
 ```
 
-Now add `raysynapse/0.1.0-cpp.1` to your application's requirements and use CMakeDeps and CMakeToolchain. The recipe is local to your Conan cache. Repeat the create step on a new machine or publish the tested recipe to your team's Conan remote.
+Now add `raysynapse/0.1.0-alpha.5` to your application's requirements and use CMakeDeps and CMakeToolchain. The recipe is local to your Conan cache. Repeat the create step on a new machine or publish the tested recipe to your team's Conan remote.
 
 ## Direct CMake and FetchContent
 
-The named [archive and checksums](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) contain the library, two small examples and Conan recipe. From the extracted folder with GLM installed, run
+The named [archive and checksums](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) contain the library, two small examples and Conan recipe. From the extracted folder with GLM installed, run
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DRAYSYNAPSE_INSTALL=ON
@@ -114,7 +114,7 @@ cmake --build build --config Release
 cmake --install build --config Release --prefix ./sdk
 ```
 
-Add the absolute path to `sdk` to the consumer's `CMAKE_PREFIX_PATH` and use the same `find_package` call. Supply the [module switches](../engine/README.md#choose-modules) when configuring the SDK. With FetchContent, use the public Git tag `sdk-0.1.0-cpp.1`, set `SOURCE_SUBDIR engine` and link the existing `engine::render` target. Source builds retain their pinned dependency downloads.
+Add the absolute path to `sdk` to the consumer's `CMAKE_PREFIX_PATH` and use the same `find_package` call. Supply the [module switches](../engine/README.md#choose-modules) when configuring the SDK. With FetchContent, use the public Git tag `v0.1.0-alpha.5`, set `SOURCE_SUBDIR engine` and link the existing `engine::render` target. Source builds retain their pinned dependency downloads.
 
 ## Recovery and upgrades
 
@@ -122,7 +122,7 @@ Add the absolute path to `sdk` to the consumer's `CMAKE_PREFIX_PATH` and use the
 - If CMake cannot find RaySynapse, check the vcpkg toolchain setting, Conan preset or install prefix. Reconfigure in a fresh directory after changing toolchains.
 - A missing requested component names the available set. Add its feature or option, rebuild the SDK and relink. Keep the GLM installation, architecture and Windows C runtime compatible with the player.
 - Keep the installed headers, libraries, CMake files and shader data together. Use separate prefixes for different module sets and versions. Rebuild shaders, assets and the application together on upgrade. Revert the dependency pins and rebuild to roll back.
-- The SDK carries the version of the [release](releases.md#pick-a-version) it ships in. `0.1.0-cpp.1` was published once on its own page before that rule and is not updated. Pin the full prerelease through the package manager. CMake checks the numeric part and reports the full identifier in `RaySynapse_SDK_VERSION`.
+- The SDK carries the version of the [release](releases.md#pick-a-version) it ships in. Pin the full prerelease through the package manager. CMake checks the numeric part and reports the full identifier in `RaySynapse_SDK_VERSION`.
 
 ## Distribution tracker
 
@@ -130,8 +130,8 @@ Adoption P0.1 covers distribution to other projects. This table tracks the user-
 
 | Language and channel | State | Next check |
 | --- | --- | --- |
-| C++ · source and CMake SDK | Published · [0.1.0-cpp.1](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) · standalone consumer passed | Retest relocation, missing components and shader staging on each release |
-| C++ · project vcpkg registry | Published · [pinned projects](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-vcpkg-0.1.0-cpp.1.zip) · CPU on Windows and Linux, D3D12 and WebGPU from Windows | Verify both manifests and repeat an uncached install on each release |
+| C++ · source and CMake SDK | Published · [0.1.0-alpha.5](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) · standalone consumer passed | Retest relocation, missing components and shader staging on each release |
+| C++ · project vcpkg registry | Published · [pinned projects](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.5/raysynapse-0.1.0-alpha.5-vcpkg.zip) · CPU on Windows and Linux, D3D12 and WebGPU from Windows | Verify both manifests and repeat an uncached install on each release |
 | C++ · Conan 2 | Published · [recipe](../packaging/conan/README.md) for a local cache or team remote · CPU on Windows and Linux, D3D12 on Windows | Repeat the external consumer test with fresh profiles on Windows and Linux |
 | C++ · central registries | Planned | Track public usage, compatibility and maintenance history before applying to the [vcpkg registry](https://learn.microsoft.com/en-us/vcpkg/contributing/maintainer-guide) and [ConanCenter](https://github.com/conan-io/conan-center-index/blob/master/docs/adding_packages/inclusion_criteria_for_new_recipes.md) |
 | JavaScript · `create-raysynapse` | Local [creator and pack tests](../packages/create-raysynapse/package.test.mjs). No public npm release | Select a creator version and renderer pin, test the packed CLI on a clean machine and verify both generated game builds before publishing |

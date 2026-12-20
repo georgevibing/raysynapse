@@ -11,7 +11,7 @@ permissions:
 jobs:
   install:
     # Runs when a release is published, on the tag. Run it by hand on main to recheck the latest release.
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v') || startsWith(github.event.release.tag_name, 'sdk-')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -22,11 +22,8 @@ jobs:
         shell: bash
         run: |
           version=$(jq -r '."version-semver"' ports/raysynapse/vcpkg.json)
-          # Keep these names the same as packaging/names.mjs. One SDK was published under its own tag.
-          case "$version" in
-            0.1.0-cpp.1) tag="sdk-$version"; sdk="raysynapse-$version.tar.gz"; examples="raysynapse-vcpkg-$version" ;;
-            *) tag="v$version"; sdk="raysynapse-$version-sdk.tar.gz"; examples="raysynapse-$version-vcpkg" ;;
-          esac
+          # Keep these names the same as packaging/names.mjs.
+          tag="v$version"; sdk="raysynapse-$version-sdk.tar.gz"; examples="raysynapse-$version-vcpkg"
           test "$GITHUB_EVENT_NAME" != release || test "$GITHUB_REF_NAME" = "$tag"
           base="https://github.com/georgevibing/raysynapse/releases/download/$tag"
           echo "SDK=$RUNNER_TEMP/raysynapse-$version" >> "$GITHUB_ENV"

@@ -6,7 +6,7 @@ These scripts make the files a release attaches. The procedure is [Maintain a re
 | --- | --- |
 | [names.mjs](names.mjs) | Names the tag and each file of a version. Scripts, workflows and the release test use it |
 | [release.mjs](release.mjs) | `version <version>` writes the next version in every file that names the current release. `web <viewer build>` makes the web ZIP and prints its SHA-256. `<viewer build>` alone makes every file and `SHA256SUMS.txt` in `out/release` from a clean commit |
-| [archive.mjs](archive.mjs) | Makes the SDK archive from `HEAD`, or from staged files with `--index`, and prints the SHA-512 for the port |
+| [archive.mjs](archive.mjs) | Makes the SDK archive from `HEAD`, or from staged files with `--index`, and prints the SHA-512 for the port. The bytes are the same on Windows and Linux |
 | [candidate.mjs](candidate.mjs) | Installs the SDK archive of `HEAD` with vcpkg and Conan and builds a consumer with each, with the device module on Windows. Needs Conan 2, Ninja and `VCPKG_ROOT` |
 | [examples.mjs](examples.mjs) | Makes the two vcpkg projects from the [install guide](../docs/distribution.md), pinned to `HEAD` |
 | [test.cmake](test.cmake) | Installs the SDK, moves it and builds a separate project. A missing device must be refused by name |
