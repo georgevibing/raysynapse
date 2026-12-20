@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
+import * as layers from './layers.mjs';
 
 export const MODES = ['fixed', 'msaa', 'map', 'stage'];
 const W = 960, H = 540;
@@ -29,8 +30,11 @@ const frames = (mode) => {
   if (mode === 'fixed')
     out.push('ridge-fine', 'ridge-coarse', 'target', 'weights', 'weights-swapped', 'weights-0', 'weights-1',
       'weights-2', 'weights-3');
+  if (layers.LAYER_MODES.includes(mode)) out.push(...layers.layerFrames(mode));
   return out;
 };
+const masked = (name) => name.startsWith('shadow') || name === 'target' || name.startsWith('layers') ||
+  name.startsWith('path');
 
 export async function capture(serve, player, out) {
   mkdirSync(out);
@@ -46,7 +50,7 @@ export async function capture(serve, player, out) {
       for (const [i, name] of names.entries()) {
         await page.evaluate((frame) => window.draw(frame), i);
         writeFileSync(join(out, `terrain-${mode}-${name}.png`), await page.locator('#view').screenshot());
-        if (name.startsWith('shadow') || name === 'target')
+        if (masked(name))
           writeFileSync(join(out, `terrain-${mode}-${name}.mask`), await page.evaluate(() => window.terrainMask()));
       }
       log += await page.evaluate(() => window.terrainLog());
@@ -187,6 +191,7 @@ export function check(dir) {
   const target = differ(read(dir, 'fixed', 'target'), read(dir, 'fixed', 'shadow'));
   assert.equal(target.pixels, 0, `render target differs from the window by ${target.worst} codes`);
   let worst = 0, seam = 0, frames_ = 0;
+  lines.push(...layers.check(dir, (mode, frame) => read(dir, mode, frame), log));
   for (const name of frames('stage')) {
     const d = differ(read(dir, 'stage', name), read(dir, 'fixed', name));
     assert(d.pixels <= SEAM, `terrain on a Stage differs from the fixed scene at ${d.pixels} pixels in ${name}`);
@@ -220,5 +225,5 @@ export function check(dir) {
   lines.push(`render target within ${target.worst} codes of the window; Stage within ${SAME} codes of the fixed ` +
     `scene except at most ${seam} seam pixels in ${frames_} frames (largest ${worst} codes)`);
   for (const line of lines) console.log(line);
-  console.log('terrain: cracks, popping, shadow holes, weights, render target and Stage passed');
+  console.log('terrain: cracks, popping, shadow holes, weights, layers, render target and Stage passed');
 }

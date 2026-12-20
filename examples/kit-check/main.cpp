@@ -866,7 +866,7 @@ int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
             check.draw(frame);
             const auto file = "terrain-" + check.name + "-" + frame;
             check.pipeline->capture(out / (file + ".png"));
-            if (frame.starts_with("shadow") || frame == "target")
+            if (terrain::masked(frame))
                 std::ofstream(out / (file + ".mask"), std::ios::binary) << check.mask;
         }
         log << check.log.str();

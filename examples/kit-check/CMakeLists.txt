@@ -26,6 +26,7 @@ engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang")
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX)
+engine_stage_terrain_layers(kit-check) # The terrain check's textured layers.
 engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)
     engine_stage_material(kit-check NAME still SOURCE still.slang)
