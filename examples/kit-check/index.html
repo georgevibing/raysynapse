@@ -13,6 +13,7 @@ const sun = query.has('cascades') ? 2 : Number(query.has('pages'));
 const reach = query.has('reach') ? Number(query.get('reach')) : -1;
 if (reach >= 0) [canvas.width, canvas.height] = [3840, 2160];
 const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode of vertex.hpp.
+const receiver = query.has('receiver') ? Number(query.get('receiver')) : -1; // A setup of receiver.hpp.
 const fog = query.has('fog'); // The shots of fog.hpp, in order.
 const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
 window.errors = [];
@@ -26,6 +27,7 @@ window.ready = (async () => {
     const mod = await create({ canvas, preinitializedWebGPUDevice: gpu,
                                printErr: message => { console.error(message); window.errors.push(message); } });
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
+    if (receiver >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._receiverFrames(receiver)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
     window.fogLog = () => mod.UTF8ToString(mod._fogLog());
     if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
@@ -34,7 +36,7 @@ window.ready = (async () => {
     window.terrainLog = () => mod.UTF8ToString(mod._terrainLog());
     window.draw = async frame => {
         const drawn = fog ? mod._drawFog(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
-                    : reach >= 0 ? mod._drawReach(reach, frame)
+                    : reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
         if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
@@ -86,11 +88,21 @@ window.ready = (async () => {
         },
         refused: () => mod.UTF8ToString(mod._lobeRefusals()),
     };
-    if (query.has('exposure') || query.has('lobes') || kind === 'bloom') {
+    // ?temporal: thin detail in motion, one frame per call at the size the step draws. See temporal.mjs.
+    window.temporalStep = step => JSON.parse(mod.UTF8ToString(mod._temporalStep(step)) || 'null');
+    window.temporalFrame = async (step, frame, width, height) => {
+        if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
+        if (!mod._temporalFrame(step, frame)) throw Error('Temporal step ' + step + ' frame ' + frame + ' failed. ' +
+                                                          window.errors.join('\n'));
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+    };
+    if (query.has('exposure') || query.has('lobes') || kind === 'bloom' || query.has('temporal')) {
         const { vendor, architecture, description } = adapter.info;
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0 && !fog && ground < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && receiver < 0 && !fog && ground < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();

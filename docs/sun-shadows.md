@@ -56,7 +56,9 @@ Check `shadowStats()` for updates.
 - **Reaches behind.** A tower behind the camera or above the view still casts into it. The box extends toward the sun over every caster in its column.
 - **Covers its depth.** The depth range spans the receivers in the column away from the sun as well as the casters toward it, with a quarter to spare on each side, so ground seen from eye height in any direction stays inside its cascade.
 - **Blends.** Near the edge of a cascade, sideways or in depth, a receiver mixes it with the next. Past `sunDistance` the shadow fades out over the last tenth.
-- **Biases by texel.** Each cascade's depth bias is at least half its own texel size, so far cascades do not stripe lit ground. Its filter is at least one texel wide, so near edges do not show stairs.
+- **Biases by texel.** Each cascade's depth bias is at least half its own texel size, so far cascades do not stripe flat lit ground. Its filter is at least one texel wide, so near edges do not show stairs.
+- **Trusts the receiver's plane only toward the light.** Each filter sample is compared with the plane of the receiver's own triangle, extended to the sample. Where that plane falls away from the light, the sample is compared with the receiver's own depth instead, so a lit slope that rises out of a concave crease next to the pixel no longer shadows it. Where the plane comes toward the light, the sample allows twice that rise. This applies to every page filter, for cascades and nested sun pages, and costs one `abs` and one multiply-add per sample. The comparison at the pixel itself is unchanged, so contact shadows stay attached. The price is at the edge of very low casters. A blocker beside the pixel and less than about a texel above the receiver's plane is ignored on the side facing the sun, so the penumbra of such a caster narrows by less than a texel.
+- **Two bias settings, one for each path.** `shadows::Options::bias`, in metres (default 0.0005), is the least depth offset of every shadow page: sun cascades, nested sun pages and local lights. Fitted cascades add half their own texel on top of it. `Effects::bias` (default 0.002) moves only the single sun map, which Low uses and which the bounce light reads. Neither one changes the other path.
 - **Every view fits its own.** A monitor drawn with `renderTo` and the main view each get cascades for their own camera from the same pool. With pages for both, each keeps its own while still. Draw the monitor less often if its camera moves and that costs too much.
 
 Surface shaders that cut out or dissolve change the shadow in every cascade. GPU and CPU skinning, `Pipeline::edit`, Stage spawns and removes, render targets, four samples and spot and point pages in the same pool all work with it. [Kit check](../examples/kit-check/README.md) and [Stage check](../examples/stage-check/README.md) test each on both backends.
@@ -70,6 +72,20 @@ Surface shaders that cut out or dissolve change the shadow in every cascade. GPU
 - An orthographic view is as wide at every depth, so it gets one cascade whatever `cascades` says. The pages for the others stay free.
 - The light's axes come from the sun direction. When the sun passes within about 2.6° of straight up the axes turn by 90° and every cascade is drawn again once, with a visible jump in its stairs. Any continuous choice of axes has such a point somewhere. Keep a time-of-day sun off the zenith or accept one redraw there.
 - Edges in far cascades show steps of one texel when a page is coarse for its distance. Shorten the distance or raise `pageSize`.
+- **Curved ground under a low sun still shows a few specks.** Rolling ground lit at a grazing angle used to show many dark specks on its lit slopes. They crawled as the camera moved, and nested pages showed the triangle wireframe. The comparison described above removed almost all of them. [Kit check](../examples/kit-check/README.md#shadows-on-curved-ground) `--receiver` still finds some over its 88 views of a corrugated sheet and a saddle:
+
+  | Shadow | Before | Now |
+  |---|---|---|
+  | Cascades, 1× | 10,567 | 11 |
+  | Cascades, 4× | 6,420 | 154 |
+  | Nested pages, 1× | 818,150 | 19,225 |
+  | Nested pages, 4× | 1,250,656 | 70,972 |
+
+  The specks that remain are of two kinds:
+  - **Pixels that cross a triangle edge.** At 4×, a sample is shaded with its triangle's plane beyond that triangle. Every remaining speck with cascades at 4× is one of these, and so are 1,266 of the 1,562 on nested pages with the sun 60° up.
+  - **Steep neighbours under a high sun.** A slope tilted past perpendicular to the light still rises toward it, so it still counts as a blocker. On steep ground this happens when the sun is high.
+
+  With cascades the remainder is one-pixel darkenings of 6 to 9 codes. They sit next to the shadow line, and only in the camera steps after each view. Nested pages still show isolated single dark pixels on curved ground. They are visible at full size if you look for them, but no longer form a pattern. The frozen limit of 0 specks is not met, and kit check reports the count. The single sun map stripes the same ground in other places. The [test log](progress.md#specks-on-curved-ground-under-a-low-sun) records the four trials.
 - Cost is shown above in passes, not milliseconds. Measure your own scene on your devices.
 
 **Invalid input.** `setShadowPages` and `setSunCascades` throw `std::invalid_argument` and name the setting for zero or more than four cascades, a negative, infinite or NaN distance and a split outside 0 to 1. A pool too small for the cascades and the shadowed lights is rejected as soon as it is known, by `setShadowPages`, `setSunCascades` or `setLights`: `Quality::shadowPages (3) is smaller than the 4 pages shadows::Options needs: 3 sun cascades, 1 for light 0`. The last good options and lights stay in use after a rejected call. A distance at or under the camera's near plane can only be known when the frame is drawn, which then throws `shadows::Options::sunDistance (X m) and the camera far plane must exceed the camera near plane (Y m)`.

@@ -4,7 +4,35 @@
 
 ## Moving lights: use the bloom pyramid
 
-For bloom on moving lights, use [`BloomFilter::pyramid`](finish.md#bloom-pyramid). It conserves light, so a moving source keeps its halo. In `kit-check --bloom`, a one-pixel emitter panned in 1/8 pixel steps kept its halo energy within 0.06% (1×) and 0.65% (4×) of the mean, where the local filter varied by 29% at 4×. In a 120-frame scripted run of District, the largest frame-to-frame change in total halo was 4.5% with the pyramid and 226% with the local filter, and round the crowd's small cyan emitters 26% and 173% (peak to peak 78% and 229%), matched on D3D12 and WebGPU. In the starter's first 60 frames the total halo's largest step fell from 13.8% to 3.2% and the emitters' from 14.7% to 9.5%, but the emitters' peak to peak did not fall (52.5% against 48.3%): it follows the robot turning. See the [test log](progress.md#bloom-that-holds-still-on-moving-lights). Sources smaller than a pixel still pulse because the raster misses them: draw them with the [filtered emitter](../engine/render/emitter.hpp). The starter uses the pyramid on Medium and High. The controls below compare the older approach.
+For bloom on moving lights, use [`BloomFilter::pyramid`](finish.md#bloom-pyramid). It conserves light, so a moving source keeps its halo. In `kit-check --bloom`, a one-pixel emitter panned in 1/8 pixel steps kept its halo energy within 0.06% (1×) and 0.65% (4×) of the mean, where the local filter varied by 29% at 4×. In a 120-frame scripted run of District at `bloom = 0.15`, the largest frame-to-frame change in total halo was 4.5% with the pyramid and 226% with the local filter, and round the crowd's small cyan emitters 26% and 173% (peak to peak 78% and 229%), matched on D3D12 and WebGPU. In the starter's first 60 frames at `bloom = 0.15` the total halo's largest step fell from 13.8% to 3.2% and the emitters' from 14.7% to 9.5%, but the emitters' peak to peak did not fall (52.5% against 48.3%): it follows the robot turning. At the shipped `bloom = 0.06` the halo is smaller and 8-bit rounding a larger share of it: District's largest step was 8.8% over the frame and 22.2% round the emitters, the starter's 7.8% and 15.2%, with a peak to peak round the starter's emitters of 78.9%. See the [test log](progress.md#bloom-that-holds-still-on-moving-lights). Sources smaller than a pixel still pulse because the raster misses them: draw them with the [filtered emitter](../engine/render/emitter.hpp). The starter uses the pyramid on Medium and High. The controls below compare the older approach.
+
+## Keep thin detail in motion
+
+**20 December 2026 · rendering P1.4 · Not solved on the stock path.** With one jittered sample per pixel, a wire, a railing slat or a small lamp narrower than a pixel is hit in some frames and missed in others. The stock resolve then rejects history at the wire, because the stored depth belongs to whichever surface the last sample hit. In a pan the wire turns into dashes that crawl, and small lights flash. No setting fixes this today. An opt-in that held thin features was tried and removed: it failed the frozen gates, and it made the starter robot's edges noisier in a turn. The trials are in the [test log](progress.md#keep-thin-detail-in-motion), and the work is [parked](roadmap.md#parked-issues).
+
+What did improve: colour history now survives a walk, because a sun map that follows the player no longer restarts it. Edges, shadow edges and District's monitor are antialiased in motion.
+
+**Measure it.** `kit-check --temporal` measures the stock resolve against a converged reference:
+
+```sh
+kit-check <new folder> --temporal --debug
+node examples/kit-check/check.mjs --temporal <folder>          # add --gates to fail on the frozen gates
+node examples/kit-check/check.mjs --temporal --web <player folder> <new folder>
+```
+
+It pans an orthographic view at 0.375 pixel a frame over dark wires 0.35 to 1 pixel wide, twelve 0.5 pixel slats 2.3 pixels apart and four emitters of 0.5 and 1 pixel. The pan runs 120 frames out and back. It also runs an occluder, a turning sun, a 1 EV exposure jump (manual and automatic), a resize and a cut, each at one and four scene samples. The reference is the same scene drawn 16 times larger with one sample per pixel, box-filtered. The check prints one line per run and a `GATE NOT MET` line for each frozen gate the stock resolve misses. It ends with `temporal: cuts, render targets and the walk passed; 46 frozen gate results not met by the stock resolve`. It fails only on a regression: history crossing a cut, a second render target changing the first, or more than a quarter of the pixels losing history while the sun map follows the view. On the RTX 4090, D3D12 with the debug layer and Chromium WebGPU gave the same figures:
+
+| Pan | Frame-difference RMS against the reference | Edge contrast of the reference | Tile-frames below half a line |
+|---|---|---|---|
+| Single sampling, one sample | 11.84 codes | 79.8% | 3,999 |
+| Stock temporal, one sample | 16.32 (1.379 of single) | 80.2% | 4,137 |
+| `recenter`, one sample | 11.48 (0.969) | 79.7% | 4,186 |
+| Single sampling, four samples | 2.44 | 96.0% | 170 |
+| Stock temporal, four samples | 8.18 (3.358 of four-sample single, 0.691 of one-sample single) | 92.6% | 776 |
+
+The frozen gates are at most 0.70 of single sampling, at least 90% contrast and no lines below half. The stock resolve meets none of them at one sample. `guardHistory` gives the same numbers as stock here.
+
+**Workaround: four scene samples.** Where a game can afford it, `Quality::sceneSamples = 4` holds lines best: 92.6% contrast and 776 tile-frames below half a line, against 80.2% and 4,137 at one sample. It still misses the gates. Its frame difference is more than three times that of four-sample single sampling. The turning sun keeps 69.2% contrast. An edge that lies on a pixel boundary flashes by up to 78 codes in some jitter phases, at the view's border and inside it alike, where one sample changes by 3. This flash is the "thin highlights can flash" limit of the 4× games.
 
 ## Try it in a game
 
