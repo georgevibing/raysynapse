@@ -95,6 +95,8 @@ The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 si
 
 Contact, leaks, thin casters and the regression bound pass. The 0 limit is reported as not met. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and all four trials.
 
+Both fog and occlusion report improvements and regressions against the record for each backend. Parked failures keep a nonzero exit. Browser captures carry `backend: "webgpu"` in the measurement JSON. Capture again before grading older untagged browser results, which otherwise use the Windows reference.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

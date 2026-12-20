@@ -192,7 +192,7 @@ Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail fro
 - **Sun cascades under a low sun.** Cascades used to draw dark specks along triangle creases on curved ground under a low sun, and the terrain's coarse chunks showed about three times more than a fine mesh. Since 20 December 2026 the cascade receiver compares each sample with the receiver's own depth where the receiver's plane falls away from the light. Kit check's `--terrain` step now finds 1, 0 and 1 of 27,933 deep-lit pixels dark in its fixed, 4× and Stage modes, down from 63, 44 and 63, on D3D12 and WebGPU. A few specks remain on curved ground in general ([sun shadow limits](sun-shadows.md#limits)). Hills uses cascades on Medium and High.
 - **Layers on steep faces and repetition.** Layer textures are projected straight down, so they stretch by 1 / cos of the slope: twice as long at 60°. There is no triplanar mapping. Nothing breaks up repetition; pick tilings and textures that hide it. [Hills](../examples/hills/README.md)'s rock shows both.
 - **Layers with ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere`.** A Pipeline that lists `terrain_layers` with any of them is refused at construction, naming them. More than four layered materials in one Pipeline is refused naming the fifth.
-- **Ambient occlusion and probes.** The chunks are ordinary draws, but no check ran terrain with screen-space occlusion or light probes.
+- **Ambient occlusion and probes.** Layered terrain occludes other objects. Its custom surface receives no screen-space occlusion. Stock-material ground can receive it. Light probes on layered ground remain unverified.
 
 ## How it was chosen
 

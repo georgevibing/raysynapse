@@ -186,9 +186,27 @@ const REFUSALS = [['Quality::fogTile', 'Quality::atmosphere'], ['Quality::fogTil
   ['Quality::fogTile', 'Quality::photometric'], ['Effects::fog', 'Quality::fogTile'],
   ['Effects::fog', 'Lighting::fogDensity']];
 
-export function check(dir) {
+// The frozen limits are independent of the records. The two camera paths and
+// backends have different source images. A missing measurement must not pass.
+export function parkedFog(check, number, games, web) {
+  const values = {
+    stability: [1, games ? 1.8330302779822467 : web ? 1.485942358019793 : 1.4844461077838085],
+    pan: [2, games ? 19.546875 : 16.546875],
+    target: [2, games ? 13.46875 : 14.0625],
+    resize: [2, games ? 14.78125 : 15.375],
+  };
+  if (!Object.hasOwn(values, check)) return null;
+  const [limit, record] = values[check];
+  if (!Number.isFinite(number) || number < 0) throw Error('Invalid fog measurement for ' + check);
+  const status = number <= limit ? 'passes' : number > record ? 'REGRESSED' :
+    number < record ? 'improved, still parked' : 'at its record';
+  return { record, limit, status };
+}
+
+export function check(dir, backend) {
   const log = JSON.parse(readFileSync(join(dir, 'fog.json'), 'utf8'));
-  const failures = [], results = [];
+  const failures = [], results = [], parked = new Map();
+  const web = (backend ?? log.backend) === 'webgpu';
   console.log(`fog: ${log.games ? 'games mode, Effects::center moving 1 mm a frame' : 'still Effects::center'}`);
   for (const c of log.checks) {
     const r = measure(dir, c);
@@ -197,7 +215,12 @@ export function check(dir) {
     const label = `${c.check}${c.control ? ' control' : ''}${report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${r.text}${c.control ? (r.pass ? ' — control passed' : ' — fails as it must') : ''}`);
     results.push({ check: c.check, shot: c.shot, control: !!c.control, pass: r.pass, ok, number: r.number, text: r.text });
-    if (!ok) failures.push(label);
+    const row = !c.control && !report && parkedFog(c.check, r.number, log.games, web);
+    if (row) {
+      if (c.maximum !== row.limit || parked.has(c.check)) throw Error('Changed or duplicate fog gate ' + c.check);
+      parked.set(c.check, { ...row, number: r.number });
+      Object.assign(results.at(-1), row);
+    } else if (!ok) failures.push(label);
   }
   REFUSALS.forEach((names, i) => {
     const message = log.refusals[i] ?? '(none)';
@@ -206,7 +229,18 @@ export function check(dir) {
     if (!ok) failures.push(`refusal ${names.join(' + ')}`);
   });
   writeFileSync(join(dir, 'fog-results.json'), JSON.stringify(results, null, 1));
-  if (failures.length) throw Error(`fog: ${failures.length} failed: ${failures.join(', ')}`);
+  let regressed = 0, missed = 0;
+  console.log('fog: parked checks (' + (web ? 'WebGPU' : 'D3D12') + ')');
+  for (const name of ['stability', 'pan', 'target', 'resize']) {
+    const row = parked.get(name);
+    if (!row) throw Error('Missing fog check ' + name);
+    console.log(`  ${name}: ${row.number} codes, recorded ${row.record}, frozen limit ${row.limit}, ${row.status}`);
+    if (row.status === 'REGRESSED') ++regressed;
+    if (row.number > row.limit) ++missed;
+  }
+  if (failures.length || regressed)
+    throw Error(`fog: ${failures.length} new failures, ${regressed} parked checks above their record\n${failures.join('\n')}`);
+  if (missed) throw Error(`fog: no new failures, ${missed} parked checks still fail their frozen limits`);
   console.log(`fog: ${results.length} checks and ${REFUSALS.length} refusals passed`);
 }
 
@@ -224,7 +258,8 @@ export async function capture(serve, player, out, games = false) {
       await page.evaluate((shot) => window.draw(shot), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
-    writeFileSync(join(out, 'fog.json'), await page.evaluate(() => window.fogLog()));
+    const log = JSON.parse(await page.evaluate(() => window.fogLog()));
+    writeFileSync(join(out, 'fog.json'), JSON.stringify({ ...log, backend: 'webgpu' }));
   } finally {
     await close();
   }

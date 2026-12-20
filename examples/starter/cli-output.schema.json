@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "textureFormats"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "fog", "textureFormats"],
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },

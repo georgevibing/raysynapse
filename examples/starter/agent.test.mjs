@@ -930,6 +930,8 @@ test('cli-output.schema.json validates complete success shapes for every command
     game: { score: 3 },
   };
   assert.deepEqual(validateSchema(sampleState, stateSchema), []);
+  delete sampleState.rendering.fog;
+  assert(validateSchema(sampleState, stateSchema).length, 'rendering.fog is required even when disabled');
 });
 
 // ---------- I2 (RS-INTERNAL), I5 (project lock), M2 (cwd relative paths), M3 (doctor) & CLI commands ----------

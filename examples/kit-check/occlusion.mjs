@@ -32,12 +32,12 @@ const PAN_MOVED = 2;
 const VARIANT_DARKER = 1000; // Pixels at least 3 codes darker with occlusion on, in each variant.
 const WIDTH = 960, HEIGHT = 540;
 // Checks that fail their frozen limit and are parked (docs/roadmap.md#parked-issues), with the
-// figure recorded there: the larger of D3D12 and Chromium. Each is reported against its record and
-// its limit. A figure above its record is a regression and fails as a new failure does. A -centre
+// figure recorded there for that backend. Each is reported against its record and
+// its limit. Report gains too, even when they still miss the limit. A -centre
 // step shares the record of the step it repeats.
 const PARKED = {
   still: { entry: 'S2 · Ambient occlusion in a pan', pixels: 1, worst: 1.128, limit: `0 pixels over ${FLICKER_CODES} code` },
-  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 426, worst: 5, limit: `0 pixels over ${GHOST_CODES} codes` },
+  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 423, webPixels: 426, worst: 5, limit: `0 pixels over ${GHOST_CODES} codes` },
   roll: { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 12196, worst: 26,
           limit: `0 pixels over ${GHOST_CODES} codes` },
   'roll-pan': { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 11895, worst: 20,
@@ -75,10 +75,14 @@ const unbounce = (scale, albedo) => {
 export function occlusion(dir) {
   const meta = JSON.parse(readFileSync(join(dir, 'occlusion.json'), 'utf8'));
   const { albedo, radius } = meta;
+  const recordFor = (name) => {
+    const row = PARKED[name.replace('-centre', '')];
+    return row && { ...row, pixels: meta.backend === 'webgpu' ? row.webPixels ?? row.pixels : row.pixels };
+  };
   const failures = [], parked = [], results = {};
   // A parked check passes its figure as well: the pixels over the limit and the worst.
   const fail = (text, check, pixels, worst) => {
-    const record = check && PARKED[check.replace('-centre', '')];
+    const record = check && recordFor(check);
     if (!record) return failures.push(text);
     parked.push({ check, pixels, worst, record, regressed: pixels > record.pixels || worst > record.worst + 0.001 });
   };
@@ -405,10 +409,11 @@ export function occlusion(dir) {
   // Every parked check, failing or not, against its record and its frozen limit.
   const report = [];
   for (const check of ['still', 'still-centre', 'pan', 'pan-centre', 'roll', 'roll-centre', 'roll-pan']) {
-    const record = PARKED[check.replace('-centre', '')];
+    const record = recordFor(check);
     const found = parked.find((p) => p.check === check);
     const figure = found ? `${found.pixels} worst ${+found.worst.toFixed(3)}` : 'within the limit: unpark it';
-    const status = !found ? 'passes' : found.regressed ? 'REGRESSED' : 'at or below its record';
+    const status = !found ? 'passes' : found.regressed ? 'REGRESSED' :
+      found.pixels < record.pixels || found.worst < record.worst - 0.001 ? 'improved, still parked' : 'at its record';
     report.push(`  ${check}: ${figure}; recorded ${record.pixels} worst ${record.worst}; frozen limit ${record.limit}; ${status} (${record.entry})`);
   }
   results.parked = report.map((line) => line.trim());
@@ -434,7 +439,7 @@ export async function captureOcclusion(player, out, serve) {
     await open(page, '?occlusion');
     console.log('occlusion', JSON.stringify(await page.evaluate(() => window.ready)));
     const meta = await page.evaluate(() => window.occlusionDescribe());
-    writeFileSync(join(out, 'occlusion.json'), JSON.stringify(meta));
+    writeFileSync(join(out, 'occlusion.json'), JSON.stringify({ ...meta, backend: 'webgpu' }));
     const shot = async (name) => writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     for (const [index, step] of meta.steps.entries()) {
       if (step.kind === 5) { // refused

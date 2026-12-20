@@ -2,6 +2,10 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Track parked checks on each player
+
+**20 December 2026 · adoption P1.2 · `88730c0`.** On an RTX 4090, `kit-check --fog` still misses the stability, pan, target and resize limits. With a fixed centre the 99th percentile deviation was 1.48445 codes on D3D12 and 1.48594 on Chromium WebGPU. The three block errors were 16.546875, 14.0625 and 15.375 codes on each. With `--games` both players measured 1.83303, 19.546875, 13.46875 and 14.78125. Limits stay at 1, 2, 2 and 2. Compare each new capture to its own record. The occlusion pan has separate Windows and Chromium records of 423 and 426 pixels. A lower error is reported even when still above the limit. See [fog](fog.md) before treating a nonzero exit as a new failure.
+
 ## Light a glossy floor
 
 **20 December 2026 · rendering P4.1 · `328635f` with `0f03660`.** The two [staging calls](indirect-light.md#supply-the-surfaces) now include the combined sun-map and soft-page programs. Compare District at `manual,dusk,lamp,wet` and `manual,dusk,bounce,wet` at frame 180. The first row of robots and the street under the screen pick up amber light. The street reflects the robots in both shots.

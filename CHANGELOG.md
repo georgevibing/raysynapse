@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- The fog and occlusion checks report parked errors per backend. Starter state snapshots require `rendering.fog` even when disabled.
 - WebGPU rejects fog grids that exceed device storage limits at setup, resize or target replacement. D3D12 forgets the old medium on a disabled frame. Both players recheck available HDR on target and HUD-only presents.
 
 - **Compiled asset reader options and custom magics (`v0.1.0-alpha.3` → Unreleased).** `engine::assets::ReadOptions::magic` and `engine::animation::ReadOptions::{signature, meshSignature}` now default to `{}` so standard readers transparently accept both v1 (`SCENE001`/`SKIN0001`) and v2 (`SCENE002`/`SKIN0002`) packs while diagnosing newer versions (`SCENE003+`/`SKIN0003+`) by name. Callers that previously passed `.magic = "SCENE001"` (or `.signature = "SKIN0001"`) to load standard packs should leave the field empty (`{}`) so v2 packs are accepted; callers wrapping a legacy v1 payload under a custom 8-byte signature must set `ReadOptions::formatVersion = 1` (custom signatures default to v2 in both readers and `writePack`/`writeRig`). Path-based loads (`loadScene(path)`, `appendActor(scene, path)`, `Stage::load(..., name)`, and `decodeEnvironment`/`parseLibrary`/`restoreSnapshot` when `sourceName` is supplied) now prefix damaged-file error messages with `<sourceName>: `.
