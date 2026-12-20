@@ -74,9 +74,22 @@ inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::s
     return bytes;
 }
 
+// A typeless depth image, which ambient occlusion reads, needs an explicit view format.
+inline void depthStencilView(ID3D12Device& gpu, ID3D12Resource& depth, D3D12_CPU_DESCRIPTOR_HANDLE at) {
+    const auto desc = depth.GetDesc();
+    if (desc.Format != DXGI_FORMAT_R32_TYPELESS) {
+        gpu.CreateDepthStencilView(&depth, nullptr, at);
+        return;
+    }
+    D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+    view.Format = DEPTH_FORMAT;
+    view.ViewDimension = desc.SampleDesc.Count > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+    gpu.CreateDepthStencilView(&depth, &view, at);
+}
+
 // The descriptor table is left empty. Its layout belongs to the pipeline.
 inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT samples, bool reverse,
-                               UINT descriptors) {
+                               UINT descriptors, bool readableDepth = false) {
     TargetView result;
     result.shape = shape;
     auto& gpu = *context.gpu.Get();
@@ -102,9 +115,12 @@ inline TargetView createTarget(Context& context, const RenderTarget& shape, UINT
     farthest.Format = DEPTH_FORMAT;
     farthest.DepthStencil = {reverse ? 0.f : 1.f, 0};
     auto& z = result.images[TargetView::DEPTH];
-    z = context.create(targetDesc(shape, TargetView::DEPTH, samples), D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                       D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target depth", &farthest);
-    gpu.CreateDepthStencilView(z.Get(), nullptr, result.dsv.cpu(0));
+    auto depthDesc = targetDesc(shape, TargetView::DEPTH, samples);
+    if (readableDepth)
+        depthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    z = context.create(depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_HEAP_TYPE_DEFAULT, L"Pipeline target depth",
+                       &farthest);
+    depthStencilView(gpu, *z.Get(), result.dsv.cpu(0));
     return result;
 }
 

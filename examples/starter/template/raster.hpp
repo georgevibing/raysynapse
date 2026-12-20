@@ -37,8 +37,15 @@ struct Level {
     // (docs/reflections.md#limits). The stock ground has roughness 0.9 (host/world.hpp), above
     // maxRoughness, so it shows no reflection: for a reflective floor set the Ground material's
     // .roughness to .3f there. To try it, set reflections to true for High and add
-    // engine_stage_reflections(game) to CMakeLists.txt.
+    // engine_stage_reflections(game) to CMakeLists.txt. Not with occlusion below yet: the pipeline
+    // refuses the pair by name.
     bool reflections = false;
+    // Darkens sky and bounce light in creases and under feet. Off by default: with history,
+    // a moving occluder leaves a fading trail, and a moving character's contact shade lags a
+    // frame. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
+    // .quality = engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its
+    // buffers. See docs/ambient-occlusion.md in the RaySynapse repository.
+    engine::gpu::AmbientOcclusion occlusion{};
 };
 inline constexpr Level levels[]{
     {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}};
@@ -68,6 +75,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.shadowPages = level().cascades;
         q.pageSize = level().pageSize;
     }
+    q.ambientOcclusion = !switchQuality && level().occlusion.enabled; // Refuses a second raster profile.
     q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
     q.screenReflections = !switchQuality && level().reflections; // Nor can reflections.
     return q;
@@ -79,6 +87,8 @@ inline engine::gpu::Effects effects() {
         fx.fog.extinction = level().fogExtinction;
     // Screen-space strength 0 to 1 when reserved. Effects::screenReflections keeps its defaults.
     fx.reflections = !switchQuality && level().reflections ? 1.f : 0.f;
+    fx.ambientOcclusion = level().occlusion;
+    fx.ambientOcclusion.enabled = fx.ambientOcclusion.enabled && !switchQuality;
     return fx;
 }
 // Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the

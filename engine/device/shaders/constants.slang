@@ -6,6 +6,7 @@ struct Constants {
     float4 finishTone, finishBloom;
     float4 fog, optics;
     float4 probeLower, probeUpper, probeCenter, probeIrradiance[8];
+    float4 occlusion; // Ambient occlusion: x strength or 0, zw field size. transport.slang, occlusionScale.
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.

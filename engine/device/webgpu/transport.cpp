@@ -8,6 +8,7 @@
 #include "output.hpp"
 #include "fog.hpp"
 #include "targets.hpp"
+#include "ambient-occlusion.hpp"
 #include "reflections.hpp"
 #include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
@@ -34,6 +35,12 @@ struct Pipeline::Impl final : MapScene {
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
     wgpu::BindGroupLayout lightLayout, sceneLayout, pageBindings;
+    // Quality::ambientOcclusion. Photometric scene groups bind a field at 12; the stock group
+    // binds the pass's empty buffer. sceneGeneration counts remakes of the stock group.
+    webgpu::OcclusionPass occlusion;
+    wgpu::Buffer noOcclusion;
+    bool occlusionLayout = false; // The scene layout declares the field.
+    unsigned sceneGeneration = 0;
     wgpu::Sampler clamp, pageCompare, pageNearest;
     bool lit = false;
     Sides lightStates;
@@ -112,7 +119,7 @@ struct Pipeline::Impl final : MapScene {
     // which each view completes with its own previous history and pyramid.
     webgpu::ReflectionPass reflect;
     bool reflecting = false;
-    std::vector<wgpu::BindGroupEntry> shadingEntries;
+    mutable std::vector<wgpu::BindGroupEntry> shadingEntries; // Set by sceneGroup when reflecting.
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -138,27 +145,33 @@ struct Pipeline::Impl final : MapScene {
     template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
     }
-    // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume.
-    // With Quality::screenReflections also the previous frame: sampled 14 and 15, uniform 16 and
-    // sampler 17. Binding 13 stays free for the occlusion field.
+    // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume, and
+    // with ambient occlusion the field (binding 13). With Quality::screenReflections (refused with
+    // the atmosphere and with ambient occlusion) also the previous frame: sampled 14 and 15,
+    // uniform 16 and sampler 17.
     template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
-        if (atmosphere.view)
-            return skyLayout(11, entries...);
+        if (occlusionLayout)
+            return atmosphere.view ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
+                                   : layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT)});
         if (reflecting)
             return layout({entries..., storage(12, FRAGMENT), sampled(14), sampled(15), uniform(16, FRAGMENT),
                            sampler(17)});
-        return layout({entries..., storage(12, FRAGMENT)});
+        return atmosphere.view ? skyLayout(11, entries...) : layout({entries..., storage(12, FRAGMENT)});
     }
-    template <class... E> wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const E&... entries) {
-        if (atmosphere.view)
-            return skyGroup(schema, 11, entries...);
-        const auto volume = bind(12, fog.ready() ? fog.volumeBuffer() : fogOff);
+    template <class... E>
+    wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const wgpu::Buffer& field,
+                               const E&... entries) const {
+        const auto& volume = fog.ready() ? fog.volumeBuffer() : fogOff;
+        if (field)
+            return atmosphere.view ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
+                                   : group(schema, {entries..., bind(12, volume), bind(13, field)});
         if (reflecting) {
-            shadingEntries = {entries..., volume, bind(16, reflect.uniform), bind(17, reflect.clamp)};
-            return group(schema, {entries..., volume, bind(14, reflect.placeholder), bind(15, reflect.placeholder),
-                                  bind(16, reflect.uniform), bind(17, reflect.clamp)});
+            // The frame's group adds the pyramid and the history to these entries.
+            shadingEntries = {entries..., bind(12, volume), bind(16, reflect.uniform), bind(17, reflect.clamp)};
+            return group(schema, {entries..., bind(12, volume), bind(14, reflect.placeholder),
+                                  bind(15, reflect.placeholder), bind(16, reflect.uniform), bind(17, reflect.clamp)});
         }
-        return group(schema, {entries..., volume});
+        return atmosphere.view ? skyGroup(schema, 11, entries...) : group(schema, {entries..., bind(12, volume)});
     }
     template <class... E>
     wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
@@ -226,6 +239,14 @@ struct Pipeline::Impl final : MapScene {
                            webgpu::OutputPass::SLOTS);
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, render::lights::MAX_BYTES);
+            if (quality.ambientOcclusion) {
+                noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
+                occlusionLayout = true;
+                const std::string four = quality.sceneSamples == 4 ? "4" : "";
+                occlusion.create(gpu, shader(cfg.shaderDirectory, ("ambient-occlusion-horizon" + four).c_str()),
+                                 shader(cfg.shaderDirectory, ("ambient-occlusion-filter" + four).c_str()),
+                                 quality.sceneSamples);
+            }
             hasEnvironment = quality.environment != nullptr;
             if (quality.environment && quality.fogTile)
                 fogSky = detail::environmentMean(*quality.environment);
@@ -273,9 +294,10 @@ struct Pipeline::Impl final : MapScene {
         lightStates = pipelines({pipelineLayout({lightLayout, materialLayout}), load("light-vs"),
                                  load("light-ps"), outputs, "vsLight", "psLight"});
         const auto shaders = pipelineLayout({sceneLayout, materialLayout});
-        const std::string scenePass =
-            quality.shadowPages ? std::string(detail::pageProgram(quality)) + "-ps"
-                                : "scene-ps";
+        // Ambient occlusion has its own camera programs. The stock ones stay as they are.
+        const std::string scenePass = std::string(quality.ambientOcclusion ? "occlusion-" : "") +
+                                      (quality.shadowPages ? std::string(detail::pageProgram(quality)) + "-ps"
+                                                           : "scene-ps");
         // load adds the physical prefix only for fragment programs.
         const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
                             : quality.directionalRefinement ? "pages-scene-vs"
@@ -354,7 +376,10 @@ struct Pipeline::Impl final : MapScene {
             };
             set.light = pipelines({layered(lightLayout), moved("light", "light-vs"),
                                    host("light"), outputs, "vsLight", "psLight"});
-            const auto surface = host(quality.shadowPages ? detail::pageProgram(quality) : "scene");
+            // The terrain layer program has no occlusion variant: layered ground is drawn
+            // without darkening, and still occludes through its depth.
+            const auto surface = host(std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
+                                      (quality.shadowPages ? detail::pageProgram(quality) : "scene"));
             Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
                            "vsScene", "psScene"};
             colour.reversed = reverse;
@@ -441,26 +466,32 @@ struct Pipeline::Impl final : MapScene {
 
     // Every group that reads the frame and instance buffers. Made again when an edit
     // replaces the instance buffer.
+    // A photometric scene group. With ambient occlusion it also reads one field.
+    wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field) const {
+        if (pageTable) {
+            const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+            return sceneGroup(sceneLayout, field, bind(0, frame), bind(1, instances), bind(2, wrap),
+                              bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                              bind(6, environment.view), bind(7, pageTable),
+                              bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare),
+                              bind(10, pageNearest));
+        }
+        return sceneGroup(sceneLayout, field, bind(0, frame), bind(1, instances), bind(2, wrap),
+                          bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
+                          bind(6, environment.view));
+    }
     void bindScene() {
+        ++sceneGeneration;
         light = skyGroup(lightLayout, 11, bind(0, frame), bind(1, instances), bind(2, wrap));
         if (!lit) {
             sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
         } else if (pageTable) {
-            const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            sun.shading = sceneGroup(
-                sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap), bind(3, sun.normals.view),
-                bind(4, sun.flux.view), bind(5, localData), bind(6, environment.view), bind(7, pageTable),
-                bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare), bind(10, pageNearest));
+            sun.shading = shadingGroup(sun, noOcclusion);
         } else {
-            const auto bindSun = [&](Sun& map) {
-                map.shading = sceneGroup(sceneLayout, bind(0, frame), bind(1, instances), bind(2, wrap),
-                                       bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
-                                       bind(6, environment.view));
-            };
-            bindSun(sun);
+            sun.shading = shadingGroup(sun, noOcclusion);
             if (spareSun)
-                bindSun(*spareSun);
+                spareSun->shading = shadingGroup(*spareSun, noOcclusion);
         }
         pageGroups.clear();
         for (unsigned i = 0; i < pageLayers.size(); ++i) {
@@ -676,6 +707,8 @@ struct Pipeline::Impl final : MapScene {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (occlusion.ready())
+                occlusion.release(i);
             if (fog.ready())
                 fog.release(i);
         }
@@ -802,6 +835,13 @@ struct Pipeline::Impl final : MapScene {
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
                                             track.views[outputSlot].frames);
         }
+        const bool accumulate = packet.view.sampling == render::Sampling::temporal;
+        if (occlusion.ready())
+            uniforms.occlusion = occlusion.prepare(
+                outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
+                packet.hostCut || (target && !display.rendered[packet.target]), packet.view.reset,
+                detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
+        const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
         // An unchanged still pose records nothing. Views recorded for one present share the
@@ -825,7 +865,9 @@ struct Pipeline::Impl final : MapScene {
             const wgpu::RenderPassDepthStencilAttachment depthTarget{
                 .view = z,
                 .depthLoadOp = wgpu::LoadOp::Clear,
-                .depthStoreOp = wgpu::StoreOp::Discard,
+                // Ambient occlusion reads the camera depth after the pass.
+                .depthStoreOp = occluding && z.Get() == images.depth.view.Get() ? wgpu::StoreOp::Store
+                                                                                : wgpu::StoreOp::Discard,
                 .depthClearValue = reverse && z.Get() == images.depth.view.Get() ? 0.f : 1.f};
             const wgpu::RenderPassDescriptor desc{.label = label,
                                                   .colorAttachmentCount = colors.size(),
@@ -866,9 +908,13 @@ struct Pipeline::Impl final : MapScene {
                            {viewWidth, viewHeight}, in))
                 bindScene(); // The volume grew.
         }
+        // After the fog, whose growth makes the scene groups again.
+        wgpu::BindGroup shading = uniforms.occlusion.x > 0
+                                  ? occlusion.shading(outputSlot, sceneGeneration,
+                                                      [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); })
+                                  : sun.shading;
         // Screen-space reflections read the history the previous frame of this view wrote.
         const bool reflections = reflect.ready() && effects.reflections > 0;
-        wgpu::BindGroup shading = sun.shading;
         if (reflect.ready()) {
             const auto& source = reflect.source(outputSlot);
             const bool usable = reflections && source.usable(packet.hostCut, {viewWidth, viewHeight});
@@ -924,6 +970,13 @@ struct Pipeline::Impl final : MapScene {
                  }
              },
              {0, 0, 0, 0});
+        if (occluding)
+            occlusion.encode(queue, encoder, outputSlot, images.depth.view, images.motion.view,
+                             detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
+                                                    glm::vec2(uniforms.jitter.z, uniforms.jitter.w), viewWidth,
+                                                    viewHeight, effects.ambientOcclusion, occlusion.history(),
+                                                    occlusion.history(), unsigned(uniforms.temporal.y), reverse),
+                             effects.ambientOcclusion);
         pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
              images.history[images.write].view, {},
              [&](auto& cmds) {
@@ -970,6 +1023,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric), jointFiltering(quality.jointFiltering) {
     outputPass = quality.outputPass;
+    occlusionReserved = quality.ambientOcclusion;
     fogTile = quality.fogTile;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;

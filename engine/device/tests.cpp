@@ -158,6 +158,27 @@ void transport() {
     rejects([] { gpu::detail::validateQuality({.shadowResolution = 0}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .separateCoverage = true}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .separateCoverage = true});
+    {
+        // Screen-space reflections and ambient occlusion have no combined program yet: refused by
+        // name, each alone accepted.
+        gpu::Quality reflecting{.photometric = true}, occluding{.photometric = true};
+        reflecting.screenReflections = true;
+        occluding.ambientOcclusion = true;
+        gpu::detail::validateQuality(reflecting);
+        gpu::detail::validateQuality(occluding);
+        auto both = reflecting;
+        both.ambientOcclusion = true;
+        std::string message;
+        try {
+            gpu::detail::validateQuality(both);
+        } catch (const std::invalid_argument& e) {
+            message = e.what();
+        }
+        require(message.find("Quality::screenReflections") != std::string::npos &&
+                    message.find("Quality::ambientOcclusion") != std::string::npos &&
+                    message.find("turn one of them off") != std::string::npos,
+                "Reflections with ambient occlusion are refused naming both settings");
+    }
     rejects([&] { gpu::lightView(light, {.samples = 0}); });
     rejects([&] { gpu::lightView(light, {.samples = 65}); });
     rejects([&] { gpu::lightView(light, {.feedback = 1}); });

@@ -424,6 +424,11 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
                             const Effects& effects) const {
     detail::validateFinish(effects.finish);
     detail::validateExposure(effects.exposure);
+    if (effects.ambientOcclusion.enabled) {
+        detail::validateOcclusion(effects.ambientOcclusion);
+        if (!occlusionReserved)
+            throw std::invalid_argument("Effects::ambientOcclusion requires Quality::ambientOcclusion");
+    }
     const bool automatic = effects.exposure.mode == ExposureMode::automatic;
     if (automatic && !outputPass)
         throw std::invalid_argument("Effects::exposure automatic requires Quality::outputPass");
@@ -560,6 +565,33 @@ void validateQuality(const Quality& quality) {
         if (*other == RasterProfile{quality.sceneSamples, quality.shadowResolution})
             throw std::invalid_argument("Choose a distinct alternate raster profile or omit it");
     }
+    if (quality.ambientOcclusion) {
+        // Each refusal is a row of docs/game-api.md#which-features-work-together.
+        const auto refuse = [](const char* other) {
+            throw std::invalid_argument(std::string("Quality::ambientOcclusion cannot be combined with ") + other +
+                                        ". See docs/ambient-occlusion.md");
+        };
+        if (!quality.photometric)
+            throw std::invalid_argument("Quality::ambientOcclusion requires Quality::photometric");
+        if (quality.tracing != Tracing::raster)
+            refuse("Tracing::automatic or Tracing::required");
+        if (quality.alternateRaster)
+            refuse("Quality::alternateRaster");
+        if (quality.differentialMotion)
+            refuse("Quality::differentialMotion");
+        if (quality.jointFiltering)
+            refuse("Quality::jointFiltering");
+        if (quality.materialMaps)
+            refuse("Quality::materialMaps");
+        if (quality.sampleCutouts)
+            refuse("Quality::sampleCutouts");
+        if (quality.separateCoverage)
+            refuse("Quality::separateCoverage");
+        if (quality.directionalRefinement)
+            refuse("Quality::directionalRefinement");
+        if (quality.pageFilter != PageFilter::soft)
+            refuse("PageFilter::compact or PageFilter::hard");
+    }
     if (quality.outputPass && !quality.photometric)
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
@@ -592,6 +624,11 @@ void validateQuality(const Quality& quality) {
         if (quality.shadowPages && (quality.directionalRefinement || quality.pageFilter != PageFilter::soft))
             throw std::invalid_argument("Quality::screenReflections cannot be combined with "
                                         "Quality::directionalRefinement or a compact or hard Quality::pageFilter");
+        // No program both traces and occludes yet: the occlusion must darken the environment
+        // fallback once and leave the traced reflection alone.
+        if (quality.ambientOcclusion)
+            throw std::invalid_argument("Quality::screenReflections cannot be combined with Quality::ambientOcclusion "
+                                        "yet: turn one of them off");
     }
     if (quality.layerInspection && (quality.tracing != Tracing::raster || quality.separateCoverage))
         throw std::invalid_argument("Layer inspection requires raster without separate transparent coverage");
