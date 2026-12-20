@@ -30,6 +30,31 @@ These results cover the measured interiors. They do not qualify arbitrary topolo
 
 The first Windows District run changed 106 pixels at tick 60, including one above two codes at (877,410), from (45,58,73) to (73,90,106). Its monitor also showed changes. Geometry, draw counts, rigs and lens agreed. Replacing only the resolve or only the scene shaders kept all 106 differences. Replacing only the skin shader restored exact PNG bytes. A disabled branch can affect the compiled pose calculation. Compile a separate posed variant on D3D12 and keep the original DXIL for disabled settings. Both shader hashes match their respective controls. The original WebGPU program already reproduced all 540 disabled game frames across both lighting requests.
 
+## Release alpha 5 on the one release line
+
+20 December 2026 · Adoption P0.1 · [v0.1.0-alpha.5](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) · [Release checklist](releases.md#maintain-a-release)
+
+The first release made with the one checklist. The renderer, the viewer, the source archive and the C++ SDK carry `0.1.0-alpha.5` and ship on one page. The separate SDK prerelease `0.1.0-cpp.1` and its tag were withdrawn after the published files were verified. The owner approved the release and the withdrawal.
+
+All checks ran on the release commit `6844f3b`, Windows 11 x64, RTX 4090.
+
+- **Commit.** `make check`, the portable suite, the SDK install and relocation test, lint, the boundary, README and release tests and `make site` passed. The hosted viewer matched the candidate build byte for byte.
+- **Players.** The default kit check drew its captures on Direct3D 12 with the debug layer and in Chromium WebGPU on the hardware adapter. Both passed. On the first candidate commit, which has the same engine, the indirect-light room command passed on Direct3D 12 with the debug layer: 100 checks, with the supplied-panel step reported as retired at its original 64 codes against four.
+- **Files.** The source archive built outside the checkout and passed the portable suite, 64 of 64. Its revision file names the release commit. The web archive, served by its own `serve.mjs`, started without errors in hardware Chromium, loaded a dropped `robot.glb` and a KTX2 model, and with WebGPU removed explained itself and requested neither payload file. No archive holds build output, local paths or private files.
+- **Packages.** `node packaging/candidate.mjs` passed all 15 steps: vcpkg and Conan, with and without the device, and one frame drawn on Direct3D 12 from the vcpkg install. CI installed the same archive on Linux with both.
+- **Published.** Tag CI passed. Every download matched `SHA256SUMS.txt` and the files made here byte for byte.
+
+Two defects were found and fixed before anything was published. Neither could be seen on one computer.
+
+- **The SDK archive differed by one byte between Windows and Linux.** zlib writes the operating system into the gzip header, so the hash in the port held on one platform only. CI on the first candidate tag found it. The archive script now writes the header itself, and CI checks the hash on the release branch before a tag exists. That tag had no release and was deleted.
+- **The install guide inside the release would have pinned the withdrawn SDK commit.** A commit cannot name itself, so a release is now two commits: one registers the version and the next pins the guide to it. The test reads the pinned commit and checks that its registry installs the current version.
+
+One fault in the order of the checklist showed after publishing and touched no file. vcpkg reads the list of versions from `main`, and `main` moves last because the site build needs the published viewer. So the install check started by the release page stopped at "no version database entry". That check now runs when the registry entry reaches `main`, starting with the push that carries this entry.
+
+Three gaps in the checklist were closed the same way. The viewer build needs the Basis tools and the script refused a viewer built without them. The package test worked in the folder the checklist uses for the viewer build. `make site` stopped on Windows because `make` put another `tar` first.
+
+**Local only.** The cached Night Line station predates the current pack format and holds an editable Blender file, so the station was exported to a new folder for the site build. CI builds in an empty folder.
+
 ## Indirect light at level scale
 
 20 December 2026 · Rendering P4.1 and P1.2 · [Design and additional frozen checks](engineering/indirect-light-plan.md) · [Player guide](indirect-light.md). The finish comparison starts from `1cfc2e9`. Limits were recorded in `46292a5` before tuning. Keep the two original hierarchy allocations and the 64-code supplied-panel failure below. The legacy camera-turn strip still measured 64 codes at frame 3 against four on each player. The combined check now logs that retired result, retains its negative control and exercises an unsplit mesh opening on the scene-derived replacement. No tolerance changed.
