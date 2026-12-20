@@ -2,3 +2,5 @@ dev text eol=lf
 examples/starter/template/dev text eol=lf
 examples/starter/template/dev.cmd text eol=crlf
 tools/revision.txt export-subst
+# Frozen golden fixtures are compared byte for byte, so a checkout must never convert them.
+tests/fixtures/golden/** -text
