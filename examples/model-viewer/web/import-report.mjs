@@ -2,7 +2,7 @@
 // for the RaySynapse model viewer. Zero external dependencies, zero network access,
 // zero DOM globals, and zero image pixel decoding.
 
-import { lobeTextures } from './lobes.mjs';
+import { gltfLobes, lobeTextures } from './lobes.mjs';
 
 export const REPORT_SCHEMA_VERSION = 1;
 
@@ -2062,7 +2062,21 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMo
         fixId: 'replace-emissive-texture',
       });
     }
-    for (const slot of lobeTextures(mat.extensions)) {
+    // Lobe maps on the material's UV set and texture transform are drawn, as packGlb does, or
+    // on UV0 without a transform when the material has no other map.
+    const mapping = (info) => {
+      const t = info?.extensions?.KHR_texture_transform;
+      return JSON.stringify([t?.texCoord ?? info?.texCoord ?? 0, t?.offset ?? [0, 0], t?.scale ?? [1, 1], t?.rotation ?? 0]);
+    };
+    const surface = isPlainObject(mat.pbrMetallicRoughness) ? mat.pbrMetallicRoughness : {};
+    const shared = [surface.baseColorTexture, mat.normalTexture, surface.metallicRoughnessTexture].find(isPlainObject) ?? {};
+    let drawnLobes = null;
+    try {
+      drawnLobes = gltfLobes(mat.extensions, matName, undefined, (info) => (mapping(info) === mapping(shared) ? 0 : -1));
+    } catch {
+      drawnLobes = null; // packGlb names the invalid value.
+    }
+    for (const slot of lobeTextures(mat.extensions, drawnLobes)) {
       builder.addItem('approximated', {
         code: 'material.lobe_texture',
         category: 'material',

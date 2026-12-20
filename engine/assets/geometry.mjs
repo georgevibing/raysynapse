@@ -14,12 +14,17 @@ import { generateTangents } from 'mikktspace';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
-import { gltfLobes } from './lobes.mjs';
+import { gltfLobes, LOBE_MAPS } from './lobes.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
   e === EXTMeshoptCompression ? SurfaceMeshopt : e,
 );
 
+// glTF Transform accessors of each LOBE_MAPS texture: get<Name>Texture and get<Name>TextureInfo.
+const LOBE_ACCESSORS = {
+  transmissionMap: 'Transmission', sheenColourMap: 'SheenColor', sheenRoughnessMap: 'SheenRoughness',
+  anisotropyMap: 'Anisotropy', specularMap: 'Specular', specularColourMap: 'SpecularColor',
+};
 // The lobe extensions of a glTF Transform material as glTF JSON, for gltfLobes.
 export function lobeExtensionJson(material) {
   const json = {};
@@ -38,7 +43,23 @@ export function lobeExtensionJson(material) {
   if (sp) json.KHR_materials_specular = { specularFactor: sp.getSpecularFactor(), specularColorFactor: sp.getSpecularColorFactor() };
   const a = ext('KHR_materials_anisotropy');
   if (a) json.KHR_materials_anisotropy = { anisotropyStrength: a.getAnisotropyStrength(), anisotropyRotation: a.getAnisotropyRotation() };
+  // Each map present, as its texture info, so gltfLobes asks to resolve it.
+  for (const map of LOBE_MAPS) {
+    const info = ext(map.ext)?.[`get${LOBE_ACCESSORS[map.field]}TextureInfo`]?.();
+    if (info && ext(map.ext)[`get${LOBE_ACCESSORS[map.field]}Texture`]()) json[map.ext][map.slot] = { texCoord: info.getTexCoord() };
+  }
   return json;
+}
+
+// The pack texture of a lobe map, or -1 when it uses another UV set or a texture transform:
+// like the base colour, it must use UV0 without a transform. The import report lists it then.
+function lobeMap(material, textures, map) {
+  const ext = material.getExtension(map.ext);
+  const name = LOBE_ACCESSORS[map.field];
+  const texture = ext?.[`get${name}Texture`]?.();
+  const info = ext?.[`get${name}TextureInfo`]?.();
+  if (!texture || !info || info.getTexCoord() !== 0 || info.getExtension('KHR_texture_transform')) return -1;
+  return textures.indexOf(texture);
 }
 
 // Render factors are linear. The caller can tune material values while
@@ -74,7 +95,9 @@ function surface(material, textures, index, adjust, surfaceFiltering, file) {
   const both = material.getDoubleSided();
 
   // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
-  const lobes = gltfLobes(lobeExtensionJson(material), name, file);
+  // Their maps too, except with surface filtering, which bakes its own images.
+  const resolve = surfaceFiltering ? undefined : (_, map) => lobeMap(material, textures, map);
+  const lobes = gltfLobes(lobeExtensionJson(material), name, file, resolve);
   const values = { name, base, emissive, rough, metal, scale, cutoff, maps, blend, both, lobes };
   adjust?.(values);
   return {

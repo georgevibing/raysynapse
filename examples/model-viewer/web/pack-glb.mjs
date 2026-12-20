@@ -1481,10 +1481,6 @@ function parseMaterial(json, matIndex, warn) {
 
   const { base, emissive, roughness, metallic, normalScale, occlusionStrength } =
     readMaterialFactors(mat, name, warn);
-  // Transmission, volume, ior, sheen, specular and anisotropy factors. Their textures are not drawn.
-  const lobes = gltfLobes(mat.extensions, name);
-  for (const slot of lobeTextures(mat.extensions))
-    warn(`Material "${name}" uses ${slot}, which is not drawn; its factor is used`);
   const pbr = mat.pbrMetallicRoughness ?? {};
   if (mat.emissiveTexture !== undefined) {
     warn(`Material "${name}" uses emissiveTexture, which is not supported by SCENE001`);
@@ -1520,7 +1516,7 @@ function parseMaterial(json, matIndex, warn) {
       );
     }
   }
-  const hasRequiredMap = requiredBindings.length > 0;
+  let hasRequiredMap = requiredBindings.length > 0;
   if (aoBinding) {
     if (!uvMapping) {
       uvMapping = aoBinding;
@@ -1532,12 +1528,28 @@ function parseMaterial(json, matIndex, warn) {
     }
   }
 
+  // Transmission, volume, ior, sheen, specular and anisotropy, and their maps when they use the
+  // material's UV set and texture transform, or UV0 without a transform when the material has
+  // no other map. Others are listed.
+  const lobeBindings = {};
+  const plain = { texCoord: 0, offset: [0, 0], scale: [1, 1], rotation: 0 };
+  const lobes = gltfLobes(mat.extensions, name, undefined, (info, map) => {
+    const binding = parseTextureBinding(json, info, `${name}.${map.slot}`, warn);
+    if (!sameUvMapping(uvMapping ?? plain, binding)) return -1;
+    uvMapping ??= binding;
+    lobeBindings[map.field] = { binding, srgb: map.kind === 'srgb' };
+    hasRequiredMap = true;
+    return 0; // The pack texture replaces it in packGlb.
+  });
+  for (const slot of lobeTextures(mat.extensions, lobes))
+    warn(`Material "${name}" uses ${slot}, which is not drawn; its factor is used`);
   return {
     name,
     factors: [...base, ...emissive, roughness, metallic, normalScale, cutoff],
     blend,
     both,
     lobes,
+    lobeBindings,
     opaque,
     baseBinding,
     normalBinding,
@@ -2834,13 +2846,24 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
       }
     }
 
+    let lobes = mat.lobes;
+    if (lobes) {
+      lobes = { ...lobes };
+      for (const [field, { binding, srgb }] of Object.entries(mat.lobeBindings ?? {})) {
+        const spec = getImageSpec(binding.imageIndex);
+        const key = `lobe:${srgb ? 1 : 0}:${spec.index}`;
+        const existing = texturePlanMap.has(key);
+        lobes[field] = scheduleTexture(key, spec.name, spec.width, spec.height, { kind: 'lobe', spec, srgb });
+        if (!existing) addSourceRef(spec.index);
+      }
+    }
     finalMaterials.push({
       name: mat.name,
       factors: mat.factors,
       maps: [albedoId, normalId, ormId],
       blend: mat.blend,
       both: mat.both,
-      ...(mat.lobes ? { lobes: mat.lobes } : {}),
+      ...(lobes ? { lobes } : {}),
     });
   }
 
@@ -2914,6 +2937,12 @@ async function packParsedGlb({ json, binChunk }, warn, includeCamera, decodeKtx2
     if (plan.kind === 'albedo') {
       const pixels = await acquirePixels(plan.spec);
       const tex = useAuthoredOrBuildMips(pixels, true, plan.opaque);
+      releasePixels(plan.spec.index);
+      outTextures.push({ name: plan.name, ...tex });
+      recordCost(plan.name, tex, sourceLabel(plan.spec));
+    } else if (plan.kind === 'lobe') {
+      const pixels = await acquirePixels(plan.spec);
+      const tex = useAuthoredOrBuildMips(pixels, plan.srgb, false);
       releasePixels(plan.spec.index);
       outTextures.push({ name: plan.name, ...tex });
       recordCost(plan.name, tex, sourceLabel(plan.spec));

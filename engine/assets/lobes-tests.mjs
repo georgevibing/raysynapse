@@ -19,7 +19,8 @@ import {
   KHRMaterialsVolume,
 } from '@gltf-transform/extensions';
 import { compileScene } from './gltf.mjs';
-import { gltfLobes, LOBES_MAGIC, lobeFloats, lobeSection, lobeTextures } from './lobes.mjs';
+import { gltfLobes, LOBE_MAPS, LOBES_MAGIC, LOBES_MAPS_MAGIC, lobeFloats, lobeSection, lobeTextures } from './lobes.mjs';
+import { PNG } from 'pngjs';
 import { foresee } from '../animation/model-report.mjs';
 
 const dir = process.argv[2];
@@ -199,5 +200,119 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   await compileScene(plain, pack);
   assert.equal(section(readFileSync(pack)), null, 'A stock model has no LOBES001 section');
 }
+// Lobe maps: a cloth and a lacquer with every map on UV0, and one map on UV1 that is listed,
+// not drawn. Both importers write LOBES002 with the five maps, in sRGB for the colour maps,
+// uncompressed and as UASTC. engine-assets-tests --lobes reads the maps back.
+{
+  const png = (rgba) => {
+    const image = new PNG({ width: 4, height: 4 });
+    for (let i = 0; i < 16; ++i) image.data.set(rgba(i), i * 4);
+    return PNG.sync.write(image);
+  };
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const scene = doc.createScene();
+  const texture = (name, rgba) => doc.createTexture(name).setImage(png(rgba)).setMimeType('image/png');
+  const pattern = texture('Pattern', (i) => [i * 16, 255 - i * 16, 128, 64 + i * 8]);
+  const direction = texture('Direction', (i) => [255, 128 + i, 200, 255]);
+  const cloth = doc.createMaterial('Patterned cloth').setBaseColorFactor([0.3, 0.1, 0.1, 1]).setRoughnessFactor(0.8);
+  const sheen = doc.createExtension(KHRMaterialsSheen).createSheen().setSheenColorFactor([1, 1, 1])
+    .setSheenRoughnessFactor(0.5).setSheenColorTexture(pattern).setSheenRoughnessTexture(pattern);
+  cloth.setExtension('KHR_materials_sheen', sheen);
+  const transmission = doc.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(0.6)
+    .setTransmissionTexture(texture('Mask', (i) => [255 - i * 12, 0, 0, 255]));
+  cloth.setExtension('KHR_materials_transmission', transmission);
+  const lacquer = doc.createMaterial('Patterned lacquer').setBaseColorFactor([0.1, 0.2, 0.6, 1]).setRoughnessFactor(0.3)
+    .setMetallicFactor(1);
+  const specular = doc.createExtension(KHRMaterialsSpecular).createSpecular().setSpecularFactor(0.8)
+    .setSpecularColorFactor([1, 1, 1]).setSpecularTexture(pattern).setSpecularColorTexture(pattern);
+  lacquer.setExtension('KHR_materials_specular', specular);
+  const anisotropy = doc.createExtension(KHRMaterialsAnisotropy).createAnisotropy().setAnisotropyStrength(0.7)
+    .setAnisotropyTexture(direction);
+  lacquer.setExtension('KHR_materials_anisotropy', anisotropy);
+  for (const [i, m] of [cloth, lacquer].entries())
+    scene.addChild(doc.createNode(m.getName()).setMesh(doc.createMesh().addPrimitive(sphere(doc, buffer).setMaterial(m)))
+      .setTranslation([i * 1.25, 0.5, 0]));
+  // UV1 is not the base colour's UV set: listed, and the factor draws.
+  anisotropy.getAnisotropyTextureInfo().setTexCoord(1);
+  const glb = join(dir, 'maps.glb');
+  await io.write(glb, doc);
+  // The engine samples a pack image in one colour space: a linear map sharing a colour map's
+  // image is refused by name. The browser importer keeps one copy of each.
+  const mask = transmission.getTransmissionTexture();
+  transmission.setTransmissionTexture(pattern);
+  const shared = join(dir, 'shared.glb');
+  await io.write(shared, doc);
+  transmission.setTransmissionTexture(mask);
+  await assert.rejects(compileScene(shared, join(dir, 'shared.pack')),
+    /Material 'Patterned cloth': MaterialLobes::transmissionMap shares an image with a colour map/);
+  const bytes = readFileSync(glb);
+  const raw = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8'));
+  const drawn = ['transmissionMap', 'sheenColourMap', 'sheenRoughnessMap', 'specularMap', 'specularColourMap'];
+  // Records: per material the 17 floats, then six int32 maps.
+  const records = (tail) => {
+    assert.equal(tail.subarray(0, 8).toString(), LOBES_MAPS_MAGIC, 'Maps write LOBES002');
+    return Array.from({ length: tail.readUInt32LE(8) }, (_, r) => {
+      const at = 12 + r * (4 + 17 * 4 + 6 * 4) + 4 + 17 * 4;
+      return LOBE_MAPS.map((_, k) => tail.readInt32LE(at + k * 4));
+    });
+  };
+  const check = (label, tail, formats) => {
+    const maps = records(tail);
+    assert.equal(maps.length, 2, `${label}: two lobed materials`);
+    for (const record of maps) {
+      for (const [k, { field }] of LOBE_MAPS.entries()) {
+        if (record[k] < 0) continue;
+        assert(drawn.includes(field), `${label}: ${field} is drawn`);
+        if (formats) {
+          const kind = LOBE_MAPS[k].kind;
+          const srgb = /srgb/.test(formats[record[k]]);
+          assert(kind === 'srgb' ? srgb : kind === 'linear' ? !srgb : true, `${label}: ${field} is ${formats[record[k]]}`);
+        }
+      }
+    }
+    const fields = maps.flatMap((record) => LOBE_MAPS.filter((_, k) => record[k] >= 0).map(({ field }) => field));
+    assert.deepEqual(fields.toSorted(), drawn.toSorted(), `${label}: drawn maps ${fields}`);
+  };
+  for (const textures of ['fast', 'compressed']) {
+    const pack = join(dir, `maps-${textures}.pack`);
+    const result = await compileScene(glb, pack, { textures });
+    const formats = result.textures.map((t) => t.storedFormat);
+    if (textures === 'compressed') assert(formats.every((f) => /uastc/.test(f)), `UASTC maps: ${formats}`);
+    const tail = readFileSync(pack).subarray(readFileSync(pack).lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC)));
+    check(`engine ${textures}`, tail, formats);
+  }
+  // Node has no image decoder for the browser importer: decode PNG with pngjs.
+  globalThis.createImageBitmap = async (blob) => {
+    const image = PNG.sync.read(Buffer.from(await blob.arrayBuffer()));
+    return { width: image.width, height: image.height, pixels: image.data, close() {} };
+  };
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) {
+      let stored;
+      this.width = width;
+      this.height = height;
+      this.getContext = () => ({
+        clearRect() {},
+        drawImage: (bitmap) => (stored = new Uint8ClampedArray(bitmap.pixels)),
+        getImageData: (x, y, w, h) => ({ width: w, height: h, data: stored }),
+      });
+    }
+  };
+  const browser = await packGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  delete globalThis.createImageBitmap;
+  delete globalThis.OffscreenCanvas;
+  const web = Buffer.from(browser.bytes);
+  check('browser', web.subarray(web.lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC))),
+    browser.textures.map((t) => t.storedFormat));
+  // The UV1 map is listed by both reports. Negative control: a drawn map is not.
+  const items = JSON.stringify(inspectGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)));
+  assert(items.includes('KHR_materials_anisotropy.anisotropyTexture is not drawn'), 'The UV1 map is listed');
+  assert(!items.includes('sheenColorTexture is not drawn'), 'A drawn map is listed as not drawn');
+  assert.deepEqual(lobeTextures(raw.materials[1].extensions, { anisotropyMap: -1, specularMap: 0, specularColourMap: 0 }),
+    ['KHR_materials_anisotropy.anisotropyTexture']);
+  // A map index the pack does not hold is refused by the reader (engine-assets-tests).
+}
 writeFileSync(join(dir, 'lobes.json'), JSON.stringify({ fixtures: Object.keys(fixtures), materials: checked }));
-console.log(`lobes: ${Object.keys(fixtures).length} fixtures, ${checked} lobed materials, both importers agree`);
+console.log(`lobes: ${Object.keys(fixtures).length} fixtures, ${checked} lobed materials, both importers agree; ` +
+  'five lobe maps drawn uncompressed and as UASTC, one on UV1 listed');
