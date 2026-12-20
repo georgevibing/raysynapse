@@ -80,7 +80,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float seaLevel = 0` — World-space Y in metres, relative to the current origin.
 - `unsigned atmosphereSteps = 24`
 - `bool preciseShadowDepth = false` — Photometric raster only.
-- `bool extendSunReceivers = false` — Keep shadowing receivers downstream of the map. Does not extend the footprint or affect directional shadow pages.
+- `bool extendSunReceivers = false` — Keep shadowing receivers downstream of the map. The host must bound all relevant casters. Does not extend the footprint or affect directional shadow pages.
 - `bool jointFiltering = false` — Experimental. Requires Quality::jointFiltering and filterNormals.
 - `float exposedPeak = 0` — Positive values guarantee an upper bound on every exposed fragment RGB component before blending. Zero keeps the full normal HDR storage range.
 - `Finish finish{}`
@@ -118,13 +118,13 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void present(const Hud& hud, glm::vec4 clear = {0, 0, 0, 1})`
 - `void setOutput(const Output& output)` — Choose SDR or HDR for the window between frames. Throws std::invalid_argument for invalid nits, or HDR without Quality::outputPass.
 - `OutputState output() const` — What the window presents now.
-- `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits.
+- `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits. Empty before the first result.
 - `std::optional<ExposureReading> exposure(unsigned target) const`
 - `void setHud(const Hud& hud)` — Copy a HUD composited after the display resolve on every later draw.
-- `void setMaterialMaps(std::span<const MaterialMap> maps)` — Between frames only, outside policy callbacks, on the render thread.
+- `void setMaterialMaps(std::span<const MaterialMap> maps)` — Between frames only, outside policy callbacks, on the render thread. The host can release source data after the call.
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.
 - `bool selectMaterialMaps(const MaterialMapVersion& version, bool enabled)`
-- `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
+- `SceneStorage edit(const render::SceneEdit& change)` — The caller appended to the scene or rewrote part of it. Call between frames, after changing the arrays and before the next draw. Returns without waiting for the GPU: frames already submitted finish with the old data, and storage they still read is released when they are done. Throws std::invalid_argument before anything changes when the edit is not usable, and std::length_error naming the limit when the scene outgrows the device. D3D12 reports texture data that does not match its size as std::runtime_error, also before any change. Needs Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. With Quality::skinning, add or remove the actor before the call. A setup that did not follow a moved tail throws std::invalid_argument, and on WebGPU one that outgrew a storage buffer throws std::length_error, both before anything changes.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
