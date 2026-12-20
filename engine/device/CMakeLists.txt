@@ -206,6 +206,19 @@ engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
 add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
 set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
 
+# Screen-space reflections: the scene programs that trace the previous frame and its pyramid.
+# Staged only by engine_stage_reflections. See docs/reflections.md.
+set(pyramid "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reflect-pyramid.slang")
+engine_shader(reflectScene "${dir}" physical-reflect-scene-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DREFLECT=1)
+engine_shader(reflectPages "${dir}" physical-reflect-center-pages-ps "${advanced}" psScene fragment
+              -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DREFLECT=1)
+engine_shader(reflectFirst "${dir}" reflect-first "${pyramid}" reflectFirst compute)
+engine_shader(reflectReduce "${dir}" reflect-reduce "${pyramid}" reflectReduce compute)
+set(reflectPrograms "${reflectScene}" "${reflectPages}" "${reflectFirst}" "${reflectReduce}")
+add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
+set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
+
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
 set(occlusion "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ambient-occlusion.slang")
@@ -256,7 +269,8 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-bloom-shaders engine-ambient-occlusion-shaders)
+                     engine-output-shaders engine-bloom-shaders engine-reflection-shaders
+                     engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)
@@ -367,6 +381,12 @@ function(engine_stage_fog target)
     else()
         engine_stage_shaders(${target} engine-fog-shaders)
     endif()
+endfunction()
+
+# Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.
+# See docs/reflections.md.
+function(engine_stage_reflections target)
+    engine_stage_shaders(${target} engine-reflection-shaders)
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.

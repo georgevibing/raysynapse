@@ -51,6 +51,8 @@ constexpr unsigned feedWidth = 480, feedHeight = 270;
 //   manual   Fixed exposure instead of automatic, for pixel comparisons between runs.
 //   dusk     A low orange sun and a darker sky.
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
+//   wet      Wet streets (roughness 0.25) that reflect the robots and blocks in screen space,
+//            from the previous frame. See docs/reflections.md.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -104,11 +106,11 @@ render::Geometry quad(vec3 a, vec3 b, vec3 c, vec3 d) {
     out.indices = {0, 1, 2, 0, 2, 3};
     return out;
 }
-render::Scene makeStreets() {
+render::Scene makeStreets(bool wet) {
     render::MeshBuilder builder;
     const float low = -2 * lot, high = (side + 2) * lot;
     builder.mesh(quad({low, 0, high}, {high, 0, high}, {high, 0, low}, {low, 0, low}),
-                 builder.material({.name = "Asphalt", .base = {.17f, .18f, .2f, 1}, .roughness = .85f}));
+                 builder.material({.name = "Asphalt", .base = {.17f, .18f, .2f, 1}, .roughness = wet ? .25f : .85f}));
     return builder.finish();
 }
 // A screen over the street on two posts. It faces the walk as it comes up the first street.
@@ -195,7 +197,7 @@ class District final : public host::Game {
     const bool onCpu = asked.contains("cpu"), burst = asked.contains("burst");
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
     const bool pinned = asked.contains("manual");
-    const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog");
+    const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog"), wet = asked.contains("wet");
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
@@ -388,7 +390,7 @@ class District final : public host::Game {
         // Room for the blocks before any robot stands on the stage, so a block that arrives
         // later never has to move the crowd's vertices out of its way.
         stage.reserve(1 << 20, 256);
-        (void)stage.spawn(stage.load(makeStreets(), "Streets"));
+        (void)stage.spawn(stage.load(makeStreets(wet), "Streets"));
         const auto billboard = stage.load(makeScreen(), "Screen");
         (void)stage.spawn(billboard);
         screen = unsigned(stage.material(billboard, "Screen") - stage.scene().materials.data());
@@ -414,6 +416,9 @@ class District final : public host::Game {
         quality.shadowPages = 6;
         quality.pageSize = 1024;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
+        // Wet streets reserve screen-space reflections: four programs and a half-size image
+        // pyramid per view, built from the history after each frame. See docs/reflections.md.
+        quality.screenReflections = wet;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
         stage.setTextureSupport(pipeline->compressionSupport());
@@ -584,6 +589,8 @@ class District final : public host::Game {
         effects.extent = 40;
         effects.bias = .01f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
+        if (wet)
+            effects.reflections = 1; // The defaults of Effects::screenReflections.
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;

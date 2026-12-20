@@ -10,6 +10,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
 #include "terrain-layers.hpp"
@@ -99,7 +100,7 @@ struct StudioTimestamps {
 
 // With ambient occlusion the signature ends with its field, at root parameter *field.
 ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky,
-                                               bool occlusion, UINT* field) {
+                                               bool occlusion, UINT* field, bool reflect = false) {
     const D3D12_DESCRIPTOR_RANGE material{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0};
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
@@ -135,7 +136,8 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     const std::array samplers{
         sampler(0, physical ? D3D12_FILTER_ANISOTROPIC : D3D12_FILTER_MIN_MAG_MIP_LINEAR,
                 D3D12_TEXTURE_ADDRESS_MODE_WRAP),
-        compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
+        compare, sampler(2, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP),
+        sampler(3, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
     const size_t count = sky ? params.size() : size_t(pages ? ATMOSPHERE : physical ? PAGE_TABLE : LOCALS);
     // Photometric programs without atmosphere read the volumetric fog, or a header that says off.
     // Programs that read the occlusion field take it last.
@@ -144,13 +146,20 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
         chosen.push_back(srv(8));
         chosen.back().Descriptor.RegisterSpace = 1;
     }
+    // Quality::screenReflections: the previous history and its pyramid (t9, t10 space 1), the
+    // reflection constants (b2) and a clamped linear sampler (s3). See shaders/reflections.slang.
+    static const D3D12_DESCRIPTOR_RANGE previous{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 9, 1, 0};
+    if (reflect) {
+        chosen.push_back(table(previous));
+        chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_CBV, 2));
+    }
     if (occlusion) {
         auto parameter = srv(5);
         parameter.Descriptor.RegisterSpace = 1;
         *field = UINT(chosen.size());
         chosen.push_back(parameter);
     }
-    return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
+    return signature(gpu, chosen, std::span(samplers).first(reflect ? 4 : pages ? 3 : 1));
 }
 
 struct TransportStates {
@@ -164,6 +173,7 @@ struct TransportStates {
     Pipeline resolve;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
+    UINT reflectTable = 0, reflectConstants = 0; // Quality::screenReflections. Zero without.
     // One set per host shader, in Quality::shaders order.
     struct Host {
         Sides light, opaque, blended, caster;
@@ -201,8 +211,14 @@ struct TransportStates {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.ambientOcclusion, &occlusionField);
+        const bool reflect = quality.screenReflections; // Validated: photometric raster without atmosphere.
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.ambientOcclusion, &occlusionField,
+                                  reflect);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
+        if (reflect) {
+            reflectTable = fogVolume + 1;
+            reflectConstants = fogVolume + 2;
+        }
         const auto pixel = [&](std::string name) {
             return dir / ((sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
@@ -213,7 +229,9 @@ struct TransportStates {
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
                             : physical                      ? "physical-scene-vs.dxil"
                                                             : "scene-vs.dxil";
-        const Shader vs(dir / vertex), ps(pixel(quality.differentialMotion ? "motion-" + scene : scene));
+        const Shader vs(dir / vertex), ps(pixel(quality.differentialMotion ? "motion-" + scene
+                                                : reflect                   ? "reflect-" + scene
+                                                                            : scene));
         std::optional<Shader> coverage, filter;
         if (quality.jointFiltering) {
             filter.emplace(pixel("joint"));
@@ -476,6 +494,11 @@ struct Pipeline::Impl {
     // when the pass is absent or the medium is empty.
     d3d12::FogPass fog;
     d3d12::Resource fogOff;
+    // Quality::screenReflections: the pyramid pass, the window's pyramid and the first of four
+    // descriptors in every view table: history 0, pyramid, history 1, pyramid.
+    d3d12::ReflectionPass reflect;
+    d3d12::Resource windowPyramid;
+    UINT reflectBase = 0;
     Output request;
     OutputState state;
     bool hdrActive = false;
@@ -519,6 +542,11 @@ struct Pipeline::Impl {
             ++firstMaterial;
         if (quality.shadowPages)
             ++firstMaterial;
+        if (quality.screenReflections) {
+            reflectBase = firstMaterial;
+            firstMaterial += 4;
+            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS);
+        }
         for (size_t i = 0; i < quality.shaders.size(); ++i)
             if (quality.shaders[i] == terrainLayersShader) {
                 terrainHost = int(i);
@@ -750,6 +778,12 @@ struct Pipeline::Impl {
                 context.gpu->CreateShaderResourceView(surface(set, fields[slot], offscreen).Get(), nullptr,
                                                       table.cpu(set.srv + POST_INPUTS + 3 * i + slot));
         }
+        if (auto* pyramid = offscreen ? offscreen->pyramid.Get() : windowPyramid.Get(); reflectBase && pyramid)
+            for (UINT h = 0; h < 2; ++h) {
+                context.gpu->CreateShaderResourceView(surface(set, HISTORY0 + h, offscreen).Get(), nullptr,
+                                                      table.cpu(reflectBase + 2 * h));
+                context.gpu->CreateShaderResourceView(pyramid, nullptr, table.cpu(reflectBase + 2 * h + 1));
+            }
     }
     // Recreate SRVs from resources. Shader-visible heaps cannot be copy sources.
     void reservedViews(const d3d12::Descriptors& table, d3d12::TargetView* offscreen = nullptr) {
@@ -896,6 +930,11 @@ struct Pipeline::Impl {
         } else {
             windowImages(primary.window, w, h, primary.profile.sceneSamples);
         }
+        if (reflect.ready()) {
+            windowPyramid = ReflectionPass::image(context, w, h);
+            reflect.views(context, 0, *primary.window.color[HISTORY0 - HDR].Get(),
+                          *primary.window.color[HISTORY1 - HDR].Get(), *windowPyramid.Get(), w, h);
+        }
         windowViews(primary);
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
@@ -976,6 +1015,8 @@ struct Pipeline::Impl {
         for (size_t i = 0; i < list.size(); ++i) {
             next.push_back(createTarget(context, list[i], samples, reverse, descriptors, readableDepth));
             next.back().imageBytes = bytes[i];
+            if (reflect.ready())
+                next.back().pyramid = ReflectionPass::image(context, list[i].width, list[i].height);
         }
         const auto albedo = feedView(true);
         for (auto& target : next) {
@@ -1012,6 +1053,13 @@ struct Pipeline::Impl {
         }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
+        if (reflect.ready())
+            for (UINT i = 0; i < v.targets.size(); ++i) {
+                auto& t = v.targets[i];
+                reflect.views(context, 1 + i, *t.images[TargetView::HISTORY0].Get(),
+                              *t.images[TargetView::HISTORY1].Get(), *t.pyramid.Get(), t.shape.width,
+                              t.shape.height);
+            }
         for (UINT i = 0; i < maxTargets; ++i)
             v.hud.setFeed(context, i,
                           i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
@@ -1291,6 +1339,18 @@ struct Pipeline::Impl {
                                                                               : localData->GetGPUVirtualAddress());
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+        // Screen-space reflections read the history the previous frame of this view wrote.
+        const bool reflecting = reflect.ready() && effects.reflections > 0;
+        if (reflect.ready()) {
+            const auto& source = reflect.source(outputSlot);
+            const bool usable = reflecting && source.usable(packet.hostCut, {viewWidth, viewHeight});
+            auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
+                                                 reflect.frame(outputSlot, packet.hostCut));
+            c.march.w = float(ReflectionPass::levels(viewWidth, viewHeight));
+            const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
+            list.SetGraphicsRootConstantBufferView(states.reflectConstants, reflect.upload(outputSlot, flightIndex, c));
+            list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase + 2 * (1 - historyWrite)));
+        }
         geometry.bind(list);
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
                                   FrameStats::Pass* counts = nullptr) {
@@ -1313,6 +1373,11 @@ struct Pipeline::Impl {
                     list.SetGraphicsRootDescriptorTable(ATLAS, table.gpu(RESERVED));
                     if (atmosphere)
                         list.SetGraphicsRootDescriptorTable(ATMOSPHERE, table.gpu(firstMaterial - 1));
+                    // Every bound table must lie in the heap that is set, also one these draws
+                    // do not read.
+                    if (reflect.ready())
+                        list.SetGraphicsRootDescriptorTable(states.reflectTable,
+                                                            table.gpu(reflectBase + 2 * (1 - historyWrite)));
                 };
                 if (offscreen)
                     select(maps);
@@ -1452,6 +1517,18 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(states.linearState, mapping.stateFor(list, outputSlot));
         list.DrawInstanced(3, 1, 0, 0);
         transition(list, feedback, DRAWING, READ);
+        if (reflect.ready()) {
+            // The pyramid of the history just written, for the next frame of this view. A view
+            // with reflections off keeps none, so its next frame starts without a source.
+            auto& prefiltered = offscreen ? *offscreen->pyramid.Get() : *windowPyramid.Get();
+            if (reflecting) {
+                reflect.record(list, outputSlot, historyWrite, feedback, prefiltered);
+                list.SetDescriptorHeaps(1, heaps);
+            }
+            const bool colour = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            reflect.source(outputSlot).store(packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
+                                             !colour || !reflecting);
+        }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (!offscreen && overlay && !overlay->quads.empty()) {
@@ -1519,6 +1596,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     outputPass = quality.outputPass;
     occlusionReserved = quality.ambientOcclusion;
     fogTile = quality.fogTile;
+    screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     renderer.output().motion.configure(impl_->moving, scene.draws.size());

@@ -142,11 +142,11 @@ class MyGame final : public host::Game {
         light.clear = vec4(world->sky, 1);
         light.direction = glm::normalize(world->sunToward);
         light.radiance = world->sunLight;
-        gpu::Effects effects = raster::effects(); // Fog and occlusion per level.
+        gpu::Effects effects = raster::effects(); // Fog, occlusion and reflections per level.
         effects.center = position; // The sun map follows the player. Cascades follow the camera.
         effects.extent = 12;
         effects.bias = .01f;
-        effects.indirect = effects.bounceRadius = effects.reflections = 0;
+        effects.indirect = effects.bounceRadius = 0;
         effects.samples = 1;
         effects.packedMotion = true; // Animated models report how they moved, so they leave no trail.
         effects.environmentScale = .6f;
