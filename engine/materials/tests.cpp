@@ -301,6 +301,7 @@ void lobeFields(const Scope& scope) {
     auto packed = studio();
     packed.materials[0].lobes.anisotropy = .7f;
     packed.materials[0].lobes.anisotropyRotation = 1;
+    packed.materials[0].lobes.anisotropyMap = 0;
     require(packed.materials[0].lobes.active(), "glTF anisotropy is a lobe");
     // It is not the brush and survives an apply that leaves the brush at 0.
     Policy imported(packed);
@@ -308,12 +309,15 @@ void lobeFields(const Scope& scope) {
     require(read.anisotropy == 0, "glTF anisotropy reads as no brush");
     read.roughness = .25f;
     imported.apply(0, read);
-    require(packed.materials[0].lobes.anisotropy == .7f && packed.materials[0].lobes.anisotropyRotation == 1,
-            "An edit keeps glTF anisotropy");
+    require(packed.materials[0].lobes.anisotropy == .7f && packed.materials[0].lobes.anisotropyRotation == 1 &&
+                packed.materials[0].lobes.anisotropyMap == 0,
+            "An edit keeps glTF anisotropy, its rotation and its direction map");
     // A brush replaces it.
     read.anisotropy = .4f;
     imported.apply(0, read);
-    require(packed.materials[0].lobes.anisotropy == 0 && imported.read(0).anisotropy == .4f, "The brush replaces glTF anisotropy");
+    require(packed.materials[0].lobes.anisotropy == 0 && packed.materials[0].lobes.anisotropyRotation == 0 &&
+                packed.materials[0].lobes.anisotropyMap == -1 && imported.read(0).anisotropy == .4f,
+            "The brush replaces glTF anisotropy, its rotation and its direction map");
 }
 
 void sidecar() {

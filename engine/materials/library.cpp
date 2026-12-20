@@ -223,13 +223,14 @@ struct Policy::Prepared {
         slot.normal = normal;
         slot.orm = orm;
         // The brush is the stock anisotropy in Material detail, drawn the same with and
-        // without Quality::lobes. glTF anisotropy stays in Material::lobes unless the brush
-        // replaces it.
+        // without Quality::lobes. glTF anisotropy (strength, rotation and direction map) stays
+        // in Material::lobes unless the brush replaces all three.
         const auto gltf = slot.lobes;
         slot.lobes = lobes(surface);
         if (!(surface.anisotropy > 0)) {
             slot.lobes.anisotropy = gltf.anisotropy;
             slot.lobes.anisotropyRotation = gltf.anisotropyRotation;
+            slot.lobes.anisotropyMap = gltf.anisotropyMap;
         }
         extension = {surface.anisotropy * glm::vec2(std::cos(surface.rotation), std::sin(surface.rotation)),
                      surface.anisotropy,
