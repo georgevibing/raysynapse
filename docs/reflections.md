@@ -107,10 +107,10 @@ Rough floors cost more because from roughness 0.2 each pixel traces four rays at
 | Terrain layers + pages | 11 | 5 | 3 |
 | Terrain layers + pages + reflections | 13, the largest in this tree | 5 | 3 |
 | Ambient occlusion (refused with reflections for now) | +0 | +1 (13) | – |
-| Material lobes + pages (not merged yet) | 14 | 4 | 4 |
-| Material lobes + pages + reflections | 16, at the limit; not supported yet | – | – |
+| Material lobes + pages | 14 | 4 (5 with ambient occlusion) | 4 |
+| Material lobes + pages + reflections | 16, at the limit; refused | – | – |
 
-On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8; ambient occlusion, when merged, takes storage binding 13 and t5 in space1, which do not collide.
+On D3D12 the scene root signature gains one table of two shader resources (t9 and t10 in space1), one constant buffer (b2) and one static sampler (s3). Fog keeps binding 12 and t8; ambient occlusion takes storage binding 13 and t5 in space1, which do not collide.
 
 **What is made per frame.** On WebGPU the scene bind group that holds the pyramid and the history is created every frame for each reflecting view, because the history image alternates; it is a small CPU object and was not cached.
 
@@ -130,8 +130,7 @@ These are refused when the pipeline is created, naming both settings:
 | `screenReflections` with `sampleCutouts`, `jointFiltering` or `differentialMotion` | Those programs do not read the pyramid |
 | `screenReflections` with `directionalRefinement` or a compact or hard `pageFilter` while `shadowPages` is set | Those page programs have no reflecting variant |
 | `screenReflections` with `Quality::ambientOcclusion` (the message says to turn one off) | No program both traces and applies the occlusion field yet, and the field must darken the environment fallback once and leave the traced reflection alone, which is not yet checked |
-
-Not supported yet, and not refused because it is not in this tree: material lobes (a later merge) use 14 sampled textures and all 4 bind groups on WebGPU, so lobes with reflections would use 16 of 16, and lobed surfaces have no reflecting variant.
+| `screenReflections` with `Quality::lobes` (the message names both and says to turn one off) | Material lobes use 14 sampled textures and all 4 bind groups on WebGPU, so the reflection history would take 16 of the 16 a stage allows, and lobed surfaces have no reflecting variant |
 
 ### Ambient occlusion
 

@@ -81,6 +81,7 @@ engine_stage_pipeline(game)
 engine_stage_output(game)
 engine_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp).
 engine_stage_photometric(game)
+engine_stage_lobes(game) # Glass, cloth and brushed metal at Medium and High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)
 # Your surface shaders. List the same names in looks.hpp, used by raster.hpp.
@@ -101,7 +102,8 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/pack.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"
-        "${engine}/engine/animation/model.mjs")
+        "${engine}/engine/animation/model.mjs"
+        "${engine}/engine/animation/level.mjs")
         if(NOT EXISTS "${_writer}")
             message(FATAL_ERROR "Missing RaySynapse pack writer dependency: ${_writer}")
         endif()
@@ -134,6 +136,25 @@ foreach(model IN LISTS models)
     string(APPEND names "${pack}\n")
 endforeach()
 file(GENERATE OUTPUT "${stage}/list.txt" CONTENT "${names}")
+# Every .glb in levels/ becomes one .level file: its models, lights, cameras and properties.
+# "level" in game.json picks the one the game shows. See docs/levels.md.
+file(GLOB levels CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/levels" "levels/*.glb")
+set(level_names "")
+foreach(level IN LISTS levels)
+    cmake_path(REPLACE_EXTENSION level LAST_ONLY level OUTPUT_VARIABLE file)
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/levels/${level}")
+    file(SHA256 "${source}" digest)
+    file(GENERATE OUTPUT "${stage}/${file}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}")
+    add_custom_command(OUTPUT "${stage}/${file}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" --level "${source}" "${stage}/${file}"
+        DEPENDS "${source}" "${stage}/${file}.sha256" "${importer}" ${import_writers}
+        COMMENT "Importing levels/${level}" VERBATIM)
+    list(APPEND packs "${stage}/${file}")
+    list(APPEND files "${content}/models/${file}")
+    string(APPEND level_names "${file}\n")
+endforeach()
+file(GENERATE OUTPUT "${stage}/levels.txt" CONTENT "${level_names}")
+list(APPEND files "${content}/models/levels.txt")
 set(publisher "${engine}/examples/starter/publish.mjs")
 # The actions main.cpp plays on the player. An animated player needs each of them under
 # player.actions in game.json, and the build says so before the game can stop on a missing one.
@@ -145,7 +166,7 @@ list(JOIN GAME_ACTIONS "," actions)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/live-actions.txt" CONTENT "${actions}")
 add_custom_command(OUTPUT ${files}
     COMMAND "${NODE_EXECUTABLE}" "${publisher}" "${stage}" "${content}/models" "${CMAKE_CURRENT_SOURCE_DIR}" --actions "${actions}"
-    DEPENDS ${packs} "${stage}/list.txt" "${publisher}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
+    DEPENDS ${packs} "${stage}/list.txt" "${stage}/levels.txt" "${publisher}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
     COMMENT "Installing the complete model set" VERBATIM)
 foreach(font IN LISTS fonts)
     cmake_path(GET font FILENAME name)

@@ -33,6 +33,8 @@ Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/REA
 
 Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults prepare both sun maps and a shared pool of depth pages at startup. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. A changed window size can still resize the view. With fog, contact shade or screen reflections requested on any tier, the starter reserves a single large map and the finest requested fog grid. Disable the optional Enter switch with those features. Reserve only one of contact shade and reflections per pipeline.
 
+When a scene uses [material lobes](../../docs/meshes.md#glass-cloth-and-brushed-metal), the starter also keeps one large sun map. It reserves the copy even on Low. Low sets `Effects::disableLobes`, so switching to Medium can show glass and cloth immediately. The optional Enter switch always draws plain materials. Turn reflections off before loading a model with lobes. A first live import of such a model can still rebuild the renderer.
+
 `./dev check --all --json` compares players with an inclusive allowance of two 8-bit codes per channel and up to 0.5% of pixels outside it. Read `comparison.threshold` and `comparison.differingPixels` in the report. Chromium High has varied by one code even across launches of the same build. Keep raw hashes for repeatability checks. Investigate larger changes before accepting an image.
 
 ### Replay tier changes
@@ -66,10 +68,10 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 |---|---|---|---|
 | `game.json` | Apply the new values in place | 0.1–0.3 s | 0.1–0.3 s |
 | `.glb` | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
-| `.slang` | Recompile a surface shader and reload it | 1.5–1.8 s | 1.0–1.2 s |
+| `.slang` | Recompile a surface shader and reload it | 1.5–4.5 s | 0.9–2.7 s |
 | C++ | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
-These are save-to-screen observations from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player on an RTX 4090, rounded to tenths of a second. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
+These are save-to-screen observations on an RTX 4090, rounded to tenths of a second, and indicative: the GPU and CPU were shared. The `.slang` row is from `review/live.mjs`, two runs on Windows and one in Chromium ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)); the others are from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
 
 **When a save is wrong** the game keeps running with what it had and shows the reason in yellow. Try it. Rename the Walk action in Blender, or put a typing mistake into `game.json`. The message names the file and what to change. Save a good version and it clears.
 
@@ -184,6 +186,7 @@ models/hero.glb: The player. idle plays Breathe, walk plays Stride
 
 - Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
 - Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"`, ask for it in [main.cpp](template/main.cpp) and add `jump` to `GAME_ACTIONS` in [CMakeLists.txt](template/CMakeLists.txt).
+- Glass, velvet and brushed metal exported from Blender (`KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular`, `_anisotropy`) draw at Medium and High when a model uses them. Saving the first such model while the game runs restarts the renderer once, like a shader save: 0.4 and 2.9 s in two Windows runs and 0.1 s in Chromium on an RTX 4090 (indicative), against the 2 s live-edit budget. After that, every shader save also builds the glass programs again. Shader saves take the time in the table above, with or without them ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)). Low draws plain surfaces. Their maps on the first UV set draw; a map on another UV set, with a texture transform, or a thickness map is listed by the build and not drawn. See [glass, cloth and brushed metal](../../docs/meshes.md#glass-cloth-and-brushed-metal).
 - A player with no animation needs `"actions": {}`. It hops instead of walking, whatever `GAME_ACTIONS` lists.
 - `turn` is optional. The sample lists `"turn": "Turn"`, so a model without a turning clip stops the build. Remove that line and the player turns on the spot with its idle clip. A model without the robot's `Torso` and `HeadJoint` joints skips the head turn. Change the joint names in [moves.hpp](template/moves.hpp).
 
@@ -194,6 +197,17 @@ world->play(model, jumping ? "jump" : speed > 0 ? "walk" : "idle"); // Blends fo
 ```
 
 `world->stage.player(model.object)` is an [engine::animation::Player](../../engine/animation/README.md). Use it to layer clips, aim a bone, reach for a target or play a clip once.
+
+## Use your own level
+
+The project ships `levels/yard.glb`, which [yard.mjs](yard.mjs) wrote, and `"level": "yard.glb"` in `game.json`. Lay out your own in Blender with linked duplicates (Alt+D), lights and cameras, give an empty the custom property `spawn` = `player`, and export it into `levels/` with **Custom Properties**, **Cameras** and **Punctual Lights** ticked and Lighting Mode **Unitless**. In Blender 5 set each light's colour, and the sun's strength, on its Emission node in the Shader Editor, or it exports white. The build prints what the level holds:
+
+```text
+levels/yard.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras
+levels/yard.glb: Crate: 8 placements, 1 draw each
+```
+
+The player starts at the spawn point. Saving the level while `./dev` runs updates the game and keeps the player where it is. A save that cannot be used keeps the last level and shows the reason (`RS-LEVEL-INVALID`). The level's sun replaces the sun in `game.json`. Press C to look through its cameras. [Build a level in Blender](../../docs/levels.md) has the full export settings, light units and limits. Without `"level"` the game shows the tiled ground.
 
 ## Add and remove models during play
 
@@ -256,7 +270,7 @@ The importer reads ordinary Blender exports as they are.
 | Draco or Meshopt compression | Read |
 | PNG, JPEG and WebP textures | Read |
 | KTX2 textures | Read out of the box (`KHR_texture_basisu` ETC1S and UASTC) |
-| Glass, clear coat, sheen and similar material extras, lights, cameras | Not shown. The build lists them |
+| Clear coat, iridescence and similar material extras, lights, cameras | Not shown. The build lists them. Glass, sheen, specular and anisotropy draw at Medium and High, see above |
 | More than eight bones on one vertex, or another animation the game cannot play | The model stands still and the build says why |
 | Mirrored transforms, points and lines, damaged files | The build stops. The message names the file and the fix |
 

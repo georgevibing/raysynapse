@@ -6,7 +6,7 @@ Headers: `examples/starter/template/host/game.hpp`, `examples/starter/template/h
 Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStateJson`) remain in `host/world.hpp` and `host/state.hpp`.
 
 ## Free Functions, Enums and Constants
-- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6 }` — Physical positions on a US keyboard.
+- `enum class host::Key : unsigned { w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4, digit5, digit6, c }` — Physical positions on a US keyboard.
 - `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
@@ -24,7 +24,10 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
-- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky)` — Reserve the union once.
+- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 8 bytes a pixel per view.
+- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material. Removing them later keeps the scene copy until the next restart.
+- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false)` — Reserve the union once.
+- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
 - `inline void raster::select(engine::gpu::Pipeline& pipeline)`
 - `inline engine::gpu::Effects raster::effects()`
 - `inline constexpr float raster::pyramidBloom = .06f` — Bloom of every frame. The pyramid spreads a little of every light over the whole frame: at 0.06 near-black pixels rise by under 2 codes (docs/finish.md#bloom-pyramid).
@@ -103,7 +106,18 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `glm::vec3 sunToward{.5f, 1, .45f}`
 - `glm::vec3 sunLight{3.4f, 3.1f, 2.7f}`
 - `std::vector<Words> text`
-- `explicit World(const std::filesystem::path& content)` — The build imports models/*.glb and describes the scene in content/models/scene.txt.
+- `std::unique_ptr<engine::stage::Level> level` — The level game.json names, built from levels/ (docs/levels.md). Null without one.
+- `std::string levelName`
+- `engine::stage::Object ground` — The tiles. Hidden while a level is shown.
+- `std::size_t view = 0` — 0 follows the player. n shows the level's camera n. C cycles.
+- `explicit World(const std::filesystem::path& content)` — The build imports models/*.glb and levels/*.glb and describes the scene in content/models/scene.txt.
+- `void start(glm::vec3& position, float& heading) const` — Where the level starts the player: its node with the custom property spawn = "player".
+- `void light(engine::gpu::Pipeline& pipeline) const` — The level's point and spot lights.
+- `void nextView()` — C cycles from the player's camera through the cameras of the level and back.
+- `void update(const Input& input, engine::gpu::Pipeline& pipeline)` — Once a frame, after a reload or a new renderer: C picks the next camera, and the lamps go to the renderer.
+- `void look(const Input& input)`
+- `auto sync(engine::gpu::Pipeline& pipeline)` — Sends what was loaded, spawned or removed since the last call, then the level's lamps.
+- `std::optional<engine::render::Perspective> levelView(float aspect) const`
 - `static glm::mat4 placed(const Model& model, glm::vec3 position, float heading)` — Where a copy of the model stands at a position, turned around the vertical.
 - `void place(const Model& model, glm::vec3 position, float heading)`
 - `void play(const Model& model, std::string_view action, float fadeSeconds = .2f)` — Loop the clip of an action and blend into it. Call every frame with the action you want.

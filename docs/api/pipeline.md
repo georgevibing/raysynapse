@@ -47,6 +47,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
+- `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, two compute programs and 12 bytes a pixel for each view that turns it on. Requires photometric raster and engine_stage_ambient_occlusion.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
@@ -116,6 +117,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
+- `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
 - `float motionStart(unsigned firstDynamic, std::size_t drawCount) const`
 - `bool sharesHistory(Effects previous, bool reflectionsReserved = false) const` — Surface inspection replaces scene colour before the history write. reflectionsReserved: Quality::screenReflections is on, so a change of reflections (the strength) changes the scene colour smoothly and keeps history, like fog.
 
@@ -146,6 +148,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
+- `bool hasLobes() const noexcept`
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
 - `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size.

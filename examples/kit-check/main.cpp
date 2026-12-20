@@ -35,6 +35,10 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobe-occlusion.hpp"
+#include "lobe-skin.hpp"
+#include "lobe-terrain.hpp"
+#include "lobes.hpp"
 
 namespace {
 using namespace engine;
@@ -929,6 +933,79 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// Material lobes: one step per call. check.mjs --lobes --web captures each.
+// The ground steps (lobe-terrain.hpp) follow the others, with a pipeline of their own.
+const std::vector<lobecheck::GroundStep>& groundSteps() {
+    static const auto steps = lobecheck::groundSteps();
+    return steps;
+}
+// Then the GPU skinning steps (lobe-skin.hpp), with a pipeline and Stages of their own.
+const std::vector<lobecheck::SkinStep>& skinSteps() {
+    static const auto steps = lobecheck::skinSteps();
+    return steps;
+}
+// Then lobes with ambient occlusion (lobe-occlusion.hpp), in pipelines of their own.
+const std::vector<lobecheck::AoStep>& aoSteps() {
+    static const auto steps = lobecheck::occlusionSteps();
+    return steps;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
+    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size() + aoSteps().size());
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
+    return i < lobecheck::steps.size() ? lobecheck::steps[i].name
+           : i < g                     ? groundSteps().at(i - lobecheck::steps.size()).name.c_str()
+           : i < k                     ? skinSteps().at(i - g).name.c_str()
+                                       : aoSteps().at(i - k).name.c_str();
+}
+lobecheck::Check& lobes() {
+    static lobecheck::Check check("/", false);
+    return check;
+}
+std::unique_ptr<gpu::Pipeline> groundPipeline;
+lobecheck::GroundCheck& lobeGround() {
+    static lobecheck::GroundCheck check("/", false);
+    return check;
+}
+lobecheck::SkinCheck& lobeSkin() {
+    static lobecheck::SkinCheck check("/", "/robot.rig", false);
+    return check;
+}
+lobecheck::OcclusionLobes& lobeOcclusion() {
+    static lobecheck::OcclusionLobes check("/", false);
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
+    if (i < k)
+        lobeOcclusion().release();
+    if (i < lobecheck::steps.size()) {
+        lobeGround().release(groundPipeline);
+        lobeSkin().release();
+        lobes().draw(lobecheck::steps[i].setup);
+    } else if (i < g) {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeSkin().release();
+        lobeGround().draw(groundSteps().at(i - lobecheck::steps.size()).flags, groundPipeline);
+    } else if (i < k) {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeGround().release(groundPipeline);
+        lobeSkin().draw(skinSteps().at(i - g));
+    } else {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeGround().release(groundPipeline);
+        lobeSkin().release();
+        lobeOcclusion().draw(aoSteps().at(i - k));
+    }
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 // One receiver setup per page: its pipeline, frames and analytic shapes.
 extern "C" EMSCRIPTEN_KEEPALIVE int drawReceiver(int setup, int frame) try {
     static receiver::Check check("/", unsigned(setup), false);
@@ -992,6 +1069,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFog(int shot) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
+    static std::string json;
+    lobeGround().release(groundPipeline);
+    lobeSkin().release();
+    lobeOcclusion().release();
+    json = lobes().refused();
+    return json.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* receiverFrames(int setup) {
     static std::string json;
     json = receiver::Check("/", unsigned(setup), false).describe();
@@ -1050,6 +1135,84 @@ int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     }
     json << "]}\n";
     return json ? 0 : 1;
+}
+
+// Lobes with GPU skinning: the robot on a Stage, in a pipeline of its own (lobe-skin.hpp).
+int lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::SkinCheck skin(root, root / "robot.rig", debug);
+    for (const auto& step : lobecheck::skinSteps()) {
+        std::cout << step.name << std::flush;
+        skin.draw(step);
+        std::cout << ' ' << skin.pipeline->adapter() << std::endl;
+        skin.pipeline->capture(out / (step.name + ".png"));
+    }
+    skin.release();
+    lobecheck::SkinCheck::paneMask().write(out / "skin-pane.mask.ppm");
+    std::ofstream(out / "skin.json") << skin.describe();
+    return 0;
+}
+
+// Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
+int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::Check check(root, debug);
+    for (const auto& step : lobecheck::steps) {
+        std::cout << step.name << std::flush; // A crash in the step still names it.
+        check.draw(step.setup);
+        std::cout << ' ' << check.pipeline->adapter() << std::endl;
+        check.pipeline->capture(out / (std::string(step.name) + ".png"));
+        if (lobecheck::isRow(step.setup) || step.setup == lobecheck::Setup::furnace)
+            check.reference(step.setup, out / (std::string(step.name) + ".ppm"));
+    }
+    check.reference(lobecheck::Setup::row, out / "row-negative.ppm", true);
+    for (const auto setup : {lobecheck::Setup::rowExposureDim, lobecheck::Setup::rowExposureBright})
+        check.reference(setup, out / (std::string(setup == lobecheck::Setup::rowExposureDim ? "row-exposure-dim" : "row-exposure-bright") +
+                                       "-unexposed.ppm"),
+                        false, true);
+    auto slab = check.slabReference();
+    slab.colour.write(out / "slab.ppm");
+    slab.mask.write(out / "slab.mask.ppm");
+    std::ofstream(out / "slab.json") << slab.json;
+    std::ofstream(out / "slab-negative.json") << check.slabReference(1).json; // No refraction.
+    check.slabReference(0, true).colour.write(out / "slab-untinted.ppm");     // No absorption.
+    auto globe = check.globeReference(true);
+    globe.colour.write(out / "globe.ppm");
+    globe.mask.write(out / "globe.mask.ppm");
+    check.globeReference(false).colour.write(out / "globe-unbounded.ppm");
+    check.globeReference(true, false).colour.write(out / "globe-through.ppm");
+    const auto yard = check.yardReference();
+    yard.mask.write(out / "yard.mask.ppm");
+    std::ofstream(out / "yard.json") << yard.json;
+    // Lobes on a layered terrain, in a pipeline of their own.
+    check.pipeline.reset();
+    check.current.reset();
+    {
+        lobecheck::GroundCheck ground(root, debug);
+        std::unique_ptr<gpu::Pipeline> pipeline;
+        for (const auto& step : lobecheck::groundSteps()) {
+            std::cout << step.name << std::flush;
+            ground.draw(step.flags, pipeline);
+            std::cout << ' ' << pipeline->adapter() << std::endl;
+            pipeline->capture(out / (step.name + ".png"));
+        }
+        pipeline.reset();
+        ground.mask(true).write(out / "ground-terrain-first.mask.ppm");
+        ground.mask(false).write(out / "ground-lobed-first.mask.ppm");
+        ground.mask(true, lobecheck::GroundCheck::overheadView()).write(out / "ground-shadows.mask.ppm");
+        std::ofstream(out / "ground.json") << ground.describe();
+    }
+    lobeSkinMain(root, out, debug);
+    {
+        lobecheck::OcclusionLobes ao(root, debug);
+        for (const auto& step : lobecheck::occlusionSteps()) {
+            std::cout << step.name << std::flush;
+            ao.draw(step);
+            std::cout << ' ' << ao.pipeline->adapter() << std::endl;
+            ao.pipeline->capture(out / (step.name + ".png"));
+        }
+        ao.release();
+    }
+    std::ofstream(out / "refused.json") << check.refused();
+    return 0;
 }
 
 // Captures the last frame of each step, and every frame of a moving one, for occlusion.mjs.
@@ -1159,6 +1322,7 @@ int main(int argc, char** argv) try {
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
+    const bool lobes = std::ranges::find(args, "--lobes") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
     const bool options = std::ranges::find(args, "--options") != args.end();
     const bool indirect = std::ranges::find(args, "--indirect") != args.end();
@@ -1170,10 +1334,10 @@ int main(int argc, char** argv) try {
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections ||
-        int(exposure) + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --occlusion | --options | --indirect | --fog [--games] | "
+        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --terrain | --receiver | --reflections] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
@@ -1181,6 +1345,8 @@ int main(int argc, char** argv) try {
     const auto root = fs::absolute(argv[0]).parent_path();
     if (exposure)
         return exposureMain(root, out, debug);
+    if (lobes)
+        return lobesMain(root, out, debug);
     if (occlusion)
         return occlusionMain(root, out, debug);
     if (options) {

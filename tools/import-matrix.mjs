@@ -27,6 +27,7 @@ import { compressTexture } from '@gltf-transform/functions';
 import draco3d from 'draco3dgltf';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { PNG } from 'pngjs';
+import { LevelError, importLevel, levelFailure, levelReport } from '../engine/animation/level.mjs';
 import { importModel } from '../engine/animation/model.mjs';
 import {
   failure,
@@ -37,6 +38,7 @@ import {
   report,
 } from '../engine/animation/model-report.mjs';
 import { encodeKtx2, ensureBasisEncoder } from '../engine/assets/basis.mjs';
+import { LOBE_TAG, LOBE_VERSION, readLobeChunk } from '../engine/assets/lobes.mjs';
 import { packGlb } from '../examples/model-viewer/web/pack-glb.mjs';
 
 export const SUPPORT_DOC_PATH = resolve(import.meta.dirname, '../docs/import-support.md');
@@ -69,6 +71,17 @@ export function deriveGameStatus({ result, error }) {
   if (result.frozen) return 'Frozen with note';
   if ((result.dropped ?? []).length > 0) return 'Dropped with note';
   if ((result.leftOut ?? []).length > 0) return 'Listed, not drawn';
+  return 'Supported';
+}
+
+// The status of the same file imported as a level (engine/animation/level.mjs). A level keeps
+// lights and cameras, refuses skinned meshes and keeps animated nodes where they stand.
+export function deriveLevelStatus({ levelResult, levelError }) {
+  if (levelError) return 'Stopped by name';
+  if (levelResult.models.some((m) => m.frozen)) return 'Frozen with note';
+  if (levelResult.models.some((m) => m.dropped.length > 0)) return 'Dropped with note';
+  if (levelResult.leftOut.length > 0) return 'Listed, not drawn';
+  if (levelResult.notes.length > 0) return 'Stands still with note';
   return 'Supported';
 }
 
@@ -136,6 +149,15 @@ export function assertFullReportParity(entryId, { foreseeResult, foreseeText, re
   }
 }
 
+// Rows where a level differs from a model. Every other row has the game status.
+export const EXPECTED_LEVEL = Object.freeze({
+  'morph-targets-animated': 'Dropped with note',
+  'skin-six-influences': 'Stopped by name',
+  'skin-nine-influences': 'Stopped by name',
+  cameras: 'Supported',
+  'lights-punctual': 'Supported',
+});
+
 export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
   'emissive-texture': 'Preview with warning',
   'emissive-texture-uv-mismatch': 'Preview with warning',
@@ -157,7 +179,7 @@ export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
   'lights-punctual': 'Preview with warning',
   'emissive-strength': 'Supported',
   clearcoat: 'Preview with warning',
-  'material-lobes-out-of-scope': 'Preview with warning',
+  'material-lobes': 'Supported',
   'unknown-required-extension': 'Stopped by name',
   'unknown-optional-extension': 'Preview with warning',
 });
@@ -286,13 +308,34 @@ export function decodeScenePack(buf, startOffset = 0) {
     }
     textures.push({ name, width, height, format, levels, mips });
   }
+  // The extension table: the LOBE chunk (version 1) sets the material lobes, as the C++ reader
+  // does. Other optional chunks are skipped and counted.
+  const extensions = [];
+  let skippedOptionalExtensions = 0;
   if (version >= 2) {
+    assert(pos + 4 <= bytes.byteLength, 'Truncated extension count');
     const extCount = u32();
     for (let i = 0; i < extCount; ++i) {
-      pos += 4; // tag
-      assert(u32() >= 1, 'Invalid extension chunk version');
-      assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      pos += u32();
+      assert(pos + 16 <= bytes.byteLength, 'Truncated extension chunk header');
+      const tag = bytes.subarray(pos, pos + 4).toString('latin1');
+      pos += 4;
+      const chunkVersion = u32();
+      assert(chunkVersion >= 1, 'Invalid extension chunk version');
+      const flags = u32();
+      assert.equal(flags & ~1, 0, 'Unsupported extension chunk flags');
+      const byteLength = u32();
+      assert(pos + byteLength <= bytes.byteLength, `Extension '${tag}' is truncated`);
+      const payload = bytes.subarray(pos, pos + byteLength);
+      pos += byteLength;
+      extensions.push({ tag, version: chunkVersion, flags, byteLength });
+      if (tag === LOBE_TAG && chunkVersion === LOBE_VERSION) {
+        assert(!extensions.slice(0, -1).some((e) => e.tag === LOBE_TAG && e.version === LOBE_VERSION), 'Repeated LOBE chunk');
+        for (const { material, lobes } of readLobeChunk(payload, materials.length, textures.length))
+          materials[material].lobes = lobes;
+      } else {
+        assert.equal(flags & 1, 0, `Required extension '${tag}' v${chunkVersion} is not supported`);
+        ++skippedOptionalExtensions;
+      }
     }
   }
   assert.equal(pos, bytes.byteLength, 'Unexpected trailing bytes in decoded pack');
@@ -308,6 +351,8 @@ export function decodeScenePack(buf, startOffset = 0) {
     vertices,
     indices,
     textures,
+    extensions,
+    skippedOptionalExtensions,
   };
 }
 
@@ -416,7 +461,9 @@ export function decodeRigPack(buf) {
       pos += 4; // tag
       assert(u32() >= 1, 'Invalid extension chunk version');
       assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
-      pos += u32();
+      // Read the length first: `pos += u32()` would add it to the offset before the read.
+      const length = u32();
+      pos += length;
     }
   }
   const scene = decodeScenePack(bytes, pos);
@@ -1164,11 +1211,11 @@ export const IMPORT_MATRIX = [
     },
   },
   {
-    id: 'material-lobes-out-of-scope',
+    id: 'material-lobes',
     feature: '`KHR_materials_transmission`, `KHR_materials_sheen`, `KHR_materials_anisotropy`',
-    status: 'Listed, not drawn',
-    behavior: 'Base PBR imports cleanly; both viewer and game list `see-through glass`, `sheen`, `brushed highlights` by name as not shown.',
-    renderable: false,
+    status: 'Supported',
+    behavior: 'Drawn with `Quality::lobes`: both importers write the same optional `LOBE` chunk (version 1) in the `SCENE002` extension table, and a reader without it draws the base material.',
+    renderable: true,
     async buildGlb(dir) {
       const { doc, material } = makeQuadDoc('LobesPanel');
       material.setExtension('KHR_materials_transmission', doc.createExtension(KHRMaterialsTransmission).createTransmission().setTransmissionFactor(0.7));
@@ -1178,12 +1225,16 @@ export const IMPORT_MATRIX = [
       await (await createIO()).write(file, doc);
       return file;
     },
-    verify({ result, foreseeResult, foreseeText, gameText }) {
-      for (const label of ['see-through glass', 'sheen', 'brushed highlights']) {
-        assert.ok(result.leftOut.includes(label), `Missing ${label} in game leftOut`);
-        assert.ok(foreseeResult.leftOut.includes(label), `Missing ${label} in viewer leftOut`);
-        assert.ok(foreseeText.some((l) => l.includes(label)));
-        assert.ok(gameText.some((l) => l.includes(label)));
+    verify({ outPath, result, foreseeResult, viewerPack }) {
+      assert.deepEqual(result.leftOut, []);
+      assert.deepEqual(foreseeResult.leftOut, []);
+      for (const bytes of [readFileSync(outPath), Buffer.from(viewerPack.bytes)]) {
+        const pack = decodeScenePack(bytes);
+        assert.deepEqual(pack.extensions.map(({ tag, version, flags }) => [tag, version, flags]), [['LOBE', 1, 0]]);
+        assert.equal(pack.skippedOptionalExtensions, 0);
+        const lobes = pack.materials[0].lobes;
+        assert.ok(Math.abs(lobes.transmission - 0.7) < 1e-6 && Math.abs(lobes.sheenRoughness - 0.4) < 1e-6 &&
+          Math.abs(lobes.anisotropy - 0.6) < 1e-6, JSON.stringify(lobes));
       }
     },
   },
@@ -1312,6 +1363,24 @@ export async function runMatrixEntry(entry, dir) {
     `${entry.id}: derived browser viewer status '${derivedBrowserPreview}' disagrees with expected '${expectedBrowserPreview}'`,
   );
 
+  // The same file as a level. Lights and cameras are kept there.
+  let levelResult = null;
+  let levelError = null;
+  try {
+    levelResult = await importLevel(glbPath, join(dir, `${entry.id}.level`), { name: displayName });
+  } catch (err) {
+    levelError = err;
+  }
+  if (levelError && !(levelError instanceof LevelError)) throw levelError;
+  const derivedLevel = deriveLevelStatus({ levelResult, levelError });
+  assert.equal(
+    derivedLevel,
+    EXPECTED_LEVEL[entry.id] ?? derivedStatus,
+    `${entry.id}: derived level status '${derivedLevel}' disagrees with expected '${EXPECTED_LEVEL[entry.id] ?? derivedStatus}'`,
+  );
+  const levelText = levelError ? levelFailure(displayName, levelError) : levelReport(displayName, levelResult);
+  if (levelError) assert.match(levelText[0], new RegExp(displayName.replaceAll('.', '\\.')), `${entry.id}: the level refusal names the file`);
+
   // Full viewer ("In a game") vs game importer report parity (I6).
   assertFullReportParity(entry.id, { foreseeResult, foreseeText, result, error, gameText });
 
@@ -1333,6 +1402,10 @@ export async function runMatrixEntry(entry, dir) {
     viewerError,
     derivedStatus,
     derivedBrowserPreview,
+    levelResult,
+    levelError,
+    levelText,
+    derivedLevel,
   });
   return {
     glbPath,
@@ -1347,6 +1420,10 @@ export async function runMatrixEntry(entry, dir) {
     viewerError,
     derivedStatus,
     derivedBrowserPreview,
+    levelResult,
+    levelError,
+    levelText,
+    derivedLevel,
   };
 }
 
@@ -1372,15 +1449,16 @@ export function renderSupportMarkdown(measured = null) {
     '',
     '## Feature matrix',
     '',
-    '| Fixture ID | glTF 2.0 feature | Game status | Browser viewer drop (`pack-glb.mjs`) | Viewer and game behavior |',
-    '| --- | --- | --- | --- | --- |',
+    '| Fixture ID | glTF 2.0 feature | Game status | In a level (`level.mjs`) | Browser viewer drop (`pack-glb.mjs`) | Viewer and game behavior |',
+    '| --- | --- | --- | --- | --- | --- |',
   ];
   for (const row of IMPORT_MATRIX) {
     const live = measured?.get(row.id);
     const gameStatus = live?.derivedStatus ?? row.status;
     const browserStatus = live?.derivedBrowserPreview ?? EXPECTED_BROWSER_PREVIEW[row.id];
+    const levelStatus = live?.derivedLevel ?? EXPECTED_LEVEL[row.id] ?? row.status;
     lines.push(
-      `| \`${row.id}\` | ${row.feature} | **${gameStatus}** | **${browserStatus}** | ${row.behavior} |`,
+      `| \`${row.id}\` | ${row.feature} | **${gameStatus}** | **${levelStatus}** | **${browserStatus}** | ${row.behavior} |`,
     );
   }
   lines.push(
@@ -1388,6 +1466,7 @@ export function renderSupportMarkdown(measured = null) {
     '## Notes',
     '',
     '- **Game vs browser viewer drop differences:** The browser viewer prints **In a game** at the top of its **Import report** using `foreseeLines` from `engine/animation/model-report.mjs`, which matches the game importer (`engine/animation/model.mjs`) on every row above (refusals, clips, notes, dropped items and left-out features). Its in-page static drop preview (`pack-glb.mjs`) does not bundle Draco, Meshopt or WebP decoders (refusing `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name), warns on `emissiveTexture` while drawing the constant `emissiveFactor`, and draws skins/morphs in rest pose. Compile with `node engine/animation/model.mjs` or the starter build to preview and ship those features.',
+    '- **In a level:** The same file imported with `node engine/animation/level.mjs` (see [Build a level in Blender](levels.md)). A level keeps `KHR_lights_punctual` lights and cameras, so those rows are supported there. It refuses a skinned mesh by name: export characters as models. An animated node stands where the file puts it and the report names it.',
     '- **KTX2 offline builds:** KTX2 fixtures (`ktx2-etc1s`, `ktx2-uastc`) use the pinned Basis Universal `v1_50_0_2` Wasm transcoder cached under `out/tools/basis-1.50.0.2/` (or `RAYSYNAPSE_BASIS_DIR`). Run `node engine/assets/basis.mjs --fetch` once while online to exercise them locally; default builds and tests never require the network.',
     '- **Material sidecars:** Scalar clear coat (`KHR_materials_clearcoat`), anisotropy (`KHR_materials_anisotropy`) and unlit mode (`KHR_materials_unlit`) are supported through [material sidecars](../engine/materials/README.md#gltf-sidecars) (`engine/materials/from-gltf.mjs`). Full shader lobes for transmission, sheen and anisotropy are tracked in a separate task and remain listed as not drawn in stock model packs.',
     '',

@@ -153,9 +153,25 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     specular=lerp(specular,reflectSpecular.rgb,reflectSpecular.a);
 #endif
     float3 single,multiple;
+#ifdef LOBES
+    // Coloured F0 and F90 = specular strength. Transmission takes its share of the diffuse.
+    float3 f0=lerp(lobeF0(s.lobe),pigment,s.metal);
+    single=f0*(table.x-table.y)+lerp(s.lobe.specular,1.,s.metal)*table.y;
+    float3 repeat=(1-table.x)*(f0+(1-f0)/21);
+    multiple=single*repeat/max(float3(1e-5),1-repeat);
+    float3 transmission=saturate(1-single-multiple)*(1-s.metal)*(1-s.lobe.transmission);
+#else
     envWeights(lerp(float3(.04),pigment,s.metal),table.xy,single,multiple);
     float3 transmission=saturate(1-single-multiple)*(1-s.metal);
+#endif
     float3 base=specular*single+diffuse*(multiple+pigment*transmission);
+#ifdef LOBES
+    [branch] if(max3(s.lobe.sheen)>0) {
+        // The broad sheen lobe sees the irradiance about the normal.
+        float e=sheenAlbedoAt(nv,s.lobe.sheenRough);
+        base=diffuse*s.lobe.sheen*(e/max(1.,e))+base*max(0.,1-max3(s.lobe.sheen)*e);
+    }
+#endif
     [branch] if(a.detail.z>0) {
         float coatRough=max(.1432,rough*.76916);
         float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough);

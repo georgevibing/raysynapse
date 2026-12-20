@@ -19,7 +19,7 @@ class MyGame final : public host::Game {
 
     gpu::Config config;
     std::filesystem::path content;
-    std::unique_ptr<host::World> world; // The ground and every .glb in models/, as game.json arranges them.
+    std::unique_ptr<host::World> world; // The ground or the level, and every .glb in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
     host::Overlay hud;
@@ -33,7 +33,7 @@ class MyGame final : public host::Game {
     materials::Environment sky = host::makeSky(); // Lights the shadows. The renderer reads it while it draws.
     std::unique_ptr<gpu::Pipeline> pipeline;
 
-    gpu::Quality quality() const { return raster::prepared(sky); }
+    gpu::Quality quality() const { return raster::prepared(sky, world->stage.scene()); }
     render::Perspective camera(float aspect) const {
         const vec3 eye = position + vec3(0, 2.1f, 4.2f), target = position + vec3(0, .85f, 0);
         return {eye, glm::normalize(target - eye), .75f, aspect, .05f, 120};
@@ -44,6 +44,7 @@ class MyGame final : public host::Game {
         : config(config), content(content), world(std::make_unique<host::World>(content)),
           hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         raster::select(*pipeline);
+        world->start(position, heading); // The level's node with spawn = "player", if it has one.
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -54,7 +55,7 @@ class MyGame final : public host::Game {
     void reload(host::Saved saved) override {
         world->reload(content, saved != host::Saved::values); // Unchanged models keep their copies.
         std::erase_if(copies, [&](auto copy) { return !world->stage.alive(copy); }); // Gone with the model they copied.
-        if (saved == host::Saved::shaders)
+        if (saved == host::Saved::shaders || raster::needsLobes(*pipeline, world->stage.scene()))
             controls.reload(pipeline, *world, config, sky);
     }
     // Kept when a C++ edit restarts the game. Add what your game must not lose.
@@ -77,6 +78,7 @@ class MyGame final : public host::Game {
         choose(host::Key::digit1, looks::standard);
         choose(host::Key::digit2, looks::toon);
         choose(host::Key::digit3, looks::third(look));
+        world->update(input, *pipeline); // The level: C picks its cameras in turn, and its lamps light.
 
         // Backtick flies the camera. Press it again to return.
         const bool flying = flight.update(input, seconds, camera(1));
@@ -127,7 +129,7 @@ class MyGame final : public host::Game {
         const auto light = raster::lighting(*world);
         const auto effects = raster::frame(position, controls.motionFilter, controls.output, *pipeline);
         const float aspect = float(width) / float(height);
-        auto shot = flight.active() ? flight.camera(aspect) : camera(aspect);
+        auto shot = flight.active() ? flight.camera(aspect) : world->levelView(aspect).value_or(camera(aspect));
         // Keep at least the horizontal field of a 3:5 window as the player turns.
         if (aspect < .6f)
             shot.fovY = 2 * std::atan(.6f * std::tan(shot.fovY * .5f) / aspect);

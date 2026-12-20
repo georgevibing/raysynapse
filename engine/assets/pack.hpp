@@ -209,6 +209,7 @@ class Reader {
         read(dst.data(), dst.size() * sizeof(T));
     }
 
+    [[nodiscard]] uint64_t left() const { return remaining; }
     void finish() const { require(remaining == 0, "Trailing data in asset pack"); }
 };
 

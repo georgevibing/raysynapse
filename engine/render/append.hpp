@@ -62,10 +62,14 @@ inline void checkStatic(const Scene& scene, int parent, std::vector<glm::mat4>& 
     for (auto index : scene.indices)
         if (index >= scene.vertices.size())
             throw std::invalid_argument("Invalid static vertex reference");
-    for (const auto& material : scene.materials)
+    for (const auto& material : scene.materials) {
         for (const auto map : {material.albedo, material.normal, material.orm})
             if (map >= 0 && static_cast<std::size_t>(map) >= scene.textures.size())
                 throw std::invalid_argument("Invalid static texture reference");
+        for (const auto map : material.lobes.maps())
+            if (map >= 0 && static_cast<std::size_t>(map) >= scene.textures.size())
+                throw std::invalid_argument("Invalid static texture reference");
+    }
 }
 } // namespace detail
 
@@ -112,10 +116,14 @@ inline StaticRange appendStatic(Scene& host, Scene&& attachment, int parent = -1
     }
     for (auto& index : attachment.indices)
         index += r.firstVertex;
-    for (auto& material : attachment.materials)
+    for (auto& material : attachment.materials) {
         for (auto* slot : {&material.albedo, &material.normal, &material.orm})
             if (*slot >= 0)
                 *slot += static_cast<int>(r.firstTexture);
+        for (auto* slot : material.lobes.mapSlots())
+            if (*slot >= 0)
+                *slot += static_cast<int>(r.firstTexture);
+    }
 
     const auto transfer = [](auto& dst, auto& src) {
         if (!dst.capacity())

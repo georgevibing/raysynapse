@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Keep a running game in step with the files of its project. Started by ./dev.
-//   models/*.glb, game.json, shaders/*.slang   imported or compiled again and shown in the running game
+//   models/*.glb, levels/*.glb, game.json, shaders/*.slang   imported or compiled again and shown in the running game
 //   *.cpp, *.hpp, host/, fonts/, CMakeLists.txt built again, then the game restarts where it was
 // A save that cannot be used leaves the game as it was and puts the reason on screen.
 import { spawn } from 'node:child_process';
@@ -17,7 +17,7 @@ import { builtProgram } from './package.mjs';
 //   null       nothing to do
 export function classify(path) {
   if (/^(out|dist|\.raysynapse|\.git|node_modules)(\/|$)/.test(path) || /(^|\/)[.~#][^/]*$|~$|\.(tmp|swp|bak|blend1?)$/i.test(path)) return null;
-  if (path === 'game.json' || /^models\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
+  if (path === 'game.json' || /^(models|levels)\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
   if (/\.(cpp|hpp|h|c|cc|cxx|ixx)$/i.test(path) || /^host\//.test(path) || /^fonts\//.test(path) || path === 'CMakeLists.txt' || path === 'raysynapse.json') return 'code';
   return null;
 }
@@ -245,7 +245,7 @@ export async function develop({ project, folder, player, web, port, extra, make,
     const saved = since(batch);
     // Adding or removing a GLB changes CMake's glob. Reconfiguring the browser toolchain
     // alone can take over a second. Keep shader edits and older templates on the build path.
-    const modelsOnly = [...batch.keys()].every((path) => path === 'game.json' || path.startsWith('models/'));
+    const modelsOnly = [...batch.keys()].every((path) => path === 'game.json' || path.startsWith('models/') || path.startsWith('levels/'));
     const result = modelsOnly && existsSync(actions)
       ? await refreshModels(project, join(live, 'imports'), join(installed, 'models'), readFileSync(actions, 'utf8'), imports, log, batch)
       : await make(targets);

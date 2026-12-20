@@ -204,7 +204,7 @@ std::shared_ptr<Bindings> Geometry::replacePlanned(Context& context,
                                                    std::shared_ptr<Bindings> next,
                                                    [[maybe_unused]] ID3D12QueryHeap* start) const {
     if (originals.size() != materialOffset.size() || materialOffset.empty() ||
-        materialOffset.front() != prefix || plan.table.size() != originals.size() * 3 ||
+        materialOffset.front() != prefix || stride != 3 || plan.table.size() != originals.size() * 3 ||
         plan.table.size() > UINT32_MAX - prefix)
         throw std::logic_error("Unexpected replacement descriptor layout");
     if (!next)
@@ -257,11 +257,13 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     if (layout.reserved > limit || layout.images.size() > limit - layout.reserved)
         throw std::invalid_argument("Descriptor layout too large");
     const auto first = layout.reserved + static_cast<UINT>(layout.images.size());
+    stride = layout.lobes.empty() ? 3 : 9;
     if (materials.empty() || materials.size() != scene.materials.size() ||
-        materials.size() > (limit - first) / 3)
+        (!layout.lobes.empty() && layout.lobes.size() != materials.size()) ||
+        materials.size() > (limit - first) / stride)
         throw std::invalid_argument("Invalid material bindings");
     heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                first + static_cast<UINT>(materials.size()) * 3);
+                first + static_cast<UINT>(materials.size()) * stride);
     Upload uploader(context);
     const auto vertexBytes = std::as_bytes(std::span(scene.vertices));
     const auto indexBytes = std::as_bytes(std::span(scene.indices));
@@ -306,10 +308,14 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
         twoSided.push_back(scene.materials[i].doubleSided);
         for (const auto texture : materials[i])
             bind(next++, texture);
+        if (stride == 9)
+            for (const auto texture : layout.lobes[i])
+                bind(next++, texture);
     }
     tableFirst = first;
     tableEnd = next;
     maps.assign(materials.begin(), materials.end());
+    lobeMaps.assign(layout.lobes.begin(), layout.lobes.end());
     context.diagnostics();
 }
 
@@ -343,7 +349,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         throw std::invalid_argument("A scene can only grow under its device");
     if (vertexBytes > UINT32_MAX || indexBytes > UINT32_MAX)
         throw std::length_error("Scene vertices or indices exceed the 4 GiB buffer limit");
-    if (scene.materials.size() > (limit - tableFirst) / 3)
+    if (scene.materials.size() > (limit - tableFirst) / stride)
         throw std::length_error("Scene materials exceed the descriptor limit of this device");
     // Appended elements that are not listed stay unwritten until a later edit lists them.
     const auto inside = [](std::span<const render::SceneEdit::Range> ranges, size_t count) {
@@ -361,6 +367,8 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         if (!replaced[id])
             throw std::invalid_argument("List every appended texture");
     const auto bindings = render::boundMaterials(scene);
+    const auto lobeBindings = stride == 9 ? render::boundLobeMaps(scene) : std::vector<render::LobeMaps>{};
+    const auto texture = [&](UINT m, UINT j) { return j < 3 ? bindings[m][j] : lobeBindings[m][j - 3]; };
 
     // Allocate everything that can fail first. Nothing the frames read has changed yet.
     SceneChange result;
@@ -399,7 +407,9 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     for (UINT m = 0; m < bindings.size(); ++m) {
         const bool known = m < maps.size();
         if (known && bindings[m] == maps[m] &&
-            std::ranges::none_of(bindings[m], [&](unsigned id) { return replaced[id] != 0; }))
+            std::ranges::none_of(bindings[m], [&](unsigned id) { return replaced[id] != 0; }) &&
+            (stride == 3 || (lobeBindings[m] == lobeMaps[m] &&
+                             std::ranges::none_of(lobeBindings[m], [&](unsigned id) { return replaced[id] != 0; }))))
             continue;
         if (known)
             leaving.push_back({serial, {}, {}, offsets[m], 0});
@@ -408,7 +418,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
             spare.pop_back();
         } else {
             offsets[m] = end;
-            end += 3;
+            end += stride;
         }
         result.materials.push_back(m);
     }
@@ -481,13 +491,14 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
             result.materials[m] = m;
     }
     for (const auto m : result.materials)
-        for (UINT j = 0; j < 3; ++j)
-            context.gpu->CreateShaderResourceView(textures.at(bindings[m][j]).Get(), nullptr,
+        for (UINT j = 0; j < stride; ++j)
+            context.gpu->CreateShaderResourceView(textures.at(texture(m, j)).Get(), nullptr,
                                                   heap.cpu(offsets[m] + j));
     materialOffset = std::move(offsets);
     spareTables = std::move(spare);
     tableEnd = end;
     maps = bindings;
+    lobeMaps = lobeBindings;
     twoSided.resize(maps.size());
     for (size_t m = 0; m < maps.size(); ++m)
         twoSided[m] = scene.materials[m].doubleSided;

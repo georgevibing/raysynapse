@@ -683,6 +683,7 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const driftedDir = temporary(t);
   const patchedImport = importSrc
     .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
+    .replaceAll("'../../engine/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/level.mjs')).href))
     .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
     .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
     .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");
@@ -922,6 +923,7 @@ test('cli-output.schema.json validates complete success shapes for every command
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },
     lights: { sky: [0.3, 0.45, 0.7], sun: { direction: [0.415, 0.83, 0.373], radiance: [3.4, 3.1, 2.7] }, localCount: 0 },
+    level: null,
     objects: [
       { handle: '0:0', name: 'ground', model: 'ground', position: [0, 0, 0], yaw: 0, scale: [1, 1, 1], visible: true, clip: null, graphState: null },
       { handle: '1:0', name: 'player', model: 'robot.pack', position: [0, 0, -8], yaw: 3.14159265, scale: [0.7619, 0.7619, 0.7619], visible: true, clip: null, graphState: 'move' },

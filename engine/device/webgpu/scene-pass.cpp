@@ -355,7 +355,30 @@ void ScenePass::upload(const wgpu::Texture& dest, const render::Texture& src, un
 
 BindGroupLayout ScenePass::layout(std::initializer_list<BindGroupLayoutEntry> entries) const {
     BindGroupLayoutDescriptor d{.entryCount = entries.size(), .entries = entries.begin()};
-    return gpu.CreateBindGroupLayout(&d);
+    auto made = gpu.CreateBindGroupLayout(&d);
+    unsigned textures = 0;
+    for (const auto& e : entries)
+        textures += e.texture.sampleType == TextureSampleType::Float || e.texture.sampleType == TextureSampleType::Depth ||
+                    e.texture.sampleType == TextureSampleType::UnfilterableFloat ||
+                    e.texture.sampleType == TextureSampleType::Sint || e.texture.sampleType == TextureSampleType::Uint;
+    sampledCounts[made.Get()] = textures;
+    unsigned buffers = 0;
+    for (const auto& e : entries)
+        buffers += e.buffer.type == BufferBindingType::Storage || e.buffer.type == BufferBindingType::ReadOnlyStorage;
+    storageCounts[made.Get()] = buffers;
+    return made;
+}
+unsigned ScenePass::storageBuffers(const BindGroupLayout& layout) const {
+    const auto found = storageCounts.find(layout.Get());
+    if (found == storageCounts.end())
+        throw std::logic_error("A bind group layout the scene pass did not create");
+    return found->second;
+}
+unsigned ScenePass::sampledTextures(const BindGroupLayout& layout) const {
+    const auto found = sampledCounts.find(layout.Get());
+    if (found == sampledCounts.end())
+        throw std::logic_error("A bind group layout the scene pass did not create");
+    return found->second;
 }
 PipelineLayout ScenePass::pipelineLayout(std::initializer_list<BindGroupLayout> layouts) const {
     PipelineLayoutDescriptor d{.bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.begin()};
@@ -628,6 +651,8 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
                 active = side;
             }
             pass.SetBindGroup(1, m.maps);
+            if (m.lobes)
+                pass.SetBindGroup(3, m.lobes);
         },
         [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
             if (active == 2)

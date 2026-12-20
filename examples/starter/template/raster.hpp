@@ -4,6 +4,8 @@
 
 #include <engine/device/pipeline.hpp>
 
+#include <algorithm>
+
 namespace raster {
 // Set true to reserve both profiles at startup and switch with Enter.
 inline constexpr bool switchQuality = false;
@@ -68,11 +70,25 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.screenReflections = level().reflections;
     return q;
 }
+// Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
+// Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
+// about 8 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
+inline bool wantsLobes(const engine::render::Scene& scene) {
+    return !switchQuality &&
+           std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
+}
+// True when a model saved while the game runs brings the first lobed material. The game then
+// starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
+// the scene copy until the next restart.
+inline bool needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
+    return !pipeline.hasLobes() && wantsLobes(scene);
+}
 
 // Reserve the union once. Cascaded levels use their page viewport and share the larger
 // fallback sun map. A level without cascades uses the small map directly.
-inline engine::gpu::Quality prepared(const engine::materials::Environment& sky) {
+inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false) {
     auto q = quality(sky);
+    q.lobes = lobes;
     q.shaders = looks::shaders;
 #ifdef ENGINE_STUDIO_BENCHMARK
     q.benchmark = true;
@@ -88,7 +104,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky) 
     }
     // With these opt-ins use one sun map. Enabling the extra Enter profile as well
     // produces the engine's named refusal instead of silently turning an effect off.
-    const bool single = q.ambientOcclusion || q.screenReflections || q.fogTile;
+    const bool single = q.lobes || q.ambientOcclusion || q.screenReflections || q.fogTile;
     q.shadowResolution = single && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
     if (switchQuality)
         q.alternateRaster = fine;
@@ -97,11 +113,15 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky) 
     return q;
 }
 
+inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
+    return prepared(sky, wantsLobes(scene));
+}
+
 inline void select(engine::gpu::Pipeline& pipeline) {
     auto profile = pipeline.rasterProfile();
     if constexpr (!switchQuality) {
         const auto q = [](const Level& l) { return l.occlusion.enabled || l.reflections || l.fogTile; };
-        if (!std::ranges::any_of(levels, q))
+        if (!pipeline.hasLobes() && !std::ranges::any_of(levels, q))
             profile.shadowResolution = cascades() ? levels[2].shadowMap : levels[0].shadowMap;
     }
     pipeline.selectRaster(profile, level().cascades, level().sunDistance, cascades() ? level().pageSize : 0);
@@ -139,6 +159,7 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
                                   engine::gpu::Pipeline& pipeline) {
     auto fx = effects();
     fx.center = player;
+    fx.disableLobes = pipeline.hasLobes() && host::preset == host::Preset::low;
     fx.extent = 12;
     fx.bias = .01f;
     fx.indirect = fx.bounceRadius = 0;
@@ -188,7 +209,7 @@ struct Controls {
     }
     void reload(std::unique_ptr<engine::gpu::Pipeline>& pipeline, host::World& world, const engine::gpu::Config& config,
                 const engine::materials::Environment& sky) {
-        host::restartRenderer(pipeline, world, config, [&] { return prepared(sky); });
+        host::restartRenderer(pipeline, world, config, [&] { return prepared(sky, world.stage.scene()); });
         output.configured = nullptr;
         select(*pipeline);
     }

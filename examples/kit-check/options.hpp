@@ -8,8 +8,8 @@
 
 namespace optioncheck {
 using namespace engine;
-enum Feature : unsigned { fog, occlusionField, reflections, indirect, cascades, terrain, count };
-inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain"};
+enum Feature : unsigned { fog, occlusionField, reflections, indirect, cascades, terrain, lobes, count };
+inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes"};
 struct Pair {
     unsigned first, second;
     std::string name;
@@ -30,6 +30,7 @@ struct Check {
         q.ambientOcclusion = pair.has(occlusionField);
         q.screenReflections = pair.has(reflections);
         q.indirectSurfaces = pair.has(indirect);
+        q.lobes = pair.has(lobes);
         if (pair.has(cascades)) {
             q.sunCascades = 3;
             q.sunDistance = 32;
@@ -94,6 +95,12 @@ struct Check {
         auto q = quality(pair);
         auto& scene = room.scene;
         scene.materials[scene.draws[room.ballNode].material].shader = q.shaders.empty() ? -1 : 0;
+        auto& pane = scene.materials[scene.draws[room.boxNode].material];
+        pane.lobes = {};
+        if (q.lobes) {
+            pane.lobes.transmission = .7f;
+            pane.lobes.specular = .6f;
+        }
         scene.materials[room.groundMaterial].shader = pair.has(terrain) ? 1 : -1;
         scene.nodes[room.floorNode].visible = !pair.has(terrain);
         for (int id : room.groundShown)
@@ -134,6 +141,10 @@ struct Check {
                 if (pipeline->rasterProfile() != next)
                     throw std::runtime_error("Wrong raster profile after switch");
             }
+            // Exercise plain, lobed and restored materials without re-creating the pipeline.
+            fx.disableLobes = q.lobes && k >= 2 && k < 4;
+            if (q.lobes && (k == 2 || k == 4))
+                pipeline->reset();
             const auto pose = glm::translate(glm::mat4(1), glm::vec3(-.03f * k, 0, 0));
             if (!skin->setPalette(0, std::span(&pose, 1)))
                 throw std::runtime_error("Palette rejected");

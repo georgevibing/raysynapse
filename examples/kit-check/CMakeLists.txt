@@ -28,6 +28,7 @@ engine_stage_reflections(kit-check) # kit-check --reflections: screen-space refl
 engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
+engine_stage_lobes(kit-check) # The material lobe check (--lobes).
 engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
@@ -40,12 +41,27 @@ endif()
 if(MSVC)
     target_compile_options(kit-check PRIVATE /W4 /utf-8)
 endif()
+# The lobe check's GPU skinning steps pose the starter robot (requires pnpm install).
+find_program(KIT_CHECK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(robot "${CMAKE_CURRENT_BINARY_DIR}/robot.rig")
+add_custom_command(OUTPUT "${robot}"
+    COMMAND "${KIT_CHECK_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${starter}/models/robot.glb" "${robot}"
+    DEPENDS "${starter}/models/robot.glb" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/animation/pack.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/gltf.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
+    COMMENT "Packing the starter robot for kit-check --lobes"
+    VERBATIM)
+add_custom_target(kit-check-robot DEPENDS "${robot}")
+add_dependencies(kit-check kit-check-robot)
 if(EMSCRIPTEN)
     target_link_options(kit-check PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
         -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry -sEXPORTED_RUNTIME_METHODS=UTF8ToString
-        "SHELL:--preload-file \"${starter}/fonts@/fonts\"")
+        "SHELL:--preload-file \"${starter}/fonts@/fonts\"" "SHELL:--preload-file \"${robot}@/robot.rig\"")
+    set_property(TARGET kit-check APPEND PROPERTY LINK_DEPENDS "${robot}")
     configure_file(index.html "${folder}/index.html" COPYONLY)
 else()
     add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
         "${starter}/fonts" "${folder}/fonts" VERBATIM)
+    add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${robot}" "${folder}/robot.rig" VERBATIM)
 endif()

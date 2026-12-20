@@ -2,19 +2,23 @@
 // Import one GLB for a game. The model import itself is the renderer's, shared with the
 // viewer. See engine/animation/model.mjs. This file adds the game's own rules.
 //   node import.mjs model.glb model.pack [--project folder]
+//   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ImportError, failure, importModel, report } from '../../engine/animation/model.mjs';
+import { importLevel, levelFailure, levelReport } from '../../engine/animation/level.mjs';
 import { coded } from './errors.mjs';
 import { GAME_RULES } from './game-schema.mjs';
 
 export * from '../../engine/animation/model.mjs';
+export { levelReport } from '../../engine/animation/level.mjs';
 
 // game.json describes the game without code. Everything but the player is optional.
 //   "player"     the model you play and the clip each action plays
+//   "level"      a .glb in levels/ with scenery, lights, cameras and where the player starts
 //   "scene"      sky colour, sun, and where scenery stands
 //   "materials"  values that replace those in a model's file
 //   "text"       lines on screen
@@ -57,6 +61,7 @@ export function readGame(project, rules = GAME_RULES) {
   only(player, '"player"', R.playerKeys);
   if (typeof actions !== 'object' || actions === null || Array.isArray(actions) || Object.entries(actions).some(([action, clip]) => !/^[\w-]{1,32}$/.test(action) || typeof clip !== 'string' || !clip))
     fail('RS-IMPORT-GAME-VALUE', 'In game.json "player.actions" pairs an action with a clip name. Actions use letters, digits, - and _.', example);
+  need(game.level === undefined || model(game.level), '"level"', 'the file name of a .glb level in levels/, for example "yard.glb"');
   const size = (value, where) => {
     need(value === undefined || number(value, R.size.min, R.size.max), where, `a length in metres from ${R.size.min} to ${R.size.max}`);
     return value ?? R.size.default;
@@ -101,7 +106,7 @@ export function readGame(project, rules = GAME_RULES) {
     need(entry.when === undefined || R.textWhen.includes(entry.when), where + ' "when"', '"always", "wide" or "narrow"');
     return { words: entry.words, at: entry.at, size: entry.size ?? R.textSize.default, when: entry.when ?? R.textWhenDefault };
   });
-  return { player: { model: player.model, actions, size: size(player.size, '"player.size"') },
+  return { player: { model: player.model, actions, size: size(player.size, '"player.size"') }, ...(game.level ? { level: game.level } : {}),
     scene: { sky: scene.sky ?? [...R.sky.default], sun: { toward: sun.toward ?? [...R.sunToward.default], light: sun.light ?? [...R.sunLight.default] }, objects },
     materials, text: lines };
 }
@@ -142,7 +147,38 @@ export async function importForGame(input, output, project, options = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Import a level for a game. The level import is the renderer's. A refusal names the file
+// under levels/ and carries RS-LEVEL-INVALID. Writes nothing unless the whole level imports.
+export async function importLevelForGame(input, output, options = {}) {
+  const name = 'levels/' + basename(input);
+  try {
+    return await importLevel(input, output, { ...options, name });
+  } catch (error) {
+    if (error.code === 'ENOENT') throw error;
+    const [message, ...steps] = levelFailure(name, error);
+    throw coded(new ImportError(message.replace(/^\S+ (?:was not|could not be) imported\. /, ''), ...steps), 'RS-LEVEL-INVALID', { stage: 'import', file: name });
+  }
+}
+
+async function levelMain([input, output, ...extra]) {
+  const name = 'levels/' + basename(input ?? '');
+  if (!input || !output || extra.length) {
+    console.error('Usage: node import.mjs --level levels/yard.glb yard.level');
+    process.exit(2);
+  }
+  try {
+    for (const line of levelReport(name, await importLevelForGame(input, output))) console.log(line);
+  } catch (error) {
+    console.error('\n' + [`${name} was not imported. ${error.message}`, ...(error.steps ?? [])].join('\n') + '\n');
+    console.error('RS_PROBLEM ' + JSON.stringify({ code: error.code ?? 'RS-LEVEL-INVALID', stage: 'import', file: resolve(input), message: error.message,
+      ...(error.steps?.length ? { fix: error.steps.join(' ') } : {}) }));
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--level') {
+  await levelMain(process.argv.slice(3));
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   let project = null, textures = 'fast';
   const positional = [];

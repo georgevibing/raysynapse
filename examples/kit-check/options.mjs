@@ -4,8 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain'];
-const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders'];
+const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain', 'lobes'];
+const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders', 'lobes'];
 const rules = readFileSync(new URL('../../engine/device/raster-options.def', import.meta.url), 'utf8');
 const excluded = [];
 for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quality_(\w+)\)$/gm)) {

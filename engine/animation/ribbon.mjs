@@ -2,12 +2,21 @@
 // The bottom row and centre hinge stay fixed while the top moves and lengthens.
 import assert from 'node:assert/strict';
 import { writeRig } from './pack.mjs';
+import { neutralLobes } from '../assets/lobes.mjs';
 
+// With a second path, also write the strip with two textures and a sheen material whose sheen
+// colour and direction maps use them, for the actor import's lobe map rebase.
+const args = process.argv.slice(2);
+let toolRevision;
+const at = args.indexOf('--tool-revision');
+if (at >= 0) {
+  toolRevision = args[at + 1];
+  args.splice(at, 2);
+}
 assert(
-  process.argv.length === 3 || (process.argv.length === 5 && process.argv[3] === '--tool-revision'),
-  'Usage: node ribbon.mjs output.rig [--tool-revision <rev>]',
+  (args.length === 1 || args.length === 2) && (at < 0 || toolRevision !== undefined),
+  'Usage: node ribbon.mjs output.rig [lobed.rig] [--tool-revision <rev>]',
 );
-const toolRevision = process.argv.length === 5 ? process.argv[4] : undefined;
 const corners = [-0.65, 0, 0.65].flatMap((y) => [-0.27, 0.27].map((x) => [x, y, 0.3]));
 const vertices = new Float32Array(
   corners.flatMap((p) => [...p, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1]),
@@ -70,9 +79,14 @@ const mesh = {
   vertices: [vertices],
   indices: [new Uint32Array([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5])],
 };
-writeRig(
-  process.argv[2],
-  rig,
-  mesh,
-  toolRevision !== undefined ? { name: 'Ribbon', toolRevision } : { name: 'Ribbon' },
-);
+const options = toolRevision !== undefined ? { name: 'Ribbon', toolRevision } : { name: 'Ribbon' };
+writeRig(args[0], rig, mesh, options);
+if (args[1]) {
+  const texel = (name, format, rgba) => ({ name, width: 1, height: 1, format, mips: [new Uint8Array(rgba)] });
+  const lobes = { ...neutralLobes(), sheenColour: [1, 1, 1], sheenColourMap: 0, anisotropyMap: 1 };
+  writeRig(args[1], rig, {
+    ...mesh,
+    materials: [{ ...mesh.materials[0], name: 'Velvet', maps: [0, -1, -1], lobes }],
+    textures: [texel('sheen', 1, [255, 200, 150, 255]), texel('direction', 0, [255, 128, 255, 255])],
+  }, options);
+}

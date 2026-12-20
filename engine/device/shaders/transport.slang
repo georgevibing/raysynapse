@@ -20,6 +20,9 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,i.color,front);
 #endif
+#ifdef LOBE_SHADOW
+    if(lobeShadowCut(a)) discard;
+#endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));
     float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
 #ifdef ATMOSPHERE
@@ -445,12 +448,16 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
         // Flux already carries this frame's exposure from the light pass.
         exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+#ifdef LOBES
+        exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
+#endif
 #endif
 #else
         diffuse+=frame.bounce.x*indirectLight(i.position,s.n);
 #endif
 #endif
     }
+// Lobed programs (-DLOBES) have no occlusion term: lobed surfaces are not occluded.
 #ifdef OCCLUSION_APPLY
     // Ambient, bounce, environment and probe light only. Direct, local and emitted light stay.
     float3 occluded=1.;
@@ -460,7 +467,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         exposedBounce*=occluded;
     }
 #endif
+#ifdef LOBES
+    float lobeView=max(dot(s.n,v),.001);
+    float3 light=a.emissive.rgb+direct+local+glossy+diffuse*(s.base.rgb*(1-s.metal)*lobeDiffuseWeight(s.lobe,lobeView)
+                                                             +lobeSheenAmbient(s.lobe,lobeView));
+#else
     float3 light=a.emissive.rgb+direct+local+glossy+diffuse*s.base.rgb*(1-s.metal);
+#endif
 #ifdef PHOTOMETRIC
 #ifdef JOINT_FILTER
     if(useGrid) light+=fill;
@@ -557,6 +570,24 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
+#ifdef LOBES
+    // Add the copied opaque scene through the surface. It is exposed and fogged already, so
+    // the fog in front of this surface, which `light` holds, is taken out of it.
+    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter) {
+        float3 front=0;
+#ifndef ATMOSPHERE
+        [branch] if(frame.fog.w>0) { // Lighting::fogDensity, as above, exposed.
+            float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
+            front=frame.fog.rgb*frame.reserved[1].x*frame.reserved[1].w*(1-exp(-frame.fog.w*path));
+        }
+#endif
+#ifdef VOLUME_FOG
+        front+=volume.rgb*frame.reserved[1].w;
+#endif
+        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy,
+                                                       axialDepth,front),65000);
+    }
+#endif
     // The resolved history lives at pixel centers, independent of the sampling jitter.
     float previousW=parallel?1.:i.previous.w;
 #ifdef DIFFERENTIAL_MOTION

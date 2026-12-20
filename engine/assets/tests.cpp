@@ -160,7 +160,84 @@ void verifyPlain(const std::filesystem::path& path) {
 }
 } // namespace
 
+// Packs from lobes-tests.mjs: the LOBE chunk loads into Material::lobes, a stock pack has
+// none, and a damaged chunk is refused. Damaged synthetic chunks are in stability-tests.cpp.
+static void verifyLobes(const std::filesystem::path& dir) {
+    // The LOBE chunk header: tag, version 1, flags 0. No fixture name contains these bytes.
+    const std::string lobeHeader("LOBE\x01\0\0\0\0\0\0\0", 12);
+    const auto scene = loadScene(dir / "all.pack");
+    const auto find = [&](std::string_view name) -> const engine::render::Material& {
+        const auto it = std::ranges::find(scene.materials, name, &engine::render::Material::name);
+        require(it != scene.materials.end(), "Missing lobe fixture material");
+        return *it;
+    };
+    const auto& glass = find("Glass").lobes;
+    require(glass.transmission == 1 && std::abs(glass.ior - 1.33f) < 1e-6f && glass.thickness == .5f &&
+                std::abs(glass.attenuationDistance - .4f) < 1e-6f && glass.attenuationColour.g == .5f,
+            "Glass lobes");
+    const auto& cloth = find("Cloth").lobes;
+    require(std::abs(cloth.sheenColour.r - .9f) < 1e-6f && std::abs(cloth.sheenRoughness - .6f) < 1e-6f &&
+                cloth.transmission == 0,
+            "Cloth lobes");
+    const auto& metal = find("Brushed metal").lobes;
+    require(std::abs(metal.anisotropy - .8f) < 1e-6f && metal.anisotropyRotation == .5f, "Brushed lobes");
+    require(!find("Floor").lobes.active(), "The floor is stock");
+    // The maps of the patterned materials, uncompressed and UASTC. The anisotropy map
+    // is on UV1 and stays -1.
+    for (const auto* name : {"maps-fast.pack", "maps-compressed.pack"}) {
+        const auto maps = loadScene(dir / name);
+        const auto& cloth = std::ranges::find(maps.materials, "Patterned cloth", &engine::render::Material::name)->lobes;
+        const auto& lacquer =
+            std::ranges::find(maps.materials, "Patterned lacquer", &engine::render::Material::name)->lobes;
+        require(cloth.transmissionMap >= 0 && cloth.sheenColourMap >= 0 && cloth.sheenRoughnessMap >= 0 &&
+                    lacquer.specularMap >= 0 && lacquer.specularColourMap >= 0 && lacquer.anisotropyMap == -1 &&
+                    cloth.specularMap == -1,
+                "Lobe maps");
+        require(maps.textures[size_t(cloth.sheenColourMap)].format != maps.textures[size_t(cloth.transmissionMap)].format,
+                "Colour and linear lobe maps share a format");
+        std::ifstream input(dir / name, std::ios::binary);
+        std::string bytes(std::istreambuf_iterator<char>(input), {});
+        const auto at = bytes.find(lobeHeader);
+        require(at != std::string::npos, "Missing LOBE chunk");
+        const int32_t outside = int32_t(maps.textures.size());
+        std::memcpy(bytes.data() + at + 20 + 4 + 17 * 4, &outside, 4); // First record's transmission map.
+        const auto invalid = (dir / "maps.invalid").string();
+        std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        rejects([&] { (void)loadScene(invalid); });
+    }
+    const auto plain = loadScene(dir / "plain.pack");
+    require(!plain.materials.front().lobes.active(), "A stock pack has no lobes");
+
+    std::ifstream input(dir / "all.pack", std::ios::binary);
+    const std::string bytes(std::istreambuf_iterator<char>(input), {});
+    const auto at = bytes.find(lobeHeader);
+    require(at != std::string::npos, "Missing LOBE chunk");
+    const size_t record = at + 20; // After the 16-byte chunk header and the record count.
+    const auto invalid = (dir / "all.invalid").string();
+    const auto corrupt = [&](std::string data) {
+        std::ofstream(invalid, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+        rejects([&] { (void)loadScene(invalid); });
+    };
+    corrupt(bytes.substr(0, bytes.size() - 1)); // Truncated
+    corrupt(bytes + "x");                       // Trailing data after the table
+    auto repeated = bytes; // The second record names the first record's material.
+    std::memcpy(repeated.data() + record + 96, repeated.data() + record, 4);
+    corrupt(repeated);
+    auto ior = bytes; // ior 0.5 in the first record
+    const float half = .5f;
+    std::memcpy(ior.data() + record + 4 + 4, &half, 4);
+    corrupt(ior);
+    // Negative control: an unchanged copy loads.
+    std::ofstream(invalid, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    (void)loadScene(invalid);
+    std::filesystem::remove(invalid);
+}
+
 int main(int argc, char** argv) try {
+    if (argc == 3 && std::string_view(argv[1]) == "--lobes") {
+        verifyLobes(argv[2]);
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--surfaces") {
         verifyFiltered(argv[2]);
         return 0;

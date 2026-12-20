@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace engine::webgpu {
 constexpr auto HDR = wgpu::TextureFormat::RGBA16Float;
@@ -30,6 +31,7 @@ struct Image {
 struct SurfaceMaterial {
     wgpu::BindGroup maps;
     bool doubleSided;
+    wgpu::BindGroup lobes; // Quality::lobes: the six MaterialLobes maps, group 3.
 };
 // A render pipeline the browser compiles in the background, so the page keeps running and
 // several compile at once. Reading one that is not ready compiles it at that moment, which
@@ -159,6 +161,12 @@ class ScenePass {
     Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
                 unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
+    // Sampled texture bindings in a layout this pass created, for limit checks.
+    [[nodiscard]] unsigned sampledTextures(const wgpu::BindGroupLayout& layout) const;
+    mutable std::unordered_map<WGPUBindGroupLayout, unsigned> sampledCounts;
+    // Storage buffers in each layout, for the same check.
+    [[nodiscard]] unsigned storageBuffers(const wgpu::BindGroupLayout& layout) const;
+    mutable std::unordered_map<WGPUBindGroupLayout, unsigned> storageCounts;
     wgpu::PipelineLayout pipelineLayout(std::initializer_list<wgpu::BindGroupLayout> layouts) const;
     wgpu::BindGroup group(const wgpu::BindGroupLayout& schema,
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;
@@ -188,10 +196,10 @@ class ScenePass {
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
+    wgpu::Limits limits; // The device's.
 
   private:
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
-    wgpu::Limits limits;
     std::span<const uint32_t> triangles;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
     uint64_t vertexCapacity = 0, indexCapacity = 0; // bytes

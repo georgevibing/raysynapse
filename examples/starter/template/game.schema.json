@@ -48,6 +48,11 @@
         }
       }
     },
+    "level": {
+      "type": "string",
+      "pattern": "^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$",
+      "description": "File name of a .glb level in levels/: scenery, lights, cameras and a node with the custom property spawn = \"player\". See docs/levels.md."
+    },
     "scene": {
       "type": "object",
       "description": "Sky colour, sun direction and brightness, and placed scenery objects.",

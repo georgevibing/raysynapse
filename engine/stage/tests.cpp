@@ -278,6 +278,29 @@ void statics() {
     check(second.slot == plank.slot && second.version != plank.version, "A new model has another handle");
 }
 
+// A lobe map moves with its model's textures, as the colour map does, and one outside them is refused.
+void lobeMaps() {
+    stage::Stage stage;
+    const auto plank = stage.load(strip(2, 1, 4, 0), "plank");
+    auto cloth = strip(1, 1, 4, 0);
+    cloth.materials[0].lobes.sheenColour = glm::vec3(1);
+    cloth.materials[0].lobes.sheenColourMap = cloth.materials[0].albedo;
+    const auto velvet = stage.load(std::move(cloth), "velvet");
+    const auto* m = stage.material(velvet, "part0");
+    check(m && m->albedo >= 0 && m->albedo != stage.material(plank, "part0")->albedo &&
+              m->lobes.sheenColourMap == m->albedo,
+          "A lobe map follows its model's textures");
+    auto broken = strip(1, 1, 4, 0);
+    broken.materials[0].lobes.specularMap = 1; // The strip holds one texture.
+    bool refused = false;
+    try {
+        (void)stage.load(std::move(broken), "broken");
+    } catch (const std::invalid_argument& e) {
+        refused = std::string(e.what()).find("MaterialLobes") != std::string::npos;
+    }
+    check(refused, "A lobe map outside the mesh's textures is refused by name");
+}
+
 void budgets() {
     stage::Budget small;
     small.vertexBytes = 20 * sizeof(render::Vertex);
@@ -1035,12 +1058,90 @@ void gpuTextureBudget() {
 }
 } // namespace
 
+// Which way the first triangle of a shown draw faces, compared with its vertex normal, in the
+// world. A mirrored copy must keep the sign of an ordinary one, or its front faces are culled.
+float facing(stage::Stage& stage, unsigned id) {
+    const auto& scene = stage.scene();
+    const auto& draw = scene.draws[id];
+    const auto world = stage.policy().world(scene, id);
+    const auto at = [&](unsigned k) { return glm::vec3(world * glm::vec4(scene.vertices[scene.indices[draw.firstIndex + k]].position, 1)); };
+    const auto face = glm::cross(at(1) - at(0), at(2) - at(0));
+    const auto normal = glm::transpose(glm::inverse(glm::mat3(world))) * scene.vertices[scene.indices[draw.firstIndex]].normal;
+    return glm::dot(face, normal);
+}
+
+void mirrored(const std::vector<std::byte>& rig) {
+    stage::Stage stage;
+    View view(stage);
+    const auto plank = stage.load(strip(2, 2, 0, 0), "plank");
+    const auto indexBytes = stage.stats().indexBytes;
+    const auto plain = stage.spawn(plank, at(0));
+    const auto flip = glm::scale(at(5), glm::vec3(-1, 1, 1));
+    const auto image = stage.spawn(plank, flip);
+    check(stage.stats().models == 1 && stage.stats().objects == 2, "A mirrored copy is a copy of the same model");
+    check(stage.stats().indexBytes == 2 * indexBytes, "The first mirrored copy adds one reversed set of triangles");
+    auto shown = view.frame();
+    check(shown.size() == 4, "Both copies show both parts");
+    const float sign = facing(stage, shown.front());
+    for (const auto id : shown)
+        check(facing(stage, id) * sign > 0, "A mirrored copy faces the same way as an ordinary one");
+    const auto second = stage.spawn(plank, glm::scale(at(-5), glm::vec3(1, -1, 1)));
+    check(stage.stats().indexBytes == 2 * indexBytes, "Mirrored copies share the reversed triangles");
+    // Through the mirror and back. The copy changes its triangles, keeps its handle and still faces out.
+    check(stage.move(image, at(5)) && stage.move(second, glm::scale(at(-5), glm::vec3(1, 1, -1))), "Moved");
+    shown = view.frame();
+    check(shown.size() == 6, "Three copies show");
+    for (const auto id : shown)
+        check(facing(stage, id) * sign > 0, "A copy moved through the mirror faces out");
+    check(stage.move(image, flip) && stage.stats().indexBytes == 2 * indexBytes, "Mirrored again without more room");
+    for (const auto id : view.frame())
+        check(facing(stage, id) * sign > 0, "Mirrored again faces out");
+    check(stage.remove(image) && stage.remove(second) && stage.remove(plain) && stage.stats().draws == 0, "Removed");
+    check(stage.unload(plank) && stage.stats().indexBytes == 0, "Unloading returns the reversed triangles");
+
+    // A budget too small for the reversed triangles refuses the mirrored copy and changes nothing.
+    stage::Stage tight({.indexBytes = 300 * 4});
+    const auto board = tight.load(strip(40, 1, 0, 0), "board"); // 240 indices.
+    const auto kept = tight.spawn(board, at(0));
+    try {
+        (void)tight.spawn(board, flip);
+        check(false, "A mirrored copy past the index budget must be refused");
+    } catch (const stage::Full& full) {
+        check(full.budget == "indexBytes", "The refusal names the index budget");
+    }
+    check(tight.stats().objects == 1 && tight.stats().indexBytes == 240 * 4, "The refusal changed nothing");
+    check(tight.move(kept, at(1)), "The kept copy still moves");
+    try {
+        (void)tight.move(kept, flip);
+        check(false, "Moving through the mirror past the index budget must be refused");
+    } catch (const stage::Full&) {
+    }
+    check(tight.where(kept) == at(1) && tight.stats().indexBytes == 240 * 4, "A refused move leaves the copy where it was");
+
+    // Animated copies reverse their own triangles.
+    stage::Stage actors;
+    View crowd(actors);
+    const auto robot = actors.load(rig, "ribbon");
+    (void)actors.spawn(robot, at(0));
+    const auto turned = actors.spawn(robot, glm::scale(at(3), glm::vec3(-1, 1, 1)));
+    (void)actors.update(0);
+    auto posed = crowd.frame();
+    check(posed.size() >= 2, "Both actors show");
+    const float pose = facing(actors, posed.front());
+    for (const auto id : posed)
+        check(facing(actors, id) * pose > 0, "A mirrored actor faces the same way as an ordinary one");
+    check(actors.move(turned, at(3)), "Actor moved back through the mirror");
+    for (const auto id : crowd.frame())
+        check(facing(actors, id) * pose > 0, "An actor moved through the mirror faces out");
+}
+
 int main(int argc, char** argv) {
     try {
         check(argc == 2, "Pass the rig fixture");
         const auto rig = readFile(argv[1]);
         owners();
         statics();
+        lobeMaps();
         budgets();
         gpuTextureBudget();
         editBudget();
@@ -1057,6 +1158,7 @@ int main(int argc, char** argv) {
         graphDriven(rig, stage::Skin::cpu);
         graphDriven(rig, stage::Skin::gpu);
         inspectObjects(rig);
+        mirrored(rig);
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

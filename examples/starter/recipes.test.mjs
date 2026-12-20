@@ -173,7 +173,7 @@ test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, gam
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 25 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 26 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -254,7 +254,7 @@ test('all 25 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 25 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 26 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -468,7 +468,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
-  // Build one starter driver whose active recipe is selected at runtime so all 25
+  // Build one starter driver whose active recipe is selected at runtime so all 26
   // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
   const driverCpp = `
 #include "host/game.hpp"
@@ -532,6 +532,8 @@ class RecipeHarness final : public host::Game {
     raster::Controls tierControls;
     Pickups pickups;
     LevelZone zone;
+    SpawnPoint levelSpawn;
+    std::size_t levelTriggers = 0;
     LevelLoader loader;
     text::Fonts loadFonts;
     text::Fonts::Id loadFont;
@@ -564,7 +566,7 @@ class RecipeHarness final : public host::Game {
         : config(cfg), content(c), world(std::make_unique<host::World>(c)), hud(c),
           pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), cfg, quality())),
           loadFont(loadFonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {
-        raster::shadows(*pipeline);
+        raster::select(*pipeline);
         if (mode == "change-quality-slow-device") raster::select(*pipeline);
         if (mode == "sun-shadow-cascades") enableSunCascades(*pipeline, 4, 80.f);
         if (mode == "picture-on-screen") badgeTex = loadBadgeTexture(*world, *pipeline);
@@ -601,6 +603,7 @@ class RecipeHarness final : public host::Game {
             out.integer("levelFrames", levelFrames);
             out.flag("loadingShown", loadingFrames > 0);
         }
+        if (mode == "load-a-level") out.flag("spawnFound", levelSpawn.found), out.integer("triggers", std::int64_t(levelTriggers));
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -646,6 +649,8 @@ class RecipeHarness final : public host::Game {
         } else if (mode == "attach-to-hand") {
             if (tick == 1) extraCopy = placeExtraCopy(*world, 0, {0.f, 0.f, 0.f}, 0.f);
             if (extraCopy.slot != UINT32_MAX) (void)attachPropToJoint(*world, player, extraCopy, "HeadJoint");
+        } else if (mode == "load-a-level" && tick == 1) {
+            levelSpawn = findSpawn(*world), levelTriggers = findTriggers(*world, "gate").size();
         } else if (mode == "load-unload-level") {
             const std::array<vec3, 1> pts{{{2.5f, 0.f, -2.f}}};
             if (tick == 1) zone.enter(world->stage, content / "models/robot.pack", pts);
@@ -781,6 +786,10 @@ export function assertRecipeFrame(state, r, native) {
     assert.equal(state.game.hit, true, 'pick-under-pointer must hit the robot in front of the camera');
   } else if (r.id === 'sun-shadow-cascades') {
     assert.equal(state.rendering.cascades, 4, 'sun-shadow-cascades must report 4 cascades');
+  } else if (r.id === 'load-a-level') {
+    assert.equal(state.game.spawnFound, true, 'load-a-level must find the yard spawn');
+    assert.equal(state.game.triggers, 1, 'load-a-level must find the gate trigger');
+    assert.equal(state.level?.name, 'yard.level');
   } else if (r.id === 'loading-state') {
     assert.equal(state.game.loadingShown, true, 'loading-state must present its loading screen while the pack decodes');
     assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
@@ -833,7 +842,7 @@ export async function playWebRecipes(project, allRecipes = loadRecipes()) {
   }
 }
 
-test('all recipes (25) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
+test('all recipes (26) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
   const project = join(temporary(t, 'recipes-all-web-'), 'game');
   createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
   const doc = await runDoctor(project, { root, pinned: false });
@@ -847,7 +856,7 @@ test('all recipes (25) run on hardware Chromium with the same HUD, problem and s
   await playWebRecipes(project);
 });
 
-test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
+test('all recipes (26) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;
@@ -960,14 +969,17 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
     int loadingFrames = 0, levelFrames = 0;
     std::filesystem::path zonePackPath;`,
   );
+  // The constructor may hold more lines after raster::select (the level's spawn point), so match up to it.
+  const constructorMarker = '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n';
+  assert(mainText.includes(constructorMarker), 'Expected the MyGame constructor in template main.cpp');
   mainText = mainText.replace(
-    '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n    }',
+    constructorMarker,
     `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
           loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
         raster::select(*pipeline);
         zonePackPath = content / "models/slow_zone.pack";
         writeLargeZonePack(zonePackPath);
-    }`,
+`,
   );
   mainText = mainText.replace(
     '    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }',

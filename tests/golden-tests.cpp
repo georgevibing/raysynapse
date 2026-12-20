@@ -2,6 +2,7 @@
 #include "../engine/assets/pack.hpp"
 #include "../engine/materials/environment.hpp"
 #include "../engine/render/renderer.hpp"
+#include "../engine/stage/level.hpp"
 #include "../engine/stage/stage.hpp"
 #ifdef GOLDEN_MATERIAL_IO
 #include "../engine/materials/io.hpp"
@@ -201,6 +202,18 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
         h.i32(m.orm);
         h.u32(m.blend ? 1u : 0u);
         h.u32(m.doubleSided ? 1u : 0u);
+        // Lobes only where a material has them, so the stock fixtures keep their digests.
+        if (m.lobes != render::MaterialLobes{}) {
+            const auto& l = m.lobes;
+            for (float f : {l.transmission, l.ior, l.thickness, l.attenuationDistance, l.sheenRoughness, l.specular,
+                            l.anisotropy, l.anisotropyRotation})
+                h.f32(f);
+            h.vec3(l.attenuationColour);
+            h.vec3(l.sheenColour);
+            h.vec3(l.specularColour);
+            for (int map : l.maps())
+                h.i32(map);
+        }
     }
     h.u32(static_cast<uint32_t>(s.vertices.size()));
     for (const auto& v : s.vertices) {
@@ -316,6 +329,10 @@ constexpr std::string_view kExpectedUastcDigest =
     "360e0c9549f4666e5da780a8beb19a55ef259a167a3eb08f870e2df14ac995fd";
 constexpr std::string_view kExpectedRibbonDigest =
     "3e4a474daa945bd63c18f0abd24395268259845f7bbda029b37bdbb7141c539c";
+constexpr std::string_view kExpectedLobedPackDigest =
+    "432b74a2e53f152b516519b74bd7c351f1af5e35161163c04c747f233f4a125b";
+constexpr std::string_view kExpectedLobedRigDigest =
+    "8d18e2d3ce5c0612e19870656ef65521283fc1ea0528db0a464e946051afb9c6";
 constexpr std::string_view kExpectedEnvDigest =
     "6f58def86d0143c8ed8f833067bf1c875119d8e1b5bc1e7c7b603812816c9ae7";
 
@@ -392,6 +409,53 @@ std::string verifyRibbonGolden(const std::filesystem::path& path, std::string_vi
     const auto model = world.load(readFile(path), path.filename().string());
     check(world.loaded(model) && world.clip(model, "bend") == 0, "Stage rejected golden ribbon rig");
     return restDigest;
+}
+
+// v2-lobed.pack and v2-lobed.rig: the LOBE chunk loads into Material::lobes through the scene
+// reader, the rig reader and Stage, with the maps on the pack's textures. Read with the tag
+// renamed (a reader without lobes) the chunk is skipped, counted and the base material kept.
+std::string verifyLobedPackGolden(const std::filesystem::path& path) {
+    assets::PackInfo info;
+    const auto scene = assets::loadScene(path, {.validateSurface = true, .info = &info});
+    check(info.magic == "SCENE002" && info.version == 2 && info.skippedOptionalExtensions == 0,
+          "Golden lobed pack header mismatch");
+    checkFrozenRevision(info.toolRevision, path);
+    const auto& l = scene.materials.at(0).lobes;
+    check(l.transmission == .5f && l.ior == 1.4f && l.sheenColour == glm::vec3(.9f, .7f, .8f) && l.anisotropy == .6f &&
+              l.attenuationDistance == .75f && l.sheenColourMap >= 0 && l.transmissionMap >= 0 &&
+              l.sheenColourMap != l.transmissionMap && l.specularMap == -1,
+          "Golden lobed pack lobes mismatch");
+    auto bytes = readFile(path);
+    const std::string_view header("LOBE\x01\0\0\0", 8);
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto at = text.find(header);
+    check(at != std::string_view::npos && text.find(header, at + 1) == std::string_view::npos,
+          "Golden lobed pack has one LOBE chunk");
+    bytes[at] = std::byte{'X'};
+    assets::PackInfo skipped;
+    const auto base = assets::loadScene(bytes, {.info = &skipped});
+    check(skipped.skippedOptionalExtensions == 1 && base.materials.at(0).lobes == render::MaterialLobes{},
+          "A reader without lobes must skip the LOBE chunk and keep the base material");
+    stage::Stage world;
+    const auto model = world.load(readFile(path), path.filename().string());
+    check(world.loaded(model), "Stage rejected golden lobed pack");
+    return hashScene(scene);
+}
+
+std::string verifyLobedRigGolden(const std::filesystem::path& path) {
+    render::Scene scene;
+    animation::RigPackInfo info;
+    const auto actor = animation::appendActor(scene, path, {.info = &info});
+    check(info.rig.magic == "SKIN0002" && info.mesh.magic == "SCENE002" && info.mesh.skippedOptionalExtensions == 0,
+          "Golden lobed rig header mismatch");
+    checkFrozenRevision(info.mesh.toolRevision, path);
+    const auto& l = scene.materials.at(0).lobes;
+    check(l.sheenColour == glm::vec3(1) && l.sheenColourMap == 0 && l.anisotropyMap == 1,
+          "Golden lobed rig lobes or map indices mismatch");
+    stage::Stage world;
+    const auto model = world.load(readFile(path), path.filename().string());
+    check(world.loaded(model), "Stage rejected golden lobed rig");
+    return hashRig(actor.rig, scene);
 }
 
 void verifyEnvironmentGolden(const std::filesystem::path& dir) {
@@ -544,6 +608,82 @@ void verifyStageErrorNaming(const std::filesystem::path& dir) {
     }
 }
 
+// LEVEL001: the frozen fixture decodes to what tools/golden-level.mjs wrote, its models are the
+// frozen studio pack, it builds on a stage, and damage, truncation and newer versions are refused
+// by name.
+void verifyLevelGolden(const std::filesystem::path& dir) {
+    const auto bytes = readFile(dir / "v1-level.level");
+    const auto studio = readFile(dir / "v2-studio.pack");
+    const auto level = stage::readLevel(bytes, "v1-level.level");
+    checkFrozenRevision(level.info.toolRevision, dir / "v1-level.level");
+    check(level.info.magic == "LEVEL001" && level.info.version == 1 && level.info.requiredFeatures == 0 &&
+              level.name == "Golden yard",
+          "v1-level.level: header");
+    check(level.models.size() == 2 && level.models[0].pack == studio && level.models[1].pack == studio,
+          "v1-level.level: the embedded models are v2-studio.pack");
+    check(level.nodes.size() == 10 && level.lights.size() == 3 && level.cameras.size() == 2, "v1-level.level: counts");
+    check(level.nodes[2].mirrored() && level.nodes[2].world[3][0] == 10.f && level.nodes[2].world[0][0] == -2.f,
+          "v1-level.level: the mirrored placement is under its scaled parent");
+    const auto* spawn = level.node("Spawn");
+    check(spawn && spawn->is("spawn", "player") && spawn->property("enabled")->flag &&
+              spawn->property("radius")->number == 2.5 && spawn->property("tint")->numbers.size() == 3,
+          "v1-level.level: properties of all four kinds");
+    check(level.lights[2].type == stage::LevelLight::Type::spot && level.lights[2].inner == .3f &&
+              level.lights[2].outer == .5f && level.cameras[1].type == stage::LevelCamera::Type::orthographic,
+          "v1-level.level: lights and cameras");
+    const auto pack = assets::loadScene(level.models[0].pack, {.sourceName = "v1-level.level/Studio", .validateSurface = true});
+    check(hashScene(pack) == kExpectedStudioDigest, "v1-level.level: the embedded studio decodes to the frozen digest");
+
+    stage::Stage world;
+    stage::Level yard(level);
+    check(yard.build(world) && world.stats().models == 2 && world.stats().objects == 3 && yard.lights().size() == 2 &&
+              yard.sun() && yard.cameras() == 2,
+          "v1-level.level: builds on a stage with one load per model");
+
+    const auto refused = [&](std::vector<std::byte> damaged, std::string_view needle, const char* context) {
+        std::string msg;
+        try {
+            (void)stage::readLevel(damaged, "v1-level.level");
+        } catch (const std::runtime_error& e) {
+            msg = e.what();
+        }
+        checkContains(msg, "v1-level.level: ", context);
+        checkContains(msg, needle, context);
+        checkContains(msg, "engine/animation/level.mjs", context);
+    };
+    auto newer = bytes;
+    std::memcpy(newer.data(), "LEVEL002", 8);
+    refused(newer, "v2 is newer than this reader (reader supports v1..v1)", "LEVEL002");
+    auto feature = bytes;
+    feature[12] = std::byte{8};
+    refused(feature, "unsupported feature bits 0x00000008", "LEVEL001 feature bit");
+    auto flags = bytes;
+    flags[16] = std::byte{1};
+    refused(flags, "headerFlags 0x00000001", "LEVEL001 headerFlags");
+    auto required = std::vector<std::byte>(bytes.begin(), bytes.end() - 4);
+    for (const unsigned char c : std::to_array<unsigned char>({1, 0, 0, 0, 'N', 'E', 'X', 'T', 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}))
+        required.push_back(std::byte{c});
+    refused(required, "requires unsupported extension 'NEXT' v1", "LEVEL001 required chunk");
+    auto optional = required;
+    optional[optional.size() - 8] = std::byte{0};
+    check(stage::readLevel(optional, "v1-level.level").info.skippedOptionalExtensions == 1,
+          "v1-level.level: an optional chunk is skipped");
+    for (std::size_t cut = 0; cut < bytes.size(); ++cut)
+        refused(std::vector<std::byte>(bytes.begin(), bytes.begin() + std::ptrdiff_t(cut)), "", "LEVEL001 truncation");
+    // Every single bit flip is read or refused with the file's name, never anything else.
+    auto mutated = bytes;
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+        for (int b = 0; b < 8; ++b) {
+            mutated[i] = bytes[i] ^ std::byte(1u << b);
+            try {
+                (void)stage::readLevel(mutated, "v1-level.level");
+            } catch (const std::runtime_error& e) {
+                checkContains(e.what(), "v1-level.level: ", "LEVEL001 bit flip");
+            }
+            mutated[i] = bytes[i];
+        }
+}
+
 void writeV2FixturesAndPrintDigests(const std::filesystem::path& dir) {
     // 1. Write v2-env.rse
     const auto env = makeDeterministicEnvironment();
@@ -617,9 +757,15 @@ int main(int argc, char** argv) try {
     check(a3Ribbon == kExpectedRibbonDigest && blRibbon == kExpectedRibbonDigest && v2Ribbon == kExpectedRibbonDigest,
           "Golden ribbon full decoded SHA-256 mismatch (v1 vs v2 vs expected)");
 
+    const std::string lobedPack = verifyLobedPackGolden(dir / "v2-lobed.pack");
+    const std::string lobedRig = verifyLobedRigGolden(dir / "v2-lobed.rig");
+    if (lobedPack != kExpectedLobedPackDigest || lobedRig != kExpectedLobedRigDigest)
+        throw std::runtime_error("Golden lobed full decoded SHA-256 mismatch: pack " + lobedPack + ", rig " + lobedRig);
+
     verifyEnvironmentGolden(dir);
     verifyMaterialGolden(dir);
     verifyStageErrorNaming(dir);
+    verifyLevelGolden(dir);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

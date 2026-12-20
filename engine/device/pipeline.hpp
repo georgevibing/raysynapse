@@ -91,6 +91,10 @@ struct Quality {
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
     bool outputPass = false;
+    // Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with
+    // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
+    // materials draw the stock surface. See docs/meshes.md#glass-cloth-and-brushed-metal.
+    bool lobes = false;
     // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, two
     // compute programs and 12 bytes a pixel for each view that turns it on. Requires
     // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
@@ -220,6 +224,9 @@ struct Effects {
     // 1..8 cells per axis. Active draws require grid² × reflecting or emitting
     // rectangles × all rectangles <= 256, including blockers in the last count.
     unsigned indirectGrid = 4;
+    // Draw stock materials without their extra lobes on this view. Keeps the prepared programs
+    // and copy allocation. Requires Quality::lobes. Reset view history when switching looks.
+    bool disableLobes = false;
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -318,6 +325,7 @@ class Pipeline final {
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
     // Resize the window targets in pixels. Same-size calls are a cheap no-op.
     void resize(unsigned width, unsigned height);
+    [[nodiscard]] bool hasLobes() const noexcept { return lobesReserved; }
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
@@ -518,6 +526,7 @@ class Pipeline final {
     render::lights::Options selection;
     bool reconstructedList = false;
     render::lights::Set localSet;
+    bool lobesReserved = false;
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
     std::vector<uint32_t> patchWords;

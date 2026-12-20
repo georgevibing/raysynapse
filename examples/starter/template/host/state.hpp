@@ -135,6 +135,10 @@ struct StateSnapshot {
     bool problemChannel = false;
     std::vector<std::string> hudLines;
     std::vector<ObjectState> objects;
+    // The level game.json names. levelCamera is the name of the level camera in use, or empty.
+    bool hasLevel = false;
+    std::string levelName, levelCamera;
+    std::uint32_t levelModels = 0, levelPlacements = 0, levelLights = 0, levelCameras = 0;
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
@@ -151,6 +155,17 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
     out.hostOverlay = detail::observedHud().hostOverlay;
     out.problemChannel = detail::observedHud().problemChannel;
     out.hudLines = detail::observedHud().lines;
+    out.hasLevel = world.level != nullptr;
+    out.levelName = world.levelName;
+    out.levelCamera.clear();
+    if (world.level) {
+        out.levelModels = std::uint32_t(world.level->models().size());
+        out.levelPlacements = world.level->placements();
+        out.levelLights = std::uint32_t(world.level->lights().size() + (world.level->sun() ? 1 : 0));
+        out.levelCameras = std::uint32_t(world.level->cameras());
+        if (world.view > 0 && world.view <= world.level->cameras())
+            out.levelCamera = world.level->cameraNode(world.view - 1).name;
+    }
     out.objects.clear();
     const auto live = world.stage.objects();
     out.objects.reserve(live.size());
@@ -176,6 +191,13 @@ inline void fillState(StateSnapshot& out, const World& world, const Observed& ob
                     entry.name = world.models[i].name;
                 }
                 break;
+            }
+        }
+        if (!matchedObject && world.level) {
+            // A level's placement is named after its node, for example "Crate.003".
+            if (const auto node = world.level->nodeOf(info.object)) {
+                entry.name = world.level->nodes()[*node].name;
+                matchedObject = true;
             }
         }
         if (!matchedObject) {
@@ -314,7 +336,28 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
             out += "null";
         out.push_back('}');
     }
-    out += "],\"hud\":{\"hostOverlay\":";
+    out += "],\"level\":";
+    if (snap.hasLevel) {
+        out += "{\"name\":";
+        appendJsonString(out, snap.levelName);
+        out += ",\"models\":";
+        out += std::to_string(snap.levelModels);
+        out += ",\"placements\":";
+        out += std::to_string(snap.levelPlacements);
+        out += ",\"lights\":";
+        out += std::to_string(snap.levelLights);
+        out += ",\"cameras\":";
+        out += std::to_string(snap.levelCameras);
+        out += ",\"camera\":";
+        if (snap.levelCamera.empty())
+            out += "null";
+        else
+            appendJsonString(out, snap.levelCamera);
+        out.push_back('}');
+    } else {
+        out += "null";
+    }
+    out += ",\"hud\":{\"hostOverlay\":";
     out += snap.hostOverlay ? "true" : "false";
     out += ",\"problemChannel\":";
     out += snap.problemChannel ? "true" : "false";

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lobes.hpp"
+
 #include <cmath>
 #include <glm/glm.hpp>
 #include <stdexcept>
@@ -33,6 +35,9 @@ struct Material {
     // declared is the host's error. See docs/shaders.md.
     float displacement = 0;
     static constexpr float maxDisplacement = 1.e4f;
+    // Transmission, volume, sheen, specular, ior and glTF anisotropy. Defaults draw the stock
+    // surface. Drawn by the photometric Pipeline with Quality::lobes. See lobes.hpp.
+    MaterialLobes lobes{};
 
     [[nodiscard]] glm::vec4 surfaceFactors() const {
         return {roughness, metallic, normal < 0 ? 0.f : normalScale, cutoff};

@@ -15,6 +15,42 @@ float4 vertexColor(float4 packed) {
 [[vk::binding(0,1)]] Texture2D<float4> albedo : register(t1);
 [[vk::binding(1,1)]] Texture2D<float4> normalMap : register(t2);
 [[vk::binding(2,1)]] Texture2D<float4> orm : register(t3);
+#ifdef LOBES
+#include "lobes.slang"
+// MaterialLobes maps, bound per material. Missing maps are white, or for the direction
+// (1, 0.5, 1): the factors then draw unchanged.
+[[vk::binding(0,3)]] Texture2D<float4> transmissionMap : register(t0,space2);
+[[vk::binding(1,3)]] Texture2D<float4> sheenColourMap : register(t1,space2);
+[[vk::binding(2,3)]] Texture2D<float4> sheenRoughnessMap : register(t2,space2);
+[[vk::binding(3,3)]] Texture2D<float4> anisotropyMap : register(t3,space2);
+[[vk::binding(4,3)]] Texture2D<float4> specularMap : register(t4,space2);
+[[vk::binding(5,3)]] Texture2D<float4> specularColourMap : register(t5,space2);
+// Factors times maps as glTF defines them. The glTF anisotropy direction (red, green in the
+// tangent frame) turns detail.xy, and blue scales its strength. Mirrored by
+// render::lobes::sampled.
+void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
+    l.transmission*=transmissionMap.Sample(wrap,uv).r;
+    l.sheen*=sheenColourMap.Sample(wrap,uv).rgb;
+    l.sheenRough*=sheenRoughnessMap.Sample(wrap,uv).a;
+    l.specular*=specularMap.Sample(wrap,uv).a;
+    l.specColour*=specularColourMap.Sample(wrap,uv).rgb;
+    float3 turn=anisotropyMap.Sample(wrap,uv).rgb;
+    float2 d=turn.xy*2-1;
+    d=dot(d,d)>1e-8 ? d*rsqrt(dot(d,d)) : float2(1,0);
+    if(l.gltfBrush) detail.xy=float2(detail.x*d.x-detail.y*d.y,detail.x*d.y+detail.y*d.x)*turn.z;
+}
+#endif
+#ifdef LOBE_SHADOW
+// Shadow of a transmissive lobed surface (Quality::lobes): strength 1 - transmission x
+// (1 - metallic), from the factors, cast whole or not at all. Below 0.5 the caster leaves no
+// shadow; from 0.5 up it casts a full one. A partial (dithered) shadow showed a hatch on the
+// page and cascade filters. Mirrored by render::lobes::shadowStrength. The transmission factor
+// is the low half of normal.w.z.
+bool lobeShadowCut(Instance a) {
+    float through=f16tof32(asuint(a.normal.w.z))*(1-saturate(a.surface.y));
+    return through>.5;
+}
+#endif
 
 #ifndef WEB
 struct Draw { uint id; };
@@ -63,7 +99,9 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
     o.clip=vp.apply(float4(o.position,1));
 #endif
     o.normal=a.normal.apply(float4(v.normal,0)).xyz;
-    o.tangent=float4(a.world.apply(float4(v.tangent.xyz,0)).xyz,v.tangent.w);
+    // A mirroring world transform turns the bitangent around, as skin.slang does for its poses.
+    float mirror=dot(cross(a.world.x.xyz,a.world.y.xyz),a.world.z.xyz)<0?-1.:1.;
+    o.tangent=float4(a.world.apply(float4(v.tangent.xyz,0)).xyz,v.tangent.w*mirror);
     o.uv=v.uv;
     o.color=v.color;
 #ifdef TRANSPORT
@@ -89,6 +127,9 @@ struct Surface {
     float3 n;
     float4 brush;
     float rough,metal,ao;
+#ifdef LOBES
+    Lobes lobe;
+#endif
 };
 
 // Keep the entry point's interpolation attributes out of helper structures in WGSL.
@@ -150,11 +191,22 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     s.metal=saturate(a.surface.y*maps.b);
     s.ao=maps.r;
     a.emissive.rgb*=maps.a;
+#ifdef LOBES
+    s.lobe=readLobes(a.normal);
+    lobeMaps(s.lobe,a.detail,uv);
+#endif
     s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+#ifdef LOBES
+    lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+#endif
     return s;
 }
 float3 litSurface(Surface s,Instance a,float3 view,float3 source) {
+#ifdef LOBES
+    return lobeBrdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush,s.lobe);
+#else
     return brdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush);
+#endif
 }
 
 #ifdef PHOTOMETRIC
@@ -173,6 +225,9 @@ float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,
         s.n=unit(n*m.z+(m.x*t+m.y*b)*a.surface.z)*(front?1:-1);
         s.rough=saturate(a.surface.x*orm.SampleGrad(wrap,uv,du,dv).g);
         s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
+#ifdef LOBES
+        lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+#endif
         sum+=litSurface(s,a,view,source);
     }
     return sum/(dim*dim);

@@ -1190,8 +1190,147 @@ void hostShaders() {
     require(runs.empty(), "No draws");
 }
 
+// Quality::lobes refuses each unsupported option by name, and routes lobed materials.
+void lobes() {
+    using namespace engine;
+    using gpu::detail::validateQuality;
+    const auto refused = [](gpu::Quality q, const std::string& option) {
+        q.lobes = true;
+        try {
+            validateQuality(q);
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.find("Quality::lobes") != std::string::npos && text.find(option) != std::string::npos,
+                    ("Lobe refusal names both options: " + text).c_str());
+            return;
+        }
+        throw std::runtime_error("Quality::lobes accepted " + option);
+    };
+    validateQuality({.photometric = true, .lobes = true});
+    validateQuality({.sceneSamples = 4, .photometric = true, .shadowPages = 8, .outputPass = true, .lobes = true});
+    refused({}, "Quality::photometric");
+    refused({.tracing = gpu::Tracing::automatic, .photometric = true}, "Tracing::raster");
+    const auto air = render::atmosphere::bake();
+    refused({.photometric = true, .atmosphere = &air}, "Quality::atmosphere");
+    refused({.sceneSamples = 4, .photometric = true, .sampleCutouts = true}, "Quality::sampleCutouts");
+    refused({.photometric = true, .shadowPages = 4, .directionalRefinement = true}, "Quality::directionalRefinement");
+    refused({.photometric = true, .jointFiltering = true}, "Quality::jointFiltering");
+    refused({.photometric = true, .differentialMotion = true}, "Quality::differentialMotion");
+    refused({.sceneSamples = 4, .photometric = true, .separateCoverage = true}, "Quality::separateCoverage");
+    gpu::Quality compact{.photometric = true, .shadowPages = 4};
+    compact.pageFilter = gpu::PageFilter::compact;
+    refused(compact, "Quality::pageFilter");
+#ifdef ENGINE_MATERIAL_MAPS // Otherwise refused earlier for the build.
+    refused({.photometric = true, .materialMaps = true}, "Quality::materialMaps");
+#endif
+    gpu::Quality bend{.photometric = true};
+    bend.computeBend = true;
+    refused(bend, "Quality::computeBend");
+    // GPU skinning draws with lobes. validateQuality only tests the pointer. It is never read.
+    gpu::Quality skinned{.photometric = true, .lobes = true};
+    skinned.skinning = reinterpret_cast<const render::Skinning*>(&skinned);
+    validateQuality(skinned);
+    // Lobed surfaces have no reflection variant.
+    gpu::Quality reflecting{.photometric = true};
+    reflecting.screenReflections = true;
+    validateQuality(reflecting);
+    refused(reflecting, "Quality::screenReflections");
+    // Ambient occlusion draws with lobes: lobed surfaces are not occluded (docs/ambient-occlusion.md).
+    gpu::Quality occluded{.photometric = true, .lobes = true};
+    occluded.ambientOcclusion = true;
+    validateQuality(occluded);
+    gpu::Quality many{.photometric = true};
+    for (int i = 0; i < 16; ++i)
+        many.shaders.push_back("s" + std::to_string(i));
+    refused(many, "host shader");
+
+    render::Scene scene;
+    scene.materials.resize(4);
+    scene.materials[1].shader = 0;
+    scene.materials[2].lobes.sheenColour = glm::vec3(.5f);
+    scene.materials[3].lobes.transmission = 1;
+    for (unsigned material : {0u, 2u, 3u, 2u, 1u, 3u})
+        scene.draws.push_back({.node = 0, .material = material});
+    const std::array<unsigned, 6> ids{0, 1, 2, 3, 4, 5};
+    std::vector<std::pair<int, size_t>> runs;
+    const auto collect = [&](std::span<const unsigned> part, int shader) { runs.push_back({shader, part.size()}); };
+    gpu::detail::splitShaders(ids, scene, true, 1, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 1}, {1, 3}, {0, 1}, {1, 1}}, "Lobed runs");
+    runs.clear();
+    gpu::detail::splitShaders(ids, scene, true, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 4}, {0, 1}, {-1, 1}}, "Without Quality::lobes");
+    std::vector<unsigned> later, now;
+    gpu::detail::holdTransmissive(std::span(ids).subspan(1, 3), scene, later,
+                                  [&](auto part) { now.insert(now.end(), part.begin(), part.end()); });
+    require(now == std::vector<unsigned>{1, 3} && later == std::vector<unsigned>{2}, "Transmissive draws wait");
+    require(gpu::detail::anyTransmissive(ids, scene) && !gpu::detail::anyTransmissive(std::span(ids).first(2), scene),
+            "Transmissive draws found");
+    gpu::detail::checkShaders(scene, 1);
+    scene.materials[2].shader = 0; // A host shader wins and draws without the lobes.
+    gpu::detail::checkShaders(scene, 1);
+    runs.clear();
+    gpu::detail::splitShaders(ids, scene, true, 1, collect);
+    require(runs == std::vector<std::pair<int, size_t>>{{-1, 1}, {0, 1}, {1, 1}, {0, 2}, {1, 1}}, "Host wins");
+    scene.materials[2].shader = -1;
+    scene.materials[3].lobes.ior = .5f;
+    rejects([&] { gpu::detail::checkShaders(scene, 1); });
+
+    // The forward Device refuses each lobe it would drop, naming the material and field.
+    const auto forward = [&](auto change, const char* field) {
+        render::Scene one;
+        one.materials.resize(2);
+        one.materials[1].name = "Window";
+        change(one.materials[1].lobes);
+        try {
+            gpu::detail::checkForwardLobes(one);
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.contains("Window") && text.contains(std::string("MaterialLobes::") + field), text.c_str());
+            return;
+        }
+        throw std::runtime_error(std::string("The forward Device accepted ") + field);
+    };
+    forward([](auto& l) { l.transmission = .5f; }, "transmission");
+    forward([](auto& l) { l.ior = 1.33f; }, "ior");
+    forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
+    forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
+    forward([](auto& l) { l.anisotropy = .5f, l.anisotropyMap = 0; }, "anisotropyMap");
+    // Lobe maps bind white, or the direction fallback, where a material has none, and an
+    // index outside the scene is refused naming the material and the map.
+    {
+        render::Scene scene;
+        scene.materials.resize(2);
+        scene.materials[1].name = "Velvet";
+        scene.materials[1].lobes.sheenColour = glm::vec3(.5f);
+        scene.textures.push_back({"cloth", 1, 1, 1, render::Format::srgb8, {200, 100, 50, 255}});
+        scene.materials[1].lobes.sheenColourMap = 0;
+        (void)render::bindMaterials(scene);
+        const auto maps = render::bindLobeMaps(scene);
+        const auto size = scene.textures.size();
+        require(render::bindLobeMaps(scene) == maps && scene.textures.size() == size, "A second bind grew the scene");
+        const auto& direction = scene.textures[maps[0][3]];
+        require(direction.format == render::Format::rgba16f && direction.name == render::lobeDirectionName,
+                "The direction fallback is not the half-float map");
+        require(maps[1][1] == 0 && maps[1][0] == maps[0][0] && maps[0][0] != 0, "Lobe maps bound out of order");
+        scene.materials[1].lobes.sheenColourMap = int(size);
+        try {
+            (void)render::boundLobeMaps(scene);
+            throw std::runtime_error("A lobe map outside the scene was bound");
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.contains("Velvet") && text.contains("sheenColourMap"), text.c_str());
+        }
+    }
+    // Negative control: glTF anisotropy and the stock surface are drawn and accepted.
+    render::Scene brushed;
+    brushed.materials.resize(1);
+    brushed.materials[0].lobes.anisotropy = .8f;
+    gpu::detail::checkForwardLobes(brushed);
+}
+
 int main() try {
     bindings();
+    lobes();
     hostShaders();
     bends();
     transport();

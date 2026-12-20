@@ -79,6 +79,7 @@ inline void checkTerrainLayers(const TerrainLayers& t) {
         refuse(m.reflection != 1, "reflection");
         refuse(m.shader != -1, "shader");
         refuse(m.displacement != 0, "displacement");
+        refuse(m.lobes != MaterialLobes{}, "lobes");
         if (!std::isfinite(m.roughness) || !std::isfinite(m.metallic) || !std::isfinite(m.normalScale) ||
             !std::isfinite(m.base.r) || !std::isfinite(m.base.g) || !std::isfinite(m.base.b))
             throw std::invalid_argument(named(i) + " has a factor that is not finite");
