@@ -103,10 +103,10 @@ inline render::TerrainLayers layers() {
                               return Texel{h, c, .9f, .75f + .25f * blade};
                           }),
                           2});
-    // Rock: layered strata with cracks, 4 m a repeat.
+    // Rock: broken boulders with a few warped cracks, 4 m a repeat.
     out.layers.push_back({layer(out, "rock", 2.2f, [](std::uint32_t x, std::uint32_t y) {
-                              const float bands = std::sin((float(y) + 9 * fractal(x, y, 4, 21)) * 6.2832f / 32);
-                              const float crack = std::clamp(std::abs(bands) * 6 - 5, 0.f, 1.f);
+                              const float bands = std::sin((float(y) + 40 * fractal(x, y, 2, 21)) * 6.2832f / 64);
+                              const float crack = std::clamp(std::abs(bands) * 12 - 11, 0.f, 1.f);
                               const float grain = fractal(x, y, 8, 22);
                               const float h = grain * 3 - crack * 2;
                               const glm::vec3 c = glm::mix(glm::vec3(.25f, .24f, .22f), glm::vec3(.42f, .4f, .36f), grain) *
