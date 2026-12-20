@@ -1020,15 +1020,20 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assertCliSchema(badBuildJson, 'build bad game.json --json');
   assert.equal(badBuildJson.stage, 'import');
   assert.equal(badBuildJson.problems[0].code, 'RS-IMPORT-GAME-KEY');
-  const badCheckSingle = dev(['check', '--windows', '--json']);
+  // The single player is this platform's default. Setup is checked before import, so a machine
+  // without that player's tools (CI without Emscripten or a browser) stops at setup instead.
+  const single = docJson.defaultPlayer;
+  const badCheckSingle = dev(['check', `--${single}`, '--json']);
   assert.equal(badCheckSingle.status, 1);
   const badCheckSingleJson = JSON.parse(badCheckSingle.stdout);
   assertCliSchema(badCheckSingleJson, 'single-player check bad game.json --json');
   assert.equal(badCheckSingleJson.ok, false);
-  assert.equal(badCheckSingleJson.players.windows.problems[0].code, 'RS-IMPORT-GAME-KEY');
+  const singlePlayer = badCheckSingleJson.players[single];
+  if (singlePlayer.stage === 'setup') assert.equal(docJson.ready[single], false, 'setup failed for a player doctor reports ready');
+  else assert.equal(singlePlayer.problems[0].code, 'RS-IMPORT-GAME-KEY');
   assert.equal(badCheckSingleJson.problems.length, 1, 'N1: failed single-player check must have non-empty top-level pointer problem');
-  assert.equal(badCheckSingleJson.problems[0].code, 'RS-IMPORT-GAME-KEY');
-  assert(badCheckSingleJson.problems[0].message.includes('players.windows.problems'), badCheckSingleJson.problems[0].message);
+  assert.equal(badCheckSingleJson.problems[0].code, singlePlayer.problems[0].code);
+  assert(badCheckSingleJson.problems[0].message.includes(`players.${single}.problems`), badCheckSingleJson.problems[0].message);
   writeFileSync(join(project, 'game.json'), origGame);
 
   // 8. ./dev serve --json (missing dist/web -> error; then ready NDJSON line)
