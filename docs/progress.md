@@ -19,7 +19,20 @@
 
 **Limits.** Lobe textures are not drawn. Glass refracts with one screen offset, so a thick sphere's top shows what is behind it, and it does not see other glass or blended surfaces. GPU skinning, the atmosphere and ray tracing are refused with lobes. The forward Device draws the stock surface.
 
-**Next check.** Draw the lobes with GPU skinning on both backends, and measure the copy on the MacBook Air.
+**Failed trials.** The first anisotropy reference used the other tangent handedness and missed by 63.6 codes; the shader was right. The first version refused a host shader on any scene with lobes; it now draws the host shader without them.
+
+**Fix round 1 · 20 December 2026.** After review. Lobe maps are drawn (transmission, sheen colour and roughness, specular, specular colour and anisotropy). Glass casts `1 − transmission × (1 − metallic)` of a shadow. The glass offset is bounded to an eighth of the view and falls back where the lookup leaves the view or lands on a nearer surface. Sheen softens its terminator. The forward Device refuses what it does not draw. The starter restarts its renderer for the first lobed model saved while it runs. The library brush draws the same with and without lobes.
+
+| Check | Result |
+|---|---|
+| Kit check `--lobes`, D3D12 debug layer and Chromium WebGPU, RTX 4090 | Every row step 0.42 codes or less per sphere (limit 3, and 0.5 added before any run), including blended, cutout, cascades and lobe maps. Map controls: transmission, specular and colour maps swapped up to 15.78 codes, direction green flipped 14.45. Shadow strength within 0.006 of `1 − transmission × (1 − metallic)` on the sun map, pages and cascades; 1.000 with lobes off. A moving host shader draws the same bytes with and without lobes (control 16522 bytes). Globe 0.08 codes from the bounded offset (control 12.12) and 1 pixel off where the post is nearer (control 492) |
+| Shader faults, each rebuilt on both backends | 11 of 12 failed the check as required. Removing the sheen terminator softening passes: the row skips the terminator band, so the softening is checked on the CPU only |
+| `engine-lobes-tests` | Fresnel against an independent Schlick 3e-16 on 7 indices × 11 angles. 65 of 77 differ from exact dielectric Fresnel by more than 1e-4 and are listed; Schlick is the KHR_materials_specular definition. Furnace 1.00545, reciprocity 1.4e-15 without the softening |
+| Import | Five lobe maps drawn from a GLB through the scene compiler, uncompressed and as UASTC, and the browser importer, colour maps in sRGB. A map on UV1 is listed, and a transmission map sharing a colour map's image is refused by name |
+
+**Failed trials, fix round 1.** A glass occluder post at the first position never triggered the nearer-surface fallback; the second did. A clear pane changed the frame by under 8 codes, so the pane is tinted. Edge crossings on the tinted pane were 3.8 px off on green, so the check reads red. With white top bands, swapping the two colour maps moved the sheen and specular spheres by only 0.45 and 0.14 codes. The top bands now differ (2.70 and 2.89 codes), and the control also swaps the transmission and specular maps.
+
+**Next check.** Draw the lobes with GPU skinning on both backends, draw lobe maps in animated models, and measure the copy on the MacBook Air.
 ## Build, run and check a game from an AI agent
 
 **19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · revision `c3ae5da`.** Added [agent-first starter tooling](agents.md) to every generated game (`./dev check`, `./dev shot`, `./dev compare`, upgraded `./dev doctor`, `--json` across all commands, `game.schema.json`, `AGENTS.md`, `CLAUDE.md`, stable `RS-*` codes in [docs/errors.md](errors.md)), plus generic read-only object inspection (`Stage::objects()`, `visible()`, `modelOf()`, `modelName()`, `clipName()`) on `engine::stage::Stage`. Activation: create a project with `./dev new <folder> --json` or `create-raysynapse --json` and run `./dev check --all --json` or `./dev shot --input <script> --json`. Ordinary gameplay leaves state observation off at zero cost.
