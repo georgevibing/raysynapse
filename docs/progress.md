@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Build a level in Blender and play it
+
+**20 December 2026 · adoption P2.5 · rendering P3.3 · branch `baseline/level` from `4ecb889`.** A glTF scene from Blender, or any tool, becomes a level the starter plays: `node engine/animation/level.mjs level.glb out.level` writes a frozen `LEVEL001` file with one model for each mesh, every placement, `KHR_lights_punctual` lights in lux and candela, cameras and typed custom properties. `engine/stage/level.hpp` puts it on a Stage. The starter ships `levels/yard.glb` and a [guide](levels.md). Checked on the RTX 4090 only.
+
+| Check (frozen before the first run) | Result | Control that fails |
+|---|---|---|
+| Round trip without a GPU (`level-import-tests` in `make portable`): 3 meshes, 50 placements with a mirror, a scale that differs per axis and a three-level hierarchy, 1 sun, 2 spots, 1 point, 2 cameras, typed extras | Every world matrix within 1e-5, every light within 1% of the KHR formulas, every camera and property kept, exactly 3 models on the Stage | Importer colour forced to white: candela mismatches |
+| Light units (`engine-level-tests`) | Hand-computed lux and candela, spot falloff 0.2990 at 25° in a 20°–30° cone | Intensity without colour: fails |
+| Refusals by name | Unknown required extension, skinned `Crate.001`, inner cone not below outer, outer above 90°, missing mesh | Removing the trailing-bytes check: `Expected a refusal` |
+| Golden `v1-level.level` (3,668 B), every truncation and bit flip under the MSVC debug runtime | Pass | Golden intensity changed: `writeLevel output drifted` |
+| Starter level on D3D12 (debug layer, 0 messages) and Chromium WebGPU (no `uncapturederror`) | Draws on both; 5 level models in 5 draws for 21 placements; 5 local lights; C selects `Overview` and `Gate view` and returns to the player | `./dev check` fails on a debug message (`RS-RUN-D3D12-DEBUG`) |
+| Live edit gate (`review/live.mjs`) | Level save 0.3 s on D3D12, 0.2 s on WebGPU; a damaged level and an impossible spot cone keep the last level and name the reason; recovery 0.2 s; the player keeps its place | The two broken saves are the controls |
+| Blender 5.1.0 headless export with the guide's settings | Ran: 3 models, 11 placements (6 linked duplicates in one model, 1 mirrored), cameras and properties imported. Light colours came out white and the sun at 1 lux ([parked](roadmap.md#parked-issues)) | — |
+
+The whole browser gate passed (28 of 28 saves). On D3D12 every level step passed in three runs (0.1–0.3 s), but no run passed whole. Shader saves took 1.7–6.2 s against the 2 s limit (1.5–1.7 s on 19 December). One `game.json` save went unanswered once in three runs. Other agents shared the GPU and CPU. The first shader save after live edits imports `robot.glb` and the level once more, because the live path updated them outside the build. That costs about 0.5 s for the level. The model path already did the same. Not run: Low preset with a level (it uses the same light list), lights beyond the starter's count, and a level with more than one sun on hardware (unit-tested only).
+
 ## Specks on curved ground under a low sun
 
 **20 December 2026 · rendering S1b · Reduced, remainder parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages drew dark specks on the lit slopes of rolling ground, and the specks crawled as the camera moved. A new test step, `kit-check --receiver`, counts them. Four changes were tried. The third, a per-tap reference that never moves away from the light (k = 1), shipped in round 3. It cuts the specks by about 1,000 times with cascades at 1× and 40 times with nested pages, but it does not meet the frozen limit of 0. The remainder is [parked](roadmap.md#parked-issues).
