@@ -48,6 +48,31 @@ Evidence is in `out/evidence/S1b/` in the shadow worktree:
 - `lift-v2-residuals-on-off-before.png`
 - `starter-high-f20-before-lift-diff.png`: before, trial 2, and the difference.
 
+**Round 2: a lenient reference for each tap.** The two comparisons differ in what each tap is compared with:
+- **The single sun map** (`bounce.slang`, `sunVisibility`) compares every tap with one reference: the pixel's own depth, offset along the normal, with its slope term clamped at 5.
+- **The page path** extends the receiver's plane to each tap, with a slope divided by n·l and no clamp.
+
+Under a low sun that plane recedes from the light faster than the next triangle does across a concave crease. The tap then reads the lit neighbour as a blocker.
+
+The trials kept each tap's plane value and moved it toward the light by k times its distance from the receiver's own depth: `reference = refDepth + reach + k·|reach|`, with `reach = dot(slope, tap offset)`. This went into all three filters, `pageSoft`, `pageCompact` and the bilinear path of `pageRead`. At the receiver's own position nothing changes. Page depth is reversed, so a larger value is nearer the light, and a tap is lit when its stored depth is at most the reference.
+
+The idea has a limit, shown in two dimensions. Take a cut in the light's plane: sun at elevation e, the receiver's face rising at angle a, a concave crease, and the next face rising at a steeper angle b. Distance from the light grows across a face at cot(e + angle) per unit across the light. Toward the crease the receiver's plane recedes, and with k = 1 the reference becomes the receiver's own depth. The next face is then still taken for a blocker if e + b > 90°, that is, if it leans past perpendicular to the light. The sheet is up to 46° steep, so this happens with the sun 60° up.
+
+| Trial | Cascades 1× / 4× | Nested pages 1× / 4× (sheet 60°, 1×) | Contact, wall, post |
+|---|---|---|---|
+| k = 1 | 11 / 154 | 19,225 / 70,972 (1,340) | all pass |
+| k = 2 | 2 / 80 | 9,679 / 36,441 (672) | fails: 23 and 34 lit samples in the cube's shadow at 11°; the wall leaks 176 (cascades) and 107 (pages) pixels |
+
+Notes on the trials:
+- The counts are for the soft filter on D3D12; the compact and hard filters are within 13 of them.
+- k = 1 is still far better than the unchanged shaders (10,567 / 6,420 and 818,150 / 1,250,656). Nested pages at 60° lose the triangle wireframe and keep isolated dots.
+- Of the k = 1 specks on nested pages at 60°, 1,266 of 1,562 are on pixels that cross a triangle edge. So are all of those with cascades at 4×.
+- The starter robot's self-shadows did not narrow with either trial. The largest change more than 3 px from an edge was 18 codes at frame 20 with k = 1 (Medium) and 36 codes at frame 110 with k = 2 (Medium). Crops are in `r2-starter-{high,medium}-f20-before-k1-diff.png`.
+- In District, k = 1 changed only shadow edges, by up to 20 codes away from them.
+- Neither trial put streaks on the distant ridges.
+
+Both trials failed the limit of 0, and k = 2 leaks through a 2 cm wall. Both are reverted, and their patches are kept as `k1.patch` and `k2.patch`. Evidence: `r2-sheet-before-k1-k2.png` shows nested pages at 60° (top) and cascades at 11° (bottom), unchanged, k = 1 and k = 2.
+
 ## Agent API digest, compiled recipes, llms.txt and Linux software WebGPU
 
 **19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · task G2 (base `63fba47`).** Added the header-driven API digest (`tools/digest.mjs` -> [docs/api/index.md](api/index.md), 1,203 lines across 11 files, index 23 lines, max module 198 lines — all within the 120 / 400 / 2,500 budgets), 24 compiled [starter recipes](recipes/index.md) (20 core + 4 merged programme features: sun cascades, automatic exposure, HDR display, compressed textures; each <= 60 lines), offline shipping into `.raysynapse/api/` and `.raysynapse/recipes/` with offline `./dev docs [topic] [--json]` and updated `AGENTS.md` (92 lines <= 120), site `llms.txt` / `llms-full.txt` / plain Markdown guide copies, and Linux no-GPU software WebGPU (Dawn Vulkan SwiftShader, WebGPU-only, `softwareAdapter: true`) plus an `agent-linux-no-gpu` CI job. Also closed all G1 review leftover items (`RS-CLI-INTERRUPTED` JSON + exit 130 on SIGINT, auto-pruning newest 5 run directories, cross-shell M4 hints, whole-command `--timeout`, browser launch watchdog, both-direction schema meta-test, `shot --all` refusal, and `--locale` pinning). Activation: `./dev docs [topic] [--json]` in any generated game, `node tools/digest.mjs [--check]`, `make site`.

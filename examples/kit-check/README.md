@@ -65,4 +65,4 @@ The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 si
 - **Leaks.** A wall 2 cm thick and 3 m tall must leave no lit pixel more than 2 texels inside its shadow.
 - **Thin casters.** A post 2 cm square and 2 m tall must keep a continuous shadow wherever a pixel is at most half the post's width.
 
-**This check fails today.** The stock shaders draw specks with cascades and with nested pages: 10,567 with soft cascades at 1×, 229 of them on the sheet at 11°, and 818,150 with soft nested pages at 1×. Contact, leaks and thin casters pass. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and the two fixes that were rejected.
+**This check fails today.** The stock shaders draw specks with cascades and with nested pages: 10,567 with soft cascades at 1×, 229 of them on the sheet at 11°, and 818,150 with soft nested pages at 1×. Contact, leaks and thin casters pass. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and the four fixes that were rejected.
