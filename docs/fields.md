@@ -24,7 +24,7 @@ bool resolvePixel(float2 pixel, inout float3 colour) {
 }
 ```
 
-With the device module enabled and `slangc` available, add these lines to the [game target](build.md#integrate-with-cmake). Keep different programs in separate shader directories.
+With the device module enabled and `slangc` available, add these lines to the [game target](build.md#integrate-with-cmake). Keep different programs in separate shader directories. When using an [installed device SDK](../examples/fields/README.md#use-the-installed-sdk), link `RaySynapse::device` in place of `engine::device`. The staging calls stay the same.
 
 ```cmake
 target_link_libraries(game PRIVATE engine::device)
