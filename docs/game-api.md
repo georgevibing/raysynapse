@@ -1,5 +1,11 @@
 # Choose a rendering path
 
+**Additional views, explicit ordering and depth options need a host decision.** A second view sharing history leaves trails and a wrong draw order changes transparency. In `raster.hpp` use [one profile](choose.md#one-profile-without-material-hooks) for `pipeline.setTargets(targets);` and use distinct view IDs. For CPU-visible geometry call `pipeline.setTriangleOrder(limits);` before drawing. Neither has a tier or Effects selector. Reverse only scene depth with `q.reversedDepth = true;` in `prepared`. Leave shadow space alone. Set `fx.samples = 16;` in `frame` for a 16-sample sun gather. Changing the count costs work and can change noise. Leave `fx.packedMotion` unset for inferred motion or set `fx.packedMotion = true;` only for a matching packed tail. Wrong data smears moving edges. These calls are the same in your own loop. Keep the stock pipeline shaders.
+
+**Experimental choices** need separate builds. In `prepared` use `q.sceneSamples = 4; q.sampleCutouts = true;` and `engine_stage_photometric_cutouts(game)` to test foliage edges, or `q.sceneSamples = 4; q.separateCoverage = true;` for ordered transparency. Thin edges can still flash. For integrated lighting try `q.jointFiltering = true;` with `fx.jointFiltering = true; fx.filterNormals = true;` and `engine_stage_joint_filtering(game)`. Filtering can lose surface detail. For bend motion use `q.computeBend = true;` with `engine_stage_bend(game)`, the bend field and the packed tail. Incorrect bounds clip the silhouette. Use a single profile without material hooks for these experiments. For a separate Windows ray host use `q.tracing = engine::gpu::Tracing::required; fx.traceLocalShadows = true;`. Missing device support stops that path. Browser games keep raster shadows.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Want to play something first? [Create a game](../examples/starter/README.md) and open [main.cpp](../examples/starter/template/main.cpp). Want to draw in a game you already own? Start with [CMake](build.md#integrate-with-cmake) and pick the draw call that fits your loop. A game can use either graphics backend without changing its scene code.
 
 ## Which draw call should I use?

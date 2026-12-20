@@ -1,5 +1,9 @@
 # A panel label and drifting sparks
 
+**Particles need your emitter.** An unbounded burst can hide the scene and miss the frame deadline. No `raster.hpp` tier, Quality or Effects field or extra shader creates geometry. Start with `engine::render::fx::EmitterSpec sparks; sparks.emitRate = 24;` in your scene code for 24 particles per second. Use the same setup and bounded update below in either loop. Omit the emitter to turn it off.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Use [fx.hpp](../engine/render/fx.hpp) with `engine::render` to clip a mesh decal to a surface and generate billboards on the CPU. Both return indexed geometry with normals, tangent frames, UVs, linear RGBA tints and bounds. The caller supplies materials and chooses how to submit the draws. No GPU simulation or shader changes are required.
 
 ## Try a single frame

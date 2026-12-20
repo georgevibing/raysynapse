@@ -1,5 +1,9 @@
 # Light a room with local probes
 
+**Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `engine_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 **Experimental** · [API](../engine/materials/probes.hpp) · [Shader](../engine/device/shaders/environment.slang) · [Tests](../engine/materials/probes-tests.cpp) · [Example](../examples/game/probes.hpp)
 
 An [environment atlas](../engine/materials/README.md#bake-an-environment-light) looks the same from every position. Add one box to make it belong to a room. Diffuse light then varies between eight baked positions, and reflections line up with the walls of the box.

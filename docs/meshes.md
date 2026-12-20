@@ -2,6 +2,8 @@
 
 **Glass, sheen and anisotropy follow the model** on Medium and High. No tier edit is needed in `raster.hpp`. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces to avoid the extra shading. Transmission casts a binary shadow at 0.5. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;` and `fx.disableLobes = false;`. Use `fx.disableLobes = true;` for a plain draw. Avoid reflections and supplied indirect surfaces in that Pipeline.
 
+**Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `ENGINE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `engine_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.
+
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
 Build a surface from your own triangles, [a primitive](primitives.md) or [a path](paths.md). [MeshBuilder](../engine/render/mesh.hpp) registers the geometry once. Each placement can have its own material, transform, parent and visibility. This C++23 API is part of `engine::render` and needs only GLM.

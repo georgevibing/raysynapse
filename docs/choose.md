@@ -36,7 +36,49 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### More samples and alternate profiles
 
-The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp`. Set it to `true` and press Enter to compare 1× at 512 with 4× at 2048. In a separate loop set `q.alternateRaster = engine::gpu::RasterProfile{4, 2048};` at creation and call `pipeline.selectRaster({4, 2048});`. There is no Effects field. Four samples consume more memory and can flash at a temporal edge. Key 4 separately toggles the older local bloom comparison with `fx.finish.coverageBloom = true; fx.guardHistory = true;`. It does not repair thin-line flashes.
+The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp`. Set it to `true` and press Enter to compare 1× at 512 with 4× at 2048. In a separate loop set `q.alternateRaster = engine::gpu::RasterProfile{4, 2048};` at creation and call `pipeline.selectRaster({4, 2048});`. There is no Effects field. Four samples consume more memory and can flash at a temporal edge. Key 4 separately toggles the older local bloom comparison with `fx.finish.coverageBloom = true; fx.guardHistory = true;`. It does not repair thin-line flashes. For a dedicated four-sample build set `q.sceneSamples = 4;` before creating a photometric Pipeline.
+
+### One profile without material hooks
+
+For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();` and replace the `const bool single = …;` line with `const bool single = true;`. In `select` remove the block starting with `if constexpr (!switchQuality)`. Keep `pipeline.selectRaster(...)`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. These edits reserve a single large map for all tiers. Costs and limits for prepared switches no longer apply. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
+
+### Baked probes
+
+**Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `engine_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.
+
+### Atmospheric sky
+
+**A planetary sky is off** because an eye outside its shell or a wrong sea level places the horizon incorrectly. There is no tier entry in `raster.hpp`. Supply a baked Atlas and set `q.atmosphere = &atlas;` in `prepared` and `fx.seaLevel = 0; fx.atmosphereSteps = 24;` in `frame` for a world with sea level at zero metres. Use the same fields in a perspective loop. Stage `engine_stage_atmosphere(game)`. Use the [single profile instructions](choose.md#one-profile-without-material-hooks) and plain materials. Omit fog and reflections. Rain and snow need separate scene data.
+
+### GPU skinning
+
+**CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `engine_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
+
+### Page filtering
+
+**The starter uses soft pages.** Hard edges and remaining receiver specks make the other filters a choice for your scene. In `raster.hpp` add `q.pageFilter = engine::gpu::PageFilter::compact;` in `prepared` before returning q. Add `engine_stage_page_filters(game)`. In your loop reserve pages with `q.shadowPages = 4;` before creating the Pipeline. There is no Effects selector. Use `engine::gpu::PageFilter::soft` to restore the default. Keep the compact filter separate from lobes, occlusion, reflections, atmosphere and directional refinement.
+
+### Material map replacements
+
+**Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `ENGINE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `engine_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.
+
+### Streaming
+
+**Mesh streaming needs your content.** A missing resident version can leave a hole during a swap. No `raster.hpp` tier, Quality or Effects field or extra shader starts the stream. In your scene code use `engine::render::MeshStream stream(scene, {.capacity = 8, .triangles = 12});` for the small example below, then `stream.flush(budget)` before drawing. Use the same calls in a custom loop. Keep the old mesh until the replacement is ready.
+
+### Particles
+
+**Particles need your emitter.** An unbounded burst can hide the scene and miss the frame deadline. No `raster.hpp` tier, Quality or Effects field or extra shader creates geometry. Start with `engine::render::fx::EmitterSpec sparks; sparks.emitRate = 24;` in your scene code for 24 particles per second. Use the same setup and bounded update below in either loop. Omit the emitter to turn it off.
+
+### Timing and inspection
+
+**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. For single-frame inspection use `q.layerInspection = true;` and `fx.finish.debug = engine::gpu::Finish::layers;` in a separate raster host with [one profile](choose.md#one-profile-without-material-hooks). Restore `fx.finish.debug = 0;` for play.
+
+### Other raster settings
+
+**Additional views, explicit ordering and depth options need a host decision.** A second view sharing history leaves trails and a wrong draw order changes transparency. In `raster.hpp` use [one profile](choose.md#one-profile-without-material-hooks) for `pipeline.setTargets(targets);` and use distinct view IDs. For CPU-visible geometry call `pipeline.setTriangleOrder(limits);` before drawing. Neither has a tier or Effects selector. Reverse only scene depth with `q.reversedDepth = true;` in `prepared`. Leave shadow space alone. Set `fx.samples = 16;` in `frame` for a 16-sample sun gather. Changing the count costs work and can change noise. Leave `fx.packedMotion` unset for inferred motion or set `fx.packedMotion = true;` only for a matching packed tail. Wrong data smears moving edges. These calls are the same in your own loop. Keep the stock pipeline shaders.
+
+**Experimental choices** need separate builds. In `prepared` use `q.sceneSamples = 4; q.sampleCutouts = true;` and `engine_stage_photometric_cutouts(game)` to test foliage edges, or `q.sceneSamples = 4; q.separateCoverage = true;` for ordered transparency. Thin edges can still flash. For integrated lighting try `q.jointFiltering = true;` with `fx.jointFiltering = true; fx.filterNormals = true;` and `engine_stage_joint_filtering(game)`. Filtering can lose surface detail. For bend motion use `q.computeBend = true;` with `engine_stage_bend(game)`, the bend field and the packed tail. Incorrect bounds clip the silhouette. Use a single profile without material hooks for these experiments. For a separate Windows ray host use `q.tracing = engine::gpu::Tracing::required; fx.traceLocalShadows = true;`. Missing device support stops that path. Browser games keep raster shadows.
 
 ## Cost
 

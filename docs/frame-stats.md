@@ -1,5 +1,9 @@
 # Count frame work on the CPU
 
+**Timing and inspection are off** because a blocking readback can hitch and diagnostic channels replace the normal picture. There is no tier entry in `raster.hpp`. With `ENGINE_STUDIO_BENCHMARK` defined consistently in the host and device, set `q.benchmark = true;` in `prepared` and read `pipeline.benchmarkSample()` when ready. There is no Effects field for timing. For single-frame inspection use `q.layerInspection = true;` and `fx.finish.debug = engine::gpu::Finish::layers;` in a separate raster host with [one profile](choose.md#one-profile-without-material-hooks). Restore `fx.finish.debug = 0;` for play.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Pick the counter that matches the way you draw. The HDR Pipeline can report the indexed commands it encoded for each camera. On the forward path, `FrameStats::record` predicts the commands from a prepared packet. Both work on the CPU without GPU queries or readbacks.
 
 ## Inspect one camera in Pipeline

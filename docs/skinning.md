@@ -1,5 +1,9 @@
 # GPU skeletal skinning
 
+**CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `engine_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Opt-in compute skinning for `engine::gpu::Pipeline` on D3D12 and WebGPU. The caller supplies rest vertices, up to eight joint influences per vertex and one palette per actor. The device skins the whole deformation tail and copies the result into the vertex stream before any scene pass. CPU skinning stays the default. To reduce its uploads, see [skinned vertex ranges](skin-ranges.md).
 
 For characters that come and go, the [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on to drive it yourself, or to [add and remove actors](#add-and-remove-actors-while-the-game-runs) in your own scene.

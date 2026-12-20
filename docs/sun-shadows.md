@@ -1,5 +1,9 @@
 # Sun shadows over a whole level
 
+**The starter uses soft pages.** Hard edges and remaining receiver specks make the other filters a choice for your scene. In `raster.hpp` add `q.pageFilter = engine::gpu::PageFilter::compact;` in `prepared` before returning q. Add `engine_stage_page_filters(game)`. In your loop reserve pages with `q.shadowPages = 4;` before creating the Pipeline. There is no Effects selector. Use `engine::gpu::PageFilter::soft` to restore the default. Keep the compact filter separate from lobes, occlusion, reflections, atmosphere and directional refinement.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Without this the sun casts one shadow map in a box around `Effects::center`, `Effects::extent` metres wide. A street or a field ends in light a few dozen metres from the player. Sun cascades fit 1 to 4 shadow pages to the camera, out to a distance you choose. They work on D3D12 and WebGPU with the same code.
 
 ## Turn it on

@@ -91,6 +91,24 @@ test('the feature matrix accounts for every switch and the actual starter tiers'
     assert(top.includes('raster.hpp') && choose.includes(top),name);
   }
 });
+test('every opt-in links to activation instructions shared with the settings guide', () => {
+  const choose = read('docs/choose.md');
+  const pages = new Set();
+  for (const row of read('docs/features.md').split('\n')) {
+    if (!row.includes('| Opt-in |')) continue;
+    const guide = row.match(/\]\(([-a-z]+\.md)(?:#[^)]*)?\)/)?.[1];
+    assert(guide, row);
+    pages.add(guide);
+    const intro = read('docs/' + guide).split('\n## ')[0].split('\n\n');
+    assert(intro[1].includes('raster.hpp') && choose.includes(intro[1]), guide);
+    assert(intro.some(p => p.startsWith('Medium and High already give you sun cascades')), guide);
+  }
+  assert(pages.size >= 14);
+  for (const [guide, key] of [['meshes', 'q.materialMaps'], ['game-api', 'q.sceneSamples']]) {
+    const paragraph = read('docs/' + guide + '.md').split('\n\n').find(p => p.includes(key));
+    assert(paragraph && choose.includes(paragraph), guide);
+  }
+});
 test('the engineering record keeps its trial entries', () => {
   const count = text => (text.match(/^## /gm)||[]).length;
   assert(count(read('docs/progress.md'))>=107);

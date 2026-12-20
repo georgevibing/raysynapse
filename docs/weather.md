@@ -1,5 +1,9 @@
 # Add rain, snow, dust, fog and fire
 
+**A planetary sky is off** because an eye outside its shell or a wrong sea level places the horizon incorrectly. There is no tier entry in `raster.hpp`. Supply a baked Atlas and set `q.atmosphere = &atlas;` in `prepared` and `fx.seaLevel = 0; fx.atmosphereSteps = 24;` in `frame` for a world with sea level at zero metres. Use the same fields in a perspective loop. Stage `engine_stage_atmosphere(game)`. Use the [single profile instructions](choose.md#one-profile-without-material-hooks) and plain materials. Omit fog and reflections. Rain and snow need separate scene data.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 **Experimental** · [API](../engine/render/weather.hpp) · [Tests](../engine/render/weather-tests.cpp) · [Runnable example](../examples/weather/main.cpp)
 
 Describe particles with a `Field` or a `Plume`, evaluate them at an absolute time, then write them into quads reserved in your scene. You supply every colour, texture, speed and position. The result depends only on your inputs and the time, so you can pause, seek and replay without saving particle state.

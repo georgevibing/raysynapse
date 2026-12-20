@@ -1,5 +1,9 @@
 # Stream live meshes
 
+**Mesh streaming needs your content.** A missing resident version can leave a hole during a swap. No `raster.hpp` tier, Quality or Effects field or extra shader starts the stream. In your scene code use `engine::render::MeshStream stream(scene, {.capacity = 8, .triangles = 12});` for the small example below, then `stream.flush(budget)` before drawing. Use the same calls in a custom loop. Keep the old mesh until the replacement is ready.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Use [`render::MeshStream`](../engine/render/stream.hpp) when new triangles arrive during play. A handle can start as a box and become a custom indexed mesh in the same scene. If you already know the geometry for every actor, a [gameplay pool](gameplay.md) shares vertex data across placements more cheaply.
 
 Watch [Tidal Relay](../examples/orbit/README.md#stream-the-reef) change live meshes and textures, then run its [streaming soak](../examples/orbit/README.md#run-the-streaming-soak) on either player.
