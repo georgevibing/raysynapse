@@ -24,7 +24,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
-- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 8 bytes a pixel per view.
+- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
 - `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material. Removing them later keeps the scene copy until the next restart.
 - `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false)` — Reserve the union once.

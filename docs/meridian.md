@@ -28,4 +28,6 @@ Glass and floor reflections need separate builds.
 
 Example generation replaces files inside a marked destination. Keep your own edits separately. Use `glass` for the lens and `mirror` for the floor. If either shader set is absent, regenerate the example and rebuild. See [supported combinations](game-api.md#which-features-work-together).
 
+Three measured checks on this example still fail and are [parked](roadmap.md#parked-issues). With characters moving, three of the five fixed views change by more than one code from frame to frame. The following camera's image differs from a single-sample image by more than two codes at a paving seam behind the antenna. The `mirror` floor differs between the Windows and browser players in 1.55% of pixels, against a limit of 0.5%. Keep environment reflections when both players must match.
+
 [Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md#walk-through-meridian)

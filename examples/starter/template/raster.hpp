@@ -72,7 +72,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 }
 // Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
 // Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
-// about 8 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
+// about 10.7 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
 inline bool wantsLobes(const engine::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
