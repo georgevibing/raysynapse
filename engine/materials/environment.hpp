@@ -1,4 +1,5 @@
 #pragma once
+#include "../assets/tool-revision.hpp"
 #include <glm/glm.hpp>
 #include <glm/packing.hpp>
 #include <algorithm>
@@ -19,7 +20,7 @@ namespace engine::materials {
 // RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips.
 // 0..9 hold GGX radiance, 10 irradiance / pi, 11 a directional response table.
 // Each square includes a one-texel seam margin on every side.
-inline constexpr std::string_view kEnvironmentToolRevision = "raysynapse 0.1.0-alpha.3";
+inline constexpr std::string_view kEnvironmentToolRevision = assets::kToolRevision;
 inline constexpr uint32_t kMinEnvironmentVersion = 1;
 inline constexpr uint32_t kMaxEnvironmentVersion = 2;
 
@@ -142,6 +143,16 @@ inline std::vector<std::byte> encodeEnvironment(const Environment& p,
 
 inline Environment decodeEnvironment(std::span<const std::byte> bytes, std::string_view sourceName = {},
                                      EnvironmentInfo* info = nullptr) {
+    const auto failPrefix = [&](const std::invalid_argument& err) -> std::invalid_argument {
+        if (sourceName.empty())
+            return err;
+        const std::string text(err.what());
+        const std::string prefix = std::string(sourceName) + ": ";
+        if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+            return err;
+        return std::invalid_argument(prefix + text);
+    };
+    try {
     ibl::check(bytes.size() >= 16);
     auto word = [&](size_t o) {
         uint32_t v = 0;
@@ -199,6 +210,15 @@ inline Environment decodeEnvironment(std::span<const std::byte> bytes, std::stri
                                         std::string(rebuild));
         }
         parsed.headerFlags = word(12);
+        if (parsed.headerFlags != 0) {
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "0x%08x", parsed.headerFlags);
+            throw std::invalid_argument(label + ": environment v" + std::to_string(magicVersion) +
+                                        " has unsupported headerFlags " + std::string(hex) +
+                                        " (reader supports v" + std::to_string(kMinEnvironmentVersion) + "..v" +
+                                        std::to_string(kMaxEnvironmentVersion) + ", headerFlags 0x00000000). " +
+                                        std::string(rebuild));
+        }
         width = word(16);
         height = word(20);
         expectedCrc = word(24);
@@ -226,6 +246,9 @@ inline Environment decodeEnvironment(std::span<const std::byte> bytes, std::stri
     if (info)
         *info = std::move(parsed);
     return p;
+    } catch (const std::invalid_argument& err) {
+        throw failPrefix(err);
+    }
 }
 
 namespace ibl {

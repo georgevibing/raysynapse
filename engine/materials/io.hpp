@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../assets/tool-revision.hpp"
 #include "library.hpp"
 #include <cstdint>
 #include <string>
@@ -7,7 +8,7 @@
 #include <vector>
 
 namespace engine::materials {
-inline constexpr std::string_view kMaterialToolRevision = "raysynapse 0.1.0-alpha.3";
+inline constexpr std::string_view kMaterialToolRevision = assets::kToolRevision;
 inline constexpr uint32_t kMinMaterialDocVersion = 1;
 inline constexpr uint32_t kMaxMaterialDocVersion = 2;
 

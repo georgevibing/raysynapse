@@ -50,7 +50,9 @@ export function bakeSurfaces(pack, palette) {
     }
     if (magic === "SCENE002") {
         assert.equal(field(2, 2), 2, "Unsupported station pack version")
-        skip(8) // requiredFeatures and headerFlags
+        const reqFeatures = field(0, 3)
+        assert.equal(reqFeatures & ~3, 0, "Unsupported station pack requiredFeatures")
+        assert.equal(field(0, 0), 0, "Unsupported station pack headerFlags")
         skip(field(0, 128)) // toolRevision
     }
     const nodes = field(1, 65536), draws = field(1, 65536), materials = field(1, 16384)
@@ -94,7 +96,15 @@ export function bakeSurfaces(pack, palette) {
     if (magic === "SCENE002") {
         const extCount = field(0, 64)
         for (let e = 0; e < extCount; ++e) {
-            skip(8) // tag and flags
+            assert(at + 16 <= pack.length, "Truncated station pack extension header")
+            for (let k = 0; k < 4; ++k) {
+                const c = pack[at + k]
+                assert(c >= 0x21 && c <= 0x7e, "Invalid extension tag in station pack")
+            }
+            at += 4
+            field(1, 0x7fffffff) // chunk version >= 1
+            const flags = field(0, 1)
+            assert.equal(flags, 0, "Unsupported required extension in station pack")
             skip(field(0, 64 * 1024 * 1024))
         }
     }

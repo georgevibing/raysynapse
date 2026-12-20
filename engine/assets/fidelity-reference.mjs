@@ -22,7 +22,7 @@ export function packed(path) {
   if (magic === 'SCENE002') {
     assert.equal(uword(), 2);
     uword(); // requiredFeatures
-    uword(); // headerFlags
+    assert.equal(uword(), 0, 'Unsupported headerFlags');
     const revLen = uword();
     i += revLen;
   }
@@ -62,7 +62,9 @@ export function packed(path) {
   if (magic === 'SCENE002') {
     const extCount = uword();
     for (let e = 0; e < extCount; ++e) {
-      i += 8;
+      i += 4; // tag
+      assert(uword() >= 1, 'Invalid extension chunk version');
+      assert.equal(uword(), 0, 'Unsupported extension chunk flags');
       i += uword();
     }
   }

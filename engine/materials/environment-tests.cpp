@@ -113,11 +113,45 @@ void limits() {
                         msg.find("bakeEnvironment") != std::string_view::npos;
         }
         require(featNamed, "Unknown RSE2 feature bits must fail by name");
+        auto badFlags = bytes;
+        badFlags[12] = std::byte{0xef};
+        bool flagsNamed = false;
+        try {
+            (void)decodeEnvironment(badFlags, "flags.rse");
+        } catch (const std::invalid_argument& e) {
+            const std::string_view msg(e.what());
+            flagsNamed = msg.find("flags.rse") != std::string_view::npos &&
+                         msg.find("headerFlags") != std::string_view::npos &&
+                         msg.find("0x000000ef") != std::string_view::npos;
+        }
+        require(flagsNamed, "Nonzero RSE2 headerFlags must fail by name");
+
+        bool truncNamed = false;
+        try {
+            (void)decodeEnvironment(std::span(bytes).first(8), "broken.rse");
+        } catch (const std::invalid_argument& e) {
+            truncNamed = std::string_view(e.what()).find("broken.rse: ") == 0;
+        }
+        require(truncNamed, "Damaged RSE2 must prefix error with sourceName");
     }
 
-    // Fuzz RSE2 with header truncations and deterministic bit flips.
-    for (size_t cut = 0; cut <= 64 && cut < bytes.size(); ++cut)
+    // Fuzz RSE2 with exhaustive truncation at every offset 0..size-1, all 8 bits of every header byte,
+    // and deterministic payload bit flips (M6).
+    for (size_t cut = 0; cut < bytes.size(); ++cut)
         rejects([&] { (void)decodeEnvironment(std::span(bytes).first(cut)); });
+    const size_t headerEnd = 32 + kEnvironmentToolRevision.size();
+    for (size_t i = 0; i < headerEnd; ++i) {
+        for (int b = 0; b < 8; ++b) {
+            auto fuzz = bytes;
+            fuzz[i] ^= std::byte(1u << b);
+            try {
+                const auto decoded = decodeEnvironment(fuzz);
+                require(decoded.width == p.width && decoded.height == p.height && decoded.rgba16f == p.rgba16f,
+                        "Corrupted RSE2 header decoded with altered texels");
+            } catch (const std::invalid_argument&) {
+            }
+        }
+    }
     uint64_t rng = 0x5253453246555a5aULL;
     auto next = [&]() {
         rng ^= rng << 13;

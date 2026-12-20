@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../render/scene.hpp"
+#include "tool-revision.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -17,7 +18,6 @@
 #include <vector>
 
 namespace engine::assets {
-inline constexpr std::string_view kToolRevision = "raysynapse 0.1.0-alpha.3";
 inline constexpr uint32_t kMinSceneVersion = 1;
 inline constexpr uint32_t kMaxSceneVersion = 2;
 
@@ -33,10 +33,12 @@ inline constexpr uint32_t knownMask = uastcTextures | mobileBlockTextures;
 } // namespace SceneFeature
 
 // Flags for trailing tagged extension chunks in v2 packs.
+// Chunk wire layout: char tag[4], uint32 version (>= 1), uint32 flags, uint32 byteLength, uint8 payload[byteLength].
 namespace ExtensionFlag {
 inline constexpr uint32_t none = 0;
 // If set, a reader that does not recognize the 4-byte chunk tag must reject the file by name.
 inline constexpr uint32_t required = 1u << 0;
+inline constexpr uint32_t knownMask = required;
 } // namespace ExtensionFlag
 
 struct PackInfo {
@@ -61,6 +63,9 @@ struct ReadOptions {
     // Optional asset or file label included in error messages. loadScene(path) fills this
     // from path.string() when empty. Its storage must stay valid until the load returns.
     std::string_view sourceName = {};
+    // Optional rebuild command hint shown on version/feature/extension mismatch. Empty uses the
+    // scene compiler hint; container readers (such as rigs) pass their own command.
+    std::string_view rebuildHint = {};
     // 0 selects automatically (v1 for SCENE001, v2 for SCENE002, v2 for custom magic).
     // Set to 1 when reading a legacy v1 pack with a custom magic.
     uint32_t formatVersion = 0;

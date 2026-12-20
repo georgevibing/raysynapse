@@ -295,6 +295,25 @@ void sidecar() {
     require(optParsed.resolve("Cover") == decoded.resolve("Cover"),
             "Optional additive material extensions broke v2 reader");
 
+    // Non-canonical version spelling (v01, v0) must be rejected (M11), and damaged JSON names file (M2).
+    auto nonCanon = Json::parse(json);
+    nonCanon["format"] = "engine.materials.v01";
+    nonCanon.erase("version");
+    nonCanon.erase("requiredFeatures");
+    nonCanon.erase("toolRevision");
+    rejects([&] { (void)parseLibrary(nonCanon.dump(), scope, "padded.materials.json"); });
+    nonCanon["format"] = "engine.materials.v0";
+    rejects([&] { (void)parseLibrary(nonCanon.dump(), scope, "zero.materials.json"); });
+    {
+        bool namedDamage = false;
+        try {
+            (void)parseLibrary("{not json", scope, "damaged.materials.json");
+        } catch (const std::invalid_argument& e) {
+            namedDamage = std::string_view(e.what()).find("damaged.materials.json: ") == 0;
+        }
+        require(namedDamage, "Damaged material JSON must name sourceName");
+    }
+
     // Newer v3 format and unknown requiredFeatures must fail naming file, version, reader version and rebuild hint.
     auto expectNamedError = [&](const std::string& input, std::string_view file,
                                 std::initializer_list<std::string_view> needles) {

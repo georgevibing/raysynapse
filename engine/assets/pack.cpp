@@ -40,12 +40,27 @@ bool parseSceneMagicVersion(std::string_view magic, uint32_t& outVersion) {
     return true;
 }
 
-[[noreturn]] void throwVersionMismatch(std::string_view sourceName, uint32_t fileVersion) {
+std::string_view rebuildFor(const ReadOptions& options) {
+    return options.rebuildHint.empty() ? kRebuildHint : options.rebuildHint;
+}
+
+[[noreturn]] void throwVersionMismatch(std::string_view sourceName, uint32_t fileVersion,
+                                       std::string_view rebuild = kRebuildHint) {
     const std::string src = fileLabel(sourceName);
     const std::string rel = fileVersion > kMaxSceneVersion ? "is newer than this reader" : "is not supported by this reader";
     throw std::runtime_error(src + ": scene pack format v" + std::to_string(fileVersion) + " " + rel +
                              " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
-                             std::to_string(kMaxSceneVersion) + "). " + std::string(kRebuildHint));
+                             std::to_string(kMaxSceneVersion) + "). " + std::string(rebuild));
+}
+
+std::string prefixSource(std::string_view sourceName, const char* message) {
+    const std::string text(message ? message : "");
+    if (sourceName.empty())
+        return text;
+    const std::string prefix = std::string(sourceName) + ": ";
+    if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+        return text;
+    return prefix + text;
 }
 
 bool bounded(glm::vec3 v, float limit) {
@@ -121,24 +136,40 @@ Texture readTexture(Reader& file) {
     return t;
 }
 
-uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version) {
+uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version,
+                        std::string_view rebuild) {
     const uint32_t extCount = file.count(64, 0);
-    file.requireBytes(static_cast<uint64_t>(extCount) * 12ULL);
+    file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
     for (uint32_t i = 0; i < extCount; ++i) {
         const auto tag = file.scalar<std::array<char, 4>>();
         for (char c : tag)
             require(c >= 0x21 && c <= 0x7e, "Invalid extension tag in scene pack");
+        const uint32_t chunkVersion = file.scalar<uint32_t>();
         const uint32_t flags = file.scalar<uint32_t>();
         const uint32_t byteLength = file.scalar<uint32_t>();
+        const std::string tagStr(tag.data(), tag.size());
+        if (chunkVersion == 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has invalid chunk version 0. " +
+                                     std::string(rebuild));
+        }
+        const uint32_t unknownFlags = flags & ~ExtensionFlag::knownMask;
+        if (unknownFlags != 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has unsupported extension flags " +
+                                     hex32(unknownFlags) + " (reader supports v" +
+                                     std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
+                                     ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " + std::string(rebuild));
+        }
         require(byteLength <= 64u * 1024u * 1024u, "Oversized extension payload in scene pack");
         file.requireBytes(byteLength);
-        const std::string tagStr(tag.data(), tag.size());
         if ((flags & ExtensionFlag::required) != 0) {
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
-                                     " requires unsupported extension '" + tagStr + "' (reader supports v" +
+                                     " requires unsupported extension '" + tagStr + "' v" +
+                                     std::to_string(chunkVersion) + " (reader supports v" +
                                      std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
-                                     "). " + std::string(kRebuildHint));
+                                     "). " + std::string(rebuild));
         }
         file.skip(byteLength);
         ++skippedOptional;
@@ -160,7 +191,8 @@ Scene loadScene(std::span<const std::byte> bytes, ReadOptions options) {
     return readScene(file, options);
 }
 
-Scene readScene(Reader& file, ReadOptions options) {
+static Scene readSceneImpl(Reader& file, ReadOptions options) {
+    const std::string_view rebuild = rebuildFor(options);
     const auto header = file.scalar<std::array<char, 8>>();
     const std::string_view magic(header.data(), header.size());
     PackInfo info;
@@ -172,7 +204,7 @@ Scene readScene(Reader& file, ReadOptions options) {
         if (!parseSceneMagicVersion(magic, parsed))
             throw std::runtime_error("Unsupported scene pack");
         if (parsed < kMinSceneVersion || parsed > kMaxSceneVersion)
-            throwVersionMismatch(options.sourceName, parsed);
+            throwVersionMismatch(options.sourceName, parsed, rebuild);
         version = parsed;
     } else {
         if (magic != options.magic) {
@@ -180,18 +212,18 @@ Scene readScene(Reader& file, ReadOptions options) {
             uint32_t wanted = 0;
             if (parseSceneMagicVersion(options.magic, wanted) && parseSceneMagicVersion(magic, parsed) &&
                 parsed > kMaxSceneVersion)
-                throwVersionMismatch(options.sourceName, parsed);
+                throwVersionMismatch(options.sourceName, parsed, rebuild);
             throw std::runtime_error("Unsupported scene pack");
         }
         if (options.formatVersion != 0) {
             if (options.formatVersion < kMinSceneVersion || options.formatVersion > kMaxSceneVersion)
-                throwVersionMismatch(options.sourceName, options.formatVersion);
+                throwVersionMismatch(options.sourceName, options.formatVersion, rebuild);
             version = options.formatVersion;
         } else {
             uint32_t parsed = 0;
             if (parseSceneMagicVersion(magic, parsed)) {
                 if (parsed < kMinSceneVersion || parsed > kMaxSceneVersion)
-                    throwVersionMismatch(options.sourceName, parsed);
+                    throwVersionMismatch(options.sourceName, parsed, rebuild);
                 version = parsed;
             } else {
                 version = kMaxSceneVersion;
@@ -203,7 +235,7 @@ Scene readScene(Reader& file, ReadOptions options) {
     if (version >= 2) {
         const uint32_t headerVersion = file.scalar<uint32_t>();
         if (headerVersion != version)
-            throwVersionMismatch(options.sourceName, headerVersion);
+            throwVersionMismatch(options.sourceName, headerVersion, rebuild);
         info.requiredFeatures = file.scalar<uint32_t>();
         const uint32_t unknownFeatures = info.requiredFeatures & ~SceneFeature::knownMask;
         if (unknownFeatures != 0) {
@@ -211,9 +243,16 @@ Scene readScene(Reader& file, ReadOptions options) {
                                      " requires unsupported feature bits " + hex32(unknownFeatures) +
                                      " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
                                      std::to_string(kMaxSceneVersion) + ", feature mask " +
-                                     hex32(SceneFeature::knownMask) + "). " + std::string(kRebuildHint));
+                                     hex32(SceneFeature::knownMask) + "). " + std::string(rebuild));
         }
         info.headerFlags = file.scalar<uint32_t>();
+        if (info.headerFlags != 0) {
+            throw std::runtime_error(fileLabel(options.sourceName) + ": scene pack v" + std::to_string(version) +
+                                     " has unsupported headerFlags " + hex32(info.headerFlags) +
+                                     " (reader supports v" + std::to_string(kMinSceneVersion) + "..v" +
+                                     std::to_string(kMaxSceneVersion) + ", headerFlags 0x00000000). " +
+                                     std::string(rebuild));
+        }
         info.toolRevision = file.string(128, 0);
         require(info.toolRevision.find('\0') == std::string::npos, "Invalid tool revision in scene pack");
     }
@@ -296,12 +335,24 @@ Scene readScene(Reader& file, ReadOptions options) {
     for (uint32_t i = 0; i < textures; ++i)
         scene.textures.push_back(readTexture(file));
     if (version >= 2)
-        info.skippedOptionalExtensions = readExtensions(file, options.sourceName, version);
+        info.skippedOptionalExtensions = readExtensions(file, options.sourceName, version, rebuild);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);
     if (options.info)
         *options.info = std::move(info);
     return scene;
+}
+
+Scene readScene(Reader& file, ReadOptions options) {
+    try {
+        return readSceneImpl(file, options);
+    } catch (const Cancelled&) {
+        throw;
+    } catch (const std::runtime_error& error) {
+        if (options.sourceName.empty())
+            throw;
+        throw std::runtime_error(prefixSource(options.sourceName, error.what()));
+    }
 }
 } // namespace engine::assets

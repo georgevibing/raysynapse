@@ -1,10 +1,12 @@
 // Mirrors the little-endian wire format in pack.cpp. Keep geometry chunks and
 // image suppliers separate to avoid building a second, scene-sized buffer.
 import assert from 'node:assert/strict';
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
-import { dirname, resolve } from 'node:path';
+import { dirname } from 'node:path';
+import { TOOL_REVISION } from './tool-revision.mjs';
 
+export { TOOL_REVISION };
 export const SCENE_VERSION = 2;
 export const SCENE_MAGIC = 'SCENE002';
 export const SCENE_FEATURE = Object.freeze({
@@ -15,17 +17,8 @@ export const SCENE_FEATURE = Object.freeze({
 export const EXTENSION_FLAG = Object.freeze({
   none: 0,
   required: 1 << 0,
+  knownMask: 1 << 0,
 });
-
-function readPackageVersion() {
-  try {
-    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8'));
-    if (typeof pkg.version === 'string' && pkg.version) return pkg.version;
-  } catch {}
-  return '0.1.0-alpha.3';
-}
-
-export const TOOL_REVISION = `raysynapse ${readPackageVersion()}`;
 
 function count(n, max, min = 1) {
   assert(Number.isInteger(n) && n >= min && n <= max, 'Invalid scene record count');
@@ -217,10 +210,13 @@ function emit(
       const tag = Buffer.from(ext.tag ?? '', 'ascii');
       assert.equal(tag.length, 4, 'Extension tag must be four ASCII bytes');
       for (const byte of tag) assert(byte >= 0x21 && byte <= 0x7e, 'Invalid extension tag byte');
+      const chunkVersion = (ext.version ?? 1) >>> 0;
+      assert(chunkVersion >= 1, 'Extension chunk version must be >= 1');
       const payload = ext.bytes instanceof Uint8Array ? ext.bytes : Buffer.from(ext.bytes ?? []);
       const flags = (ext.flags ?? (ext.required ? EXTENSION_FLAG.required : 0)) >>> 0;
+      assert.equal(flags & ~EXTENSION_FLAG.knownMask, 0, 'Unsupported extension chunk flags');
       write(tag);
-      uints(flags, payload.byteLength);
+      uints(chunkVersion, flags, payload.byteLength);
       if (payload.byteLength) write(payload);
     }
     if (detectedFeatures !== (requiredFeatures >>> 0)) {

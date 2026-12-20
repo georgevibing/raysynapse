@@ -18,12 +18,13 @@ import {
   validateGltfCamera,
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
+import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
 
 const SCENE_MAGIC = new Uint8Array([0x53, 0x43, 0x45, 0x4e, 0x45, 0x30, 0x30, 0x32]); // 'SCENE002'
 const SCENE_VERSION = 2;
-const VIEWER_TOOL_REVISION = 'raysynapse 0.1.0-alpha.3';
+const VIEWER_TOOL_REVISION = TOOL_REVISION;
 const FORMAT_RGBA8 = 0;
 const FORMAT_SRGB8 = 1;
 

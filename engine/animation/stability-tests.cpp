@@ -63,7 +63,7 @@ void checkContains(const std::string& text, std::string_view needle, const char*
 }
 
 std::vector<std::byte> withRigExtension(const std::vector<std::byte>& v2Rig, size_t sceneOffset,
-                                        std::string_view tag, uint32_t flags,
+                                        std::string_view tag, uint32_t chunkVersion, uint32_t flags,
                                         std::span<const std::byte> payload) {
     check(sceneOffset >= 4 && sceneOffset < v2Rig.size() && tag.size() == 4, "Invalid rig split");
     // Replace the 4-byte rig extensionCount immediately preceding SCENE002.
@@ -71,6 +71,7 @@ std::vector<std::byte> withRigExtension(const std::vector<std::byte>& v2Rig, siz
     appendU32(out, 1u);
     for (char c : tag)
         out.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+    appendU32(out, chunkVersion);
     appendU32(out, flags);
     appendU32(out, static_cast<uint32_t>(payload.size()));
     out.insert(out.end(), payload.begin(), payload.end());
@@ -130,7 +131,7 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
         checkContains(err, "compile.mjs", "rig feature");
     }
 
-    // 3. Embedded newer scene version (SCENE003) inside SKIN0002.
+    // 3. Embedded newer scene version (SCENE003) inside SKIN0002 must carry the rig rebuild hint (M3).
     {
         Scene s;
         auto newerMesh = bytes;
@@ -140,13 +141,32 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
         checkContains(err, "hero.rig", "embedded SCENE003");
         checkContains(err, "v3", "embedded SCENE003");
         checkContains(err, "v1..v2", "embedded SCENE003");
+        checkContains(err, "engine/animation/compile.mjs", "embedded SCENE003");
     }
 
-    // 4. Optional vs required rig extension chunks (additive compatibility).
+    // 3b. Nonzero rig headerFlags and damaged rig source naming (M1, M2).
+    {
+        Scene s;
+        auto badFlags = bytes;
+        writeU32(badFlags, 16, 0x00000010u);
+        const auto err =
+            expectFailure([&] { (void)appendActor(s, badFlags, {.sourceName = "badhdr.rig"}); }, "rig headerFlags");
+        checkContains(err, "badhdr.rig", "rig headerFlags");
+        checkContains(err, "headerFlags", "rig headerFlags");
+        checkContains(err, "0x00000010", "rig headerFlags");
+
+        const auto truncErr = expectFailure(
+            [&] { (void)appendActor(s, std::span(bytes).first(12), {.sourceName = "short.rig"}); },
+            "damaged rig sourceName");
+        checkContains(truncErr, "short.rig", "damaged rig sourceName");
+        checkContains(truncErr, "Truncated asset pack", "damaged rig sourceName");
+    }
+
+    // 4. Optional vs required rig extension chunks (additive compatibility + M1 unknown flags).
     {
         const std::array<uint32_t, 2> extra{42u, 99u};
         const auto payload = std::as_bytes(std::span(extra));
-        const auto optRig = withRigExtension(bytes, sceneOffset, "RIGX", ExtensionFlag::none, payload);
+        const auto optRig = withRigExtension(bytes, sceneOffset, "RIGX", 1u, ExtensionFlag::none, payload);
         Scene s;
         RigPackInfo optInfo;
         const auto actor = appendActor(s, optRig, {.info = &optInfo});
@@ -154,7 +174,7 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
                   actor.rig.clips.size() == baseline.rig.clips.size(),
               "Optional rig extension broke v2 reader");
 
-        const auto reqRig = withRigExtension(bytes, sceneOffset, "RIGX", ExtensionFlag::required, payload);
+        const auto reqRig = withRigExtension(bytes, sceneOffset, "RIGX", 1u, ExtensionFlag::required, payload);
         Scene s2;
         const auto err =
             expectFailure([&] { (void)appendActor(s2, reqRig, {.sourceName = "cape.rig"}); }, "required RIGX");
@@ -164,6 +184,16 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
         checkContains(err, "v1..v2", "required RIGX");
         checkContains(err, "compile.mjs", "required RIGX");
         check(s2.nodes.empty(), "Rejected required RIGX mutated scene");
+
+        const auto unknownFlagRig = withRigExtension(bytes, sceneOffset, "RIGX", 1u, 1u << 2, payload);
+        Scene s3;
+        const auto errFlag = expectFailure(
+            [&] { (void)appendActor(s3, unknownFlagRig, {.sourceName = "flag.rig"}); }, "unknown rig chunk flags");
+        checkContains(errFlag, "flag.rig", "unknown rig chunk flags");
+        checkContains(errFlag, "RIGX", "unknown rig chunk flags");
+        checkContains(errFlag, "extension flags", "unknown rig chunk flags");
+        checkContains(errFlag, "0x00000004", "unknown rig chunk flags");
+        check(s3.nodes.empty(), "Rejected unknown flag RIGX mutated scene");
     }
 }
 
@@ -190,11 +220,10 @@ void fuzzRigPack(const std::vector<std::byte>& valid) {
         check(scene.nodes.empty(), "Truncated rig mutated scene");
     }
 
-    // Single-bit flips on every byte offset (all 8 bits for header/counts, 2 bits for body).
+    // Single-bit flips: all 8 bits at every byte offset across the entire rig (M6).
     std::vector<std::byte> mutated = valid;
     for (size_t i = 0; i < valid.size(); ++i) {
-        const int bitStep = i < 64 ? 1 : 4;
-        for (int b = 0; b < 8; b += bitStep) {
+        for (int b = 0; b < 8; ++b) {
             mutated[i] = valid[i] ^ static_cast<std::byte>(1u << b);
             tryAppend(mutated);
             mutated[i] = valid[i];

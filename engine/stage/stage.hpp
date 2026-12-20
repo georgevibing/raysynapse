@@ -663,7 +663,8 @@ class Stage {
             auto actor = animation::appendActor(source, pack, {.sourceName = name});
             return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
         }
-        return admit(assets::loadScene(pack, {.sourceName = name}), nullptr, std::move(name));
+        auto scene = assets::loadScene(pack, {.sourceName = name});
+        return admit(std::move(scene), nullptr, std::move(name));
     }
     // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
     [[nodiscard]] Model load(render::Scene&& mesh, std::string name = {}) {

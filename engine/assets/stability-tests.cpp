@@ -54,13 +54,15 @@ void checkContains(const std::string& text, std::string_view needle, const char*
 }
 
 std::vector<std::byte> withExtension(const std::vector<std::byte>& v2Pack, std::string_view tag,
-                                     uint32_t flags, std::span<const std::byte> payload) {
+                                     uint32_t chunkVersion, uint32_t flags,
+                                     std::span<const std::byte> payload) {
     check(v2Pack.size() >= 28 && tag.size() == 4, "Invalid extension test input");
     // Replace trailing uint32 extensionCount (last 4 bytes of clean v2 pack).
     std::vector<std::byte> out(v2Pack.begin(), v2Pack.end() - 4);
     appendU32(out, 1u);
     for (char c : tag)
         out.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));
+    appendU32(out, chunkVersion);
     appendU32(out, flags);
     appendU32(out, static_cast<uint32_t>(payload.size()));
     out.insert(out.end(), payload.begin(), payload.end());
@@ -134,14 +136,33 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
               "Known feature bits rejected");
     }
 
-    // 5. Additive extension compatibility (material lobes: transmission, sheen, anisotropy).
+    // 5. Nonzero headerFlags and damaged-file source naming (M1, M2).
+    {
+        auto badHeaderFlags = bytes;
+        writeU32(badHeaderFlags, 16, 0xdeadbeefu);
+        const auto err = expectFailure([&] { (void)loadScene(badHeaderFlags, {.sourceName = "flags.pack"}); },
+                                       "nonzero headerFlags");
+        checkContains(err, "flags.pack", "nonzero headerFlags");
+        checkContains(err, "headerFlags", "nonzero headerFlags");
+        checkContains(err, "0xdeadbeef", "nonzero headerFlags");
+        checkContains(err, "v1..v2", "nonzero headerFlags");
+        checkContains(err, "compile.mjs", "nonzero headerFlags");
+
+        const auto truncErr = expectFailure(
+            [&] { (void)loadScene(std::span(bytes).first(12), {.sourceName = "broken.pack"}); },
+            "damaged sourceName");
+        checkContains(truncErr, "broken.pack", "damaged sourceName");
+        checkContains(truncErr, "Truncated asset pack", "damaged sourceName");
+    }
+
+    // 6. Additive extension compatibility (material lobes: LOBE chunk with tag, version, flags, length).
     {
         // Simulated additive per-material lobe payload (16 bytes).
         const std::array<float, 4> lobes{0.8f, 0.25f, 0.5f, 0.1f};
         const auto payload = std::as_bytes(std::span(lobes));
 
-        // Optional additive chunk (flags = 0): older v2 reader skips safely and loads base PBR.
-        const auto optionalPack = withExtension(bytes, "MATX", ExtensionFlag::none, payload);
+        // Optional additive chunk (flags = 0, version = 2): older v2 reader skips safely and loads base PBR.
+        const auto optionalPack = withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, payload);
         PackInfo optInfo;
         const auto decoded = loadScene(optionalPack, {.validateSurface = true, .info = &optInfo});
         check(optInfo.skippedOptionalExtensions == 1 && decoded.nodes.size() == baseline.nodes.size() &&
@@ -149,17 +170,32 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
                   decoded.materials.size() == baseline.materials.size() &&
                   decoded.vertices.size() == baseline.vertices.size() &&
                   decoded.indices == baseline.indices,
-              "Optional additive MATX extension broke v2 reader");
+              "Optional additive LOBE extension broke v2 reader");
 
         // Required additive chunk (flags = required): older v2 reader rejects by name.
-        const auto requiredPack = withExtension(bytes, "MATX", ExtensionFlag::required, payload);
+        const auto requiredPack = withExtension(bytes, "LOBE", 2u, ExtensionFlag::required, payload);
         const auto err =
-            expectFailure([&] { (void)loadScene(requiredPack, {.sourceName = "lobes.pack"}); }, "required MATX");
-        checkContains(err, "lobes.pack", "required MATX");
-        checkContains(err, "v2", "required MATX");
-        checkContains(err, "MATX", "required MATX");
-        checkContains(err, "v1..v2", "required MATX");
-        checkContains(err, "compile.mjs", "required MATX");
+            expectFailure([&] { (void)loadScene(requiredPack, {.sourceName = "lobes.pack"}); }, "required LOBE");
+        checkContains(err, "lobes.pack", "required LOBE");
+        checkContains(err, "v2", "required LOBE");
+        checkContains(err, "LOBE", "required LOBE");
+        checkContains(err, "v1..v2", "required LOBE");
+        checkContains(err, "compile.mjs", "required LOBE");
+
+        // Unknown chunk flag bits (e.g. bit 1) and chunk version 0 must be rejected by name (M1).
+        const auto badFlagsPack = withExtension(bytes, "LOBE", 2u, 1u << 1, payload);
+        const auto errFlags = expectFailure(
+            [&] { (void)loadScene(badFlagsPack, {.sourceName = "badflag.pack"}); }, "unknown chunk flags");
+        checkContains(errFlags, "badflag.pack", "unknown chunk flags");
+        checkContains(errFlags, "LOBE", "unknown chunk flags");
+        checkContains(errFlags, "extension flags", "unknown chunk flags");
+        checkContains(errFlags, "0x00000002", "unknown chunk flags");
+
+        const auto zeroVerPack = withExtension(bytes, "LOBE", 0u, ExtensionFlag::none, payload);
+        const auto errZero = expectFailure(
+            [&] { (void)loadScene(zeroVerPack, {.sourceName = "zerover.pack"}); }, "chunk version 0");
+        checkContains(errZero, "zerover.pack", "chunk version 0");
+        checkContains(errZero, "LOBE", "chunk version 0");
 
         // Truncated optional extension payload must fail cleanly.
         const auto truncExt = std::span(optionalPack).first(optionalPack.size() - 1);
@@ -191,11 +227,10 @@ void fuzzScenePack(const std::vector<std::byte>& valid) {
         (void)expectFailure([&] { (void)loadScene(std::span(valid).first(len)); }, "prefix truncation");
     }
 
-    // Single-bit flips on every byte offset (all 8 bits for header/counts, 2 bits for body).
+    // Single-bit flips: all 8 bits at every byte offset across the entire pack (M6).
     std::vector<std::byte> mutated = valid;
     for (size_t i = 0; i < valid.size(); ++i) {
-        const int bitStep = i < 64 ? 1 : 4;
-        for (int b = 0; b < 8; b += bitStep) {
+        for (int b = 0; b < 8; ++b) {
             mutated[i] = valid[i] ^ static_cast<std::byte>(1u << b);
             tryLoad(mutated);
             mutated[i] = valid[i];
@@ -248,7 +283,7 @@ int main(int argc, char** argv) try {
     testMetadataAndErrors(path, bytes);
     fuzzScenePack(bytes);
     const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
-    fuzzScenePack(withExtension(bytes, "MATX", ExtensionFlag::none, std::as_bytes(std::span(lobes))));
+    fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

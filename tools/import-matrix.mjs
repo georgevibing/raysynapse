@@ -166,7 +166,9 @@ export function decodeScenePack(buf, startOffset = 0) {
   if (version >= 2) {
     const extCount = u32();
     for (let i = 0; i < extCount; ++i) {
-      pos += 8;
+      pos += 4; // tag
+      assert(u32() >= 1, 'Invalid extension chunk version');
+      assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
       pos += u32();
     }
   }
@@ -288,7 +290,9 @@ export function decodeRigPack(buf) {
   if (version >= 2) {
     const extCount = u32();
     for (let i = 0; i < extCount; ++i) {
-      pos += 8;
+      pos += 4; // tag
+      assert(u32() >= 1, 'Invalid extension chunk version');
+      assert.equal(u32() & ~1, 0, 'Unsupported extension chunk flags');
       pos += u32();
     }
   }

@@ -16,7 +16,17 @@ constexpr auto SNAPSHOT_PREFIX = "engine.material-snapshot.v";
 constexpr std::string_view kLibraryRebuild =
     "Rebuild from source with: node engine/materials/from-gltf.mjs <source.glb> <out.materials.json> <project> <scene>";
 constexpr std::string_view kSnapshotRebuild =
-    "Re-export the material snapshot with the matching renderer version or reload the original pack";
+    "Rebuild from source with: node engine/materials/from-gltf.mjs <source.glb> <out.materials.json> <project> <scene> (or ./dev build --clean)";
+
+std::string prefixDocSource(std::string_view sourceName, const char* message) {
+    const std::string text(message ? message : "");
+    if (sourceName.empty())
+        return text;
+    const std::string prefix = std::string(sourceName) + ": ";
+    if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+        return text;
+    return prefix + text;
+}
 
 void require(bool condition, const char* message) {
     if (!condition)
@@ -31,6 +41,9 @@ std::string docLabel(std::string_view sourceName, const Scope& scope) {
 
 bool parseFormatVersion(const std::string& format, std::string_view prefix, uint32_t& outVersion) {
     if (format.size() <= prefix.size() || std::string_view(format).substr(0, prefix.size()) != prefix)
+        return false;
+    // Require canonical decimal spelling with no leading zero (reject v0, v01, v02).
+    if (format[prefix.size()] < '1' || format[prefix.size()] > '9')
         return false;
     uint64_t v = 0;
     for (size_t i = prefix.size(); i < format.size(); ++i) {
@@ -310,7 +323,11 @@ Library parseLibrary(std::string_view text, const Scope& expected, std::string_v
         *info = std::move(header);
     return library;
 } catch (const Json::exception&) {
-    throw std::invalid_argument("Invalid material JSON or field type");
+    throw std::invalid_argument(prefixDocSource(sourceName, "Invalid material JSON or field type"));
+} catch (const std::invalid_argument& err) {
+    if (sourceName.empty())
+        throw;
+    throw std::invalid_argument(prefixDocSource(sourceName, err.what()));
 }
 
 std::string serializeLibrary(const Library& library, const Scope& scope, std::string_view toolRevision) {
@@ -431,6 +448,10 @@ void restoreSnapshot(Policy& policy, std::string_view text, const Scope& scope,
     if (info)
         *info = std::move(header);
 } catch (const Json::exception&) {
-    throw std::invalid_argument("Invalid material snapshot JSON or field type");
+    throw std::invalid_argument(prefixDocSource(sourceName, "Invalid material snapshot JSON or field type"));
+} catch (const std::invalid_argument& err) {
+    if (sourceName.empty())
+        throw;
+    throw std::invalid_argument(prefixDocSource(sourceName, err.what()));
 }
 } // namespace engine::materials

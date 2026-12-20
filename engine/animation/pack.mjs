@@ -120,10 +120,13 @@ function prefix(
       const tag = Buffer.from(ext.tag ?? '', 'ascii');
       assert.equal(tag.length, 4, 'Rig extension tag must be four ASCII bytes');
       for (const byte of tag) assert(byte >= 0x21 && byte <= 0x7e, 'Invalid rig extension tag byte');
+      const chunkVersion = (ext.version ?? 1) >>> 0;
+      assert(chunkVersion >= 1, 'Rig extension chunk version must be >= 1');
       const payload = ext.bytes instanceof Uint8Array ? ext.bytes : Buffer.from(ext.bytes ?? []);
       const flags = (ext.flags ?? (ext.required ? EXTENSION_FLAG.required : 0)) >>> 0;
+      assert.equal(flags & ~EXTENSION_FLAG.knownMask, 0, 'Unsupported rig extension chunk flags');
       write(tag);
-      uints(flags, payload.byteLength);
+      uints(chunkVersion, flags, payload.byteLength);
       if (payload.byteLength) write(payload);
     }
   }

@@ -19,7 +19,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
 - `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
-- `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = "raysynapse 0.1.0-alpha.3"` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
+- `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
 - `inline constexpr uint32_t engine::materials::kMinEnvironmentVersion = 1`
 - `inline constexpr uint32_t engine::materials::kMaxEnvironmentVersion = 2`
 - `inline constexpr uint32_t engine::materials::EnvironmentFeature::none = 0`

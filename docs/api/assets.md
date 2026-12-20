@@ -6,7 +6,6 @@ Headers: `engine/assets/pack.hpp`, `engine/assets/stream.hpp`
 Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 
 ## Free Functions, Enums and Constants
-- `inline constexpr std::string_view engine::assets::kToolRevision = "raysynapse 0.1.0-alpha.3"`
 - `inline constexpr uint32_t engine::assets::kMinSceneVersion = 1`
 - `inline constexpr uint32_t engine::assets::kMaxSceneVersion = 2`
 - `inline constexpr uint32_t engine::assets::SceneFeature::none = 0`
@@ -15,6 +14,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `inline constexpr uint32_t engine::assets::SceneFeature::knownMask = uastcTextures | mobileBlockTextures`
 - `inline constexpr uint32_t engine::assets::ExtensionFlag::none = 0`
 - `inline constexpr uint32_t engine::assets::ExtensionFlag::required = 1u << 0` — If set, a reader that does not recognize the 4-byte chunk tag must reject the file by name.
+- `inline constexpr uint32_t engine::assets::ExtensionFlag::knownMask = required`
 - `render::Scene engine::assets::readScene(Reader& file, ReadOptions options = {})`
 - `render::Scene engine::assets::loadScene(const std::filesystem::path& path, ReadOptions options = {})`
 - `render::Scene engine::assets::loadScene(std::span<const std::byte> bytes, ReadOptions options = {})` — Same format, validation and limits as the file overload. Reads the caller's bytes in place and keeps no reference after returning. Truncated or trailing bytes throw std::runtime_error.
@@ -37,6 +37,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 ### `engine::assets::ReadOptions` — A host can wrap the versioned payload in its own file, validate an expected vertex count against a preceding record and request capacity for later appends.
 - `std::string_view magic = {}` — A view. Supply an 8-byte custom signature for host-wrapped packs. Its storage must stay valid until the load returns.
 - `std::string_view sourceName = {}` — Optional asset or file label included in error messages. loadScene(path) fills this from path.string() when empty. Its storage must stay valid until the load returns.
+- `std::string_view rebuildHint = {}` — Optional rebuild command hint shown on version/feature/extension mismatch.
 - `uint32_t formatVersion = 0` — 0 selects automatically (v1 for SCENE001, v2 for SCENE002, v2 for custom magic).
 - `float coordinateLimit = std::numeric_limits<float>::max()`
 - `uint32_t minimumTextures = 0`

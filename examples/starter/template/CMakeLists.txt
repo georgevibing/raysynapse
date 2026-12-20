@@ -95,6 +95,12 @@ endif()
 # Import every model and copy the fonts. New and removed files are noticed on each build.
 find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 set(importer "${engine}/examples/starter/import.mjs")
+set(import_writers
+    "${engine}/engine/assets/pack.mjs"
+    "${engine}/engine/assets/tool-revision.mjs"
+    "${engine}/engine/animation/pack.mjs"
+    "${engine}/engine/animation/model.mjs")
+file(SHA256 "${engine}/engine/assets/tool-revision.mjs" tool_revision_digest)
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" "models/*.glb")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")
 # Compile into the build tree. Never change the working player at configure time.
@@ -107,11 +113,11 @@ foreach(model IN LISTS models)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}")
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}")
     # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
         COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}"
-        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
+        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" ${import_writers} "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")
     list(APPEND files "${content}/models/${pack}")

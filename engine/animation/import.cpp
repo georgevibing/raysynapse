@@ -61,22 +61,48 @@ bool allFinite(const glm::mat4& m) {
     return true;
 }
 
+std::string prefixSource(std::string_view sourceName, const char* message) {
+    const std::string text(message ? message : "");
+    if (sourceName.empty())
+        return text;
+    const std::string prefix = std::string(sourceName) + ": ";
+    if (text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0)
+        return text;
+    return prefix + text;
+}
+
 uint32_t readRigExtensions(Reader& file, std::string_view sourceName, uint32_t version) {
     const uint32_t extCount = file.count(64, 0);
-    file.requireBytes(static_cast<uint64_t>(extCount) * 12ULL);
+    file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
     for (uint32_t i = 0; i < extCount; ++i) {
         const auto tag = file.scalar<std::array<char, 4>>();
         for (char c : tag)
             require(c >= 0x21 && c <= 0x7e, "Invalid extension tag in rig pack");
+        const uint32_t chunkVersion = file.scalar<uint32_t>();
         const uint32_t flags = file.scalar<uint32_t>();
         const uint32_t byteLength = file.scalar<uint32_t>();
+        const std::string tagStr(tag.data(), tag.size());
+        if (chunkVersion == 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": rig pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has invalid chunk version 0. " +
+                                     std::string(kRebuildHint));
+        }
+        const uint32_t unknownFlags = flags & ~ExtensionFlag::knownMask;
+        if (unknownFlags != 0) {
+            throw std::runtime_error(fileLabel(sourceName) + ": rig pack v" + std::to_string(version) +
+                                     " extension '" + tagStr + "' has unsupported extension flags " +
+                                     hex32(unknownFlags) + " (reader supports v" +
+                                     std::to_string(kMinRigVersion) + "..v" + std::to_string(kMaxRigVersion) +
+                                     ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " +
+                                     std::string(kRebuildHint));
+        }
         require(byteLength <= 64u * 1024u * 1024u, "Oversized extension payload in rig pack");
         file.requireBytes(byteLength);
-        const std::string tagStr(tag.data(), tag.size());
         if ((flags & ExtensionFlag::required) != 0) {
             throw std::runtime_error(fileLabel(sourceName) + ": rig pack v" + std::to_string(version) +
-                                     " requires unsupported extension '" + tagStr + "' (reader supports v" +
+                                     " requires unsupported extension '" + tagStr + "' v" +
+                                     std::to_string(chunkVersion) + " (reader supports v" +
                                      std::to_string(kMinRigVersion) + "..v" + std::to_string(kMaxRigVersion) +
                                      "). " + std::string(kRebuildHint));
         }
@@ -139,6 +165,13 @@ Rig readRig(Reader& file, const ReadOptions& options, PackInfo& info) {
                                      hex32(RigFeature::knownMask) + "). " + std::string(kRebuildHint));
         }
         info.headerFlags = file.scalar<uint32_t>();
+        if (info.headerFlags != 0) {
+            throw std::runtime_error(fileLabel(options.sourceName) + ": rig pack v" + std::to_string(version) +
+                                     " has unsupported headerFlags " + hex32(info.headerFlags) +
+                                     " (reader supports v" + std::to_string(kMinRigVersion) + "..v" +
+                                     std::to_string(kMaxRigVersion) + ", headerFlags 0x00000000). " +
+                                     std::string(kRebuildHint));
+        }
         info.toolRevision = file.string(128, 0);
         require(info.toolRevision.find('\0') == std::string::npos, "Invalid tool revision in rig pack");
     }
@@ -251,13 +284,14 @@ template <typename T> void appendRecords(std::vector<T>& dst, std::vector<T>& sr
 }
 } // namespace
 
-static MeshRange appendFrom(Scene& scene, Reader& file, Rig& rig, ReadOptions options) {
+static MeshRange appendFromImpl(Scene& scene, Reader& file, Rig& rig, ReadOptions options) {
     MeshRange actor;
     RigPackInfo packInfo;
     rig = readRig(file, options, packInfo.rig);
     auto mesh = assets::readScene(
         file, {.magic = options.meshSignature,
                .sourceName = options.sourceName,
+               .rebuildHint = kRebuildHint,
                .formatVersion = options.formatVersion,
                .coordinateLimit = options.coordinateLimit,
                .expectedVertices = static_cast<uint32_t>(rig.influences.size()),
@@ -298,6 +332,18 @@ static MeshRange appendFrom(Scene& scene, Reader& file, Rig& rig, ReadOptions op
     if (options.info)
         *options.info = std::move(packInfo);
     return actor;
+}
+
+static MeshRange appendFrom(Scene& scene, Reader& file, Rig& rig, ReadOptions options) {
+    try {
+        return appendFromImpl(scene, file, rig, options);
+    } catch (const assets::Cancelled&) {
+        throw;
+    } catch (const std::runtime_error& error) {
+        if (options.sourceName.empty())
+            throw;
+        throw std::runtime_error(prefixSource(options.sourceName, error.what()));
+    }
 }
 
 MeshRange detail::append(Scene& scene, const std::filesystem::path& path, Rig& rig, ReadOptions options) {
