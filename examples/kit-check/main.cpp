@@ -9,6 +9,7 @@
 #include "bloom.hpp"
 
 #include "cost.hpp"
+#include "terrain.hpp"
 #include "vertex.hpp"
 #include "fog.hpp"
 
@@ -765,6 +766,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawVertex(int mode, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// One terrain mode per page load.
+std::unique_ptr<terrain::Check> ground;
+std::string groundText;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawTerrain(int mode, int frame) try {
+    if (!ground)
+        ground = std::make_unique<terrain::Check>(
+            gpu::Config{.width = terrain::width, .height = terrain::height, .shaderDirectory = "/shaders", .canvas = "#view"},
+            mode);
+    ground->draw(terrain::frames(mode).at(std::size_t(frame)));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* terrainFrames(int mode) {
+    groundText.clear();
+    for (const auto& name : terrain::frames(mode))
+        groundText += (groundText.empty() ? "" : ",") + name;
+    return groundText.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* terrainMask() {
+    groundText = ground ? ground->mask : std::string();
+    return groundText.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* terrainLog() {
+    groundText = ground ? ground->log.str() : std::string();
+    return groundText.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* vertexLog() {
     movingLog = moving ? moving->log.str() : std::string();
     return movingLog.c_str();
@@ -851,6 +880,25 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
+    std::ofstream log(out / "terrain.jsonl");
+    for (int mode = 0; mode < int(terrain::modes.size()); ++mode) {
+        terrain::Check check({.width = terrain::width, .height = terrain::height, .shaderDirectory = root / "shaders",
+                              .debug = debug},
+                             mode);
+        std::cout << "terrain " << check.name << ' ' << check.pipeline->adapter() << '\n';
+        for (const auto& frame : terrain::frames(mode)) {
+            check.draw(frame);
+            const auto file = "terrain-" + check.name + "-" + frame;
+            check.pipeline->capture(out / (file + ".png"));
+            if (terrain::masked(frame))
+                std::ofstream(out / (file + ".mask"), std::ios::binary) << check.mask;
+        }
+        log << check.log.str();
+    }
+    return log ? 0 : 1;
+}
+
 int main(int argc, char** argv) try {
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
@@ -861,6 +909,10 @@ int main(int argc, char** argv) try {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--terrain-cost") {
+        terrain::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
 #endif
     const std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::ranges::find(args, "--debug") != args.end();
@@ -868,10 +920,11 @@ int main(int argc, char** argv) try {
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + games ||
-        int(exposure) + fog + bloom > 1 || (games && !fog))
+    const bool ground = std::ranges::find(args, "--terrain") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + ground + games ||
+        int(exposure) + fog + bloom + ground > 1 || (games && !fog))
         throw std::invalid_argument(
-            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom] [--debug]");
+            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom | --terrain] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -891,6 +944,8 @@ int main(int argc, char** argv) try {
     }
     if (bloom)
         return bloomMain(root, out, debug);
+    if (ground)
+        return terrainMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
         Check check(root, sun, debug);
         std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';

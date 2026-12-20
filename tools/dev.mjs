@@ -119,6 +119,14 @@ export const TARGETS = Object.freeze({
     native: {make: "district", exe: "out/district/player/district.exe"},
     web: {make: "district-web", player: "out/district-web/player", server: "site"},
   },
+  hills: {
+    title: "Hills",
+    summary: "The robot walks over generated hills with a painted path, ground layers and tracks it leaves",
+    aliases: ["terrain"],
+    guide: "examples/hills/README.md",
+    native: {make: "hills", exe: "out/hills/player/hills.exe"},
+    web: {make: "hills-web", player: "out/hills-web/player", server: "site"},
+  },
   relay: {
     title: "Relay",
     summary: "Brass telegraph keys modelled and animated in Blender, with blended calls and live replacement",

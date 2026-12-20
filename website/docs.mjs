@@ -37,6 +37,7 @@ const pages = [
   ["Build a game", "station-finishes", "Dress the station", "examples/game/surfaces.md"],
   ["Build a game", "game-measure", "Measure a shift", "examples/game/measure/README.md"],
   ["Build a game", "streaming", "Stream meshes and maps", "docs/streaming.md"],
+  ["Build a game", "terrain", "Heightfield terrain", "docs/terrain.md"],
   ["Build a game", "local-probes", "Bake a room", "docs/local-probes.md"],
   ["Build a game", "game-optics", "Focus and shutter", "docs/game-optics.md"],
   ["Build a game", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md"],
