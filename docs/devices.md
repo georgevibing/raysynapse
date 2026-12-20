@@ -44,9 +44,9 @@ The Windows program takes `--quality auto`, `low`, `medium` or `high`. [Windows 
 
 Use this for a MacBook Air or any other computer. It needs no build. Both pages are hosted with the site.
 
-1. Open the [starter](https://georgevibing.github.io/raysynapse/starter/). On a Mac try Safari first and then Chrome.
+1. Open the [starter](https://raysynapse.com/starter/). On a Mac try Safari first and then Chrome.
 2. Look at five things. A robot stands on a tiled floor within a few seconds. **W A S D** moves it and its shadow follows. **1**, **2** and **3** change its surface. The text at the top left is sharp and the greeting changes language. The **Quality** box at the top right names a preset. Note which one, and whether a line appeared saying it was lowered.
-3. Open the [District](https://georgevibing.github.io/raysynapse/district/), a compressed download of about 0.7 MB. Press **1** for a crowd of 120 robots, **Space** for other clothes and **Enter** for the other quality. Walk along a street with **W** until new blocks appear ahead.
+3. Open the [District](https://raysynapse.com/district/), a compressed download of about 0.7 MB. Press **1** for a crowd of 120 robots, **Space** for other clothes and **Enter** for the other quality. Walk along a street with **W** until new blocks appear ahead.
 4. After ten seconds of play on each page, open the console and type `JSON.stringify(game)`. In Safari turn on **Settings > Advanced > Show features for web developers** and press **Option Command C**. In Chrome press **Option Command J**.
 5. Send back that line for each page and browser, the model and year of the computer, and the versions of the system and the browser. If a page shows a message in place of the game, send its text.
 

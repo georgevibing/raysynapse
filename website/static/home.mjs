@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
-const worlds = ["heliopause", "choir", "meridian"];
-const names = ["Heliopause", "The Drowned Choir", "Blue Meridian"];
+const worlds = ["choir", "heliopause", "meridian"];
+const names = ["The Drowned Choir", "Heliopause", "Blue Meridian"];
 const buttons = [...document.querySelectorAll(".thumb")];
 const backgrounds = document.querySelectorAll(".back");
 const menu = $(".menu"), film = $("#film"), flight = $("#flight"), video = $("#film video");
@@ -12,7 +12,6 @@ let playing = false, inView = true, auto, chosen = false;
 function updateMotion() {
   const name = (playing ? "Pause" : "Play") + " scene preview";
   motion.title = name;
-  $("#preview-label").textContent = playing ? "Previewing" : "Preview";
   motion.setAttribute("aria-label", name);
   motion.classList.toggle("running", playing);
   const visible = playing && inView && !document.hidden && !film.open && !flight.open;
@@ -29,9 +28,6 @@ function updateMotion() {
     clip.setAttribute("aria-hidden", "true");
     clip.dataset.id = worlds[index];
     clip.onplaying = () => clip.classList.toggle("show", index === current);
-    clip.ontimeupdate = () => {
-      if (current === index && clip.duration) motion.style.setProperty("--time",clip.currentTime/clip.duration);
-    };
     clip.src = "media/" + worlds[index] + "-flight.mp4";
     landscape.append(clip);
     previews.set(index,clip);
@@ -77,17 +73,7 @@ function loadStill(index) {
   }
 }
 function select(index) {
-  const previous = current;
   current = (index + worlds.length) % worlds.length;
-  if (previous !== current) {
-    motion.style.setProperty("--time",0);
-    if (!reduced.matches) {
-      $("#name").animate([{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}],
-        {duration:420,easing:"ease-out"});
-      landscape.animate([{filter:"none"},{filter:"brightness(1.25) saturate(1.12)",offset:.35},{filter:"none"}],
-        {duration:740,easing:"ease-out"});
-    }
-  }
   loadStill(current);
   buttons.forEach((button, i) => {
     button.setAttribute("aria-pressed", i === current);
@@ -95,21 +81,15 @@ function select(index) {
     backgrounds[i].setAttribute("aria-hidden", i !== current);
   });
   $("#name").textContent = names[current];
-  $("#counter").textContent = "0" + (current + 1);
   updateMotion();
 }
 buttons.forEach((b, i) => {
   b.onclick = () => select(i);
   b.onpointerenter = b.onfocus = () => loadStill(i);
 });
-const foot = new IntersectionObserver(entries => {
-  if (!entries.some(entry => entry.isIntersecting)) return;
-  $(".start").classList.add("ready");
-  foot.disconnect();
-}, { rootMargin: "200px" });
-foot.observe($(".start"));
-$("#prev").onclick = () => select(current - 1);
-$("#next").onclick = () => select(current + 1);
+// Slide between the Windows frame and the browser frame. Arrow keys work too.
+const compare = $(".compare");
+compare.querySelector("input").oninput = e => compare.style.setProperty("--cut", e.target.value + "%");
 function toggleMenu(show) {
   $("#links").classList.toggle("open", show);
   menu.setAttribute("aria-expanded", show);
@@ -181,7 +161,7 @@ async function enter() {
     stop();
     status.textContent = "This flight needs WebGPU. Try a current desktop browser with hardware acceleration, or watch the recorded flight.";
     const button = document.createElement("button");
-    button.className = "btn orange";
+    button.className = "btn go";
     button.textContent = "Watch reel";
     button.onclick = () => { flight.close(); showFilm(); };
     status.append(button);

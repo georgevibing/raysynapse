@@ -2,7 +2,7 @@
 
 Create a small project with your own animated model moving on screen. It includes a sun with shadows, text in several scripts and two custom surface shaders. The same code builds a Windows program and a web page, and one command packages both to share.
 
-[Play the unchanged starter in your browser](https://georgevibing.github.io/raysynapse/starter/) with desktop Chrome or Edge. It picks a quality for your device and takes touch. See [which devices and browsers were run](../../docs/devices.md).
+[Play the unchanged starter in your browser](https://raysynapse.com/starter/) with desktop Chrome or Edge. It picks a quality for your device and takes touch. See [which devices and browsers were run](../../docs/devices.md).
 
 ![A robot on a tiled floor under a blue sky, with a greeting and the key list in the corner. Captured from the Windows player.](starter.png)
 
@@ -134,7 +134,7 @@ Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder wit
 | No extra headers | The game uses one thread and needs no cross-origin isolation |
 | Compression if offered | 3.1 MB becomes 0.6 MB with gzip for the unchanged starter |
 
-This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://georgevibing.github.io/raysynapse/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.
+This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://raysynapse.com/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.
 
 A browser without WebGPU gets an explanation before anything large downloads. It names what to do in that browser. Add `"download": "https://…"` to `raysynapse.json` to show a link to your Windows build there.
 

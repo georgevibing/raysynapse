@@ -8,9 +8,9 @@
 
 You own the game loop, input, physics and art direction. Give RaySynapse a scene, move the camera and update your objects. It handles culling, drawing, lighting, shadows and post-processing.
 
-[**Play Night Shift**](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) · [Start a game](#start-a-game) · [Choose an API](../docs/game-api.md) · [Try your model](https://georgevibing.github.io/raysynapse/studio/) · [Watch the reel](https://georgevibing.github.io/raysynapse/media/raysynapse.mp4) · [Docs](https://georgevibing.github.io/raysynapse/docs/)
+[**Play Night Shift**](https://raysynapse.com/night-shift/?pipeline) · [Start a game](#start-a-game) · [Choose an API](../docs/game-api.md) · [Try your model](https://raysynapse.com/studio/) · [Watch the reel](https://raysynapse.com/media/raysynapse.mp4) · [Docs](https://raysynapse.com/docs/)
 
-[![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](../examples/game/salute.png)](https://georgevibing.github.io/raysynapse/night-shift/?pipeline)
+[![Night Shift in Direct3D 12. The clockwork clerk salutes as the 23:07 leaves Platform 7.](../examples/game/salute.png)](https://raysynapse.com/night-shift/?pipeline)
 
 In [Night Shift](#play-night-shift), follow the moving lantern and press **V** to see a second camera. The [game source](../examples/game/README.md) shows how the lights, animated clerk and live monitor share one scene.
 
@@ -30,9 +30,9 @@ node dev.mjs                 # Windows
 
 In PowerShell you can also use `./dev.cmd`. For the browser use `node dev.mjs --web` instead. Stop the development session before running `node dev.mjs package`. With both toolchains on Windows this writes `dist/windows` and `dist/web`. Elsewhere the default package is web only.
 
-[![The starter game. A robot on a tiled floor under a blue sky with a greeting in the corner. Captured from the Windows player.](../examples/starter/starter.png)](https://georgevibing.github.io/raysynapse/starter/)
+[![The starter game. A robot on a tiled floor under a blue sky with a greeting in the corner. Captured from the Windows player.](../examples/starter/starter.png)](https://raysynapse.com/starter/)
 
-One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. While `./dev` runs, [each save shows up in the running game](../examples/starter/README.md#change-it-while-it-runs) on Windows and in the browser. Press **Space** to leave a copy of the character behind. Models are [loaded, spawned and removed during play](../docs/stage.md) with nothing sized ahead. [Play it in your browser](https://georgevibing.github.io/raysynapse/starter/) or read the [starter guide](../examples/starter/README.md).
+One command creates a character you steer with **W A S D**, blending between its walk and idle clips under a sun with shadows. It comes with text in six scripts and two surface shaders written in Slang. Put your own `.glb` in `models/`, name it in `game.json` and edit `main.cpp`. While `./dev` runs, [each save shows up in the running game](../examples/starter/README.md#change-it-while-it-runs) on Windows and in the browser. Press **Space** to leave a copy of the character behind. Models are [loaded, spawned and removed during play](../docs/stage.md) with nothing sized ahead. [Play it in your browser](https://raysynapse.com/starter/) or read the [starter guide](../examples/starter/README.md).
 
 The game pins a renderer revision in `raysynapse.json`. Commit it with your game so a teammate can restore the same version. [Learn how to share a build](../examples/starter/README.md), [build a game with an AI agent](../docs/agents.md) or [compare rendering paths](../docs/game-api.md#which-draw-call-should-i-use).
 
@@ -40,9 +40,9 @@ On a touch screen, steer with one thumb and tap **Space** with the other. The [q
 
 ## See what it can do
 
-[![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](../examples/last-coal/hearth.png)](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)
+[![Flames rising from the glowing grain of split logs in an iron bowl on wet cobblestones. Captured in Chromium with WebGPU.](../examples/last-coal/hearth.png)](https://raysynapse.com/last-coal/?hearth&scatter&refraction&water&shore)
 
-**[The Last Coal](https://georgevibing.github.io/raysynapse/last-coal/?hearth&scatter&refraction&water&shore)** · Press **M** for sound, **P** to compare reflections or **C** for the close-up. Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](../examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](../docs/pyro.md).
+**[The Last Coal](https://raysynapse.com/last-coal/?hearth&scatter&refraction&water&shore)** · Press **M** for sound, **P** to compare reflections or **C** for the close-up. Hit **Gust**, then **Cut fuel**. Sparks and smoke keep rising as the flames die. In this [experimental WebGPU demo](../examples/last-coal/README.md) on `main`, the wood grain determines where cracks glow and flames take root. [See how it works](../docs/pyro.md).
 
 ## What can you build?
 
@@ -51,30 +51,30 @@ On a touch screen, steer with one thumb and tap **Space** with the other. The [q
 - **Animated machinery.** Send a signal with [Relay](../examples/relay/README.md), switch telegraph keys mid-animation and reuse unchanged poses.
 - **Game objects.** [Pool, pick and attach](../docs/gameplay.md) objects, switch to an [orthographic camera or project a point](../docs/cameras.md) and draw a [HUD over your render target](../docs/display.md). Count forward draws on the CPU with [frame statistics](../docs/frame-stats.md).
 - **Characters and moving props.** Blend [skeletal clips and morph targets](../docs/playback.md) from compiled rigs. [Skin meshes on the device](../docs/skinning.md) or [upload only the changed vertex ranges](../docs/skin-ranges.md). Try it on the [folding sign in Night Line](../examples/night-line/README.md#flip-the-counter-sign).
-- **Hit effects and trails.** Spawn [sparks on impact](../docs/fx-events.md), leave a [ribbon behind a projectile](../docs/trails.md) or project a [decal](../docs/fx.md). Experiment with bursts and trails in [Particle Lab](https://georgevibing.github.io/raysynapse/particle-lab/).
+- **Hit effects and trails.** Spawn [sparks on impact](../docs/fx-events.md), leave a [ribbon behind a projectile](../docs/trails.md) or project a [decal](../docs/fx.md). Experiment with bursts and trails in [Particle Lab](https://raysynapse.com/particle-lab/).
 
 ## Take the controls
 
-Catch an eclipse in [Heliopause](https://georgevibing.github.io/raysynapse/?world=heliopause), skim the flooded cathedral in [The Drowned Choir](https://georgevibing.github.io/raysynapse/?world=choir) or watch a whale breach in [Blue Meridian](https://georgevibing.github.io/raysynapse/?world=meridian).
+Catch an eclipse in [Heliopause](https://raysynapse.com/?world=heliopause), skim the flooded cathedral in [The Drowned Choir](https://raysynapse.com/?world=choir) or watch a whale breach in [Blue Meridian](https://raysynapse.com/?world=meridian).
 
-[![Heliopause, a bronze gate towering over red dunes at sunset](../website/media/heliopause-small.webp)](https://georgevibing.github.io/raysynapse/?world=heliopause)
-[![The Drowned Choir, shafts of sunlight crossing a flooded cathedral](../website/media/choir-small.webp)](https://georgevibing.github.io/raysynapse/?world=choir)
-[![Blue Meridian, an aurora and a ringed planet above an icy fjord](../website/media/meridian-small.webp)](https://georgevibing.github.io/raysynapse/?world=meridian)
+[![Heliopause, a bronze gate towering over red dunes at sunset](../website/media/heliopause-small.webp)](https://raysynapse.com/?world=heliopause)
+[![The Drowned Choir, shafts of sunlight crossing a flooded cathedral](../website/media/choir-small.webp)](https://raysynapse.com/?world=choir)
+[![Blue Meridian, an aurora and a ringed planet above an icy fjord](../website/media/meridian-small.webp)](https://raysynapse.com/?world=meridian)
 
 These [three flights](../examples/worlds/README.md) pair RaySynapse’s camera and frame data with custom WebGPU shaders. Choose **Enter world**, press **Space** to freeze time, then press **backtick** to fly around the scene.
 
 ## Try a model in your browser
 
-Open [Rangefinder](https://georgevibing.github.io/raysynapse/viewer/) or [Pocket Cosmos](https://georgevibing.github.io/raysynapse/viewer/?orrery) in desktop Chromium with WebGPU. Both use the standard mesh pipeline. Drag to orbit, scroll to zoom and press **Space** to sweep the light.
+Open [Rangefinder](https://raysynapse.com/viewer/) or [Pocket Cosmos](https://raysynapse.com/viewer/?orrery) in desktop Chromium with WebGPU. Both use the standard mesh pipeline. Drag to orbit, scroll to zoom and press **Space** to sweep the light.
 
-[![Rangefinder, a black camera with a ridged lens in the WebGPU viewer](../website/media/viewer.webp)](https://georgevibing.github.io/raysynapse/viewer/)
-[![Pocket Cosmos, a blue enamel planet with brass rings, dial and moons](../examples/model-viewer/cosmos.png)](https://georgevibing.github.io/raysynapse/viewer/?orrery)
+[![Rangefinder, a black camera with a ridged lens in the WebGPU viewer](../website/media/viewer.webp)](https://raysynapse.com/viewer/)
+[![Pocket Cosmos, a blue enamel planet with brass rings, dial and moons](../examples/model-viewer/cosmos.png)](https://raysynapse.com/viewer/?orrery)
 
 Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own model in its rest pose. The file stays on your machine.
 
 ## Play Night Shift
 
-[Play in your browser](https://georgevibing.github.io/raysynapse/night-shift/?pipeline) · [Use the lighter renderer](https://georgevibing.github.io/raysynapse/night-shift/) · Desktop WebGPU, about 17 MB to load
+[Play in your browser](https://raysynapse.com/night-shift/?pipeline) · [Use the lighter renderer](https://raysynapse.com/night-shift/) · Desktop WebGPU, about 17 MB to load
 
 The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again to step into his shoes. Take the brass key with **E**, unlock the route lever and turn around. The sleeper rolls past the arched windows on its way to North End.
 
@@ -93,11 +93,11 @@ Use a checkout of `main`. On Windows, `./dev.cmd game -- --pipeline` launches Di
 
 ## Race the tide
 
-[![A tug threads the reef carrying two rescued lights](../website/media/tidal-relay.webp)](https://georgevibing.github.io/raysynapse/tidal-relay/)
+[![A tug threads the reef carrying two rescued lights](../website/media/tidal-relay.webp)](https://raysynapse.com/tidal-relay/)
 
-[Play Tidal Relay](https://georgevibing.github.io/raysynapse/tidal-relay/) or run `./dev orbit`. Steer with the arrow keys, tow buoys home and press **Space** to dash through a wave. Each new buoy makes the line worth more and harder to defend.
+[Play Tidal Relay](https://raysynapse.com/tidal-relay/) or run `./dev orbit`. Steer with the arrow keys, tow buoys home and press **Space** to dash through a wave. Each new buoy makes the line worth more and harder to defend.
 
-[District](../examples/district/README.md), which also [plays in the browser](https://georgevibing.github.io/raysynapse/district/), is a level to copy from when your game needs several things at once: city blocks that load around the player, a crowd posed on the GPU, a change of clothes, a live screen and a quality switch. Run `./dev district`.
+[District](../examples/district/README.md), which also [plays in the browser](https://raysynapse.com/district/), is a level to copy from when your game needs several things at once: city blocks that load around the player, a crowd posed on the GPU, a change of clothes, a live screen and a quality switch. Run `./dev district`.
 
 The [Tidal Relay source](../examples/orbit/README.md) shows how to combine a parallel camera, pooled actors and a changing reef. [Stream a mesh](../docs/streaming.md) to swap geometry and maps during play, then [draw its bounds](../docs/draw-tools.md) or [measure the frame](../examples/game/measure/README.md).
 

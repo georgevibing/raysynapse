@@ -4,14 +4,14 @@ const root = new URL("./",import.meta.url);
 function nav(open) {
   chapters.classList.toggle("open",open);
   $("#nav").setAttribute("aria-expanded",open);
-  if (open) chapters.querySelector("[aria-current]").scrollIntoView({block:"nearest"});
+  if (open) chapters.querySelector("[aria-current]")?.scrollIntoView({block:"nearest"});
 }
 $("#nav").onclick = () => nav(!chapters.classList.contains("open"));
 document.addEventListener("click", e => {
   if (!$("#nav").contains(e.target) && !chapters.contains(e.target)) nav(false);
 });
 const active = chapters.querySelector("[aria-current]");
-if (active.offsetTop > chapters.offsetHeight - 80) chapters.scrollTop = active.offsetTop - 140;
+if (active && active.offsetTop > chapters.offsetHeight - 80) chapters.scrollTop = active.offsetTop - 140;
 
 let index;
 function results() {

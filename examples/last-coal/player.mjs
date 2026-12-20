@@ -16,7 +16,7 @@ const watch = () => {
     document.body.classList.add("recording")
     const video = $("video")
     video.hidden = false
-    video.src = "https://georgevibing.github.io/raysynapse/media/last-coal.mp4"
+    video.src = "https://raysynapse.com/media/last-coal.mp4"
     report.value = "Recorded on Windows · D3D12"
     video.play().catch(() => { report.value = "Use the video controls to play" })
 }

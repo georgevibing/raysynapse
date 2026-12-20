@@ -65,8 +65,8 @@ The site build uses [Slang 2026.24](https://github.com/shader-slang/slang/releas
 ## Website components
 
 - [Marked 18.4.2](https://github.com/markedjs/marked) (MIT) converts repository Markdown during the build.
-- [Manrope](https://github.com/googlefonts/manrope) by the Manrope Project Authors and [IBM Plex Mono](https://github.com/IBM/plex) by IBM are served locally under the SIL Open Font License 1.1. Fontsource packages and checksums are pinned in the lockfile. The site includes both licenses alongside the font files.
-- The hosted alpha ZIP includes its own license and notices. The flight WebAssembly build uses the same Emscripten 7.0.5 and GLM toolchain. See the [deployed license files](https://georgevibing.github.io/raysynapse/viewer/NOTICES.md).
+- [Archivo](https://github.com/Omnibus-Type/Archivo) by the Archivo Project Authors and [IBM Plex Mono](https://github.com/IBM/plex) by IBM are served locally under the SIL Open Font License 1.1. Fontsource packages and checksums are pinned in the lockfile. The site includes both licenses alongside the font files.
+- The hosted alpha ZIP includes its own license and notices. The flight WebAssembly build uses the same Emscripten 7.0.5 and GLM toolchain. See the [deployed license files](https://raysynapse.com/viewer/NOTICES.md).
 
 ## Source and fixtures
 

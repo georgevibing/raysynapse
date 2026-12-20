@@ -1,6 +1,6 @@
 # RaySynapse site
 
-The [site](https://georgevibing.github.io/raysynapse/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the [current Studio viewer](https://georgevibing.github.io/raysynapse/studio/), the pinned [alpha viewer](https://georgevibing.github.io/raysynapse/viewer/) and documentation generated from the repository. No analytics, account or running server is required on Pages.
+The [site](https://raysynapse.com/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the [current Studio viewer](https://raysynapse.com/studio/), the pinned [alpha viewer](https://raysynapse.com/viewer/) and documentation generated from the repository. No analytics, account or running server is required on Pages.
 
 ## Develop locally
 
@@ -34,7 +34,7 @@ node website/serve.mjs 8080
 
 ## Keep the guides current
 
-Edit the relevant module README or [first steps](guides/start.md). Add new chapters to [docs.mjs](docs.mjs). Local Markdown links become site links or links to the repository. Heading changes update navigation and search. Run `make site` for a fresh build and checks.
+Edit the relevant module README or [first steps](guides/start.md). The table in [docs.mjs](docs.mjs) is the map of the guides: group, section, address, title, source file and one plain line. [The contributor guidance](../AGENTS.md#guides-have-one-shape) says when a row may be added. The site loads nothing from another server and sets no cookies. [The privacy page](guides/privacy.md) says so and the site test checks it. Local Markdown links become site links or links to the repository. Heading changes update navigation and search. Run `make site` for a fresh build and checks.
 
 The output directory is `out/site`. With the local server running, rebuild with `node website/build.mjs` after a page, WGSL or route change. Rebuild the CMake target for C++ changes. Check narrow and wide layouts, the slash search shortcut, pause and reset, keyboard focus, free flight and the reel fallback. Details are in [World flights](../examples/worlds/README.md).
 

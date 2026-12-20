@@ -1,6 +1,6 @@
 # Blue Meridian
 
-Open [Blue Meridian](https://georgevibing.github.io/raysynapse/?world=meridian) and watch the inlet below the red mast. A blue trail moves under the ice. A luminous whale breaks the surface, rolls in the air and dives back into the fjord.
+Open [Blue Meridian](https://raysynapse.com/?world=meridian) and watch the inlet below the red mast. A blue trail moves under the ice. A luminous whale breaks the surface, rolls in the air and dives back into the fjord.
 
 | Time | What to look for |
 | --- | --- |

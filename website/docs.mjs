@@ -2,154 +2,164 @@ import {execFileSync} from "node:child_process";
 import {copyFileSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync} from "node:fs";
 import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
-import {brand, head, icon, site, repo} from "./layout.mjs";
+import {brand, data, foot, head, icon, site, repo} from "./layout.mjs";
 
+// The map of the guides. AGENTS.md ("Guides have one shape") says when a row may be added.
+// A row is: group, section, id, title, source file, one plain line for the map. The id is the page's
+// address under docs/ and never changes. Groups and sections appear in the order given here.
+const groups = ["Start", "Features", "Reference", "Examples", "Project", "Engineering record"];
+// Not listed in the sidebar. Reached from the engineering record page, from links and from search.
+const hiddenGroups = new Set(["Engineering record"]);
 const sources = [
-  ["Build a game", "levels", "Build a level in Blender", "docs/levels.md"],
-  ["Reference", "import-support", "Supported assets", "docs/import-support.md"],
-  ["Start here", "features", "Feature matrix and tier costs", "docs/features.md"],
-  ["Start here", "choose", "Choose your features", "docs/choose.md"],
-  ["Start here", "glossary", "Glossary", "docs/glossary.md"],
-  ["Start here", "fit", "Is it right for your game?", "docs/fit.md"],
-  ["Start here", "tour", "Tour the demos", "docs/tour.md"],
-  ["Start here", "examples", "Games and examples", "docs/examples.md"],
-  ["Engineering record", "temporal-plan", "Temporal reconstruction controls", "docs/engineering/temporal-plan.md"],
-  ["Engineering record", "measurements", "Feature measurements", "docs/engineering/measurements.md"],
-  ["Start here", "", "Get started", "website/guides/start.md"],
-  ["Start here", "distribution", "Install the C++ SDK", "docs/distribution.md"],
-  ["Start here", "first-draw", "Draw from an installed package", "examples/installed/README.md"],
-  ["Start here", "conan", "Install with Conan 2", "packaging/conan/README.md"],
-  ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
-  ["Start here", "observatory", "Play Meridian", "examples/meridian/README.md"],
-  ["Start here", "make-meridian", "Build the observatory", "docs/meridian.md"],
-  ["Start here", "agents", "Build a game with an AI agent", "docs/agents.md"],
-  ["Start here", "api", "API digest", "docs/api/index.md"],
-  ["Start here", "recipes", "Starter recipes", "docs/recipes/index.md"],
-  ["Start here", "errors", "Starter error codes", "docs/errors.md"],
-  ["Start here", "game-api", "Choose a rendering path", "docs/game-api.md"],
-  ["Start here", "drawing", "Draw a planet", "docs/drawing.md"],
-  ["Start here", "viewer", "Model viewer", "examples/model-viewer/README.md"],
-  ["Start here", "relay", "Relay", "examples/relay/README.md"],
-  ["Start here", "night-line", "Night Line", "examples/night-line/README.md"],
-  ["Start here", "overview", "Build and install", "docs/build.md"],
-  ["Start here", "dev", "Developer commands", "docs/dev.md"],
-  ["Start here", "integration", "CMake integration", "engine/README.md"],
-  ["Build a game", "stage", "Load and spawn models", "docs/stage.md"],
-  ["Build a game", "crossing", "Signal Crossing", "examples/stage-check/README.md"],
-  ["Build a game", "stage-recovery", "Recover animation and bound edits", "docs/stage-recovery.md"],
-  ["Build a game", "animation-graph", "Drive a character with an animation graph", "docs/animation-graph.md"],
-  ["Build a game", "reach", "Resolution and touch", "docs/reach.md"],
-  ["Build a game", "sun-shadows", "Sun shadows over a level", "docs/sun-shadows.md"],
-  ["Build a game", "indirect-light", "Indirect light", "docs/indirect-light.md"],
-  ["Build a game", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md"],
-  ["Build a game", "fog", "Volumetric fog and light shafts", "docs/fog.md"],
-  ["Build a game", "reflections", "Screen-space reflections", "docs/reflections.md"],
-  ["Build a game", "lighting-motion", "Small lights in motion", "docs/lighting-motion.md"],
-  ["Build a game", "night-shift", "Play Night Shift", "docs/night-shift.md"],
-  ["Build a game", "game", "Night Shift source", "examples/game/README.md"],
-  ["Build a game", "clerk-motion", "Animate the clerk", "examples/game/author/kimodo/README.md"],
-  ["Build a game", "game-review", "Check the WebGPU player", "examples/game/review.md"],
-  ["Build a game", "orbit", "Tidal Relay source", "examples/orbit/README.md"],
-  ["Build a game", "district", "Combine features in one level", "examples/district/README.md"],
-  ["Build a game", "devices", "Devices and browsers", "docs/devices.md"],
-  ["Build a game", "station-finishes", "Dress the station", "examples/game/surfaces.md"],
-  ["Build a game", "game-measure", "Measure a shift", "examples/game/measure/README.md"],
-  ["Build a game", "streaming", "Stream meshes and maps", "docs/streaming.md"],
-  ["Build a game", "terrain", "Heightfield terrain", "docs/terrain.md"],
-  ["Build a game", "local-probes", "Bake a room", "docs/local-probes.md"],
-  ["Build a game", "game-optics", "Focus and shutter", "docs/game-optics.md"],
-  ["Build a game", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md"],
-  ["Build a game", "pipeline-cache", "Cache D3D12 pipelines", "docs/pipeline-cache.md"],
-  ["Build a game", "gameplay", "Pooling, picking and attachments", "docs/gameplay.md"],
-  ["Build a game", "cameras", "Orthographic cameras and projection", "docs/cameras.md"],
-  ["Build a game", "forward", "Fog and flashlight", "docs/forward.md"],
-  ["Build a game", "display", "Render targets, HUD and vsync", "docs/display.md"],
-  ["Build a game", "shaders", "Surface shaders", "docs/shaders.md"],
-  ["Build a game", "text", "Text and fonts", "docs/text.md"],
-  ["Build a game", "kit-check", "Check shaders and text", "examples/kit-check/README.md"],
-  ["Build a game", "frame-stats", "Frame statistics", "docs/frame-stats.md"],
-  ["Build a game", "loading", "Loading", "docs/loading.md"],
-  ["Build a game", "lod", "Level of detail", "docs/lod.md"],
-  ["Build a game", "culling", "Culling", "docs/culling.md"],
-  ["Build a game", "weather", "Weather", "docs/weather.md"],
-  ["Build a game", "skinning", "Skinning", "docs/skinning.md"],
-  ["Build a game", "skin-ranges", "Skinned vertex ranges", "docs/skin-ranges.md"],
-  ["World flights", "flights", "Flight controls", "examples/worlds/README.md"],
-  ...["heliopause","choir","meridian"].map((id, i) => ["World flights", id,
-    ["Heliopause","The Drowned Choir","Blue Meridian"][i], "examples/worlds/"+id+".md"]),
-  ["Geometry", "meshes", "Meshes and materials", "docs/meshes.md"],
-  ["Geometry", "primitives", "Primitive shapes", "docs/primitives.md"],
-  ["Geometry", "paths", "Paths and outlines", "docs/paths.md"],
-  ["Core concepts", "render", "Frame and scene", "engine/render/README.md"],
-  ["Core concepts", "selection", "Light selection example", "examples/light-selection/README.md"],
-  ["Core concepts", "many-lights", "Many-light experiment", "docs/many-lights.md"],
-  ["Core concepts", "assets", "Assets", "engine/assets/README.md"],
-  ["Core concepts", "materials", "Materials", "engine/materials/README.md"],
-  ["Core concepts", "animation", "Animation", "engine/animation/README.md"],
-  ["Core concepts", "world", "Large worlds", "engine/world/README.md"],
-  ["Graphics", "device", "Rendering on hardware", "engine/device/README.md"],
-  ["Graphics", "d3d12", "Direct3D 12", "engine/device/d3d12/README.md"],
-  ["Graphics", "webgpu", "WebGPU", "engine/device/webgpu/README.md"],
-  ["Graphics", "upscale", "Reconstruction", "engine/device/d3d12/upscale/README.md"],
-  ["Graphics", "meter", "Light meter", "engine/sample/README.md"],
-  ["Studio", "controls", "Viewer controls", "docs/controls.md"],
-  ["Studio", "finish", "Display finish", "docs/finish.md"],
-  ["Studio", "exposure", "Automatic exposure", "docs/exposure.md"],
-  ["Studio", "hdr-display", "HDR display output", "docs/hdr-display.md"],
-  ["Studio", "finish-oracle", "Test colour and bloom", "docs/engineering/finish-oracle.md"],
-  ["Studio", "optics", "Camera settings", "docs/optics.md"],
-  ["Effects", "particle-lab", "Particle Lab", "examples/particle-lab/README.md"],
-  ["Effects", "fx-events", "Contacts and events", "docs/fx-events.md"],
-  ["Effects", "trails", "Trails and ribbons", "docs/trails.md"],
-  ["Effects", "particle-batch", "Managed GPU particles", "docs/particle-batch.md"],
-  ["Effects", "medium", "Scattering and refraction", "docs/medium.md"],
-  ["Effects", "fx-runtime", "Particle emitters", "docs/fx-runtime.md"],
-  ["Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md"],
-  ["Effects", "flow", "Grid transport", "docs/flow.md"],
-  ["Fire example", "last-coal", "The Last Coal", "examples/last-coal/README.md"],
-  ["Fire example", "pyro", "Combustion and smoke", "docs/pyro.md"],
-  ["Fire example", "brazier", "Build the brazier", "examples/last-coal/construction.md"],
-  ["Fire example", "fire-surfaces", "Scanned stone and bark", "examples/last-coal/surfaces/README.md"],
-  ["Fire example", "fire-audio", "Mix the fire", "examples/last-coal/audio/README.md"],
-  ["Fire example", "fire-review", "Compare fire captures", "examples/last-coal/review/README.md"],
-  ["Fire example", "fire-research", "Research and tests", "docs/engineering/last-coal-plan.md"],
-  ["Studio", "fx", "Decals and dust", "docs/fx.md"],
-  ["Studio", "playback", "Play an animation", "docs/playback.md"],
-  ["Studio", "lens-reference", "Offline lens tests", "docs/engineering/lens-reference.md"],
-  ["Studio", "quality-plan", "Quality presets", "docs/engineering/quality-plan.md"],
-  ["Studio", "import", "Import report", "docs/engineering/import-report.md"],
-  ["Studio", "review", "Review captures", "docs/engineering/viewer-review.md"],
-  ["Studio", "motion-review", "Compare movement", "docs/engineering/motion-review.md"],
-  ["Project", "roadmap", "Production roadmap", "docs/roadmap.md"],
-  ["Project", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md"],
-  ["Project", "qualification", "Acceptance tests", "docs/qualification.md"],
-  ["Project", "progress", "Test log", "docs/progress.md"],
-  ["Project", "contributing", "Contributing", "CONTRIBUTING.md"],
-  ["Project", "conduct", "Code of conduct", "CODE_OF_CONDUCT.md"],
-  ["Project", "changes", "Release notes", "CHANGELOG.md"],
-  ["Project", "releases", "Versions and checksums", "docs/releases.md"],
-  ["Project", "security", "Report a vulnerability", "SECURITY.md"],
-  ["Project", "notices", "Credits and licenses", "NOTICES.md"]
+  ["Start", "", "start", "Get started", "website/guides/start.md", "What RaySynapse is and the three commands that start a game."],
+  ["Start", "", "starter", "Make a game", "examples/starter/README.md", "Create a project, play it, change it and share it."],
+  ["Start", "", "agents", "Build with an AI agent", "docs/agents.md", "Let an agent build, run, check and fix the game."],
+  ["Start", "", "fit", "Is it right for your game?", "docs/fit.md", "What it does well, what it leaves to you and its limits."],
+  ["Start", "", "game-api", "Choose a rendering path", "docs/game-api.md", "Four ways to call the renderer and what happens each frame."],
+  ["Start", "Add it to your engine", "distribution", "Install with vcpkg or Conan", "docs/distribution.md", "Add the C++ library to a project you already have."],
+  ["Start", "Add it to your engine", "conan", "Install with Conan 2", "packaging/conan/README.md", "Build the Conan package from the SDK archive."],
+  ["Start", "Add it to your engine", "first-draw", "Draw from an installed package", "examples/installed/README.md", "The smallest program that draws with the installed library."],
+  ["Start", "Add it to your engine", "overview", "Build from source", "docs/build.md", "Build the renderer and its examples yourself."],
+  ["Start", "Add it to your engine", "integration", "CMake targets and modules", "engine/README.md", "Pick the modules you link and the targets that provide them."],
+  ["Start", "", "glossary", "Glossary", "docs/glossary.md", "The words these guides use, in plain terms."],
+
+  ["Features", "", "features", "All features", "docs/features.md", "Every feature with its cost, its limit and where it runs."],
+  ["Features", "", "choose", "Turn features on", "docs/choose.md", "The lines to change for each quality tier and option."],
+  ["Features", "Light", "sun-shadows", "Sun shadows", "docs/sun-shadows.md", "Soft shadows from the sun across a whole level."],
+  ["Features", "Light", "many-lights", "Many lights", "docs/many-lights.md", "Hundreds of lamps in one scene."],
+  ["Features", "Light", "forward", "Distance fog and a flashlight", "docs/forward.md", "Fade the distance and carry a light."],
+  ["Features", "Light", "fog", "Fog and light shafts", "docs/fog.md", "Air you can see, with beams through it."],
+  ["Features", "Light", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md", "Soft shade where surfaces meet."],
+  ["Features", "Light", "reflections", "Reflections", "docs/reflections.md", "Wet floors and polished metal that mirror the scene."],
+  ["Features", "Light", "indirect-light", "Indirect light", "docs/indirect-light.md", "Light that bounces off walls and floors."],
+  ["Features", "Light", "local-probes", "Baked room light", "docs/local-probes.md", "Bake the light of a room once and reuse it."],
+  ["Features", "Image", "exposure", "Automatic exposure", "docs/exposure.md", "The picture adapts from a dark hall to daylight."],
+  ["Features", "Image", "finish", "Bloom and colour", "docs/finish.md", "Glow, tone and the final look of the frame."],
+  ["Features", "Image", "hdr-display", "HDR screens", "docs/hdr-display.md", "Brighter highlights on screens that can show them."],
+  ["Features", "Image", "lighting-motion", "Stable detail in motion", "docs/lighting-motion.md", "Keep thin detail and small lights steady while the camera moves."],
+  ["Features", "Image", "optics", "Camera settings", "docs/optics.md", "Aperture, shutter and sensitivity, like a real camera."],
+  ["Features", "Image", "game-optics", "Focus and motion blur", "docs/game-optics.md", "Depth of field and blur for a game camera."],
+  ["Features", "Image", "cameras", "Cameras and projection", "docs/cameras.md", "Perspective, orthographic and screen-to-world maths."],
+  ["Features", "Image", "display", "Second views, HUD and vsync", "docs/display.md", "Draw to a texture, add a HUD and control presentation."],
+  ["Features", "Materials", "meshes", "Meshes and materials", "docs/meshes.md", "Metal, glass, cloth and the data a mesh needs."],
+  ["Features", "Materials", "shaders", "Your own shaders", "docs/shaders.md", "Write surfaces and vertex motion in Slang."],
+  ["Features", "Materials", "primitives", "Built-in shapes", "docs/primitives.md", "Boxes, spheres and other shapes without a model file."],
+  ["Features", "Materials", "paths", "Paths and outlines", "docs/paths.md", "Lines, curves and outlines as geometry."],
+  ["Features", "Materials", "import-support", "What imports", "docs/import-support.md", "The glTF features, textures and limits the importer accepts."],
+  ["Features", "Characters", "animation-graph", "Animation graph", "docs/animation-graph.md", "Blend clips, change state and place feet."],
+  ["Features", "Characters", "playback", "Play an animation", "docs/playback.md", "Play, loop and scrub a clip."],
+  ["Features", "Characters", "skinning", "Skinning", "docs/skinning.md", "Deform characters on the CPU or the GPU."],
+  ["Features", "Characters", "skin-ranges", "Skinned vertex ranges", "docs/skin-ranges.md", "Skin only the part of a mesh that moves."],
+  ["Features", "Characters", "gameplay", "Pick, pool and attach", "docs/gameplay.md", "Find what is under the pointer, reuse objects and attach to bones."],
+  ["Features", "Worlds", "levels", "Levels from Blender", "docs/levels.md", "Use Blender as the level editor, with live reload."],
+  ["Features", "Worlds", "stage", "Load and spawn models", "docs/stage.md", "Put models in a scene and move them."],
+  ["Features", "Worlds", "stage-recovery", "Recover from a bad edit", "docs/stage-recovery.md", "Keep the last good frame when an edit fails."],
+  ["Features", "Worlds", "streaming", "Streaming", "docs/streaming.md", "Load and unload parts of a world as the player moves."],
+  ["Features", "Worlds", "world", "Large worlds", "engine/world/README.md", "Keep precision far from the origin."],
+  ["Features", "Worlds", "terrain", "Terrain", "docs/terrain.md", "Ground from a height map."],
+  ["Features", "Worlds", "lod", "Level of detail", "docs/lod.md", "Simpler models in the distance."],
+  ["Features", "Worlds", "culling", "Culling", "docs/culling.md", "Skip what the camera cannot see."],
+  ["Features", "Worlds", "weather", "Weather", "docs/weather.md", "Rain, wind and wet surfaces."],
+  ["Features", "Effects", "gpu-particles", "GPU particles", "docs/gpu-particles.md", "Large numbers of particles simulated on the GPU."],
+  ["Features", "Effects", "particle-batch", "Managed particles", "docs/particle-batch.md", "Particles the pipeline sorts and draws for you."],
+  ["Features", "Effects", "fx-runtime", "Emitters", "docs/fx-runtime.md", "Start, stop and place particle effects in a game."],
+  ["Features", "Effects", "fx-events", "Contacts and events", "docs/fx-events.md", "React when particles hit something."],
+  ["Features", "Effects", "trails", "Trails and ribbons", "docs/trails.md", "Streaks behind moving things."],
+  ["Features", "Effects", "fx", "Decals and dust", "docs/fx.md", "Marks on surfaces and dust in the air."],
+  ["Features", "Effects", "medium", "Scattering and refraction", "docs/medium.md", "Smoke that scatters light and heat that bends it."],
+  ["Features", "Effects", "flow", "Fluid grids", "docs/flow.md", "Move smoke and fire through a grid."],
+  ["Features", "Effects", "pyro", "Fire and smoke", "docs/pyro.md", "Combustion you can light a scene with."],
+  ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
+  ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
+  ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
+  ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
+  ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Measure what each frame costs."],
+  ["Features", "Game kit", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md", "Draw helpers and see-through surfaces."],
+  ["Features", "Game kit", "pipeline-cache", "Faster starts on Windows", "docs/pipeline-cache.md", "Cache compiled pipelines between runs."],
+
+  ["Reference", "", "api", "API reference", "docs/api/index.md", "Every public type and function, made from the headers."],
+  ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
+  ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
+  ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
+  ...["animation","assets","device","gameplay","host","lights","pipeline","render","stage","text"].map(name =>
+    ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
+     (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
+  ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],
+  ["Reference", "How each module works", "device", "Drawing on hardware", "engine/device/README.md", "The device layer shared by both players."],
+  ["Reference", "How each module works", "d3d12", "Direct3D 12", "engine/device/d3d12/README.md", "The Windows backend."],
+  ["Reference", "How each module works", "webgpu", "WebGPU", "engine/device/webgpu/README.md", "The browser backend."],
+  ["Reference", "How each module works", "upscale", "Vendor upscaling on Windows", "engine/device/d3d12/upscale/README.md", "An optional adapter for a host that owns the vendor runtime."],
+  ["Reference", "How each module works", "assets", "Assets", "engine/assets/README.md", "Compile models and textures for the players."],
+  ["Reference", "How each module works", "materials", "Materials", "engine/materials/README.md", "Material data and how glTF maps to it."],
+  ["Reference", "How each module works", "animation", "Animation", "engine/animation/README.md", "Rigs, clips and poses."],
+  ["Reference", "How each module works", "meter", "Light meter", "engine/sample/README.md", "Measure light in a scene."],
+  ["Reference", "How each module works", "kit-check", "Check shaders and text", "examples/kit-check/README.md", "The test host that draws every stock path."],
+
+  ["Examples", "", "examples", "Games and examples", "docs/examples.md", "Everything you can open, with what each one shows."],
+  ["Examples", "", "tour", "Tour the demos", "docs/tour.md", "A guided walk through the examples."],
+  ["Examples", "Games", "observatory", "Play Meridian", "examples/meridian/README.md", "The showcase that uses only what a new game gets."],
+  ["Examples", "Games", "make-meridian", "Build the observatory", "docs/meridian.md", "How Meridian was made, step by step."],
+  ["Examples", "Games", "night-shift", "Play Night Shift", "docs/night-shift.md", "A first-person game in a station at night."],
+  ["Examples", "Games", "game", "Night Shift source", "examples/game/README.md", "How the game is put together."],
+  ["Examples", "Games", "clerk-motion", "Animate the clerk", "examples/game/author/kimodo/README.md", "How the clerk's movement was made."],
+  ["Examples", "Games", "station-finishes", "Dress the station", "examples/game/surfaces.md", "The station's materials."],
+  ["Examples", "Games", "orbit", "Tidal Relay source", "examples/orbit/README.md", "A top-down arcade game."],
+  ["Examples", "Games", "district", "District", "examples/district/README.md", "Many features working together in one level."],
+  ["Examples", "Games", "crossing", "Signal Crossing", "examples/stage-check/README.md", "Spawn, move and recover models."],
+  ["Examples", "Games", "relay", "Relay", "examples/relay/README.md", "A small game on the stock pipeline."],
+  ["Examples", "Games", "night-line", "Night Line", "examples/night-line/README.md", "A station made in Blender."],
+  ["Examples", "Tools", "viewer", "Model viewer", "examples/model-viewer/README.md", "Look at your own model in the browser."],
+  ["Examples", "Tools", "controls", "Viewer controls", "docs/controls.md", "Keys and panels of the viewer."],
+  ["Examples", "Tools", "particle-lab", "Particle Lab", "examples/particle-lab/README.md", "Build particle effects by connecting nodes."],
+  ["Examples", "Tools", "drawing", "Draw a planet", "docs/drawing.md", "A first scene from built-in shapes."],
+  ["Examples", "Tools", "selection", "Light selection example", "examples/light-selection/README.md", "See which lights reach each part of the screen."],
+  ["Examples", "World flights", "flights", "Flight controls", "examples/worlds/README.md", "Fly through the three worlds on the front page."],
+  ["Examples", "World flights", "choir", "The Drowned Choir", "examples/worlds/choir.md", "A flooded cathedral."],
+  ["Examples", "World flights", "heliopause", "Heliopause", "examples/worlds/heliopause.md", "A solar gate in the dunes."],
+  ["Examples", "World flights", "meridian", "Blue Meridian", "examples/worlds/meridian.md", "A fjord under an aurora."],
+  ["Examples", "Fire", "last-coal", "The Last Coal", "examples/last-coal/README.md", "An experimental fire you can blow on."],
+  ["Examples", "Fire", "brazier", "Build the brazier", "examples/last-coal/construction.md", "The model and its materials."],
+  ["Examples", "Fire", "fire-surfaces", "Scanned stone and bark", "examples/last-coal/surfaces/README.md", "Where the surfaces come from."],
+  ["Examples", "Fire", "fire-audio", "Mix the fire", "examples/last-coal/audio/README.md", "The sound of the fire."],
+
+  ["Project", "", "roadmap", "Roadmap", "docs/roadmap.md", "What works, what is next and what is parked."],
+  ["Project", "", "releases", "Releases", "docs/releases.md", "Versions, channels and how to check a download."],
+  ["Project", "", "changes", "Changelog", "CHANGELOG.md", "What changed in each release."],
+  ["Project", "", "contributing", "Contributing", "CONTRIBUTING.md", "How to report a bug or send a change."],
+  ["Project", "", "conduct", "Code of conduct", "CODE_OF_CONDUCT.md", "How we treat each other."],
+  ["Project", "", "security", "Report a vulnerability", "SECURITY.md", "Tell us in private about a security problem."],
+  ["Project", "", "privacy", "Privacy", "website/guides/privacy.md", "This site does not track you."],
+  ["Project", "", "notices", "Credits and licences", "NOTICES.md", "The code, fonts and art this project uses."],
+  ["Project", "", "records", "Engineering record", "website/guides/records.md", "Test logs, plans and reviews behind the guides."],
+
+  ["Engineering record", "", "qualification", "Acceptance tests", "docs/qualification.md", "The gates a feature must pass."],
+  ["Engineering record", "", "progress", "Test log", "docs/progress.md", "Every measured result, newest first."],
+  ["Engineering record", "", "measurements", "Feature measurements", "docs/engineering/measurements.md", ""],
+  ["Engineering record", "", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md", ""],
+  ["Engineering record", "", "temporal-plan", "Temporal reconstruction plan", "docs/engineering/temporal-plan.md", ""],
+  ["Engineering record", "", "quality-plan", "Quality presets", "docs/engineering/quality-plan.md", ""],
+  ["Engineering record", "", "finish-oracle", "Test colour and bloom", "docs/engineering/finish-oracle.md", ""],
+  ["Engineering record", "", "lens-reference", "Offline lens tests", "docs/engineering/lens-reference.md", ""],
+  ["Engineering record", "", "import", "Import report", "docs/engineering/import-report.md", ""],
+  ["Engineering record", "", "review", "Review captures", "docs/engineering/viewer-review.md", ""],
+  ["Engineering record", "", "motion-review", "Compare movement", "docs/engineering/motion-review.md", ""],
+  ["Engineering record", "", "game-review", "Check the WebGPU player", "examples/game/review.md", ""],
+  ["Engineering record", "", "game-measure", "Measure a shift", "examples/game/measure/README.md", ""],
+  ["Engineering record", "", "fire-review", "Compare fire captures", "examples/last-coal/review/README.md", ""],
+  ["Engineering record", "", "fire-research", "Fire research and tests", "docs/engineering/last-coal-plan.md", ""],
+  // Each recipe is a page of its own. The recipes page lists them, so the sidebar does not.
+  ...readdirSync("docs/recipes").filter(file => file.endsWith(".md") && file !== "index.md").sort().map(file =>
+    ["Recipes", "", "recipe-" + file.slice(0, -3), "Recipe: " + (/^#\s+(.+)$/m.exec(readFileSync("docs/recipes/" + file, "utf8"))?.[1].trim() ?? file),
+     "docs/recipes/" + file, ""]),
 ];
+hiddenGroups.add("Recipes");
+groups.push("Recipes");
 const clean = value => value.replace(/<[^>]+>/g,"").replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<").replaceAll("&quot;", '"').replaceAll("&#39;", "'");
 const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const route = id => id ? "docs/"+id+"/" : "docs/";
-
-const OPTIONAL_IDS = new Set([
- "measurements", "quality-plan", "finish-oracle", "roadmap", "phase-review", "qualification", "progress", "fire-research",
- "motion-review", "lens-reference", "review", "import", "game-review",
- "game-measure", "fire-review", "changes", "releases", "notices",
- "conduct", "security", "contributing"
-]);
-
-const readingOrder = ['', 'starter', 'features', 'fit', 'agents', 'choose', 'glossary','observatory','make-meridian','tour','examples'];
-const reference = new Set(['api','recipes','errors','game-api','dev','devices','overview','integration','kit-check','import-support','flow','pyro','medium','gpu-particles']);
-const groups = ['Start here', 'Guides', 'Reference', 'Engineering record'];
-export const pages = sources.map(([group, id, label, file]) => [
-  groups[readingOrder.includes(id) ? 0 : OPTIONAL_IDS.has(id) || file.startsWith('docs/engineering/') ? 3 :
-    reference.has(id) || file.startsWith('engine/') ? 2 : 1], id, label, file,
-]).sort(([ga,a],[gb,b]) => groups.indexOf(ga) - groups.indexOf(gb) ||
-  (ga === groups[0] ? readingOrder.indexOf(a) - readingOrder.indexOf(b) : 0));
+// The page list other tools read: group, id, title, source, section, summary.
+export const pages = sources.map(([group, section, id, label, file, summary]) => [group, id, label, file, section, summary]);
+export {groups, hiddenGroups};
 
 function builtRevision() {
  if (existsSync("tools/revision.txt")) {
@@ -417,6 +427,78 @@ function checkPages() {
    "\nAdd the missing files or remove their entries from pages.");
 }
 
+const visible = pages.filter(([group]) => !hiddenGroups.has(group));
+// Text added to a guide when the site is built, so a list never goes stale.
+function appended(id) {
+ if (id !== "records") return "";
+ return "\n\n" + pages.filter(([group]) => group === "Engineering record").map(([, , label, file, , summary]) =>
+  `- [${label}](${path.relative("website/guides", file)})${summary ? ". " + summary : ""}`).join("\n") + "\n";
+}
+
+// The chapter list beside every guide. Only the group you are in is open.
+function chapters(id, root) {
+ const current = pages.find(page => page[1] === id)?.[0];
+ let html = `<a class="all" href="${root}docs/" ${id === "" ? 'aria-current="page"' : ""}>All guides</a>`;
+ for (const group of groups) {
+  if (hiddenGroups.has(group)) continue;
+  const rows = pages.filter(page => page[0] === group);
+  html += `<details ${group === current || (id === "" && group === "Start") ? "open" : ""}><summary>${group}</summary>` +
+   rows.map(([, slug, label, , section], i) => (section && section !== rows[i-1]?.[4] ? `<p>${section}</p>` : "") +
+    `<a href="${root}${route(slug)}" ${slug === id ? 'aria-current="page"' : ""}>${label}</a>`).join("") + `</details>`;
+ }
+ return html;
+}
+
+function shell({title, description, root, id, trail, body, toc = [], side = "", jumps = "", name = "Guides", group = ""}) {
+ const url = site + route(id);
+ // Each guide names its Markdown copy, and says what it is and where it sits.
+ const extra = `<link rel="alternate" type="text/markdown" href="index.md" title="This page as Markdown">\n` + data([
+  {"@type": "TechArticle", "@id": url + "#page", headline: name, description, url, inLanguage: "en", image: site + "media/share.jpg",
+   isPartOf: {"@type": "WebSite", "@id": site + "#site", name: "RaySynapse", url: site}, about: {"@type": "SoftwareSourceCode", "@id": site + "#code", name: "RaySynapse"}},
+  {"@type": "BreadcrumbList", itemListElement: [["RaySynapse", site], ["Guides", site + "docs/"], ...(id ? [...(group ? [[group, site + "docs/#" + group.toLowerCase().replaceAll(" ", "-")]] : []), [name, url]] : [])]
+    .map(([label, item], i) => ({"@type": "ListItem", position: i + 1, name: label, item}))}]) + "\n";
+ return head(title, root, "docs", description, {path: route(id), article: true, extra}) + `
+<header class="bar"><button id="nav" aria-expanded="false" aria-label="Guides menu">${icon("menu")}</button>
+${brand(root)}<nav aria-label="Site"><a href="${root}docs/">Guides</a><a href="${root}docs/api/">API</a><a href="${root}docs/examples/">Examples</a></nav>
+<button id="search">${icon("search")}<span>Search</span><kbd>/</kbd></button>
+<a class="github" href="${repo}" aria-label="RaySynapse on GitHub">${icon("git")}<span>GitHub</span></a></header>
+<div class="layout"><nav id="chapters" aria-label="Guides">${chapters(id, root)}</nav>
+<main id="main">${trail ? `<p class="trail">${trail}</p>` : ""}
+<article>${body}</article>${jumps}</main>
+<aside>${toc.length ? "<p>On this page</p>" : ""}${toc.map(([a,t,d])=>`<a ${d===3?'class="sub" ':""}href="#${a}">${t}</a>`).join("")}${side}</aside></div>
+${foot(root)}
+<dialog id="finder" aria-label="Search the guides"><div>${icon("search")}<input type="search" aria-label="Search the guides" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
+<script type="module" src="${root}docs.mjs"></script></body></html>`;
+}
+
+// docs/ is the map: every guide in the sidebar, by group and section, with one plain line each.
+function map(output) {
+ const root = "../";
+ let body = `<h1>Guides</h1><p class="lede">Start with a game that runs. Then turn on what your scene needs.</p>`;
+ let markdown = "# RaySynapse guides\n\nStart with a game that runs. Then turn on what your scene needs.\n";
+ const toc = [];
+ for (const group of groups) {
+  if (hiddenGroups.has(group)) continue;
+  const anchor = group.toLowerCase().replaceAll(" ", "-");
+  toc.push([anchor, group]);
+  body += `<h2 id="${anchor}">${group}</h2><div class="map">`;
+  markdown += `\n## ${group}\n`;
+  const rows = pages.filter(page => page[0] === group);
+  const sections = [...new Set(rows.map(page => page[4]))];
+  for (const section of sections) {
+   body += `<section>${section ? `<h3>${section}</h3>` : ""}<ul>` + rows.filter(page => page[4] === section).map(([, slug, label, , , summary]) =>
+    `<li><a href="${root}${route(slug)}">${label}</a>${summary ? `<span>${esc(summary)}</span>` : ""}</li>`).join("") + `</ul></section>`;
+   markdown += (section ? `\n### ${section}\n\n` : "\n") + rows.filter(page => page[4] === section).map(([, slug, label, , , summary]) =>
+    `- [${label}](${slug}/index.md)${summary ? ": " + summary : ""}`).join("\n") + "\n";
+  }
+  body += `</div>`;
+ }
+ mkdirSync(output + "/docs", {recursive: true});
+ writeFileSync(output + "/docs/index.html", shell({title: "Guides. RaySynapse", root, id: "", toc, body,
+  description: "Every RaySynapse guide: start a game, turn on features, look up the API and open the examples."}));
+ writeFileSync(output + "/docs/index.md", markdown);
+}
+
 export function docs(output) {
  checkPages();
  const rev = builtRevision();
@@ -428,10 +510,11 @@ export function docs(output) {
   ["examples/game/salute.png", "media/night-shift-salute.png"]
  ]);
  for (const [source, target] of gameFrames) copyFileSync(source, output + "/" + target);
- const index = [];
- for (const [i,[group,id,name,source]] of pages.entries()) {
-  const root = id ? "../../" : "../";
+ const index = [], records = [];
+ for (const [group,id,name,source,section] of pages) {
+  const root = "../../";
   const relative = slug => root + route(slug);
+  const hidden = hiddenGroups.has(group);
   const local = href => {
     if (href.startsWith(site)) return root + href.slice(site.length);
     if (!href || /^(#|https?:|mailto:)/.test(href)) return href;
@@ -440,16 +523,25 @@ export function docs(output) {
     const page = pages.find(p => p[3] === location || p[3] === location + "/README.md");
     if (gameFrames.has(location)) return root + gameFrames.get(location);
     if (location === "docs/rangefinder.png") return root + "media/viewer.webp";
-    if (/^docs\/(?:api|recipes)\/[^/]+\.md$/.test(location) && existsSync(location)) {
-      return root + location + (hash ? "#" + hash : "");
-    }
     return (page ? relative(page[1]) : repo + "/blob/" + rev + "/" + location) + (hash ? "#" + hash : "");
+  };
+  // A picture in a guide is served by this site: an existing web copy, or the repository file itself.
+  const picture = href => {
+    const location = path.normalize(path.join(path.dirname(source), href.split("#")[0])).replaceAll("\\", "/");
+    if (location.startsWith("website/media/")) return root + "media/" + location.slice(14);
+    if (location === "examples/last-coal/hearth.png") return root + "media/last-coal.webp";
+    if (gameFrames.has(location) || location === "docs/rangefinder.png" || !/\.(?:png|jpe?g|webp|svg|gif)$/.test(location) || !existsSync(location)) return local(href);
+    const name = "media/guides/" + location.replaceAll("/", "-");
+    mkdirSync(output + "/media/guides", {recursive: true});
+    copyFileSync(location, output + "/" + name);
+    return root + name;
   };
   const parser = new Marked();
   const toc = [], seen = new Set();
   parser.use({renderer: {
     link(token) { return Renderer.prototype.link.call(this,{...token,href:local(token.href)}); },
-    image(token) { return Renderer.prototype.image.call(this,{...token,href:local(token.href)}); },
+    // The site asks no other server for anything, so a badge or a remote picture is left out.
+    image(token) { return /^https?:/.test(token.href) && !token.href.startsWith(site) ? "" : Renderer.prototype.image.call(this,{...token,href:picture(token.href)}).replace("<img ", '<img loading="lazy" '); },
     heading({tokens,depth}) {
       const title = this.parser.parseInline(tokens);
       const label = clean(title);
@@ -457,39 +549,40 @@ export function docs(output) {
       let anchor = slug;
       for(let n=1;seen.has(anchor);n++) anchor=slug+"-"+n;
       seen.add(anchor);
-      if (depth===2) toc.push([anchor,esc(label)]);
-      if (depth<=3) index.push([name,label,route(id)+"#"+anchor]);
-      return `<h${depth} id="${anchor}">${title}<a class="hash" aria-label="Link to section" href="#${anchor}">#</a></h${depth}>`;
+      // An API page lists its types, so a reader can jump to one.
+      if (depth===2 || (depth===3 && id.startsWith("api-"))) toc.push([anchor,esc(depth===3 ? label.split(" — ")[0] : label), depth]);
+      if (depth<=3) (hidden && group !== "Recipes" ? records : index).push([name,label,route(id)+"#"+anchor]);
+      return `<h${depth} id="${anchor}">${title}<a class="hash" aria-label="Link to this section" href="#${anchor}">#</a></h${depth}>`;
     },
     table(token) {return '<div class="table">'+Renderer.prototype.table.call(this,token)+'</div>';},
     code(token) {return `<div class="snippet"><button aria-label="Copy code">${icon("copy")}</button>${Renderer.prototype.code.call(this,token)}</div>`;}
   }});
-  const rawMarkdown = readFileSync(source,"utf8");
-  const body = parser.parse(rawMarkdown);
+  const rawMarkdown = readFileSync(source,"utf8") + appended(id);
+  const summary = pages.find(page => page[1] === id)[5];
+  // A feature guide opens with what the player gets, in the words of the map.
+  const body = parser.parse(rawMarkdown).replace(/<p>(?:\s|<a [^>]*><\/a>)*<\/p>\n?/g, "")
+   .replace("</h1>", () => "</h1>" + (group === "Features" && summary ? `<p class="lede">${esc(summary)}</p>` : ""));
+  const at = visible.findIndex(page => page[1] === id);
   const jump = (other,dir) => other ? `<a href="${relative(other[1])}"><small>${dir}</small>${other[2]}</a>` : '<span></span>';
-  const html = head(name+" — RaySynapse Docs",root,"docs","Learn how to build and use RaySynapse. "+name+".") + `
-<header><button id="nav" aria-expanded="false" aria-label="Documentation menu">${icon("menu")}</button>
-${brand(root)}<a class="docs" href="${root}docs/">Docs</a>
-<button id="search">${icon("search")}<span>Search docs</span><kbd>/</kbd></button>
-<a class="github" href="${repo}">${icon("git")}<span>GitHub</span></a></header>
-<div class="layout"><nav id="chapters" aria-label="Documentation">
-${pages.map(([section,slug,label],j)=> (section!==pages[j-1]?.[0]?`<p class="micro">${section}</p>`:"")+`<a href="${relative(slug)}" ${slug===id?'aria-current="page"':''}>${label}</a>`).join("")}</nav>
-<main id="main"><div class="trail micro">${group} &nbsp; / &nbsp; ${name}</div>
-<article>${body}</article>
-<div class="jumps">${jump(pages[i-1],"← Previous")}${jump(pages[i+1],"Next →")}</div></main>
-<aside>${toc.length?'<p class="micro">On this page</p>':''}${toc.map(([a,t])=>`<a href="#${a}">${t}</a>`).join("")}
-<a class="source" href="${repo}/blob/${rev}/${source}">View source ${icon("external")}</a></aside></div>
-<dialog id="finder" aria-label="Search documentation"><div>${icon("search")}<input type="search" aria-label="Search sections" placeholder="Search pages and sections" autofocus><button aria-label="Close search">${icon("close")}</button></div><ul></ul></dialog>
-<script type="module" src="${root}docs.mjs"></script></body></html>`;
+  const anchor = group.toLowerCase().replaceAll(" ", "-");
+  const html = shell({title: name + ". RaySynapse guides", root, id, toc, body, name, group: hidden ? "" : group,
+   // The line from the map, or else the page's own first sentence, kept short enough for a search result.
+   description: summary || firstSummaryLine(rawMarkdown, "RaySynapse guide: " + name + ".").replace(/[`*_]/g, "").replace(/^(.{0,150})\s.*$/s, (all, start) => all.length > 158 ? start + "…" : all),
+   trail: hidden ? `<a href="${root}docs/${group === "Recipes" ? "recipes" : "records"}/">${group}</a>`
+     : `<a href="${root}docs/#${anchor}">${group}</a>${section ? " / " + section : ""}`,
+   side: `<a class="source" href="${repo}/blob/${rev}/${source}">Source of this page ${icon("external")}</a>`,
+   jumps: at < 0 ? "" : `<div class="jumps">${jump(visible[at-1],"Previous")}${jump(visible[at+1],"Next")}</div>`});
   mkdirSync(output+"/"+route(id),{recursive:true});
   writeFileSync(output+"/"+route(id)+"index.html",html);
   // Plain Markdown copy beside every HTML guide with rewritten links that resolve in the built site (I8).
   const rewrittenMd = rewriteMarkdownLinks(rawMarkdown, makeMarkdownHrefRewriter(source, root, gameFrames, rev));
   writeFileSync(output+"/"+route(id)+"index.md", rewrittenMd);
  }
- writeFileSync(output+"/search.json", JSON.stringify(index));
+ map(output);
+ // Guides come first in a search. Logs and plans follow.
+ writeFileSync(output+"/search.json", JSON.stringify([...index, ...records]));
  writeLlmsArtifacts(output, gameFrames, rev);
- console.log("Generated",pages.length,"guides and",index.length,"search results");
+ console.log("Generated",pages.length,"guides and",index.length + records.length,"search results");
 }
 
 function firstSummaryLine(markdown, fallback) {
@@ -594,9 +687,9 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
   const optionalList = [];
   const referenceList = [];
   for (const [group, id, name, source] of pages) {
-    if (id === "api" || id === "recipes") continue;
+    if (id === "api" || id === "recipes" || id.startsWith("api-") || group === "Recipes") continue;
     const mdPath = route(id) + "index.md";
-    const desc = firstSummaryLine(readFileSync(source, "utf8"), `${group} — ${name}`);
+    const desc = pages.find(page => page[1] === id)[5] || firstSummaryLine(readFileSync(source, "utf8"), `${group}: ${name}`);
     const entry = `- [${name}](${mdPath}): ${desc}`;
     if (group === "Engineering record") optionalList.push(entry);
     else if (group === "Reference") referenceList.push(entry);
@@ -645,7 +738,7 @@ export function validateLlmsSite(output) {
   if (linkCount < 40) errors.push(`llms.txt has too few links (${linkCount})`);
 
   const mdCopies = [];
-  for (const [, id] of pages) {
+  for (const [, id] of [...pages, ["", ""]]) {
     const rel = route(id) + "index.md";
     const mdCopy = output + "/" + rel;
     if (!existsSync(mdCopy)) errors.push(`Missing plain Markdown copy: ${mdCopy}`);

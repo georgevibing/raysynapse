@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://georgevibing.github.io/raysynapse/schemas/cli-output.schema.json",
+  "$id": "https://raysynapse.com/schemas/cli-output.schema.json",
   "title": "RaySynapse starter CLI JSON output",
   "description": "Machine-readable output schema for every ./dev --json command and state snapshot.",
   "$defs": {

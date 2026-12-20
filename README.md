@@ -16,18 +16,18 @@
 </p>
 
 <p align="center">
-  <a href="https://georgevibing.github.io/raysynapse/"><b>Website</b></a> ·
+  <a href="https://raysynapse.com/"><b>Website</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="https://georgevibing.github.io/raysynapse/night-shift/?pipeline"><b>Play a demo</b></a>
+  <a href="https://raysynapse.com/night-shift/?pipeline"><b>Play a demo</b></a>
 </p>
 
 <p align="center">
-  <a href="https://georgevibing.github.io/raysynapse/?world=choir"><img src="website/media/choir.webp" alt="The Drowned Choir. Shafts of sunlight cross a flooded cathedral lit by hanging lanterns." width="100%"></a>
+  <a href="https://raysynapse.com/?world=choir"><img src="website/media/choir.webp" alt="The Drowned Choir. Shafts of sunlight cross a flooded cathedral lit by hanging lanterns." width="100%"></a>
   <br>
-  <sub><b>The Drowned Choir</b>, running in real time in a browser tab. Custom WebGPU passes on the RaySynapse render core. <a href="https://georgevibing.github.io/raysynapse/?world=choir">Fly through it</a>.</sub>
+  <sub><b>The Drowned Choir</b>, running in real time in a browser tab. Custom WebGPU passes on the RaySynapse render core. <a href="https://raysynapse.com/?world=choir">Fly through it</a>.</sub>
 </p>
 
 ## Why RaySynapse
@@ -82,14 +82,14 @@ Every image is a real-time frame from RaySynapse. Select one to run it in your b
 
 <table>
   <tr>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/?world=heliopause"><img src="website/media/heliopause.webp" alt="Heliopause. A bronze gate towers over red dunes at sunset."></a><br><sub><b>Heliopause</b> · custom passes</sub></td>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/?world=meridian"><img src="website/media/meridian.webp" alt="Blue Meridian. An aurora and a ringed planet above an icy fjord."></a><br><sub><b>Blue Meridian</b> · custom passes</sub></td>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/last-coal/?hearth"><img src="website/media/last-coal.webp" alt="The Last Coal. A wood fire in an iron brazier reflected in a puddle on wet cobbles."></a><br><sub><b>The Last Coal</b> · experimental fire</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/?world=heliopause"><img src="website/media/heliopause.webp" alt="Heliopause. A bronze gate towers over red dunes at sunset."></a><br><sub><b>Heliopause</b> · custom passes</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/?world=meridian"><img src="website/media/meridian.webp" alt="Blue Meridian. An aurora and a ringed planet above an icy fjord."></a><br><sub><b>Blue Meridian</b> · custom passes</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/last-coal/?hearth"><img src="website/media/last-coal.webp" alt="The Last Coal. A wood fire in an iron brazier reflected in a puddle on wet cobbles."></a><br><sub><b>The Last Coal</b> · experimental fire</sub></td>
   </tr>
   <tr>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/night-shift/?pipeline"><img src="examples/game/salute.png" alt="Night Shift. A clockwork clerk salutes in a station hall as a night train leaves."></a><br><sub><b>Night Shift</b> · a game you can play</sub></td>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/tidal-relay/"><img src="website/media/tidal-relay.webp" alt="Tidal Relay. A boat tows glowing buoys across a bright reef seen from above."></a><br><sub><b>Tidal Relay</b> · an arcade game</sub></td>
-    <td width="33%"><a href="https://georgevibing.github.io/raysynapse/viewer/?orrery"><img src="examples/model-viewer/cosmos.png" alt="A brass orrery with a banded planet in the model viewer."></a><br><sub><b>Model viewer</b> · drop in your own glTF</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/night-shift/?pipeline"><img src="examples/game/salute.png" alt="Night Shift. A clockwork clerk salutes in a station hall as a night train leaves."></a><br><sub><b>Night Shift</b> · a game you can play</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/tidal-relay/"><img src="website/media/tidal-relay.webp" alt="Tidal Relay. A boat tows glowing buoys across a bright reef seen from above."></a><br><sub><b>Tidal Relay</b> · an arcade game</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/viewer/?orrery"><img src="examples/model-viewer/cosmos.png" alt="A brass orrery with a banded planet in the model viewer."></a><br><sub><b>Model viewer</b> · drop in your own glTF</sub></td>
   </tr>
 </table>
 
@@ -106,7 +106,7 @@ Stock-pipeline examples use only what a new game gets. Custom-pass examples add 
 | Build a level in Blender | [Levels](docs/levels.md) · [What imports](docs/import-support.md) |
 | Let an AI agent build the game | [Agent guide](docs/agents.md) · [Error codes](docs/errors.md) |
 | Reach more devices | [Quality tiers](docs/reach.md) · [Device support](docs/devices.md) |
-| Read every guide | [Guides online](https://georgevibing.github.io/raysynapse/docs/) |
+| Read every guide | [Guides online](https://raysynapse.com/docs/) |
 
 ## Platforms
 

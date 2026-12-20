@@ -10,7 +10,7 @@ For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT
 
 ## Play it
 
-[Play it in your browser](https://georgevibing.github.io/raysynapse/district/). The site sends about 0.7 MB compressed, which unpacks to 9 MB. Or build it.
+[Play it in your browser](https://raysynapse.com/district/). The site sends about 0.7 MB compressed, which unpacks to 9 MB. Or build it.
 
 ```sh
 ./dev district          # Windows

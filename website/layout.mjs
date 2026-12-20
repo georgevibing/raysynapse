@@ -4,8 +4,8 @@ export const version = metadata.version;
 export const release = repo + '/releases/tag/v' + version;
 export const site = metadata.homepage;
 export const worlds = [
-  ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],
   ['choir', 'The Drowned Choir', 'A flooded cathedral lit by a rose window', 'Stone, water and light'],
+  ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],
   ['meridian', 'Blue Meridian', 'Northern lights and a ringed planet above a glacial fjord', 'Ice, aurora and stars']
 ];
 
@@ -29,17 +29,31 @@ const strokes = {
   git: 'M9 21v-3c0-1 .4-1.6 1-2-4-.4-7-2-7-7a6 6 0 0 1 2-4q-.6-2 0-3 2 0 4 1a13 13 0 0 1 6 0q2-1 4-1 .6 1 0 3a6 6 0 0 1 2 4c0 5-3 6.6-7 7 .6.4 1 1 1 2v3M9 19q-4 1-5-2l-2-1'
 };
 export const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${key === 'play' ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${key === 'pause' ? '3' : '1.8'}" stroke-linecap="round" stroke-linejoin="round"><path d="${strokes[key]}"/></svg>`;
-export const brand = root => `<a class="brand" href="${root}" aria-label="RaySynapse home"><img width="32" height="32" src="${root}mark.svg" alt="">RaySynapse</a>`;
-export function head(title, root, css, desc) {
+export const brand = root => `<a class="brand" href="${root}" aria-label="RaySynapse home"><img width="26" height="26" src="${root}mark.svg" alt="">RaySynapse</a>`;
+// One footer for the landing page and every guide.
+export const foot = root => `<footer class="foot"><div>${brand(root)}<p>An open-source renderer for real-time 3D games. MIT licensed.</p></div>
+<div><h2>Use it</h2><a href="${root}docs/starter/">Make a game</a><a href="${root}docs/">Guides</a><a href="${root}docs/api/">API reference</a><a href="${root}docs/agents/">Build with an agent</a></div>
+<div><h2>See it</h2><a href="${root}docs/examples/">Games and examples</a><a href="${root}viewer/">Model viewer</a><a href="${root}docs/features/">All features</a></div>
+<div><h2>Project</h2><a href="${repo}">GitHub</a><a href="${release}">Release v${version}</a><a href="${root}docs/privacy/">Privacy</a><a href="${root}docs/notices/">Credits</a></div></footer>`;
+const attribute = value => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+// Structured data for search engines and assistants. It may only say what the page itself says.
+export const data = graph => `<script type="application/ld+json">${JSON.stringify({'@context': 'https://schema.org', '@graph': graph}).replaceAll('<', '\\u003c')}</script>`;
+// page.path is the page's address under the site. page.extra is more markup for the head.
+export function head(title, root, css, description, page = {}) {
+ const desc = attribute(description), name = attribute(title), url = site + (page.path ?? '');
  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>${title}</title><meta name="description" content="${desc}">
-<meta name="theme-color" content="#0b0c0e"><meta property="og:type" content="website">
-<meta property="og:title" content="${title}"><meta property="og:description" content="${desc}">
-<meta property="og:image" content="${site}media/share.jpg"><meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="${root}mark.svg" type="image/svg+xml">
-<link rel="preload" href="${root}manrope.woff2" as="font" type="font/woff2" crossorigin>
+<title>${title.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</title><meta name="description" content="${desc}">
+<meta name="robots" content="${page.hidden ? 'noindex' : 'index,follow,max-image-preview:large'}">${page.hidden ? '' : `<link rel="canonical" href="${url}">`}
+<meta name="theme-color" content="#0a2226"><meta property="og:type" content="${page.article ? 'article' : 'website'}">
+<meta property="og:site_name" content="RaySynapse"><meta property="og:url" content="${url}">
+<meta property="og:title" content="${name}"><meta property="og:description" content="${desc}">
+<meta property="og:image" content="${site}media/share.jpg"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="810">
+<meta property="og:image:alt" content="RaySynapse. Open source, C++23, Direct3D 12 and WebGPU. A ring-shaped gate glows above dunes at night.">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${name}"><meta name="twitter:description" content="${desc}"><meta name="twitter:image" content="${site}media/share.jpg">
+${page.extra ?? ''}<link rel="icon" href="${root}mark.svg" type="image/svg+xml">
+<link rel="preload" href="${root}archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${root}base.css"><link rel="stylesheet" href="${root}${css}.css">
 </head><body><a class="skip" href="#main">Skip to content</a>`;
 }
