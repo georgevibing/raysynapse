@@ -9,6 +9,8 @@ import test from 'node:test';
 
 import { readGame } from './import.mjs';
 import { createProject } from './create.mjs';
+import { runDoctor } from './agent.mjs';
+import { compileScript } from './script.mjs';
 import { activate, findEmscripten, findSlang, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -116,14 +118,15 @@ ${stageCalls}
   return { cppFiles, slangShaders };
 }
 
-test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and game.json validation', (t) => {
+test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, game.json and shot-script validation', (t) => {
   const recipes = loadRecipes();
-  assert(recipes.length >= 24, `Expected >= 24 recipes (20 core + 4 merged features), got ${recipes.length}`);
+  assert(recipes.length >= 25, `Expected >= 25 recipes (20 core + 4 merged features + pickup), got ${recipes.length}`);
 
   const indexMd = readFileSync(join(recipesDir, 'index.md'), 'utf8');
   let cppCount = 0;
   let jsonCount = 0;
   let slangCount = 0;
+  let shotScriptCount = 0;
   const jsonCheckDir = temporary(t, 'recipes-json-');
 
   for (const r of recipes) {
@@ -146,6 +149,11 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
         // Validate against readGame() (same validator synced with game.schema.json)
         writeFileSync(join(jsonCheckDir, 'game.json'), b.code, 'utf8');
         readGame(jsonCheckDir);
+      } else if (b.lang === 'sh' || b.lang === 'bash') {
+        for (const m of b.code.matchAll(/--input\s+'([^']+)'/g)) {
+          compileScript(JSON.parse(m[1]));
+          ++shotScriptCount;
+        }
       }
     }
     // M3: assert per recipe that every recipe has at least one compiled C++ or Slang block.
@@ -154,13 +162,14 @@ test('docs/recipes/ meets count (>= 24), <= 60 line budget, sections, index and 
   assert(cppCount >= recipes.length, `Expected >= ${recipes.length} C++ recipe blocks, got ${cppCount}`);
   assert(jsonCount >= 1, 'Expected at least 1 game.json recipe block');
   assert(slangCount >= 1, 'Expected at least 1 Slang shader recipe block');
+  assert(shotScriptCount >= 1, 'Expected at least 1 validated --input shot script in recipes (pickup.md)');
 
   // Negative control: invalid game.json key must be rejected by readGame().
   writeFileSync(join(jsonCheckDir, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, notAValidKey: 1 }), 'utf8');
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 25 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -241,7 +250,7 @@ test('all 24 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 24 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 25 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -315,24 +324,42 @@ function assertRecipeStateIntegrity(state, label) {
   assert(Array.isArray(state.hud.lines) && state.hud.lines.length >= 2, `${label}: host HUD lines must remain present`);
 }
 
-test('all 24 recipes run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9)', async (t) => {
+export function windowsHardwareSkipReason(doctorReport) {
+  if (doctorReport?.ready?.windows) return null;
+  const details = (doctorReport?.problems ?? [])
+    .filter((p) => !p.code || p.code !== 'RS-SETUP-EMSCRIPTEN' && p.code !== 'RS-SETUP-BROWSER' && p.code !== 'RS-SETUP-GIT')
+    .map((p) => `${p.code}: ${p.message}`)
+    .join('; ');
+  return `Windows player not ready per ./dev doctor (${details || 'GPU or Windows toolchain unavailable'})`;
+}
+
+test('m-h: live recipe test skips by name when ./dev doctor reports Windows player not ready', () => {
+  assert.equal(windowsHardwareSkipReason({ ready: { windows: true }, problems: [] }), null);
+  const noGpuReason = windowsHardwareSkipReason({
+    ready: { windows: false },
+    problems: [{ code: 'RS-RUN-START', message: 'No hardware graphics adapter was detected.' }],
+  });
+  assert(noGpuReason && noGpuReason.includes('RS-RUN-START') && noGpuReason.includes('./dev doctor'), noGpuReason);
+});
+
+test('all recipes (25) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;
   }
-  const studio = findVisualStudio(process.env);
-  if (!studio) {
-    t.skip('Visual Studio not found');
+  const work = temporary(t, 'recipes-all-hw-');
+  const project = join(work, 'game');
+  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
+  const doc = await runDoctor(project, { root, pinned: false });
+  const skipReason = windowsHardwareSkipReason(doc);
+  if (skipReason) {
+    t.skip(skipReason);
     return;
   }
   const allRecipes = loadRecipes();
   const recipes = new Map(allRecipes.map((r) => [r.id, r]));
   const cppOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'cpp' || b.lang === 'c++').code;
   const slangOf = (id) => recipes.get(id).blocks.find((b) => b.lang === 'slang').code;
-
-  const work = temporary(t, 'recipes-all-hw-');
-  const project = join(work, 'game');
-  createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
 
   // Write every recipe's verbatim C++ block as its own header, plus custom-surface-shader's Slang shader.
   for (const r of allRecipes) {
@@ -409,6 +436,7 @@ class RecipeHarness final : public host::Game {
     CharacterGraph charGraph;
     FollowCamera followCam;
     PlayerControl playerCtrl;
+    Pickups pickups;
     LevelZone zone;
     LevelLoader loader;
     text::Fonts loadFonts;
@@ -454,11 +482,16 @@ class RecipeHarness final : public host::Game {
         }
         if (mode == "animation-graph") (void)charGraph.init(*world, world->models.front());
         if (mode == "loading-state") loader.start(content / "models/robot.pack");
+        if (mode == "pickup") {
+            const std::array<vec3, 3> spots{{{0.f, 0.f, -2.f}, {2.f, 0.f, -2.f}, {2.f, 0.f, 0.f}}};
+            pickups.spawn(*world, spots); // Exercises spawning in constructor before first sync().
+        }
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
     void state(host::StateWriter& out) const override {
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (mode == "pickup") pickups.writeState(out);
         if (mode == "save-screenshot") {
             writeShotMetadata(out, 7, "ok");
             out.flag("savedPng", savedPng);
@@ -476,6 +509,14 @@ class RecipeHarness final : public host::Game {
             playerCtrl.step(input, seconds);
             position = playerCtrl.position;
             heading = playerCtrl.heading;
+        } else if (mode == "pickup") {
+            const vec2 m = input.move();
+            if (glm::length(m) > 0.f) {
+                const vec3 way(m.x, 0.f, -m.y);
+                position = glm::clamp(position + way * (4.f * seconds), vec3(-14.f, 0.f, -14.f), vec3(14.f, 0.f, 14.f));
+                heading = std::atan2(way.x, way.z);
+            }
+            pickups.update(*world, position, time);
         }
         world->place(player, position, heading);
         if (mode == "animation-graph") {
@@ -571,6 +612,7 @@ class RecipeHarness final : public host::Game {
             (void)loader.busy(*pipeline, world->stage, loadHud, loadFonts, loadFont, problem);
         }
         if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "pickup") pickups.drawHud(hud);
         if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
 
         if (mode == "second-camera-monitor") {
@@ -630,17 +672,55 @@ std::unique_ptr<host::Game> host::createGame(const gpu::Config& config, const st
     } else if (r.id === 'save-screenshot') {
       assert.equal(state.game.score, 7);
       assert.equal(state.game.savedPng, true);
+    } else if (r.id === 'pickup') {
+      assert.equal(state.game.score, 0);
+      assert.equal(state.game.remaining, 3);
+      assert.equal(state.game.total, 3);
+      assert.equal(state.game.allCollected, false);
+      assert(state.hud.lines.some((l) => l.includes('Collected 0 / 3')), JSON.stringify(state.hud.lines));
     }
     tested.add(r.id);
   }
   assert.equal(tested.size, allRecipes.length, 'Every recipe in docs/recipes/ must be exercised on hardware');
 
-  // Negative control 1 (I4): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION!
+  // G3: Verify AGENTS.md state JSON example keys match a REAL starter state capture from Windows hardware!
+  const agentsMd = readFileSync(join(templateDir, 'AGENTS.md'), 'utf8');
+  const agentsStateDoc = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(agentsMd)[1]);
+  const realPickupState = runMode('pickup', true);
+  assert.deepEqual(Object.keys(agentsStateDoc).sort(), Object.keys(realPickupState).sort(), 'AGENTS.md top-level keys must match real state');
+  assert.deepEqual(Object.keys(agentsStateDoc.hud).sort(), Object.keys(realPickupState.hud).sort(), 'AGENTS.md hud keys must match real state');
+  assert.deepEqual(Object.keys(agentsStateDoc.objects[0]).sort(), Object.keys(realPickupState.objects[0]).sort(), 'AGENTS.md objects[] keys must match real state');
+  // Also prove spawned pickup copies report model name ("robot.pack") in real objects[], matching AGENTS.md
+  assert(realPickupState.objects.filter((o) => o.name === 'robot.pack').length === 3, `Expected 3 spawned robot.pack copies: ${JSON.stringify(realPickupState.objects)}`);
+
+  // G3: Run pickup.md's exact documented ./dev shot script live on Windows and verify shots[*].game in stdout!
+  const pickupScriptMatch = /--input\s+'([^']+)'/.exec(recipes.get('pickup').raw);
+  assert(pickupScriptMatch, 'pickup.md must include a --input shot script');
+  const shotRun = spawnSync(process.execPath, [join(project, 'dev.mjs'), 'shot', '--windows', '--input', pickupScriptMatch[1], '--json'], {
+    cwd: project,
+    env: { ...process.env, RS_RECIPE: 'pickup' },
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(shotRun.status, 0, `pickup shot failed:\n${shotRun.stdout}\n${shotRun.stderr}`);
+  const shotOut = JSON.parse(shotRun.stdout);
+  assert.equal(shotOut.ok, true);
+  assert.deepEqual(shotOut.shots.map((s) => [s.name, s.game.score, s.game.remaining, s.game.allCollected]), [
+    ['start', 0, 3, false],
+    ['got1', 1, 2, false],
+    ['got2', 2, 1, false],
+    ['all', 3, 0, true],
+  ]);
+
+  // Negative control 1 (I4 + m-i): pre-fix picture-on-screen without sync before setHud MUST fail with RS-RUN-EXCEPTION
+  // naming the unsynced texture index and the Stage::sync fix (never blaming texture format)!
   const negPic = runMode('neg-picture-no-sync', false);
   assert.equal(negPic.status, 1, 'Crashing picture-on-screen without sync must exit 1');
   assert.equal(negPic.out.ok, false);
   assert.equal(negPic.out.problems[0].code, 'RS-RUN-EXCEPTION');
-  assert(negPic.out.problems[0].message.includes('HUD sprites need an 8-bit UNORM'), negPic.out.problems[0].message);
+  assert(negPic.out.problems[0].message.includes('HUD sprite references texture'), negPic.out.problems[0].message);
+  assert(negPic.out.problems[0].message.includes('Stage::sync before setHud'), negPic.out.problems[0].message);
+  assert(!negPic.out.problems[0].message.includes('8-bit UNORM'), negPic.out.problems[0].message);
 
   // Negative control 2 (I4): old text-and-counter replacing pipeline->setHud(...) MUST fail integrity check!
   const sOldHud = runMode('neg-old-hud', true);
