@@ -5,7 +5,8 @@
 // the slab tint within 5%. Each check also runs on a negative control that must fail.
 // Added in S6 fix round 1, before any run: each sphere also within 0.5 codes on average, so a
 // small shader-only fault fails (the frozen 3 codes let a view-only sheen fault through at
-// 0.91); transmissive shadows within 0.1 of 1 - transmission x (1 - metallic); a moving host
+// 0.91); transmissive shadows within 0.1 of 1 - transmission x (1 - metallic) (in fix round 2:
+// binary, none below 0.5 and full from 0.5, within 0.1 of that); a moving host
 // shader on a lobed material draws the same bytes as without the lobes; and the glass pane
 // shows the moved silhouette within 1 px; the globe within 3 codes of the bounded offset.
 import assert from 'node:assert/strict';
@@ -20,10 +21,12 @@ const EXPOSURE_CONTROLS = ['row-exposure-dim', 'row-exposure-bright'];
 // Negative controls for the lobe maps, compared with the row-maps reference: each must miss.
 const MAP_CONTROLS = { 'row-maps-swapped': ['thin', 'sheen', 'specular', 'all'], 'row-maps-flipped': ['anisotropy', 'all'] };
 const SHADOWS = ['shadow', 'shadow-pages', 'shadow-cascades', 'shadow-off'];
-export const STEPS = [...ROWS, ...Object.keys(MAP_CONTROLS), 'furnace', 'slab', 'slab-4x', 'globe', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
+export const STEPS = [...ROWS, ...Object.keys(MAP_CONTROLS), 'furnace', 'slab', 'slab-4x', 'globe', 'globe-resized', ...SHADOWS, 'host-plain', 'host-stock', 'host-bare',
   'host-flat'];
 // Mean codes per sphere: the frozen limit and the tighter one added in fix round 1.
-const FROZEN = 3, TIGHT = 0.5;
+// Added in fix round 2: the sheen sphere within 0.2 codes, which the sheen terminator without
+// its softening misses (0.32 to 0.33 codes in every row but the blended one).
+const FROZEN = 3, TIGHT = 0.5, SHEEN = 0.2;
 const BALLS = ['stock', 'sheen', 'anisotropy', 'specular', 'thin', 'volume', 'all'];
 
 export function readPpm(path) {
@@ -158,9 +161,11 @@ function shadows(read, ref, references) {
       `${step}: too few floor pixels`);
     assert(worst(got, key) <= 0.1, `${step}: a shadow strength is ${worst(got, key).toFixed(3)} from ${key}`);
     if (key === 'lobes') {
-      // Negative controls: glass as opaque (lobes off) and glass without a shadow (round 1).
+      // Negative controls: glass as opaque (lobes off), every transmissive caster without a
+      // shadow (round 1) and the partial shadow 1 - t(1 - m) of the fix-round-1 dither.
       assert(worst(got, 'off') > 0.1, `${step}: negative control passed, shadows ignore transmission`);
-      assert(worst(got, 'before') > 0.1, `${step}: negative control passed, partial glass casts nothing`);
+      assert(worst(got, 'before') > 0.1, `${step}: negative control passed, transmissive casters cast nothing`);
+      assert(worst(got, 'partial') > 0.1, `${step}: negative control passed, the shadow is partial, not binary`);
     } else assert(worst(got, 'lobes') > 0.1, `${step}: negative control passed, lobes off matches lobes on`);
   }
   return lines;
@@ -223,6 +228,8 @@ export function checkLobes(dir, references = dir) {
     for (const r of results) {
       assert(r.mean <= FROZEN, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
       assert(r.mean <= TIGHT, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes, over the ${TIGHT} bound`);
+      if (r.ball === 'sheen')
+        assert(r.mean <= SHEEN, `${step}: sheen is ${r.mean.toFixed(2)} codes, over the ${SHEEN} bound`);
       assert.equal(r.black, 0, `${step}: ${r.ball} has ${r.black} black pixels where the reference is lit`);
     }
   }
@@ -273,13 +280,9 @@ export function checkLobes(dir, references = dir) {
     assert(colour.count > 1000 && colour.ratio.every((r) => Math.abs(r - 1) <= 0.05), `${step}: tint ${colour.ratio}`);
     assert(plain.ratio.some((r) => Math.abs(r - 1) > 0.05), `${step}: negative control passed, tint ignores absorption`);
   }
-  // The globe: the bounded screen offset against its CPU mirror, and the unbounded one.
-  const [globe] = compare(read('globe'), ref('globe'), ref('globe.mask'));
-  const [loose] = compare(read('globe'), ref('globe-unbounded'), ref('globe.mask'));
-  lines.push(`globe: ${globe.mean.toFixed(2)} codes from the bounded offset (negative control, unbounded: ` +
-    `${loose.mean.toFixed(2)})`);
-  assert(globe.mean <= FROZEN && globe.black === 0, `globe: ${globe.mean.toFixed(2)} codes from the CPU reference`);
-  assert(loose.mean > FROZEN, 'negative control passed, the offset is not bounded');
+  // The globe: the bounded screen offset against its CPU mirror, and the unbounded one. Globe
+  // resized draws it after the pipeline grows from two thirds of the view (fix round 2), so a
+  // scene copy left at the old size or bound to the old image shows.
   // Lookups that land on the post in front keep the unrefracted pixel: pixels far from the
   // reference that shows the post instead.
   const far = (a, b, m) => {
@@ -288,10 +291,18 @@ export function checkLobes(dir, references = dir) {
       if (m.rgb[i * 3] && Math.abs(a.rgb[i * 3] - b.rgb[i * 3]) + Math.abs(a.rgb[i * 3 + 1] - b.rgb[i * 3 + 1]) > 40) ++n;
     return n;
   };
-  const kept = far(read('globe'), ref('globe'), ref('globe.mask'));
-  const shown = far(read('globe'), ref('globe-through'), ref('globe.mask'));
-  lines.push(`globe: ${kept} pixels off the reference (negative control, the post seen through the glass: ${shown})`);
-  assert(kept <= 20 && shown > 100, 'globe: lookups onto the nearer post do not keep the unrefracted pixel');
+  for (const step of ['globe', 'globe-resized']) {
+    const [globe] = compare(read(step), ref('globe'), ref('globe.mask'));
+    const [loose] = compare(read(step), ref('globe-unbounded'), ref('globe.mask'));
+    lines.push(`${step}: ${globe.mean.toFixed(2)} codes from the bounded offset (negative control, unbounded: ` +
+      `${loose.mean.toFixed(2)})`);
+    assert(globe.mean <= FROZEN && globe.black === 0, `${step}: ${globe.mean.toFixed(2)} codes from the CPU reference`);
+    assert(loose.mean > FROZEN, `${step}: negative control passed, the offset is not bounded`);
+    const kept = far(read(step), ref('globe'), ref('globe.mask'));
+    const shown = far(read(step), ref('globe-through'), ref('globe.mask'));
+    lines.push(`${step}: ${kept} pixels off the reference (negative control, the post seen through the glass: ${shown})`);
+    assert(kept <= 20 && shown > 100, `${step}: lookups onto the nearer post do not keep the unrefracted pixel`);
+  }
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);

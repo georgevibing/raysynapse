@@ -47,6 +47,7 @@ enum class Setup {
     slab,
     slab4,
     globe,
+    globeResized,
     shadow,
     shadowPages,
     shadowCascades,
@@ -80,6 +81,7 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"slab", Setup::slab},
                            Step{"slab-4x", Setup::slab4},
                            Step{"globe", Setup::globe},
+                           Step{"globe-resized", Setup::globeResized},
                            Step{"shadow", Setup::shadow},
                            Step{"shadow-pages", Setup::shadowPages},
                            Step{"shadow-cascades", Setup::shadowCascades},
@@ -88,7 +90,11 @@ constexpr std::array steps{Step{"row", Setup::row},
                            Step{"host-stock", Setup::hostStock},
                            Step{"host-bare", Setup::hostBare},
                            Step{"host-flat", Setup::hostFlat}};
-inline bool isSlab(Setup s) { return s == Setup::slab || s == Setup::slab4 || s == Setup::globe; }
+inline bool isGlobe(Setup s) { return s == Setup::globe || s == Setup::globeResized; }
+inline bool isSlab(Setup s) { return s == Setup::slab || s == Setup::slab4 || isGlobe(s); }
+// Globe resized: the pipeline is made at two thirds of the view and draws a frame, then grows
+// to full size, so the scene copy grows behind the glass. Compared with the globe reference.
+constexpr unsigned smallW = W * 2 / 3, smallH = H * 2 / 3;
 // The yard: shadows of lobed casters on a lit floor, a moving host shader and a glass pane.
 inline bool isYard(Setup s) { return s >= Setup::shadow; }
 inline bool isRow(Setup s) { return s != Setup::furnace && !isSlab(s) && !isYard(s); }
@@ -158,7 +164,9 @@ inline std::array<glm::vec4, 6> mapTexels(std::size_t ball, double v) {
 // Masked out: V within this of a band edge, where the bilinear lookup blends two bands.
 constexpr double bandMargin = .07;
 
-// Yard casters: their shadow strength is render::lobes::shadowStrength(transmission, metal).
+// Yard casters: their shadow is render::lobes::shadowStrength(transmission, metal): opaque and
+// cloth full (strength 1), glass none (0), and the two sides of the 0.5 threshold, partial
+// (0.4, none) and metal glass (0.6, full).
 // The glass is a thick sphere: its view of the floor shows the bounded screen offset.
 struct Caster {
     const char* name;
@@ -166,7 +174,7 @@ struct Caster {
     glm::vec3 sheen;
 };
 constexpr std::array casters{Caster{"opaque", 0, 0, 0, {0, 0, 0}}, Caster{"glass", 1, 0, .8f, {0, 0, 0}},
-                             Caster{"half", .5f, 0, 0, {0, 0, 0}}, Caster{"metal glass", 1, .5f, 0, {0, 0, 0}},
+                             Caster{"partial", .6f, 0, 0, {0, 0, 0}}, Caster{"metal glass", 1, .6f, 0, {0, 0, 0}},
                              Caster{"cloth", 0, 0, 0, {.8f, .8f, .8f}}};
 constexpr glm::vec3 yardCentre{0, 20, 0};
 constexpr float yardHeight = .9f, yardSpacing = 1.6f;
@@ -406,6 +414,8 @@ struct Check {
             return;
         pipeline.reset();
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        if (setup == Setup::globeResized)
+            config.width = smallW, config.height = smallH;
         config.debug = debug;
         gpu::Quality quality{.photometric = true};
         quality.lobes = lobesOn(setup);
@@ -475,8 +485,8 @@ struct Check {
             wave.parameters.x = 0;
         show(!slab && !yard, yard);
         scene.nodes[paneNode].visible = yard && setup != Setup::hostBare && setup != Setup::hostFlat;
-        scene.nodes[globeNode].visible = scene.nodes[postNode].visible = setup == Setup::globe;
-        scene.nodes[slabNode].visible = slab && setup != Setup::globe;
+        scene.nodes[globeNode].visible = scene.nodes[postNode].visible = isGlobe(setup);
+        scene.nodes[slabNode].visible = slab && !isGlobe(setup);
         if (furnace) {
             scene.nodes[toonNode].visible = false;
             scene.nodes[controlNode].visible = true;
@@ -532,6 +542,16 @@ struct Check {
             pipeline->draw(view, light, effects);
             if (!shown || pipeline->output().hdr)
                 throw std::runtime_error("row-resized: HDR output did not turn on and off");
+            return;
+        }
+        if (setup == Setup::globeResized) {
+            auto small = view;
+            small.width = smallW, small.height = smallH;
+            small.camera.aspect = float(smallW) / smallH;
+            small.camera.eye.x += 1.5f; // Another picture, so a copy of this frame shows in the glass.
+            pipeline->draw(small, light, effects);
+            pipeline->resize(W, H);
+            pipeline->draw(view, light, effects);
             return;
         }
         if (setup == Setup::rowTarget) {
@@ -861,10 +881,11 @@ struct Check {
         y.json = "{\"casters\":[";
         for (std::size_t i = 0; i < casters.size(); ++i) {
             char text[160];
-            std::snprintf(text, sizeof text, "%s{\"name\":\"%s\",\"lobes\":%.4f,\"off\":1,\"before\":%d}",
+            std::snprintf(text, sizeof text, "%s{\"name\":\"%s\",\"lobes\":%.4f,\"off\":1,\"before\":%d,\"partial\":%.4f}",
                           i ? "," : "", casters[i].name,
                           render::lobes::shadowStrength(casters[i].transmission, casters[i].metal),
-                          casters[i].transmission > 0 ? 0 : 1);
+                          casters[i].transmission > 0 ? 0 : 1,
+                          1 - casters[i].transmission * (1 - casters[i].metal));
             y.json += text;
         }
         y.json += "]}";
