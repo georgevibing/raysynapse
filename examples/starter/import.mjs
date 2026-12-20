@@ -23,7 +23,7 @@ const number = (x, low = -Infinity, high = Infinity) => typeof x === 'number' &&
 const numbers = (x, count, low, high) => Array.isArray(x) && x.length === count && x.every((v) => number(v, low, high));
 const model = (x) => typeof x === 'string' && /^[^/\\:\t\r\n]+\.glb$/i.test(x);
 
-export function readGame(project) {
+export function readGame(project, rules = GAME_RULES) {
   const example = 'For example { "player": { "model": "robot.glb", "actions": { "idle": "Idle", "walk": "Walk" } } }';
   const gameFile = resolve(project, 'game.json');
   const fail = (code, ...args) => { throw coded(new ImportError(...args), code, { stage: 'import', file: gameFile }); };
@@ -49,7 +49,7 @@ export function readGame(project) {
   const need = (ok, where, what) => {
     if (!ok) fail('RS-IMPORT-GAME-VALUE', `In game.json ${where} must be ${what}.`);
   };
-  const R = GAME_RULES;
+  const R = rules;
   only(game, 'the file', R.topKeys);
   need(game.$schema === undefined || typeof game.$schema === 'string', '"$schema"', 'a schema path or URL');
   const player = game.player, actions = player?.actions === undefined ? {} : player.actions;

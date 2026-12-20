@@ -159,7 +159,8 @@ export function compileScript(rawData, overrides = {}) {
     } else if (action === 'wait') {
       let count;
       if (step.frames !== undefined) {
-        if (step.wait !== 0 && step.wait !== null) throw invalid(`${where} cannot set nonzero "wait" together with "frames".`);
+        if (step.wait !== 0 && step.wait !== null && step.wait !== true)
+          throw invalid(`${where} cannot set nonzero "wait" together with "frames".`);
         count = frameCount({ frames: step.frames }, fps, where);
       } else {
         if (typeof step.wait !== 'number' || !Number.isFinite(step.wait) || step.wait <= 0 || step.wait > 600)

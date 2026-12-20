@@ -43,13 +43,14 @@ In PowerShell substitute `./dev.cmd`. Every problem reported in `problems` has a
 ## Path rules and concurrency
 
 - **Relative paths resolve against `cwd`.** Every command (`check --out`, `shot --input`, `shot --out`, `compare A B --out`) resolves relative paths from the current working directory (`process.cwd()`). All paths printed in JSON output are absolute.
-- **Per-run outputs.** When `--out` is omitted, `check` writes to `out/check/run-<timestamp>-<pid>/` and `shot` writes to `out/shots/<target>-<timestamp>-<pid>/`. Existing shot outputs in an explicit `--out` directory are deleted before the player starts so stale files are never reported as fresh.
+- **Per-run outputs and pruning.** When `--out` is omitted, `check` writes to `out/check/run-<timestamp>-<pid>/` and `shot` writes to `out/shots/<target>-<timestamp>-<pid>/`, automatically pruning older auto-created folders to keep the newest 5. Folders passed via `--out` are never pruned. Existing shot outputs in an explicit `--out` directory are deleted before the player starts so stale files are never reported as fresh.
 - **Project lock.** `check`, `shot`, `build` and `package` take `out/.dev-check.lock` (recording the active PID). A second concurrent run fails fast with `RS-CLI-BUSY` naming the active PID instead of corrupting Ninja/CMake state. Stale locks from dead processes are recovered automatically.
-- **Hard timeouts and clean shutdown.** `--timeout` bounds both build and run on Windows and Chromium. On timeout or `SIGINT`/`SIGTERM`, RaySynapse kills the player process tree, force-closes Chromium and its static server, frees the port, removes the lock, and reports `RS-RUN-TIMEOUT` with the last frame reached.
+- **Whole-command timeout and signal cleanup.** `--timeout SEC` (default 300 s; also reported in `timeoutSeconds`) bounds the entire command across build and run stages on both Windows and Chromium. On timeout, RaySynapse kills the player process tree, force-closes Chromium and its static server, frees the port, removes the lock, and prints `RS-RUN-TIMEOUT` with the last frame reached (exit 1). On `SIGINT`, `SIGTERM` or Windows `Ctrl-Break`, RaySynapse runs the same cleanup, prints one JSON object with code `RS-CLI-INTERRUPTED` under `--json`, and exits with code **130**.
+- **Pinned locale.** `check` and `shot` pin `--locale en-US` by default (override with `--locale <tag>` or `RAYSYNAPSE_LOCALE`), passing it to both Windows and Chromium and recording `locale` in state JSON. (Note: the starter template's own HUD cycles multilingual greetings every 2 seconds by elapsed time to exercise Unicode fallback fonts.)
 
 ## Commands and JSON shapes
 
-All `--json` outputs validate against [`examples/starter/cli-output.schema.json`](../examples/starter/cli-output.schema.json).
+All `--json` outputs validate against [`examples/starter/cli-output.schema.json`](../examples/starter/cli-output.schema.json). Whenever `"ok": false` on any command, top-level `"problems"` is always non-empty and carries at least one coded `RS-*` problem. For `./dev check --json`, full per-player lists live under `players.<target>.problems`, and top-level `"problems"` holds one pointer problem per failing player (carrying the first problem's `code`, `file`, `line` and `fix` and pointing to `players.<target>.problems`) plus any comparison diff.
 
 ### `./dev check [--windows|--web|--all] [--frames N] [--out dir] [--json]`
 
@@ -185,6 +186,20 @@ Checks Node.js, git, the pinned or local renderer, Visual Studio C++ (on Windows
 }
 ```
 
+### `./dev docs [topic] [--json]`
+
+Reads the pinned, header-generated API digest (`.raysynapse/api/`) and compiled starter recipes (`.raysynapse/recipes/`) completely offline — even in a standalone game created from `create-raysynapse` before any renderer checkout is fetched:
+
+- `./dev docs` — prints the combined API digest module table and recipe index.
+- `./dev docs <module>` (for example `./dev docs stage`, `./dev docs pipeline`, `./dev docs animation`) — prints that module's digest (~40–200 lines) instead of multi-thousand-line headers.
+- `./dev docs <recipe>` (for example `./dev docs animation-graph`, `./dev docs sun-shadow-cascades`) — prints a compiled <= 60-line copy-paste recipe.
+- `./dev docs <symbol>` (for example `./dev docs setSunCascades` or `./dev docs Stage::spawn`) — looks up the matching module and line(s).
+- Unknown topics exit `1` with `RS-DOCS-NOT-FOUND` and list available modules.
+
+The digest is generated directly from public headers by `node tools/digest.mjs` into [docs/api/index.md](api/index.md) and refreshed in `.raysynapse/api/` and `.raysynapse/recipes/` by `./dev new`, `create-raysynapse`, and `./dev upgrade`. Every recipe in [docs/recipes/index.md](recipes/index.md) is extracted and compiled against the starter template on Windows (MSVC) and Emscripten (WebGPU) in `examples/starter/recipes.test.mjs`.
+
+For browsing agents, `make site` writes `llms.txt`, `llms-full.txt` (all API digests and recipes concatenated), and a plain Markdown copy (`index.md`) beside every HTML guide.
+
 ### Existing commands with `--json`
 
 Every existing command also supports `--json`:
@@ -223,7 +238,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 | --- | --- | --- |
 | `hold` | `"hold": "w"` or `["w", "shift"]`, plus `"seconds"` or `"frames"` | Holds the key(s) for the duration (edge set on frame 1 of the hold) |
 | `press` | `"press": "space"` or `["digit2"]`, optional `"seconds"` / `"frames"` (default 1 frame) | Presses the key(s) once |
-| `wait` | `"wait": 0.5` (seconds) or `"wait": 0, "frames": 30` | Advances frames with no input |
+| `wait` | `"wait": 0.5` (seconds) or `"wait": true, "frames": 30` (or `"wait": 0, "frames": 30`) | Advances frames with no input |
 | `stick` | `"stick": [x, y]` (`-1..1`, `x` right, `y` forward), plus `"seconds"` or `"frames"` | Virtual thumbstick quantised to digital `w`/`a`/`s`/`d` outside a `0.25` deadzone (`host::Input` has no analog speed axis, so half-tilt moves at full speed) |
 | `look` / `pointer` | `"look": [dx, dy]` (radians, right and up positive), optional `"seconds"` / `"frames"` (default 1 frame) | Spreads a pointer drag evenly across the step's frames |
 | `shot` | `"shot": "name"` (letters, digits, `.`, `_`, `-`; unique) | Captures `<out>/<name>.png` and `<out>/<name>.json` at the current frame (draws 1 idle frame if first) |
@@ -248,6 +263,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
   "frame": 121,
   "elapsedSeconds": 2.01667,
   "quality": "high",
+  "locale": "en-US",
   "rendering": { "cascades": 4, "autoExposure": true, "textureFormats": "srgb8" },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
@@ -276,6 +292,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
     { "handle": "0:0", "name": "ground", "model": "ground", "position": [0, 0, 0], "yaw": 0, "scale": [1, 1, 1], "visible": true, "clip": null, "graphState": null },
     { "handle": "1:0", "name": "player", "model": "robot.pack", "position": [0, 0, -8], "yaw": 3.14159, "scale": [0.761905, 0.761905, 0.761905], "visible": true, "clip": null, "graphState": "move" }
   ],
+  "hud": { "hostOverlay": true, "problemChannel": true, "lines": ["Hello!", "WASD move"] },
   "game": {}
 }
 ```
@@ -298,9 +315,17 @@ void state(host::StateWriter& out) const override {
 - **Codex, Gemini CLI, Cursor and other AGENTS-aware tools** read `AGENTS.md` automatically at the project root.
 - **Playwright for headless browser checks**: install `playwright-core` and Chromium into `out/tools/playwright` (`npm --prefix out/tools/playwright install --no-save playwright-core && npx --prefix out/tools/playwright playwright-core install chromium`) or set `PLAYWRIGHT_PATH` to an existing `playwright-core` folder matching the installed Chromium build (for example `playwright-core@1.66.0` for `chromium-1259`). `./dev doctor --json` detects installed `ms-playwright/chromium-*` folders and prints exact platform-specific commands.
 
+## Machines without a GPU (Linux containers)
+
+Browser rendering stays **WebGPU-only** everywhere. **Headless `./dev check --web`, `./dev shot --web` and running the game on a machine without a hardware GPU do not work yet.** Chromium's Dawn Vulkan SwiftShader software WebGPU adapter currently loses the graphics device after 3–7 frames (tracked in [docs/roadmap.md#parked-issues](roadmap.md#parked-issues)) and reports `RS-RUN-SOFTWARE-ADAPTER` with `device.lost` `reason` and `message` instead of a shader error.
+
+- **What works without a GPU:** `./dev build --web`, `./dev build --windows` (on Windows), compiling C++23 and Slang shaders, importing models (`game.json` validation), `./dev docs`, `./dev doctor --json`, `./dev compare`, and the portable Node test suite.
+- **What needs a hardware GPU:** `./dev check`, `./dev shot`, and running either player.
+
 ## Limits
 
-- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware WebGPU adapter.
+- Browser rendering is WebGPU-only and requires desktop Chromium with a hardware WebGPU adapter. Software WebGPU (Linux SwiftShader) loses the device after a few frames and is not usable yet (see [roadmap.md#parked-issues](roadmap.md#parked-issues)).
+- The starter HUD greeting at `y=22` cycles through 6 languages every 2 s by elapsed time (not OS locale), so captures at 2–4 s show `"Γειά σου!"` even when `state.locale` is `"en-US"`.
 - Headless browser runs require Playwright (`PLAYWRIGHT_PATH` or installed in `out/tools/playwright` or `node_modules`).
 - `./dev check --windows` enables the D3D12 debug layer by default, which requires the Windows Graphics Tools optional feature (`--no-debug` skips it on machines without Graphics Tools).
 - Runtime C++ exceptions report the phase (`createGame`, `Game::update`, `Game::draw`, `capture`), frame reached and exception message; exact source file and line are included only when debug symbols provide them, otherwise the message states plainly that the source location is unavailable.

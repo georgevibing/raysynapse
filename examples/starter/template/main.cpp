@@ -162,9 +162,9 @@ class MyGame final : public host::Game {
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal};
         pipeline->resize(width, height);
+        (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed before HUD and draw.
         pipeline->setHud(hud.draw(width, height, time, world->text, motionFilter, animation, problem,
                                   output.status(*pipeline, raster::level().autoExposure)));
-        (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed since the last frame.
         observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::cascades() ? raster::level().cascades : 0);
     }
 };
