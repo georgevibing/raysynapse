@@ -2,6 +2,10 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Replay the tier switches
+
+**20 December 2026 · adoption P1.2 · `1477ef9` with the [review hook](../examples/starter/README.md#replay-tier-changes).** RTX 4090, [two fixed extents](game-api.md#prepared-tier-costs), shared hardware. Worst release transition across the 120-frame holds and ten round trips, including the first High frame, was 7.43 ms for the starter and 25.20 ms for District on Windows. The Chromium frame intervals were at most 8.2 ms and 13.6 ms. District with the D3D12 debug layer and serialized readback missed the limit at 111.38 and 79.35 ms. The Windows starter rebuild control took 421 ms at frame 120. At each extent both hosts kept the same logical allocation, rejected an unprepared profile, and drew again. At 1280 × 720 every adjacent pair of the 394 readbacks changed in a 96 × 54 sample, with no dark frame. This tests selection of already allocated combinations. Allocation failure during initial startup and live pixel-cap resize timing remain separate. Repeat on exclusive hardware after integration.
+
 ## Select prepared tiers
 
 **20 December 2026 · adoption P1.2 · `e24af36` plus the tier changes.** The starter selects prepared settings in `raster.hpp`. District shares a table for its two main views. Run `node examples/starter/review/tier.mjs <unmodified-scratch-game>` after `./dev check --all --json`. High reported four cascades and fog after a one-field edit. The original frame 60 matched the prior Windows player exactly. Chromium varied by 161 channels of one code, reproducing the earlier two-run variation. Across players zero pixels exceeded two codes. The smaller page viewport passed the repeated profile switch on both backends. Portable initially caught an eight-byte growth in deformation history. The producer flag now occupies space beside the scene's other flags, keeping the history size unchanged. Next run the instrumented transition checks.

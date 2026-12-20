@@ -35,6 +35,21 @@ Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults
 
 `./dev check --all --json` compares players with an inclusive allowance of two 8-bit codes per channel and up to 0.5% of pixels outside it. Read `comparison.threshold` and `comparison.differingPixels` in the report. Chromium High has varied by one code even across launches of the same build. Keep raw hashes for repeatability checks. Investigate larger changes before accepting an image.
 
+### Replay tier changes
+
+For a review build of a generated scratch game or District, configure each existing build tree with `-DCMAKE_PROJECT_INCLUDE=<absolute-path-to-examples/starter/review/tiers.cmake>`, then rebuild. Use forward slashes in the absolute path. This replaces the scripted input in smoke runs only. Run these commands from the renderer, adjusting the player paths. District's Windows executable is `district.exe`.
+
+```sh
+out/windows/player/playtest.exe --smoke 394 --size 1672x941 --debug
+out/windows/player/playtest.exe --smoke 394 --size 1920x1080
+node examples/starter/review/tiers.mjs out/web/player
+node examples/starter/review/tiers.mjs out/web/player --pixels
+```
+
+Run each size without the debug layer for timing. In Chromium set `PLAYWRIGHT_PATH` to Playwright and use a hardware adapter with timestamp queries. Run the separate `--pixels` pass for canvas readback. The Windows `--frames <folder>` switch records the corresponding PNGs. The Windows negative control uses `RS_REBUILD_ON_SWITCH=1` in the starter to force shader reload on each switch. Unset it after testing.
+
+Each `tier` line gives frame, level (0 Low, 1 Medium, 2 High), change flag, width, height, elapsed and GPU milliseconds, then logical bytes for window, histories, sun, pages and targets. Browser lines append the interval between consecutive scripted frames. Frames 0–359 run Low, High and Medium for 120 frames each. Frames 360–390 repeat the three choices through a camera turn. Frame 391 must report a retained profile and continue drawing. Check all transition frames against 33 ms on Windows and 50 ms in Chromium. The [cost table](../../docs/game-api.md#prepared-tier-costs) describes the scope of the measurements. Remove the test hook with `-U CMAKE_PROJECT_INCLUDE` and rebuild before ordinary play or capture.
+
 ## Change it while it runs
 
 With `./dev` or `./dev --web` running, edit the project and save. Nothing else is needed.

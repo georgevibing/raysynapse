@@ -74,6 +74,9 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 inline engine::gpu::Quality prepared(const engine::materials::Environment& sky) {
     auto q = quality(sky);
     q.shaders = looks::shaders;
+#ifdef ENGINE_STUDIO_BENCHMARK
+    q.benchmark = true;
+#endif
     for (const auto& entry : levels) {
         q.shadowPages = std::max(q.shadowPages, entry.cascades);
         q.pageSize = std::max(q.pageSize, entry.pageSize);

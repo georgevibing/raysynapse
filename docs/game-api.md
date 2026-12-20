@@ -65,6 +65,23 @@ Build a photometric `Quality` before creating the pipeline. Request `sunCascades
 
 For example, reserving both `Quality::ambientOcclusion` and `Quality::screenReflections` throws `std::invalid_argument` at setup naming both. Turn off one reservation before retrying. Check frame and view choices before submitting them. For Stage animation, let the renderer infer `Effects::packedMotion` from the producer of previous positions. Raw dynamic vertices alone cannot identify that convention. `Quality::jointFiltering` also requests normal filtering. An explicit `false` overrides either inference.
 
+### Prepared tier costs
+
+The [starter](../examples/starter/template/raster.hpp) keeps one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure and run pyramid bloom. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Low and Medium both select Fast, with two thirds of each main dimension and no bloom. High selects Fine, with native pixels and pyramid bloom. Both games leave the experimental fog, contact shade and screen reflection passes off.
+
+The table reports `Pipeline::rasterStorage().total()` in bytes and indicative GPU milliseconds on one shared RTX 4090. Order in each timing cell is Low / Medium / High. All tiers keep the same allocations at the given **fixed window extent**. A live preset can also resize the drawable under the game's pixel cap.
+
+| Game | Window | Resident image bytes | D3D12 ms | Chromium WebGPU ms |
+|---|---|---:|---|---|
+| Starter | 1672 × 941 | 162,546,848 | 0.156 / 0.296 / 0.333 | 0.454 / 0.905 / 1.355 |
+| Starter | 1920 × 1080 | 180,555,776 | 0.172 / 0.344 / 0.353 | 0.579 / 1.087 / 1.109 |
+| District | 1672 × 941 | 261,749,776 | 1.369 / 1.376 / 1.599 | 1.435 / 2.262 / 2.610 |
+| District | 1920 × 1080 | 308,693,504 | 1.412 / 1.413 / 1.695 | 1.480 / 2.237 / 2.693 |
+
+Logical bytes cover the main depth, colour and motion attachments, two histories, all prepared sun maps, page arrays and extra targets including their histories. The starter holds 89,128,960 bytes of sun maps and 16,777,216 bytes of pages. District holds 83,886,080 and 25,165,824 respectively. This excludes driver padding, display buffers, temporary effect storage and scene data.
+
+See the [replay](../examples/starter/README.md#replay-tier-changes). These are upper medians of the last 100 of 120 scripted frames per setting. Native uses serialized GPU timestamps. The browser sums queue timestamp intervals around each submission. The crowd, animation and shared load vary during the turn. Use a serial comparison before pricing a feature from a difference between rows.
+
 ### Raster option reference
 
 This table covers photometric raster. Ray tracing and non-photometric paths are outside its scope. A dash means no direct exclusion in the matrix. Check the dependencies in the middle column and the view, resource and sampling limits above. The page filter row concerns compact and hard filtering. The terrain row refers to the built-in layered shader. Refresh this table with `node tools/raster-options.mjs --write`.

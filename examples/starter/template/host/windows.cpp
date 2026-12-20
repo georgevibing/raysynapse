@@ -4,6 +4,9 @@
 #include "resolution.hpp"
 #include "script.hpp"
 #include "state.hpp"
+#ifdef RS_TIER_REPLAY
+#include <tier-replay.hpp>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -419,9 +422,13 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         game->observeState(wantState && i + 1 == options.smoke);
         const auto t0 = Clock::now();
         phase = "Game::update";
+#ifdef RS_TIER_REPLAY
+        host::tierReplay(*game, i, size.first, size.second);
+#else
         game->update(game->script(i), 1.f / 60);
         phase = "Game::draw";
         game->draw(size.first, size.second);
+#endif
         if (!options.frames.empty())
             game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
         framesDone = i + 1;

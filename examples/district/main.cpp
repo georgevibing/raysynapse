@@ -374,8 +374,8 @@ class District final : public host::Game {
     void resize(unsigned width, unsigned height) {
         // The sky colour as the last field lets Windows clear each view the fast way.
         const auto mainView = [&](Level level) {
-            const auto side = [&](unsigned n) { return std::max(n * level.numerator / level.denominator, 16u); };
-            return gpu::RenderTarget{side(width), side(height), UINT32_MAX, skyColour};
+            const auto scaled = [&](unsigned n) { return std::max(n * level.numerator / level.denominator, 16u); };
+            return gpu::RenderTarget{scaled(width), scaled(height), UINT32_MAX, skyColour};
         };
         const std::array wanted{gpu::RenderTarget{feedWidth, feedHeight, screen, skyColour},
                                 mainView(fineLevel), mainView(fastLevel)};
@@ -425,6 +425,9 @@ class District final : public host::Game {
         // Without stage.skinning() here the pipeline would refuse a stage that poses on the GPU.
         // The output pass adapts the exposure of the street and the screen's camera separately.
         gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
+#ifdef ENGINE_STUDIO_BENCHMARK
+        quality.benchmark = true;
+#endif
         quality.skinning = stage.skinning();
         quality.bloomPyramid = true; // Bloom that keeps small moving lights steady (docs/finish.md#bloom-pyramid).
         // Sun shadows over the streets in three cascades fitted to each view, out to 90 m. The

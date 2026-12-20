@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- [Replay a scripted tier change](examples/starter/README.md#replay-tier-changes) in a review build of the starter or District. The game API guide includes logical image costs and indicative GPU timings.
 - The starter selects quality tiers without restarting the renderer. `Pipeline::rasterStorage()` reports logical image bytes. Disconnected material checks report the missing JSON dependency even with a stale cache.
 - Choose sun cascades at setup with `Quality::sunCascades` and `sunDistance`. Prepared raster profiles now share shadow pages. Stage motion and normal filtering can supply their own defaults. The [compatibility table](docs/game-api.md#raster-option-reference) and `kit-check --options` cover invalid combinations. Offscreen D3D12 HDR now honours the configured clear hint.
 

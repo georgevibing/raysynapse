@@ -2,6 +2,9 @@
 #include "game.hpp"
 #include "live.hpp"
 #include "state.hpp"
+#ifdef RS_TIER_REPLAY
+#include <tier-replay.hpp>
+#endif
 
 #include <algorithm>
 #include <emscripten/emscripten.h>
@@ -109,9 +112,13 @@ EMSCRIPTEN_KEEPALIVE void restoreGame() {
 // The same frames as --smoke on Windows.
 EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned height) {
     return guarded("Game::update", [&] {
+#ifdef RS_TIER_REPLAY
+        host::tierReplay(*game, frame, width, height);
+#else
         game->update(game->script(frame), 1.f / 60);
         failurePhase = "Game::draw";
         game->draw(width, height);
+#endif
         frameCount = frame + 1;
         elapsedSeconds = double(frameCount) / 60.0;
         lastWidth = width;
