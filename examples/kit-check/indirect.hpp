@@ -225,13 +225,22 @@ struct Check {
 inline void cost(const std::filesystem::path& shaders) {
     Check c(shaders, false);
     c.make(sun);
-    for (unsigned grid : {0, 4, 2, 8, 4, 0}) {
+    // Down-facing 30 cm panels at 1 m, all in range of the white receiver.
+    std::array<Patch, 32> ceiling;
+    for (unsigned i = 0; i < ceiling.size(); ++i)
+        ceiling[i] = {{.4f * (float(i % 8) - 3.5f), 1, .4f * (float(i / 8) - 1.5f)},
+                      {.15f, 0, 0}, {0, 0, .15f}, {}, {2, 1, .4f}};
+    struct Row { unsigned grid, panels; };
+    for (auto [grid, panels] : {Row{0, 0}, {4, 0}, {2, 0}, {8, 0}, {4, 0}, {0, 0},
+                                {2, 8}, {4, 4}, {8, 2}, {2, 32}, {4, 32}, {8, 32}}) {
         gpu::Quality q{.shadowResolution = 512, .photometric = true};
         q.indirectSurfaces = grid != 0;
         q.benchmark = true;
         const auto start = std::chrono::steady_clock::now();
         gpu::Pipeline p(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders}, q);
-        if (grid)
+        if (panels)
+            p.setIndirectSurfaces(std::span(ceiling).first(panels));
+        else if (grid)
             p.setIndirectSurfaces(c.surfaces);
         gpu::Effects fx{.indirect = grid ? 1.f : 0.f, .bounceRadius = 8};
         fx.indirectGrid = grid ? grid : 4;
@@ -254,7 +263,8 @@ inline void cost(const std::filesystem::path& shaders) {
         }
         std::ranges::sort(camera);
         std::ranges::sort(total);
-        std::cout << p.adapter() << " 1672x941 grid " << grid << " startup " << first << " camera median "
+        std::cout << p.adapter() << " 1672x941 grid " << grid << " panels " << panels
+                  << " startup " << first << " camera median "
                   << camera[60] << " GPU median " << total[60] << " p95 " << total[113] << " ms\n";
     }
 }
