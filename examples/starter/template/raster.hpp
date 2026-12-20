@@ -29,6 +29,13 @@ struct Level {
     // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
+    // Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous
+    // frame. They cost a half-size image pyramid and about 1 ms at 1672x941 on the RTX 4090 test
+    // machine (docs/reflections.md#cost). Off by default: objects thinner than 0.3 m smear in
+    // their reflection and a rough reflection keeps the width of its object
+    // (docs/reflections.md#limits). To try it, set reflections to true for High, and add
+    // engine_stage_reflections(game) in CMakeLists.txt.
+    bool reflections = false;
 };
 inline constexpr Level levels[]{
     {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}};
@@ -59,6 +66,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
         q.pageSize = level().pageSize;
     }
     q.fogTile = switchQuality ? 0 : level().fogTile; // Fog cannot be combined with a second profile.
+    q.screenReflections = !switchQuality && level().reflections; // Nor can reflections.
     return q;
 }
 // The effects a level asks for. main.cpp sets the rest each frame.
@@ -66,6 +74,8 @@ inline engine::gpu::Effects effects() {
     engine::gpu::Effects fx;
     if (!switchQuality && level().fogTile)
         fx.fog.extinction = level().fogExtinction;
+    // Screen-space strength 0 to 1 when reserved. Effects::screenReflections keeps its defaults.
+    fx.reflections = !switchQuality && level().reflections ? 1.f : 0.f;
     return fx;
 }
 // Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
