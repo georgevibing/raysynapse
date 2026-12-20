@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TOOL_REVISION } from '../assets/tool-revision.mjs';
-import { ImportError, advise, foresee } from './model-report.mjs';
+import { ImportError, NOTES, advise, foresee } from './model-report.mjs';
 
 export const LEVEL_MAGIC = 'LEVEL001';
 export const LEVEL_VERSION = 1;
@@ -368,7 +368,8 @@ export function checkLevelJson(json, name) {
 }
 
 // Import a level. Writes output and returns what it holds and what was left out.
-// options are those of importModel: textures, basisDirectory, uncompressedTextures.
+// options are those of importModel (textures, basisDirectory, uncompressedTextures) and name,
+// the file name refusals and the report show.
 export async function importLevel(input, output, options = {}) {
   const { Logger, NodeIO } = await import('@gltf-transform/core');
   const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
@@ -376,8 +377,10 @@ export async function importLevel(input, output, options = {}) {
   const { MeshoptDecoder } = await import('meshoptimizer');
   const { importModel } = await import('./model.mjs');
   await MeshoptDecoder.ready;
-  const shown = options.name ?? basename(input);
-  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
+  const { name: shownName, ...modelOptions } = options;
+  const shown = shownName ?? basename(input);
+  const io = new NodeIO().setLogger(new Logger(Logger.Verbosity.ERROR)).registerExtensions(ALL_EXTENSIONS)
+    .registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
   let json;
   try {
     ({ json } = await io.readAsJSON(input));
@@ -391,12 +394,12 @@ export async function importLevel(input, output, options = {}) {
     io.registerDependencies({ 'draco3d.decoder': await draco.createDecoderModule() });
   }
   const doc = await io.read(input);
-  doc.setLogger(new Logger(Logger.Verbosity.WARN)); // Pruning each model's copy is not news.
+  doc.setLogger(new Logger(Logger.Verbosity.ERROR)); // Pruning each model's copy is not news.
   const root = doc.getRoot(), scene = root.getDefaultScene() ?? root.listScenes()[0];
   const notes = [];
   if (root.listScenes().length > 1) notes.push(`Only the scene "${scene?.getName() || 'Scene'}" is imported. The file has ${root.listScenes().length} scenes.`);
-  const { leftOut: modelLeftOut } = foresee(json);
-  for (const feature of modelLeftOut.filter((f) => !['lights', 'cameras', 'extra UV maps'].includes(f))) notes.push(`It also asks for ${feature}. That is not shown.`);
+  // What the file asks for that no model shows. A level keeps lights and cameras.
+  const leftOut = foresee(json).leftOut.filter((f) => f !== 'lights' && f !== 'cameras');
 
   // Nodes in the order of the scene, each parent before its children.
   const order = [], index = new Map();
@@ -440,22 +443,25 @@ export async function importLevel(input, output, options = {}) {
       for (const animation of copyRoot.listAnimations()) animation.dispose();
       for (const skin of copyRoot.listSkins()) skin.dispose();
       for (const camera of copyRoot.listCameras()) camera.dispose();
-      for (const used of copyRoot.listExtensionsUsed()) if (used.extensionName === 'KHR_lights_punctual') used.dispose();
+      // The copy is written uncompressed for the model import, which compresses again.
+      for (const used of copyRoot.listExtensionsUsed())
+        if (['KHR_lights_punctual', 'KHR_draco_mesh_compression', 'EXT_meshopt_compression'].includes(used.extensionName)) used.dispose();
       for (const extra of copyRoot.listScenes().slice(1)) extra.dispose();
       const holder = copyRoot.listScenes()[0] ?? copy.createScene();
       copyRoot.setDefaultScene(holder);
       holder.addChild(copy.createNode(name).setMesh(kept));
-      await copy.transform(prune({ keepLeaves: false }));
+      await copy.transform(prune({ keepLeaves: false, keepAttributes: true, keepIndices: true, keepSolidTextures: true, keepExtras: true }));
       const file = join(work, `${models.length}.glb`), pack = join(work, `${models.length}.pack`);
       writeFileSync(file, await io.writeBinary(copy));
       let result;
       try {
-        result = await importModel(file, pack, options);
+        result = await importModel(file, pack, modelOptions);
       } catch (error) {
         const reason = String(error.message || error).split('\n')[0];
         throw new LevelError('mesh', `${shown}: the mesh "${name}" of ${users.slice(0, 3).join(', ')}${users.length > 3 ? ' and others' : ''} cannot be imported. ${reason}`, ...(error.steps ?? [advise(reason)]));
       }
       models.push({ name, mesh, pack: readFileSync(pack), result, placements: 0, mirrored: 0, users });
+      for (const feature of result.leftOut ?? []) if (!leftOut.includes(feature)) leftOut.push(feature);
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -517,11 +523,11 @@ export async function importLevel(input, output, options = {}) {
   renameSync(output + '.part', output);
   return {
     bytes: bytes.length,
-    models: models.map((m) => ({ name: m.name, placements: m.placements, mirrored: m.mirrored, draws: m.result.draws, dropped: m.result.dropped ?? [], leftOut: m.result.leftOut ?? [], frozen: m.result.frozen })),
+    models: models.map((m) => ({ name: m.name, placements: m.placements, mirrored: m.mirrored, draws: m.result.draws, dropped: m.result.dropped ?? [], frozen: m.result.frozen })),
     lights: nodes.filter((n) => n.light >= 0).map((n) => ({ node: n.name, ...lights[n.light] })),
     cameras: nodes.filter((n) => n.camera >= 0).map((n) => ({ node: n.name, ...cameras[n.camera] })),
     properties: nodes.filter((n) => n.properties.length).map((n) => ({ node: n.name, properties: n.properties })),
-    nodes: nodes.length, sun: suns[0] ?? null, notes, skipped,
+    nodes: nodes.length, sun: suns[0] ?? null, leftOut, notes, skipped,
   };
 }
 
@@ -535,8 +541,7 @@ export function levelReport(name, result) {
   const lines = [`${name} imported as a level: ${result.models.length} ${result.models.length === 1 ? 'model' : 'models'}, ${placements} placements, ${result.lights.length} lights, ${result.cameras.length} cameras`];
   for (const m of result.models) {
     lines.push(`${name}: ${m.name}: ${m.placements} ${m.placements === 1 ? 'placement' : 'placements'}${m.mirrored ? ` (${m.mirrored} mirrored)` : ''}, ${m.draws} ${m.draws === 1 ? 'draw' : 'draws'} each`);
-    for (const note of m.dropped) lines.push(`${name}: ${m.name}: ${NOTE_TEXT[note] ?? note}`);
-    if (m.leftOut.length) lines.push(`${name}: ${m.name}: It also asks for ${m.leftOut.join(', ')}. ${m.leftOut.length === 1 ? 'That is' : 'Those are'} not shown.`);
+    for (const note of m.dropped) lines.push(`${name}: ${m.name}: ${note === 'shapes' ? 'Its shape keys were skipped. A level does not move them.' : NOTES[note] ?? note}`);
   }
   for (const l of result.lights) {
     const unit = l.type === 'directional' ? 'lux' : 'cd';
@@ -547,18 +552,11 @@ export function levelReport(name, result) {
   for (const c of result.cameras)
     lines.push(`${name}: camera "${c.node}": ${c.type === 'perspective' ? `${degrees(c.yfov)} high` : `orthographic ${round(c.xmag * 2)} by ${round(c.ymag * 2)} m`}, ${round(c.znear)} to ${c.zfar ? `${round(c.zfar)} m` : 'no far plane'}`);
   for (const p of result.properties) lines.push(`${name}: "${p.node}": ${p.properties.map((x) => `${x.key} = ${valueText(x)}`).join(', ')}`);
+  if (result.leftOut.length) lines.push(`${name}: It also asks for ${result.leftOut.join(', ')}. ${result.leftOut.length === 1 ? 'That is' : 'Those are'} not shown.`);
   for (const note of result.notes) lines.push(`${name}: ${note}`);
   for (const line of result.skipped) lines.push(`${name}: ${line}`);
   return lines;
 }
-const NOTE_TEXT = {
-  skeleton: 'It has no animation, so it stands in its rest pose.',
-  animation: 'Its animation was skipped.',
-  shapes: 'Its shape keys were skipped. A level does not animate them.',
-  occlusion: 'Its occlusion map was skipped. Put it on the same UV map as the other textures.',
-  glow: 'Its glow texture was skipped. Put it on the same UV map as the other textures.',
-  glowColour: 'Its glow texture has several colours. The game shows its pattern in their average colour.',
-};
 
 export function levelFailure(name, error) {
   if (error instanceof ImportError) return [`${name} was not imported. ${error.message}`, ...error.steps];
