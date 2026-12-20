@@ -132,3 +132,13 @@ The parallel rule lives in [forward.slang](../engine/device/shaders/forward.slan
 - Fog is homogeneous in both renderers. It has no height falloff, light shafts or in-scattering from the cone. The clear colour and anything drawn outside the scene shader are not fogged.
 - `Pipeline` rejects `Lighting` cones everywhere, and rejects fog and orthographic cameras outside the [supported profiles](#supported-profiles).
 - GPU cost has not been measured here. In the forward `Device`, the disabled cone and fog cost one uniform branch each per pixel.
+
+## Cost
+
+Forward shading cost grows with visible geometry and light coverage.
+
+## Limits
+
+Use the photometric Pipeline when you need material lobes.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)

@@ -1,5 +1,9 @@
 # Write your own surface shader
 
+**Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Change how a mesh looks with one Slang file. The stock lights, shadows, fog and display stay in place. A hole you cut in the surface also appears in its shadow. This works in the photometric raster [Pipeline](../engine/device/README.md) on Direct3D 12 and WebGPU without changes to the engine.
 
 The [starter project](../examples/starter/README.md) has a [toon](../examples/starter/template/shaders/toon.slang), a [dissolve](../examples/starter/template/shaders/dissolve.slang) and a [wobble](../examples/starter/template/shaders/wobble.slang) shader running on your own model. The wobble moves the vertices, as described in [Move the surface](#move-the-surface).
@@ -147,3 +151,13 @@ The forward `Device` draws the stock surface and ignores `shader`. The Pipeline 
 | A CMake error that the source has no `materialVertex` | Define the function, or remove `VERTEX` |
 
 [kit-check](../examples/kit-check/README.md) compares these paths on both GPU backends.
+
+## Cost
+
+A vertex hook can run again for sun and page shadows. A save can exceed two seconds.
+
+## Limits
+
+Update the displacement bound. A shader override on a lobed material suppresses the lobes.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)

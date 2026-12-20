@@ -29,4 +29,14 @@ With 512 lights, the typical clustered path stayed under the 16.67 ms GPU target
 
 Measured on an RTX 4090 at 1672 × 941 with four samples. Each number is the median of three trial p95s, with 60 warmup frames and 360 measured frames per trial. Browser GPU times exclude queue writes. These results describe one development workload outside the release. They aren't measurements of the viewer, the CPU example or the browser flights.
 
-Independent review of a new camera route, broader device testing and worst-case frame pacing remain open. Budget for the fallback in your scene before relying on this path.
+Independent inspection of a new camera route, broader device testing and worst-case frame pacing remain open. Budget for the fallback in your scene before relying on this path.
+
+## Cost
+
+Budget light selection for every active view.
+
+## Limits
+
+Use finite ranges. Remove distant lamps before increasing the list capacity.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)

@@ -192,4 +192,14 @@ RGB codes. Of 319 pixels with any channel differing by more than ten codes acros
 twelve pairs, 313 also differed by more than ten in the dust-only control. At tick 90,
 pixel (926, 428) differed by 118 codes and by 117 with the actor removed. The isolated
 differences remain unresolved. These checks cover one diagnostic actor and emitter.
-Full particle qualification and independent visual review remain open.
+Full particle qualification and independent visual inspection remain open.
+
+## Cost
+
+Reserve particle storage for peak overlap.
+
+## Limits
+
+Measure the effect at its intended screen size and cap particle counts.
+
+[Compiled example](../examples/particle-lab/lab.cpp) · [How this was measured](progress.md)

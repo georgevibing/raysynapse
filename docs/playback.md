@@ -35,7 +35,7 @@ To test a transition, press **M** and then **Shift+U** during the fade. Both nam
 
 Both shortcuts keep quality and Studio settings. **U** always returns to orbit. **Shift+U** keeps an active camera take on an animated rig. Outside a take it returns to orbit. Initial seek and pause arguments apply at startup. Finish replacing all files before reloading. The player reads them separately and rebuilds synchronously. Expect a short pause.
 
-If validation fails, correct the file indicated by the title or notification and retry. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
+If validation fails, correct the file indicated by the title or notification and retry. If a device failure also prevents restoration of the previous pipeline, relaunch with known-good files. The [reload check](engineering/viewer-review.md#check-a-live-replacement) exercises both refusal and recovery.
 
 ### Keep the camera take through an edit
 
@@ -45,7 +45,7 @@ If validation fails, correct the file indicated by the title or notification and
 
 Keep all `cut` and `move` keys identical, including frame numbers, eye positions and targets. A changed or missing camera track during a take leaves the old scene active. Restore the keys and retry, or press **U** to accept the new track and **T** to play it from the start.
 
-For the [Chromium reload check](viewer-review.md#check-a-live-replacement), put the original ticket in a fresh player copy at `out/ticket/web` and run the following. Inspect the changed image alongside the restored one. The check also tries a broken rig and a stage without a camera track.
+For the [Chromium reload check](engineering/viewer-review.md#check-a-live-replacement), put the original ticket in a fresh player copy at `out/ticket/web` and run the following. Inspect the changed image alongside the restored one. The check also tries a broken rig and a stage without a camera track.
 
 ```sh
 node examples/model-viewer/review/reload.mjs --player out/ticket/web --stage examples/night-line/ticket-stamp.stage --rig out/ticket/arc/ticket.rig --shot 38 --out out/review-ticket
@@ -65,7 +65,7 @@ The last command uses the optional [counter build](../examples/night-line/README
 
 The [checker](../examples/model-viewer/pose-oracle.cpp) samples each clip at 60 Hz including its exact end, then blends into the next clip for a quarter second, wrapping from last to first. It uses the player's local transforms and morph weights. It independently computes joint matrices, normalized weighted skinning and inverse-transpose normals in double precision. This leaves track interpolation and the importer's interpretation of the source for a separate authoring-tool comparison.
 
-A mismatch lists the first clip, tick, vertex and channel. Check positions within 0.1 mm, normals within 0.5°, exact packed previous positions, and containment by live and clip bounds. For a rejection, check degenerate normals or singular transforms, then re-export and retry. The checker rejects clips over 60 s, over 200,000 poses or over 200 million estimated vertex or palette and morph visits. Split long or complex studies. These are review limits. Run `--self-test` to exercise the tool without an asset.
+A mismatch lists the first clip, tick, vertex and channel. Check positions within 0.1 mm, normals within 0.5°, exact packed previous positions, and containment by live and clip bounds. For a rejection, check degenerate normals or singular transforms, then re-export and retry. The checker rejects clips over 60 s, over 200,000 poses or over 200 million estimated vertex or palette and morph visits. Split long or complex studies. These are inspection limits. Run `--self-test` to exercise the tool without an asset.
 
 ## Play a clip with a stage
 
@@ -84,7 +84,7 @@ node engine/animation/ribbon.mjs out/ribbon.rig
 node engine/animation/compile.mjs models/arm.glb out/arm.rig
 ```
 
-If the mesh has several UV maps, [select the intended one in Blender](import-report.md#keep-the-right-uv-map). Check its colour and normal detail on both sides of a fold. The compiler reports a material and the two indices when maps disagree. Bake them onto one layout and recompile.
+If the mesh has several UV maps, [select the intended one in Blender](engineering/import-report.md#keep-the-right-uv-map). Check its colour and normal detail on both sides of a fold. The compiler reports a material and the two indices when maps disagree. Bake them onto one layout and recompile.
 
 If the export includes an optional WebP or KTX2 texture, keep the embedded PNG or JPEG fallback. The rig compiler can use it without a decoder. For KTX2 output, append the trusted Basis transcoder directory. Rebuild the [matching material library](../engine/animation/README.md#compile-gltf) if the chosen image has a different name. A required WebP map needs re-export as PNG.
 
@@ -121,3 +121,13 @@ Default skinning preserves vertex RGBA. Opt into `ClipOptions::packedMotion` onl
 For smooth, deforming geometry, try the optional [surface reconstruction](../engine/animation/README.md#follow-the-deformed-surface). In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig. Choose a draw with its own vertices. The player rejects an absent rig, a missing draw, shared vertices across draws and conflicting UV orientations. Split the vertices or remove the line and reopen the stage to keep authored shading.
 
 The [ticket](../examples/night-line/README.md#bend-the-ticket) demonstrates this on a moving sheet. The example runs the CPU pass after skinning and before upload. Look for shading that follows the bend, including the small curl near the corner. It cannot remove a ripple in the geometry or repair moving shadow bands.
+
+## Cost
+
+Sample and pose each active rig per frame.
+
+## Limits
+
+Inspect clip names in the imported model before selecting one.
+
+[Compiled example](../examples/model-viewer/main.cpp) · [How this was measured](progress.md)

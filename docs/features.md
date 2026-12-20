@@ -1,0 +1,151 @@
+# What a new game gets
+
+Use the [starter](../examples/starter/README.md) to play, then [choose your features](choose.md) to change the picture. The [game API](game-api.md) lists the exact staging, lifetime and rejection rules. The library's bare Quality and Effects structs use different defaults.
+
+## Starter tiers
+
+| Select | Sun shadows | Exposure and bloom | Materials |
+|---|---|---|---|
+| Low · F6 | One 512² map | Manual, no bloom | Plain surfaces, 1280 × 720 cap |
+| Medium · F7 | Three 512² cascades to 40 m | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
+| High · F8 | Four 1024² cascades to 80 m | Automatic, pyramid 0.06 | Same options as Medium |
+
+F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
+
+**What does High cost?** At 1920 × 1080 on an RTX 4090, [Meridian](../examples/meridian/README.md#compare-the-tiers) took 1.85 ms median through submission on Windows and 2.00 ms in Chromium. First draws took 62.1 and 30 ms. The level uses 94 m reach. A new game's cost depends on its content. Individual GPU figures below are indicative D3D12 measurements at 1672 × 941 on that card. Workloads differ, so do not sum them.
+
+## Choose a capability
+
+All means active on each starter tier. Opt-in needs an edit or explicit input. Experimental has outstanding checks or requires a specialised host. A supported backend can still have an unresolved image limit. The group of features below covers the public raster validator. Use [pair restrictions](#pair-restrictions) for the exact option names.
+
+<!-- generated features -->
+
+| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |
+|---|---|---|---|---|---|
+| [Light with physical materials](meshes.md) | Yes | Yes | All | `Quality::photometric`, `Quality::environment`, `Effects::environmentScale` | Supply the environment for the life of the Pipeline. Its maps cost texture memory. |
+| [Draw a sun shadow](sun-shadows.md) | Yes | Yes | All | `Quality::shadowResolution`, `Effects::center`, `Effects::extent`, `Effects::bias`, `Effects::penumbra`, `Effects::shadows` | A 512² depth map takes 1 MiB. A single map follows the player and has finite reach. |
+| [Fit distant shadows](sun-shadows.md) | Yes | Yes | Medium, High | `Quality::sunCascades`, `Quality::sunDistance`, `Quality::pageSize`, `Quality::shadowPages`, `Pipeline::setSunCascades`, `Pipeline::setShadowPages` | 3 or 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak. |
+| [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
+| [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
+| [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
+| [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
+| [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
+| [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects. |
+| [Reflect the visible room](reflections.md) | Yes | Yes | Opt-in | `Quality::screenReflections`, `Effects::reflections`, `Effects::screenReflections` | Adds 0.14 ms on a mirror or 0.48 ms on rough floors. Thin reflections widen. Meridian differs across APIs by up to 1.55% of pixels above two codes. |
+| [Return light from panels](indirect-light.md) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
+| [Transmit glass, shade cloth and brush metal](meshes.md#glass-cloth-and-brushed-metal) | Yes | Yes | Medium, High with data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion. |
+| [Displace a surface](shaders.md) | Yes | Yes | Opt-in, staged by starter | `Quality::shaders` | Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s. |
+| [Draw hills from heights](terrain.md) | Yes | Yes | Opt-in | See guide | TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch. |
+| [Blend terrain layers](terrain.md#layers) | Yes | Yes | Opt-in | `Pipeline::setTerrainLayers` | Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection. |
+| [Switch prepared profiles](game-api.md) | Yes | Yes | All, internal selection | `Quality::alternateRaster`, `Pipeline::selectRaster` | Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall. |
+| [Sample geometry four times](lighting-motion.md) | Yes | Yes | Opt-in | `Quality::sceneSamples` | Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes. |
+| [Light from many lamps](many-lights.md) | Yes | Yes | With scene data | `Pipeline::setLights` | Upload light lists. Finite range and per-view selection. |
+| [Sample baked light](local-probes.md) | Yes | Yes | Opt-in | `Effects::probes` | Supply a probe grid. Memory scales with its resolution. Static light cannot follow moving walls. |
+| [Draw a sky from altitude](weather.md) | Yes | Yes | Opt-in | `Quality::atmosphere`, `Effects::atmosphereSteps`, `Effects::seaLevel` | Perspective view within the shell. More integration steps cost more per pixel. |
+| [Animate a rig](animation-graph.md) | Yes | Yes | Starter robot | See guide | Keep a controller per actor. Pose work grows with active layers and joints. |
+| [Skin on the device](skinning.md) | Yes | Yes | Opt-in | `Quality::skinning` | Stage the skinned program. Palette buffers and pose history consume storage. |
+| [Render another view](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTargets` | Reserve render targets and retain histories per view. Each extra camera repeats its draws. |
+| [Edit the scene](stage.md) | Yes | Yes | All | `Pipeline::edit` | Synchronise changes before draw. Replacement may allocate and retire buffers. |
+| [Order triangles explicitly](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTriangleOrder` | Supply a valid order for the mesh. Uploads scale with index count. |
+| [Replace material maps](meshes.md) | Yes | Yes | Opt-in | `Quality::materialMaps`, `Pipeline::setMaterialMaps` | Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits. |
+| [Request ray shadows](game-api.md) | DXR | No | Experimental | `Quality::tracing`, `Effects::traceLocalShadows` | D3D12 DXR only. Acceleration structures cost memory. Check the active backend. |
+| [Reverse depth](game-api.md) | Yes | Yes | Opt-in | `Quality::reversedDepth` | Match the view convention. No additional image allocation. |
+| [Filter sun pages](sun-shadows.md) | Yes | Yes | Opt-in | `Quality::pageFilter`, `Quality::directionalRefinement`, `Effects::preciseShadowDepth`, `Effects::extendSunReceivers` | Select the page filter at creation. Extra taps or more precise receivers trade work for coverage. |
+| [Test cutouts or separate coverage per sample](game-api.md) | Yes | Yes | Experimental | `Quality::sampleCutouts`, `Quality::separateCoverage` | Requires four samples. Coverage storage and shading use more bandwidth. |
+| [Bend meshes in compute](game-api.md) | Yes | Yes | Experimental | `Quality::computeBend` | Supply a bend field and packed motion. Compute and additional buffers per update. |
+| [Carry packed motion](game-api.md) | Yes | Yes | Opt-in | `Quality::differentialMotion`, `Effects::packedMotion`, `Effects::firstPackedDraw` | Match the packed tail to draw order. Motion uses previous vertex data. |
+| [Filter surface normals and lights together](game-api.md) | Yes | Yes | Experimental | `Quality::jointFiltering`, `Effects::jointFiltering` | Reserve the integrated shader. Requires filterNormals. Cost scales with shaded pixels. |
+| [Compare history filters](lighting-motion.md) | Yes | Yes | Experimental | `Effects::guardHistory`, `Effects::recenter` | Key 4 changes two controls together. Extra history taps do not solve the thin-line gate. |
+| [Inspect lighting](frame-stats.md) | Yes | Yes | Experimental | `Quality::benchmark`, `Quality::layerInspection`, `Effects::measurement`, `Effects::channel`, `Effects::exposedPeak` | Diagnostics and readbacks affect timing. Disable for play. |
+| [Tune sampling](game-api.md) | Yes | Yes | Opt-in | `Effects::samples`, `Effects::filterNormals`, `Effects::continuousLighting` | Cost depends on shading, samples and the active path. Measure with the same view. |
+| [Load a Blender level](levels.md) | Yes | Yes | Starter yard | See guide | Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use. |
+| [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
+| [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |
+| [Stream a level](streaming.md) | Yes | Yes | Opt-in | See guide | Set a resident budget. Include in-flight and replacement uploads. |
+| [Drive a game with an agent](agents.md) | Yes | Yes | Developer tools | See guide | Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable. |
+| [Collect a frame and pass times](frame-stats.md) | Yes | Yes | Opt-in | See guide | Check timestamp support. Readbacks can stall. |
+| [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |
+
+## Pair restrictions
+
+The renderer checks both construction and draw state. This list uses the same direct exclusions and requirements. A dash means no direct exclusion in that rule. A combination can still require staging, particular scene data or a supported device. See [the full contract](game-api.md#which-features-work-together).
+
+| Option or call | Use | Direct exclusions |
+|---|---|---|
+| `Quality::shadowResolution` | Map side, 32 to 8192 | — |
+| `Quality::tracing` | Only raster covered | — |
+| `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
+| `Quality::sceneSamples` | One or four samples | — |
+| `Quality::photometric` | Required for this table | — |
+| `Quality::reversedDepth` | Perspective depth | — |
+| `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
+| `Quality::pageSize` | Pixels per page | — |
+| `Quality::environment` | Borrow a validated baked atlas | — |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::benchmark` | Benchmark builds only | — |
+| `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
+| `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
+| `Quality::pageFilter` | Requires `Quality::shadowPages`. Reserve a page pool or use the soft filter | `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::screenReflections`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::lobes` |
+| `Quality::jointFiltering` | Reserve the integrated shader | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::shadowPages`, `Quality::atmosphere`, `Quality::shaders`, `Quality::lobes` |
+| `Quality::materialMaps` | Requires ENGINE_MATERIAL_MAPS | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Pipeline::setTargets`, `Pipeline::edit`, `Quality::lobes` |
+| `Quality::differentialMotion` | Use the photometric map pass | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::shadowPages`, `Quality::directionalRefinement`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::shaders`, `Quality::lobes` |
+| `Quality::separateCoverage` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::layerInspection`, `Quality::shaders`, `Quality::lobes` |
+| `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
+| `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
+| `Quality::shaders` | Stage every named surface | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::outputPass` | Reserve display output and exposure | — |
+| `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::screenReflections`, `Quality::indirectSurfaces` |
+| `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::screenReflections` |
+| `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
+| `Quality::fogSlices` | Depth samples in that grid | — |
+| `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
+| `Quality::screenReflections` | Stage the previous-frame tracer | `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::ambientOcclusion`, `Quality::lobes` |
+| `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::shaders`, `Quality::atmosphere`, `Quality::lobes` |
+| `Quality::sunCascades` | One to four fitted cascades | — |
+| `Quality::sunDistance` | Positive metres with sunCascades | — |
+| `Effects::center` | Focus of the directional map | — |
+| `Effects::extent` | Positive extent in metres | — |
+| `Effects::bias` | Receiver offset | — |
+| `Effects::penumbra` | Directional filter width | — |
+| `Effects::indirect` | Diffuse return strength | — |
+| `Effects::bounceRadius` | Return radius in metres | — |
+| `Effects::feedback` | Temporal view | — |
+| `Effects::reflections` | Reflection strength | — |
+| `Effects::shadows` | Enable shadowing | — |
+| `Effects::samples` | Stock sun gather sample count | — |
+| `Effects::packedMotion` | Explicit override or derive from a known packed tail | — |
+| `Effects::environmentScale` | Scale baked environment light | — |
+| `Effects::measurement` | Use fixed exposure and SDR | `Effects::exposure`, `Effects::recenter` |
+| `Effects::channel` | Measurement channel | — |
+| `Effects::traceLocalShadows` | Ray tracing only, outside this table | — |
+| `Effects::filterNormals` | Normal-footprint filtering | — |
+| `Effects::continuousLighting` | Keep history across smooth edits | — |
+| `Effects::seaLevel` | Requires `Quality::atmosphere`. Supply a baked atmosphere or leave seaLevel at zero | — |
+| `Effects::atmosphereSteps` | Requires `Quality::atmosphere`. Supply a baked atmosphere or leave atmosphereSteps at 24 | — |
+| `Effects::preciseShadowDepth` | Reflective map depth | — |
+| `Effects::extendSunReceivers` | Use the directional reflective map | `Pipeline::setSunCascades` |
+| `Effects::jointFiltering` | Requires `Quality::jointFiltering` and `Effects::filterNormals`. Reserve the integrated shader. Leave filterNormals unset or set it true | — |
+| `Effects::exposedPeak` | Positive photometric peak | — |
+| `Effects::finish` | Display finish | — |
+| `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
+| `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |
+| `Effects::probes` | Requires `Quality::environment`. Supply a baked environment or clear the probes | — |
+| `Effects::guardHistory` | Photometric raster | — |
+| `Effects::exposure` | Requires `Quality::outputPass`. Stage output or use manual exposure | `Effects::measurement` |
+| `Effects::ambientOcclusion` | Requires `Quality::ambientOcclusion`. Reserve the field or disable occlusion | — |
+| `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
+| `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
+| `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |
+| `Effects::indirectGrid` | One to eight cells per dimension | — |
+| `Pipeline::setTerrainLayers` | Name terrain_layers in Quality::shaders | `Quality::computeBend`, `Quality::materialMaps`, `Quality::alternateRaster`, `Quality::atmosphere` |
+| `Pipeline::setSunCascades` | Requires `Quality::shadowPages`. Reserve a page pool at construction | `Effects::extendSunReceivers` |
+| `Pipeline::setShadowPages` | Requires `Quality::shadowPages`. Reserve a page pool at construction | — |
+| `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
+| `Pipeline::setIndirectSurfaces` | Requires `Quality::indirectSurfaces`. Reserve the indirect pass at construction | — |
+| `Pipeline::setLights` | Supply validated local lights | — |
+| `Pipeline::setOutput` | HDR requires outputPass | — |
+| `Pipeline::setTriangleOrder` | CPU-visible geometry | `Quality::skinning`, `Quality::computeBend` |
+| `Pipeline::edit` | No live material maps | `Quality::materialMaps`, `Quality::computeBend` |
+| `Pipeline::setMaterialMaps` | Requires `Quality::materialMaps`. Reserve live material maps at construction | — |
+| `Pipeline::selectRaster` | Preallocate alternateRaster | — |

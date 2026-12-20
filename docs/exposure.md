@@ -52,28 +52,6 @@ Every field is in `gpu::Exposure`. Rejected values throw `std::invalid_argument`
 
 A cut is the first frame, `ViewInput::cut`, `Pipeline::reset()`, a size change or a change of `Exposure::mode`. A change of mode also starts temporal history again, because the manual path cannot rescale history stored at an automatic pre-exposure. A change of lighting resets temporal history but keeps the exposure. The window and each render target keep their own exposure, so a monitor in the scene does not pull the main view.
 
-### Why a trimmed histogram
-
-| Approach | Used by | Result here |
-|---|---|---|
-| Plain mean of the brightest channel, blended by a fixed factor each frame | [Godot 4 `luminance_reduce.glsl`](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/effects/luminance_reduce.glsl) | A lamp in 0.5% of a dark frame drags the mean far brighter. The blend factor ties speed to frame rate |
-| Log-average luminance | Reinhard et al. 2002 and many engines | Steadier, but the lamp still moves it. In the CPU test a 14 EV emitter on 0.5% of the pixels shifts the log-average by more than 1 EV |
-| Histogram with percentile trim (chosen) | Unreal Engine eye adaptation, [Lagarde & de Rousiers 2014](https://seblagarde.wordpress.com/wp-content/uploads/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf) §5.1 | The same emitter moves the card by 0.000 EV. Rates in 1/s keep the speed the same at any frame rate |
-
-The 1.2 factor and K = 12.5 follow the saturation-based exposure in Lagarde & de Rousiers, section 5.1. The rates take Unreal Engine's default numbers (speed up 3, speed down 1) but as exponential rates in 1/s, where Unreal's are EV per second. The exponential step is exact at any frame rate and a large change closes faster than a small one. Unreal meters the bright end by default; here the trim is symmetric about the median, so a game that wants highlights to decide can raise `low` and `high`.
-
-### High-key scenes
-
-Mean metering makes every scene average out to mid-grey. A scene lit bright on purpose, like the starter's sunlit pale ground, comes out darker than its author lit it, and a night scene comes out brighter. Positive compensation restores a high-key scene. Measured at compensation 0 on the High preset, against each project's own fixed `Lighting::exposure`:
-
-| Scene | Fixed exposure, EV100 | Mean of 10–90% | Highlights, 50–95% |
-|---|---|---|---|
-| Starter, opening view | −0.26 | 1.57, 1.8 EV darker | 1.74, 2.0 EV darker |
-| District street at frame 540 | −0.26 | 0.43, 0.7 EV darker | 1.01, 1.3 EV darker |
-| Night Shift concourse at frame 180 | −0.43 | −2.02, 1.6 EV brighter | −1.22, 0.8 EV brighter |
-
-Weighting the highlights helps the night scene and makes both daylight scenes darker, so the default stays the trimmed mean. The starter's +1.8 is its metered EV100 minus its fixed exposure, 1.57 − (−0.26): automatic exposure then opens at the brightness the starter had before, and still adapts from there. A game should choose its compensation the same way, from the exposure its art was lit for. Run once at compensation 0, read `pipeline.exposure()->metered`, and set compensation = metered − log2(1 / (1.2 · `Lighting::exposure`)). A positive result brightens a high-key scene and a negative one darkens a night scene.
-
 ## Cost and limits
 
 - `Quality::outputPass` allocates two small buffers and the output pipelines at construction. A frame with manual exposure and no HDR output takes the original path and draws the same pixels as without it.
@@ -88,7 +66,24 @@ Weighting the highlights helps the night scene and makes both daylight scenes da
 
 Set `effects.exposure.mode = gpu::ExposureMode::manual` to go back to `Lighting::exposure` on the next frame. A rejected `Exposure` throws before anything is recorded and the last frame stays presentable.
 
-## Tests
+## Cost
 
-- `engine-output-tests` checks metering, adaptation at 30, 60 and 120 Hz, the tone curve and encoding against double-precision references. It runs in `make check`.
-- `kit-check <new folder> --exposure --debug` then `node examples/kit-check/check.mjs --exposure <folder>` checks the GPU on Windows: metering, adaptation, jittered temporal history while adapting and after manual, automatic and HDR switches against fresh references, bloom while adapting, per-target readings and a target swap, 4× samples, the atmosphere and the refused ray-traced combination. `node examples/kit-check/check.mjs --exposure --web <player> <new folder>` checks Chromium. `--agree <folder> <folder>` compares the two backends' readings, which must be within 0.05 EV.
+A histogram and reduction run per metered view. Keep the same view ID across frames.
+
+## Limits
+
+Zero seconds holds exposure. Check compensation in EV and use a cut when teleporting.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#exposure-55)
+
+### Why a trimmed histogram
+
+[Technical notes](engineering/measurements.md#exposure-55)
+
+### High-key scenes
+
+[Technical notes](engineering/measurements.md#exposure-55)
+
+### Tests
+
+[Technical notes](engineering/measurements.md#exposure-91)

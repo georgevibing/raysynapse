@@ -147,7 +147,13 @@ Bad values throw `std::invalid_argument` with the field name and the accepted ra
 | `--capture needs a new or empty directory` | Choose another directory or move the old pictures |
 | `A hardware Direct3D 12 adapter with Shader Model 6.5 is required` | Update the graphics driver or use the CPU check |
 
+## Cost
+
+Atmosphere integration cost grows with the number of steps.
+
 ## Limits
+
+Use a perspective camera in the atmosphere and disable incompatible fog.
 
 - A field or plume holds up to 262,144 particles and a stage up to 64 layers. Evaluation and sorting run on the CPU. Run the tests to print one timing for your machine.
 - Sprites sort within a layer. Layers sort as whole draws, so rain behind a flame can blend over it.
@@ -167,3 +173,5 @@ Build the core and run the API tests with these commands.
 make core
 ctest --test-dir out/core -C Release -R engine-weather-tests --output-on-failure --no-tests=error
 ```
+
+[Compiled example](../examples/weather/main.cpp) · [How this was measured](progress.md)

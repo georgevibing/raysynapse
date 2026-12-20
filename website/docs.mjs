@@ -4,7 +4,16 @@ import {posix as path} from "node:path";
 import {Marked, Renderer} from "marked";
 import {brand, head, icon, site, repo} from "./layout.mjs";
 
-const pages = [
+const sources = [
+  ["Build a game", "levels", "Build a level in Blender", "docs/levels.md"],
+  ["Reference", "import-support", "Supported assets", "docs/import-support.md"],
+  ["Start here", "features", "Feature matrix and tier costs", "docs/features.md"],
+  ["Start here", "choose", "Choose your features", "docs/choose.md"],
+  ["Start here", "glossary", "Glossary", "docs/glossary.md"],
+  ["Start here", "fit", "Is it right for your game?", "docs/fit.md"],
+  ["Start here", "tour", "Tour the demos", "docs/tour.md"],
+  ["Start here", "examples", "Games and examples", "docs/examples.md"],
+  ["Engineering record", "measurements", "Feature measurements", "docs/engineering/measurements.md"],
   ["Start here", "", "Get started", "website/guides/start.md"],
   ["Start here", "starter", "Start your own game", "examples/starter/README.md"],
   ["Start here", "observatory", "Play Meridian", "examples/meridian/README.md"],
@@ -83,7 +92,7 @@ const pages = [
   ["Studio", "finish", "Display finish", "docs/finish.md"],
   ["Studio", "exposure", "Automatic exposure", "docs/exposure.md"],
   ["Studio", "hdr-display", "HDR display output", "docs/hdr-display.md"],
-  ["Studio", "finish-oracle", "Test colour and bloom", "docs/finish-oracle.md"],
+  ["Studio", "finish-oracle", "Test colour and bloom", "docs/engineering/finish-oracle.md"],
   ["Studio", "optics", "Camera settings", "docs/optics.md"],
   ["Effects", "particle-lab", "Particle Lab", "examples/particle-lab/README.md"],
   ["Effects", "fx-events", "Contacts and events", "docs/fx-events.md"],
@@ -99,16 +108,16 @@ const pages = [
   ["Fire example", "fire-surfaces", "Scanned stone and bark", "examples/last-coal/surfaces/README.md"],
   ["Fire example", "fire-audio", "Mix the fire", "examples/last-coal/audio/README.md"],
   ["Fire example", "fire-review", "Compare fire captures", "examples/last-coal/review/README.md"],
-  ["Fire example", "fire-research", "Research and tests", "docs/last-coal-plan.md"],
+  ["Fire example", "fire-research", "Research and tests", "docs/engineering/last-coal-plan.md"],
   ["Studio", "fx", "Decals and dust", "docs/fx.md"],
   ["Studio", "playback", "Play an animation", "docs/playback.md"],
-  ["Studio", "lens-reference", "Offline lens tests", "docs/lens-reference.md"],
-  ["Studio", "quality-plan", "Quality presets", "docs/quality-plan.md"],
-  ["Studio", "import", "Import report", "docs/import-report.md"],
-  ["Studio", "review", "Review captures", "docs/viewer-review.md"],
-  ["Studio", "motion-review", "Compare movement", "docs/motion-review.md"],
+  ["Studio", "lens-reference", "Offline lens tests", "docs/engineering/lens-reference.md"],
+  ["Studio", "quality-plan", "Quality presets", "docs/engineering/quality-plan.md"],
+  ["Studio", "import", "Import report", "docs/engineering/import-report.md"],
+  ["Studio", "review", "Review captures", "docs/engineering/viewer-review.md"],
+  ["Studio", "motion-review", "Compare movement", "docs/engineering/motion-review.md"],
   ["Project", "roadmap", "Production roadmap", "docs/roadmap.md"],
-  ["Project", "phase-review", "Phase 1 and 2 review", "docs/phase-review.md"],
+  ["Project", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md"],
   ["Project", "qualification", "Acceptance tests", "docs/qualification.md"],
   ["Project", "progress", "Test log", "docs/progress.md"],
   ["Project", "contributing", "Contributing", "CONTRIBUTING.md"],
@@ -123,11 +132,20 @@ const esc = value => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").repl
 const route = id => id ? "docs/"+id+"/" : "docs/";
 
 const OPTIONAL_IDS = new Set([
- "roadmap", "phase-review", "qualification", "progress", "fire-research",
+ "measurements", "quality-plan", "finish-oracle", "roadmap", "phase-review", "qualification", "progress", "fire-research",
  "motion-review", "lens-reference", "review", "import", "game-review",
  "game-measure", "fire-review", "changes", "releases", "notices",
  "conduct", "security", "contributing"
 ]);
+
+const readingOrder = ['', 'starter', 'features', 'fit', 'agents', 'choose', 'glossary','observatory','make-meridian','tour','examples'];
+const reference = new Set(['api','recipes','errors','game-api','dev','devices','overview','integration','kit-check','import-support','flow','pyro','medium','gpu-particles']);
+const groups = ['Start here', 'Guides', 'Reference', 'Engineering record'];
+export const pages = sources.map(([group, id, label, file]) => [
+  groups[readingOrder.includes(id) ? 0 : OPTIONAL_IDS.has(id) || file.startsWith('docs/engineering/') ? 3 :
+    reference.has(id) || file.startsWith('engine/') ? 2 : 1], id, label, file,
+]).sort(([ga,a],[gb,b]) => groups.indexOf(ga) - groups.indexOf(gb) ||
+  (ga === groups[0] ? readingOrder.indexOf(a) - readingOrder.indexOf(b) : 0));
 
 function builtRevision() {
  if (existsSync("tools/revision.txt")) {
@@ -525,6 +543,7 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
     "# RaySynapse — Complete API Digest and Starter Recipes",
     "",
     "Generated from public C++23 headers and compiled starter recipes. Browser rendering is WebGPU-only.",
+    "Read [the starter](docs/starter/index.md), [feature choices](docs/choose/index.md), [tier costs](docs/features/index.md) and [the glossary](docs/glossary/index.md).",
     "",
   ];
   if (existsSync("docs/api/index.md")) {
@@ -569,15 +588,18 @@ export function writeLlmsArtifacts(output, gameFrames = new Map(), rev = builtRe
   }
   const guidesList = [];
   const optionalList = [];
+  const referenceList = [];
   for (const [group, id, name, source] of pages) {
     if (id === "api" || id === "recipes") continue;
     const mdPath = route(id) + "index.md";
     const desc = firstSummaryLine(readFileSync(source, "utf8"), `${group} — ${name}`);
     const entry = `- [${name}](${mdPath}): ${desc}`;
-    if (OPTIONAL_IDS.has(id)) optionalList.push(entry);
+    if (group === "Engineering record") optionalList.push(entry);
+    else if (group === "Reference") referenceList.push(entry);
     else guidesList.push(entry);
   }
   llms.push("", "## Guides", ...guidesList);
+  llms.push("", "## Reference", ...referenceList);
   llms.push("", "## Optional", ...optionalList);
   writeFileSync(output + "/llms.txt", llms.join("\n") + "\n");
 }
@@ -592,7 +614,7 @@ export function collectMarkdownLinks(markdown) {
 }
 
 // Unpacked verbatim from the pinned release archive raysynapse-<version>-web.zip under out/site/viewer/.
-// Its 15 unresolved relative links (examples/* and docs/last-coal-plan.md) are repository-root provenance
+// Its 15 unresolved relative links (examples/* and docs/engineering/last-coal-plan.md) are repository-root provenance
 // pointers from NOTICES.md rather than generated site guide copies.
 export const EXCLUDED_SITE_MD = new Set(["viewer/NOTICES.md"]);
 

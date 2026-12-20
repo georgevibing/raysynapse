@@ -5,14 +5,14 @@ The rangefinder is generated locally from its model script.
 ## OPEN panel
 
 - **Source** [light-panel.mjs](light-panel.mjs), original RaySynapse contributor work under [MIT](../../LICENSE), 19 December 2026. A hand-coded 5 × 7 letter grid and outline, no fonts or downloaded assets.
-- **Use** [Convert the sign](../../docs/import-report.md#keep-the-lettering-on-a-glowing-sign) to generate a local `open.glb`. At width 1 and strength 4, glTF Transform 4.5.1 produced SHA-256 `57895cb11e56a7534137ffcb2bea5ee065833232ba3867d93574999234a0322d`. The two-by-two colour test is generated in memory. No artwork is bundled with the player.
+- **Use** [Convert the sign](../../docs/engineering/import-report.md#keep-the-lettering-on-a-glowing-sign) to generate a local `open.glb`. At width 1 and strength 4, glTF Transform 4.5.1 produced SHA-256 `57895cb11e56a7534137ffcb2bea5ee065833232ba3867d93574999234a0322d`. The two-by-two colour test is generated in memory. No artwork is bundled with the player.
 
 ## Meridian plate
 
 - **Source** [meridian.py](meridian.py), original RaySynapse contributor work under [MIT](../../LICENSE), 18 December 2026.
 - **Method** Blender 5.1 primitives, editable lettering with the built-in typeface and a procedural normal field made with Blender's bundled NumPy. No downloaded inputs.
-- **Use** [Compare generated tangents with Blender](../../docs/import-report.md#try-the-meridian-plate) on ordinary and mirrored UVs. The optional generator writes `Meridian.blend`, `wave.png`, `authored.glb`, `generated.glb` and `framed.glb` into a new local directory. These files stay outside the player.
-- **Camera** On 19 December 2026 the generator added an original parented perspective view with roll to `framed.glb` for the [camera check](../../docs/import-report.md#check-a-blender-camera). Same licence and inputs.
+- **Use** [Compare generated tangents with Blender](../../docs/engineering/import-report.md#try-the-meridian-plate) on ordinary and mirrored UVs. The optional generator writes `Meridian.blend`, `wave.png`, `authored.glb`, `generated.glb` and `framed.glb` into a new local directory. These files stay outside the player.
+- **Camera** On 19 December 2026 the generator added an original parented perspective view with roll to `framed.glb` for the [camera check](../../docs/engineering/import-report.md#check-a-blender-camera). Same licence and inputs.
 - **Test inputs** SHA-256 of `wave.png` was `6e191ee034c2ff907981d59843aee8e4438e492eb1ea88db321b25e327e9ef9a`. Small floating-point differences on untextured parts can change GLB hashes between exports.
 
 ## Hero asset

@@ -6,6 +6,8 @@ Create a small project with your own animated model moving on screen. It include
 
 ![A robot on a tiled floor under a blue sky, with a greeting and the key list in the corner. Captured from the Windows player.](starter.png)
 
+Use the [setup instructions](#what-you-need) if this is your first build. Then [choose your features](../../docs/choose.md), [build Meridian](../../docs/meridian.md) or [explore the other examples](../../docs/examples.md). See the [API and pair restrictions](../../docs/game-api.md) for a loop of your own.
+
 ## Create and run
 
 From a RaySynapse checkout:

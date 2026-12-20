@@ -8,13 +8,26 @@ export function home() {
 <button class="menu" aria-label="Menu" aria-expanded="false" aria-controls="links">${icon('menu')}</button>
 </header>
 <main id="main">
+<section class="start-game" aria-labelledby="product">
+<div class="start-copy"><span class="micro">Windows D3D12 &nbsp; / &nbsp; Browser WebGPU</span>
+<h1 id="product">RaySynapse</h1>
+<p>RaySynapse is an MIT-licensed C++23 renderer for real-time games. You own the game loop and ship the same scene, code and Slang shaders to Windows Direct3D 12 and browser WebGPU. The starter includes an animated character, input, lighting and live saves.</p>
+<p class="prereqs">From a current checkout with Node 24 and the platform tools installed</p>
+<pre><code>./dev new ../my-game
+cd ../my-game
+./dev</code></pre>
+<nav aria-label="Start here"><a class="btn orange" href="docs/starter/">Make a game ${icon('arrow')}</a>
+<a href="docs/features/">Feature matrix</a><a href="docs/fit/">Is it right for you?</a><a href="docs/agents/">Use an AI agent</a></nav></div>
+<figure><img src="media/meridian-webgpu.png" width="1280" height="720" alt="The player approaching the mountain observatory">
+<figcaption>Meridian · WebGPU &nbsp; <a href="docs/observatory/">Compare the Windows capture ${icon('arrow')}</a></figcaption></figure>
+</section>
 <section id="worlds" aria-label="World showcase" class="hero">
 <div class="landscape">
 ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown'}" src="media/${id}${i?'-thumb':''}.webp" ${i?'data-':''}srcset="media/${id}-small.webp 960w, media/${id}.webp 1920w" sizes="(max-width: 580px) 100vw, (max-aspect-ratio: 1/1) 160vw, 100vw" fetchpriority="${i?'low':'high'}" alt="${alt}" aria-hidden="${!!i}">`).join('')}
 </div>
 <div class="intro">
 <a href="${release}" class="micro eyebrow"><span class="dot"></span>Open source <span>/</span> v${version}</a>
-<h1>RaySynapse</h1>
+<h2 class="world-title">World flights</h2>
 <p>A C++23 renderer for real-time 3D games. <br>Direct3D 12 on Windows. WebGPU in the browser.</p>
 <div class="actions">
 <a href="docs/" class="btn orange">Get started ${icon('arrow')}</a>
@@ -83,7 +96,7 @@ ${[['render','Frame preparation','Turn a scene and camera into ordered draws.'],
 </div></section>
 <section class="start">
 <div class="micro section-label">MIT licensed</div><h2>Make your first frame<span>.</span></h2>
-<div class="actions"><a class="btn orange" href="docs/#build-your-first-frame">Build the example ${icon('arrow')}</a>
+<div class="actions"><a class="btn orange" href="docs/tour/#build-your-first-frame">Build the example ${icon('arrow')}</a>
 <a class="btn" href="${repo}">${icon('git')} View source</a></div>
 </section>
 </main>

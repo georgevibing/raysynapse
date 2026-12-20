@@ -90,7 +90,19 @@ A change to any of these selects a different file, so a shader edit or driver up
 
 A cache problem never prevents rendering. A pipeline that fails to compile still throws as it does without the cache.
 
+## Check it
+
+The [file tests](../engine/device/d3d12/cache-tests.cpp) cover hashing, replacement, corruption, limits and unusable paths without a GPU. A passing run prints `pipeline-cache: all checks passed`.
+
+The [hardware proof](../engine/device/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
+
+## Cost
+
+Caching can save repeated startup work. The first compilation still costs time.
+
 ## Limits
+
+Recreate an incompatible cache for the active adapter.
 
 - One entry holds at most 16 MiB. The directory holds at most 1,024 entries and 256 MiB, headers included. After each write the oldest written entries are removed first. Two processes writing together can exceed the limits until the next write.
 - Only files named like cache entries are removed. Use a separate directory anyway.
@@ -100,8 +112,4 @@ A cache problem never prevents rendering. A pipeline that fails to compile still
 - Files are read and written on the thread that creates the renderer. The first run takes extra time to save its entries.
 - Capture tools and debug layers can withhold or refuse blobs. Those builds fall back to normal compilation.
 
-## Check it
-
-The [file tests](../engine/device/d3d12/cache-tests.cpp) cover hashing, replacement, corruption, limits and unusable paths without a GPU. A passing run prints `pipeline-cache: all checks passed`.
-
-The [hardware proof](../engine/device/d3d12/cache-proof.cpp) builds real graphics and compute pipelines and checks the counters for misses, hits, changed state, damaged files and refused blobs. Give it a directory that contains the forward and culling shaders. Add `--debug` to run it with the Direct3D debug layer. It uses its own temporary directory.
+[Compiled example](../examples/kit-check/main.cpp) · [How this was measured](progress.md)

@@ -104,3 +104,13 @@ Set `Limits::maxTextureDimension2D` to fit the created device (default 8192, max
 [Three.js update ranges](https://threejs.org/docs/pages/BufferAttribute.html#updateRanges) and [Godot vertex regions](https://docs.godotengine.org/en/stable/classes/class_arraymesh.html#class-arraymesh-method-surface-update-vertex-region) illustrate partial buffer updates. RaySynapse records each range in the [scene revision history](../engine/render/scene.hpp). Each device reads its own [pending ranges](../engine/device/transport.cpp). The spare page protects the visible mesh during a multi-frame upload. It does not replace GPU synchronization.
 
 Native [frame slots](../engine/device/d3d12/slot.hpp) wait on [D3D12 fences](https://learn.microsoft.com/en-us/windows/win32/direct3d12/fence-based-resource-management) before staging memory is reused. [Map resources](../engine/device/map-budget.hpp) remain held through the last referencing submission. [WebGPU writes](https://www.w3.org/TR/webgpu/#dom-gpuqueue-writebuffer) copy the source bytes and run in queue order. Its [map registry](../engine/device/webgpu/map-scene.hpp) waits for submitted GPU work before releasing the reservation. Return to the browser event loop between frames.
+
+## Cost
+
+Budget resident pages, pending uploads and retired buffers together.
+
+## Limits
+
+Keep a usable lower level of detail until the replacement is ready.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)

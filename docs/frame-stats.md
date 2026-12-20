@@ -240,7 +240,13 @@ The [pacing tests](../engine/device/pacing-tests.cpp) use synthetic timestamps. 
 - HUD quads and batches. Read `device.displayStats()` for those.
 - GPU-driven packets, and frames that `Device::render` or `Device::renderTo` drops or rejects.
 
+## Cost
+
+Queries and readback add overhead. Collect a separate run without them.
+
 ## Limits
+
+Check timestamp availability before interpreting a zero.
 
 - Pass the same scene that built the renderer and device. Both devices copy `instanceRuns` at construction. Rebuild all three after changing it.
 - `Device::render` also requires the view at the current device size, and `Device::renderTo` at the size of its target. The collector cannot see either, so it checks only that each side is a whole number in range.
@@ -248,3 +254,5 @@ The [pacing tests](../engine/device/pacing-tests.cpp) use synthetic timestamps. 
 - `binds` counts the material-run callbacks. Each device sets one material table or bind group per callback.
 
 The [standalone tests](../engine/device/frame-stats-tests.cpp) use a real `Renderer` on empty, repeated and nonrepeated placements, hidden copies and disabled batching. They also cover every rejection with unchanged totals, the 2^53 bound, timing with an exception, and reset. The rejection controls include temporal and progressive sampling and instance buffers shorter or longer than the scene. A passing run prints `frame-stats: all checks passed`.
+
+[Compiled example](../examples/kit-check/main.cpp) · [How this was measured](progress.md)

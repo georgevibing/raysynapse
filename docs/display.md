@@ -236,3 +236,13 @@ These limits describe the forward Device. The `Hud` checks apply to both rendere
 - After a device error, recreate the device. See [lifetime and inputs](../engine/device/README.md#lifetime-and-inputs).
 
 The [CPU checks](../engine/device/hud-tests.cpp) cover layout, clipping, batching and validation. Compare a monitor in motion, a window resize and both backends on hardware before relying on a new setup.
+
+## Cost
+
+Extra display views and diagnostics consume GPU time.
+
+## Limits
+
+Check the actual display mode. Use SDR to compare ordinary screenshots.
+
+[Compiled example](../examples/model-viewer/main.cpp) · [How this was measured](progress.md)

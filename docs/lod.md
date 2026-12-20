@@ -124,3 +124,13 @@ Invalid vertices, indices, sections or settings throw `std::invalid_argument`. I
 Generation collapses edges in order of [quadric error](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf) and reuses existing vertices, so attributes are never averaged. Extra planes hold borders, seams and material boundaries in place. A collapse is rejected if it changes topology, turns a face too far, folds UVs or empties a section. Triangles with two corners at the same position appear only in level 0.
 
 After each level, the code measures the distance from every original position to nearby simplified faces. It retries twice with a tighter limit before giving up. The [tests](../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
+
+## Cost
+
+Extra mesh levels cost storage and reduce distant geometry work.
+
+## Limits
+
+Keep silhouettes compatible across levels to avoid popping.
+
+[Compiled example](../examples/lod/main.cpp) · [How this was measured](progress.md)

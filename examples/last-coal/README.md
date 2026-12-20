@@ -129,4 +129,4 @@ Both commands replay the original twelve seconds of input. To reproduce the curr
 
 The simulation occupies a local 0.8 × 1.6 × 0.8 metre grid. A strong crosswind can carry smoke beyond it. The wood is static. Exposed seams emit gas and the coals change brightness. The model approximates combustion and illumination. It cannot predict real temperatures, smoke exposure or fire spread. The [qualification log](../../docs/progress.md) distinguishes working examples from production-ready features.
 
-See [how the brazier is built](construction.md) and [the research and acceptance plan](../../docs/last-coal-plan.md).
+See [how the brazier is built](construction.md) and [the research and acceptance plan](../../docs/engineering/last-coal-plan.md).

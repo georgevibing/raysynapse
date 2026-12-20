@@ -51,7 +51,7 @@ Keep the first cut at zero. Avoid looking straight up or down. See [camera setti
 out/viewer/player/model-viewer.exe out/night-line/night-line.pack --stage examples/night-line/night-line.stage --studio --quality high --capture out/night.png
 ```
 
-Press **P** to pause or resume the staged clock and motes. The [review guide](../../docs/viewer-review.md) includes two repeatable camera moves. Use [marquee](marquee.json) to check bulb wobble. Use [fanlight](fanlight.json) to inspect the recessed joint above the sign after the cut and to compare the brass above the right grille on the way back.
+Press **P** to pause or resume the staged clock and motes. The [review guide](../../docs/engineering/viewer-review.md) includes two repeatable camera moves. Use [marquee](marquee.json) to check bulb wobble. Use [fanlight](fanlight.json) to inspect the recessed joint above the sign after the cut and to compare the brass above the right grille on the way back.
 
 ## Flip the counter sign
 
@@ -77,7 +77,7 @@ The optional counter take uses a seventh shadowed light under the trim. To see t
 
 Edit a copy of [night-line.stage](night-line.stage). The file uses metres in the pack's Y-up frame. Record one `view yaw pitch zoom azimuth` in radians with a zoom factor. Set directional RGB with `key`. Each `point` lists position, RGB candela, range and emitter radius. Use `shadow` for up to seven points with paged shadows. Each reserves six faces at five 256 px pages per face. `spin` takes a node name without spaces and a signed rate in degrees per second about its local Z axis. `fx` takes the projected plate centre followed by the emitter centre. Remove the line for unrelated geometry. These options belong to the example.
 
-For your own asset, use metre scale, apply transforms, supply normals and use one UV set per primitive. Export a binary glTF. Try the static GLB in the browser first and inspect the [import report](../../docs/import-report.md). For the staged player compile the GLB with `node engine/assets/compile.mjs input.glb out/custom.pack`. Pass the pack and a matching stage to the same executable. For web, serve the pair as `demo.pack` and `demo.stage` in a separate viewer build. A failed stage load can be bypassed by removing the query string.
+For your own asset, use metre scale, apply transforms, supply normals and use one UV set per primitive. Export a binary glTF. Try the static GLB in the browser first and inspect the [import report](../../docs/engineering/import-report.md). For the staged player compile the GLB with `node engine/assets/compile.mjs input.glb out/custom.pack`. Pass the pack and a matching stage to the same executable. For web, serve the pair as `demo.pack` and `demo.stage` in a separate viewer build. A failed stage load can be bypassed by removing the query string.
 
 ### Inspect the pendant and plate
 
@@ -91,7 +91,7 @@ The plate needs one visible opaque draw covering the entire 170 × 90 mm rectang
 
 Build the hall and viewer first. This example separates a paper ticket from its rigid brass clip. When the paper curls, the stock's printed lines follow the bend. Inspect the free edge and the shadow on the board. The close camera deliberately exposes shadow steps on the coupon.
 
-Use the same [Playwright and Chromium setup](../../docs/viewer-review.md#capture-the-railway-hall) as the measurement tool. The ink generator draws original text and lines with the two website fonts. It runs locally. Choose fresh paths for each build.
+Use the same [Playwright and Chromium setup](../../docs/engineering/viewer-review.md#capture-the-railway-hall) as the measurement tool. The ink generator draws original text and lines with the two website fonts. It runs locally. Choose fresh paths for each build.
 
 ```powershell
 $example = "examples/night-line"

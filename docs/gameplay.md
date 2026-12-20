@@ -194,3 +194,13 @@ ctest --test-dir out/gameplay -C Release -R engine-gameplay-tests --output-on-fa
 ```
 
 These checks run on the CPU. Inspect fades and motion on your target device before shipping.
+
+## Cost
+
+Keep transient event queues bounded in the update loop.
+
+## Limits
+
+Your game owns physics and input policy. Validate object handles after removal.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)

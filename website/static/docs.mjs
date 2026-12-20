@@ -73,3 +73,8 @@ function track() {
 }
 addEventListener("scroll",track,{passive:true});
 track();
+
+// The long first page moved to the examples tour. Preserve bookmarked sections.
+if (/\/docs\/(?:index\.html)?$/.test(location.pathname) && ["start-your-own-game","see-what-it-can-do","play-night-shift","rescue-buoys-in-tidal-relay","open-a-model","fly-through-a-world","build-your-first-frame","add-it-to-your-project","what-the-alpha-covers"].includes(location.hash.slice(1))) {
+  location.replace('tour/' + location.hash);
+}

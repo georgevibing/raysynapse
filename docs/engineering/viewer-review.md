@@ -1,10 +1,10 @@
 # Model viewer review CLI
 
-Portable Node 24 CLI (`examples/model-viewer/review.mjs`, zero third-party dependencies) for grading [model viewer](../examples/model-viewer/README.md) image captures, motion sequences, and per-frame GPU/CPU timing samples.
+Portable Node 24 CLI (`examples/model-viewer/review.mjs`, zero third-party dependencies) for grading [model viewer](../../examples/model-viewer/README.md) image captures, motion sequences, and per-frame GPU/CPU timing samples.
 
 ## Capture the railway hall
 
-Use the [Night Line](../examples/night-line/README.md) pack. The [measurement target](../examples/model-viewer/metrics/CMakeLists.txt) calls the viewer at a fixed 1672 by 941 with no interactive UI and waits after each draw. Chromium still renders into a canvas. This does not measure display pacing. Asset load and device setup are separate.
+Use the [Night Line](../../examples/night-line/README.md) pack. The [measurement target](../../examples/model-viewer/metrics/CMakeLists.txt) calls the viewer at a fixed 1672 by 941 with no interactive UI and waits after each draw. Chromium still renders into a canvas. This does not measure display pacing. Asset load and device setup are separate.
 
 Run the following in a Windows x64 PowerShell developer environment with Ninja, Slang and Emscripten on PATH. Use a test installation of Playwright with Chromium installed. Set `VIEWER_PLAYWRIGHT` to the absolute entry point of `@playwright/test` when it is outside this checkout. Only the test driver uses it.
 
@@ -23,7 +23,7 @@ node examples/model-viewer/review.mjs "$run/take/web-viewer.review.json" --compa
 
 ### Verify the mip inspector
 
-Use the players and variables above. [The panel](../examples/model-viewer/metrics/mip-panel.mjs) repeats one rectangular map at six scales and adds a masked copy and a single-level tile. It moves away and returns. Each tile centre must agree with the pinhole calculation to within one 8-bit code on both APIs.
+Use the players and variables above. [The panel](../../examples/model-viewer/metrics/mip-panel.mjs) repeats one rectangular map at six scales and adds a masked copy and a single-level tile. It moves away and returns. Each tile centre must agree with the pinhole calculation to within one 8-bit code on both APIs.
 
 ```powershell
 node "$tool/mip-panel.mjs" build "$run/panel"
@@ -34,7 +34,7 @@ foreach ($n in 1,4) {
 node "$tool/runner.mjs" @players @stage --out "$run/mip-timing" --mode timing --variants default,studio,debug7
 ```
 
-The timing check rejects an all-grey proof frame. Pick a visible textured surface before timing. Use the [colour key](finish.md#diagnostic-modes) to interpret the estimate.
+The timing check rejects an all-grey proof frame. Pick a visible textured surface before timing. Use the [colour key](../finish.md#diagnostic-modes) to interpret the estimate.
 
 ### Verify the normal inspector
 
@@ -48,17 +48,17 @@ Use `--mode preflight --samples 4` in a fresh directory for a timestamp check. T
 
 ### Switch quality in motion
 
-Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) web player with the hall, counter stage and sign rig. Use the Chromium setup above on RTX 4090 and a new output directory.
+Build the [counter](../../examples/night-line/README.md#flip-the-counter-sign) web player with the hall, counter stage and sign rig. Use the Chromium setup above on RTX 4090 and a new output directory.
 
 ```powershell
 node examples/model-viewer/review/quality-switch.mjs out/counter/web out/review-switch
 ```
 
-The [driver](../examples/model-viewer/review/quality-switch.mjs) opens the paused take at frame 35. It compares holding High with switching between High and Cinematic at the same camera times. Expect six matching images in each set and no new draw after a settled switch. Check the first differing pair under `high/` and `switch/` on failure. The check controls the source player's frame callback and requires an unminified build. Use the timing driver for performance.
+The [driver](../../examples/model-viewer/review/quality-switch.mjs) opens the paused take at frame 35. It compares holding High with switching between High and Cinematic at the same camera times. Expect six matching images in each set and no new draw after a settled switch. Check the first differing pair under `high/` and `switch/` on failure. The check controls the source player's frame callback and requires an unminified build. Use the timing driver for performance.
 
 ### Exercise a failed resize
 
-The [interactive viewer](../examples/model-viewer/web/quality.mjs) can keep drawing after a failed resize if the renderer restores the previous pipeline. To check the failure without exhausting device memory, prepare a separate host copy. This [probe](../examples/model-viewer/review/resize-probe.mjs) throws just before resizing the GPU pipeline to a width of 1184. The canvas has already changed size at that point. The normal viewer and renderer contain no injection switch.
+The [interactive viewer](../../examples/model-viewer/web/quality.mjs) can keep drawing after a failed resize if the renderer restores the previous pipeline. To check the failure without exhausting device memory, prepare a separate host copy. This [probe](../../examples/model-viewer/review/resize-probe.mjs) throws just before resizing the GPU pipeline to a width of 1184. The canvas has already changed size at that point. The normal viewer and renderer contain no injection switch.
 
 Use the same counter files and Playwright setup as above in PowerShell with Emscripten active. Start with new output directories.
 
@@ -71,11 +71,11 @@ node examples/model-viewer/review/resize.mjs out/probe-web/player out/review-fai
 node examples/model-viewer/review/resize.mjs out/counter/web out/review-normal regular
 ```
 
-The [route](../examples/model-viewer/review/resize.mjs) starts at frame 35, changes the viewport from 1280 × 720 to 1184 × 840 and continues the take. The probe must warn and fit the old image within the new window. The regular player must use the requested size. Check the portrait and return captures, paused resize, preset switch, cut, held W in free flight and return to the take. The test drives callbacks and saves screenshots. It does not measure pacing. Never distribute the probe build.
+The [route](../../examples/model-viewer/review/resize.mjs) starts at frame 35, changes the viewport from 1280 × 720 to 1184 × 840 and continues the take. The probe must warn and fit the old image within the new window. The regular player must use the requested size. Check the portrait and return captures, paused resize, preset switch, cut, held W in free flight and return to the take. The test drives callbacks and saves screenshots. It does not measure pacing. Never distribute the probe build.
 
 ### Check a live replacement
 
-Build the [counter](../examples/night-line/README.md#flip-the-counter-sign) and [curled ticket](../examples/night-line/README.md#bend-the-ticket). Start with a web player copy containing the hall, counter stage and counter rig. Use the same Playwright setup as above and a fresh output directory.
+Build the [counter](../../examples/night-line/README.md#flip-the-counter-sign) and [curled ticket](../../examples/night-line/README.md#bend-the-ticket). Start with a web player copy containing the hall, counter stage and counter rig. Use the same Playwright setup as above and a fresh output directory.
 
 ```powershell
 node examples/model-viewer/review/reload.mjs --player out/counter/web --stage examples/night-line/ticket.stage --rig out/ticket/arc/ticket.rig --out out/review-reload
@@ -83,11 +83,11 @@ node examples/model-viewer/review/reload.mjs --player out/counter/web --stage ex
 
 The check serves the player locally and intercepts the replacement files in memory. It checks the original paused sign after a malformed rig, then changes to one playing clip and back to three without a page refresh. It records the adapter, four UI captures and a pair of clean frames. Look for an unchanged paused frame after refusal. Use actual hardware for review.
 
-On Windows launch the counter using **copies** of the stage and rig. Pause the take, truncate only the copied rig and press **U**. The title should report a failure and **J/L** should still work. Replace both copies with the ticket files and press **U** again. Press **T** to watch the ticket. Leave the ticket stage in place and restore only the counter rig. The surface draw no longer exists, so **U** must refuse the pair. Restore the matching stage too, reload and use **M** to blend. See [the results](progress.md#live-asset-replacement).
+On Windows launch the counter using **copies** of the stage and rig. Pause the take, truncate only the copied rig and press **U**. The title should report a failure and **J/L** should still work. Replace both copies with the ticket files and press **U** again. Press **T** to watch the ticket. Leave the ticket stage in place and restore only the counter rig. The surface draw no longer exists, so **U** must refuse the pair. Restore the matching stage too, reload and use **M** to blend. See [the results](../progress.md#live-asset-replacement).
 
 ### Check a moving actor
 
-Build the [counter sign](../examples/night-line/README.md#flip-the-counter-sign) and use the same measurement players. In PowerShell keep the output folders fresh.
+Build the [counter sign](../../examples/night-line/README.md#flip-the-counter-sign) and use the same measurement players. In PowerShell keep the output folders fresh.
 
 ```powershell
 $counter = @("--pack", "out/night-line/night-line.pack", "--stage", "examples/night-line/counter.stage", "--rig", "out/counter/counter.rig", "--route", "take")
@@ -97,11 +97,11 @@ node "$tool/rig-bounds.mjs" "$run/flip/web-viewer-capture/frames.json"
 node "$tool/runner.mjs" @players @counter --mode timing --variants default,viewer --out "$run/flip-time"
 ```
 
-The [checker](../examples/model-viewer/metrics/rig-bounds.mjs) tests every row, including ticks without pictures. A negative overflow is space inside the scene bounds. It reports the first excessive excursion or change to the model box or shadow fit. Exit 1 means a failed control and 2 means invalid input. Rebuild and capture again if the rig fields are missing. Check contact and moving shadow quality separately. The camera take plays the first clip. Use the actual viewer for interactive clip changes.
+The [checker](../../examples/model-viewer/metrics/rig-bounds.mjs) tests every row, including ticks without pictures. A negative overflow is space inside the scene bounds. It reports the first excessive excursion or change to the model box or shadow fit. Exit 1 means a failed control and 2 means invalid input. Rebuild and capture again if the rig fields are missing. Check contact and moving shadow quality separately. The camera take plays the first clip. Use the actual viewer for interactive clip changes.
 
 For a timed camera take, add `--route take` to both runner commands. The ordinary 60 warmup and 360 measured ticks include both cuts. Use `--route take --mode capture --frames 601 --variants viewer --capture-at 0,96,193,194,195,385,386,387,600` for selected stills. The driver advances both players at 60 Hz. Tick 194 is authored frame 97. It independently checks the shader inputs, submitted eye and direction, stage time and cut resets without forcing manual cuts. A take cannot use `--poses`. The two independent preflight pairs still use orbit views to change the light or clock separately from the camera.
 
-Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](qualification.md) open.
+Choose a fresh output directory for each run. **default** disables history and finishing. **studio** enables temporal sampling alone as a control. **viewer** matches the ordinary Studio toggle. **cinema** is an additional warm grade test, separate from a qualified preset. Run `--mode capture --frames 120 --route light` in a fresh directory for a moving key. Avoid timing during captures or builds. Keep both failed and passing controls. The hardware driver checks for an RTX 4090, required counters, active lighting and time, and expected frame dimensions. A numerical pass leaves the [rest of qualification](../qualification.md) open.
 
 ### Locate a browser submission spike
 
@@ -126,13 +126,13 @@ $report.trials[0].spikes.cpuMs.neighbors | Format-Table
 $report.trials[0].clocks.queue
 ```
 
-The [reader](../examples/model-viewer/metrics/spikes.mjs) checks the camera route, timestamps, trial order, summaries and frame counts. It reports CPU submission, completion and available GPU peaks separately. `frameIndex` counts from the start of the file, `measuredIndex` from the end of warmup. Both start at zero. Inspect the two frames either side, all tied indices and the list above 33 ms. Check pass times and bytes before attributing a spike to a queue call.
+The [reader](../../examples/model-viewer/metrics/spikes.mjs) checks the camera route, timestamps, trial order, summaries and frame counts. It reports CPU submission, completion and available GPU peaks separately. `frameIndex` counts from the start of the file, `measuredIndex` from the end of warmup. Both start at zero. Inspect the two frames either side, all tied indices and the list above 33 ms. Check pass times and bytes before attributing a spike to a queue call.
 
 If a run is incomplete, keep its evidence and rerun into a fresh directory. An absent measurement has no inferred value. Queue counters flagged as unalignable need a new trace. GPU timestamps give durations. Hardware clock frequency and a common wall-clock origin require separate evidence.
 
 ### Find a one-frame flash
 
-Capture both players on the same route. Allow about 2.5 GiB for the two lossless sequences. The [comparison tool](../examples/model-viewer/metrics/compare.mjs) uses the existing `pngjs` development dependency.
+Capture both players on the same route. Allow about 2.5 GiB for the two lossless sequences. The [comparison tool](../../examples/model-viewer/metrics/compare.mjs) uses the existing `pngjs` development dependency.
 
 ```powershell
 node "$tool/runner.mjs" @players @stage --out "$run/flight" --route take --mode capture --frames 601 --variants viewer
@@ -145,7 +145,7 @@ Only a complete paired capture works. The tool checks the recorded route, submit
 
 ### Measure the illuminated sign
 
-Use the same PowerShell variables and the [fixed route](../examples/night-line/marquee.json). Install NumPy and Pillow in a test environment for the offline measurement.
+Use the same PowerShell variables and the [fixed route](../../examples/night-line/marquee.json). Install NumPy and Pillow in a test environment for the offline measurement.
 
 ```powershell
 node "$tool/runner.mjs" @players @stage --out "$run/marquee" --mode capture --frames 120 --variants viewer --poses examples/night-line/marquee.json
@@ -153,11 +153,11 @@ python examples/night-line/centroid.py "$run/marquee/native-viewer-capture"
 python examples/night-line/centroid.py "$run/marquee/web-viewer-capture"
 ```
 
-The [diagnostic](../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. Use the [motion comparison](motion-review.md) to localize differences and check return poses. This route is now a regression test. Reserve new motion for sign-off.
+The [diagnostic](../../examples/night-line/centroid.py) compares 15 bulbs to their unjittered positions on the slow opening move. Inspect residual span, drift and the individual frames. Use the [motion comparison](motion-review.md) to localize differences and check return poses. This route is now a regression test. Reserve new motion for sign-off.
 
 ### Check the sign joint and return path
 
-Repeat the capture with the [fanlight route](../examples/night-line/fanlight.json). Keep the same pose file for both steps. The centroid script is calibrated for the marquee route only.
+Repeat the capture with the [fanlight route](../../examples/night-line/fanlight.json). Keep the same pose file for both steps. The centroid script is calibrated for the marquee route only.
 
 ```powershell
 $poses = "examples/night-line/fanlight.json"
@@ -223,7 +223,7 @@ Paths inside `manifest.json` resolve relative to the manifest directory. The CLI
 }
 ```
 
-Image entries accept a `.png` path, `{ "path": "frame.rgba", "width": W, "height": H }`, or in-memory `{ width, height, data }` when importing [review.mjs](../examples/model-viewer/review.mjs) directly.
+Image entries accept a `.png` path, `{ "path": "frame.rgba", "width": W, "height": H }`, or in-memory `{ width, height, data }` when importing [review.mjs](../../examples/model-viewer/review.mjs) directly.
 
 ## What to expect
 
@@ -260,7 +260,7 @@ Image entries accept a `.png` path, `{ "path": "frame.rgba", "width": W, "height
 
 ## Compare a surface correction
 
-Use the [stress rig and ink](../examples/night-line/README.md#check-the-difficult-bend) and the two measurement players above. The control and comparison files must match apart from comments and one `rig-surface` line. The runner checks actual activation, camera and motion and compares captured output through the timing entry before the warmed trials.
+Use the [stress rig and ink](../../examples/night-line/README.md#check-the-difficult-bend) and the two measurement players above. The control and comparison files must match apart from comments and one `rig-surface` line. The runner checks actual activation, camera and motion and compares captured output through the timing entry before the warmed trials.
 
 ```powershell
 $fixture = "examples/night-line"

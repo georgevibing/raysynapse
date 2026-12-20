@@ -1,10 +1,10 @@
 # Compare matched Night Line captures
 
-Use [motion_review.py](../examples/night-line/motion_review.py) to locate player differences on the [120-frame marquee route](../examples/night-line/marquee.json). It reads lossless player PNGs with Python, NumPy and Pillow. No GPU is required. It reports display-space differences only. [Qualification](qualification.md) still requires motion review, independent routes, linear references and hardware timings.
+Use [motion_review.py](../../examples/night-line/motion_review.py) to locate player differences on the [120-frame marquee route](../../examples/night-line/marquee.json). It reads lossless player PNGs with Python, NumPy and Pillow. No GPU is required. It reports display-space differences only. [Qualification](../qualification.md) still requires motion review, independent routes, linear references and hardware timings.
 
 ## Run the comparison
 
-From the checkout use two complete capture folders from the [metrics runner](../examples/model-viewer/metrics/runner.mjs). Include every numbered 8-bit RGB or RGBA PNG starting at `0.png`, plus `frames.json`. Keep the runner’s `summary.json` and parent `inputs.json` for digest, route, stage and pack checks.
+From the checkout use two complete capture folders from the [metrics runner](../../examples/model-viewer/metrics/runner.mjs). Include every numbered 8-bit RGB or RGBA PNG starting at `0.png`, plus `frames.json`. Keep the runner’s `summary.json` and parent `inputs.json` for digest, route, stage and pack checks.
 
 ```sh
 python -m unittest examples/night-line/test_motion_review.py

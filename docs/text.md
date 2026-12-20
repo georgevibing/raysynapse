@@ -59,3 +59,13 @@ Sizes run from 4 to 512 pixels. The sheet is one byte per pixel and grows from 1
 Only load fonts you ship. Damaged files are rejected with `std::invalid_argument` and the parser was run against thousands of damaged fonts, but it is not a sandbox for files from players. Check each font's license before you include it.
 
 The older [cell font](display.md#hud-over-the-hdr-pipeline) `hud.text` still works for pixel fonts.
+
+## Cost
+
+Font atlases and glyph geometry use memory per loaded face.
+
+## Limits
+
+Include glyphs for each supported script and check the fallback face.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)

@@ -197,15 +197,6 @@ When the whole application compiles and links with `-pthread`, each stream start
 - An empty path, a null buffer, no sources, or a zero byte limit or chunk size throw `std::invalid_argument` at the call without changing the stream.
 - If `threaded()` is false and `fallback()` is not empty, loads still complete in `poll()`.
 
-## Limits
-
-- Each stream holds one running and one queued job. Use one stream per independent load.
-- A cooperative decode is a single step on your thread, so a large pack makes one long frame. Cooperative file loads also hold the whole file until decode finishes. The worker streams files without that copy.
-- Cancellation takes effect at the next read of up to 8 MiB or the next `CancelScope::check()`. Validation passes after a read and host code without checks run to completion. Destroying a stream cancels its work and waits for that point.
-- The decode callable must be copyable. Views it captures must refer to storage that outlives the job.
-- Call stream methods from one thread. Bytes in a `Source` must not change while it is queued.
-- Path overloads, pack formats and limits are unchanged.
-
 ## Test it
 
 The [stream test](../engine/assets/stream-tests.cpp) compares byte and file loads, rejects truncated and trailing data, checks bounded cooperative steps, stale replacement, scoped cancellation, decoder ownership, byte limits and failed loads that keep the running scene, and runs the worker cases when threads exist. The [actor byte test](../engine/animation/byte-tests.cpp) does the same for `appendActor`.
@@ -215,3 +206,20 @@ cmake -S engine -B out/standalone-assets -G Ninja -DENGINE_BUILD_ASSETS=ON -DENG
 cmake --build out/standalone-assets
 ctest --test-dir out/standalone-assets -R "engine-(stream|rig-byte)-tests" --output-on-failure
 ```
+
+## Cost
+
+Budget the old and new content until the replacement finishes.
+
+## Limits
+
+Keep drawing a loading state until the new scene is ready.
+
+- Each stream holds one running and one queued job. Use one stream per independent load.
+- A cooperative decode is a single step on your thread, so a large pack makes one long frame. Cooperative file loads also hold the whole file until decode finishes. The worker streams files without that copy.
+- Cancellation takes effect at the next read of up to 8 MiB or the next `CancelScope::check()`. Validation passes after a read and host code without checks run to completion. Destroying a stream cancels its work and waits for that point.
+- The decode callable must be copyable. Views it captures must refer to storage that outlives the job.
+- Call stream methods from one thread. Bytes in a `Source` must not change while it is queued.
+- Path overloads, pack formats and limits are unchanged.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)

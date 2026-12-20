@@ -1,5 +1,9 @@
 # Volumetric fog and light shafts
 
+**Fog is off** because beams broaden during a pan. In `raster.hpp` replace the last High entry in `levels` with `{2048, .15f, true, 4, 1024, 80, 8, .01f}`. Use `16` instead of `8` for cheaper, wider cells. The last number is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 A photometric `gpu::Pipeline` can fill the view with a participating medium: haze over a town, a layer of mist in the streets, dust in a shaft of sun through a slit roof. The sun lights it through the same shadows the surfaces use, so beams appear where the sun gets in and nowhere else. Local lights and the ambient light light it too. Surfaces, the sky and transparent surfaces are dimmed and lit by the fog in front of them. It runs on D3D12 and WebGPU from the same calls and is off by default.
 
 ## Turn it on
@@ -100,28 +104,9 @@ In the scene pass every photometric surface program reads the integrated volume 
 
 Orthographic cameras are supported: the grid then spans the camera's box with slices along its axis. Each render target keeps its own fog history; the window's is never reprojected into a target.
 
-### Choosing this method
-
-The froxel volume follows [Wronski 2014](https://bartwronski.files.wordpress.com/2014/08/bwronski_volumetric_fog_siggraph2014.pdf) and [Hillaire 2015](https://www.ea.com/frostbite/news/physically-based-unified-volumetric-rendering-in-frostbite) (energy-conserving integration of each slice, `S·(1 − T)/σ`). The shipped [Godot volumetric fog](https://github.com/godotengine/godot/blob/master/servers/rendering/renderer_rd/shaders/environment/volumetric_fog_process.glsl) uses the same structure: power-curve slices, a 16-entry jitter, one sun shadow tap per froxel, history mixed by a constant and front-to-back accumulation. This one adds a neighbourhood limit on the history.
-
-The alternative compared was a per-pixel ray march in the style of [Bevy's volumetric fog](https://github.com/bevyengine/bevy/blob/main/crates/bevy_pbr/src/volumetric_fog/volumetric_fog.wgsl): sharper shafts, but its cost grows with pixels times steps for every light, and transparent surfaces need a second march. A froxel grid costs the same for any number of surfaces and transparent layers and runs at a fixed resolution, which keeps the frame cost predictable. Its price is resolution: lighting changes faster than a froxel are blurred.
-
 ## Cost
 
-Indicative D3D12 GPU times on an RTX 4090 at 1672 × 941 from `kit-check --fog-cost` (median of 300 frames, sun only, a small room):
-
-| Grid | Froxels | Frame GPU time | Added |
-|---|---|---|---|
-| No `fogTile` | – | 0.165 ms | – |
-| Tile 16, fog empty | 105 × 59 × 64 | 0.165 ms | 0 |
-| Tile 16 × 64 | 105 × 59 × 64 | 0.219 ms | 0.05 ms |
-| Tile 8 × 64 | 209 × 118 × 64 | 0.270 ms | 0.11 ms |
-| Tile 8 × 128 | 209 × 118 × 128 | 0.390 ms | 0.23 ms |
-| Tile 4 × 64 | 418 × 236 × 64 | 0.650 ms | 0.49 ms |
-| Tile 8 × 64 with three sun cascades | 209 × 118 × 64 | 0.338 ms | 0.11 ms |
-| Tile 8 × 64, a cut every frame | 209 × 118 × 64 | 0.318 ms | 0.15 ms |
-
-The last row is the frame after a cut, which takes 8 samples per froxel: 0.05 ms more than a frame with history. More local lights in a cluster add to the inject pass. The first frame with fog allocates the shared buffers, a few milliseconds on the CPU clock.
+On the RTX 4090 tile 16 adds about 0.05 ms at 1672 × 941 with 64 slices.
 
 **Memory.** Each froxel is 8 bytes. One sample buffer and one integrated volume are shared by all views, sized to the largest grid. Each view that keeps fog history (the window and each render target) adds two history buffers, made on its second fogged frame without a cut, the first that can reuse them. A view drawn once, or cut every frame, holds none. At 1672 × 941 with tile 8 and 64 slices a buffer is 12.6 MB: 50.5 MB for the window, 25.3 MB more per target of the same size drawn every frame. Tile 16 is a quarter of that.
 
@@ -146,6 +131,8 @@ These are refused when the pipeline is created, naming both settings:
 
 ## Limits
 
+Beam edges soften when you pan. Use a smaller tile if the storage budget permits or turn fog off.
+
 - **Resolution.** A shaft edge is as wide as a froxel at that depth: 1.5 froxels from 10% to 90% was measured, centred on the slit's edge within 1 pixel. Light leaks past a shadow by up to one froxel across and one slice deep. Measured: one froxel outside a shaft's edge the fog is below a millionth of the beam. In front of a wall that hides a paged light 2 m behind it, the fog is 6–7% of what it would be unshadowed, all of it gathered by the slice the wall cuts through, and within that slice's unshadowed in-scatter.
 - **Accuracy near a light.** A light's halo is within 10% of single scattering at 0.5 m to 2 m from it, but only just at 2 m: 9.7% with history and 10.0% on the first frame after a cut, against a 10% limit. Expect up to that much nearer the edge of a halo.
 - **Motion.** While the camera pans, each frame's history is resampled, which softens beam edges: 3 frames after a 5 cm/frame orthographic pan stopped, a beam edge was still 16.6 SDR codes from the settled image against a 2-code limit. Panning in whole froxels it is 1.5 codes, so this is the resampling. A sharper Catmull-Rom history filter reduced it to 12.5 and was not kept. This is why the starter leaves fog off. Moving occluders without a cut leave light for up to the 11-neighbour limit; a cut clears it in one frame.
@@ -154,10 +141,12 @@ These are refused when the pipeline is created, naming both settings:
 - **Ambient.** The environment is scattered as one mean colour, without occlusion.
 - **Exposure.** Fog in front of the sky raises the meter, which changes automatic exposure as it should.
 
-## Check it
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#fog-103)
 
-[kit-check](../examples/kit-check/README.md#volumetric-fog) runs the measured checks on both backends: `kit-check <new folder> --fog --debug` then `node examples/kit-check/check.mjs --fog <folder>`, or `--fog --web <player folder> <new folder>` in Chromium. Add `--games` to both to move `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does. With a still centre, the stability, render target and resize checks also fail with fog off, through a flicker of sun-map stripes in the scene's own history ([parked](roadmap.md#parked-issues)); the run reports the fog's figures away from it beside them. The pan fails in both runs (see [Limits](#limits)). The CPU tests in [fog-tests.cpp](../engine/device/fog-tests.cpp) check the slice spacing and the column integration against closed forms.
+### Choosing this method
 
-The grader reports the recorded value and the frozen limit for stability, pan, target and resize separately. A smaller error can still miss the limit. The command exits nonzero while any miss remains and calls out regressions separately. Use the same backend and `--games` setting for comparisons. Capture older browser runs again to include the backend tag.
+[Technical notes](engineering/measurements.md#fog-103)
 
-See also [weather](weather.md) for sprite and per-draw fog, [volume transport](medium.md) for the reference math, and the [forward Device's fog](forward.md).
+### Check it
+
+[Technical notes](engineering/measurements.md#fog-157)

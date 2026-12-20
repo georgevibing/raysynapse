@@ -1,6 +1,6 @@
 # WebGPU colour and bloom probe
 
-Run a 21 × 16 diagnostic on an RTX 4090 to measure the [display curve](../../../engine/device/shaders/display.slang) and the [resolve shader's local glow](../../../engine/device/shaders/resolve.slang). Use the [oracle](../../../docs/finish-oracle.md) to compare the results with the intended supersampled response. This example does not change the renderer or install controls in the viewer.
+Run a 21 × 16 diagnostic on an RTX 4090 to measure the [display curve](../../../engine/device/shaders/display.slang) and the [resolve shader's local glow](../../../engine/device/shaders/resolve.slang). Use the [oracle](../../../docs/engineering/finish-oracle.md) to compare the results with the intended supersampled response. This example does not change the renderer or install controls in the viewer.
 
 ## Run it
 
@@ -57,7 +57,7 @@ Check `offsetBounds` before choosing a grid. Its 32 positions and non-aligned wi
 
 ## Bloom pyramid
 
-[pyramid.mjs](pyramid.mjs) is the schema-3 probe of `BloomFilter::pyramid`: the engine's D3D12 pyramid through [pyramid/native.cpp](pyramid/native.cpp), or the same shaders in Chromium. See [schema 3](../../../docs/finish-oracle.md#schema-3-the-bloom-pyramid).
+[pyramid.mjs](pyramid.mjs) is the schema-3 probe of `BloomFilter::pyramid`: the engine's D3D12 pyramid through [pyramid/native.cpp](pyramid/native.cpp), or the same shaders in Chromium. See [schema 3](../../../docs/engineering/finish-oracle.md#schema-3-the-bloom-pyramid).
 
 ## Measured baseline on 18 December 2026
 

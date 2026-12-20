@@ -1,5 +1,9 @@
 # Bounce light across a room
 
+**Panel lighting is off** because missing dividers leak light and coarse contact can jump. There is no tier field for it. In `raster.hpp`, in `prepared`, replace `q.shaders = looks::shaders;` with `q.indirectSurfaces = true;`, start the `single` expression with `q.indirectSurfaces ||` and remove the `if constexpr (!switchQuality)` block in `select` to keep one map. In `frame` replace `fx.indirect = fx.bounceRadius = 0;` with `fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;`. Add `engine_stage_indirect_light(game)` in CMake. Remove the `choose` calls for keys 2 and 3 in `main.cpp` and use plain materials without lobes. Supply opaque blockers and emitters with `pipeline.setIndirectSurfaces(walls);` before drawing. The same Quality and Effects assignments apply in your loop. Clear the list or set strength to zero. See [the working return build](../examples/meridian/create.mjs).
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 **Author light rectangles by hand** for every reflector, emitter and opaque divider. **Not with surface shaders, including the starter's toon, dissolve and wobble.** The starter cannot enable this feature while it registers those programs in `Quality::shaders`. Try it in District instead.
 
 A red wall in the sun can tint a white floor. A lamp can light a character after it leaves the picture. On a photometric raster [Pipeline](../engine/device/README.md#lighting-and-quality), describe the important surfaces with a few opaque rectangles. They reflect the sun, the built-in point and [local lights](many-lights.md), including spots. They can also emit their own light.
@@ -65,22 +69,18 @@ Each view shades the rectangle cells on the CPU, checks the sun and lamps agains
 
 **Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw.** Count each rectangle with any albedo or emission once as a source, even in darkness. Include black dividers in the last count. Moving a light cannot push a valid list over the limit. At the default grid 4, four sources alone fit, as does one source with 15 dividers. A fifth source in the first case or one more divider in the second throws `std::invalid_argument` naming `Effects::indirectGrid` before shading or submission. Retry the same list at a lower grid, register a smaller group with its blockers, or set strength or radius to zero. Never drop a required divider to fit.
 
-The **default-tier target remains 2.0 ms** at 1672 × 941, 1×. These indicative RTX 4090 D3D12 camera medians use 120 frames after 60 warmups. The off control took 0.054 ms and one wall took 0.119 ms at grid 4. A ceiling of 32 down-facing 0.30 m panels at 1 m missed the target badly before the cap.
-
-| Grid per axis | 32 panels before the cap | At the cap today |
-|---|---:|---:|
-| 2 | 9.71 ms | 8 panels, 0.754 ms |
-| 4 (default) | **38.4 ms** | 4 panels, 0.723 ms |
-| 8 | 154.8 ms | 2 panels, 0.796 ms |
-
-[Run the cost check](../examples/kit-check/README.md#indirect-light) with `--indirect-cost`. The 32-panel rows now check for refusal. These timings exclude CPU work, shader setup and presentation. Browser timing and production pacing remain open. The cap bounds visibility tests, without a frame-time guarantee. Each view repeats CPU work proportional to potential cells × (2 + local lights) × rectangles per frame. Fragment work grows with lit cells × rectangles.
-
 There are **zero extra passes and zero extra bytes per pixel** at 1080p. A draw needs 16 header bytes, 64 per rectangle and 32 per lit cell, at most 4,240 extra bytes (two sources at grid 8). The CPU reuses a vector containing a copy of the light list and this tail. The D3D12 upload can grow on first use. Both share the existing 4 MiB limit with light selection. On overflow increase tile size or reduce the list or grid. No new texture, descriptor, persistent history or readback is needed.
 
-At grid 4 on both backends, the sunlit red wall gave **21.8% mean RGB irradiance error within 1 m** (0.02–0.98 m, limit 30%). The mid strip alone (0.30–0.90 m) gave 7.33%. The first 0.02–0.29 m was 46.4% low. [Four bright scallops at contact, enlarged 4×](indirect-sun-4x.png) show where the cells become visible. The [turn test](progress.md#bound-indirect-light-work) also misses its 4-code limit at this edge. Avoid close contact shots with large sources.
+## Cost
 
-## Why rectangles
+At grid 2 and eight source panels the RTX 4090 camera took 0.754 ms at 1672 × 941.
 
-A screen-space gather could reuse the horizon depth walk and recover fine on-screen detail. It loses both the emitter and blockers outside the image. A sun map keeps the emitter in light space but has no receiver-to-emitter visibility. On the [kit check](../examples/kit-check/README.md#indirect-light) that gather returned 15.58% as much indirect light in the closed room as in the lit room. Explicit blockers brought that ratio to zero. The tradeoff is the extra geometry description.
+## Limits
 
-The area approximation follows [Bunnell, GPU Gems 2, chapter 14](https://developer.nvidia.com/gpugems/gpugems2/part-ii-shading-lighting-and-shadows/chapter-14-dynamic-ambient-occlusion-and). [Laine et al., Incremental Instant Radiosity](https://research.nvidia.com/sites/default/files/pubs/2007-06_Incremental-Instant-Radiosity/laine2007egsr_paper.pdf) use shadowed virtual point lights with cached visibility. For a small number of surfaces we can instead trace the short segments analytically. [OGRE-Next](https://raw.githubusercontent.com/OGRECave/ogre-next/master/Components/Hlms/Pbs/src/InstantRadiosity/OgreInstantRadiosity.cpp) samples diffuse colour and merges nearby virtual lights. [Q3Map2](https://raw.githubusercontent.com/id-Software/GtkRadiant/master/tools/quake3/q3map2/light_bounce.c) subdivides diffuse emitters. Fixed cells avoid a change of sample pattern as the viewer turns. No code or assets were imported.
+Register opaque dividers. Missing walls leak light and the contact strip can jump 64 codes against a target of four. Avoid moving blockers.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#indirect-light-68)
+
+### Why rectangles
+
+[Technical notes](engineering/measurements.md#indirect-light-80)

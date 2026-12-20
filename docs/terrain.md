@@ -1,5 +1,9 @@
 # Heightfield terrain
 
+**Terrain is game content.** A new game's level has no heightfield. Supply your own samples to `TerrainModel` and call `update` before synchronising Stage. No tier or Effects switch creates geometry. For layers reserve `engine::gpu::terrainLayersShader` in `q.shaders` in `raster.hpp`, stage `engine_stage_terrain_layers(game)` and call `pipeline.setTerrainLayers(groundMaterial, layers, terrain);`. A single ground material needs none of these. Steep slopes stretch planar textures.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 Use [`render::Terrain`](../engine/render/terrain.hpp) for ground that a game generates or loads as a grid of heights. It draws the grid in chunks whose detail follows the camera, answers height and ray queries on the surface it draws, and takes height and weight edits during play. The chunks are ordinary static draws, so sun cascades, shadow pages, 4× samples, render targets and Stage work with it unchanged.
 
 Walk over it in [Hills](../examples/hills/README.md): the robot climbs generated hills along a painted path and leaves tracks.
@@ -161,20 +165,7 @@ The program is a [host surface shader](shaders.md) staged under the reserved nam
 
 ## Cost
 
-Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail from 512 m down to 4 m, default settings.
-
-| | |
-|---|---|
-| Geometry on the GPU | Every slot is allocated at once: 256 slots × (1,221 vertices × 64 B + 7,680 indices × 4 B) = 19.1 MiB + 7.5 MiB = 26.6 MiB |
-| Memory on the CPU | 4.1 MiB: heights at 4 B a sample, error tables and the tree. Weights add 8 B a sample and a third more for the coarser levels |
-| Build | 17.5 ms in the release test, on the caller's thread. A `TerrainScene` or `TerrainModel` adds the slots' indices once |
-| Draws and triangles | Eye 2 m above the ground: 142 draws, 363,520 triangles. 30 m: 151 draws, 386,560. 300 m: 76 draws, 194,560 |
-| First view | Writes every shown chunk: 142 chunks, 10.6 MiB, 2.9 ms |
-| Walking | A metre's walk rewrites 0 or 1 chunk of 78,144 B. A still camera rewrites nothing |
-| Layer textures | Each layer's three maps go into three texture arrays that hold four layers, so one to four layers cost the same. 128 × 128 RGBA8 maps with mips: 1.0 MiB a material. The weight map is a texture of 4 B a sample, 1.0 MiB for Hills' 513 × 513. Plus 160 B of factors |
-| Layer uploads | `setTerrainLayers` sends all of it: 2.0 MiB for Hills; on D3D12 it waits for the copy, 11 ms for four 128² layers in the kit-check (indicative). `paintTerrainLayers` sends 4 B a sample and does not wait: 36 B for a Hills track. A new terrain or a changed weight map without layers sends nothing |
-| Layer program, GPU | Not measured. It samples the weight map once and each of up to four layers three times, 13 texture samples a pixel at most; a layer with no weight at a pixel is skipped |
-| GPU, indicative | 0.07 to 0.27 ms added at 1672 × 941 with four cascades on an RTX 4090, from 300 m up to 2 m up. Measured with `kit-check --terrain-cost` on a shared machine |
+Drawing the 1 km heightfield adds 0.07–0.27 ms at 1672 × 941 with four cascades on the RTX 4090.
 
 `update` reuses lists reserved at construction. Only rewritten chunks are sent: 78,144 bytes each at the default chunk of 32 quads. Indices never change.
 
@@ -199,11 +190,12 @@ Measured on the 1 km test terrain: 1,025 × 1,025 samples at 1 m with detail fro
 - **Layers with ray tracing, `computeBend`, `materialMaps`, `alternateRaster` or `atmosphere`.** A Pipeline that lists `terrain_layers` with any of them is refused at construction, naming them. More than four layered materials in one Pipeline is refused naming the fifth.
 - **Ambient occlusion and probes.** Layered terrain occludes other objects. Its custom surface receives no screen-space occlusion. Stock-material ground can receive it. Light probes on layered ground remain unverified.
 
-## How it was chosen
+## Limits
 
-- **Geometry clipmaps** (Losasso and Hoppe, *Geometry clipmaps: terrain rendering using nested regular grids*, SIGGRAPH 2004) keep a fixed set of nested grids around the viewer and fetch heights in the vertex shader. Memory is fixed and updates are incremental, but the vertex shader must read a height texture, and draw bounds follow the camera rather than the ground.
-- **CDLOD** (Strugar, *Continuous Distance-Dependent Level of Detail for Rendering Heightmaps*, Journal of Graphics, GPU, and Game Tools 14(4), 2009) selects quadtree nodes by distance and morphs vertices between levels in the vertex shader, which removes popping. It also displaces in the vertex shader from a height texture.
-- **Chunked LOD with skirts** (Ulrich, *Rendering Massive Terrains using Chunked Level of Detail Control*, SIGGRAPH 2002 course) builds each chunk's mesh up front and hides the cracks between levels with skirts.
-- **Shipped.** Godot's Terrain3D draws a clipmap mesh displaced by height textures in the vertex shader and blends layers from a control map. Unity's built-in terrain splits the heightmap into patches chosen by a pixel error and blends four layers per pass from RGBA splat maps.
+Layers stretch on steep slopes. There is no triplanar projection. Use a separate cliff mesh where necessary.
 
-RaySynapse uses a quadtree chosen by projected error, like Unity's patches and CDLOD's selection, with skirts from chunked LOD, and a fixed pool of chunk slots for clipmap-like fixed memory. Chunk vertices are written on the CPU when a slot takes a new chunk. That keeps the chunks ordinary static draws with true bounds: sun cascades and shadow pages cull casters per page without padding, the existing material path draws them on D3D12 and WebGPU without a new vertex stage, and the CPU queries match the drawn triangles exactly. The cost is CPU vertex writes on level changes, measured above, and popping bounded by the error limit instead of a morph. The weight map follows the four-channel splat map of Unity and the shipped engines.
+[Compiled example](../examples/hills/main.cpp) · [How this was measured](engineering/measurements.md#terrain-164)
+
+### How it was chosen
+
+[Technical notes](engineering/measurements.md#terrain-202)

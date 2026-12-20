@@ -1,6 +1,6 @@
 # Choose quality and use touch controls
 
-**19 December 2026 · adoption P1.3 · Experimental.** Start a [new game](../examples/starter/README.md) with `./dev` on Windows or `./dev --web` in the browser. The starter picks a quality level. You can override it at any time.
+Start a [new game](../examples/starter/README.md) with `./dev` on Windows or `./dev --web` in the browser. The starter picks a quality level. You can override it at any time.
 
 ## Windows
 
@@ -57,3 +57,13 @@ node examples/starter/review/reach.mjs ../my-game/dist/web out/browser-check chr
 The first checks 120 frames, three unavailable-device cases, two fingers at the C++ input boundary, cancellation, rotation and saved choices. The second compares preset sizes and checks visible movement. See [devices and browsers](devices.md) for hardware coverage and the [MacBook Air check](devices.md#check-another-device).
 
 On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape, walk in all eight directions, copy while moving, lift both fingers and switch apps. Reject a stuck direction, a double copy, unreadable text or a control under a screen cutout. Check Low and High. Record the device, browser, power mode and `JSON.stringify(game)`. Desktop touch simulation alone cannot establish mobile support.
+
+## Cost
+
+A lower pixel cap reduces view storage and fragment work.
+
+## Limits
+
+An unsupported WebGPU device stops before the payload download. Use a supported browser and adapter.
+
+[Compiled example](../examples/starter/template/main.cpp) · [How this was measured](progress.md)

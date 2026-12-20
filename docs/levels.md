@@ -135,3 +135,13 @@ level.clear(stage); // Removes the level's models and copies. Everything else on
 ```
 
 `bytes` is the file's content, owned by you. `readLevel` copies it, and the `Level` keeps the model packs so it can build again, about twice the packs in memory. `build` counts against the stage's [budgets](stage.md). If a load or spawn throws, for example `stage::Full`, everything the level had added is taken back before the exception passes on. Each model's copies are spawned one after another, so the renderer draws them in one run while they are all on screen. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+
+## Cost
+
+A new export costs import, upload and scene replacement. Keep source files available.
+
+## Limits
+
+GLB levels describe content. Your game owns behaviour. Re-export a missing file into levels/ and inspect the import report.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)

@@ -74,3 +74,13 @@ Three.js merges pending update ranges of one attribute in [`WebGLAttributes`](ht
 - `engine/device/tests.cpp` (`skinRanges`) covers the history footprint, multiple actors, adjacent and reversed ranges, lagging devices, retries, poisoned revisions in both orders, legacy revisions, rollback, history overflow, fragmentation and the topology guard.
 - `engine/animation/skin-range-tests.cpp` takes a rig pack path as its only argument. It appends two copies of that pack and checks real publication, rejected players, clearing after a legacy revision and the bounded history.
 - `engine/animation/import-tests.cpp` (`heldPose`) checks that `SkinCache` records the published actor range, that exact repeats leave the revision and history unchanged and that adjacent actors record consecutive ranges.
+
+## Cost
+
+Keep palettes and dynamic vertex ranges within the reserved capacity.
+
+## Limits
+
+Validate joint indices and keep a CPU skinning path for unsupported cases.
+
+[Compiled example](../examples/skin-probe/main.cpp) · [How this was measured](progress.md)

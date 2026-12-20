@@ -154,10 +154,11 @@ A driven player keeps its pose through `advance`, so Stage does not resample a c
 
 ## Cost
 
+Keep one controller per character and reuse its pose storage.
+
 - **Setup** allocates: building a graph triangulates 2D spaces and copies names, and each animator allocates pose buffers for its rig.
 - **Per update** nothing is allocated. The event list is reserved for the most markers one update can fire. A test counts allocations over 2,000 updates and in a 60 s step and finds none.
 - **Per character** the cost is a clip sample for each sample with weight in each playing state, twice during a transition, plus a blend over all joints for each layer and the IK chains.
-- **Measured** on one thread of the test PC: 1,000 characters with 48 joints, a three-state graph with a 1D space, root motion and one limb take about 5.8 ms per update in total, about 6 µs each. This was an indicative reading taken while other builds shared the computer. Run `engine-graph-tests --bench` from a release build to repeat it.
 
 ## Limits and recovery
 
@@ -169,12 +170,12 @@ A driven player keeps its pose through `advance`, so Stage does not resample a c
 - Player edits on a driven pose expire at the next `advance`, as with clips.
 - No retargeting, ragdolls, motion matching or inertialized transitions. Blend spaces use one parameter per axis.
 
-## How it was chosen
+## Limits
 
-- **Blending** follows [ozz-animation's BlendingJob](https://github.com/guillaumeblanc/ozz-animation/blob/master/src/animation/runtime/blending_job.cc): weighted sums with rotations flipped onto one hemisphere and normalized, per-joint mask weights, and additive layers that scale the rotation from identity.
-- **2D blend spaces** follow [Godot's AnimationNodeBlendSpace2D](https://github.com/godotengine/godot/blob/master/scene/animation/animation_blend_space_2d.cpp): a Delaunay triangulation, barycentric weights inside and the closest point on an edge outside. The alternative considered was gradient band interpolation (Johansen, *Automated Semi-Procedural Animation for Character Locomotion*, 2009, used by Unity's freeform blend trees). It needs no triangulation but costs O(n²) per evaluation and does not clamp outside the samples. The triangulation reproduces each sample exactly and is cheap with few samples.
-- **Transitions** are cross-fades that sample both states, with a held pose for interruptions, the approach of Unity's Mecanim and Godot's state machine. The alternative was inertialization (David Bollo, [*Inertialization: High-Performance Animation Transitions in Gears of War*](https://www.gdcvault.com/play/1025165/Inertialization-High-Performance-Animation-Transitions), GDC 2018), which evaluates only the destination and decays the offset. It is cheaper during a blend and handles interruptions more naturally, but it needs per-joint velocities and a tuned decay. The cross-fade gives the exact blend the tests check and is the familiar behavior. Inertialization is a reasonable follow-up.
-- **Two-bone IK** uses the law of cosines for the knee, then swings the limb onto the target and turns the bend plane toward the pole, as in Daniel Holden's [*Simple Two Joint IK*](https://theorangeduck.com/page/simple-two-joint) and ozz's [`IKTwoBoneJob`](https://github.com/guillaumeblanc/ozz-animation/blob/master/src/animation/runtime/ik_two_bone_job.cc). ozz also softens targets near full reach and blends the correction from identity by weight. RaySynapse clamps instead of softening and blends by weight the same way. CCD or FABRIK handle longer chains but iterate and do not give an exact, stable knee plane for a leg.
-- **Look-at** spreads the turn over a chain, each joint taking an equal share of what remains, clamped by a per-joint limit. ozz's [`IKAimJob`](https://github.com/guillaumeblanc/ozz-animation/blob/master/src/animation/runtime/ik_aim_job.cc) aims a single joint with no limits. Its [look-at sample](https://github.com/guillaumeblanc/ozz-animation/blob/master/samples/look_at/sample_look_at.cc) runs it over a chain from the head down to the spine, with a fixed partial weight for each joint and full weight for the last so the target is reached. The graph distributes the turn root first in equal shares and adds per-joint limits instead.
+Root motion is a requested displacement. Apply collision in your host and feed back the result.
 
-The contracts are tested in [graph-tests.cpp](../engine/animation/graph-tests.cpp) with a synthetic walker. Stage on both skinning paths is tested in [the Stage tests](../engine/stage/tests.cpp).
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#animation-graph-160)
+
+### How it was chosen
+
+[Technical notes](engineering/measurements.md#animation-graph-172)

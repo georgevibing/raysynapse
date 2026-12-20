@@ -38,3 +38,13 @@ Upload the vertices and indices, set your material and node slots in the view an
 [Hanson and Ma](https://hdl.handle.net/2022/34260) transport a frame along a curve, which remains useful on straight runs where the Frenet normal is undefined. [Wang et al.](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf) use two reflections to reduce transport error. Both are appropriate when following an authored orientation. Here the strip must face the viewer. We cross the eye vector with the tangent, preserve the side sign and project the previous side into the normal plane near alignment. The first aligned sample uses an orthogonal basis. A perfect reversal uses the outgoing tangent.
 
 [Unity's trail API](https://docs.unity3d.com/ja/current/ScriptReference/TrailRenderer.html) exposes spacing and lifetime. [Godot's ribbon mesh](https://docs.godotengine.org/en/stable/classes/class_ribbontrailmesh.html) exposes sections and subdivisions. This API keeps sampling with the caller, bounds history independently and splits on discontinuities. The [tests](../engine/render/trail-tests.cpp) cover expiry, ring wraps, reversals, near-duplicate drift, texture coordinates and cuts. For large counts, measure geometry upload and draw time separately from the simulation.
+
+## Cost
+
+Longer trails retain more segments and increase overdraw.
+
+## Limits
+
+Reset the history on a discontinuity.
+
+[Compiled example](../examples/particle-lab/lab.cpp) · [How this was measured](progress.md)

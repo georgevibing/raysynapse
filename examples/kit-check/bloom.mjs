@@ -14,7 +14,7 @@
 //  - with the sun in view no pixel the frame without bloom lights turns black (non-finite).
 // The original local filter is measured on the same pan and reported, not limited. So are
 // squares of 0.375 to 2 pixels and a sphere drawn with render::filterEmissiveSphere.
-// Absolute halo energy is gated by the finish probe (docs/finish-oracle.md), not here.
+// Absolute halo energy is gated by the finish probe (docs/engineering/finish-oracle.md), not here.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

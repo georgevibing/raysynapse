@@ -57,3 +57,13 @@ With `Skin::gpu`, `Budget::gpuVertices` limits growth of the animated vertex reg
 ## Reproduce the checks
 
 From the checkout run `make portable`. The [Stage tests](../engine/stage/tests.cpp) exercise a finite input whose last morph overflows, an unbound player, a second healthy copy, motion after recovery and an over-budget edit retried at its exact byte count. Both CPU poses and GPU palette preparation run in this test without a graphics device. Use [the device checks](../examples/stage-check/README.md) to verify actual rendering.
+
+## Cost
+
+Replacing large groups may overlap retired storage with new allocations.
+
+## Limits
+
+Keep the old scene until replacement succeeds.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)

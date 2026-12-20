@@ -21,6 +21,8 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 
 ## File map
 
+- Run `./dev docs recipes` for the topic map and `./dev docs load-a-level` for level code. Check [tier edits](https://georgevibing.github.io/raysynapse/docs/choose/) and [feature costs and restrictions](https://georgevibing.github.io/raysynapse/docs/features/) before combining options.
+
 **Edit these:**
 - [main.cpp](main.cpp) — game rules, camera, lighting, input handling and `Game::state(host::StateWriter&)` for custom state assertions.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).

@@ -4,6 +4,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.3...HEAD)
 
+- Check [starter settings and feature compatibility](docs/features.md), copy the [opt-in edits](docs/choose.md) and [compare the renderer with other tools](docs/fit.md). The engineering studies retain their existing site addresses.
 - Play [Meridian](examples/meridian/README.md), a Blender observatory with a lamp to light, three animated characters and separate stock lighting options on Windows and WebGPU.
 
 ### Changed

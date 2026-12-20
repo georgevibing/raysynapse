@@ -1,19 +1,19 @@
 # Check a lens offline
 
-[Qualification checks](qualification.md) · [Roadmap](roadmap.md)
+[Qualification checks](../qualification.md) · [Roadmap](../roadmap.md)
 
-The [lens reference](../examples/model-viewer/lens-reference.hpp) gives a capture tool one view matrix, off-axis projection and shutter time per sample. It also averages scene-linear RGB buffers supplied by that tool. This is a CPU control. It does not render a frame, read device textures or enable blur in the viewer.
+The [lens reference](../../examples/model-viewer/lens-reference.hpp) gives a capture tool one view matrix, off-axis projection and shutter time per sample. It also averages scene-linear RGB buffers supplied by that tool. This is a CPU control. It does not render a frame, read device textures or enable blur in the viewer.
 
 ## Run the camera checks
 
-From the repository root, use the [viewer build](../examples/model-viewer/README.md) with `BUILD_TESTING=ON`, then run
+From the repository root, use the [viewer build](../../examples/model-viewer/README.md) with `BUILD_TESTING=ON`, then run
 
 ```sh
 cmake --build out/viewer --config Release --target lens-reference-tests
 ctest --test-dir out/viewer -C Release -R "^lens-reference-tests$" --output-on-failure
 ```
 
-Look for `lens-reference-tests passed` in the verbose test output (`ctest -V`). The [tests](../examples/model-viewer/lens-reference-tests.cpp) check projected near and far point offsets, focus reversal, camera and subject motion, jitter, shutter timing and HDR averaging. They also trace rays past a 4 mm slat at 1 m and compare visible energy with the uncovered area of a circular pupil at three source distances. These are geometric checks. Image contrast, flicker, edge leakage, device precision and cost still need independent player measurements.
+Look for `lens-reference-tests passed` in the verbose test output (`ctest -V`). The [tests](../../examples/model-viewer/lens-reference-tests.cpp) check projected near and far point offsets, focus reversal, camera and subject motion, jitter, shutter timing and HDR averaging. They also trace rays past a 4 mm slat at 1 m and compare visible energy with the uncovered area of a circular pupil at three source distances. These are geometric checks. Image contrast, flicker, edge leakage, device precision and cost still need independent player measurements.
 
 ## Export a lens sequence
 
@@ -25,7 +25,7 @@ out/viewer/tests/lens-sequence 1672 941 64 50 2 2 0 180 0,0,0 0,0,-1
 ctest --test-dir out/viewer -C Release -R "^lens-manifest$" --output-on-failure
 ```
 
-On Windows add `.exe` to the executable name. In PowerShell quote both comma-separated vectors. The [command](../examples/model-viewer/lens-sequence.cpp) prints JSON to standard output for one fixed pose. It takes width and height in pixels (1–8192), sample count (1–4096), focal length in mm, focus in metres, f-number, jitter (0 or 1), shutter angle (0–360 degrees), eye in metres and unit forward. Append sensor height in mm and manual EV to override 24 mm and 0 EV. Use positive lengths, focus beyond the focal length and a direction away from the vertical axis.
+On Windows add `.exe` to the executable name. In PowerShell quote both comma-separated vectors. The [command](../../examples/model-viewer/lens-sequence.cpp) prints JSON to standard output for one fixed pose. It takes width and height in pixels (1–8192), sample count (1–4096), focal length in mm, focus in metres, f-number, jitter (0 or 1), shutter angle (0–360 degrees), eye in metres and unit forward. Append sensor height in mm and manual EV to override 24 mm and 0 EV. Use positive lengths, focus beyond the focal length and a direction away from the vertical axis.
 
 Here the entrance pupil has a 12.5 mm radius. The 180° shutter spans 1/60 s centred at zero at 30 fps. For each sample use its eye, forward and world Y up. Add `ndcShift` after projection and division by clip W. Equivalently, set GLM's `P[2][0]` and `P[2][1]` to the **negatives** of the two shifts on a symmetric RH projection with the reported vertical FOV. The shift already includes any requested jitter. The axial point two metres ahead should remain centred with jitter off.
 

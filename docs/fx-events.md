@@ -156,3 +156,13 @@ Translation uses the surface frame. For [deforming faces](../engine/render/fx-mo
 
 - [Fauerby’s swept sphere study](https://peroxide.dk/papers/collision/collision.pdf) and [Eberly’s moving sphere and triangle analysis](https://www.geometrictools.com/Documentation/IntersectionMovingSphereTriangle.pdf) motivate separate face, segment and corner tests. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Collisions/collider.ts) uses quadratic feature tests. [PhysX 4.1](https://github.com/NVIDIAGameWorks/PhysX/blob/4.1/physx/source/geomutils/src/sweep/GuSweepSphereTriangle.cpp) considers alignment for nearly equal hits. Here exact ties prefer the earlier input triangle.
 - [Reeves on particle hierarchies](https://graphics.cs.cmu.edu/courses/15-869-F07/Papers/Reeves-1983-PSA.pdf) and [Krajcevski and Reppy on particle rules](https://people.cs.uchicago.edu/~jhr/papers/2011/padl-particles.pdf) inform the separation of birth, simulation and presentation. [Unity](https://docs.unity3d.com/6000.0/Documentation/Manual/PartSysSubEmitModule.html) and [Godot](https://docs.godotengine.org/en/stable/classes/class_particleprocessmaterial.html) both expose collision and death triggers. RaySynapse limits automatic links to a chain so storage and replay order stay predictable.
+
+## Cost
+
+Capacity determines how many simultaneous events can survive.
+
+## Limits
+
+Bound event counts and reset emitters after a scene change.
+
+[Compiled example](../examples/particle-lab/lab.cpp) · [How this was measured](progress.md)

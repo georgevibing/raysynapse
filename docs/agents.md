@@ -4,6 +4,8 @@ Every project created with `./dev new <folder>` (or `npm create raysynapse <fold
 
 Browser rendering stays **WebGPU-only**. When WebGPU or an adapter is unavailable, `./dev check --web --json` reports `RS-RUN-WEBGPU-UNAVAILABLE` with actionable browser steps before downloading the game payload.
 
+Use `./dev docs recipes --json` for the topic map, `./dev docs load-a-level --json` for the Blender recipe and `./dev docs Pipeline::draw --json` for the draw signature. Start with the [feature matrix](features.md) and [tier edits](choose.md) before changing settings. The digest and recipes work offline. The linked web guides require a connection.
+
 ## Generated agent files
 
 Every new game includes three machine- and agent-facing files in its project root:

@@ -67,20 +67,20 @@ On Windows the pipeline asks DXGI which display holds most of the window, as the
 
 On Windows, turn on **Use HDR** under Settings, System, Display, then run the starter with `./dev start` and press **5**. The HUD line reads `5  HDR 445 nits peak` on a display that reports 445 nits. Bright sky and specular highlights should get brighter while the robot's diffuse colours and the HUD stay as they were. Drag the window to an SDR display and the line changes to the reason within half a second. In Chromium on an HDR display, open the starter page and press **5**: the line reads `5  HDR 1000 nits peak`, or `5  SDR. The browser reports a standard dynamic range display`.
 
-## Tests
+## Cost
 
-On a real display run the starter with `playtest.exe --hdr-probe 300 [--debug]`. It plays the tour in a window, presses **5** at frames 100 and 200 and prints `output()` every 30 frames and after each press:
+HDR uses the output pass. Inspect the active mode after a window move.
 
-```
-hdr-probe frame=90 hdr=1 format=R16G16B16A16_FLOAT scRGB (linear Rec.709, 1 = 80 nits) peak=445.761 displayPeak=445.761 paperWhite=203 reason=""
-hdr-probe frame=102 hdr=0 format=R8G8B8A8_UNORM sRGB peak=0 displayPeak=0 paperWhite=0 reason=""
-```
+## Limits
 
-`kit-check <new folder> --exposure --debug` renders three HDR cards and a HUD panel offscreen with `Hdr::always`, saves `.pfm` and `.png` files, and `node examples/kit-check/check.mjs --exposure <folder>` compares each value with the CPU reference within one FP16 code. The browser run checks the canvas configuration and the screenshot codes. With no view, `pipeline.present(hud, {.25f, .5f, .75f, 1})` should show a coloured background and HUD at the same paper white. Set `Config::offscreenClear` to that colour before creating a D3D12 offscreen pipeline to match the resource clear hint. The check reads both regions separately on each backend. See [automatic exposure](exposure.md#tests).
+Display capability and browser support determine headroom. Fall back to SDR when unavailable.
 
-## Sources
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#hdr-display-70)
 
-- ITU-R [BT.2100](https://www.itu.int/rec/R-REC-BT.2100) for HDR signal levels and ITU-R [BT.2408](https://www.itu.int/pub/R-REP-BT.2408) for the 203-nit reference white.
-- Microsoft, [Using DirectX with high dynamic range displays and Advanced Color](https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range) for scRGB and display detection.
-- W3C [WebGPU, GPUCanvasToneMapping](https://www.w3.org/TR/webgpu/#gpucanvastonemapping) and Chrome's [What's New in WebGPU (Chrome 129)](https://developer.chrome.com/blog/new-in-webgpu-129) for the extended canvas.
-- Lagarde & de Rousiers, [Moving Frostbite to Physically Based Rendering 3.0](https://seblagarde.wordpress.com/wp-content/uploads/2015/07/course_notes_moving_frostbite_to_pbr_v32.pdf), for the pre-exposed pipeline the output pass sits on.
+### Tests
+
+[Technical notes](engineering/measurements.md#hdr-display-70)
+
+### Sources
+
+[Technical notes](engineering/measurements.md#hdr-display-70)

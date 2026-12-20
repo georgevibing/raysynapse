@@ -1,5 +1,9 @@
 # Screen-space reflections
 
+**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Use a visible floor with roughness `.3f`, below the `.5f` cutoff. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers for occlusion or glass.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 A photometric raster `gpu::Pipeline` can reflect what is already on screen in glossy surfaces: a wet street showing the robots walking on it, a polished floor under a lamp, a metal panel showing the room. The reflection is traced in the previous frame's image and blended with the environment and [room probe](local-probes.md) reflection, so where the trace finds nothing the surface keeps the reflection it had before. It runs on D3D12 and WebGPU from the same calls and is off by default.
 
 ## Turn it on
@@ -65,32 +69,9 @@ The source is the previous frame, traced through the previous camera, rather tha
 
 With [volumetric fog](fog.md) the history already contains fog, and the fog in front of the reflecting surface is applied again. The reflection is therefore darker than the true path through the fog. Measured with an absorbing fog only (extinction 0.08 per metre, albedo 0) and the post 10 m away; scattering fog was not measured: the reflection is 23.5% darker than the post's true mirror image in the same fog. The pass accepts this rather than refusing fog; in light fog the error is proportional to the fog's density along the view ray. To avoid it lower `Effects::reflections` in dense fog.
 
-### Choosing this method
-
-| Method | Why not here |
-|---|---|
-| Stochastic ray reuse ([Stachowiak 2015](https://www.ea.com/frostbite/news/stochastic-screen-space-reflections)) | Best for rough surfaces, but needs a resolve pass and its own history to be stable. This pass uses the existing temporal resolve and one pyramid. |
-| Hierarchical depth tracing ([Uludag 2014](https://www.crcpress.com/GPU-Pro-5-Advanced-Rendering-Techniques/Engel/p/book/9781482208634)) | Faster long rays, but needs a depth pyramid. The linear march fits the existing history, which already holds depth. The prefiltered colour pyramid from the same chapter is used for the cone. |
-| Godot's screen-space reflections | Same ingredients: previous frame colour, a depth tolerance, an edge-margin fade and a roughness cutoff of 0.7. This pass uses a fade over the top of `maxRoughness` instead of a hard cut, and traces in the pixel shader rather than a separate pass. |
-| Planar reflections | Exact for one plane, but redraws the scene. Out of scope. |
-| Ray tracing | Available on Windows DXR through `Tracing`. Not available on WebGPU. |
-
 ## Cost
 
-Indicative D3D12 GPU times on an RTX 4090 at 1672 × 941 from `kit-check --reflections-cost` (a build with `-DKIT_CHECK_COST=ON`; median of 300 frames after 60). The mirror or rough floor fills the lower half of the view; the GPU was shared with other work, so read them as indicative. WebGPU has no timestamps in this build and was not timed.
-
-| Setting | Frame GPU time | Added |
-|---|---|---|
-| Not reserved | 0.075 ms | – |
-| Reserved, strength 0 | 0.078 ms | 0.003 ms |
-| `low`, mirror floor | 0.177 ms | 0.10 ms |
-| `medium`, mirror floor (default) | 0.217 ms | 0.14 ms |
-| `high`, mirror floor | 0.299 ms | 0.22 ms |
-| `low`, roughness 0.4 | 0.415 ms | 0.34 ms |
-| `medium`, roughness 0.4 | 0.559 ms | 0.48 ms |
-| `high`, roughness 0.4 | 0.877 ms | 0.80 ms |
-
-Rough floors cost more because from roughness 0.2 each pixel traces four rays at half the steps. Making the pipeline took 230 to 300 ms on the CPU clock with the pass reserved. The first pipeline of the run, without it, took 393 ms including warm-up, so the setup cost of the reservation was not separated.
+A rough floor adds about 0.48 ms at 1672 × 941 on the RTX 4090.
 
 **Memory.** Each view (the window and each render target) holds one pyramid: half its size, six levels, 8 bytes a texel. At 1920 × 1080 that is 5.5 MB, 2.7 bytes per full-size pixel. The constants are 128 bytes per view and frame in flight. The history is the temporal resolve's, which the pass only reads.
 
@@ -138,18 +119,24 @@ Ambient occlusion is refused together with screen-space reflections for now: `Qu
 
 ## Limits
 
+A thin object can widen and a tip can disappear. In Meridian's mirror build the unlit chamber differs above two codes in 1.55% of pixels across players, over 0.5%. Use environment reflections when agreement matters.
+
 - **Thin objects draw a little wider.** One depth layer cannot tell an 8 cm post from a solid 0.3 m one: a ray that passes behind the post within `thickness` of its front counts as a hit. In kit-check 26 red pixels fall outside the post's 592-pixel analytic reflection (4.4%), against a 0.5% limit ([parked](roadmap.md#parked-issues); 58% before the refined sample was made exact). A thickness of 0.1 m leaves none outside (0.0%, reported). A block 1 m deep still stops rays at the default: 1.5% of its reflection shows the wall behind it (limit 5%), and 6.2% at 0.05 m. So lower `thickness` for scenes of thin objects, and keep it above the depth of the thickest objects that reflect.
 - **Orthographic cameras below the floor.** An orthographic camera whose eye plane dips below the floor draws no floor below that row, with or without reflections: its parallel rays there meet the floor behind the camera. That is the camera's limit, not a reflection defect. kit-check's frozen orthographic view (eye 0.6 m high, 3.4° down, 5 m of image) is such a camera. Its reference draws a mirror image on those rows, so the check is recorded as not met: 108 of 168 rows missing, colour at 50% and 75% of the post's height 100% low. On the 59 rows where the floor is drawn the edges match the analytic image (0.00 px), a steeper parallel view measures within 0.15% in colour, and a perspective view from the same eye passes every check.
 - **Floors must be glossy.** Surfaces at or above `maxRoughness` keep the environment. The starter's stock ground has roughness 0.9, so it shows no reflection; set the Ground material's `.roughness` to `.3f` in `host/world.hpp` for a reflective floor.
-- **The far tip of a mirror reflection.** A ray that meets a surface within a pixel and a half of its silhouette misses it, so the last rows of a reflection from contact can fall short or jag by up to 8 px (the rest is within 1 px of the analytic image). Measured on the 1.6 m post: the last 4 of 117 rows ([parked](roadmap.md#parked-issues)).
+- **The far tip of a mirror reflection.** A ray that meets a surface within a pixel and a half of its silhouette misses it, so the last rows of a reflection from contact can fall short or jag by up to 8 px (the rest is within 1 px of the analytic image). Measured on the 1.6 m post: the last 4 of 117 rows.
 - **Rough reflections are grainy.** Four rays per pixel cover the lobe, so a single frame is noisy and the temporal resolve averages it. Settled on a roughness-0.4 floor, the reflection of a post is one lobe that widens from 18 px at contact to 28 px far from it (10–90% edge, single frame), with one maximum across its width (largest rise after a fall 7.5% of the peak, limit 10%). After settling it shows a fine diagonal pattern across the lobe, speckled at its edge, and the per-pixel deviation over 30 frames is 1.36 SDR codes on D3D12 and 1.32 on WebGPU (99th percentile; limit 1.5, 0.67 before the rays covered the lobe). To avoid it, lower `maxRoughness` to 0.3: rougher surfaces then keep the environment reflection.
 - **Only what was on screen.** Objects outside the previous frame, behind others or off the image edges cannot be reflected; the reflection fades to the environment there.
 - **Opaque only.** Transparent surfaces do not reflect. They are seen in reflections as composited over the opaque surface behind them.
 - **Stock materials only.** Surfaces drawn by a [surface shader](shaders.md) keep the environment reflection: the material programs have no reflecting variant. They are still seen in other surfaces' reflections.
 - **One frame late.** See [above](#one-frame-late).
 
-## Check it
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#reflections-68)
 
-[kit-check](../examples/kit-check/README.md#screen-space-reflections) runs the measured checks on both backends: `kit-check <new folder> --reflections --debug` then `node examples/kit-check/check.mjs --reflections <folder>`, or `node examples/kit-check/check.mjs --reflections --web <player folder> <new folder>` in Chromium. The CPU tests in [reflections-tests.cpp](../engine/device/reflections-tests.cpp) march a synthetic depth image: a wall hit within a pixel in perspective and orthographic views, misses, a ray behind a thin post, a ray 0.1 m behind a thin box that reaches the wall at a thickness of 0.05 m and stops on the box at 0.3 m, and no floor self-hits with jittered depth.
+### Choosing this method
 
-See also [room probes](local-probes.md) for the environment reflection the trace blends with, and [the rendering paths](game-api.md).
+[Technical notes](engineering/measurements.md#reflections-68)
+
+### Check it
+
+[Technical notes](engineering/measurements.md#reflections-151)

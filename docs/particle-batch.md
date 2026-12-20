@@ -248,3 +248,13 @@ The D3D12 path uses UAV barriers between dependent dispatches and [buffer promot
 The [six kernels](gpu-particles.md) use the stable split principle from [Blelloch's prefix sums](https://www.cs.cmu.edu/~guyb/papers/Ble93.pdf) and per-block histograms as in [Satish, Harris and Garland](https://www.cs.umd.edu/class/spring2021/cmsc714/readings/Satish-sorting.pdf). Equal depth retains slot order. Eight four-bit passes match the digit width in [FidelityFX Parallel Sort](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/parallel-sort/). Here one invocation scans offsets serially. Benchmark this cost before increasing capacity.
 
 [WebGPU's sample](https://github.com/webgpu/webgpu-samples/blob/main/sample/particles/main.ts) shares storage with a vertex stream. [Babylon.js](https://github.com/BabylonJS/Babylon.js/blob/master/packages/dev/core/src/Particles/computeShaderParticleSystem.pure.ts) alternates two particle buffers. Independent slots let this integrator update in place. Only key and index pairs alternate. Each dispatch sees a distinct aligned uniform offset for its tick or digit. The [WebGPU indirect draw](https://gpuweb.github.io/gpuweb/#dom-gpurendercommandsmixin-drawindirect) uses first instance zero. A one-step sorted view uses 26 dispatches and no CPU readback. Centre sorting can still misorder intersecting translucent geometry.
+
+## Cost
+
+Storage grows with the maximum simultaneous particle count.
+
+## Limits
+
+Reduce capacity or split your batches if the device limit is too low.
+
+[Compiled example](../examples/particle-lab/lab.cpp) · [How this was measured](progress.md)

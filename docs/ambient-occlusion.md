@@ -1,5 +1,9 @@
 # Ambient occlusion
 
+**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, false, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
+
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
+
 A photometric `gpu::Pipeline` can darken the light from the sky and from bounces where nearby geometry hides it: the floor under a character, the foot of a wall, the inside of a doorway. It never darkens the sun, local lights or emission. The default is off.
 
 ## Turn it on
@@ -71,34 +75,16 @@ Occlusion is one frame late: the field computed after frame n lights frame n + 1
 
 A frame on which the renderer restarts motion shows one frame's field. Moving `Effects::center` with a walking player does not restart it, so a walking game blends the field on every frame, and the trail behind a moving occluder that blending leaves (see [Cost and limits](#cost-and-limits)) is there whenever something moves. In kit-check, a ball rolling past a camera with the centre following it measures the same as with a fixed centre.
 
-### Why GTAO
-
-| Approach | Used by | Result here |
-|---|---|---|
-| The near-field obscurance kernel in `shaders/obscurance.slang` | Application passes in this repository | Point samples in a sphere, no cosine weight. It has no reference to match and darkens open planes at grazing angles |
-| Scalable Ambient Obscurance ([McGuire et al. 2012](https://research.nvidia.com/publication/2012-06_scalable-ambient-obscurance)) | Many engines since 2012 | Cheaper per sample, but an obscurance estimate with a tuned falloff. The 90° crease would be matched by tuning, not by construction |
-| GTAO (chosen) | Call of Duty, XeGTAO, Unreal Engine's GTAO option | Horizon integration has a closed-form cosine weight, so a double-precision reference with the same depth image decides the error. The crease is within 0.035 of it on both backends |
-
-Differences from XeGTAO: slices turn about the view vector, not the screen normal, so wide views stay unbiased away from the centre; each pixel is divided by its open-plane integral (above); and the field is applied in the next frame's camera pass instead of a separate composite, so only ambient terms are touched. XeGTAO's bent normals and specular occlusion are not exported.
-
 ## Cost and limits
 
-Two compute dispatches per view and frame, after the camera pass. GPU time of the camera pass with the occlusion passes, from timestamps in a benchmark build at 1672 × 941 on an RTX 4090 under D3D12, a wall and floor filling the view, two runs. Indicative: the cost grows with the pixels covered and does not depend on the scene's triangles.
-
-| Tier | Directions × steps | Added GPU time |
-|---|---|---|
-| Off, or not reserved | | 0 (camera pass 0.07–0.08 ms either way) |
-| `low` | 2 × 4 | 0.45–0.46 ms |
-| `medium` (default) | 3 × 6 | 0.82–0.85 ms |
-| `high` | 4 × 10 | 1.48–1.55 ms |
-
-Browser times were not measured. Re-measured on 20 December 2026 after the reset handling, two runs each: low 0.46–0.47 ms, medium 0.83–0.86 ms and high 1.47–1.52 ms with history; with motion restarted every frame, medium 0.83–0.87 ms and high 1.50–1.60 ms, the same within noise.
+The field takes two compute dispatches after the camera pass. See [tier costs](features.md).
 
 - Off costs nothing: with `Quality::ambientOcclusion` false the stock programs, root signature and bind groups are unchanged, and kit-check, stage-check, the starter and District draw the same bytes as before. With it reserved but `Effects::ambientOcclusion.enabled` false a view records no extra pass and allocates nothing new.
 - Each view that turns it on holds 12 bytes a pixel: one 4-byte horizon buffer and two 4-byte fields, plus 128 bytes each for the stored camera, made on first use and again on a resize. 24.9 MB at 1920 × 1080. Turning it off keeps them; resizing a view replaces them and drains the GPU once.
 - Download: the occlusion programs add to a browser player's preloaded `.data`, whether or not the player's quality uses them: 384 KB for District and 916,776 bytes for the starter when they stage them (measured in a fresh game with the lines above), the starter's 14 programs including 4× and atmosphere variants it never draws. Stage only the variants a host uses. The staging command empties `<target>-shaders` when the target links, so a program the host stops staging is not preloaded.
 - Screen-space: geometry off the screen or behind the nearest surface does not occlude. A pillar just out of view stops darkening the floor beside it. Near the side of the screen a turning camera shows this most.
-- Moving objects: occlusion is one frame late, and with temporal blending the field keeps a moving occluder's shadow for up to 15 frames. In kit-check, over six checkpoints and outside a 135-pixel strip at each side, a pan with a 2 cm sideways move a frame leaves 423 pixels more than 2 codes darker than the same frame held still, at most 5; a ball rolling 1 cm a frame leaves 12,196, at most 26, and 11,895, at most 20, while the camera pans. Before 20 December 2026, when a moving `Effects::center` restarted motion every frame, the roll left 1,680, at most 20: the one-frame lag alone. A moving centre now keeps history, so a walking game measures as above. A still view keeps every pixel but one within 1 code over 120 frames. These fail the moving-object limits: the trail and the one-frame lag both block the claim. A field without history of its own shortened the trail but varied the still view by more than its bound, and was not kept (see the test log). See the [parked entries](roadmap.md#parked-issues).
+- The field can keep a moving shadow for up to 15 frames. Reduce its intensity or turn it off for fast close characters.
+
 - Photometric raster only. Each of these throws at construction naming both settings: `Tracing::automatic` or `Tracing::required`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps` (live map replacement with `setMaterialMaps`; imported albedo, normal and ORM maps work), `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement` or `PageFilter::compact` or `hard`. [Textured terrain layers](terrain.md#layers) (`terrain_layers` in `Quality::shaders`) work with it, but layered ground gets no contact shade; stock-material terrain does; terrain still occludes other objects, because the horizon search reads its depth. Without photometric raster it throws `Quality::ambientOcclusion requires Quality::photometric`, and `Effects::ambientOcclusion` without the reservation throws `Effects::ambientOcclusion requires Quality::ambientOcclusion`.
 - Works with 1× and 4× samples, perspective and orthographic cameras, temporal or single sampling, the atmosphere, sun cascades and shadow pages, volumetric fog (`Quality::fogTile`), render targets, surface shaders that move vertices, bends (`Quality::computeBend`), cutouts (`Material::cutoff`), CPU and GPU skinning and Stage edits. A moved or bent surface is occluded where it is drawn.
 - Not with `Quality::screenReflections` yet: the pair throws at construction, `Quality::screenReflections cannot be combined with Quality::ambientOcclusion yet: turn one of them off`. No program both traces reflections and applies the field, and the field must darken the environment fallback once and leave the traced reflection alone, which is not yet checked. See [screen-space reflections](reflections.md#which-features-work-together).
@@ -110,8 +96,20 @@ Browser times were not measured. Re-measured on 20 December 2026 after the reset
 
 Set `effects.ambientOcclusion.enabled = false` to draw the next frame without it. A rejected setting throws before anything is recorded and the last frame stays presentable.
 
-## Tests
+## Cost
 
-- `engine-ambient-occlusion-tests` checks the settings, the history, reset and cut rules, the constants the devices upload, and the horizon kernel against a double-precision reference that marches cosine-weighted rays through the same depth image: an open plane from 90° down to 5°, also for each pixel on its own and beside the sky, a 90° crease, a thin post in front of a far wall and an orthographic view. The reference reads the same depth model as the kernel, so it checks the integration, not the depth reconstruction. It runs in `make check`.
-- `kit-check <new folder> --occlusion --debug` then `node examples/kit-check/check.mjs --occlusion <folder>` checks the GPU on Windows. `node examples/kit-check/check.mjs --occlusion --web <player> <new folder>` checks Chromium. Both measure an open plane at four angles, a crease in perspective, orthographic and at 4× against the CPU reference, the halo beside a thin post, direct light alone at 1× and 4× and with a local light, a still view, a pan and a rolling ball against the same frames held still, each with a fixed and with a moving `Effects::center` (which must measure the same), each kind of cut, the contact under a ball at 1× and 4×, a surface moved by its vertex function and a bent stalk against the same shapes placed there, the atmosphere, sun cascades, volumetric fog, a render target, a surface shader, layered terrain (unchanged by occlusion while the wall and ball beside it darken), the low and high tiers and every refused combination. The still view, the pan and the rolls fail their frozen limits and are parked: the check prints each one with its recorded figure and its limit, and names a figure above its record as a regression. It exits with an error while any limit fails.
-- `kit-check <new folder> --terrain --debug` (or `--web`) ends its Stage mode with a trench 3 m wide and a cliff 8 m high in a stock material, drawn with occlusion off and on: at least 1,000 pixels must be 3 codes darker and none lighter. 20,173 pixels on D3D12 and 20,172 in Chromium, at most 19 codes, in the trench and at the cliff's foot. The layered ground in `--occlusion` stays byte-identical with occlusion on.
+High takes 1.48–1.55 ms including the camera at 1672 × 941 on the RTX 4090.
+
+## Limits
+
+Occlusion is one frame late. Fast nearby occluders leave trails even with variant B. Disable it for critical contact shots.
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#ambient-occlusion-74)
+
+### Why GTAO
+
+[Technical notes](engineering/measurements.md#ambient-occlusion-74)
+
+### Tests
+
+[Technical notes](engineering/measurements.md#ambient-occlusion-113)

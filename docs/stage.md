@@ -221,7 +221,17 @@ You can keep the same calls to `load`, `spawn`, `play`, `player`, `remove`, `upd
 - Give `stage.skinning()` to every pipeline that draws this stage. Creating a pipeline without it throws `std::invalid_argument` and says so, because it would draw the characters standing still.
 - [GPU skinning](skinning.md) is experimental. It has not passed [qualification](qualification.md).
 
+## Check it
+
+`engine-stage-tests` covers handles, budgets, reuse and 4,000 random operations without a GPU. `make portable` runs it. [stage-check](../examples/stage-check/README.md) grows a scene on a GPU and compares the frames with a scene uploaded at once, on D3D12 and WebGPU.
+
+## Cost
+
+Batch edits between synchronisations to avoid repeated uploads.
+
 ## Limits
+
+Check handles after removal and release the scene only after device work has retired.
 
 - One stage serves one pipeline at a time. A pipeline created later uploads the whole scene itself.
 - Everything loaded or spawned since the last `sync` is sent in that one call. [Add large things over several frames](#add-large-things-over-several-frames). A single very large model still arrives in one frame.
@@ -230,6 +240,4 @@ You can keep the same calls to `load`, `spawn`, `play`, `player`, `remove`, `upd
 - On D3D12 a HUD sprite can show a scene texture only if the scene had it when the HUD was first used.
 - The stage does not manage lights, cameras, sound or physics. A [level](levels.md) brings lights and cameras for your Pipeline and a camera of your own.
 
-## Check it
-
-`engine-stage-tests` covers handles, budgets, reuse and 4,000 random operations without a GPU. `make portable` runs it. [stage-check](../examples/stage-check/README.md) grows a scene on a GPU and compares the frames with a scene uploaded at once, on D3D12 and WebGPU.
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md)

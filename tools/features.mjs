@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+// One row owns each switch. The renderer owns the constraints, the starter owns its defaults.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { table, rules, pipeline } from './raster-options.mjs';
+
+const file = path => new URL('../' + path, import.meta.url);
+const tiers = readFileSync(file('examples/starter/template/raster.hpp'), 'utf8');
+const code = v => '`' + v + '`';
+const rows = [
+  // Linked task, guide, startup or opt-in, controls, limit and indicative cost.
+  ['Light with physical materials','meshes','All','Q.photometric Q.environment E.environmentScale','Supply the environment for the life of the Pipeline. Its maps cost texture memory.'],
+  ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
+  ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','3 or 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
+  ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
+  ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
+  ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
+  ['Smooth motion while walking','lighting-motion','All','E.feedback','Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet.'],
+  ['Fill air with light','fog','Opt-in','Q.fogTile Q.fogSlices E.fog','Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans.'],
+  ['Shade creases','ambient-occlusion','Opt-in','Q.ambientOcclusion E.ambientOcclusion','Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects.'],
+  ['Reflect the visible room','reflections','Opt-in','Q.screenReflections E.reflections E.screenReflections','Adds 0.14 ms on a mirror or 0.48 ms on rough floors. Thin reflections widen. Meridian differs across APIs by up to 1.55% of pixels above two codes.'],
+  ['Return light from panels','indirect-light','Opt-in','Q.indirectSurfaces E.indirect E.bounceRadius E.indirectGrid P.setIndirectSurfaces','Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four.'],
+  ['Transmit glass, shade cloth and brush metal','meshes#glass-cloth-and-brushed-metal','Medium, High with data','Q.lobes E.disableLobes','Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion.'],
+  ['Displace a surface','shaders','Opt-in, staged by starter','Q.shaders','Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s.'],
+  ['Draw hills from heights','terrain','Opt-in','','TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch.'],
+  ['Blend terrain layers','terrain#layers','Opt-in','P.setTerrainLayers','Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection.'],
+  ['Switch prepared profiles','game-api','All, internal selection','Q.alternateRaster P.selectRaster','Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall.'],
+  ['Sample geometry four times','lighting-motion','Opt-in','Q.sceneSamples','Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes.'],
+  ['Light from many lamps','many-lights','With scene data','P.setLights','Upload light lists. Finite range and per-view selection.'],
+  ['Sample baked light','local-probes','Opt-in','E.probes','Supply a probe grid. Memory scales with its resolution. Static light cannot follow moving walls.'],
+  ['Draw a sky from altitude','weather','Opt-in','Q.atmosphere E.atmosphereSteps E.seaLevel','Perspective view within the shell. More integration steps cost more per pixel.'],
+  ['Animate a rig','animation-graph','Starter robot','','Keep a controller per actor. Pose work grows with active layers and joints.'],
+  ['Skin on the device','skinning','Opt-in','Q.skinning','Stage the skinned program. Palette buffers and pose history consume storage.'],
+  ['Render another view','game-api','Opt-in','P.setTargets','Reserve render targets and retain histories per view. Each extra camera repeats its draws.'],
+  ['Edit the scene','stage','All','P.edit','Synchronise changes before draw. Replacement may allocate and retire buffers.'],
+  ['Order triangles explicitly','game-api','Opt-in','P.setTriangleOrder','Supply a valid order for the mesh. Uploads scale with index count.'],
+  ['Replace material maps','meshes','Opt-in','Q.materialMaps P.setMaterialMaps','Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits.'],
+  ['Request ray shadows','game-api','Experimental','Q.tracing E.traceLocalShadows','D3D12 DXR only. Acceleration structures cost memory. Check the active backend.','DXR','No'],
+  ['Reverse depth','game-api','Opt-in','Q.reversedDepth','Match the view convention. No additional image allocation.'],
+  ['Filter sun pages','sun-shadows','Opt-in','Q.pageFilter Q.directionalRefinement E.preciseShadowDepth E.extendSunReceivers','Select the page filter at creation. Extra taps or more precise receivers trade work for coverage.'],
+  ['Test cutouts or separate coverage per sample','game-api','Experimental','Q.sampleCutouts Q.separateCoverage','Requires four samples. Coverage storage and shading use more bandwidth.'],
+  ['Bend meshes in compute','game-api','Experimental','Q.computeBend','Supply a bend field and packed motion. Compute and additional buffers per update.'],
+  ['Carry packed motion','game-api','Opt-in','Q.differentialMotion E.packedMotion E.firstPackedDraw','Match the packed tail to draw order. Motion uses previous vertex data.'],
+  ['Filter surface normals and lights together','game-api','Experimental','Q.jointFiltering E.jointFiltering','Reserve the integrated shader. Requires filterNormals. Cost scales with shaded pixels.'],
+  ['Compare history filters','lighting-motion','Experimental','E.guardHistory E.recenter','Key 4 changes two controls together. Extra history taps do not solve the thin-line gate.'],
+  ['Inspect lighting','frame-stats','Experimental','Q.benchmark Q.layerInspection E.measurement E.channel E.exposedPeak','Diagnostics and readbacks affect timing. Disable for play.'],
+  ['Tune sampling','game-api','Opt-in','E.samples E.filterNormals E.continuousLighting','Cost depends on shading, samples and the active path. Measure with the same view.'],
+  ['Load a Blender level','levels','Starter yard','','Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use.'],
+  ['Compress maps','import-support','Packages','','UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps.'],
+  ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
+  ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],
+  ['Drive a game with an agent','agents','Developer tools','','Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable.'],
+  ['Collect a frame and pass times','frame-stats','Opt-in','','Check timestamp support. Readbacks can stall.'],
+  ['Run particles','fx','Opt-in','','Use an explicit particle budget. Simulation and draw costs scale with live count.'],
+];
+
+const prefix = { Q: 'Quality', E: 'Effects', P: 'Pipeline' };
+const expand = key => prefix[key[0]] + '::' + key.slice(2);
+export function featureMatrix(source = rules, header = pipeline, starter = tiers) {
+  const options = table(source, header).split('\n').slice(2).map(row => row.split('`')[1]);
+  const owned = rows.flatMap(r => r[3] ? r[3].split(' ').map(expand) : []);
+  for (const key of options) if (!owned.includes(key)) throw Error('Missing feature row for ' + key);
+  for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
+    throw Error('Unknown or repeated feature control ' + key);
+  const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
+  if (levels !== '{512,0,false},{1024,.15f,true,3,512,40,0,.01f},{2048,.15f,true,4,1024,80,0,.01f}' ||
+      !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
+    throw Error('Starter tiers changed. Check the matrix and activation examples.');
+  const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];
+  for (const [name, guide, state, keys, notes, win='Yes', web='Yes'] of rows) {
+    const controls = keys ? keys.split(' ').map(k => code(expand(k))).join(', ') : 'See guide';
+    result.push('| ['+name+']('+guide.replace(/(#|$)/,'.md$1')+') | '+win+' | '+web+' | '+state+' | '+controls+' | '+notes+' |');
+  }
+  result.push('', '## Pair restrictions', '',
+    'The renderer checks both construction and draw state. This list uses the same direct exclusions and requirements. A dash means no direct exclusion in that rule. A combination can still require staging, particular scene data or a supported device. See [the full contract](game-api.md#which-features-work-together).','',table(source,header));
+  return result.join('\n');
+}
+
+export function update() {
+  const path = file('docs/features.md');
+  const current = readFileSync(path, 'utf8').replaceAll('\r\n','\n');
+  const marker = '<!-- generated features -->';
+  if (!current.includes(marker)) throw Error('Missing matrix marker');
+  const expected = current.split(marker)[0] + marker + '\n\n' + featureMatrix() + '\n';
+  return { path, current, expected };
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { path, current, expected } = update();
+  if (process.argv[2] === '--write') writeFileSync(path, expected);
+  else if (current !== expected) throw Error('Run node tools/features.mjs --write');
+}

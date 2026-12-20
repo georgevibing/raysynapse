@@ -1,6 +1,6 @@
 # Add depth of field and motion blur
 
-**Experimental** · [Display finish](finish.md) · [Temporal rendering](optics.md) · [Offline lens reference](lens-reference.md)
+**Experimental** · [Display finish](finish.md) · [Temporal rendering](optics.md) · [Offline lens reference](engineering/lens-reference.md)
 
 Use these two effects on an `engine::gpu::Pipeline` to soften surfaces away from a focus distance and to streak moving surfaces. Both are off by default and run in the existing resolve pass on D3D12 and WebGPU.
 
@@ -71,3 +71,13 @@ Taps follow the stable pixel grid under temporal jitter. With four scene samples
 - The single-pass forward `Device` does not include these effects.
 
 Image quality in motion and GPU cost still need hardware measurements on both backends.
+
+## Cost
+
+Extra views and filtering cost time proportional to the active pixels.
+
+## Limits
+
+Disable one lens effect at a time to isolate blur.
+
+[Compiled example](../examples/game/main.cpp) · [How this was measured](progress.md)

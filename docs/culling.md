@@ -97,3 +97,13 @@ The browser check needs Playwright with Chromium. Set `CULL_PLAYWRIGHT` to its m
 The probe works out the path from the same capability check and planner as the device. The browser page also compares it with the fallback message from the device. The kept counts are calculated on the CPU, not read from the GPU. To open the page yourself, run `node examples/cull-probe/serve.mjs out/cull-probe-web/player`.
 
 The [CPU tests](../engine/device/cull-tests.cpp) cover the shared test, command layout and fallback without a GPU.
+
+## Cost
+
+Budget visibility work per view, including shadow views.
+
+## Limits
+
+Expand bounds for deformation or disable culling for that object.
+
+[Compiled example](../examples/stage-check/main.cpp) · [How this was measured](progress.md)

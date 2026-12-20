@@ -258,3 +258,13 @@ The first four appear in `game.notes()` or as an exception when the game loads. 
 - Walking bounds are written for the Night Line hall. Another hall loads, but its walls do not stop the player.
 - There is no sound and no saved progress.
 - Equal input and time steps repeat a shift within one build. Results across compilers are not tested.
+
+## Cost
+
+Count extra cameras and crowds in the frame budget.
+
+## Limits
+
+Use the same route and tier when checking movement.
+
+[Compiled example](../examples/game/main.cpp) · [How this was measured](progress.md)

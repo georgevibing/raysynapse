@@ -78,7 +78,7 @@ Editing a finish activates Studio. On Windows try `--studio --bloom 0.12 --debug
 | Zoom | Wheel, pinch, or focused `+`/`−` | Wheel |
 | Key light | **Space** sweeps; slider/buttons stop sweep | **Space** sweeps; right-drag rotates |
 | Free flight | `` ` `` toggles; mouse look, click pointer lock (**Esc** releases), **WASD**, **Q/E**, **Shift** fast, **C** slow, wheel speed | `` ` `` toggles; mouse look (**Tab** releases cursor), **WASD**, **E/Q**, **Shift** fast, **C/Ctrl** slow, wheel speed |
-| [Preset](../../docs/quality-plan.md) | **1–4** switch quality, **5** shows Reference status | Same |
+| [Preset](../../docs/engineering/quality-plan.md) | **1–4** switch quality, **5** shows Reference status | Same |
 | Reset / UI | **R** resets; **?** shortcuts; **Esc** closes shortcuts or panel (`<960 px`) | **R** resets; **Esc** quits |
 
 On viewports narrower than `1350 px`, the **Controls** panel starts collapsed; open it from the dock. `prefers-reduced-motion: reduce` stops an active light sweep.
@@ -99,11 +99,11 @@ A file dropped on the browser viewer is packed in the page as a still, which is 
 
 ## Local GLB import and limits
 
-In the web viewer, [use an exported perspective camera](../../docs/import-report.md#check-a-blender-camera) under **Controls → Camera**. The default opens in orbit. Camera metadata stays separate from the packed mesh.
+In the web viewer, [use an exported perspective camera](../../docs/engineering/import-report.md#check-a-blender-camera) under **Controls → Camera**. The default opens in orbit. Camera metadata stays separate from the packed mesh.
 
-Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. Expand the [import report](../../docs/import-report.md) below the asset name to see limitations or save the JSON. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
+Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`). Packing stays local with no server upload. Expand the [import report](../../docs/engineering/import-report.md) below the asset name to see limitations or save the JSON. The viewer keeps the previous scene on a file validation error. Reload the page after device loss.
 
-[Convert a glowing pixel sign](../../docs/import-report.md#keep-the-lettering-on-a-glowing-sign) when the report warns about lost emission maps. The static viewer warns when it discards extra UV sets and identifies the set it keeps. [Check a mirrored normal map](../../docs/import-report.md#check-a-normal-map) under a moving light and correct clamped material factors before shipping. [Build the Meridian plate](../../docs/import-report.md#try-the-meridian-plate) with Blender to compare supplied and generated tangents on the same surface.
+[Convert a glowing pixel sign](../../docs/engineering/import-report.md#keep-the-lettering-on-a-glowing-sign) when the report warns about lost emission maps. The static viewer warns when it discards extra UV sets and identifies the set it keeps. [Check a mirrored normal map](../../docs/engineering/import-report.md#check-a-normal-map) under a moving light and correct clamped material factors before shipping. [Build the Meridian plate](../../docs/engineering/import-report.md#try-the-meridian-plate) with Blender to compare supplied and generated tangents on the same surface.
 
 - **Supported:** static triangles, `KHR_materials_emissive_strength`, `KHR_texture_transform`, `KHR_mesh_quantization`, `KHR_texture_basisu` (KTX2 ETC1S and UASTC), PNG/JPEG images (up to `4096×4096`).
 - **Unsupported / differences from the game importer ([Import support matrix](../../docs/import-support.md)):** external `.gltf` and external URIs are rejected; in-page drop (`web/pack-glb.mjs`) rejects `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name (the game importer `engine/animation/model.mjs` decodes all three); `SCENE002` keeps **one UV set per primitive** (bake the surface maps onto one UV set with the same transform before export); in-page drop warns on `emissiveTexture` and draws only the uniform `emissiveFactor` (the game importer packs the glow texture pattern into ORM alpha); other optional `KHR_*` extensions warn and fall back to standard PBR; animations, skins, and morphs preview in rest/bind pose (the game importer compiles animated `.rig` packs). The **In a game** section at the top of the viewer's import report always matches the game importer on every fixture.
@@ -111,7 +111,7 @@ Drop or pick a single self-contained `.glb` up to **32 MiB** (`web/pack-glb.mjs`
 
 ## Quality profiles and CMake
 
-The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The [live presets](../../docs/quality-plan.md) cap dimensions independently. Cinematic adds four photometric samples to ordinary models. It matches High on stages. Offline Reference is unavailable. In the browser, a [recovered resize](../../docs/quality-plan.md#when-a-window-resize-fails) keeps playing at the last working size. Resize again to retry. Pausing a camera take with **P** starts a fresh temporal sequence for a repeatable still.
+The default viewer uses a single-frame raster `Pipeline`. Studio adds temporal feedback and the [display finish](../../docs/finish.md). A [stage](../night-line/README.md) selects the experimental photometric path with 4x MSAA. The [live presets](../../docs/engineering/quality-plan.md) cap dimensions independently. Cinematic adds four photometric samples to ordinary models. It matches High on stages. Offline Reference is unavailable. In the browser, a [recovered resize](../../docs/engineering/quality-plan.md#when-a-window-resize-fails) keeps playing at the last working size. Resize again to retry. Pausing a camera take with **P** starts a fresh temporal sequence for a repeatable still.
 
 | Profile | Flag / index | Max render edge | Shadow map |
 |---|---|---:|---:|

@@ -39,7 +39,7 @@ The [path functions](../engine/render/paths.hpp) return indexed triangle meshes 
 | `shape(contour, holes={})` | A filled polygon facing +Z with optional openings. UVs fit its XY bounds with the top at V = 0. |
 | `extrude(contour, depth, holes={})` | A solid from Z = 0 to Z = depth. Each side gets its own UV rectangle. |
 | `sweep(contour, path, holes={}, closed=false)` | A polygonal section along a polyline. Open paths have end caps. Centre the section around the origin. A straight +Z path preserves XY. |
-| `tube(path, radius, sides=8, closed=false)` | A round section with at least three sides, open ends and V proportional to distance. |
+| `tube(path, radius, sides=8, closed=false)` | A circular section with at least three sides, open ends and V proportional to distance. |
 | `torusKnot(radius=1, tubeRadius=.25, segments=128, sides=12, p=2, q=3)` | A closed tube with positive coprime winding counts. Use at least three segments per winding. |
 | `lathe(profile, segments=32, start=0, sweep=2π)` | Rotate (radius, height) pairs around Y from +X toward −Z. List them bottom to top. Only the ends may touch the axis. Omit a tip for an open end. Angles are radians. |
 | `parametric(sample, uSegments, vSegments)` | A regular surface sampled at each grid corner. Return a position from `sample(float u, float v)` for inputs in [0, 1]. The front follows ∂u × ∂v. |
@@ -63,3 +63,13 @@ Lines and points have thickness in the scene and get smaller in the distance. Fo
 Run `make core` and look for `engine-paths-tests`. The [CPU checks](../engine/render/paths-tests.cpp) prepare the window above. They compare the area of a 6 × 4 panel with two 1 × 2 holes against 20 square units. A concave footprint of area 4 extruded by 0.25 must enclose one cubic unit in either winding. The patch `(u, v, u*v)` needs exactly 24 samples on a 5 × 3 grid. Its unit normals must match normalized `(-v, -u, 1)` within 10⁻⁵. A closed knot must share positions, normals and tangents across its seam.
 
 The frame follows [Hanson and Ma's parallel transport method](https://hdl.handle.net/2022/34260) to avoid a flip at zero curvature. Like [Three.js](https://github.com/mrdoob/three.js/blob/dev/src/extras/core/Curve.js), it corrects residual rotation on closed curves. Here the correction follows distance, including between uneven samples. Compare [VTK's sliding normals and length coordinates](https://github.com/Kitware/VTK/blob/master/Filters/Core/vtkTubeFilter.cxx). For polygons see [Eberly's ear clipping analysis](https://www.geometrictools.com/Documentation/TriangulationByEarClipping.pdf) and [Mapbox Earcut](https://github.com/mapbox/earcut). Each proposed bridge to a hole is checked for visibility before clipping.
+
+## Cost
+
+More path segments and tube sides increase vertex count.
+
+## Limits
+
+Remove zero-length spans before building the mesh.
+
+[Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md)

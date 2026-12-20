@@ -62,9 +62,19 @@ This comparison covers drawing in the C++ core and stock players. These are work
 | [InstancedMesh](https://threejs.org/docs/pages/InstancedMesh.html) | Shared buffers and opt-in indexed instance runs on both APIs | Visibility is per draw. Only neighbouring IDs with identical material and index range merge. No global repacking or automatic multi-draw. |
 | [Line](https://threejs.org/docs/pages/Line.html), LineLoop, LineSegments, Points, EdgesGeometry and WireframeGeometry | [Lines, markers and outlines](paths.md), material wireframe, [billboards](fx.md) | Thick strokes and markers use world-space triangle geometry. No dashed or constant-pixel-width line material. |
 | [MeshStandardMaterial](https://threejs.org/docs/pages/MeshStandardMaterial.html), MeshBasicMaterial and [MeshPhysicalMaterial](https://threejs.org/docs/pages/MeshPhysicalMaterial.html) | Base tint, vertex colour, emission, metal, roughness, normal and packed ORM maps, coat, cutout, blending, two-sided surfaces and unlit output. [Transmission, volume, IOR, sheen, specular and anisotropy](meshes.md#glass-cloth-and-brushed-metal) as factors with `Quality::lobes` in a photometric Pipeline | No iridescence, dispersion, every map slot or the node-material graph. Lobe maps draw on the material's UV set. Glass refracts the opaque scene with one screen offset. |
-| glTF, SkinnedMesh, morph targets and clips | [Import](import-report.md), [animation](playback.md) and [the viewer](../examples/model-viewer/README.md) | Compile animated assets as rigs. Browser GLB drop has separate static import limits. |
+| glTF, SkinnedMesh, morph targets and clips | [Import](engineering/import-report.md), [animation](playback.md) and [the viewer](../examples/model-viewer/README.md) | Compile animated assets as rigs. Browser GLB drop has separate static import limits. |
 | Cameras, lighting and custom passes | [Perspective and scene policy](../engine/render/README.md), [hardware device](../engine/device/README.md), [custom WebGPU examples](../examples/worlds/README.md) | Custom pipelines belong to the host. A [parallel (orthographic) camera](cameras.md) is built in. There is no drop-in WebGL or Three.js add-on runtime. |
 
 ## Why batch consecutive IDs
 
 [GPU Gems 2](https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-3-inside-geometry-instancing) describes the space and submission costs of static duplication and hardware instancing. [Godot MultiMesh](https://docs.godotengine.org/en/stable/tutorials/performance/using_multimesh.html) trades individual culling for large groups. Here each surviving ID already indexes current and previous transforms. A linear scan can merge consecutive IDs without another upload, a remap buffer or a sort. The cost is more calls when culling fragments a range. For scenes with heavy overdraw, compare front-to-back traversal and depth prepasses as discussed by [Wimmer and Bittner](https://developer.nvidia.com/gpugems/gpugems2/part-i-geometric-complexity/chapter-6-hardware-occlusion-queries-made-useful). [D3D12](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-drawindexedinstanced) starts the local instance ordinal at zero and the shader adds the draw root. [WebGPU](https://www.w3.org/TR/webgpu/#dom-gpurendercommandsmixin-drawindexed) receives the first draw ID as `firstInstance`. Compare the [tests](../engine/render/instancing-tests.cpp) for hidden draws, reordered IDs, changed materials, differing ranges and disabled batching.
+
+## Cost
+
+Group adjacent draws with the same state to reduce CPU work.
+
+## Limits
+
+Maintain draw order for overlapping shapes.
+
+[Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md)

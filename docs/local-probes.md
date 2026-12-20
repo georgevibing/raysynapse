@@ -113,3 +113,13 @@ ctest --test-dir out/materials -R probe --output-on-failure
 ```
 
 The test uses two unrelated boxes. It compares uniform, directional and position-dependent light with exact answers, and checks reflected points with a separate intersection. It covers the C++ counterparts of the shader functions. Use a player to check the shader itself.
+
+## Cost
+
+Volume storage grows with the number of grid cells.
+
+## Limits
+
+Baked light cannot follow moving walls. Bake again or use the environment.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)

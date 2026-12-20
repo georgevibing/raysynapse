@@ -183,7 +183,13 @@ Destroy the GPU pipeline before the first `skinRange` call, because that call ch
 
 If `render::Skinning` or the GPU pipeline throws during setup, create the pipeline without `Quality::skinning` and start with `cpu = true`.
 
+## Cost
+
+GPU skinning needs per-instance palette data and motion history.
+
 ## Limits
+
+Rebuild or return to CPU poses when a rig exceeds the reserved layout.
 
 - Up to eight influences per vertex, 65535 × 128 tail vertices and 65536 joints across actors.
 - WebGPU also needs four storage buffers per shader stage, each skinning buffer within `maxStorageBufferBindingSize` and at most `maxComputeWorkgroupsPerDimension` × 128 tail vertices.
@@ -191,3 +197,5 @@ If `render::Skinning` or the GPU pipeline throws during setup, create the pipeli
 - `Quality::computeBend` cannot be combined with skinning, because both own the tail.
 - Change palettes only between draws, on the render thread. The `Skinning` object must outlive the pipeline and cannot be copied or moved.
 - The portable test compares a CPU reference of the GPU data layout with `Player::skin`. It does not run the shader. The [skinning probe](../examples/skin-probe/README.md) runs it on hardware with one fixed scene. The [stage check](../examples/stage-check/README.md) runs a setup that grows, moves and shrinks, through the window, a render target and the second raster profile, and compares every frame with CPU skinning. Neither covers ray tracing.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)

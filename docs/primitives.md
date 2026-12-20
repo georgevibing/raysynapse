@@ -70,3 +70,13 @@ The test checks winding, matching edge positions on closed shapes, tangent frame
 ### Design references
 
 The angular controls follow familiar [Three.js sphere](https://threejs.org/docs/pages/SphereGeometry.html) and [cylinder](https://threejs.org/docs/pages/CylinderGeometry.html) concepts. Check axis, angle and UV conventions when porting. [Godot's primitive meshes](https://github.com/godotengine/godot/blob/master/scene/resources/3d/primitive_meshes.cpp) illustrate preallocation and cap separation. RaySynapse samples each angular column once and shares indices across smooth cells. See [PBRT on spherical parameterization](https://pbr-book.org/4ed/Shapes/Spheres) for the pole singularity, [triangle storage](https://pbr-book.org/4ed/Shapes/Triangle_Meshes) for the memory tradeoff and [Lengyel on tangent frames](https://www.terathon.com/lengyel/Lengyel-SelectedPapers.pdf#page=9) for the handedness used to recover the bitangent.
+
+## Cost
+
+Additional subdivisions increase vertex and index storage.
+
+## Limits
+
+Set dimensions in scene units and avoid degenerate shapes.
+
+[Compiled example](../examples/orbit/main.cpp) · [How this was measured](progress.md)

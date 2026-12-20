@@ -87,7 +87,7 @@ Use the same rectangle for `hud.target` and `drawDebug`. Lines stay inside it, s
 | `sphere(center, radius, color, segments, width)` | Three great circles |
 | `frustum(camera, color, distance, width)` | The volume of another camera, shortened to `distance` when nonzero |
 
-- Colours use straight alpha in display units from 0 to 1. Widths are pixels from 1 to 64 and round to a whole number.
+- Colours use straight alpha in display units from 0 to 1. Widths are pixels from 1 to 64 and use the nearest whole number.
 - Lines are clipped to the near and far planes, then to the rectangle. Perspective and parallel cameras both work.
 - The list keeps its contents until `clear()`. Clear and refill it each frame for moving objects.
 - For another output, call `lines.draw(camera, viewport, sink)`. The sink receives a pixel rectangle and a colour.
@@ -163,3 +163,13 @@ ctest --test-dir out/draw-tools -C Release -R engine-draw-tools-tests --output-o
 ```
 
 Inspect moving glass and lines on your target device before shipping.
+
+## Cost
+
+Reuse debug geometry between views when the inputs agree.
+
+## Limits
+
+Disable overlays before measuring the game.
+
+[Compiled example](../examples/district/main.cpp) · [How this was measured](progress.md)

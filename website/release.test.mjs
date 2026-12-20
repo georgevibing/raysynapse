@@ -13,7 +13,7 @@ test("package, clone instructions and hosted pages point to the public project",
   assert.equal(site, "https://georgevibing.github.io/raysynapse/");
   assert.equal(metadata.bugs, repo+"/issues");
   assert.ok(home().includes(`content="${site}media/share.jpg"`));
-  for (const file of ["README.md","website/guides/start.md"]) {
+  for (const file of ["docs/examples.md","docs/tour.md"]) {
     assert.ok(read(file).includes(`git clone ${repo}.git\ncd ${metadata.name}\n`),file);
   }
   assert.ok(read("CONTRIBUTING.md").includes(site+"docs/"));
@@ -26,26 +26,26 @@ test("alpha versions, release badge, downloads and viewer agree", () => {
   assert.equal(viewer.version,version);
   assert.match(viewer.sha256,/^[a-f0-9]{64}$/);
   assert.ok(home().includes(release) && home().includes("v"+version));
-  for (const file of ["README.md","docs/build.md","website/guides/start.md","docs/releases.md"]) {
+  for (const file of ["docs/examples.md","docs/build.md","docs/tour.md","docs/releases.md"]) {
     assert.ok(read(file).includes(release),file+" should link the active release");
   }
-  assert.ok(read("README.md").includes("v"+version.replaceAll("-","--")+"-preview-"));
+  assert.ok(read("docs/examples.md").includes("v"+version.replaceAll("-","--")+"-preview-"));
   for (const platform of ["web","source"]) {
     assert.ok(read("docs/build.md").includes(`${repo}/releases/download/v${version}/raysynapse-${version}-${platform}.zip`));
   }
   assert.ok(read("CHANGELOG.md").includes(`## [${version}](${release})`));
   assert.ok(read("CHANGELOG.md").includes(`${repo}/compare/v${version}...HEAD`));
-  assert.ok(read("README.md").includes(site+"viewer/"));
+  assert.ok(read("docs/examples.md").includes(site+"viewer/"));
 });
 
-test("the README planet is the exact compiled C++ example", () => {
-  const block = read("README.md").split("```cpp\n")[1]?.split("\n```")[0];
+test("the examples page planet is the exact compiled C++ example", () => {
+  const block = read("docs/examples.md").split("```cpp\n")[1]?.split("\n```")[0];
   assert.ok(block && read("examples/first-frame/planet.cpp").startsWith(block + "\n"));
-  assert.ok(read("README.md").includes(site + "viewer/?orrery"));
+  assert.ok(read("docs/examples.md").includes(site + "viewer/?orrery"));
 });
 
 test("front door and contribution links point to real files", () => {
-  for (const file of ["README.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md",
+  for (const file of ["README.md","docs/examples.md","docs/tour.md","website/guides/start.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md",
                       "docs/build.md","docs/releases.md","docs/many-lights.md"]) {
     const markdown = read(file);
     const links = markdown.matchAll(/\]\(([^)]+)\)/g);
@@ -56,4 +56,14 @@ test("front door and contribution links point to real files", () => {
       assert.ok(existsSync(path),file+" links to missing "+url);
     }
   }
+});
+
+test("home pages show the stock game, three commands and four routes", () => {
+  for (const file of ["README.md","website/guides/start.md"]) {
+    const source=read(file);
+    assert.ok(source.includes("./dev new ../my-game\ncd ../my-game\n./dev\n"));
+    for (const page of ["examples/meridian/windows.png","examples/meridian/web.png","examples/starter/README.md","docs/fit.md","docs/features.md","docs/agents.md"])
+      assert(source.includes(page),file+" missing "+page);
+  }
+  assert(home().includes('media/meridian-webgpu.png'));
 });
