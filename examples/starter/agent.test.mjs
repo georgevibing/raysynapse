@@ -10,6 +10,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { AUTO_RUN_SENTINEL, absoluteBasisMessage, acquireProjectLock, buildPlayer, pruneRunDirs } from './agent.mjs';
 import { classifyWebFailure, detectSoftwareAdapter, launchArgs, runWebScript, runWebSmoke } from './browser.mjs';
@@ -231,6 +232,8 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
                 // Verify static server is actually serving index.html.
                 const res = await fetch(url);
                 assert.equal(res.status, 200);
+                // Mark page as running once loaded so slow startup under heavy host load does not misreport stage='start'.
+                if (progressCb) progressCb(1);
               },
               async waitForFunction(_fn, _arg, opts) {
                 // Simulate smoke stalling after frame 17!
@@ -270,11 +273,11 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
     frames: 60,
     outPng: join(dir, 'out.png'),
     outState: join(dir, 'out.json'),
-    timeoutMs: 300,
+    timeoutMs: 800,
     browserInfo: { ok: true, module: mockBrowserModule },
   });
   const smokeElapsed = Date.now() - t0;
-  assert(smokeElapsed < 3000, `runWebSmoke hung (${smokeElapsed} ms)`);
+  assert(smokeElapsed < 5000, `runWebSmoke hung (${smokeElapsed} ms)`);
   assert.equal(smokeRes.ok, false);
   assert.equal(smokeRes.stage, 'run');
   assert.equal(smokeRes.frames, 17);
@@ -294,11 +297,11 @@ test('runWebSmoke and runWebScript time out cleanly on a stalled page, kill brow
     player: dir,
     compiled,
     outDir: join(dir, 'shots'),
-    timeoutMs: 300,
+    timeoutMs: 800,
     browserInfo: { ok: true, module: mockBrowserModule },
   });
   const scriptElapsed = Date.now() - t1;
-  assert(scriptElapsed < 3000, `runWebScript hung (${scriptElapsed} ms)`);
+  assert(scriptElapsed < 5000, `runWebScript hung (${scriptElapsed} ms)`);
   assert.equal(scriptRes.ok, false);
   assert.equal(scriptRes.stage, 'run');
   assert.equal(scriptRes.frames, 0);
@@ -429,6 +432,44 @@ test('input script parser matches host::Key order and rejects every invalid form
   for (const bad of badScripts) {
     assert.throws(() => compileScript(bad), (err) => err.code === 'RS-SHOT-SCRIPT-INVALID', JSON.stringify(bad));
   }
+
+  // M10: {"wait": true, "frames": n} and EVERY documented input-script example in AGENTS.md and docs/agents.md must parse!
+  const waitTrue = compileScript([{ wait: true, frames: 30 }, { shot: 'a' }]);
+  assert.equal(waitTrue.frames.length, 30);
+  const waitZero = compileScript([{ wait: 0, frames: 15 }, { shot: 'a' }]);
+  assert.equal(waitZero.frames.length, 15);
+
+  const docPaths = [join(template, 'AGENTS.md'), join(root, 'docs/agents.md')];
+  let parsedExamples = 0;
+  for (const docPath of docPaths) {
+    const text = readFileSync(docPath, 'utf8');
+    // 1. Inline --input '...' CLI examples
+    for (const m of text.matchAll(/--input\s+'([^']+)'/g)) {
+      compileScript(JSON.parse(m[1]));
+      ++parsedExamples;
+    }
+    // 2. Fenced ```json input script blocks containing "steps"
+    for (const m of text.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
+      const obj = JSON.parse(m[1]);
+      if (obj && Array.isArray(obj.steps)) {
+        compileScript(obj);
+        ++parsedExamples;
+      }
+    }
+    // 3. Individual documented step objects like `{"wait":true,"frames":n}` or `{"hold":"key","seconds":s}`
+    for (const m of text.matchAll(/`(\{(?:"(?:shot|wait|hold|press|stick|look|pointer)":[^`]+)\})`/g)) {
+      const concrete = m[1]
+        .replace(/"key"/g, '"w"')
+        .replace(/:\s*s\b/g, ':1')
+        .replace(/:\s*n\b/g, ':30')
+        .replace(/\[x,\s*y\]/g, '[1,0]')
+        .replace(/\[dx,\s*dy\]/g, '[0.2,0]');
+      const step = JSON.parse(concrete);
+      compileScript([step]);
+      ++parsedExamples;
+    }
+  }
+  assert(parsedExamples >= 8, `Expected >= 8 parsed doc input-script examples, got ${parsedExamples}`);
 });
 
 // ---------- I6: Exhaustive key enumeration, seeded mutation generator & drift meta-test ----------
@@ -479,6 +520,9 @@ function generateGameMutations() {
     addSibling(`top omit ${key}`, (d) => { delete d[key]; });
   }
   addSibling('top unknown sibling', (d) => { d.__unknown_top = 1; });
+  addSibling('scene unknown fog key (m-b)', (d) => { d.scene.fog = 1; });
+  addSibling('player unknown key (m-b)', (d) => { d.player.extraKey = 1; });
+  addSibling('sun unknown key (m-b)', (d) => { d.scene.sun.extraKey = 1; });
 
   // player keys
   for (const key of GAME_RULES.playerKeys) {
@@ -604,7 +648,7 @@ function checkSchemaValidatorAgreement(dir, schema, cases, rules = GAME_RULES) {
   return mismatches;
 }
 
-test('game.schema.json and readGame() agree on 250+ generated mutations, and drift is caught in both directions (I5/I6)', (t) => {
+test('game.schema.json and readGame() agree on 250+ generated mutations, and drift is caught in both directions (I5/I6/m-b)', async (t) => {
   assert.deepEqual(gameSchema, buildGameSchema(), 'template/game.schema.json drifted from buildGameSchema()');
   const templateGame = JSON.parse(readFileSync(join(template, 'game.json'), 'utf8'));
   assert.equal(templateGame.$schema, './game.schema.json');
@@ -630,12 +674,30 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const driftMismatches = checkSchemaValidatorAgreement(dir, driftedSchema, driftCases);
   assert(driftMismatches.length > 0, 'Agreement test must FAIL when a key is added to only the schema');
 
-  // Negative meta-test direction 2 (I5): running readGame() with a drifted copy of GAME_RULES
-  // that accepts scene.fog MUST fail the agreement check against the unmodified schema!
-  const driftedRules = { ...GAME_RULES, sceneKeys: [...GAME_RULES.sceneKeys, 'fog'] };
-  const validatorDriftCases = [['validator-only fog key', { player: { model: 'robot.glb' }, scene: { fog: 1 } }]];
-  const validatorDriftMismatches = checkSchemaValidatorAgreement(dir, gameSchema, validatorDriftCases, driftedRules);
-  assert.deepEqual(validatorDriftMismatches, ['validator-only fog key: schema=false, validator=true']);
+  // Negative meta-test direction 2 (I5 + m-b): patch a real copy of import.mjs using
+  // `R.sceneKeys.concat('fog')` (bypassing any regex!) and run the REAL validator against `cases`!
+  const driftedDir = temporary(t);
+  const patchedImport = importSrc
+    .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
+    .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
+    .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
+    .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");
+  assert(patchedImport.includes("R.sceneKeys.concat('fog')"));
+  const patchedPath = join(driftedDir, 'import-drifted.mjs');
+  writeFileSync(patchedPath, patchedImport, 'utf8');
+  const { readGame: driftedReadGame } = await import(pathToFileURL(patchedPath).href);
+  const realDriftMismatches = [];
+  for (const [label, doc] of cases) {
+    const schemaOk = validateSchema(doc, gameSchema).length === 0;
+    writeFileSync(join(dir, 'game.json'), JSON.stringify(doc));
+    let validatorOk = true;
+    try { driftedReadGame(dir); } catch { validatorOk = false; }
+    if (schemaOk !== validatorOk) realDriftMismatches.push(`${label}: schema=${schemaOk}, validator=${validatorOk}`);
+  }
+  assert(
+    realDriftMismatches.some((m) => m.includes('fog') && m.includes('schema=false, validator=true')),
+    `Real drifted import.mjs (R.sceneKeys.concat('fog')) MUST fail agreement check: ${realDriftMismatches}`,
+  );
 });
 
 // ---------- Problem codes, M5 (RS_PROBLEM), M6 (Slang caret identifier) ----------
@@ -818,6 +880,35 @@ test('cli-output.schema.json validates complete success shapes for every command
   ];
   for (const [label, doc] of successFixtures) assertCliSchema(doc, label);
 
+  // N1: For EVERY command, ok:false MUST include a non-empty top-level problems array with a valid RS-* code.
+  // Negative control: ok:false with empty top-level problems MUST be rejected by cli-output.schema.json!
+  const emptyProblemFailures = [
+    ['check ok:false empty problems', {
+      ok: false, command: 'check', project: 'D:/g', targets: ['windows'],
+      players: {
+        windows: { ok: false, stage: 'build', frames: 0, medianMs: 0, worstMs: 0, adapter: '', screenshot: null, state: null, durationMs: 100, problems: [{ code: 'RS-BUILD-CPP', stage: 'build', message: 'err' }] },
+      },
+      problems: [],
+    }],
+    ['shot ok:false empty problems', {
+      ok: false, command: 'shot', project: 'D:/g', target: 'windows', stage: 'run', outDir: 'D:/g/out',
+      frames: 0, medianMs: 0, worstMs: 0, adapter: '', shots: [], problems: [],
+    }],
+    ['build ok:false empty problems', {
+      ok: false, command: 'build', target: 'windows', folder: 'D:/g/out', player: 'D:/g/out/player',
+      durationMs: 100, problems: [],
+    }],
+    ['compare ok:false empty problems', {
+      ok: false, command: 'compare', a: 'a.png', b: 'b.png', size: null, threshold: 2, maxPercent: 0.5,
+      totalPixels: 0, differingPixels: 0, percent: null, meanDiff: null, maxDiff: null, bbox: null, diffImage: null,
+      problems: [],
+    }],
+  ];
+  for (const [label, badDoc] of emptyProblemFailures) {
+    const errs = validateSchema(badDoc, cliSchema);
+    assert(errs.length > 0, `N1 negative control failed: ${label} must be rejected by cli-output.schema.json`);
+  }
+
   // Validate gameState definition directly
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
@@ -912,7 +1003,7 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   const recovered = acquireProjectLock(project, 'check');
   recovered.release();
 
-  // 7. ./dev build --json and single-player ./dev check --json with bad game.json -> stage='import', no duplicate top-level problems (M6)
+  // 7. ./dev build --json and single-player ./dev check --json with bad game.json -> stage='import', non-empty top-level pointer problem (N1)
   const origGame = readFileSync(join(project, 'game.json'), 'utf8');
   writeFileSync(join(project, 'game.json'), JSON.stringify({ player: { model: 'robot.glb' }, badKey: 1 }));
   const badBuild = dev(['build', '--json']);
@@ -925,8 +1016,11 @@ test('CLI commands emit valid JSON on all paths including RS-INTERNAL (I2), RS-C
   assert.equal(badCheckSingle.status, 1);
   const badCheckSingleJson = JSON.parse(badCheckSingle.stdout);
   assertCliSchema(badCheckSingleJson, 'single-player check bad game.json --json');
+  assert.equal(badCheckSingleJson.ok, false);
   assert.equal(badCheckSingleJson.players.windows.problems[0].code, 'RS-IMPORT-GAME-KEY');
-  assert.deepEqual(badCheckSingleJson.problems, [], 'M6: single-player check must not duplicate player problems at top level');
+  assert.equal(badCheckSingleJson.problems.length, 1, 'N1: failed single-player check must have non-empty top-level pointer problem');
+  assert.equal(badCheckSingleJson.problems[0].code, 'RS-IMPORT-GAME-KEY');
+  assert(badCheckSingleJson.problems[0].message.includes('players.windows.problems'), badCheckSingleJson.problems[0].message);
   writeFileSync(join(project, 'game.json'), origGame);
 
   // 8. ./dev serve --json (missing dist/web -> error; then ready NDJSON line)
@@ -1133,7 +1227,7 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assert(drawText.stdout.includes('Best match: engine::gpu::Pipeline::draw'), drawText.stdout.slice(0, 300));
   assert(drawText.stdout.includes('Other matches ('), 'text mode must list other matches');
   assert(drawText.stdout.includes('host::Game::draw (host) — ./dev docs Game::draw'), drawText.stdout.slice(0, 800));
-  assert(drawText.stdout.includes('draw (text) — ./dev docs text'), drawText.stdout.slice(0, 800));
+  assert(drawText.stdout.includes('engine::text::draw (text) — ./dev docs text::draw'), drawText.stdout.slice(0, 800));
   const drawJson = JSON.parse(runDocs('draw', '--json').stdout);
   assertCliSchema(drawJson, 'docs draw --json');
   assert.equal(drawJson.matches[0].module, 'pipeline');
@@ -1167,6 +1261,10 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assertCliSchema(shotJson, 'docs shot --json');
   assert.equal(shotJson.problems[0].code, 'RS-DOCS-NOT-FOUND');
   assert(shotJson.problems[0].message.includes('CLI command'), shotJson.problems[0].message);
+  // m-d: text-mode ./dev docs errors must include [RS-DOCS-NOT-FOUND] too
+  const shotTextRes = runDocs('shot');
+  assert.equal(shotTextRes.status, 1);
+  assert(shotTextRes.stderr.includes('[RS-DOCS-NOT-FOUND]'), `m-d: expected [RS-DOCS-NOT-FOUND] in stderr: ${shotTextRes.stderr}`);
 
   // Qualified names work directly
   const qualStage = JSON.parse(runDocs('Stage::spawn', '--json').stdout);

@@ -776,6 +776,31 @@ async function runWindowsPlayer({ project, player, args, reportPath, logPath, ti
   };
 }
 
+// N1: Build a concise top-level pointer problem for a failing player in `check` so
+// `ok: false` always has a non-empty top-level `problems` array without duplicating
+// the full per-player list stored under `players.<target>.problems`.
+function playerPointerProblem(target, stage, list, dropped = 0) {
+  const first = list?.[0];
+  if (!first) {
+    return makeProblem('RS-RUN-CRASH', {
+      stage: stage ?? 'run',
+      message: `${target} failed at stage "${stage ?? 'run'}" (see players.${target}.problems).`,
+    });
+  }
+  const total = list.length + dropped;
+  const suffix = total > 1
+    ? ` (+${total - 1} more in players.${target}.problems)`
+    : ` (details in players.${target}.problems)`;
+  return makeProblem(first.code, {
+    stage: first.stage ?? stage,
+    file: first.file,
+    line: first.line,
+    column: first.column,
+    message: `${target}: ${first.message}${suffix}`,
+    fix: first.fix,
+  });
+}
+
 // ---------- check, shot, list ----------
 
 export async function runCheck(project, context, options = {}) {
@@ -827,7 +852,7 @@ export async function runCheck(project, context, options = {}) {
           ok: false, stage: 'setup', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
           screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: setupProblems,
         };
-        topSummaryProblems.push(setupProblems[0]);
+        topSummaryProblems.push(playerPointerProblem(target, 'setup', setupProblems));
         continue;
       }
       const leftForBuild = remainingMs();
@@ -840,7 +865,7 @@ export async function runCheck(project, context, options = {}) {
           ok: false, stage: 'run', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
           screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: [timeoutProb],
         };
-        topSummaryProblems.push(timeoutProb);
+        topSummaryProblems.push(playerPointerProblem(target, 'run', [timeoutProb]));
         continue;
       }
       const built = await buildPlayer(projectDir, context, target, {
@@ -858,7 +883,7 @@ export async function runCheck(project, context, options = {}) {
           ...(built.log ? { log: built.log } : {}),
           problems: built.problems,
         };
-        if (built.problems.length) topSummaryProblems.push(built.problems[0]);
+        topSummaryProblems.push(playerPointerProblem(target, built.stage, built.problems, built.dropped));
         continue;
       }
       const leftForRun = Math.min(runCapMs, remainingMs());
@@ -871,7 +896,7 @@ export async function runCheck(project, context, options = {}) {
           ok: false, stage: 'run', frames: 0, medianMs: 0, worstMs: 0, adapter: '',
           screenshot: null, state: null, durationMs: Date.now() - t0, dropped: 0, problems: [timeoutProb],
         };
-        topSummaryProblems.push(timeoutProb);
+        topSummaryProblems.push(playerPointerProblem(target, 'run', [timeoutProb]));
         continue;
       }
       const pngPath = join(outDir, `${target}.png`);
@@ -941,7 +966,7 @@ export async function runCheck(project, context, options = {}) {
       if (!firstLog && run.log) firstLog = run.log;
       extraDropped += run.dropped ?? 0;
       players[target] = { ...run, durationMs: Date.now() - t0 };
-      if (run.problems.length) topSummaryProblems.push(run.problems[0]);
+      if (!run.ok) topSummaryProblems.push(playerPointerProblem(target, run.stage, run.problems, run.dropped ?? 0));
     }
 
     let comparison = null;
@@ -965,11 +990,10 @@ export async function runCheck(project, context, options = {}) {
       if (!cmp.ok && cmp.problems.length) topSummaryProblems.push(cmp.problems[0]);
     }
 
-    // M6: For single-player check, all problems live under players[target].problems (no duplicate top-level copy).
-    // For --all, top-level problems holds a deduplicated cross-player / comparison summary.
-    const topBounded = targets.length > 1
-      ? boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS })
-      : { problems: [], dropped: 0 };
+    // N1: Whenever ok is false, top-level problems holds one pointer problem per failing player
+    // (carrying its primary code/file/line/fix and pointing to players.<target>.problems) plus any
+    // comparison mismatch, so top-level problems is never empty on failure and never repeats the full list.
+    const topBounded = boundProblems(topSummaryProblems, { maxProblems: MAX_PROBLEMS });
     const totalDropped = topBounded.dropped + extraDropped;
     const ok = targets.every((t) => players[t]?.ok) && (!comparison || comparison.ok);
     const report = {

@@ -101,7 +101,12 @@
         },
         "dropped": { "type": "integer", "minimum": 0 },
         "log": { "type": ["string", "null"] },
-        "problems": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/problem" } }
+        "problems": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Always non-empty when ok is false: one pointer problem per failing player (full lists live under players.<target>.problems) plus any comparison diff.",
+          "items": { "$ref": "#/$defs/problem" }
+        }
       }
     },
     "shotOutput": {
@@ -558,6 +563,14 @@
       }
     }
   },
+  "allOf": [
+    {
+      "anyOf": [
+        { "properties": { "ok": { "const": true } } },
+        { "properties": { "ok": { "const": false }, "problems": { "type": "array", "minItems": 1 } } }
+      ]
+    }
+  ],
   "oneOf": [
     { "$ref": "#/$defs/checkOutput" },
     { "$ref": "#/$defs/shotOutput" },

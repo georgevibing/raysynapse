@@ -302,12 +302,12 @@ function extractDigestDeclName(line) {
   const brace = sig.indexOf('{');
   if (paren > 0 && (eq < 0 || paren < eq) && (brace < 0 || paren < brace)) {
     const head = sig.slice(0, paren).trim();
-    const fn = /([~A-Za-z_]\w*)$/.exec(head);
-    if (fn) return { kind: 'func', name: fn[1], qualified: fn[1] };
+    const fn = /([~A-Za-z_][\w:]*)$/.exec(head);
+    if (fn) return { kind: 'func', name: fn[1].split('::').pop(), qualified: fn[1] };
   }
   const beforeInit = sig.split(/[={[]/)[0].trim();
-  const id = /([A-Za-z_]\w*)$/.exec(beforeInit);
-  return id ? { kind: 'var', name: id[1], qualified: id[1] } : null;
+  const id = /([A-Za-z_][\w:]*)$/.exec(beforeInit);
+  return id ? { kind: 'var', name: id[1].split('::').pop(), qualified: id[1] } : null;
 }
 
 // Symbols directly invoked by the starter template get top priority on ambiguous bare names.
@@ -640,7 +640,7 @@ try {
         problems: [{ code: error.code, stage: 'setup', message: error.summary, ...(error.fix ? { fix: error.fix } : {}) }],
       }, null, 2) + '\n');
     } else {
-      console.error('\n' + error.message);
+      console.error(`\n[${error.code}] ${error.message}`);
     }
     process.exitCode = 1;
   } else if (wantJson) {

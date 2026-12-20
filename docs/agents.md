@@ -50,7 +50,7 @@ In PowerShell substitute `./dev.cmd`. Every problem reported in `problems` has a
 
 ## Commands and JSON shapes
 
-All `--json` outputs validate against [`examples/starter/cli-output.schema.json`](../examples/starter/cli-output.schema.json).
+All `--json` outputs validate against [`examples/starter/cli-output.schema.json`](../examples/starter/cli-output.schema.json). Whenever `"ok": false` on any command, top-level `"problems"` is always non-empty and carries at least one coded `RS-*` problem. For `./dev check --json`, full per-player lists live under `players.<target>.problems`, and top-level `"problems"` holds one pointer problem per failing player (carrying the first problem's `code`, `file`, `line` and `fix` and pointing to `players.<target>.problems`) plus any comparison diff.
 
 ### `./dev check [--windows|--web|--all] [--frames N] [--out dir] [--json]`
 
@@ -238,7 +238,7 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 | --- | --- | --- |
 | `hold` | `"hold": "w"` or `["w", "shift"]`, plus `"seconds"` or `"frames"` | Holds the key(s) for the duration (edge set on frame 1 of the hold) |
 | `press` | `"press": "space"` or `["digit2"]`, optional `"seconds"` / `"frames"` (default 1 frame) | Presses the key(s) once |
-| `wait` | `"wait": 0.5` (seconds) or `"wait": 0, "frames": 30` | Advances frames with no input |
+| `wait` | `"wait": 0.5` (seconds) or `"wait": true, "frames": 30` (or `"wait": 0, "frames": 30`) | Advances frames with no input |
 | `stick` | `"stick": [x, y]` (`-1..1`, `x` right, `y` forward), plus `"seconds"` or `"frames"` | Virtual thumbstick quantised to digital `w`/`a`/`s`/`d` outside a `0.25` deadzone (`host::Input` has no analog speed axis, so half-tilt moves at full speed) |
 | `look` / `pointer` | `"look": [dx, dy]` (radians, right and up positive), optional `"seconds"` / `"frames"` (default 1 frame) | Spreads a pointer drag evenly across the step's frames |
 | `shot` | `"shot": "name"` (letters, digits, `.`, `_`, `-`; unique) | Captures `<out>/<name>.png` and `<out>/<name>.json` at the current frame (draws 1 idle frame if first) |
