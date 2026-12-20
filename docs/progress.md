@@ -54,7 +54,7 @@ Harness fixes made after the first run, none widening a limit: measured shots us
 | M4 | CPU ray 0.1 m behind a thin box | Passes; the old march fails it at dither 0 | 0.3 m stops it |
 | M6 | Top band | 2.00 codes (limit 2) | 8.13 |
 
-**Off path, in a game, checks.** Byte-identical against builds of the merged base `4ecb889`: kit-check default run 3,237 files, stage-check 138, starter 180 frames at each of Low, Medium and High, District 501 frames (`DISTRICT=manual`). `DISTRICT=manual,wet` drew 501 frames under the D3D12 debug layer with no messages. The kit-check reflections run had no D3D12 debug messages and 0 WebGPU errors on Chromium. `make check`, `make portable`, the boundary test, lint and the API digest pass. The starter keeps reflections off: the thin-post check, which a player would see on thin posts and railings, and the mirror tip still fail.
+**Off path, in a game, checks.** Byte-identical against builds of the merged base `4ecb889`: kit-check default run 3,237 files, stage-check 138, starter 180 frames at each of Low, Medium and High, District 501 frames (`DISTRICT=manual`). `DISTRICT=manual,wet` drew 501 frames under the D3D12 debug layer with no messages, and frames 150 and 300 with `wet` in Chromium had 0 WebGPU errors, with the crowd reflected in the street. A fresh game from `dev new` passes `check --all`. The kit-check reflections run had no D3D12 debug messages and 0 WebGPU errors on Chromium. `make check`, `make portable`, the boundary test, lint and the API digest pass. The starter keeps reflections off: the thin-post check, which a player would see on thin posts and railings, and the mirror tip still fail.
 
 ## Specks on curved ground under a low sun
 
