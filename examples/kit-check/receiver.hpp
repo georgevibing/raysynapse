@@ -289,6 +289,10 @@ struct Check {
                                                                                 : nestedExtent,
                              .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.shadows = f.kind != off;
+        // The contact views use a point sun: the penumbra of the sun's disc lightens the middle
+        // of a 5 cm cube's shadow a few texels from it, which is not the receiver's doing.
+        if (f.fixture > saddle)
+            effects.penumbra = 0;
         pipeline->draw({.camera = view, .width = width, .height = height, .sampling = render::Sampling::single,
                         .jitter = false},
                        light, effects);

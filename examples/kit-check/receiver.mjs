@@ -10,7 +10,8 @@
 //    has there (a silhouette, a crease in the shading) is shading, not a speck. Limit 0 in every
 //    view and in each of the ten 10 cm camera steps after it, with cascades and nested pages.
 //    The single sun map is reported without a limit;
-//  - contact: along lines from the back face of a 5 cm cube, on a flat ground and on the sheet,
+//  - contact, drawn with a point sun (Effects::penumbra 0): along lines from the back face of
+//    a 5 cm cube, on a flat ground and on the sheet,
 //    the first pixel darker than half way from the unshadowed to the ambient-only frame is at
 //    most 1 texel of the shading page from the contact line, and every pixel after it in the
 //    analytic shadow, farther than 1 texel from its end and its sides, is dark too;
@@ -365,6 +366,12 @@ function postShadow(dir, meta, frames) {
     if (s < T || s > end - 2 * T) continue;
     const z = t.cam.project(q)[2], px = t.cam.footprint(z);
     const halfWidth = b.half[0] + 2 * px;
+    // Only cross-sections wholly inside the image: half of one at a border reads as lit.
+    const inside = [-halfWidth, halfWidth].every((o) => {
+      const [x, y] = t.cam.project(add(q, mul(b.x, o)));
+      return x >= SILHOUETTE + 1 && y >= SILHOUETTE + 1 && x < meta.width - SILHOUETTE - 1 && y < meta.height - SILHOUETTE - 1;
+    });
+    if (!inside) continue;
     let least = Infinity;
     for (let o = -halfWidth; o <= halfWidth; o += px / 2) {
       const r = readAt(meta, t, v, add(q, mul(b.x, o)));
