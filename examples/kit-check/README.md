@@ -45,6 +45,27 @@ The last command regrades the saved browser files and returns a failure for any 
 
 At one and four scene samples, compare `pan-stock` with `pan-native`, `pan-scale67` and `pan-scale50`. Each repeats a 120-frame turn over wires and small lamps. The [grader](temporal.mjs) measures changes against a spatial reference with 16 × 16 samples per pixel and, for reduced resolutions, against the new native resolve. Each ratio uses the matching single-sampling error against that same reference. At both reduced scales repeat the occlusion, sun, exposure, resize and cut checks against both images. Test each target alone and beside a second camera running in reverse. Inspect the top of the dark card and the bottom border for flashes. Check the last `still` frame against native and the `trail` series for a bright square lingering on the dark wall. The test verifies the active scale and internal size at every candidate draw. For the limits and the original failing frame see [the comparison plan](../../docs/engineering/temporal-plan.md).
 
+### AMD FSR 2.2.1 reference on Windows
+
+Use a separate Ninja build from an x64 Visual Studio developer prompt. Install the normal kit dependencies, put `slangc` and the Windows SDK's `fxc` on PATH and enable the D3D12 debug layer. The [test build](fsr.cmake) downloads a [pinned archive](../../NOTICES.md#optional-windows-test-dependency), runs its Windows shader compiler and builds the API and Direct3D 12 backend from source. Use a new capture directory.
+
+```bat
+cmake -S examples/kit-check -B out/ref-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_FSR2=ON
+cmake --build out/ref-win --target kit-check
+out\ref-win\player\kit-check.exe out/detail-fsr --temporal --debug > out/detail-fsr.log 2> out/detail-fsr.err
+set KIT_CHECK_FSR2_CAPTURE=out/detail-fsr
+node --test examples/kit-check/fsr.test.mjs
+node examples/kit-check/check.mjs --temporal --gates out/detail-fsr
+```
+
+The [capture test](fsr.test.mjs) checks the log, per-step metadata and frame counts. Expect twelve first dispatches on the RTX 4090, one per scale and sequence, with no D3D12 warnings or errors. The last command applies the same image gates to the saved files. A missed threshold still exits nonzero. Read the original limits and measured values even when comparing against reference parity.
+
+Only `native`, `scale67` and `scale50` steps marked `AMD FSR 2.2.1 DX12` in `temporal.json` use the reference. These are one-sample pan, uniform reveal, still and bright-square runs. Native uses identical input and output dimensions. Both reduced sizes round up. The single-sample and stock pans remain controls. The larger still and light frames supply the grader's spatial references.
+
+The [adapter](fsr.hpp) keeps a context per view. It takes the renderer's exposed HDR before display mapping, strips the attachment scale and composites the clear colour. The [conversion pass](fsr-prepare.hlsl) preserves previous-minus-current UV motion and the signed projection jitter. Both use input dimensions for the pixel conversion. FSR assumes perspective depth. For the orthographic chart, the pass re-encodes the D32 sample as perspective device depth at the same axial distance and clipping planes. The chart keeps its projection and passes its nominal 0.8 radian field of view to FSR's perspective calculations. This is an approximation for an orthographic lens. No sharpening or optional masks are applied. The final pass keeps normal display mapping with its own temporal feedback disabled.
+
+This comparison executable is only for the reference run. Use the ordinary build for all other checks, the browser and packaged games. The option defaults off. If the hash or compiler check fails, verify the pinned archive and build tools before retrying. If the backend insertion point changes, inspect the generated `kit-fsr2/transport.cpp` and update the [adapter](fsr.cmake) before scoring anything.
+
 ## Indirect light
 
 With the builds below, use fresh directories for each capture.

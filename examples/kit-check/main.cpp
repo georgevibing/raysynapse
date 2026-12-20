@@ -1324,7 +1324,22 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     temporalcheck::Check check(root, debug);
     std::ofstream json(out / "temporal.json");
     json << "{\"steps\":[";
-    const auto steps = temporalcheck::makeSteps();
+    auto steps = temporalcheck::makeSteps();
+#ifdef KIT_CHECK_FSR2
+    // Keep the single-sample denominator, stock pan and supersampled inputs
+    // required by the unmodified grader. Only the scaled rows run FSR.
+    std::erase_if(steps, [](const auto& step) {
+        using namespace temporalcheck;
+        if (step.event == reference)
+            return false;
+        if (step.samples != 1 || step.route != window)
+            return true;
+        if (step.mode == single || step.mode == temporalcheck::stock)
+            return step.event != pans;
+        return scaleFor(step.mode) == gpu::TemporalScale::off ||
+               (step.event != pans && step.event != occluder && step.event != still && step.event != trail);
+    });
+#endif
     for (std::size_t s = 0; s < steps.size(); ++s) {
         const auto& step = steps[s];
         for (int i = 0; i < step.frames; ++i) {
@@ -1333,7 +1348,12 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
         }
         if (s == 0)
             std::cout << "temporal " << check.pipeline->adapter() << '\n';
-        json << (s ? "," : "") << "\n" << check.json(step);
+        auto record = check.json(step);
+#ifdef KIT_CHECK_FSR2
+        if (temporalcheck::scaleFor(step.mode) != engine::gpu::TemporalScale::off)
+            record.insert(record.size() - 1, ",\"reference\":\"AMD FSR 2.2.1 DX12\"");
+#endif
+        json << (s ? "," : "") << "\n" << record;
     }
     json << "]}\n";
     return json ? 0 : 1;
