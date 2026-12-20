@@ -138,8 +138,10 @@ float3 lobeSheenAmbient(Lobes l,float nv) {
 // Scene colour seen through the surface, already exposed like the HDR target. Thin walls
 // pass straight through. A volume refracts the view ray by thickness in world units. `depth`
 // is the surface's view depth, as the motion target stores it.
+// `front` is the fog in front of this surface, exposed as the copy holds it. The copy carries
+// it already and the surface adds it once: only what lies behind the surface passes.
 float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float metal,float3 n,float3 v,
-                        float3 position,float2 pixel,float depth) {
+                        float3 position,float2 pixel,float depth,float3 front) {
     float nv=max(dot(n,v),.001);
     float alpha=square(max(.072,rough));
     float weight=l.transmission*(1-metal)*dielectricRemainder(l,nv,alpha)
@@ -176,7 +178,7 @@ float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float meta
     // Keep the filter footprint inside the valid view rectangle at the sampled level.
     float margin=.5*exp2(ceil(lod));
     pixel=clamp(pixel,float2(margin,margin),max(frame.screen.xy-margin,float2(margin,margin)));
-    float3 behind=sceneColour.SampleLevel(wrap,pixel/float2(width,height),lod).rgb;
+    float3 behind=max(sceneColour.SampleLevel(wrap,pixel/float2(width,height),lod).rgb-front,0.);
     return behind*pigment*exp(-l.sigma*length(ray))*weight;
 }
 #endif
