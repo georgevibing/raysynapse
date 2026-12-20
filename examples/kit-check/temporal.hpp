@@ -292,12 +292,16 @@ struct Check {
             const auto bytes = std::uint64_t(w) * h * (enhanced ? 80 : 16);
             if ((!enhanced && active.technique != gpu::TemporalTechnique::shared) ||
                 (enhanced && quality.temporalHistory == gpu::TemporalHistory::output) ||
-                active.historyBytes != bytes || active.scale != quality.temporalScale ||
+                active.receiverHistory || active.historyBytes != bytes || active.scale != quality.temporalScale ||
                 active.width != (w * percent + 99) / 100 ||
                 active.height != (h * percent + 99) / 100)
                 throw std::runtime_error(step.name + " frame " + std::to_string(frame) +
                                          " did not draw the requested temporal scale and dimensions");
+#ifdef KIT_CHECK_FSR2
+            history = "reference";
+#else
             history = enhanced ? "supersampled" : "shared";
+#endif
             internalWidth = active.width;
             internalHeight = active.height;
         }

@@ -17,6 +17,7 @@ function verify(steps, log) {
       const name = [event, mode, '1x'].join('-');
       const step = rows.get(name);
       assert.equal(step?.reference, mark, name);
+      assert.equal(step.technique, 'reference', name);
       assert.deepEqual([step.mode, step.event, step.frames, step.samples, step.route], [mode, event, count, 1, 0]);
       assert.deepEqual(step.internal, size, name);
     }
@@ -45,6 +46,9 @@ test('only marked, dispatched 1x temporal sequences carry the AMD reference labe
         assert(files.delete(step.name + '-' + i + '.png'), step.name + ' frame ' + i);
     assert.equal(files.size, 0, 'Unexpected frames');
     assert.throws(() => verify(steps, log.replace('dispatched', 'skipped')), /first dispatch/);
+    const mislabeled = structuredClone(steps);
+    mislabeled.find(s => s.reference).technique = 'shared';
+    assert.throws(() => verify(mislabeled, log), /1x/);
     const changed = structuredClone(steps);
     changed.find(s => s.mode === 'stock').reference = mark;
     assert.throws(() => verify(changed, log), /pan-stock-1x/);

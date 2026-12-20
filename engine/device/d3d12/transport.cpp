@@ -1027,7 +1027,8 @@ struct Pipeline::Impl {
         pair.bytes = bytes * 2;
         pair.enhanced = bytes == UINT64(w) * h * 40;
         for (auto& buffer : pair.data)
-            buffer = context.buffer(bytes, READ, D3D12_HEAP_TYPE_DEFAULT, L"Temporal detail", flags);
+            buffer = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                                    L"Temporal detail", flags);
         return pair;
     }
     void windowImages(WindowImages& next, unsigned w, unsigned h, UINT samples) {
@@ -1764,14 +1765,17 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(states.linearState, mapping.stateFor(list, outputSlot));
         if (states.historyState) {
             auto& destination = *detailPair.data[historyWrite].Get();
-            transition(list, destination, READ, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // The read buffer promotes implicitly. The write buffer returns to
+            // common before it can become the next frame's read buffer.
+            transition(list, destination, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             list.SetGraphicsRootShaderResourceView(states.historyState,
                                                    detailPair.data[1 - historyWrite]->GetGPUVirtualAddress());
             list.SetGraphicsRootUnorderedAccessView(states.historyState + 1, destination.GetGPUVirtualAddress());
         }
         list.DrawInstanced(3, 1, 0, 0);
         if (states.historyState)
-            transition(list, *detailPair.data[historyWrite].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ);
+            transition(list, *detailPair.data[historyWrite].Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_COMMON);
         transition(list, feedback, DRAWING, READ);
         if (reflect.ready()) {
             // The pyramid of the history just written, for the next frame of this view. A view

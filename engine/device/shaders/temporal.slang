@@ -47,7 +47,7 @@ struct Reconstruction {
     float3 color;
     float depth;
     float weight;
-    float4 detail; // Remaining frames, coverage, surrounding light, ridge observation.
+    float4 detail; // Remaining frames, coverage, surrounding light, depth behind a ridge (zero without one).
     float2 travel;
     float3 lo,hi;
     float2 anchor; // Previous and current depth of the supporting surface.
@@ -124,7 +124,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // A replacement can seed the next frame, blended samples cannot.
     result.depth=mv.z!=0 && mv.w>0 ? mv.w : 0.;
     bool hit=thin && coherent && result.depth>0;
-    result.detail=float4(hit ? 8. : 0.,hit ? 1. : 0.,surround,hit ? 1. : 0.);
+    result.detail=float4(hit ? 8. : 0.,hit ? 1. : 0.,surround,hit ? backNow : 0.);
     result.weight=0.;
     // Mixed surfaces may share camera motion. Never transport a foreground
     // velocity onto a differently moving background or across a respawn.
@@ -132,9 +132,10 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     result.travel=travel;
     result.lo=lo;
     result.hi=hi;
-    // A ridge can be intermittently covered. Its surroundings must move
-    // together before the rear surface can provide a persistent anchor.
-    result.anchor=coherent && valid ? (hit ? float2(backDepth,backNow) : mv.zw) : float2(0.);
+    // Two neighbouring scene texels may cover different slats at low
+    // resolution. A ridge need not be visible in either texel. Follow
+    // the same rear plane for the fine grid only while all motion agrees.
+    result.anchor=coherent && valid ? float2(backDepth,backNow) : float2(0.);
     float2 oldUV=uv+travel;
     if(!valid || frame.temporal.x<=0 || any(oldUV<0) || any(oldUV>=1)) return result;
 
@@ -162,24 +163,28 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         // occluder. Require a matching front or back surface in this frame.
         bool nearFront=abs(distance-front.z)<max(.005,.015*front.z);
         bool nearBack=abs(distance-backDepth)<max(.005,.015*backDepth);
-        bool bridge=coherent && ((thin && nearBack) || (prior.w>0 && nearFront));
+        bool observed=prior.x>0. && prior.y>0. && prior.w>0.;
+        bool bridge=coherent && ((thin && nearBack) || (observed && nearFront));
         if(distance>0 && (match || bridge)) {
             sum+=tap.rgb*w;
             support+=w;
-            if(coherent && prior.w>0) locked+=w;
-            // Keep a lock through a missed observation only on a matching
-            // surface. A reveal, new shading or mixed motion ends the lock.
-            float light=prior.z*exposureRatio;
-            if(coherent && match && prior.x>1. && abs(light-surround)<max(.001,.05*surround))
-                carried+=float3(prior.x-1.,prior.y,1.)*w;
+            if(coherent && observed) locked+=w;
         }
+        // Reproject the lock on the same support as the finer samples. If the
+        // ridge disappears, its foreground depth is no longer a match. Its
+        // surrounding surface must still match in depth, motion and light.
+        float anchor=observed ? prior.w : distance;
+        float light=prior.z*exposureRatio;
+        if(result.anchor.x>0. && prior.x>1. && abs(anchor-result.anchor.x)<max(.005,.015*result.anchor.x)
+           && abs(light-surround)<max(.001,.05*surround))
+            carried+=float3(prior.x-1.,prior.y,1.)*w;
     }
-    if(support<.001) return result;
     if(carried.z>0.) {
         float2 prior=carried.xy/carried.z;
         if(!hit) result.detail.x=prior.x;
         result.detail.y=lerp(prior.y,hit ? 1. : 0.,.125);
     }
+    if(support<.001) return result;
     float3 old=sum/support;
 #ifdef LINEAR_OUTPUT
     old*=abs(frame.temporal.w);
@@ -188,13 +193,11 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     mean/=9.;
     float3 span=1.5*sqrt(max(0.,second/9.-mean*mean));
     // Clip towards the box centre, preserving hue on saturated emitters.
-    // A surviving lock admits old contrast in proportion to coverage and remaining lifetime.
+    // Only an observed ridge can extend the clip to the current extrema.
+    // The finer grid may retain a decaying lock through a missed observation.
     float lockWeight=saturate(locked/support);
     float3 lower=lerp(max(lo,mean-span),lo,lockWeight);
     float3 upper=lerp(min(hi,mean+span),hi,lockWeight);
-    float carry=carried.z*result.detail.y*(result.detail.x/8.);
-    lower=lerp(lower,min(lower,history),carry);
-    upper=lerp(upper,max(upper,history),carry);
     float3 middle=.5*(lower+upper);
     float3 delta=history-middle;
     float3 unit=abs(delta)/max(.5*(upper-lower),1e-6);
@@ -259,7 +262,7 @@ float3 supersample(Reconstruction r,float2 pixel) {
                 // No permission to retain disappeared detail without a
                 // surviving observation of the same background light.
                 float3 bounded=clamp(old,r.lo,r.hi);
-                bool live=r.detail.x>0.;
+                bool live=r.detail.x>0. && r.detail.y>0.;
                 float3 safe=max(0.,fromYCoCg(live ? old : bounded));
                 // A jittered texel close to a child centre carries more
                 // information than one near its corner. Normalise the

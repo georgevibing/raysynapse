@@ -19,6 +19,35 @@ Keep the [original limits](qualification.md). A missed limit may earn reference 
 
 The nine bilinear Catmull–Rom lookup validated individual depths, fell back to the supported subset and clamped to the contributing range. Native 1× improved from 0.31583 to 0.30747 but contrast reached only 38.25% and 16,686 tile-frames were lost. Reject. Across the frozen measurements 159 improved on Windows and 160 in Chromium, but 11 got worse on each, including light-change contrast at 67%. Both ordinary checks passed. Each strict check still reported 233 misses including controls.
 
+Replacing only the native spatial filter with the centre sample increased native 1× contrast to 44.93% and reduced the lost count to 14,179. The top still jumped four codes. Motion error rose to 0.33856. Both players improved 38 measurements and worsened 70. Reject the centre filter.
+
+The next trial transported ridge lifetime, coverage and surround brightness in a separate half-precision buffer. Extending the clip past current extrema for surviving locks left native 1× at 38.20% and 16,690 lost. At native 4× it raised contrast from 65.00% to 67.99%, but at 67% the 4× loss against its own native rose from 2,405 to 3,679. Both players improved 65 measurements and worsened 31. Reject that extension. Keep depth positive, with an observed ridge permitting only the current range. Both trials above still missed 233 gates per player.
+
+### Reveals
+
+The prior half-size, one-sample sequence failed at just one uniform pixel-frame. At (120,35) the moving card gave 84 at 23. Ticks 24–27 gave 151, 148, 146 and 151. The matched clean pan gave 151 at tick 26. The four-sample peak was at a different location, (183,112) at tick 38. The clean pan itself differed from its reference by more than two codes there.
+
+1. Removing independently moving foreground taps from the spatial kernel reduced the one-sample peak at 50% from 5.318 to 0.491 code, but raised the four-sample peak from 9.509 to 12.509. Windows improved 20 measurements and worsened 38. Chromium improved two and worsened 20. Both missed 231 gates.
+2. Keeping only the centre on a newly exposed one-sample background also cleared that pixel. At 67%, 375 tile-frames were lost relative to native, up from 356. Each player improved three measurements, worsened seven and missed 232 gates.
+
+Reject both. Keep dilated nearest motion where the neighbourhood agrees. Test each tap against previous depth and reject the departing surface. The two-code limits still apply to uniform reveals after two frames and bright trails after three. Reopen with independently sampled background coverage at disocclusions. Changing spatial support alone affects nearby lines.
+
+### P4.1 receiver withdrawal
+
+The first lit room frame at tick 61 matched retained single on 12,096 direct seed cells. Rotating the visibility disk changed propagation on 5,025 cells by up to 0.02291825 linear. Receiver reuse first changed the return at tick 62 by at most 0.000182986. On still frames 000 → 001 the grid was stable. Jitter had already changed depth at the sphere and jambs before the resolve, giving 18 / 24 / 18 codes against zero on single.
+
+At the ceiling panel (1290,201), frame 053, all nine current inputs and depths matched. The previous colours already differed by 0.0033264. Previous Co of 0.000275 and 0.000351 fell on opposite sides of the 0.000290 upper bound. Clipping towards the box centre pulled the browser luminance towards a bright emitter. This explains the 147-code amplification. The first rounding difference remains unknown.
+
+| Shared diffuse on both players, maximum SDR step | Tall | Short | Sphere | Left jamb | Right jamb | Sill | Panel 053 cross-player |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Contact limit | 4 | 4 | 4 | 4 | 4 | 4 | — |
+| Retained single | 3 | 77 | 6 | 6 | 4 | 2 | 0 |
+| Earlier temporal | 8 | 85 | 29 | 36 | 21 | 5 | 147 |
+| A · clamp channels independently with indirect light | 8 | 93 | 29 | 36 | 19 | 6 | 0 |
+| B · A without receiver reuse and rotation | 9 | 80 | 28 | 36 | 19 | 7 | 0 |
+
+Both variations failed. A still had a 143-code cross-player difference at frame 007, B had 139 at frame 016. Both kept the same 124 GI-off PNGs on each player. Withdraw the receiver cache and its 4,456,448 bytes, report `receiverHistory = false` and keep indirect light off by default. The image resolve itself can still change a contact. Use single sampling for the retained comparison.
+
 ## Shared temporal reconstruction
 
 20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Research, first disagreement and frozen controls](engineering/temporal-plan.md). Base `89f03b8`. The owner reopened gap 2 to test a shared motion and depth history. The [earlier guard and holdDetail trials](#keep-thin-detail-in-motion) still count. Regrading both retained players reproduced all 46 missed gates each. On the first scored pair at (100,20), stock jumped from 43 to 151 codes while the 16² reference stayed at 130.66.

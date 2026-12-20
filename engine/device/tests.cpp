@@ -210,6 +210,18 @@ void transport() {
         static_assert(temporalStorage(History::automatic, 1920, 1080, 82943999, 165888000) == 16588800);
         static_assert(temporalStorage(History::automatic, 1920, 1080, 82944000, 165887999) == 16588800);
         rejects([] { gpu::detail::validateQuality({.temporalHistory = History(99)}); });
+        const auto tooLarge = [](unsigned w, unsigned h, std::uint64_t binding, std::uint64_t headroom) {
+            try {
+                (void)temporalStorage(History::automatic, w, h, binding, headroom);
+            } catch (const std::length_error&) {
+                return;
+            }
+            throw std::runtime_error("An invalid history reservation was accepted");
+        };
+        tooLarge(1920, 1080, 16588799, 33177600);
+        tooLarge(1920, 1080, 16588800, 33177599);
+        tooLarge(UINT32_MAX, UINT32_MAX, UINT64_MAX, UINT64_MAX);
+        tooLarge(0, 1, 16, 16);
         using gpu::detail::temporalViewport;
         static_assert(!gpu::TemporalState{}.receiverHistory);
         for (auto scale : {Scale::off, Scale::native, Scale::percent67, Scale::percent50})
