@@ -22,6 +22,18 @@ node examples/kit-check/check.mjs --indirect out/indirect-win
 node examples/kit-check/check.mjs --indirect --web out/kit-check-web/player out/indirect-web
 ```
 
+### Automatic diffuse light
+
+The [synthetic room](indirect-room.hpp) is built from primitives at the same positions, sizes, colours and emitter radiance as the [Blender room](../light-room/room.json). Its two grading cameras are the front and doorway. The [reference sampler](indirect-reference.mjs) reads linear RGB from [Cycles](../light-room/room.py) before display encoding. To reproduce the frozen [sample file](indirect-room.bin), render the 1920 × 1080 reference set into `out/room` as described in the [example](../light-room/README.md), then run from the project root with Node 24.
+
+```sh
+node --input-type=module -e "import {roomSamples} from './examples/kit-check/indirect-reference.mjs';import {writeFileSync} from 'node:fs';writeFileSync('out/room/samples.bin',roomSamples('out/room'))"
+```
+
+Each sample is the mean of a 6 × 6 pixel tile. Each consecutive 12-byte record is RGB in little-endian float32. The source order is front, moved block, moved light, doorway, removed wall. Their tile coordinates come from `roomRegions()` in the reference sampler. The wall region lies on the shadowed floor past the 6 cm partition. The rear region includes floor lit through the doorway. Reference noise can vary between Cycles builds, so use the committed bytes for all comparisons.
+
+### Supplied panels
+
 [Indirect light](../../docs/indirect-light.md) uses [these fixtures](indirect.hpp) and an independent [double-precision reference](indirect-reference.mjs). The [checks](indirect.mjs) compare paired linear measurements, track fixed floor receivers over a half turn and inspect the whole frame for noise and trails. A missing divider, old light, swapped colour or absent return must fail its control. Compare the same temporal target alone and alongside a different target in one present. Direct window draws would reset the target. Before the first capture the kit tests the grid-4 boundary with one reflector and 15 blockers, rejects a sixteenth blocker, retries at grid 3, checks zero strength and rejects simple fog.
 
 The colour check covers 420 floor samples at 0.02–0.98 m from the sunlit wall. The grader also reports the original mid strip and the near-contact deficit. For the turn it projects each fixed point into each frame, then grades the worst single-channel step between nearest pixels. The mid strip plus centre passes at 2 codes. The [full strip fails at contact](../../docs/progress.md#bound-indirect-light-work) at 64 codes in frame 3 against the same limit of 4. Expect exit 1 for that check on both backends. Inspect `turn2.png`, `turn3.png` and [the 4× view](../../docs/indirect-sun-4x.png) of `sun-view.png` (D3D12, grid 4, each source pixel repeated 4 × 4).
