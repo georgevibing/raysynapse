@@ -103,7 +103,7 @@ These experimental programs use one primary perspective view with photometric ra
 
 Each field count is 1–4,194,240. Use up to 64 steps or graph nodes per draw and up to 12 ranges per node. The interface accepts records and declared images. It cannot bind arbitrary GPU handles, insert graphics passes or write external textures. Recentring and lens or shutter blur skip changed pixels because their new depth is unknown. Bloom gathers neighbouring samples from the original scene. A screen query can miss hidden and off-screen surfaces. Supply an environment or another colour for a miss. Your game owns simulation rules, collision data and stability.
 
-## What to do when it fails
+## When it fails
 
 If staging fails, check the selected helper, shader directory and entry point. For an invalid input count, supply the exact reserved count of finite records or pass `{}` to `drawField` to show the scene without the effect. For a graph error, check the reported nodes for overlapping writes, missing edges or a cycle. Consume an outstanding copy before requesting a fourth. A wrong destination size leaves the request valid. Discard pending tags when recreating the Pipeline after device loss.
 
