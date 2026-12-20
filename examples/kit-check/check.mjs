@@ -13,6 +13,9 @@
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
+// Shadow receivers on curved ground under a low sun. See receiver.mjs.
+//   node check.mjs --receiver <capture directory from kit-check --receiver>
+//   node check.mjs --receiver --web <player folder> <new directory>
 // --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -23,6 +26,7 @@ import { join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
 import { reach } from './reach.mjs';
+import { checkReceiver } from './receiver.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
 import * as terrain from './terrain.mjs';
@@ -106,6 +110,39 @@ async function capture(player, out) {
   } finally {
     await close();
   }
+}
+
+// One page per receiver setup: its frames, then receiver-<setup>.json.
+async function captureReceiver(player, out) {
+  mkdirSync(out, { recursive: true });
+  const { browser, open, close } = await serve(player);
+  try {
+    for (let setup = 0, count = 1; setup < count; ++setup) {
+      const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+      await open(page, `?receiver=${setup}`);
+      const ready = await page.evaluate(() => window.ready);
+      const meta = await page.evaluate(() => window.frames);
+      count = meta.setups.length;
+      console.log(`receiver ${meta.setup}`, JSON.stringify(ready));
+      writeFileSync(join(out, `receiver-${meta.setup}.json`), JSON.stringify(meta));
+      for (const [i, frame] of meta.frames.entries()) {
+        await page.evaluate((index) => window.draw(index), i);
+        writeFileSync(join(out, `receiver-${meta.setup}-${frame.name}.png`), await page.locator('#view').screenshot());
+      }
+      await page.close();
+    }
+  } finally {
+    await close();
+  }
+}
+
+function receivers(dir) {
+  const { results, failures, unmet } = checkReceiver(dir);
+  for (const line of results) console.log(line);
+  assert.equal(failures.length, 0, `receiver: ${failures.length} failures\n${failures.join('\n')}`);
+  console.log('receiver: contacts attached, wall and post shadows whole, cascade specks within the regression bound');
+  // The frozen limit is 0 specks in every view. Until it is met, report it without failing.
+  for (const line of unmet) console.log(`receiver: limit of 0 specks not met: ${line}`);
 }
 
 async function captureExposure(player, out, kind = 'exposure') {
@@ -397,6 +434,7 @@ function check(dir) {
   }
   vertex.check(dir);
   reach(dir);
+  receivers(dir);
 }
 
 function bloom(dir) {
@@ -406,7 +444,11 @@ function bloom(dir) {
 }
 
 const args = process.argv.slice(2);
-if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
+if (args[0] === '--receiver' && args[1] === '--web' && args.length === 4) {
+  await captureReceiver(args[2], args[3]);
+  receivers(args[3]);
+} else if (args[0] === '--receiver' && args.length === 2) receivers(args[1]);
+else if (args[0] === '--bloom' && args[1] === '--web' && args.length === 4) {
   await captureExposure(args[2], args[3], 'bloom');
   bloom(args[3]);
 } else if (args[0] === '--bloom' && args.length === 2) bloom(args[1]);
@@ -425,6 +467,7 @@ else if (args[0] === '--terrain' && args[1] === '--web' && args.length === 4) {
 } else if (args[0] === '--terrain' && args.length === 2) terrain.check(args[1]);
 else if (args[0] === '--web' && args.length === 3) {
   await capture(args[1], args[2]);
+  await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory>');

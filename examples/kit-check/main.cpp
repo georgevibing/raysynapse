@@ -9,6 +9,7 @@
 #include "bloom.hpp"
 
 #include "cost.hpp"
+#include "receiver.hpp"
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "fog.hpp"
@@ -807,6 +808,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// One receiver setup per page: its pipeline, frames and analytic shapes.
+extern "C" EMSCRIPTEN_KEEPALIVE int drawReceiver(int setup, int frame) try {
+    static receiver::Check check("/", unsigned(setup), false);
+    check.draw(unsigned(frame));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 // Volumetric fog: one page draws every shot in order. fogLog describes them and the checks.
 std::unique_ptr<fogcheck::Check> fogged;
 std::string fogText;
@@ -824,6 +834,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawFog(int shot) try {
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* receiverFrames(int setup) {
+    static std::string json;
+    json = receiver::Check("/", unsigned(setup), false).describe();
+    return json.c_str();
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* fogLog() {
     if (!fogged)
@@ -920,11 +935,12 @@ int main(int argc, char** argv) try {
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
+    const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + ground + games ||
-        int(exposure) + fog + bloom + ground > 1 || (games && !fog))
+    if (args.empty() || args.size() != 1u + debug + exposure + fog + bloom + ground + games + receivers ||
+        int(exposure) + fog + bloom + ground + receivers > 1 || (games && !fog))
         throw std::invalid_argument(
-            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom | --terrain] [--debug]");
+            "Usage: kit-check <new directory> [--exposure | --fog [--games] | --bloom | --terrain | --receiver] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -944,6 +960,8 @@ int main(int argc, char** argv) try {
     }
     if (bloom)
         return bloomMain(root, out, debug);
+    if (receivers)
+        return receiver::run(root, out, debug);
     if (ground)
         return terrainMain(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
@@ -979,7 +997,8 @@ int main(int argc, char** argv) try {
             reach.pipeline->capture(out / (names[i] + ".png"));
         }
     }
-    return 0;
+    // Shadow receivers on curved ground. See receiver.mjs.
+    return receiver::run(root, out, debug);
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

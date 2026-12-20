@@ -54,6 +54,27 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 The thresholds are fixed. A failure names the frame, the point and its cascade.
 
 
+## Shadows on curved ground
+
+The default run and its check include this step. `kit-check <new folder> --receiver [--debug]` and `node examples/kit-check/check.mjs --receiver <folder>` run it alone. It looks for dark specks on curved ground lit by a low sun. In the browser use `--receiver --web <player folder> <new folder>`. [receiver.hpp](receiver.hpp) builds the scenes and [receiver.mjs](receiver.mjs) traces every pixel against the same triangles, so it knows which ground is lit without reading the renderer.
+
+The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 sin(0.175 column) cos(0.125 row)`) and a saddle (`0.15 x z` over ±20 m). The sun is 5°, 11°, 25° and 60° up. Each view is drawn again after ten 10 cm camera steps. All of this runs with four sun cascades, with nested sun pages and with the single sun map, using the soft, compact and hard page filters at 1× and 4×.
+
+- **Specks.** A speck is a pixel of lit ground that is darker than the median of its 3 × 3 neighbourhood by more than 6 codes, when the same view without shadows is not darker there. Pixels within 4 px of a true shadow edge, the sky, a box, the edge of the fixture or a silhouette do not count. The count with silhouettes included is printed beside it. The quality limit is 0 in every view and every step, with cascades and with pages. It is not met yet, so the check prints `limit of 0 specks not met` with the count and does not fail. What fails the run is a **regression bound**: sun cascades at 1× may not exceed 22 specks over all 88 views for each filter. That is twice what they draw today. The shaders before 20 December 2026 drew about 10,570, so a return to the old comparison fails loudly. The sun map is reported without a limit.
+- **Contact.** A 5 cm cube stands on a flat plane and on the sheet. The sun is 11° and 60° up, as a point with no penumbra. The shadow must start within 1 texel of the cube. No pixel more than 1 texel from its sides and 2 texels from its far end may be lit.
+- **Leaks.** A wall 2 cm thick and 3 m tall must leave no lit pixel more than 2 texels inside its shadow.
+- **Thin casters.** A post 2 cm square and 2 m tall must keep a continuous shadow wherever a pixel is at most half the post's width.
+
+**What it finds today.** These are the counts over all 88 views, compared with the shaders before 20 December 2026:
+
+| Shadow | Before | Today |
+|---|---|---|
+| Soft cascades, 1× | 10,567 | 11 |
+| Soft cascades, 4× | 6,420 | 154 |
+| Soft nested pages, 1× | 818,150 | 19,225 |
+
+Contact, leaks, thin casters and the regression bound pass. The 0 limit is reported as not met. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and all four trials.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.
