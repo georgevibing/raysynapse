@@ -134,7 +134,7 @@ struct OcclusionStep {
 };
 // A cut, a new size, new settings or a jump of the camera start again: no occlusion for one
 // frame, never stale. A jump uses render::CutPolicy's default limits. `cut` is the host's
-// ViewInput::cut, the first frame of a view or a resize, as Packet::exposureCut has it.
+// ViewInput::cut, the first frame of a view or a resize, as Packet::hostCut has it.
 // `reset` is the renderer's FrameView::reset: it also follows a change of lens or effects,
 // and it sets every motion of the frame to zero. Then the field applies through the camera
 // it was drawn with, which holds for still geometry, and nothing blends: each frame shows

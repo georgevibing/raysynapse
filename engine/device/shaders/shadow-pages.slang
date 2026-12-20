@@ -73,6 +73,10 @@ Transform pageMatrix(uint face) {
     return m;
 }
 
+// Every tap compares with the receiver's plane extended to it, then moved toward the light by
+// as much as the plane moved (reach + |reach|). Where the plane recedes from the light the
+// reference stays at the receiver's own depth, so a lit face that rises in a concave crease
+// beside it is not taken for a blocker. The receiver's own position is compared exactly.
 // Compiling a filter slows every page receiver, even where the spread is zero.
 // Select one per program. 0 is the full disk, 1 the compact tent and 2 bilinear.
 #ifndef PAGE_FILTER
@@ -98,7 +102,8 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread) {
         float4 y=float4(1,1,0,0)+float(ij.y)-2.-f.y;
         float4 wx=(3.-abs(x))*(3.-abs(y));
         // Each soft tap uses the same receiver plane as the hard filter.
-        PAGE_PRECISE float4 reference=refDepth+x*slope.x+y*slope.y;
+        float4 reach=x*slope.x+y*slope.y;
+        PAGE_PRECISE float4 reference=refDepth+reach+abs(reach);
         float4 gap=max(0.,texels-saturate(reference));
         gaps[j*3+i]=gap;
         anyLit=max(anyLit,step(gap,0.));
@@ -134,7 +139,8 @@ float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread)
         float4 texels=pageGather(base+ij,layer);
         float4 x=float4(0,1,1,0)+float(ij.x)-1.-f.x;
         float4 y=float4(1,1,0,0)+float(ij.y)-1.-f.y;
-        PAGE_PRECISE float4 reference=refDepth+x*slope.x+y*slope.y;
+        float4 reach=x*slope.x+y*slope.y;
+        PAGE_PRECISE float4 reference=refDepth+reach+abs(reach);
         float4 gap=max(0.,texels-saturate(reference));
         float4 lit=step(gap,0.);
         float4 tent=(2.-abs(x))*(2.-abs(y));
@@ -166,8 +172,8 @@ float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float toleranc
     uint2 base=uint2(floor(pixel));
     float4 depth=float4(pageDepth(base,layer),pageDepth(base+uint2(1,0),layer),
                         pageDepth(base+uint2(0,1),layer),pageDepth(base+uint2(1,1),layer));
-    float z=refDepth-dot(slope,f);
-    PAGE_PRECISE float4 refs=z+float4(0,slope.x,slope.y,slope.x+slope.y);
+    float4 reach=float4(0,slope.x,slope.y,slope.x+slope.y)-dot(slope,f);
+    PAGE_PRECISE float4 refs=refDepth+reach+abs(reach);
     float4 lit=step(depth,saturate(refs));
     float2 rows=lerp(lit.xz,lit.yw,f.x);
     return lerp(rows.x,rows.y,f.y);

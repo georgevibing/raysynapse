@@ -85,6 +85,176 @@ District's own check failed one comparison with occlusion on, on both backends: 
 **Cost.** Two compute dispatches per view. At 1672 × 941 on the RTX 4090 under D3D12 the camera pass gained 0.45 ms on low, 0.82–0.85 ms on medium and 1.48–1.55 ms on high, from GPU timestamps with a wall and floor filling the view. Each view holds 12 bytes a pixel, 24.9 MB at 1080p.
 
 **Next check.** Measure the medium tier on the MacBook Air with the starter's Medium preset.
+## Specks on curved ground under a low sun
+
+**20 December 2026 · rendering S1b · Reduced, remainder parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages drew dark specks on the lit slopes of rolling ground, and the specks crawled as the camera moved. A new test step, `kit-check --receiver`, counts them. Four changes were tried. The third, a per-tap reference that never moves away from the light (k = 1), shipped in round 3. It cuts the specks by about 1,000 times with cascades at 1× and 40 times with nested pages, but it does not meet the frozen limit of 0. The remainder is [parked](roadmap.md#parked-issues).
+
+**Reproduce.** Build kit-check, then run `kit-check.exe <new folder> --receiver --debug` and `node examples/kit-check/check.mjs --receiver <folder>`. In the browser, run `check.mjs --receiver --web <player> <new folder>`. [The README](../examples/kit-check/README.md#shadows-on-curved-ground) gives the fixtures, views and limits. Each setup draws 200 frames at 960 × 540, and the analysis takes about 6 minutes.
+
+**Cause.** Each sample of the page filter is compared with the plane of the receiver's own triangle, extended to the sample. The comparison tolerance grows as 1/n·l. In a concave crease the neighbouring triangle rises above that plane, by the angle between the triangles times the distance. A scratch analysis of the soft cascade frames at 1× showed the following. Every speck lay within half a light-space texel of a triangle edge, against 62% of other lit pixels. The nearest edge was concave for 77% of specks on the sheet at 11°, 75% at 25° and 92% on nested pages at 60°, against 33–43% for other pixels. Most specks sat where n·l was below 0.3. Fitted cascades add half a root texel of tolerance; nested pages have none, so they show the triangle wireframe even with the sun 60° up.
+
+**Counts with the unchanged shaders.** RTX 4090. D3D12 used the debug layer and logged no messages; Chromium WebGPU logged no `uncapturederror`. Both backends gave the same counts. Each number is the total over 88 views: 2 fixtures × 4 elevations × 11 camera positions.
+
+| Setup | 1× | 4× | Sheet 11°, first view, 1× |
+|---|---|---|---|
+| Cascades, soft | 10,567 | 6,420 | 229 |
+| Cascades, compact | 10,570 | 6,427 | 229 |
+| Cascades, hard | 10,570 | 6,430 | 229 |
+| Nested pages, soft | 818,150 | 1,250,656 | 3,033 |
+| Single sun map, reported only | 152,729 (D3D12), 152,734 (WebGPU) | | 1 |
+
+The filters count alike because a small blocker distance makes the soft filter fall back to the bilinear 2 × 2. The sun map leaves the sheet at 11° almost clean, but it stripes the sheet at 60° (6,022) and the saddle at every elevation. Contact, the wall and the post pass on every setup.
+
+**How the measurement changed.** Each change is listed with the counts before and after it.
+
+1. Before any shader change, the post rule became stricter. As first written, it applied only where a texel was at most the post's width. That never happened, because the finest cascade texel is 2.08 cm. It now applies wherever a pixel is at most half the post's width. The stricter rule then flagged 1 of 1,173 cross-sections with cascades and 4 of 1,504 with nested pages, at 2.09 m and 8.17 m along the shadow. Those cross-sections lay at x = −1 and x = 960, half outside the image, so only cross-sections wholly inside the image now count. Afterwards no cross-section is broken.
+2. Before any shader change, the contact views got a point sun (`Effects::penumbra = 0`). Nested pages at 11° still had 27 lit samples inside the cube's shadow. Every one lay 1.0 to 1.4 texels before the shadow's analytic far end. The depth tolerance shortens the tip along a low sun, so the rule now skips the last 2 texels, as the post rule already did. Afterwards there are 0. The start of contact did not change: within 0.26 cm with cascades and 0.40 cm with nested pages, against a texel of 2.08 and 1.62 cm.
+3. After the trials, pixels within 4 px of a silhouette stopped counting, where ground stands in front of ground farther away. At 4×, the samples of such a pixel see two slopes. The remaining 4× specks of trial 2 sat where the distance to the ground jumped by 11–25% within 5 px. With the unchanged shaders, soft cascades went from 10,860 to 10,567 at 1× and from 7,625 to 6,420 at 4×. Soft nested pages went from 901,757 to 818,150 at 1× and from 1,376,530 to 1,250,656 at 4×. The single sun map went from 176,294 to 152,729.
+
+**Trial 1: lift by curvature.** This follows Holbert's normal offset ("Normal Offset Shadows", 2011). Filament (`surface_shadowing.glsl`, `computeLightSpacePosition`) and Godot (`scene_forward_clustered.glsl`) offset along the geometric normal by a multiple of the texel. Here the offset grew with the receiver's curvature instead, so flat faces stay where they are. `psScene` passed the bend to `pageVisibility` for the sun pages only. The bend was twice the angle between the face and shading normals, and how fast the shading normal turns per metre. The lift was `min(reach × max(bend, 0.5 × turn × reach), 8 texels)`, with `reach = 2 texels / max(n·l, 0.05)`. Results, D3D12, final rules:
+- Cascades at 1×: 0 specks.
+- Cascades at 4×: 46.
+- Nested pages: 1,066 at 1× and 22,425 at 4×.
+At 4×, every remaining speck fell on a pixel whose four samples covered more than one triangle. The shader shades such samples beyond their own triangle.
+
+**Trial 2: add the pixel's width to the reach.** Results on both backends, which agreed:
+- Cascades: 7 to 11 specks at 1× and 0 to 5 at 4×.
+- Nested pages: 11 at 1× and 0 at 4×.
+The 1× remainder is one or two pixels per view on the sheet at 25°, near the shadow line. Contact, the wall and the post still passed. The deciding check was the starter. On High at frame 20, the robot's shadows on its own body narrowed visibly: under the arm, under the belt and below the head. That changed 5,679 pixels by up to 93 codes, and by up to 91 codes more than 3 px from any edge. Medium was the same: up to 91 codes. The wobble frames 240–290 changed by up to 83 codes away from edges. Distant ridges of the sheet also gained short light streaks. A 2 m robot's body bends far more per metre than terrain, so the lift moves the lookup by centimetres and lets light into shadows that touch the body.
+
+**Decision.** The stop rule applies after two failed variations, so the curvature lift is not merged. Its patch is kept with the evidence as `lift-v2.patch`. Retuning its constants would be a third variation of the same idea. A different approach would change the page depth pass to store second-nearest or back-face depth for closed casters (Wang and Molnar, 1994). That changes pipelines on both backends and the depth that fog shafts read, so it needs a decision first. Low keeps the single sun map, which has its own stripes on these fixtures.
+
+**Off path.** The engine is unchanged. The default `kit-check --debug` output, 616 files, was byte-identical to a build of `b87666d`. Both builds logged the same 3 known `ClearRenderTargetView` messages. The starter's Low frames, every tenth frame from 0 to 290 (30 frames), were identical. That comparison ran with trial 2's shaders. Low has no shadow pages, so the shaders could not change it.
+
+Evidence is in `out/evidence/S1b/` in the shadow worktree:
+- `sheet-e11-cascades-before-v1-v2.png`: unchanged, trial 1 and trial 2.
+- `lift-v2-residuals-on-off-before.png`
+- `starter-high-f20-before-lift-diff.png`: before, trial 2, and the difference.
+
+**Round 2: a lenient reference for each tap.** The two comparisons differ in what each tap is compared with:
+- **The single sun map** (`bounce.slang`, `sunVisibility`) compares every tap with one reference: the pixel's own depth, offset along the normal, with its slope term clamped at 5.
+- **The page path** extends the receiver's plane to each tap, with a slope divided by n·l and no clamp.
+
+Under a low sun that plane recedes from the light faster than the next triangle does across a concave crease. The tap then reads the lit neighbour as a blocker.
+
+The trials kept each tap's plane value and moved it toward the light by k times its distance from the receiver's own depth: `reference = refDepth + reach + k·|reach|`, with `reach = dot(slope, tap offset)`. This went into all three filters, `pageSoft`, `pageCompact` and the bilinear path of `pageRead`. At the receiver's own position nothing changes. Page depth is reversed, so a larger value is nearer the light, and a tap is lit when its stored depth is at most the reference.
+
+The idea has a limit, shown in two dimensions. Take a cut in the light's plane: sun at elevation e, the receiver's face rising at angle a, a concave crease, and the next face rising at a steeper angle b. Distance from the light grows across a face at cot(e + angle) per unit across the light. Toward the crease the receiver's plane recedes, and with k = 1 the reference becomes the receiver's own depth. The next face is then still taken for a blocker if e + b > 90°, that is, if it leans past perpendicular to the light. The sheet is up to 46° steep, so this happens with the sun 60° up.
+
+| Trial | Cascades 1× / 4× | Nested pages 1× / 4× (sheet 60°, 1×) | Contact, wall, post |
+|---|---|---|---|
+| k = 1 | 11 / 154 | 19,225 / 70,972 (1,340) | all pass |
+| k = 2 | 2 / 80 | 9,679 / 36,441 (672) | fails: 23 and 34 lit samples in the cube's shadow at 11°; the wall leaks 176 (cascades) and 107 (pages) pixels |
+
+Notes on the trials:
+- The counts are for the soft filter on D3D12; the compact and hard filters are within 13 of them.
+- k = 1 is still far better than the unchanged shaders (10,567 / 6,420 and 818,150 / 1,250,656). Nested pages at 60° lose the triangle wireframe and keep isolated dots.
+- Of the k = 1 specks on nested pages at 60°, 1,266 of 1,562 are on pixels that cross a triangle edge. So are all of those with cascades at 4×.
+- The starter robot's self-shadows did not narrow with either trial. The largest change more than 3 px from an edge was 18 codes at frame 20 with k = 1 (Medium) and 36 codes at frame 110 with k = 2 (Medium). Crops are in `r2-starter-{high,medium}-f20-before-k1-diff.png`.
+- In District, k = 1 changed only shadow edges, by up to 20 codes away from them.
+- Neither trial put streaks on the distant ridges.
+
+Both trials failed the limit of 0, and k = 2 leaks through a 2 cm wall. Both are reverted, and their patches are kept as `k1.patch` and `k2.patch`. Evidence: `r2-sheet-before-k1-k2.png` shows nested pages at 60° (top) and cascades at 11° (bottom), unchanged, k = 1 and k = 2.
+
+**Round 3: k = 1 ships.** The owner chose to ship k = 1 as it is, keep the frozen limit of 0, and park the remainder. There were no further variants. The shader change is the k = 1 trial above, in `pageSoft`, `pageCompact` and the bilinear path of `pageRead`. Each tap's reference is `refDepth + reach + |reach|`. The full gate ran with it on D3D12 with the debug layer and in Chromium WebGPU. It was on an RTX 4090 and the merged tree of `ed5fef8`. The counts were the same on both backends.
+
+All four trials, soft filter. The second figure in each cell includes silhouette pixels (before rule 3):
+
+| Trial | Cascades 1× | Cascades 4× | Nested pages 1× | Nested pages 4× | Contact, wall, post |
+|---|---|---|---|---|---|
+| Unchanged shaders | 10,567 · 10,860 | 6,420 · 7,625 | 818,150 · 901,757 | 1,250,656 · 1,376,530 | pass |
+| Lift v1 | 0 | 46 | 1,066 | 22,425 | pass |
+| Lift v2 | 7–11 | 0–5 | 11 | 0 | pass; the starter robot's self-shadows narrow by up to 91 codes |
+| **k = 1, shipped** | **11 · 11** | **154 · 657** | **19,225 · 21,847** | **70,972 · 89,962** | **pass** |
+| k = 2 | 2 · 2 | 80 · 467 | 9,679 · 11,002 | 36,441 · 47,055 | fails: cube holes, wall leaks |
+
+The lift trials were counted before rule 3 existed. Their figures above use the final rules on D3D12. The compact and hard filters are within 1 of soft with k = 1. The single sun map, which is reported only, stays at 152,729 (D3D12) and 152,734 (WebGPU).
+
+**The receiver step joins the default run.** `kit-check <folder>` and `check.mjs <folder>` now run it, and so does the default `--web` run. There are two kinds of result:
+- **Checks that fail the run.** These are contact, the wall, the post, and a regression bound on sun cascades at 1×: at most 22 specks over all 88 views for each filter. The bound is twice the k = 1 count (11 on both backends). It was chosen after the measurement. It is a regression bound, not the quality limit.
+- **The frozen limit of 0 specks.** It is reported as `limit of 0 specks not met: <setup>: n specks in v of 88 views` and does not fail the run.
+
+The negative control was the unchanged shaders (k = 0) on both backends. The bound fails for all three filters, at 10,567, 10,570 and 10,570 specks against a bound of 22.
+
+**The rest of the gate with k = 1.**
+- **Default kit-check.** Exit 0 on D3D12 (`--debug`, only the 3 known `ClearRenderTargetView` messages) and on WebGPU (0 `uncapturederror`). The reach, cascade, seam, motion, vertex and mode checks keep their original limits.
+- **Off path.**
+  - Default kit-check frames without pages are byte-identical to `f520070`: all 12 `sun-*` and the vertex frames except `vertex-pages`.
+  - Stage-check is byte-identical in all 46 `sun` frames, and its checks pass.
+  - The starter's Low frames are identical, 30 of 30.
+- **Fog step.** D3D12 and WebGPU, still and games mode, against `f520070`. Every frozen check gives the same result as before. The values change only in `wall-light-page` and `wall-point-page`: 0.000973 to 0.001004 against a limit of 0.00717. On WebGPU `halo-1-page` also moves, 4.36% to 4.37% against 10%. The failures are the known parked ones, unchanged:
+  - pan: 16.55 codes still and 16.28 in games mode;
+  - in still mode only: stability (99th percentile 1.484 on D3D12, 1.486 on WebGPU), render target 14.06 and resize 15.38.
+- **Terrain step** (`--terrain`, four cascades). Deep-lit pixels read dark: 63, 44 and 63 of 27,933 (fixed, 4×, Stage) before; 1, 0 and 1 after. The sun map is 0 both ways. The same on D3D12 and WebGPU. Cracks, popping, shadow holes (0 of 7,249), weights, layers, render target and Stage pass.
+- **Hills.** Hills now uses the starter's cascades on Medium and High. Deleting `q.shadowPages = 0` was not enough, because the pipeline also needs `raster::shadows` to fit the cascades. Without it the frames matched the sun map to 1 code. Its check passes on both players. In the ridge view the k = 0 cascades draw faint dark streaks along creases on the grass, which k = 1 removes. These are the largest differences: 11 codes, 517 pixels over 4.
+- **Starter, Medium and High.** Every tenth frame from 0 to 290 was compared with `f520070`.
+  - **Frame 20.** The largest change more than 3 px from an edge is 18 codes on Medium, on the band of the lower body between the belt and the wheels. That band is in the body's own shadow. With k = 1 faint lighter blotches appear in it. That is less correct: light leaks under a caster a few centimetres above the receiver, the known cost of k = 1. On High the largest change is 10 codes.
+  - **Wobble frames.** The largest change is 13 codes, at frame 250 on High. It removes dark blotches from the lit side of the body, which is more correct.
+  - **Elsewhere.** The robot's cast shadows do not narrow, and the wheel contacts keep their shape. Around the wheels the change sits on shadow outlines and the hub edge: up to 31 codes, 99th percentile 6.
+- **District, frames 0–190.** The largest change away from edges is 20 codes. It is a single pixel at the belt crease in frame 90, which becomes lighter. Frames 20 and 150 change by at most 5 and 4 codes away from edges. Everything else is on shadow edges.
+
+**Where the remaining specks sit.**
+- Cascades at 1×: 0 in the first view of every fixture; all 11 are in the camera steps, on the sheet at 11° (1) and 25° (10), next to the shadow line. They are one-pixel darkenings of 6 to 9 codes below their 3 × 3 median.
+- Cascades at 4×: all on pixels whose samples cross a triangle edge.
+- Nested pages: at 60°, 1,266 of 1,562 specks are on such pixels. The rest are where a neighbouring slope is tilted past perpendicular to the light. Seen at full size, they are isolated single dark pixels with no pattern. The triangle wireframe of the unchanged shaders is gone.
+
+Evidence in `out/evidence/S1b/`:
+- `r3-sheet-{cascades,pages}-soft-1x-before-k1-5-11-25-60.png`: the sheet at 5, 11, 25 and 60°. The unchanged shaders are on the left, k = 1 on the right.
+- `r3-pages-residual-3x-before-k1.png`, `r3-pages-residual-12x-before-k1.png` and `r3-residual-cascade-specks-12x-before-k1.png`
+- `r3-starter-{medium,high}-f20-body-4x.png`, `r3-starter-medium-f20-wheels-4x.png`, `r3-starter-high-f250-wobble-body-4x.png` and `r3-starter-medium-f20-largest-change-8x.png`: before, after and the difference.
+- `r3-district-f{20,90,150}-largest-change-4x.png`
+- `r3-hills-ridge-map-casc0-casc1.png` and `r3-hills-ridge-map-casc0-casc1-4x.png`: the sun map, k = 0 cascades and k = 1 cascades.
+
+## Keep thin detail in motion
+
+**20 December 2026 · rendering P1.4 · History survives a walk. Thin detail in motion not solved: `Effects::holdDetail` was tried and removed. Frozen gates not met by the stock resolve.** Based on `b87666d`. Commits `8c8444c` to `44b784b`, plus fix round 1. Guide: [keep thin detail in motion](lighting-motion.md#keep-thin-detail-in-motion).
+
+**History cut every walking frame.** `Effects::sharesHistory` compared `center` and `extent`, and the starter and District move the sun map's centre to the player every frame. In the history view (`Finish::debug = 4`) 99.1% of the starter's covered pixels had no history on every walking frame on D3D12 (Low, Medium and High alike) and 99.2% in Chromium; District 98.2–98.5% and 98.5–98.8% for 60 frames. `sharesHistory` now ignores the footprint. After the change the starter's frames 1–29 lost history on 2.5–30.4% of pixels at 640×360 (D3D12) and 1.6–7.6% at 1280×720 (Chromium). District lost 2.0–34.3% and 1.3–34.3%, with 34.3% on the frame a block streams in. The two starter columns came from different capture sizes. At 1280×720, D3D12 gives the same per-frame figures as Chromium (1.6–7.6%; frame 25 reads 1.7% against 1.6%). At 640×360, each pixel spans twice the depth slope of the grazing far ground, so more history taps fail the depth tolerance. The remainder is disocclusion behind the robot and far ground rejected by the depth tolerance in alternate jitter phases. A device test fails when the footprint cuts history; commenting the fix out makes it fail. **This changes what `sharesHistory` means for every caller.** `kit-check --temporal`'s walk run fails above 25% of pixels without history; with the fix reverted it measured 100% on both players.
+
+**Measurement.** `kit-check --temporal` ([temporal.hpp](../examples/kit-check/temporal.hpp), [temporal.mjs](../examples/kit-check/temporal.mjs)) pans an orthographic 320×180 view 0.375 pixel a frame over wires, slats and emitters, and runs an occluder, a turning sun, manual and automatic 1 EV jumps, a resize and a cut, at 1× and 4×, to the window, one render target and two. The reference is the scene drawn 16 times larger with `Measurement::exposed`, box-filtered; 8× and 16× references differ by 0.558 codes RMS (30.8 at most, on an emitter). The view's flat card reads 151 codes, the reference 151.32. Limits are those of [qualification](qualification.md) and were written into `temporal.mjs` before the first run. The walk bound of 25% of pixels without history is a regression bound for the history predicate, not a quality limit. It was chosen after the first run: the first version allowed 5%, and the stock resolve with the fix measured 5.29% because it rejects history at every thin wire. A cut every frame measures 100%.
+
+**Stock baseline.** Single sampling 11.84 codes frame-difference RMS, contrast 79.8%, 3,999 tile-frames below half a line. Stock temporal 1.379 times single sampling, 80.2%, 4,137: the depth test rejects history wherever a sample alternates between a wire and the card, so wires become dashes that crawl. At 4× stock was 3.358 times single sampling (92.6% contrast). This is the earliest divergence.
+
+| Trial at one sample | Frame difference, of single | Contrast | Tile-frames below half | Result |
+|---|---|---|---|---|
+| Catmull-Rom history with clamping, no depth test (diagnostic) | 0.306 | 49.7% | 12,821 | Lines fade |
+| 1. Catmull-Rom and a thin-feature lock, no depth test | 0.274 | 77.3% | 5,311 | 4×: 68.2% contrast |
+| Still view with trial 1 (diagnostic) | — | 95.4% | 449 | Resampling is the loss |
+| 2. Trial 1 and a history weight bounded by the Catmull-Rom response | 0.402 | 89.1% | 1,565 | Left a 55-code trail behind a vertex-moving surface |
+| 2b. Lock overrides the depth test only | — | — | — | Trail 56 codes |
+| 2c. One valid depth tap is enough | 0.940 | 94.4% | 981 | Trail 56 codes |
+| 3. Lock only where every pixel within two moves together | 0.870 | 91.8% | 1,450 | No trail; gates not met. Removed |
+
+Trial 2 fixed the cause found on a still view: history moved by a fraction of a pixel loses detail near the pixel frequency every frame ([Yang et al. 2009](https://hhoppe.com/supersample.pdf)). The trail came from the lock keeping a moving edge's old place; it was found by the new `trail-held` frame of the vertex check. **The stop rule triggered after trial 2 and again after 2c.** Trials 1 and 2 both failed the gates. 2b and 2c were two failed variations on the trail defect. Trial 3 was a third variation on that defect, and it also moved the gate figures. FSR2's stored lock was not implemented. Neighbourhood clipping and reactive history rejection, both named in the gate's text, were not compared. The next attempt starts there, from a shipped implementation's code.
+
+**Trial 3, RTX 4090.** D3D12 with the debug layer and Chromium WebGPU gave the same figures to three decimals except `recenter` with `holdDetail` (0.674 and 0.675); 2,620 of 2,962 frames were byte-identical across the two. `holdDetail` beat the stock resolve in every one-sample run on every measure: occluder 93.4% contrast (stock 83.8%), turning sun 67.9% (57.9%), manual exposure 91.3% (80.2%), automatic 91.5% (79.8%), resize 91.7% (80.2%), cut 91.3% (80.2%). Each cut, exposure jump and resize back was 0 codes from a new pipeline's first frame. No ghost after the occluder (0 codes). A second render target drawing its own pan changed the first target's 120 frames by 0 codes. With `recenter` too: 0.674 of single sampling, 86.5%, 2,190.
+
+**Frozen gates not met (15).** `pan-held-1x` and its two target routes: 0.870 of single sampling (0.70 required) and 1,450 tile-frames below half a line. `pan-held-centred-1x`: 86.5% contrast and 2,190 tile-frames. Occluder 319, turning sun 267 with 67.9% contrast, exposure 307, automatic 406, resize 274, cut 316 tile-frames below half a line. In zoomed frames the wires stay continuous but fade in places, and the 2.3-pixel grille shows three or four of twelve slats, different ones each frame.
+
+**Negative controls, both players.** History weight forced to zero for held pixels: frame difference 1.408 of single sampling, fails. An exposure jump that keeps history: 184 codes from a cold start, fails (stock too). The footprint cutting history again: 100% without history, fails. `guardHistory` accepted with `holdDetail`: missing refusal, fails. Held history never clamped, no depth test and no motion test: a 17-code ghost after the occluder and a 57-code trail behind the displaced surface, both fail.
+
+**Trial 3 combinations.** One sample with and without `recenter`, the output pass with automatic exposure, one and two render targets, the displaced surface under the sun map and shadow pages (`trail-held` 0 codes, guarded and recentred trails 0 and 1), on both players. Refused with a message naming both settings: four scene samples, `guardHistory`, `coverageBloom`, the atmosphere and a non-photometric pipeline. A good frame drew after the refusals on a new pipeline. Not run with `holdDetail`: skinned characters and sun cascades in a check; the starter run below covers both by eye only.
+
+**Off path.** With `holdDetail` off, `kit-check`'s 613 default, 1,588 bloom and 239 exposure images were byte-identical to `b87666d` on D3D12, and 1,589 bloom and 239 exposure images in Chromium. The footprint change alters any frame where `Effects::center` or `extent` moves.
+
+**Starter.** Turned on at High, wires were not the issue: in a scripted turn, consecutive frames of the robot's antenna and head showed ragged single-pixel speckle at the edges that the stock resolve does not show, although the mean change between frames fell (1.30 against 1.74 codes RMS; walking 3.32 against 3.28). The starter leaves it off.
+
+**Withheld route.** District frames 300–419 of the scripted lap, not viewed before, run once at the end with `holdDetail` on and off, D3D12 with the debug layer. No visible gain: the antenna and the far windows look alike, with a few more stair steps at the shadow edge, and the monitor's picture is visibly softer with `holdDetail`.
+
+**Cost.** Not measured. The held path reads 16 history texels, 8 bilinear history taps and 16 motion texels per pixel in the existing resolve.
+
+**Also.** A window frame drawn with `Pipeline::draw` restarts every render target's history; [display targets](display.md#draw-several-hdr-views) now say so. The sun map's still-view shimmer reported by the S5 review was not run with this change and is [parked](roadmap.md#parked-issues).
+
+**Fix round 1 · 20 December 2026.** The review approved the history change, step 0b and the check. It found no new ghosting in the starter or District on either backend, and it did not approve `holdDetail`. The option is removed: no field, shader path, refusal, guide section or vertex frame. `out/evidence/P3/holdDetail.patch` in the P3 worktree restores it on `f520070`. With the option gone, the resolve and the transport are byte-identical to the integration branch. Against `f520070`, `kit-check`'s 613 default, 1,588 bloom (1,589 in Chromium), 239 exposure and 293 still-centre fog images were byte-identical on D3D12 with the debug layer and in Chromium. The new frames are the vertex check's `trail-guard` and `trail-recenter` and a loading frame.
+
+- **`kit-check --temporal` measures the stock path.** It runs single, stock, `guardHistory` and `recenter` against the reference and prints the 46 frozen gate results the stock resolve misses. It fails only on a regression (cuts, targets, walk), or on the gates with `--gates`. D3D12 and Chromium agree to the third decimal: 1.379 of single sampling, 80.2% contrast and 4,137 tile-frames at one sample; 3.358, 92.6% and 776 at four.
+- **The four-sample "ghost".** The occluder run's 53 codes are a one-row flash, and it is not confined to the border. The dark card's top edge inside the view swings by 78 codes from frame to frame, like the bottom border, while one sample swings by 3. Jitter carries a row's four samples across an edge that lies on a pixel boundary. The samples then disagree in depth, `readMotion` drops history, and the raw average shows. Clamping the history lookup at the border would not change it, so it is [parked](roadmap.md#parked-issues) under the stock resolve.
+- **Loading screens.** `Pipeline::present` with no view in the batch threw "Render at least one view before present". A game following the loading-state recipe crashed whenever its pack was still decoding on the first frame. The reviewer's forced case, the stream started at the first draw, failed 3 of 3. `present` now shows the clear colour and the HUD. The recipe test starts the stream at the first draw and checks that the loading screen was shown. `kit-check` draws a loading frame over a window that showed the scene and requires black outside the HUD. A HUD that still showed the target failed that check on both backends (211,200 pixels). A non-black clear makes the D3D12 debug layer report warning 820, because the window's clear hint is black. The recipe therefore keeps the default clear.
+- **`Packet::hostCut`.** The fog's history cut read `Packet::exposureCut`, a field named for exposure. It is now `hostCut`, set by `detail::hostCut`: `ViewInput::cut` (a camera jump or an incompatible bend), the first frame or a reset, a resize and an exposure-mode change. A failing `sharesHistory` does not set it. A CPU test covers each signal and the `sharesHistory` case.
+- **Fog in games mode.** Moving `Effects::center` no longer restarts colour history, so the fog check's games mode now shows the still-centre stripe flicker. It fails stability (1.833), render target (13.47), resize (14.78) and pan (19.55), where it had failed only the pan (16.28). Still-centre results are byte-identical to `f520070` and fail as they did there (1.484, 14.06, 15.38 and 16.55). See the S5 [parked entry](roadmap.md#parked-issues).
+
+**Next check.** A stored thin-feature lock from FSR2's code, and variance clipping against reactive rejection, compared on `kit-check --temporal`, with a turning character in the starter as the second workload.
+
 ## Heightfield terrain: fix round 1 and textured layers
 
 **20 December 2026 · rendering P3.2, adoption P1.1 · branch `baseline/terrain`, after the [review](#heightfield-terrain).** Fixed the review's findings and added [textured layers](terrain.md#layers): `Pipeline::setTerrainLayers` and `paintTerrainLayers`, the engine's `terrain_layers` program staged with `engine_stage_terrain_layers`, and four generated layers in Hills. The stock material shader is unchanged.

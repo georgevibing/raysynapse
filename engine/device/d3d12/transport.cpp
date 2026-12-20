@@ -1107,7 +1107,7 @@ struct Pipeline::Impl {
         if (hasEnvironment)
             in.ambient += fogSky * effects.environmentScale;
         in.gain = frame.reserved[1].x;
-        in.cut = packet.exposureCut; // Not view.reset: see detail::fogCut.
+        in.cut = packet.hostCut; // Not view.reset: see detail::fogCut.
         return fog.record(context, list, slot, effects.fog, packet.camera, size, in);
     }
 
@@ -1144,7 +1144,7 @@ struct Pipeline::Impl {
             mapping.poll(context, [&](UINT at, std::uint32_t generation, const ExposureReading& reading) {
                 track.read(at, generation, reading);
             });
-            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.exposureCut, automatic);
+            exposed.exposure = track.begin(outputSlot, lights.exposure, packet.hostCut, automatic);
             historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
         if (linear)
@@ -1169,12 +1169,12 @@ struct Pipeline::Impl {
         if (linear) {
             const auto pre = exposed.exposure;
             // Positive while adapting: the resolve then extracts bloom at the displayed gain.
-            frame.temporal.w = automatic && !packet.exposureCut ? historyScale : -historyScale;
+            frame.temporal.w = automatic && !packet.hostCut ? historyScale : -historyScale;
             const bool hdrView = !offscreen && hdrActive;
             const auto& f = effects.finish;
             finalPass = detail::outputFrame(
                 effects.exposure, {frame.finishTone, detail::finishEnabled(f), pyramid ? .25f * f.bloom : 0.f}, pre,
-                packet.exposureCut, outputSlot,
+                packet.hostCut, outputSlot,
                 viewWidth, viewHeight, hdrView, hdrView ? state.peak / state.paperWhite : 1.f, hdrScale(),
                 track.views[outputSlot].frames);
         }
@@ -1206,7 +1206,7 @@ struct Pipeline::Impl {
         if (occlusion.ready())
             frame.occlusion = occlusion.prepare(
                 context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                packet.exposureCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
+                packet.hostCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)

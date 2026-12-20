@@ -26,6 +26,7 @@ engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
 engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
+engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX OCCLUSION)

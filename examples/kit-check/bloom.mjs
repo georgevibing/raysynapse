@@ -114,6 +114,13 @@ export function checkBloom(dir) {
     assert(halo.worst <= 0.03, `switch-pyramid: a frame is ${(100 * halo.worst).toFixed(2)}% from the mean halo energy`);
     const leak = far(dir, 'switch-pyramid');
     assert.equal(leak, 0, `switch-pyramid: code ${leak} more than 400 pixels from the emitter`);
+    // The switch happened: each frame is byte for byte the frame of the profile it selected.
+    for (let f = 0; f < FRAMES; ++f) {
+      const fresh = f >= 8 && f < 24 ? 'pan-4x-pyramid' : 'pan-1x-pyramid';
+      assert(readFileSync(join(dir, `switch-pyramid-${f}.png`)).equals(readFileSync(join(dir, `${fresh}-${f}.png`))),
+        `switch-pyramid frame ${f} differs from ${fresh} frame ${f}: the profile was not switched`);
+    }
+    results.push('switch-pyramid: frames 8-23 byte for byte pan-4x-pyramid, the others pan-1x-pyramid');
   }
   // A replaced linear image: frame 4 follows a resize and a resize back with the local filter.
   for (const [frame, fresh] of [[0, 0], [4, 16]])
