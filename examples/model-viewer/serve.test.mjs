@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -92,6 +92,13 @@ test('parsePort accepts defaults, 0 and valid TCP ports while rejecting invalid 
   for (const bad of [-1, 65536, 1.5, Number.NaN, '', 'abc', '8080.5', '-80', '70000', null]) {
     assert.throws(() => parsePort(bad), RangeError);
   }
+});
+
+test('allowlists every file the web build stages into the player folder', () => {
+  // CMakeLists.txt copies all of web/, the shared model report and the Basis transcoder.
+  const staged = [...readdirSync(resolve(import.meta.dirname, 'web')), 'model-report.mjs',
+    'basis_transcoder.js', 'basis_transcoder.wasm', 'viewer.js', 'viewer.wasm', 'viewer.data'];
+  for (const name of staged) assert.ok(Object.hasOwn(ALLOWED_FILES, name), `serve.mjs does not serve ${name}`);
 });
 
 test('serves allowlisted player files on 127.0.0.1 with MIME types and headers', async (t) => {
