@@ -123,6 +123,7 @@ The trace returns its radiance and confidence before the environment block in `t
 - **Rough reflections keep the width of their object in a single frame.** The fan widens the reflection only after the temporal resolve averages it; one frame shows four shifted copies. Measured on a single frame of a roughness-0.4 floor, the edge is 28 px wide near contact and 28 px far from it, against a requirement to widen 1.5 times ([parked](roadmap.md#parked-issues)). With temporal sampling the reflection widens visibly and is stable: 0.66 SDR codes per-pixel deviation (99th percentile) over 30 frames.
 - **Only what was on screen.** Objects outside the previous frame, behind others or off the image edges cannot be reflected; the reflection fades to the environment there.
 - **Opaque only.** Transparent surfaces do not reflect and are not reflected.
+- **Stock materials only.** Surfaces drawn by a [surface shader](shaders.md) keep the environment reflection: the material programs have no reflecting variant. They are still seen in other surfaces' reflections.
 - **One frame late.** See [above](#one-frame-late).
 
 ## Check it
