@@ -60,6 +60,10 @@ struct MaterialLobes {
     [[nodiscard]] std::array<int, 6> maps() const {
         return {transmissionMap, sheenColourMap, sheenRoughnessMap, anisotropyMap, specularMap, specularColourMap};
     }
+    // The same six, to rebase them when a scene's textures move, as albedo, normal and orm do.
+    [[nodiscard]] std::array<int*, 6> mapSlots() {
+        return {&transmissionMap, &sheenColourMap, &sheenRoughnessMap, &anisotropyMap, &specularMap, &specularColourMap};
+    }
     static constexpr std::array<const char*, 6> mapNames{"transmissionMap", "sheenColourMap", "sheenRoughnessMap",
                                                          "anisotropyMap", "specularMap", "specularColourMap"};
     bool operator==(const MaterialLobes&) const = default;

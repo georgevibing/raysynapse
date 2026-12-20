@@ -7,7 +7,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
-import { decodeJPEG, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
+import { decodeJPEG, drawableLobeMap, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { gltfLobes } from '../assets/lobes.mjs';
 import {
   compressMipsToUastc,
@@ -204,8 +204,14 @@ function geometry(root, bones, ids, preserveMaterial, file) {
       Number(m?.getAlphaMode() === 'BLEND'),
       Number(m?.getDoubleSided() ?? false),
     ];
-    // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
-    const lobes = m ? gltfLobes(lobeExtensionJson(m), name, file) : null;
+    // Transmission, volume, ior, sheen, specular and anisotropy factors and their maps on UV0
+    // without a transform. Null when neutral. The sheen and specular colours are sRGB images
+    // ('base'), the others linear ('orm'). A map on another UV set stays -1 and is listed.
+    const resolve = (_, entry) => {
+      const found = drawableLobeMap(m, entry);
+      return found ? map(found.texture, found.info, entry.kind === 'srgb' ? 'base' : 'orm', fine) : -1;
+    };
+    const lobes = m ? gltfLobes(lobeExtensionJson(m), name, file, resolve) : null;
     materials.set(m, surfaces.length);
     surfaces.push({ source: m, name, factors, slots, lobes });
     return surfaces.length - 1;

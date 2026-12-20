@@ -51,15 +51,21 @@ export function lobeExtensionJson(material) {
   return json;
 }
 
-// The pack texture of a lobe map, or -1 when it uses another UV set or a texture transform:
+// The glTF Transform texture and info of a LOBE_MAPS entry when it can be drawn, else null:
 // like the base colour, it must use UV0 without a transform. The import report lists it then.
-function lobeMap(material, textures, map) {
+export function drawableLobeMap(material, map) {
   const ext = material.getExtension(map.ext);
   const name = LOBE_ACCESSORS[map.field];
   const texture = ext?.[`get${name}Texture`]?.();
   const info = ext?.[`get${name}TextureInfo`]?.();
-  if (!texture || !info || info.getTexCoord() !== 0 || info.getExtension('KHR_texture_transform')) return -1;
-  return textures.indexOf(texture);
+  if (!texture || !info || info.getTexCoord() !== 0 || info.getExtension('KHR_texture_transform')) return null;
+  return { texture, info };
+}
+
+// The pack texture of a lobe map, or -1 when it cannot be drawn.
+function lobeMap(material, textures, map) {
+  const found = drawableLobeMap(material, map);
+  return found ? textures.indexOf(found.texture) : -1;
 }
 
 // Render factors are linear. The caller can tune material values while

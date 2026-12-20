@@ -85,6 +85,15 @@ void checkMesh(const Scene& mesh) {
                 require(render::isSrgbFormat(format) == (map == &m.albedo), "Wrong actor map colour space");
             }
         }
+        // Lobe maps: the sheen and specular colours are sRGB, the others linear.
+        const auto lobeMaps = m.lobes.maps();
+        for (std::size_t i = 0; i < lobeMaps.size(); ++i)
+            if (lobeMaps[i] >= 0) {
+                require(static_cast<size_t>(lobeMaps[i]) < mesh.textures.size(), "Invalid actor lobe map");
+                const bool colour = i == 1 || i == 5;
+                require(render::isSrgbFormat(mesh.textures[static_cast<size_t>(lobeMaps[i])].format) == colour,
+                        "Wrong actor lobe map colour space");
+            }
     }
     for (const auto& v : mesh.vertices) {
         const auto t = glm::vec3(v.tangent);
@@ -129,6 +138,9 @@ static MeshRange appendFrom(Scene& scene, Reader& file, Rig& rig, ReadOptions op
     const auto textureStart = static_cast<int>(prepare(scene.textures, mesh.textures.size()));
     for (auto& material : mesh.materials) {
         for (auto* slot : {&material.albedo, &material.normal, &material.orm})
+            if (*slot >= 0)
+                *slot += textureStart;
+        for (auto* slot : material.lobes.mapSlots())
             if (*slot >= 0)
                 *slot += textureStart;
     }

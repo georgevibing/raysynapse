@@ -278,6 +278,29 @@ void statics() {
     check(second.slot == plank.slot && second.version != plank.version, "A new model has another handle");
 }
 
+// A lobe map moves with its model's textures, as the colour map does, and one outside them is refused.
+void lobeMaps() {
+    stage::Stage stage;
+    const auto plank = stage.load(strip(2, 1, 4, 0), "plank");
+    auto cloth = strip(1, 1, 4, 0);
+    cloth.materials[0].lobes.sheenColour = glm::vec3(1);
+    cloth.materials[0].lobes.sheenColourMap = cloth.materials[0].albedo;
+    const auto velvet = stage.load(std::move(cloth), "velvet");
+    const auto* m = stage.material(velvet, "part0");
+    check(m && m->albedo >= 0 && m->albedo != stage.material(plank, "part0")->albedo &&
+              m->lobes.sheenColourMap == m->albedo,
+          "A lobe map follows its model's textures");
+    auto broken = strip(1, 1, 4, 0);
+    broken.materials[0].lobes.specularMap = 1; // The strip holds one texture.
+    bool refused = false;
+    try {
+        (void)stage.load(std::move(broken), "broken");
+    } catch (const std::invalid_argument& e) {
+        refused = std::string(e.what()).find("MaterialLobes") != std::string::npos;
+    }
+    check(refused, "A lobe map outside the mesh's textures is refused by name");
+}
+
 void budgets() {
     stage::Budget small;
     small.vertexBytes = 20 * sizeof(render::Vertex);
@@ -1030,6 +1053,7 @@ int main(int argc, char** argv) {
         const auto rig = readFile(argv[1]);
         owners();
         statics();
+        lobeMaps();
         budgets();
         gpuTextureBudget();
         editBudget();

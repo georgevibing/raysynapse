@@ -22,6 +22,7 @@ import { compileScene } from './gltf.mjs';
 import { gltfLobes, LOBE_MAPS, LOBES_MAGIC, LOBES_MAPS_MAGIC, lobeFloats, lobeSection, lobeTextures } from './lobes.mjs';
 import { PNG } from 'pngjs';
 import { foresee } from '../animation/model-report.mjs';
+import { compileRig } from '../animation/gltf.mjs';
 
 const dir = process.argv[2];
 assert(dir, 'Usage: node lobes-tests.mjs <new directory>');
@@ -172,12 +173,15 @@ for (const [name, materials] of Object.entries(fixtures)) {
 {
   const raw = {
     asset: { version: '2.0' }, extensionsUsed: ['KHR_materials_sheen', 'KHR_materials_iridescence'],
-    materials: [{ name: 'Silk', extensions: { KHR_materials_sheen: { sheenColorFactor: [1, 1, 1], sheenColorTexture: { index: 0 } },
-      KHR_materials_iridescence: {} } }],
+    materials: [{ name: 'Silk', extensions: { KHR_materials_sheen: { sheenColorFactor: [1, 1, 1],
+      sheenColorTexture: { index: 0, texCoord: 1 } }, KHR_materials_iridescence: {} } }],
   };
   const { leftOut } = foresee(raw);
+  // A map on UV1 is listed by the game report. Negative control: on UV0 the rig draws it.
   assert(leftOut.includes('iridescence') && leftOut.some((x) => x.includes('KHR_materials_sheen.sheenColorTexture')),
     `game report: ${leftOut}`);
+  raw.materials[0].extensions.KHR_materials_sheen.sheenColorTexture.texCoord = 0;
+  assert(!foresee(raw).leftOut.some((x) => x.includes('sheenColorTexture')), 'The game report lists a drawn map');
   assert.deepEqual(lobeTextures(raw.materials[0].extensions), ['KHR_materials_sheen.sheenColorTexture']);
 }
 // Neutral and empty cases: no section, so older packs stay byte-identical.
@@ -312,6 +316,44 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   assert.deepEqual(lobeTextures(raw.materials[1].extensions, { anisotropyMap: -1, specularMap: 0, specularColourMap: 0 }),
     ['KHR_materials_anisotropy.anisotropyTexture']);
   // A map index the pack does not hold is refused by the reader (engine-assets-tests).
+}
+// Rigs (compileRig, the starter's importer) draw lobe maps on UV0 too: the starter's robot with a
+// sheen colour map, a sheen roughness map on UV1 and an anisotropy map. The colour map is sRGB.
+{
+  const robot = await io.read(new URL('examples/starter/template/models/robot.glb', root).pathname.replace(/^\/([A-Z]:)/, '$1'));
+  const png = (rgba) => {
+    const p = new PNG({ width: 4, height: 4 });
+    for (let i = 0; i < 16; ++i) p.data.set(rgba, 4 * i);
+    return PNG.sync.write(p);
+  };
+  const stripes = robot.createTexture('Stripes').setMimeType('image/png').setImage(png([255, 40, 40, 255]));
+  const turn = robot.createTexture('Turn').setMimeType('image/png').setImage(png([128, 255, 255, 255]));
+  const sheenExt = robot.createExtension(KHRMaterialsSheen), brushExt = robot.createExtension(KHRMaterialsAnisotropy);
+  const [shell, cream] = robot.getRoot().listMaterials();
+  const silk = sheenExt.createSheen().setSheenColorFactor([1, 1, 1]).setSheenColorTexture(stripes).setSheenRoughnessFactor(0.4)
+    .setSheenRoughnessTexture(turn);
+  silk.getSheenRoughnessTextureInfo().setTexCoord(1);
+  shell.setExtension('KHR_materials_sheen', silk);
+  cream.setExtension('KHR_materials_anisotropy', brushExt.createAnisotropy().setAnisotropyStrength(0.9).setAnisotropyTexture(turn));
+  const glb = join(dir, 'cloth-robot.glb'), rig = join(dir, 'cloth-robot.rig');
+  await io.write(glb, robot);
+  await compileRig(glb, rig);
+  const tail = section(readFileSync(rig)) ?? readFileSync(rig).subarray(readFileSync(rig).lastIndexOf(Buffer.from(LOBES_MAPS_MAGIC)));
+  assert.equal(tail.subarray(0, 8).toString(), LOBES_MAPS_MAGIC, 'The rig writes LOBES002');
+  const count = tail.readUInt32LE(8);
+  const maps = Array.from({ length: count }, (_, r) => {
+    const at = 12 + r * (4 + 17 * 4 + 6 * 4);
+    return { material: tail.readUInt32LE(at), maps: LOBE_MAPS.map((_, k) => tail.readInt32LE(at + 4 + 17 * 4 + k * 4)) };
+  });
+  const field = (name) => LOBE_MAPS.findIndex((m) => m.field === name);
+  const silkRecord = maps.find((r) => r.maps[field('sheenColourMap')] >= 0);
+  const brushRecord = maps.find((r) => r.maps[field('anisotropyMap')] >= 0);
+  assert(silkRecord && brushRecord && silkRecord !== brushRecord, `rig maps: ${JSON.stringify(maps)}`);
+  assert.equal(silkRecord.maps[field('sheenRoughnessMap')], -1, 'The UV1 sheen roughness map is not drawn');
+  // Negative control: the colour and direction maps are different textures, so the two kinds stay apart.
+  assert.notEqual(silkRecord.maps[field('sheenColourMap')], brushRecord.maps[field('anisotropyMap')]);
+  assert(foresee(JSON.parse(readFileSync(glb).subarray(20, 20 + readFileSync(glb).readUInt32LE(12)).toString('utf8')))
+    .leftOut.some((x) => x === 'the textures KHR_materials_sheen.sheenRoughnessTexture'), 'The UV1 map is listed');
 }
 writeFileSync(join(dir, 'lobes.json'), JSON.stringify({ fixtures: Object.keys(fixtures), materials: checked }));
 console.log(`lobes: ${Object.keys(fixtures).length} fixtures, ${checked} lobed materials, both importers agree; ` +

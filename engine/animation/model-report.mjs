@@ -47,7 +47,8 @@ const LEFT_OUT = {
   EXT_mesh_gpu_instancing: 'instanced copies',
 };
 // Read by the importer. Anything else a file requires stops the import.
-// Material lobes, drawn with gpu::Quality::lobes (engine/assets/lobes.mjs). Their textures are not.
+// Material lobes, drawn with gpu::Quality::lobes (engine/assets/lobes.mjs), with their maps on UV0
+// without a texture transform. The volume's thickness map and maps on other UV sets are not drawn.
 const LOBES = ['KHR_materials_transmission', 'KHR_materials_volume', 'KHR_materials_ior', 'KHR_materials_sheen',
   'KHR_materials_specular', 'KHR_materials_anisotropy'];
 const READ = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform',
@@ -118,12 +119,15 @@ export function foresee(json) {
   }
   if (glows(json).some((material) => !keepsGlow(material))) notes.push('glow');
   const leftOut = used.filter((name) => LEFT_OUT[name]).map((name) => LEFT_OUT[name]);
-  // Lobe textures by name, e.g. KHR_materials_sheen.sheenColorTexture. The factors are drawn.
+  // Lobe textures the import cannot draw, by name, e.g. KHR_materials_sheen.sheenColorTexture
+  // on UV1. Their factors are drawn.
+  const drawable = (key, value) => key !== 'thicknessTexture' && (value?.texCoord ?? 0) === 0 &&
+    !value?.extensions?.KHR_texture_transform;
   const slots = new Set();
   for (const material of json.materials ?? [])
     for (const name of LOBES)
       for (const [key, value] of Object.entries(material.extensions?.[name] ?? {}))
-        if (key.endsWith('Texture') && value !== undefined) slots.add(`${name}.${key}`);
+        if (key.endsWith('Texture') && value !== undefined && !drawable(key, value)) slots.add(`${name}.${key}`);
   if (slots.size) leftOut.push(`the textures ${[...slots].join(', ')}`);
   if (meshes.length && [...shown].some((index) => Number.isInteger(nodes[index].camera))) leftOut.push('cameras');
   return { clips, refused, notes, leftOut };
