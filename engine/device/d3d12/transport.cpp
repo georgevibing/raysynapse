@@ -588,7 +588,7 @@ struct Pipeline::Impl {
     }
 #endif
 
-    Impl(render::Scene& scene, const Config& config, Quality quality)
+    Impl(render::Scene& scene, const Config& config, Quality& quality)
         : context(config.debug, config.preferLowPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
                                                         : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
           scene(scene), skin(scene) {
@@ -597,6 +597,7 @@ struct Pipeline::Impl {
         checkExtent(config.width, config.height);
         shaderDirectory = config.shaderDirectory;
         vsync = config.vsync;
+        detail::resolveShadowFallback(quality, context.raytracing);
         const bool trace = quality.tracing != Tracing::raster && context.raytracing;
         if (!trace && quality.tracing == Tracing::required)
             throw std::runtime_error("Required DXR 1.1 unavailable");

@@ -156,6 +156,14 @@ void transport() {
     effects = legacy;
     packet.view.sampling = render::Sampling::single;
     require(pack().temporal.x == 0, "Single sample excludes history");
+    gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
+    gpu::detail::resolveShadowFallback(automatic, true);
+    require(!automatic.shadowPages, "DXR must not reserve a fallback atlas");
+    gpu::detail::resolveShadowFallback(automatic, false);
+    require(automatic.shadowPages == 48 && automatic.pageSize == 256, "One point and seven cube shadows");
+    gpu::Quality strict{.tracing = gpu::Tracing::required, .photometric = true};
+    gpu::detail::resolveShadowFallback(strict, false);
+    require(!strict.shadowPages, "Required queries cannot downgrade");
     // The indirect variants use the ordinary camera vertex program and soft pages.
     gpu::Quality patches{.sceneSamples = 4, .photometric = true, .shadowPages = 4};
     patches.indirectSurfaces = patches.ambientOcclusion = true;

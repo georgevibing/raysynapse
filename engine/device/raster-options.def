@@ -48,7 +48,7 @@ RS_OPTION(Effects, packedMotion, fx.packedMotion, "Explicit override or derive f
 RS_OPTION(Effects, environmentScale, true, "Scale baked environment light")
 RS_OPTION(Effects, measurement, fx.measurement != Measurement::none, "Use fixed exposure and SDR")
 RS_OPTION(Effects, channel, fx.measurement != Measurement::none, "Measurement channel")
-RS_OPTION(Effects, traceLocalShadows, fx.traceLocalShadows, "Ray tracing only, outside this table")
+RS_OPTION(Effects, traceLocalShadows, fx.traceLocalShadows, "Automatic DXR or raster shadow pages on fallback")
 RS_OPTION(Effects, filterNormals, fx.filterNormals, "Normal-footprint filtering")
 RS_OPTION(Effects, continuousLighting, fx.continuousLighting, "Keep history across smooth edits")
 RS_OPTION(Effects, seaLevel, fx.seaLevel != 0, "Origin for atmosphere")

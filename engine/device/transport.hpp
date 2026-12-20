@@ -28,6 +28,14 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
 void validateQuality(const Quality& quality);
 // Both backends run this before Impl creates a context, a surface or a queue.
 Quality& prepareQuality(Quality& quality);
+// Called after validating the requested profile, before allocating backend resources.
+// Leave required mode strict. Automatic reserves root pages even for omnidirectional lights.
+inline void resolveShadowFallback(Quality& q, bool queries) {
+    if (!queries && q.tracing == Tracing::automatic && q.photometric && !q.differentialMotion) {
+        q.shadowPages = 48;
+        q.pageSize = 256;
+    }
+}
 void validatePages(unsigned count, unsigned size, bool directionalRefinement,
                    const render::shadows::Options& options);
 inline const char* pageProgram(const Quality& quality) {

@@ -34,6 +34,7 @@ struct TerrainPack;
 inline constexpr const char* terrainLayersShader = "terrain_layers";
 // Automatic chooses hardware queries if available. Required fails explicitly.
 enum class Tracing { raster, automatic, required };
+enum class ShadowTechnique { raster, rayTraced };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
@@ -185,7 +186,7 @@ struct Effects {
     float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
-    bool traceLocalShadows = false;
+    bool traceLocalShadows = false; // Automatic tracing uses shadow pages when queries are unavailable.
     InferredFlag filterNormals{};
     // The host guarantees continuous lighting within this take. Explicit cuts
     // and exposure changes still reset the pre-exposed colour history.
@@ -321,6 +322,9 @@ class Pipeline final {
     [[nodiscard]] unsigned compiling() const noexcept;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
+    [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
+        return tracing() ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
+    }
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
@@ -536,7 +540,7 @@ class Pipeline final {
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
     unsigned pageCount = 0, pageSize = 0, reservedPageSize = 0;
-    bool pagesSelected = false;
+    bool pagesSelected = false, automaticPages = false;
     struct MapState {
         uint64_t revision{};
         bool normal{}, overrideAlpha{}, pendingAlpha{};
@@ -661,7 +665,7 @@ class Pipeline final {
                 if (patchesReserved)
                     prepareIndirect(active.output(), lighting, effects);
                 active.output().reconstructSpots = selection.reconstructSpots;
-                active.output().plainSpots = reconstructedList && shadowOptions.lights.empty();
+                active.output().plainSpots = reconstructedList && shadowOptions.lights.empty() && !automaticPages;
             }
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects, input.camera, target);

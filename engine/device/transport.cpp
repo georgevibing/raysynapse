@@ -96,6 +96,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
         atmosphereHeight = float(render::atmosphere::profile(*quality.atmosphere).height);
     if (!quality.shadowPages)
         return;
+    automaticPages = quality.tracing == Tracing::automatic;
+    pagesSelected = automaticPages;
     shadowSet = std::make_unique<render::shadows::Set>();
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
@@ -371,7 +373,16 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
 #endif
         pagesSelected = true;
     }
-    shadowSet->build(pageCount, pageSize, active ? shadowOptions : render::shadows::Options{}, *shadowScene,
+    render::shadows::Options fallback;
+    if (automaticPages && active) {
+        fallback.divisions = 1;
+        fallback.point = glm::any(glm::greaterThan(light.pointIntensity, glm::vec3(0)));
+        if (effects.traceLocalShadows)
+            for (unsigned i = 0; i < std::min<std::size_t>(7, sources.size()); ++i)
+                fallback.lights.push_back(i);
+    }
+    const auto& selected = automaticPages || !active ? fallback : shadowOptions;
+    shadowSet->build(pageCount, pageSize, selected, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view, &camera,
                      target == UINT32_MAX ? 0u : target + 1);
@@ -587,8 +598,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (!(effects.environmentScale >= 0 && std::isfinite(effects.environmentScale)) || effects.channel > 2 ||
         effects.measurement < Measurement::none || effects.measurement > Measurement::exposed)
         throw std::invalid_argument("Invalid environment scale or meter");
-    if (effects.traceLocalShadows && !tracing())
-        throw std::invalid_argument("Local ray shadows require active DXR");
+    if (effects.traceLocalShadows && !tracing() && !automaticPages)
+        throw std::invalid_argument("Effects::traceLocalShadows needs Tracing::automatic without differentialMotion or active DXR");
     if (effects.measurement != Measurement::none && input.sampling != render::Sampling::single)
         throw std::invalid_argument("Use a single sample for linear measurements");
 }

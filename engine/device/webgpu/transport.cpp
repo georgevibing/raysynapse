@@ -208,7 +208,7 @@ struct Pipeline::Impl final : MapScene {
                 image(extent, HDR, ATTACH), {}};
     }
 
-    Impl(render::Scene& scene, const Config& cfg, Quality quality)
+    Impl(render::Scene& scene, const Config& cfg, Quality& quality)
         : MapScene(scene, cfg.canvas, sizeof(detail::Constants), quality.materialMaps, cfg.forceUncompressedTextures),
           skin(scene), scene(scene) {
         if (std::ranges::find(quality.shaders, terrainLayersShader) != quality.shaders.end()) {
@@ -226,6 +226,7 @@ struct Pipeline::Impl final : MapScene {
                                             " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
+        detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
         const auto maps = render::bindMaterials(scene);
