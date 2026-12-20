@@ -9,6 +9,7 @@
 #include "bloom.hpp"
 
 #include "cost.hpp"
+#include "receiver.hpp"
 #include "vertex.hpp"
 
 #include <array>
@@ -777,6 +778,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReach(int set, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// One receiver setup per page: its pipeline, frames and analytic shapes.
+extern "C" EMSCRIPTEN_KEEPALIVE int drawReceiver(int setup, int frame) try {
+    static receiver::Check check("/", unsigned(setup), false);
+    check.draw(unsigned(frame));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* receiverFrames(int setup) {
+    static std::string json;
+    json = receiver::Check("/", unsigned(setup), false).describe();
+    return json.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
     static std::string json;
     json = Reach::describe(Reach::Set(set));
@@ -837,8 +852,9 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + bloom || (exposure && bloom))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --bloom] [--debug]");
+    const bool receivers = std::ranges::find(args, "--receiver") != args.end();
+    if (args.empty() || args.size() != 1u + debug + exposure + bloom + receivers || exposure + bloom + receivers > 1)
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --bloom | --receiver] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -847,6 +863,8 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (bloom)
         return bloomMain(root, out, debug);
+    if (receivers)
+        return receiver::run(root, out, debug);
     for (auto sun : {Sun::map, Sun::pages, Sun::cascades}) {
         Check check(root, sun, debug);
         std::cout << suns[size_t(sun)] << ' ' << check.pipeline->adapter() << '\n';
