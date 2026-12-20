@@ -3,9 +3,8 @@
 // shared across C++ (engine/assets/tool-revision.hpp), Node (engine/assets/tool-revision.mjs)
 // and the browser viewer packer (examples/model-viewer/web/tool-revision.mjs).
 //
-//   node tools/tool-revision.mjs --write   Regenerate all three files from package.json + short git SHA
+//   node tools/tool-revision.mjs --write   Regenerate all three files from package.json version
 //   node tools/tool-revision.mjs --check   Verify all three files match each other and package.json
-import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -25,22 +24,9 @@ export function readPackageVersion(root = ROOT) {
   return pkg.version;
 }
 
-export function readShortGitHash(root = ROOT) {
-  try {
-    const sha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    if (/^[0-9a-f]{7,12}$/.test(sha)) return sha;
-  } catch {}
-  return '';
-}
-
-export function computeToolRevision(root = ROOT, { hash } = {}) {
+export function computeToolRevision(root = ROOT) {
   const version = readPackageVersion(root);
-  const sha = hash !== undefined ? hash : readShortGitHash(root);
-  return sha ? `raysynapse ${version}+${sha}` : `raysynapse ${version}`;
+  return `raysynapse ${version}`;
 }
 
 export function renderCppHeader(revision) {
@@ -88,10 +74,10 @@ export function checkToolRevision(root = ROOT) {
         'Run: node tools/tool-revision.mjs --write',
     );
   }
-  const expectedPrefix = `raysynapse ${version}`;
-  if (cpp !== expectedPrefix && !cpp.startsWith(`${expectedPrefix}+`)) {
+  const expected = `raysynapse ${version}`;
+  if (cpp !== expected) {
     throw new Error(
-      `Tool revision '${cpp}' does not match package.json version '${version}'. ` +
+      `Tool revision '${cpp}' does not match expected '${expected}' from package.json. ` +
         'Run: node tools/tool-revision.mjs --write',
     );
   }

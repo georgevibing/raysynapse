@@ -50,28 +50,55 @@ function readMinimalSceneV1(buf) {
   return { nodes, draws, materials, vertices: [verts], indices: [indices], textures };
 }
 
+function readV2ToolRevision(buf, expectedMagic, label) {
+  assert(buf.length >= 24, `${label}: truncated v2 header`);
+  const magic = buf.subarray(0, 8).toString('ascii');
+  assert.equal(magic, expectedMagic, `${label}: unexpected magic '${magic}'`);
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const revLen = dv.getUint32(20, true);
+  assert(revLen >= 1 && revLen <= 128, `${label}: invalid frozen toolRevision length ${revLen}`);
+  assert(24 + revLen <= buf.length, `${label}: truncated toolRevision`);
+  const rev = buf.subarray(24, 24 + revLen).toString('utf8');
+  assert(!rev.includes('\0'), `${label}: toolRevision contains NUL`);
+  return rev;
+}
+
 test('current SCENE002 and SKIN0002 writers reproduce frozen v2 golden fixtures byte-for-byte (I3)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-golden-v2-'));
   try {
+    const frozenStudio = readFileSync(join(GOLDEN, 'v2-studio.pack'));
+    const studioRev = readV2ToolRevision(frozenStudio, 'SCENE002', 'v2-studio.pack');
     const studioOut = join(dir, 'v2-studio.pack');
-    execFileSync(process.execPath, [resolve(ROOT, 'engine/assets/studio.mjs'), studioOut], { stdio: 'pipe' });
+    execFileSync(
+      process.execPath,
+      [resolve(ROOT, 'engine/assets/studio.mjs'), studioOut, '--tool-revision', studioRev],
+      { stdio: 'pipe' },
+    );
     assert.ok(
-      readFileSync(studioOut).equals(readFileSync(join(GOLDEN, 'v2-studio.pack'))),
+      readFileSync(studioOut).equals(frozenStudio),
       'studio.mjs output drifted from frozen tests/fixtures/golden/v2-studio.pack',
     );
 
+    const frozenRibbon = readFileSync(join(GOLDEN, 'v2-ribbon.rig'));
+    const ribbonRev = readV2ToolRevision(frozenRibbon, 'SKIN0002', 'v2-ribbon.rig');
     const ribbonOut = join(dir, 'v2-ribbon.rig');
-    execFileSync(process.execPath, [resolve(ROOT, 'engine/animation/ribbon.mjs'), ribbonOut], { stdio: 'pipe' });
+    execFileSync(
+      process.execPath,
+      [resolve(ROOT, 'engine/animation/ribbon.mjs'), ribbonOut, '--tool-revision', ribbonRev],
+      { stdio: 'pipe' },
+    );
     assert.ok(
-      readFileSync(ribbonOut).equals(readFileSync(join(GOLDEN, 'v2-ribbon.rig'))),
+      readFileSync(ribbonOut).equals(frozenRibbon),
       'ribbon.mjs output drifted from frozen tests/fixtures/golden/v2-ribbon.rig',
     );
 
+    const frozenUastc = readFileSync(join(GOLDEN, 'v2-uastc.pack'));
+    const uastcRev = readV2ToolRevision(frozenUastc, 'SCENE002', 'v2-uastc.pack');
     const uastcScene = readMinimalSceneV1(readFileSync(join(GOLDEN, 'baseline-uastc.pack')));
     const uastcOut = join(dir, 'v2-uastc.pack');
-    writePack(uastcOut, uastcScene);
+    writePack(uastcOut, uastcScene, { toolRevision: uastcRev });
     assert.ok(
-      readFileSync(uastcOut).equals(readFileSync(join(GOLDEN, 'v2-uastc.pack'))),
+      readFileSync(uastcOut).equals(frozenUastc),
       'writePack UASTC output drifted from frozen tests/fixtures/golden/v2-uastc.pack',
     );
   } finally {

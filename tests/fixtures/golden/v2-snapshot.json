@@ -93,6 +93,6 @@
   "project": "golden",
   "requiredFeatures": [],
   "scene": "cards",
-  "toolRevision": "raysynapse 0.1.0-alpha.3+dd2aafe",
+  "toolRevision": "raysynapse 0.1.0-alpha.3",
   "version": 2
 }

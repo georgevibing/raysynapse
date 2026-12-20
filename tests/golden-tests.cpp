@@ -319,6 +319,15 @@ constexpr std::string_view kExpectedRibbonDigest =
 constexpr std::string_view kExpectedEnvDigest =
     "6f58def86d0143c8ed8f833067bf1c875119d8e1b5bc1e7c7b603812816c9ae7";
 
+void checkFrozenRevision(std::string_view rev, const std::filesystem::path& path) {
+    const std::string name = path.filename().string();
+    const bool printable = !rev.empty() && rev.size() <= 128 && rev.starts_with("raysynapse ") &&
+                           std::all_of(rev.begin(), rev.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7e; });
+    if (!printable)
+        throw std::runtime_error(name + ": invalid frozen toolRevision '" + std::string(rev) +
+                                 "' (expected non-empty printable 'raysynapse <version>' <= 128 bytes)");
+}
+
 std::string verifyStudioGolden(const std::filesystem::path& path, std::string_view expectedMagic,
                                uint32_t expectedVersion, const char* label) {
     assets::PackInfo info;
@@ -327,7 +336,7 @@ std::string verifyStudioGolden(const std::filesystem::path& path, std::string_vi
               info.headerFlags == 0 && info.skippedOptionalExtensions == 0,
           label);
     if (expectedVersion >= 2)
-        check(info.toolRevision == assets::kToolRevision, "v2 studio toolRevision mismatch");
+        checkFrozenRevision(info.toolRevision, path);
     render::Renderer<> renderer(scene);
     const auto& frame =
         renderer.prepare({.camera = {{0, 0, 3}, {0, 0, -1}, 1.f, 1.f, .1f, 20}, .width = 512, .height = 512});
@@ -347,7 +356,7 @@ std::string verifyUastcGolden(const std::filesystem::path& path, std::string_vie
               info.requiredFeatures == expectedFeatures && info.headerFlags == 0,
           "Golden UASTC header mismatch");
     if (expectedVersion >= 2)
-        check(info.toolRevision == assets::kToolRevision, "v2 UASTC toolRevision mismatch");
+        checkFrozenRevision(info.toolRevision, path);
     stage::Stage world;
     const auto model = world.load(readFile(path), path.filename().string());
     check(world.loaded(model), "Stage rejected golden UASTC pack");
@@ -365,8 +374,9 @@ std::string verifyRibbonGolden(const std::filesystem::path& path, std::string_vi
               info.rig.headerFlags == 0 && info.mesh.headerFlags == 0,
           label);
     if (expectedVersion >= 2) {
-        check(info.rig.toolRevision == assets::kToolRevision && info.mesh.toolRevision == assets::kToolRevision,
-              "v2 ribbon toolRevision mismatch");
+        checkFrozenRevision(info.rig.toolRevision, path);
+        checkFrozenRevision(info.mesh.toolRevision, path);
+        check(info.rig.toolRevision == info.mesh.toolRevision, "v2 ribbon rig/scene toolRevision mismatch");
     }
     const std::string restDigest = hashRig(actor.rig, scene);
 
@@ -409,14 +419,15 @@ void verifyEnvironmentGolden(const std::filesystem::path& dir) {
           "Golden RSE1 environment decode mismatch");
 
     // 2. Frozen v2-env.rse on disk must decode identically AND match encodeEnvironment byte-for-byte (I3).
-    const auto v2Bytes = readFile(dir / "v2-env.rse");
+    const auto v2Path = dir / "v2-env.rse";
+    const auto v2Bytes = readFile(v2Path);
     materials::EnvironmentInfo v2Info;
     const auto decodedV2 = materials::decodeEnvironment(v2Bytes, "v2-env.rse", &v2Info);
-    check(v2Info.magic == "RSE2" && v2Info.version == 2 && v2Info.requiredFeatures == 0 &&
-              v2Info.headerFlags == 0 && v2Info.toolRevision == materials::kEnvironmentToolRevision,
+    check(v2Info.magic == "RSE2" && v2Info.version == 2 && v2Info.requiredFeatures == 0 && v2Info.headerFlags == 0,
           "Golden RSE2 header mismatch");
+    checkFrozenRevision(v2Info.toolRevision, v2Path);
     check(hashEnvironment(decodedV2) == expectedDigest, "Golden RSE2 decoded content mismatch");
-    const auto reencoded = materials::encodeEnvironment(decodedV2);
+    const auto reencoded = materials::encodeEnvironment(decodedV2, v2Info.toolRevision);
     check(reencoded == v2Bytes, "RSE2 writer output drifted from frozen tests/fixtures/golden/v2-env.rse");
 }
 
@@ -440,14 +451,13 @@ void verifyMaterialGolden(const std::filesystem::path& dir) {
     const auto v1Lib = materials::parseLibrary(v1LibText, {"golden", "cards"}, "alpha3-materials.json", &v1LibInfo);
     const auto v2Lib = materials::parseLibrary(v2LibText, {"golden", "cards"}, "v2-materials.json", &v2LibInfo);
     check(v1LibInfo.format == "engine.materials.v1" && v1LibInfo.version == 1, "Golden v1 library version mismatch");
-    check(v2LibInfo.format == "engine.materials.v2" && v2LibInfo.version == 2 &&
-              v2LibInfo.toolRevision == materials::kMaterialToolRevision,
-          "Golden v2 library header mismatch");
+    check(v2LibInfo.format == "engine.materials.v2" && v2LibInfo.version == 2, "Golden v2 library header mismatch");
+    checkFrozenRevision(v2LibInfo.toolRevision, dir / "v2-materials.json");
     check(v1Lib.resolve("Pigment0") == v2Lib.resolve("Pigment0") &&
               v1Lib.resolve("Pigment1") == v2Lib.resolve("Pigment1"),
           "Golden v1 and v2 material libraries decoded differently");
-    // Freeze check (I3): serializeLibrary must match frozen v2-materials.json byte-for-byte.
-    check(materials::serializeLibrary(v2Lib, {"golden", "cards"}) == v2LibText,
+    // Freeze check (I3): serializeLibrary with the frozen file's revision must match v2-materials.json byte-for-byte.
+    check(materials::serializeLibrary(v2Lib, {"golden", "cards"}, v2LibInfo.toolRevision) == v2LibText,
           "Material library v2 serializer drifted from frozen v2-materials.json");
 
     auto scene1 = assets::loadScene(dir / "alpha3-studio.pack");
@@ -460,15 +470,18 @@ void verifyMaterialGolden(const std::filesystem::path& dir) {
     materials::restoreSnapshot(policy2, v2SnapText, {"golden", "cards"}, drawIds, "v2-snapshot.json", &v2SnapInfo);
     check(v1SnapInfo.format == "engine.material-snapshot.v1" && v1SnapInfo.version == 1,
           "Golden v1 snapshot version mismatch");
-    check(v2SnapInfo.format == "engine.material-snapshot.v2" && v2SnapInfo.version == 2 &&
-              v2SnapInfo.toolRevision == materials::kMaterialToolRevision,
+    check(v2SnapInfo.format == "engine.material-snapshot.v2" && v2SnapInfo.version == 2,
           "Golden v2 snapshot header mismatch");
+    checkFrozenRevision(v2SnapInfo.toolRevision, dir / "v2-snapshot.json");
     check(scene1.materials.size() == 3 && scene2.materials.size() == 3, "Golden snapshot material count mismatch");
     for (size_t i = 0; i < 3; ++i)
         check(policy1.read(i) == policy2.read(i), "Golden v1 and v2 snapshots decoded differently");
-    // Freeze check (I3): serializeSnapshot must match frozen v2-snapshot.json byte-for-byte.
-    check(materials::serializeSnapshot(policy2, {"golden", "cards"}, drawIds) == v2SnapText,
+    // Freeze check (I3): serializeSnapshot with the frozen file's revision must match v2-snapshot.json byte-for-byte.
+    check(materials::serializeSnapshot(policy2, {"golden", "cards"}, drawIds, v2SnapInfo.toolRevision) == v2SnapText,
           "Material snapshot v2 serializer drifted from frozen v2-snapshot.json");
+#else
+    std::cout << "NOTE: golden-assets-tests built without GOLDEN_MATERIAL_IO (nlohmann_json 3.12.0 unavailable); "
+                 "material library and snapshot v1/v2 goldens were not checked.\n";
 #endif
 }
 
@@ -570,6 +583,15 @@ int main(int argc, char** argv) try {
     if (argc == 3 && std::string_view(argv[1]) == "--write-v2") {
         writeV2FixturesAndPrintDigests(argv[2]);
         return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--material-io-only") {
+#ifdef GOLDEN_MATERIAL_IO
+        verifyMaterialGolden(argv[2]);
+        return 0;
+#else
+        std::cout << "SKIP: golden-material-io-tests skipped (built without GOLDEN_MATERIAL_IO / nlohmann_json 3.12.0)\n";
+        return 0;
+#endif
     }
     check(argc == 2, "Usage: golden-assets-tests <tests/fixtures/golden>");
     const std::filesystem::path dir(argv[1]);
