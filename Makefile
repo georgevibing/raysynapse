@@ -37,8 +37,8 @@ new: ## Create your own game with DIR=../my-game
 check: core example lights lab-test test ## Pass everything a contribution needs. No GPU
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
-	node --test "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
-	node --test website/release.test.mjs website/llms.test.mjs
+	node tools/run-tests.mjs "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node tools/run-tests.mjs website/release.test.mjs website/llms.test.mjs
 
 lint: ## Check scripts and documentation links
 	node tools/lint.mjs
