@@ -108,10 +108,10 @@ jobs:
       - name: Check JavaScript syntax, local links, release version, tag, the starter and its package
         run: node tools/lint.mjs
 
-      # A release attaches these two. The tag fails here when the port does not name this exact archive
-      # or the registry does not point at this port.
-      - name: Build the SDK archive and the registry examples of a release tag
-        if: github.ref_type == 'tag'
+      # A release attaches these two. This fails when the port does not name this exact archive, built on Linux,
+      # or the registry does not point at this port. Run it on the release branch before the tag exists.
+      - name: Build the SDK archive and the registry examples of a release
+        if: github.ref_type == 'tag' || startsWith(github.ref_name, 'release/')
         run: |
           node packaging/archive.mjs
           node packaging/examples.mjs

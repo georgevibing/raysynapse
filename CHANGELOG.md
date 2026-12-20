@@ -27,6 +27,8 @@ This is a developer prerelease. See the [changes since alpha 4](https://github.c
 
 ### Fixed
 
+- The C++ SDK archive has the same bytes on Windows and Linux. Its gzip header no longer records the operating system, so the hash in the vcpkg port holds wherever the archive is made.
+- `make site` on Windows unpacks the viewer archive with the system `tar`. Under `make` another `tar` came first and stopped the build.
 - The hosted [starter](https://georgevibing.github.io/raysynapse/starter/) and [District](https://georgevibing.github.io/raysynapse/district/) pages carry a `licenses/` folder like a [packaged game](examples/starter/README.md). The notices writer also finds a library that CMake was pointed at with `FETCHCONTENT_SOURCE_DIR`.
 
 ## [0.1.0-alpha.4](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) · 2026-12-20

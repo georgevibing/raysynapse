@@ -3,7 +3,7 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdirSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
-import {gzipSync} from "node:zlib";
+import {crc32, deflateRawSync} from "node:zlib";
 import {names} from "./names.mjs";
 
 process.chdir(resolve(import.meta.dirname, ".."));
@@ -23,10 +23,18 @@ if (version !== JSON.parse(read("package.json")).version ||
   throw new Error("Set the release version in package.json, the vcpkg port, CMake and Conan before packaging.");
 }
 const name = "raysynapse-" + version, file = names(version).sdk;
-const archive = gzipSync(git("archive", "--format=tar", "--mtime=2000-01-01T00:00:00Z",
+// A gzip file with the same bytes on every computer. zlib writes the operating system into the header,
+// so the header is written here: no name, no time, best compression, operating system unknown.
+function gzip(data) {
+  const end = Buffer.alloc(8);
+  end.writeUInt32LE(crc32(data), 0);
+  end.writeUInt32LE(data.length % 2 ** 32, 4);
+  return Buffer.concat([Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]), deflateRawSync(data, {level: 9}), end]);
+}
+const archive = gzip(git("archive", "--format=tar", "--mtime=2000-01-01T00:00:00Z",
     "--prefix=" + name + "/", tree, "--", "CMakeLists.txt", "LICENSE", "NOTICES.md", "engine",
     "packaging/conan", "examples/first-frame/CMakeLists.txt", "examples/first-frame/main.cpp",
-    "examples/installed"), {level: 9});
+    "examples/installed"));
 const digest = name => createHash(name).update(archive).digest("hex");
 mkdirSync("out/release", {recursive: true});
 writeFileSync("out/release/" + file, archive);
