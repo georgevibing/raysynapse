@@ -148,7 +148,7 @@ static_assert(sizeof(FogFrame) == 512);
 
 // Froxel counts for a view of width x height pixels.
 inline glm::uvec3 fogGrid(unsigned width, unsigned height, unsigned tile, unsigned slices) {
-    return {(width + tile - 1) / tile, (height + tile - 1) / tile, slices};
+    return {width / tile + (width % tile != 0), height / tile + (height % tile != 0), slices};
 }
 
 // One 16-step Halton (2, 3, 5) sequence. Each froxel adds its own fixed rotation in the shader.
@@ -291,6 +291,15 @@ inline glm::vec3 environmentMean(const materials::Environment& e) {
 // Bytes of one view's volume: an RGBA16F value per froxel.
 inline std::uint64_t fogVolumeBytes(glm::uvec3 grid) {
     return std::uint64_t(grid.x) * grid.y * grid.z * 8;
+}
+// The last binding also carries the scene header. Test by division before multiplying by
+// the number of columns so even an invalid extent cannot wrap the requested byte count.
+inline void validateFogStorage(glm::uvec3 grid, std::uint64_t limit) {
+    constexpr std::uint64_t header = fogHeaderWords * sizeof(std::uint32_t);
+    if (!grid.z || limit < header || std::uint64_t(grid.x) * grid.y > (limit - header) / (8ull * grid.z))
+        throw std::invalid_argument("Quality::fogTile and Quality::fogSlices exceed the WebGPU storage buffer "
+                                    "limit of " + std::to_string(limit) +
+                                    " bytes for this view. Increase fogTile or reduce fogSlices.");
 }
 } // namespace detail
 } // namespace engine::gpu

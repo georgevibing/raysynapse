@@ -2,6 +2,14 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Restore fog and follow the display
+
+**20 December 2026 · rendering P4.4 and P1.1 · based on `efffb8b`.** A view that drew an empty medium could show the old light shaft when fog came back on Windows. The D3D12 off path now drops just that view's history and shares the existing off header. In the kit slit room at 960 × 540 the restored image matches fresh. Without the empty frame, the old shaft changes 124,332 bytes on D3D12.
+
+Run [kit-check](../examples/kit-check/README.md) with `--fog --games` for the restored medium and `--exposure` for display changes. The RTX 4090 Chromium check changes the reported capability after setup, counts 30 two-target presents, then 30 HUD-only presents. Only the window advances the display check. The first 29 frames stay SDR, frame 30 switches to HDR and frame 60 returns to SDR. Windows runs the same sequence against its real display. A physical monitor move remains unverified.
+
+WebGPU also refuses a 1024² view with 4 px tiles and 256 slices against the granted 128 MiB binding, including on resize and target replacement. The 64-byte header previously made submission invalid. The test draws again at the retained size. At this resolution use 255 slices or a larger tile. The CPU test accepts the exact byte limit and rejects one byte less. No motion threshold changed. Retest the [existing fog misses](roadmap.md#parked-issues) separately before enabling it in a game.
+
 ## Ambient occlusion as the games run it
 
 **20 December 2026 · rendering S2, merge round · One history regime, layered terrain drawn, the no-history field on the image.** Based on `fb2e07c`, which merged `stock-baseline` (`7444827`: the cascade receiver fix, colour history that survives a moving `Effects::center`, `Packet::hostCut`, a HUD-only present). The occlusion step reads `Packet::hostCut` as the host's cut.

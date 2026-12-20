@@ -32,6 +32,10 @@ class FogPass {
     void create(const wgpu::Device& device, const Modules& modules, const wgpu::BindGroupLayout& scene, bool pages,
                 unsigned samples, unsigned pixels, unsigned depth) {
         using namespace wgpu;
+        Limits limits;
+        if (device.GetLimits(&limits) != Status::Success)
+            throw std::runtime_error("WebGPU device limits unavailable for Quality::fogTile");
+        storageLimit = std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
         gpu = device;
         tile = pixels;
         slices = depth;
@@ -104,6 +108,11 @@ class FogPass {
     [[nodiscard]] bool ready() const { return bool(inject); }
     // The buffer the scene's bind group reads. Made again when a larger view needs more room.
     [[nodiscard]] const wgpu::Buffer& volumeBuffer() const { return volume; }
+
+    void validateExtent(unsigned width, unsigned height) const {
+        if (tile)
+            gpu::detail::validateFogStorage(gpu::detail::fogGrid(width, height, tile, slices), storageLimit);
+    }
 
     struct Inputs {
         wgpu::Buffer frame, lights, pageTable;
@@ -254,6 +263,7 @@ class FogPass {
     wgpu::RenderPipeline sky;
     wgpu::Buffer constants, raw, volume;
     std::vector<View> views;
+    std::uint64_t storageLimit = 0;
     unsigned tile = 0, slices = 0;
     bool paged = false, lit = false;
 };

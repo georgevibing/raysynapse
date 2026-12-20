@@ -87,6 +87,7 @@ struct Check {
     Check(const fs::path& root, Sun sun, bool debug) : pages(sun != Sun::map), sun(sun) {
         config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
         config.debug = debug;
+        config.offscreenClear = {0, 0, 0, 1}; // Match Device::present on the forward loading frame.
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
         fonts.fallback(font, fonts.add(read(root / "fonts/NotoSansCJK-sample.ttf")));
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
@@ -261,6 +262,33 @@ struct ExposureCheck {
     unsigned viewFrames = 0; // Frames of the window view, as readings count them.
     std::string refusal;
 
+    // Two targets still present a single window frame. A loading screen counts too.
+    void checkPresents() {
+        pipeline->setOutput({.hdr = gpu::Hdr::available});
+        const std::array<gpu::RenderTarget, 2> targets{{{96, 54}, {96, 54}}};
+        pipeline->setTargets(targets);
+        auto view = camera();
+        view.width = 96;
+        view.height = 54;
+        gpu::Hud hud;
+        hud.target(0, {0, 0, 96, 54});
+        hud.target(1, {96, 0, 96, 54});
+        for (unsigned frame = 1; frame <= 60; ++frame) {
+            if (frame <= 30) {
+                pipeline->renderTo(0, view);
+                pipeline->renderTo(1, view);
+                pipeline->present(hud);
+            } else {
+                pipeline->present({});
+            }
+#ifdef __EMSCRIPTEN__
+            // index.html advertises HDR only for the second capability query.
+            if (pipeline->output().hdr != (frame >= 30 && frame < 60))
+                throw std::runtime_error("Hdr::available changed at the wrong present " + std::to_string(frame));
+#endif
+        }
+        pipeline.reset();
+    }
     explicit ExposureCheck(const fs::path& directory, bool debugLayer) : root(directory), debug(debugLayer) {
         render::MeshBuilder b;
         const auto glow = [&](const char* name, glm::vec3 emissive) {
@@ -696,6 +724,40 @@ struct Reach {
 } // namespace
 
 #ifdef __EMSCRIPTEN__
+// Exercise output changes before the first exposure frame acquires this canvas.
+extern "C" EMSCRIPTEN_KEEPALIVE int checkPresents(int defaultLimit) try {
+    ExposureCheck check("/", false);
+    check.checkPresents();
+    if (defaultLimit) {
+        gpu::Config cfg{.width = 960, .height = 540, .shaderDirectory = "/shaders", .canvas = "#view"};
+        gpu::Quality q{.shadowResolution = 512, .photometric = true, .fogTile = 4, .fogSlices = 256};
+        auto reject = [](auto&& change) {
+            try {
+                change();
+            } catch (const std::invalid_argument& error) {
+                const std::string message = error.what();
+                if (message.find("fogTile") != std::string::npos && message.find("fogSlices") != std::string::npos)
+                    return;
+                throw;
+            }
+            throw std::runtime_error("WebGPU accepted a fog binding 64 bytes above the device limit");
+        };
+        reject([&] {
+            auto big = cfg;
+            big.width = big.height = 1024;
+            gpu::Pipeline invalid(check.scene, big, q);
+        });
+        gpu::Pipeline p(check.scene, cfg, q);
+        const gpu::RenderTarget large{1024, 1024};
+        reject([&] { p.resize(1024, 1024); });
+        reject([&] { p.setTargets(std::span(&large, 1)); });
+        p.draw(camera()); // The previous view is still usable.
+    }
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 // One exposure frame per call so mapAsync readings arrive between frames.
 extern "C" EMSCRIPTEN_KEEPALIVE const char* exposureFrame(int step, int frame) {
     static std::unique_ptr<ExposureCheck> check;
@@ -906,6 +968,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* reachFrames(int set) {
 int exposureMain(const fs::path& root, const fs::path& out, bool debug) {
     ExposureCheck check(root, debug);
     std::cout << "exposure " << check.pipeline->adapter() << '\n';
+    check.checkPresents();
     std::ofstream json(out / "exposure.json");
     json << "{\"steps\":[";
     for (std::size_t s = 0; s < ExposureCheck::steps.size(); ++s) {

@@ -76,6 +76,21 @@ window.ready = (async () => {
             readings.push(await window.exposureDraw(step, frame));
         return window.exposureFinish(step, readings);
     };
+    window.checkPresents = async () => {
+        const original = window.matchMedia;
+        let calls = 0;
+        const defaultLimit = gpu.limits.maxStorageBufferBindingSize === 134217728;
+        try {
+            window.matchMedia = query => query === '(dynamic-range: high)' ? { matches: ++calls === 2 } : original.call(window, query);
+            if (!mod._checkPresents(Number(defaultLimit))) throw Error(window.errors.join('\n') || 'present checks failed');
+        } finally {
+            window.matchMedia = original;
+        }
+        await gpu.queue.onSubmittedWorkDone();
+        await new Promise(requestAnimationFrame);
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+        return { calls, defaultLimit };
+    };
     window.exposureSteps = () => call('Steps')();
     // Ambient occlusion: occlusion.mjs draws each step frame by frame and captures what it measures.
     window.occlusionDescribe = () => JSON.parse(mod.UTF8ToString(mod._occlusionDescribe()));

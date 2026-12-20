@@ -159,6 +159,11 @@ async function captureExposure(player, out, kind = 'exposure') {
     await open(page, `?${kind}`);
     console.log('exposure', JSON.stringify(await page.evaluate(() => window.ready)));
     const steps = [];
+    if (kind === 'exposure') {
+      const { calls, defaultLimit } = await page.evaluate(() => window.checkPresents());
+      assert.equal(calls, 3, 'one display query at setup, one per 30 presents');
+      console.log('HDR rechecked on target and HUD-only presents. Fog grid boundary:', defaultLimit ? 'passed' : 'different device limit, skipped');
+    }
     const count = await page.evaluate(() => window.exposureSteps());
     for (let i = 0; i < count; ++i) {
       const info = await page.evaluate((s) => window.exposureInfo(s), i);

@@ -49,6 +49,8 @@ All lengths are metres, all coefficients per metre. Extinction is absorption plu
 | `ambientScale` | 1 | 0–16 | Scales the ambient the fog scatters. Lower it indoors, where walls hide the sky |
 | `volumes`, `volumeCount` | none | up to 8 | Boxes (half extents) or spheres (`size.x` radius) that add `extinction`, fading in over `falloff` metres from their boundary |
 
+On WebGPU the entire reserved grid must fit both the device's maximum buffer size and its maximum storage binding. The required bytes are `64 + 8 × ceil(width / fogTile) × ceil(height / fogTile) × fogSlices`. A 1024 × 1024 view with tile 4 and 256 slices exceeds a 128 MiB binding by 64 bytes. Use 255 slices or tile 8 for that view. Construction, `resize` and `setTargets` throw `std::invalid_argument` naming both settings before replacing images. Keep drawing at the previous size after a refused change, or rebuild with a coarser grid. Tile zero reserves no volume.
+
 The fog is on when any extinction is positive or a volume is in use (`Fog::enabled()`). `Quality::fogTile` must be 0 or 4–64 pixels and `fogSlices` 8–256. An invalid value throws `std::invalid_argument` naming the field, for example `Fog::volumes[2].size must be above 0 and at most 100000 metres`, before anything is submitted. The last good frame stays on screen; fix the value and draw again.
 
 ## What lights it
@@ -77,7 +79,7 @@ The fog keeps its own history, separate from the colour history. Because it repr
 | Host | The view's first frame, `Pipeline::reset`, `ViewInput::cut` (which a `Bend` that no longer fits the last one also sets), or a change of exposure mode |
 | Size | The view's size in pixels changes |
 | Jump | In one frame the eye moves more than a sixteenth of `Fog::distance` (4 m at 64 m), turns more than 45 degrees, or switches between perspective and orthographic |
-| Settings | Any `Fog` field changes |
+| Settings | Any `Fog` field changes. Drawing one frame with empty fog discards that view’s fog history. Restoring even the same settings starts fresh. |
 | Exposure | The pre-exposure gain changes by more than a factor of 2 in one frame. Smaller changes rescale the history |
 
 Zoom, lighting changes and moving objects do not start it again: the neighbourhood limit holds old light to this frame's neighbours. Call `ViewInput::cut` when a scene changes all at once.

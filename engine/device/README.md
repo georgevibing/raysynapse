@@ -209,11 +209,11 @@ Set [Effects](pipeline.hpp) per frame. Use finite nonnegative strengths and dist
 | `reflections` | DXR reflection strength, default 1. Set 0 to skip the reflected ray |
 | `feedback` | Upper bound on temporal history weight, default 0.9. Use 0 to disable reuse. Values must be below 1 |
 | `packedMotion` | Off by default. Enable when all deformed draws carry previous local positions and packed RGB8 |
-| `fog` | Empty, so no fog. A medium in metres lit by the sun through its shadows, the local lights and the ambient. Needs `Quality::fogTile` and `engine_stage_fog`. See [volumetric fog](../../docs/fog.md) |
+| `fog` | Empty, so no fog. A medium in metres lit by the sun through its shadows, the local lights and the ambient. Needs `Quality::fogTile` and `engine_stage_fog`. An empty frame discards this view’s fog history. WebGPU validates the grid including its 64-byte header against the granted device limits at setup, resize and target changes. See [volumetric fog](../../docs/fog.md) |
 | `exposure` | Manual by default, using `Lighting::exposure`. `ExposureMode::automatic` meters each view on the GPU and adapts at rates in 1/s. Needs `Quality::outputPass` and `engine_stage_output`. See [automatic exposure](../../docs/exposure.md) |
 | `ambientOcclusion` | Off by default. Darkens ambient, environment, probe and bounce light where nearby geometry hides the sky, within `radius` metres. Needs `Quality::ambientOcclusion` and `engine_stage_ambient_occlusion`. See [ambient occlusion](../../docs/ambient-occlusion.md) |
 
-`Pipeline::setOutput({.hdr = gpu::Hdr::available})` sends highlights above paper white to an HDR display: FP16 scRGB on Windows, an `rgba16float` canvas with extended tone mapping in the browser. `output()` reports what is in use and why. See [HDR display output](../../docs/hdr-display.md).
+`Pipeline::setOutput({.hdr = gpu::Hdr::available})` sends highlights above paper white to an HDR display: FP16 scRGB on Windows, an `rgba16float` canvas with extended tone mapping in the browser. `output()` reports what is in use and why. With `Hdr::available`, each direct draw or `present` counts once toward the 30-frame display recheck, including HUD-only frames. See [HDR display output](../../docs/hdr-display.md).
 
 **Raster.** The [light pass](shaders/transport.slang) renders directional-light depth, normals and outgoing light. [Filtering](shaders/bounce.slang) uses nine shadow taps and samples a rotating disk on this reflective shadow map to approximate one diffuse bounce. Only the nearest surface seen by the light contributes at each texel. Thin geometry can leak light. The point light is unshadowed. The light pass still runs with direct shadows off.
 
