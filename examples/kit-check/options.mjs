@@ -14,8 +14,13 @@ for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quali
 }
 const names = features.flatMap((a, i) => features.slice(i + 1).map(b => a + '-' + b))
   .filter(name => !excluded.includes(name));
+for (const feature of features) if (feature !== 'indirect') {
+  const offset = names.findIndex(name => features.indexOf(name.split('-')[0]) > features.indexOf(feature));
+  names.splice(offset < 0 ? names.length : offset, 0, feature + '-diffuse');
+}
+for (const feature of ['cloth', 'brush', 'host', 'vertex', 'skin']) names.push('diffuse-' + feature);
 const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
-shots.push('cascades-prepared');
+shots.push('cascades-prepared', 'automatic-shadows');
 
 // Matched eight-frame controls. Count RGB changes above two codes in the
 // receiving region. Leave the named partner on throughout both histories.
@@ -26,7 +31,13 @@ const gates = {
   indirect:    [0, 0, 960, 540, 100000],
   cascades:    [0, 0, 960, 540, 100],
   terrain:     [0, 250, 960, 540, 50000],
-  lobes:       [0, 0, 600, 540, 5000]
+  lobes:       [0, 0, 600, 540, 5000],
+  diffuse:     [0, 0, 960, 540, 10000],
+  cloth:       [240, 150, 720, 540, 100],
+  brush:       [240, 150, 720, 540, 100],
+  host:        [240, 150, 720, 540, 100],
+  vertex:      [240, 150, 720, 540, 100],
+  skin:        [240, 0, 960, 540, 100]
 };
 export function effect(name, feature, on, off) {
   const [x0, y0, x1, y1, minimum] = gates[feature];
@@ -84,5 +95,5 @@ export function check(dir) {
     }
   }
   assert(!failures.length, failures.join('\n'));
-  console.log('options:', names.length + 1, 'allowed,', excluded.length, 'refused');
+  console.log('options:', names.length + 2, 'allowed,', excluded.length, 'refused');
 }

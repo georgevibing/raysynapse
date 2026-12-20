@@ -19,9 +19,14 @@ struct RayPolicy {
 class Rays {
   public:
     void create(Context& context, const Geometry& geometry, std::span<const RayPolicy> policy);
+    // Account for build scratch, the resident hierarchy and the caller's staging ring.
+    // An over-budget hierarchy returns false before allocating GPU memory.
+    bool tryCreate(Context& context, const Geometry& geometry, std::span<const RayPolicy> policy,
+                   UINT64 limit, UINT64& peak);
     // Update per-draw visibility without losing offscreen hierarchy membership.
     void setMasks(std::span<const std::uint8_t> masks);
-    void update(List& list, std::span<const render::Instance> instances, ID3D12Resource& staging,
+    // Returns true if this list rebuilds the scene hierarchy.
+    bool update(List& list, std::span<const render::Instance> instances, ID3D12Resource& staging,
                 bool deformed);
     [[nodiscard]] UINT64 stagingBytes() const { return descriptors.size() * sizeof(descriptors.front()); }
     [[nodiscard]] GpuAddress address() const { return sceneTree ? sceneTree->GetGPUVirtualAddress() : 0; }

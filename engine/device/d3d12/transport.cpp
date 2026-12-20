@@ -6,6 +6,7 @@
 #include "skinning.hpp"
 #include "pipeline.hpp"
 #include "rays.hpp"
+#include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
 #include "output.hpp"
@@ -526,6 +527,7 @@ struct Pipeline::Impl {
     d3d12::BendPass bends;
     d3d12::SkinPass skins;
     std::unique_ptr<d3d12::Rays> rays;
+    d3d12::DiffusePass diffuse;
     // Optional post-resolve HUD, created by the first nonempty setHud.
     struct Overlay {
         d3d12::HudPass pass;
@@ -681,7 +683,8 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, heap.cpu(RESERVED));
             localData = context.buffer(render::lights::MAX_BYTES +
                                            (quality.shadowPages ? render::shadows::MAX_BYTES : 0),
-                                       D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights");
+                                       D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
+                                       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         }
         if (quality.computeBend) {
             const auto pose = skin.bindPose();
@@ -918,6 +921,7 @@ struct Pipeline::Impl {
         skins.follows(scene);
         (void)geometry.collect(context);
         const auto result = geometry.edit(context, heap, scene, change);
+        diffuse.edited();
         const auto serial = context.latest();
         skin.rebind();
         skins.edited();
@@ -1321,6 +1325,8 @@ struct Pipeline::Impl {
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
+        if (packet.diffuseOffset)
+            frame.bounce.w = -float(packet.diffuseOffset);
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
                                         packet.reconstructSpots);
@@ -1377,6 +1383,10 @@ struct Pipeline::Impl {
                 context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
                 packet.hostCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
+        const auto technique = packet.diffuseOffset
+                                   ? diffuse.prepare(context, shaderDirectory, geometry, skin.firstDraw(),
+                                                     effects.diffuseLight)
+                                   : DiffuseTechnique::off;
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)
             views->failed = true; // Cleared once this view is submitted.
@@ -1439,6 +1449,9 @@ struct Pipeline::Impl {
             rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
+        if (packet.diffuseOffset)
+            diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, technique, packet.diffuseReuse,
+                           packet.masks, packet.instances, deformed);
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
@@ -1688,6 +1701,7 @@ struct Pipeline::Impl {
                 slot.serial = context.submit(*transfer);
             }
             slot.serial = context.submit(list);
+            diffuse.submitted(technique, slot.serial, deformed);
             if (sets)
                 sets->budget.submitted(cursor);
             if (linear)
@@ -1857,7 +1871,11 @@ void Pipeline::resize(unsigned w, unsigned h) {
 }
 bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
                       FrameStats::Totals* stats) {
-    return impl_->record(packet, light, effects, stats);
+    if (!impl_->record(packet, light, effects, stats))
+        return false;
+    activeDiffuse = impl_->diffuse.active();
+    activeDiffuseBytes = impl_->diffuse.bytes();
+    return true;
 }
 void Pipeline::capture(const std::filesystem::path& path) const {
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path,

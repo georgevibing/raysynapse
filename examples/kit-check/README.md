@@ -24,7 +24,7 @@ node examples/kit-check/check.mjs --indirect --web out/kit-check-web/player out/
 
 ### Automatic diffuse light
 
-The [synthetic room](indirect-room.hpp) is built from primitives at the same positions, sizes, colours and emitter radiance as the [Blender room](../light-room/room.json). Its two grading cameras are the front and doorway. The [reference sampler](indirect-reference.mjs) reads linear RGB from [Cycles](../light-room/room.py) before display encoding. To reproduce the frozen [sample file](indirect-room.bin), render the 1920 × 1080 reference set into `out/room` as described in the [example](../light-room/README.md), then run from the project root with Node 24.
+The [synthetic room](indirect-room.hpp) is built from primitives at the same positions, sizes, colours and emitter radiance as the [Blender room](../light-room/room.json). Its two grading cameras are the front and doorway. The [reference sampler](indirect-reference.mjs) reads linear RGB from [Cycles](../light-room/room.py) before display encoding. To reproduce the frozen [sample file](indirect-room.bin), render the 1920 × 1080 reference set into `out/room` as described in the [example](../light-room/reference/README.md), then run from the project root with Node 24.
 
 ```sh
 node --input-type=module -e "import {roomSamples} from './examples/kit-check/indirect-reference.mjs';import {writeFileSync} from 'node:fs';writeFileSync('out/room/samples.bin',roomSamples('out/room'))"

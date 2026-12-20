@@ -1,0 +1,33 @@
+{
+  "fps": 60,
+  "size": [1920, 1080],
+  "quality": "high",
+  "steps": [
+    { "press": ["enter","digit1"] }, { "shot": "front-off" },
+    { "press": "digit2", "frames": 60 }, { "shot": "front-shared" },
+    { "press": "digit3" }, { "shot": "front-switch" },
+    { "wait": 1 }, { "shot": "front-auto" },
+    { "press": "digit2", "frames": 60 }, { "shot": "front-forced" },
+
+    { "press": ["c","digit1"] }, { "shot": "strip-off" },
+    { "press": "digit2", "frames": 60 }, { "shot": "strip-shared" },
+    { "press": "digit3", "frames": 60 }, { "shot": "strip-auto" },
+    { "press": ["c","digit1"] }, { "shot": "doorway-off" },
+    { "press": "digit2", "frames": 60 }, { "shot": "doorway-shared" },
+    { "press": "digit3", "frames": 60 }, { "shot": "doorway-auto" },
+    { "press": ["c","digit1"] }, { "shot": "behind-off" },
+    { "press": "digit2", "frames": 60 }, { "shot": "behind-shared" },
+    { "press": "digit3", "frames": 60 }, { "shot": "behind-auto" },
+
+    { "press": ["c","digit2","space"], "frames": 30 }, { "shot": "block-middle" },
+    { "wait": 1 }, { "shot": "block" },
+    { "press": "space", "frames": 90 },
+    { "press": "digit4", "frames": 30 }, { "shot": "light-middle" },
+    { "wait": 1 }, { "shot": "light" },
+    { "press": "digit4", "frames": 90 }, { "shot": "front-return" },
+    { "press": "digit5" }, { "shot": "walker" },
+    { "wait": 0.5 }, { "shot": "walker-moved" },
+    { "press": ["digit5","backtick"] }, { "hold": "w", "frames": 40 }, { "shot": "flight" },
+    { "press": "backtick", "frames": 60 }, { "shot": "front-restored" }
+  ]
+}

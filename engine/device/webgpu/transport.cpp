@@ -29,6 +29,34 @@ struct Pipeline::Impl final : MapScene {
     webgpu::SkinPass skins;
     Image environment, atmosphere;
     wgpu::Buffer localData, pageTable, pageMatrices;
+    struct DiffuseKernel {
+        wgpu::ComputePipeline program;
+        wgpu::BindGroup bindings;
+    };
+    std::array<DiffuseKernel, 3> diffuseKernels;
+    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells) {
+        const auto dispatch = [&](unsigned index) {
+            auto& kernel = diffuseKernels[index];
+            if (!kernel.program) {
+                constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return"};
+                const auto module = shader(shaderDirectory, names[index]);
+                const wgpu::ComputePipelineDescriptor desc{
+                    .compute = {.module = module, .entryPoint = index ? "propagateDiffuse" : "captureDiffuse"}};
+                kernel.program = gpu.CreateComputePipeline(&desc);
+                kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
+            }
+            auto pass = encoder.BeginComputePass();
+            pass.SetPipeline(kernel.program);
+            pass.SetBindGroup(0, kernel.bindings);
+            pass.DispatchWorkgroups((cells + 63) / 64);
+            pass.End();
+        };
+        dispatch(0);
+        for (unsigned pair = 0; pair < 2; ++pair) {
+            dispatch(1);
+            dispatch(2);
+        }
+    }
     std::vector<wgpu::TextureView> pageLayers;
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
@@ -1004,6 +1032,8 @@ struct Pipeline::Impl final : MapScene {
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.patchOffset)
             uniforms.bounce.w = -float(packet.patchOffset);
+        if (packet.diffuseOffset)
+            uniforms.bounce.w = -float(packet.diffuseOffset);
         checkMaps();
         // Reject CPU tail revisions and unsupported packing before acquiring.
         const auto skinning = skins.profile(effects.packedMotion, effects.firstPackedDraw);
@@ -1060,6 +1090,8 @@ struct Pipeline::Impl final : MapScene {
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
+        if (packet.diffuseOffset && !packet.diffuseReuse)
+            solveDiffuse(encoder, packet.diffuseCells);
         // An unchanged still pose records nothing. Views recorded for one present share the
         // pose the first of them wrote.
         if (skinning.count) {
@@ -1375,6 +1407,9 @@ void Pipeline::resize(unsigned w, unsigned h) {
 }
 bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects& effects,
                       FrameStats::Totals* stats) {
-    return impl_->record(packet, light, effects, stats);
+    if (!impl_->record(packet, light, effects, stats))
+        return false;
+    activeDiffuse = packet.diffuseOffset ? DiffuseTechnique::surface : DiffuseTechnique::off;
+    return true;
 }
 } // namespace engine::gpu

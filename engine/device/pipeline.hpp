@@ -35,6 +35,9 @@ inline constexpr const char* terrainLayersShader = "terrain_layers";
 // Automatic chooses hardware queries if available. Required fails explicitly.
 enum class Tracing { raster, automatic, required };
 enum class ShadowTechnique { raster, rayTraced };
+// Scene-derived diffuse lighting, independent of the legacy full ray camera.
+enum class DiffuseLight { off, low, shared, automatic };
+enum class DiffuseTechnique { off, surface, rayTraced };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
@@ -229,6 +232,8 @@ struct Effects {
     // Draw stock materials without their extra lobes on this view. Keeps the prepared programs
     // and copy allocation. Requires Quality::lobes. Reset view history when switching looks.
     bool disableLobes = false;
+    DiffuseLight diffuseLight = DiffuseLight::off;
+    unsigned diffuseSamples = 8; // 4, 8 or 16 area samples and four times as many visibility rays.
     bool operator==(const Effects&) const = default;
 
     [[nodiscard]] float motionStart(unsigned firstDynamic, std::size_t drawCount) const {
@@ -325,6 +330,10 @@ class Pipeline final {
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
         return tracing() ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
     }
+    // Last submitted view. Working bytes include the share of the existing light buffer
+    // and the peak acceleration payload, excluding driver alignment and shader binaries.
+    [[nodiscard]] DiffuseTechnique diffuseLight() const noexcept { return activeDiffuse; }
+    [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
     [[nodiscard]] bool editable() const { return !tracing() && !bendSize && mapState.empty(); }
@@ -493,7 +502,10 @@ class Pipeline final {
         bool hostCut = false;
         std::span<const uint32_t> lightWords;
         unsigned patchOffset = 0;
-        bool hasLocalLights() const { return (patchOffset ? patchOffset : lightWords.size()) > 4; }
+        unsigned diffuseOffset = 0, diffuseCells = 0;
+        bool diffuseReuse = false;
+        bool diffuseMasks = false;
+        bool hasLocalLights() const { return (diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
         bool plainSpots = false;
         std::vector<uint8_t> masks;
@@ -513,6 +525,10 @@ class Pipeline final {
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
+            if (diffuseMasks) {
+                masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
+                return;
+            }
             masks[id] = visible ? (style.castsShadow ? 1 : 0) | (style.blend ? 0 : 2) : 0;
         }
     };
@@ -532,6 +548,10 @@ class Pipeline final {
     render::lights::Options selection;
     bool reconstructedList = false;
     render::lights::Set localSet;
+    DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
+    std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
+    std::vector<uint32_t> diffuseWords, lastDiffuse;
+    void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
     std::vector<uint32_t> patchWords;
@@ -627,6 +647,17 @@ class Pipeline final {
         }
         checkProfile(input, lighting, effects);
         checkShaders(active.source());
+        const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
+        auto& output = active.output();
+        output.diffuseOffset = output.diffuseCells = 0;
+        output.diffuseReuse = false;
+        if (diffuse) {
+            output.masks.resize(active.source().draws.size());
+            output.diffuseMasks = true;
+        } else if (output.diffuseMasks) {
+            output.masks.clear();
+            output.diffuseMasks = false;
+        }
         const auto sun = lightView(lighting, effects);
         // Automatic exposure adapts every frame. Its pre-exposure is not a lighting change.
         const bool adapting = effects.exposure.mode == ExposureMode::automatic;
@@ -662,7 +693,9 @@ class Pipeline final {
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
-                if (patchesReserved)
+                if (diffuse)
+                    prepareDiffuse(active.output(), lighting, effects);
+                else if (patchesReserved)
                     prepareIndirect(active.output(), lighting, effects);
                 active.output().reconstructSpots = selection.reconstructSpots;
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty() && !automaticPages;
@@ -670,6 +703,12 @@ class Pipeline final {
             if (shadowSet)
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
+                if (packet.diffuseOffset)
+                    lastDiffuse.swap(diffuseWords);
+                else {
+                    lastDiffuse.clear();
+                    surfaceBytes = 0;
+                }
                 if (stats) {
                     const auto pixels = std::uint64_t(w) * h;
                     if (!stats->opaque.saturated && !stats->transparent.saturated && pixels <= FrameStats::limit) {
@@ -685,6 +724,7 @@ class Pipeline final {
                 active.reset();
             }
         } catch (...) {
+            lastDiffuse.clear();
             if (stats)
                 *stats = {};
             if (shadowSet)

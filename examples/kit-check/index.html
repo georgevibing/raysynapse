@@ -16,7 +16,9 @@ const vertex = query.has('vertex') ? Number(query.get('vertex')) : -1; // A mode
 const receiver = query.has('receiver') ? Number(query.get('receiver')) : -1; // A setup of receiver.hpp.
 const options = query.has('options');
 const indirect = query.has('indirect');
-if (indirect) [canvas.width, canvas.height] = [257, 145];
+if (indirect) [canvas.width, canvas.height] = query.has('room') ? [320, 180] : [257, 145];
+const timing = query.has('indirect-cost');
+if (timing) [canvas.width, canvas.height] = [1920, 1080];
 const fog = query.has('fog'); // The shots of fog.hpp, in order.
 const reflections = query.has('reflections'); // The shots of reflect.hpp, in order.
 const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
@@ -24,17 +26,35 @@ window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
-    const gpu = await adapter.requestDevice();
+    const gpu = await adapter.requestDevice(timing ? {requiredFeatures: ['timestamp-query']} : {});
     gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
     gpu.lost.then(info => window.errors.push(info.message));
     const { default: create } = await import('./kit-check.js');
     const mod = await create({ canvas, preinitializedWebGPUDevice: gpu,
                                printErr: message => { console.error(message); window.errors.push(message); } });
+    if (timing) {
+        window.device = gpu;
+        window.roomTime = (...args) => mod._roomTime(...args);
+        window.technique = result => mod.UTF8ToString(result);
+        window.roomBytes = () => mod._roomBytes();
+        const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+        return { vendor, architecture, description, isFallbackAdapter };
+    }
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
     if (receiver >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._receiverFrames(receiver)));
     window.vertexLog = () => mod.UTF8ToString(mod._vertexLog());
     window.optionNames = () => mod.UTF8ToString(mod._optionNames()).split(',').filter(Boolean);
     window.indirectNames = () => mod.UTF8ToString(mod._indirectNames()).split(',').filter(Boolean);
+    window.roomNames = () => mod.UTF8ToString(mod._roomNames()).split(',').filter(Boolean);
+    window.roomDraw = async index => {
+        const technique = mod.UTF8ToString(mod._roomDraw(index));
+        if (!technique) throw Error(window.errors.join('\n') || 'No room frame ' + index);
+        // Read before the browser presents and discards the current WebGPU texture.
+        const png = canvas.toDataURL('image/png').split(',')[1];
+        await gpu.queue.onSubmittedWorkDone();
+        if (window.errors.length) throw Error(window.errors.join('\n'));
+        return { technique, png };
+    };
     window.fogLog = () => mod.UTF8ToString(mod._fogLog());
     window.reflectionLog = () => mod.UTF8ToString(mod._reflectionLog());
     if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.

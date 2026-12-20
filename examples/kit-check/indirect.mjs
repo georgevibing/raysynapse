@@ -3,12 +3,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { receivers, trace } from './indirect-reference.mjs';
+import { captureRoom, checkRoom } from './indirect-images.mjs';
 
 const width = 257, height = 145;
 export async function capture(serve, player, out) {
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
   try {
+    await captureRoom(browser, open, out);
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
     await open(page, '?indirect');
     console.log('indirect', JSON.stringify(await page.evaluate(() => window.ready)));
@@ -49,6 +51,7 @@ function turnPixel([x,,z], frame) {
 
 export function check(out) {
   const cache = new Map(), failures = [];
+  checkRoom(out, failures);
   function image(name) {
     if (!cache.has(name)) {
       const png = PNG.sync.read(readFileSync(join(out,name+'.png')));

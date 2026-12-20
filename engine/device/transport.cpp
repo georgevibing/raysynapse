@@ -460,6 +460,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     for (const auto& view : views)
         view->renderer.checkGrowth();
     const auto storage = store(change);
+    lastDiffuse.clear();
     const auto refresh = [&](render::Renderer<1, Packet>& view) {
         view.grow();
         for (const auto& r : change.draws)
@@ -531,6 +532,10 @@ void Pipeline::checkShaders(const render::Scene& scene) const {
 void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& lighting,
                             const Effects& effects) const {
     detail::frameOptions(preparedOptions, effects, bool(shadowOptions.directional)).check();
+    if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::automatic)
+        throw std::invalid_argument("Unknown Effects::diffuseLight technique");
+    if (effects.diffuseSamples != 4 && effects.diffuseSamples != 8 && effects.diffuseSamples != 16)
+        throw std::invalid_argument("Effects::diffuseSamples must be 4, 8 or 16");
     if (effects.indirectGrid < 1 || effects.indirectGrid > 8)
         throw std::invalid_argument("Effects::indirectGrid must be 1..8");
     detail::validateFinish(effects.finish);

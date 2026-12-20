@@ -67,6 +67,8 @@ RS_OPTION(Effects, ambientOcclusion, fx.ambientOcclusion.enabled, "Requires Qual
 RS_OPTION(Effects, fog, fx.fog.enabled(), "Requires fogTile")
 RS_OPTION(Effects, screenReflections, fx.screenReflections != ScreenReflections{}, "Requires Quality::screenReflections")
 RS_OPTION(Effects, disableLobes, fx.disableLobes, "Draw plain surfaces on a Quality::lobes pipeline")
+RS_OPTION(Effects, diffuseLight, fx.diffuseLight != DiffuseLight::off, "Scene-derived diffuse lighting on a raster camera")
+RS_OPTION(Effects, diffuseSamples, fx.diffuseSamples != 8, "4, 8 or 16 area samples per emitter")
 RS_OPTION(Effects, indirectGrid, fx.indirectGrid != 4, "One to eight cells per dimension")
 
 RS_OPTION(Pipeline, setTerrainLayers, std::ranges::find(q.shaders, terrainLayersShader) != q.shaders.end(), "Name terrain_layers in Quality::shaders")
@@ -81,6 +83,8 @@ RS_OPTION(Pipeline, edit, false, "No live material maps")
 RS_OPTION(Pipeline, setMaterialMaps, q.materialMaps, "Reserve materialMaps")
 RS_OPTION(Pipeline, selectRaster, q.alternateRaster.has_value(), "Preallocate alternateRaster")
 
+RS_CONFLICT(Effects_diffuseLight, Quality_indirectSurfaces)
+RS_CONFLICT(Effects_diffuseLight, Quality_tracing)
 RS_CONFLICT(Quality_indirectSurfaces, Quality_alternateRaster)
 RS_CONFLICT(Quality_indirectSurfaces, Quality_separateCoverage)
 RS_CONFLICT(Quality_indirectSurfaces, Quality_materialMaps)
@@ -171,6 +175,7 @@ RS_CONFLICT(Quality_lobes, Quality_indirectSurfaces)
 // Required reservations or dependent settings. A pair of unrelated features can
 // coexist if each one's own requirements are met.
 #ifdef RS_REQUIRES
+RS_REQUIRES(Effects_diffuseLight, Quality_photometric, "Use a photometric raster camera")
 RS_REQUIRES(Quality_bloomPyramid, Quality_outputPass, "Stage output before bloom")
 RS_REQUIRES(Quality_sampleCutouts, Quality_sceneSamples, "Use four scene samples")
 RS_REQUIRES(Quality_separateCoverage, Quality_sceneSamples, "Use four scene samples")

@@ -7,6 +7,9 @@
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 #include <array>
+#include <chrono>
+#include <fstream>
+#include <iostream>
 
 namespace roomcheck {
 using namespace engine;
@@ -16,7 +19,7 @@ inline constexpr unsigned width = 320, height = 180;
 struct Room {
     render::Scene scene;
     std::array<unsigned, 3> divider{};
-    unsigned block = 0, emitter = 0;
+    unsigned block = 0, emitter = 0, shutter = 0;
 
     static glm::mat4 at(vec3 p) { return glm::translate(glm::mat4(1), p); }
     static glm::mat4 shortBlock(float phase) {
@@ -26,7 +29,7 @@ struct Room {
     static glm::mat4 lamp(float phase) {
         return glm::rotate(at({1.4f * phase, 3.98f, 0}), glm::radians(90.f), vec3(1, 0, 0));
     }
-    Room() {
+    explicit Room(bool enclosure = false) {
         render::MeshBuilder b;
         const auto white = b.material({.name = "White", .base = {.72f, .72f, .72f, 1}, .roughness = 1});
         const auto red = b.material({.name = "Red", .base = {.65f, .035f, .025f, 1}, .roughness = 1});
@@ -53,6 +56,11 @@ struct Room {
         block = unsigned(b.mesh(b.geometry(render::box(1.44f, 1.28f, 1.44f)), white, shortBlock(0)).index());
         b.mesh(b.geometry(render::sphere(.53f, 48, 24)), white, at({-.59f, .53f, 1.53f}));
         emitter = unsigned(b.mesh(b.geometry(render::plane(1.6f, 1.4f)), panel, lamp(0)).index());
+        if (enclosure) {
+            box(white, {0, 2, 3.05f}, {6, 4, .1f});
+            box(white, {0, .45f, -3.03f}, {1.2f, .9f, .06f});
+            shutter = box(white, {0, 1.625f, -3.03f}, {1.2f, 1.45f, .06f});
+        }
         scene = b.finish();
     }
 
@@ -71,4 +79,148 @@ inline render::Perspective camera(bool doorway = false, float shift = 0) {
         return {eye, glm::normalize(vec3(0, .18f, -3.35f) - eye), glm::radians(70.f), 16.f / 9, .03f, 60};
     return {{shift, 2, 8.35f}, {0, 0, -1}, glm::radians(45.f), 16.f / 9, .03f, 60};
 }
+
+using Mode = gpu::DiffuseLight;
+
+inline gpu::Lighting lighting() {
+    gpu::Lighting light;
+    light.clear = {0, 0, 0, 1};
+    light.radiance = light.ambient = vec3(0);
+    return light;
+}
+
+inline const char* active(const gpu::Pipeline& pipeline) {
+    switch (pipeline.diffuseLight()) {
+    case gpu::DiffuseTechnique::off: return "off";
+    case gpu::DiffuseTechnique::surface: return "surface";
+    case gpu::DiffuseTechnique::rayTraced: return "rayTraced";
+    default: throw std::runtime_error("Unknown diffuse technique");
+    }
+}
+
+struct Trial {
+    Mode mode;
+    unsigned samples;
+    bool moving;
+};
+inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low};
+inline constexpr std::array names{"off", "shared", "automatic", "low"};
+inline const char* name(Mode mode) { return names.at(std::size_t(std::ranges::find(modes, mode) - modes.begin())); }
+
+struct Cost {
+    Room room;
+    Trial trial;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    Cost(const std::filesystem::path& shaders, Trial test) : trial(test) {
+        gpu::Quality q{.shadowResolution = 2048, .photometric = true};
+        q.outputPass = q.bloomPyramid = true;
+        q.sunCascades = 4;
+        q.sunDistance = 80;
+        q.pageSize = 1024;
+#ifdef ENGINE_STUDIO_BENCHMARK
+        q.benchmark = true;
+#endif
+        gpu::Config config{.width = 1920, .height = 1080, .shaderDirectory = shaders};
+        config.offscreenClear = lighting().clear;
+        pipeline = std::make_unique<gpu::Pipeline>(room.scene, config, q);
+    }
+
+    void draw(unsigned tick) {
+        const float phase = trial.moving ? .5f - .5f * std::cos(float(tick) * glm::pi<float>() / 60) : 0;
+        room.move(phase, phase);
+        gpu::Effects fx;
+        fx.diffuseLight = trial.mode;
+        fx.diffuseSamples = trial.samples;
+        fx.indirect = trial.mode == Mode::off ? 0.f : 1.f;
+        fx.reflections = 0;
+        fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
+        fx.finish.bloom = .15f;
+        fx.continuousLighting = true;
+        render::ViewInput view{.camera = camera(), .width = 1920, .height = 1080, .time = float(tick) / 60,
+                               .sampling = render::Sampling::temporal, .cut = tick == 0};
+        pipeline->draw(view, lighting(), fx);
+    }
+};
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+inline void cost(const std::filesystem::path& shaders, const std::filesystem::path& out) {
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = [](auto start) {
+        return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    };
+    if (!std::filesystem::create_directories(out))
+        throw std::runtime_error("Choose a fresh indirect-cost directory");
+    std::ofstream log(out / "room.jsonl");
+    // All probes use the timing route, including the same warmup and first measured tick.
+    // Complete them first and keep their colour readbacks out of every measured frame.
+    for (const bool moving : {false, true}) {
+        std::string dark;
+        for (const auto mode : modes) {
+            const auto start = Clock::now();
+            Cost c(shaders, {mode, 8, moving});
+            auto& p = *c.pipeline;
+            if (!p.adapter().contains("4090"))
+                throw std::runtime_error("Expected RTX 4090, got " + p.adapter());
+            c.draw(0);
+            p.benchmarkWait();
+            const auto first = elapsed(start);
+            for (unsigned i = 1; i <= 60; ++i)
+                c.draw(i);
+            const auto base = std::string(moving ? "moving-" : "still-") + name(mode);
+            const auto file = out / (base + ".png");
+            p.capture(file);
+            std::ifstream input(file, std::ios::binary);
+            const std::string png(std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{});
+            if (mode == Mode::off)
+                dark = png;
+            else if (dark.empty() || png.empty() || png == dark || p.diffuseLight() == gpu::DiffuseTechnique::off)
+                throw std::runtime_error("Timing probe found no diffuse light in " + base);
+            log << "{\"probe\":\"" << base << "\",\"active\":\"" << active(p) << "\",\"firstMs\":" << first
+                << ",\"working\":" << p.diffuseBytes() << ",\"adapter\":\"" << p.adapter() << "\"}\n";
+            std::cout << base << " tick 60 " << p.adapter() << " " << active(p) << " first " << first << " ms\n";
+        }
+    }
+
+    const auto run = [&](Trial t, unsigned repeat) {
+        Cost c(shaders, t);
+        auto& p = *c.pipeline;
+        std::array<double, 360> cpu{}, gpu{};
+        std::uint64_t peak = 0, working = 0;
+        for (unsigned i = 0; i < 420; ++i) {
+            const auto start = Clock::now();
+            c.draw(i);
+            const auto ms = elapsed(start);
+            // Wait outside the CPU interval. No colour capture or presentation.
+            const auto frame = p.benchmarkSample();
+            peak = std::max(peak, frame.videoBytes);
+            working = std::max(working, p.diffuseBytes());
+            if (i >= 60) {
+                cpu[i - 60] = ms;
+                gpu[i - 60] = frame.gpuMs;
+            }
+        }
+        log << "{\"mode\":\"" << name(t.mode) << "\",\"active\":\"" << active(p) << "\",\"moving\":"
+            << int(t.moving) << ",\"samples\":" << t.samples << ",\"repeat\":" << repeat << ",\"bytes\":" << peak
+            << ",\"working\":" << working;
+        const auto array = [&](auto& data) {
+            for (unsigned i = 0; i < data.size(); ++i)
+                log << (i ? "," : "[") << data[i];
+            log << "]";
+        };
+        log << ",\"cpu\":";
+        array(cpu);
+        log << ",\"gpu\":";
+        array(gpu);
+        log << "}\n" << std::flush;
+        if (!log) throw std::runtime_error("Could not save room.jsonl");
+    };
+    for (unsigned repeat = 0; repeat < 3; ++repeat) {
+        for (const bool moving : {false, true})
+            for (unsigned i = 0; i < modes.size(); ++i)
+                run({modes[repeat % 2 ? modes.size() - 1 - i : i], 8, moving}, repeat);
+        for (unsigned bound : {4u, 16u})
+            run({Mode::shared, bound, true}, repeat);
+    }
+}
+#endif
 } // namespace roomcheck
