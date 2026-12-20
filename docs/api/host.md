@@ -122,6 +122,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
+- `static constexpr float safeTop = 195.f` — Virtual 720p y band for game HUD text.
+- `static constexpr float safeBottom = 460.f`
 - `explicit Overlay(const std::filesystem::path& content)`
 - `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
 - `void rect(glm::vec4 box, glm::vec4 colour)` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.

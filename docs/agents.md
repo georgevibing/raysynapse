@@ -108,7 +108,7 @@ When `--all` is passed, both players run sequentially and their final frames are
 
 ### `./dev shot --input <script> [--windows|--web] [--out dir] [--size WxH] [--quality low|medium|high] [--json]`
 
-Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default `60` Hz) without editing C++, saving `<name>.png` and `<name>.json` for every `shot` step.
+Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default `60` Hz) without editing C++, saving `<name>.png` and UTF-8 `<name>.json` for every `shot` step. Without `--windows` or `--web`, `shot` runs the Windows player on Windows and the web player elsewhere (`--all` is rejected with `RS-CLI-TARGET`). Each entry in `shots` echoes that capture's `game` block (trimmed automatically if needed to keep stdout under 16 KB).
 
 ```json
 {
@@ -123,9 +123,9 @@ Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default
   "worstMs": 7.5,
   "adapter": "NVIDIA GeForce RTX 4090",
   "shots": [
-    { "name": "start", "frame": 1, "screenshot": "D:/games/my-game/out/shots/windows/start.png", "state": "D:/games/my-game/out/shots/windows/start.json" },
-    { "name": "walked", "frame": 121, "screenshot": "D:/games/my-game/out/shots/windows/walked.png", "state": "D:/games/my-game/out/shots/windows/walked.json" },
-    { "name": "copied", "frame": 122, "screenshot": "D:/games/my-game/out/shots/windows/copied.png", "state": "D:/games/my-game/out/shots/windows/copied.json" }
+    { "name": "start", "frame": 1, "screenshot": "D:/games/my-game/out/shots/windows/start.png", "state": "D:/games/my-game/out/shots/windows/start.json", "game": {} },
+    { "name": "walked", "frame": 121, "screenshot": "D:/games/my-game/out/shots/windows/walked.png", "state": "D:/games/my-game/out/shots/windows/walked.json", "game": {} },
+    { "name": "copied", "frame": 122, "screenshot": "D:/games/my-game/out/shots/windows/copied.png", "state": "D:/games/my-game/out/shots/windows/copied.json", "game": {} }
   ],
   "problems": []
 }
@@ -249,13 +249,14 @@ Pass either a path to a `.json` file or an inline JSON string to `./dev shot --i
 
 ## State format and custom game state
 
-After `./dev check` and at every `shot` step, both players write an identical pretty-printed JSON state file (`%.9g` numbers, normalised exponents). In the browser, call `await window.game.snapshot()` to read the same complete object on demand (this differs from the original design brief's `window.game.state()` name because `window.game.state` is already the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` used by existing browser checks). During ordinary gameplay, state observation stays off at zero cost; calling `await window.game.snapshot()` enables observation for the next rendered frame, captures the full camera, render stats, lights, objects and custom game fields, then turns observation back off.
+After `./dev check` and at every `shot` step, both players write an identical UTF-8 pretty-printed JSON state file (`%.9g` numbers, normalised exponents). In the browser, call `await window.game.snapshot()` to read the same complete object on demand (this differs from the original design brief's `window.game.state()` name because `window.game.state` is already the lifecycle string `"loading" | "playing" | "smoke" | "script" | "done" | "failed"` used by existing browser checks). During ordinary gameplay, state observation stays off at zero cost; calling `await window.game.snapshot()` enables observation for the next rendered frame, captures the full camera, render stats, lights, objects and custom game fields, then turns observation back off.
 
 ### Coordinate conventions
 
 - `objects[*].position` is the model's **foot point** `[x, y, z]` in metres (`+X` right, `+Y` up, `+Z` toward the starting camera).
-- Holding `w` moves forward along **`-Z`** (at 4 m/s in the starter template).
+- Holding `w` moves forward along **`-Z`** (`walkSpeed` = 4 m/s, clamped to `±14` m via `arenaLimit` in the starter `main.cpp`).
 - `objects[*].yaw` is in **radians** (`atan2(forward.x, forward.z)`): `0` faces `+Z` (toward the starting camera), `pi` (`3.14159265`) faces `-Z`.
+- `objects[*].name` is `"player"` for the player, the pack name for scenery, and the model's pack name (for example `"robot.pack"`) for extra copies created with `Stage::spawn`.
 - `scene.objects[*].turn` in `game.json` is in **degrees** (converted to radians at import time).
 
 ```json

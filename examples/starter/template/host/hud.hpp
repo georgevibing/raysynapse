@@ -78,6 +78,8 @@ class Overlay {
     std::vector<ExtraSprite> extraSprites;
 
   public:
+    static constexpr float safeTop = 195.f, safeBottom = 460.f; // Virtual 720p y band for game HUD text.
+
     explicit Overlay(const std::filesystem::path& content)
         : font(fonts.add(readFile(content / "fonts/NotoSans.ttf"))) {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));

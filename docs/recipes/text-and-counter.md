@@ -24,4 +24,4 @@ A warm yellow `Score: <N>` line and live position readout appear cleanly below t
 ## Likely mistakes
 
 - **Calling `pipeline->setHud(myOwnHud)` directly**: that replaces `host::Overlay`, wiping the starter's greeting, `game.json` help lines and `./dev` reload `problem` display. Queue lines with `hud.text(...)` before `hud.draw(...)` instead.
-- **Placing custom text at `y < 195` or `y >= 490`**: it will overlap the greeting (`y = 22`), `game.json` help (`y = 84..114`), status (`y = 142..166`) or reload error banner (`y = 560`).
+- **Placing custom text at `y < 195` or `y > 460`**: stay inside `host::Overlay::safeTop..safeBottom` (`195..460`) so text never overlaps the greeting (`y = 22`), `game.json` help (`y = 84..114`), status (`y = 142..166`), animation error (`y = 500`) or reload error banner (`y = 560`).

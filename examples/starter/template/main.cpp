@@ -15,6 +15,7 @@ using glm::vec2, glm::vec3, glm::vec4;
 
 class MyGame final : public host::Game {
     using Look = looks::Look;
+    static constexpr float walkSpeed = 4.f, arenaLimit = 14.f; // Metres/s and +-X/Z arena clamp in metres.
 
     gpu::Config config;
     std::filesystem::path content;
@@ -97,7 +98,8 @@ class MyGame final : public host::Game {
         const float speed = glm::length(move), was = heading;
         if (speed > 0) {
             const vec3 way(move.x, 0, -move.y);
-            position = glm::clamp(position + way * (4 * seconds), vec3(-14, 0, -14), vec3(14, 0, 14));
+            position = glm::clamp(position + way * (walkSpeed * seconds), vec3(-arenaLimit, 0, -arenaLimit),
+                                  vec3(arenaLimit, 0, arenaLimit));
             const float turn = std::remainder(std::atan2(way.x, way.z) - heading, glm::two_pi<float>());
             heading += turn * std::min(1.f, 10 * seconds);
             resting = 0;
