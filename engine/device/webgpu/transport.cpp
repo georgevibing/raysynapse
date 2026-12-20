@@ -554,6 +554,13 @@ struct Pipeline::Impl final : MapScene {
     template <class Prepare>
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs,
                      Prepare&& prepare) {
+        // The lobed scene pass with shadow pages samples 14 textures in four bind groups. WebGPU
+        // guarantees 16 and 4, so only a device created below the defaults refuses.
+        if (limits.maxSampledTexturesPerShaderStage < 14 || limits.maxBindGroups < 4)
+            throw std::invalid_argument("Quality::lobes needs 14 sampled textures per shader stage and 4 bind "
+                                        "groups. This WebGPU device allows " +
+                                        std::to_string(limits.maxSampledTexturesPerShaderStage) + " and " +
+                                        std::to_string(limits.maxBindGroups));
         colourLayout = layout({sampled(0)});
         lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
         bindLobes();

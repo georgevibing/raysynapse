@@ -189,10 +189,10 @@ class ScenePass {
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
+    wgpu::Limits limits; // The device's.
 
   private:
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
-    wgpu::Limits limits;
     std::span<const uint32_t> triangles;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
     uint64_t vertexCapacity = 0, indexCapacity = 0; // bytes
