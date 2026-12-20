@@ -248,7 +248,7 @@ After `./dev check` and at every `shot` step, both players write an identical pr
   "frame": 121,
   "elapsedSeconds": 2.01667,
   "quality": "high",
-  "rendering": { "cascades": 4, "autoExposure": true, "textureFormats": "srgb8" },
+  "rendering": { "cascades": 4, "autoExposure": true, "fog": true, "textureFormats": "srgb8" },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

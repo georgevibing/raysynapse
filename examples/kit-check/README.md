@@ -51,3 +51,21 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 
 The thresholds are fixed. A failure names the frame, the point and its cascade.
 
+
+## Volumetric fog
+
+`kit-check <new folder> --fog [--debug]` draws 257 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder>`. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.
+
+- Beer-Lambert. Unlit emissive cards at 5, 20 and 80 m behind a non-scattering medium of 0.02 /m keep `exp(-0.02 d)` within 2%, with 1 and 4 samples. Control: the grid ends at 40 m.
+- In-scatter. Black cards at the same distances in a uniformly sunlit medium show `E·p·(1 − exp(-σ d))` within 5%. Control: half the albedo.
+- Shaft. Seen across a 1 m slit in a roof, orthographically, the beam is at least 5 times the shadow beside it and its edge is at most 2 froxels (16 px) from 10% to 90%. Control: the roof opened. In perspective, looking along the beam, the ratio holds with the sun map, shadow pages and sun cascades. Control: cascades that end before the room.
+- Halo. A local light in a medium of 0.03 /m that only scatters matches single scattering, integrated numerically along each ray, within 10% where the ray passes 0.5, 1 and 2 m from the lamp. Control: twice the intensity.
+- Depth order. A half-transparent pane at 20 m in front of a glowing card at 45 m reads what the fog in front of the pane, the pane and the fogged card give, within 2%, with 1 and 4 samples. Control: the fog applied in the wrong order. A box of fog between 25 and 35 m dims a pane behind it and leaves one in front of it, within 5%. Control: the two swapped.
+- Off. An empty medium draws the same bytes as a pipeline without `fogTile`. Control: a lit medium.
+- Stability. 90 still temporal frames after frame 30 have a 99th percentile per-pixel standard deviation of at most 1 SDR code. Control: every frame a cut.
+- Pan. Three frames after an orthographic pan stops, no 8 × 8 block differs by more than 2 codes from the settled view. Control: settled 3 cm aside.
+- Cut. The first frame after a cut that moved the slit shows no old beam. Control: the frame before the move.
+- Render target and resize. A target drawn between window frames matches the target drawn alone, and a view resized and resized back matches one that never was, within 2 codes. Controls: another view.
+- Refusals. Each refused combination throws and names both settings.
+
+The `-nofog` twins of the stability, pan, target and resize shots draw the same frames without fog and are reported beside them, so a difference the scene makes on its own is not taken for the fog's. Build with `-DKIT_CHECK_COST=ON` and run `kit-check --fog-cost` for the indicative D3D12 cost per grid.

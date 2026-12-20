@@ -136,7 +136,7 @@ struct alignas(16) FogFrame {
     glm::vec4 up;         // Up times the half extent.
     glm::vec4 previousEye, previousForward, previousRight, previousUp; // w of previousEye: 1 if valid.
     glm::vec4 temporal;   // Jitter in froxels xyz, weight of the history.
-    glm::vec4 ambient;    // Lighting::ambient in radiance, the ratio of this gain to the history's.
+    glm::vec4 ambient;    // Lighting::ambient plus the environment mean, in radiance, then the ratio of this gain to the history's.
     glm::vec4 shapes;     // Volume count, bit mask of spheres, frame index, unused.
     std::array<glm::vec4, 2 * maxFogVolumes> volumes; // Centre and extinction, size and falloff.
 };
