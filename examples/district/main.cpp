@@ -413,7 +413,6 @@ class District final : public host::Game {
         // redraws only the cascades a walking robot can reach.
         quality.shadowPages = 6;
         quality.pageSize = 1024;
-        quality.ambientOcclusion = true; // Dark corners where the street meets a wall and under the crowd.
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
@@ -587,8 +586,6 @@ class District final : public host::Game {
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
-        // A metre reaches across a kerb and a doorway. See docs/ambient-occlusion.md.
-        effects.ambientOcclusion = {.enabled = true, .radius = 1};
         effects.environmentScale = .6f * cover;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = fast ? 0 : .06f};
         effects.finish.bloomFilter = gpu::BloomFilter::pyramid;

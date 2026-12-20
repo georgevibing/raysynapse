@@ -18,15 +18,23 @@ pipeline.draw(view, light, effects);
 
 Link `engine::device` and stage the shaders with `engine_stage_pipeline(game)`, `engine_stage_photometric(game)` and `engine_stage_ambient_occlusion(game)` in CMake. Surface shaders need their occlusion programs too: add `OCCLUSION` to each `engine_stage_material(game NAME toon SOURCE shaders/toon.slang OCCLUSION)`. A missing program throws at construction and names the file.
 
-The [starter](../examples/starter/template/raster.hpp) turns it on in Medium and High through `raster::Level::occlusion`, High with the high tier. [District](../examples/district/main.cpp) uses a radius of 1 m so the foot of each building and kerb darkens.
+The [starter](../examples/starter/template/raster.hpp) and [District](../examples/district/main.cpp) leave it off, because with history a moving occluder leaves a trail (see [Cost and limits](#cost-and-limits)). To try it in the starter, add the staging lines above to `template/CMakeLists.txt` (`OCCLUSION` on toon, dissolve and wobble) and end the Medium and High entries of `levels` in `raster.hpp` with an occlusion setting:
+
+```cpp
+{1024, .15f, true, 3, 512, 40, 0, .01f, {.enabled = true}},
+{2048, .15f, true, 4, 1024, 80, 0, .01f, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}
+```
+
+In District, add `engine_stage_ambient_occlusion(district)` to its `CMakeLists.txt`, `quality.ambientOcclusion = true;` where it builds its `Quality`, and `effects.ambientOcclusion = {.enabled = true, .radius = 1};` where it builds its `Effects`. A metre reaches across a kerb and a doorway.
 
 ## What it darkens
 
 | Light | Darkened |
 |---|---|
 | `Lighting::ambient` | Yes |
-| The environment (`Quality::environment`, the atmosphere's sky) and [room probes](local-probes.md), including their reflections and clear coat | Yes. Reflections take the same factor as diffuse light, with the bounce colour of the base colour: a crude specular occlusion |
-| One-bounce light (`Effects::indirect`) | Yes |
+| The environment (`Quality::environment`, the atmosphere's sky) | Yes, including its reflections and clear coat. Reflections take the same factor as diffuse light, with the bounce colour of the base colour: a crude specular occlusion |
+| [Room probes](local-probes.md) | Yes, by the same factor. Not yet run on hardware |
+| One-bounce light (`Effects::indirect`) | Yes. Not yet run on hardware |
 | The sun, local lights and emission | No |
 
 With `Lighting::ambient`, the environment and bounce at zero, a frame is the same with occlusion on and off, byte for byte.
@@ -61,7 +69,7 @@ Occlusion is one frame late: the field computed after frame n lights frame n + 1
 | The renderer restarted motion: a change of lighting, of `Effects` (such as `Effects::center`), of the lens, or anything else that clears the colour history | Last frame's field, found by projecting each surface's world position with the camera stored in the field, since motion is zero on such a frame. No blending: the new field is this frame's alone, and its noise pattern stays still | Two dispatches, without the history read |
 | A cut: the view's first frame, `ViewInput::cut`, `Pipeline::reset()`, a new size or settings, a render target's first frame, or a camera jump of more than 0.25 m or about 20° | No occlusion. The next frame has it again | Two dispatches |
 
-A game that restarts motion every frame, as District does while `Effects::center` follows the player, sees one frame's field each frame: in kit-check it differs from fifteen blended frames by 0.06 codes on average, 1 code at the 99th percentile and 9 at worst. Temporal blending in a walking game therefore depends on the renderer no longer restarting motion when `Effects::center` moves. Until then District, and the starter while the robot walks, draw that single-frame field, and the starter blends only while the robot stands still.
+A frame on which the renderer restarts motion, as it does while `Effects::center` follows a walking player, shows one frame's field: in kit-check it differs from fifteen blended frames by 0.06 codes on average, 1 code at the 99th percentile and 9 at worst. Every other frame blends, and the trail behind a moving occluder that blending leaves (see [Cost and limits](#cost-and-limits)) is there whenever the renderer does not restart: a game whose camera and player stand still while a character walks past has it today.
 
 ### Why GTAO
 
@@ -88,12 +96,13 @@ Browser times were not measured. Re-measured on 20 December 2026 after the reset
 
 - Off costs nothing: with `Quality::ambientOcclusion` false the stock programs, root signature and bind groups are unchanged, and kit-check, stage-check, the starter and District draw the same bytes as before. With it reserved but `Effects::ambientOcclusion.enabled` false a view records no extra pass and allocates nothing new.
 - Each view that turns it on holds 12 bytes a pixel: one 4-byte horizon buffer and two 4-byte fields, plus 128 bytes each for the stored camera, made on first use and again on a resize. 24.9 MB at 1920 × 1080. Turning it off keeps them; resizing a view replaces them and drains the GPU once.
-- Download: the occlusion programs add to a browser player's preloaded `.data`, whether or not the player's quality uses them: 384 KB for District and 702 KB for the starter, whose 12 programs include 4× and atmosphere variants it never draws. Stage only the variants a host uses. The staging command copies into `<target>-shaders` but never deletes, so after a host stops staging a program, delete that folder in the build tree once.
+- Download: the occlusion programs add to a browser player's preloaded `.data`, whether or not the player's quality uses them: 384 KB for District and 702 KB for the starter when they stage them, the starter's 12 programs including 4× and atmosphere variants it never draws. Stage only the variants a host uses. The staging command empties `<target>-shaders` when the target links, so a program the host stops staging is not preloaded.
 - Screen-space: geometry off the screen or behind the nearest surface does not occlude. A pillar just out of view stops darkening the floor beside it. Near the side of the screen a turning camera shows this most.
-- Moving objects: occlusion is one frame late, and with temporal blending the field keeps a moving occluder's shadow for a few frames. In kit-check, over six checkpoints and outside a 135-pixel strip at each side, a pan with a 2 cm sideways move a frame leaves 423 pixels more than 2 codes darker than the same frame held still, at most 5; a ball rolling 1 cm a frame leaves 12,196, at most 26. With motion restarted every frame, as the games run today, the pan leaves 511, at most 8, and the roll 1,680, at most 20. A still view keeps every pixel but one within 1 code over 120 frames. See the [parked entry](roadmap.md#parked-issues).
+- Moving objects: occlusion is one frame late, and with temporal blending the field keeps a moving occluder's shadow for a few frames. In kit-check, over six checkpoints and outside a 135-pixel strip at each side, a pan with a 2 cm sideways move a frame leaves 423 pixels more than 2 codes darker than the same frame held still, at most 5; a ball rolling 1 cm a frame leaves 12,196, at most 26, and 11,895, at most 20, while the camera pans. With motion restarted every frame the pan leaves 511, at most 8, and the roll 1,680, at most 20: that is the one-frame lag alone. A still view keeps every pixel but one within 1 code over 120 frames. These fail the moving-object limits, and the one-frame lag blocks the claim until a depth pre-pass or a same-frame composite. See the [parked entries](roadmap.md#parked-issues).
 - Photometric raster only. Each of these throws at construction naming both settings: `Tracing::automatic` or `Tracing::required`, `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement` and `PageFilter::compact` or `hard`. Without photometric raster it throws `Quality::ambientOcclusion requires Quality::photometric`, and `Effects::ambientOcclusion` without the reservation throws `Effects::ambientOcclusion requires Quality::ambientOcclusion`.
-- Works with 1× and 4× samples, perspective and orthographic cameras, temporal or single sampling, the atmosphere, sun cascades and shadow pages, render targets, surface shaders that move vertices, bends (`Quality::computeBend`), cutouts (`Material::cutoff`), CPU and GPU skinning and Stage edits. A moved or bent surface is occluded where it is drawn.
+- Works with 1× and 4× samples, perspective and orthographic cameras, temporal or single sampling, the atmosphere, sun cascades and shadow pages, volumetric fog (`Quality::fogTile`), render targets, surface shaders that move vertices, bends (`Quality::computeBend`), cutouts (`Material::cutoff`), CPU and GPU skinning and Stage edits. A moved or bent surface is occluded where it is drawn.
 - Turning it on changes `Effects`, so like any other effect change it starts the view's colour history again for one frame.
+- HDR output (`Pipeline::setOutput({.hdr = ...})`) with occlusion has not been run.
 
 ## Recovery
 
