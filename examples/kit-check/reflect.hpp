@@ -483,6 +483,7 @@ inline void Check::makeShots() {
     };
     add("thin", plain, thinShot(.3f));
     add("thin-thick", plain, thinShot(100));
+    add("thin-lower", plain, thinShot(.1f)); // Fix round 1, report only: the guide's lower thickness.
     add("thin-reference", plain, [](Check& c) {
         c.show({c.sideWall, c.sideWallMirrored, c.thin, c.thinMirrored});
         c.place(c.thin, {-.6f, .6f, -3});
@@ -497,6 +498,7 @@ inline void Check::makeShots() {
         record(R"({"kind":"smear","check":"thin-post","shot":")" + std::string(shot) +
                R"(","other":"thin-reference","rows":[0,540],"grow":3,"maximum":0.005,"control":)" +
                flag(std::string(shot) == "thin-thick") + "}");
+    record(R"({"kind":"smear","check":"thin-post","shot":"thin-lower","other":"thin-reference","rows":[0,540],"grow":3,"maximum":0.005,"report":true})");
 
     // Fix round 1: a block 1 m deep still stops the rays that pass through it, at the default
     // thickness: inside the block's analytic reflection at most 5% of the pixels show the blue

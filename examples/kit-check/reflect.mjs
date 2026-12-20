@@ -312,8 +312,8 @@ export function check(dir) {
   const failures = [], results = [];
   for (const c of log.checks) {
     const r = measure(dir, c);
-    const ok = c.control ? !r.pass : r.pass;
-    const label = `${c.check}${c.control ? ' control' : ''}${r.report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
+    const ok = c.report ? true : c.control ? !r.pass : r.pass;
+    const label = `${c.check}${c.control ? ' control' : ''}${r.report || c.report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${r.text}${c.control ? (r.pass ? ' — control passed' : ' — fails as it must') : ''}`);
     results.push({ check: c.check, shot: c.shot, control: !!c.control, pass: r.pass, ok, number: r.number, text: r.text });
     if (!ok) failures.push(label);
