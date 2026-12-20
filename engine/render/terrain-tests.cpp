@@ -3,6 +3,7 @@
 // that breaks the property on purpose and shows the same check fails.
 #include "renderer.hpp"
 #include "terrain.hpp"
+#include "terrain-layers.hpp"
 
 #include <array>
 #include <chrono>
@@ -972,8 +973,66 @@ void checkOneChunk() {
 }
 } // namespace
 
+// Layers the terrain_layers program cannot draw are refused naming the layer and the field.
+void checkLayers() {
+    const auto texture = [](std::string name, std::uint32_t side, Format format, std::uint32_t levels = 1) {
+        std::size_t bytes = 0;
+        for (std::uint32_t l = 0; l < levels; ++l)
+            bytes += std::size_t(std::max(1u, side >> l)) * std::max(1u, side >> l) * 4;
+        return Texture{std::move(name), side, side, levels, format, std::vector<std::uint8_t>(bytes, 128)};
+    };
+    const auto make = [&](int count) {
+        TerrainLayers t;
+        for (int i = 0; i < count; ++i) {
+            t.textures.push_back(texture("base " + std::to_string(i), 64, Format::srgb8, 7));
+            t.textures.push_back(texture("normal " + std::to_string(i), 64, Format::rgba8, 7));
+            t.layers.push_back({{.name = "layer" + std::to_string(i), .albedo = 2 * i, .normal = 2 * i + 1}, 3});
+        }
+        return t;
+    };
+    for (const int count : {1, 2, 4})
+        checkTerrainLayers(make(count));
+    check(terrainMaps(make(3), 0).size() == 3 && terrainMaps(make(3), 2).empty(), "Layer maps by kind");
+    rejects([&] { checkTerrainLayers(make(0)); }, "TerrainLayers::layers holds 0");
+    rejects([&] { checkTerrainLayers(make(5)); }, "TerrainLayers::layers holds 5");
+    auto bad = make(2);
+    bad.layers[1].tiling = 0;
+    rejects([&] { checkTerrainLayers(bad); }, "layer 1 (layer1) tiling");
+    for (const auto& [field, set] : std::initializer_list<std::pair<const char*, std::function<void(Material&)>>>{
+             {"Material::blend", [](Material& m) { m.blend = true; }},
+             {"Material::doubleSided", [](Material& m) { m.doubleSided = true; }},
+             {"Material::cutoff", [](Material& m) { m.cutoff = .5f; }},
+             {"Material::emissive", [](Material& m) { m.emissive = glm::vec3(1); }},
+             {"Material::coat", [](Material& m) { m.coat = .5f; }},
+             {"Material::unlit", [](Material& m) { m.unlit = true; }},
+             {"Material::shader", [](Material& m) { m.shader = 0; }},
+             {"Material::displacement", [](Material& m) { m.displacement = .1f; }}}) {
+        auto lobe = make(2);
+        set(lobe.layers[1].material);
+        rejects([&] { checkTerrainLayers(lobe); }, std::string("layer 1 (layer1) sets ") + field);
+    }
+    auto missing = make(2);
+    missing.layers[1].material.normal = -1;
+    rejects([&] { checkTerrainLayers(missing); }, "layer 1 (layer1) has no normal map");
+    auto outside = make(2);
+    outside.layers[0].material.albedo = 9;
+    rejects([&] { checkTerrainLayers(outside); }, "texture 9 outside TerrainLayers::textures");
+    auto size = make(3);
+    size.textures[4] = texture("small", 32, Format::srgb8, 6);
+    rejects([&] { checkTerrainLayers(size); }, "albedo map is 32 x 32, 6 levels");
+    auto format = make(2);
+    format.textures[3] = texture("normal bc", 64, Format::srgb8, 7);
+    rejects([&] { checkTerrainLayers(format); }, "resize or re-encode TerrainLayers layer 1 (layer1)'s to match");
+    auto linear = make(1);
+    linear.textures[1].format = Format::srgb8;
+    rejects([&] { checkTerrainLayers(linear); }, "normal and ORM maps hold linear values");
+    std::cout << "layers: 1, 2 and 4 accepted; count, tiling, 8 lobes, a missing map, an index, size, format "
+                 "and an sRGB normal map refused by name\n";
+}
+
 int main() try {
     checkInputs();
+    checkLayers();
     checkWeights();
     checkEmpty();
     checkOneChunk();

@@ -320,6 +320,10 @@ function(engine_stage_material target)
     if(NOT arg_NAME MATCHES "^[a-z0-9_]+$" OR NOT arg_SOURCE OR arg_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "Use engine_stage_material(<target> NAME <a-z0-9_> SOURCE <file.slang> [VERTEX] [FILTERS soft compact hard])")
     endif()
+    if(arg_NAME STREQUAL "terrain_layers" AND NOT ENGINE_STAGING_TERRAIN_LAYERS)
+        message(FATAL_ERROR "terrain_layers is the engine's terrain layer program. Stage it with "
+                            "engine_stage_terrain_layers(${target}) or give your shader another NAME")
+    endif()
     cmake_path(ABSOLUTE_PATH arg_SOURCE BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE)
     if(NOT EXISTS "${arg_SOURCE}")
         message(FATAL_ERROR "Missing host shader ${arg_SOURCE}")
@@ -362,6 +366,23 @@ function(engine_stage_material target)
     add_custom_target(${target}-${stem} DEPENDS ${files})
     set_property(TARGET ${target}-${stem} PROPERTY FILES "${files}")
     engine_stage_shaders(${target} ${target}-${stem})
+endfunction()
+
+# The engine's terrain layer program, Quality::shaders name terrain_layers, for
+# Pipeline::setTerrainLayers. FILTERS as engine_stage_material. See docs/terrain.md.
+function(engine_stage_terrain_layers target)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "FILTERS")
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "Use engine_stage_terrain_layers(<target> [FILTERS soft compact hard])")
+    endif()
+    get_target_property(shaders engine-device SOURCE_DIR)
+    set(ENGINE_STAGING_TERRAIN_LAYERS TRUE)
+    if(arg_FILTERS)
+        engine_stage_material(${target} NAME terrain_layers SOURCE "${shaders}/shaders/terrain-layers.slang"
+                              FILTERS ${arg_FILTERS})
+    else()
+        engine_stage_material(${target} NAME terrain_layers SOURCE "${shaders}/shaders/terrain-layers.slang")
+    endif()
 endfunction()
 
 # Vertex programs for a host shader that defines materialVertex. Without VERTEX, remove
