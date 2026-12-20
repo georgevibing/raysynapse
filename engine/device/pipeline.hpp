@@ -297,7 +297,7 @@ class Pipeline final {
     // in Quality::shaders (staged with engine_stage_terrain_layers). Copies the layers' maps
     // into three texture arrays, the terrain's weight map into a texture sampled per pixel
     // and the factors into a small buffer; the host can free its data after the call. Between
-    // frames only; waits for the GPU to finish the upload. Throws std::invalid_argument naming
+    // frames only. D3D12 waits for the upload to finish; WebGPU queues it before the next frame. Throws std::invalid_argument naming
     // the layer and field (render::checkTerrainLayers), the material or the setting before
     // anything changes. At most 4 materials; calling it again for a material replaces its
     // layers. Until it is called the material draws white. Returns the bytes uploaded.
