@@ -51,8 +51,8 @@ struct OutputSwitch {
 };
 
 // Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines
-// (y=84..114), status (y=142..166), animation errors (y=500) and ./dev reload problem (y=560).
-// Safe virtual-720p band for game HUD text: y=195..460. Call text()/rect()/sprite() before draw()/append().
+// (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
+// Safe virtual-720p band for game HUD text up to 32 px: y=195..460. Call text()/rect()/sprite() before draw()/append().
 class Overlay {
     struct ExtraText {
         std::u8string words;
@@ -78,13 +78,15 @@ class Overlay {
     std::vector<ExtraSprite> extraSprites;
 
   public:
-    static constexpr float safeTop = 195.f, safeBottom = 460.f; // Virtual 720p y band for game HUD text.
+    static constexpr float safeTop = 195.f, safeBottom = 460.f, safeMaxSize = 32.f; // Virtual 720p band for text up to 32 px.
+    static constexpr float errorY = safeBottom + safeMaxSize + 8.f;                 // Animation error line (500).
+    static constexpr float problemY = errorY + 60.f;                                // ./dev reload problem line (560).
 
     explicit Overlay(const std::filesystem::path& content)
         : font(fonts.add(readFile(content / "fonts/NotoSans.ttf"))) {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
-    // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460) for the next draw/append.
+    // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
     void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1)) {
         extraText.push_back({std::u8string(words.begin(), words.end()), at, size, colour});
     }
@@ -137,10 +139,10 @@ class Overlay {
             write(extra.words, extra.at, extra.size, extra.colour);
         if (!animation) {
             const auto reason = animation.message();
-            write(std::u8string(reason.begin(), reason.end()), {34, 500}, 18, {1, .82f, .3f, 1});
+            write(std::u8string(reason.begin(), reason.end()), {34, errorY}, 18, {1, .82f, .3f, 1});
         }
         if (!problem.empty()) // ./dev could not use the last save. The game runs on with what it had.
-            write(std::u8string(problem.begin(), problem.end()), {34, 560}, 18, {1, .82f, .3f, 1});
+            write(std::u8string(problem.begin(), problem.end()), {34, problemY}, 18, {1, .82f, .3f, 1});
         extraText.clear();
         extraRects.clear();
         extraSprites.clear();

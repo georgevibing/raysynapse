@@ -22,7 +22,7 @@ import { GAME_RULES, buildGameSchema } from './game-schema.mjs';
 import { readGame } from './import.mjs';
 import { packageWeb } from './package.mjs';
 import { parse, usage } from './run.mjs';
-import { validateSchema } from './schema-validate.mjs';
+import { diffStateKeys, validateSchema } from './schema-validate.mjs';
 import { DEFAULT_FPS, KEY_NAMES, compileScript, loadScript } from './script.mjs';
 
 const here = import.meta.dirname;
@@ -1354,6 +1354,12 @@ test('Linux software WebGPU uses Dawn Vulkan SwiftShader (WebGPU-only), flags so
 
 // ---------- G3: Every new statement in AGENTS.md / docs / recipes stays synced with code (one negative control each) ----------
 
+// Recursive key-equality check across every nested object of a state snapshot (G3-m4).
+function assertMatchingStateKeys(expected, actual, path = '$') {
+  const diffs = diffStateKeys(expected, actual, path);
+  assert.deepEqual(diffs, [], `State JSON keys drifted:\n${diffs.join('\n')}`);
+}
+
 function checkAgentsCodeSync({
   agentsText,
   mainCpp,
@@ -1367,17 +1373,32 @@ function checkAgentsCodeSync({
   winShotTarget,
   linuxShotTarget,
 }) {
-  // 1. State JSON example in AGENTS.md: exact keys match host/state.hpp and cli-output.schema.json
+  // 1. State JSON example in AGENTS.md: exact keys match host/state.hpp and cli-output.schema.json recursively (G3-m4)
   const jsonBlocks = [...agentsText.matchAll(/```json\r?\n([\s\S]*?)```/g)];
   assert(jsonBlocks.length >= 1, 'AGENTS.md must contain a real state JSON example');
   const docState = JSON.parse(jsonBlocks[0][1]);
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const schemaErrs = validateSchema(docState, stateSchema);
   assert.deepEqual(schemaErrs, [], `AGENTS.md state example failed schema: ${schemaErrs.join('; ')}`);
-  const expectedTopKeys = [...cliSchema.$defs.gameState.required].sort();
-  assert.deepEqual(Object.keys(docState).sort(), expectedTopKeys, 'AGENTS.md state example top-level keys drifted');
-  assert.deepEqual(Object.keys(docState.hud).sort(), [...cliSchema.$defs.gameState.properties.hud.required].sort(), 'AGENTS.md hud keys drifted');
-  assert.deepEqual(Object.keys(docState.objects[0]).sort(), [...cliSchema.$defs.gameState.properties.objects.items.required].sort(), 'AGENTS.md objects[] keys drifted');
+  // Build canonical nested key tree directly from cli-output.schema.json's gameState $def and compare recursively!
+  const schemaShape = (node) => {
+    if (node.$ref) {
+      const refName = node.$ref.replace('#/$defs/', '');
+      return schemaShape(cliSchema.$defs[refName]);
+    }
+    if (node.anyOf) {
+      const objBranch = node.anyOf.find((b) => b.type === 'object' || b.$ref);
+      return objBranch ? schemaShape(objBranch) : null;
+    }
+    if (node.type === 'object' && node.properties) {
+      const out = {};
+      for (const [k, v] of Object.entries(node.properties)) out[k] = schemaShape(v);
+      return out;
+    }
+    if (node.type === 'array' && node.items) return [schemaShape(node.items)];
+    return 0;
+  };
+  assertMatchingStateKeys(docState, schemaShape(cliSchema.$defs.gameState));
   // Verify state.hpp assigns "player" for i==0 and model name for spawned copies, matching AGENTS.md
   assert(stateHpp.includes('entry.name = entry.model;') && stateHpp.includes('entry.name = "player";'), 'host/state.hpp naming drifted');
   assert(agentsText.includes('"name":"player"') && agentsText.includes('"robot.pack"') && agentsText.includes('hud.lines'), 'AGENTS.md missing objects/hud.lines notes');
@@ -1402,14 +1423,23 @@ function checkAgentsCodeSync({
   assert(agentsText.includes('defaults to `--windows` on Windows, `--web` elsewhere'), 'AGENTS.md missing default shot player');
   assert(usageText.includes('defaults to Windows on Windows, web elsewhere'), 'usage missing default shot player');
 
-  // 5. HUD safe band from named constants in host/hud.hpp (single source of truth across AGENTS.md and text-and-counter)
+  // 5. HUD safe band from named constants in host/hud.hpp (G3-m2: Overlay::append uses errorY/problemY derived from safeBottom + safeMaxSize)
   const topM = /safeTop\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
   const botM = /safeBottom\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
-  assert(topM && botM, 'host/hud.hpp must define safeTop and safeBottom constants');
+  const maxSzM = /safeMaxSize\s*=\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const errM = /errorY\s*=\s*safeBottom\s*\+\s*safeMaxSize\s*\+\s*([0-9.]+)f?\b/.exec(hudHpp);
+  const probM = /problemY\s*=\s*errorY\s*\+\s*([0-9.]+)f?\b/.exec(hudHpp);
+  assert(topM && botM && maxSzM && errM && probM, 'host/hud.hpp must derive errorY and problemY from safeBottom and safeMaxSize');
+  assert(hudHpp.includes('{34, errorY}') && hudHpp.includes('{34, problemY}'), 'Overlay::append must draw error and problem lines using errorY and problemY (not literals)');
   const safeTop = Number(topM[1]);
   const safeBottom = Number(botM[1]);
-  assert(agentsText.includes(`y=${safeTop}..${safeBottom}`), `AGENTS.md HUD safe band drifted from hud.hpp (${safeTop}..${safeBottom})`);
-  assert(textRecipe.includes(`y = ${safeTop}..${safeBottom}`), `text-and-counter safe band drifted (${safeTop}..${safeBottom})`);
+  const safeMaxSize = Number(maxSzM[1]);
+  const errorY = safeBottom + safeMaxSize + Number(errM[1]);
+  const problemY = errorY + Number(probM[1]);
+  assert(errorY - safeBottom >= safeMaxSize + 8, `errorY (${errorY}) overlaps safeBottom (${safeBottom}) + safeMaxSize (${safeMaxSize})`);
+  assert(agentsText.includes(`\`y=${safeTop}..${safeBottom}\` for text up to ${safeMaxSize} px`), `AGENTS.md HUD safe band/max size drifted (${safeTop}..${safeBottom}, ${safeMaxSize} px)`);
+  assert(agentsText.includes(`y=${errorY}`) && agentsText.includes(`y=${problemY}`), `AGENTS.md errorY (${errorY}) or problemY (${problemY}) drifted`);
+  assert(textRecipe.includes(`y = ${safeTop}..${safeBottom}`) && textRecipe.includes(`up to ${safeMaxSize} px`), `text-and-counter safe band/size drifted`);
   assert(textRecipe.includes(`y < ${safeTop}`) && textRecipe.includes(`y > ${safeBottom}`), `text-and-counter mistake bounds drifted (${safeTop}..${safeBottom})`);
   assert(!textRecipe.includes('490'), 'text-and-counter must not contain stale 490 bound');
 
@@ -1451,13 +1481,16 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
 
   // One negative control per statement: mutating the underlying code or doc MUST make checkAgentsCodeSync throw!
   const mutations = [
-    ['1. state JSON key drift', { ...base, agentsText: base.agentsText.replace('"game": {}', '"customGame": {}') }],
+    ['1a. state JSON top-level key drift', { ...base, agentsText: base.agentsText.replace('"game": {}', '"customGame": {}') }],
+    ['1b. state JSON nested key drift (G3-m4: drop rendering.fog)', { ...base, agentsText: base.agentsText.replace('"fog": false, ', '') }],
     ['2. shot DEFAULT_FPS drift', { ...base, defaultFps: 30 }],
     ['3a. walkSpeed drift in main.cpp', { ...base, mainCpp: base.mainCpp.replace('walkSpeed = 4.f', 'walkSpeed = 6.f') }],
     ['3b. arenaLimit drift in main.cpp', { ...base, mainCpp: base.mainCpp.replace('arenaLimit = 14.f', 'arenaLimit = 20.f') }],
     ['4. default shot target drift', { ...base, winShotTarget: 'web' }],
     ['5a. HUD safeBottom drift in host/hud.hpp', { ...base, hudHpp: base.hudHpp.replace('safeBottom = 460.f', 'safeBottom = 490.f') }],
     ['5b. stale 490 in text-and-counter.md', { ...base, textRecipe: base.textRecipe.replace('y > 460', 'y >= 490') }],
+    ['5c. moving error line in Overlay::append (G3-m2)', { ...base, hudHpp: base.hudHpp.replace('{34, errorY}', '{34, 480}') }],
+    ['5d. changing errorY offset in host/hud.hpp (G3-m2)', { ...base, hudHpp: base.hudHpp.replace('safeMaxSize + 8.f', 'safeMaxSize + 2.f') }],
     ['6. missing UTF-8 note', { ...base, agentsText: base.agentsText.replaceAll('UTF-8', 'ASCII') }],
     ['7. missing shots[*].game note', { ...base, agentsText: base.agentsText.replaceAll('shots[*].game', 'shots') }],
     ['8a. missing pickup in AGENTS.md', { ...base, agentsText: base.agentsText.replace('`pickup`, ', '') }],
@@ -1466,6 +1499,11 @@ test('G3: every new AGENTS.md & recipe statement matches code constants with one
   for (const [label, mutated] of mutations) {
     assert.throws(() => checkAgentsCodeSync(mutated), `Negative control failed to catch: ${label}`);
   }
+  // G3-m4 direct recursive helper negative control: removing a nested key (lights.sun.radiance) MUST fail!
+  const docExample = JSON.parse(/```json\r?\n([\s\S]*?)```/.exec(base.agentsText)[1]);
+  const missingNested = structuredClone(docExample);
+  delete missingNested.lights.sun.radiance;
+  assert.throws(() => assertMatchingStateKeys(missingNested, docExample), /lights\.sun/);
 
   // Also test shot --json game summary & fitJsonBudget size guard + selectPreferredWindowsAdapter (m-h)
   const smallShotReport = {

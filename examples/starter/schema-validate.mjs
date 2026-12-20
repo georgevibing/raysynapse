@@ -117,3 +117,28 @@ export function validateSchema(value, schema, root = schema, path = '$') {
   }
   return errors;
 }
+
+// Recursive key-equality check across every nested object of a state snapshot (G3-m4).
+// Returns mismatch descriptions (empty array means exact match). Skips the contents of
+// top-level `game` (caller-defined fields), while still requiring the top-level `game` key.
+export function diffStateKeys(expected, actual, path = '$') {
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const diffs = [];
+  if (isObj(expected) && isObj(actual)) {
+    const expKeys = Object.keys(expected).sort();
+    const actKeys = Object.keys(actual).sort();
+    if (expKeys.length !== actKeys.length || expKeys.some((k, i) => k !== actKeys[i])) {
+      diffs.push(`${path}: expected keys [${expKeys.join(', ')}], got [${actKeys.join(', ')}]`);
+      return diffs;
+    }
+    for (const k of expKeys) {
+      if (path === '$' && k === 'game') continue;
+      diffs.push(...diffStateKeys(expected[k], actual[k], `${path}.${k}`));
+    }
+    return diffs;
+  }
+  if (Array.isArray(expected) && Array.isArray(actual) && expected.length && actual.length && isObj(expected[0]) && isObj(actual[0])) {
+    diffs.push(...diffStateKeys(expected[0], actual[0], `${path}[0]`));
+  }
+  return diffs;
+}
