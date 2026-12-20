@@ -33,6 +33,37 @@
 **Failed trials, fix round 1.** A glass occluder post at the first position never triggered the nearer-surface fallback; the second did. A clear pane changed the frame by under 8 codes, so the pane is tinted. Edge crossings on the tinted pane were 3.8 px off on green, so the check reads red. With white top bands, swapping the two colour maps moved the sheen and specular spheres by only 0.45 and 0.14 codes. The top bands now differ (2.70 and 2.89 codes), and the control also swaps the transmission and specular maps.
 
 **Next check.** Draw the lobes with GPU skinning on both backends, draw lobe maps in animated models, and measure the copy on the MacBook Air.
+
+## Bloom that holds still on moving lights
+
+**19 December 2026 · rendering P1.2 · Opt-in, used by the starter on Medium and High.** Based on `259d3bb`, merged with `51ed2e0`. `Finish::bloomFilter = BloomFilter::pyramid` adds a linear, energy-conserving bloom pyramid in the output pass ([Jimenez 2014](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/), Filament's 13-tap and tent filters). See [bloom pyramid](finish.md#bloom-pyramid). The stock soft knee and `coverageBloom` were not changed.
+
+**Filter.** The schema-3 probe ([finish oracle](finish-oracle.md#schema-3-the-bloom-pyramid)) passed all 42 cases on the RTX 4090 with D3D12 and the debug layer and in Chromium 160 WebGPU, with identical readbacks: 32 points at 1/8 pixel steps, centre, edges, flat and dark fields. Largest energy error 0.10%, centroid error 0.057 px, dark leakage 0, halo radius 14.91–14.97 px. Each gate fails a planted fault in `finish-oracle.test.mjs`.
+
+**Rasterized emitters.** `kit-check --bloom` pans a square emitter by 1/8 pixel over 32 frames, at 1× and 4×, with and without the atmosphere, through manual, automatic, HDR and render-target output, on both players. Worst phase from the mean halo energy: 1 pixel 0.06% (1×) and 0.65% (4×), 2 pixels 0.03% and 1.38%. The local filter varied by 28.6% at 4×. A 0.375 pixel square fails, 167% (1×) and 180% (4×), because the samples miss it at some phases: no filter after the raster can restore that light. Flat card unchanged, black field 0 codes from 400 pixels away, metered gain identical with and without bloom, and the pipeline with the pyramid reserved drew the local and off frames byte for byte as without it.
+
+**In motion.** Scripted runs saved every frame (`--frames`, `&step`) for bloom off, the local filter and the pyramid, from the same tree, both at `bloom = 0.15`. Halo energy is the sRGB-decoded light the filter adds over the bloom-off frame, summed over the whole frame and over a window: the box round the frame's saturated cyan pixels (the small emitters) plus 24 pixels. Figures are the largest frame-to-frame step and peak to peak, as a share of the mean, local filter against pyramid:
+
+| Run | Whole frame, step | Whole frame, peak to peak | Window, step | Window, peak to peak |
+|---|---|---|---|---|
+| District frames 82–201, walking and turning past the crowd's cyan antennas | 226% → 4.5% | 284% → 68% | 173% → 26% | 229% → 78% |
+| Starter frames 0–59, walk and turn | 13.8% → 3.2% | 46% → 18% | 14.7% → 9.5% | 48.3% → **52.5%** |
+| Starter frames 61–103, toon look after key 2 | 8.6% → 2.3% | 31.5% → 4.5% | 29.6% → 16.2% | 108% → 40% |
+
+The whole-frame halo steadied in every run. Round the small emitters it steadied in District and the toon look, but in the starter's first 60 frames its peak to peak did not fall (52.5% against 48.3%): only its largest step did. The window's peak to peak follows the robot turning, which changes how much of the eyes the camera sees. From frame 104 the eyes leave view and the window holds only the antenna, so frames 104–119 are left out of the window figures (whole frame: 2.8% → 3.1% step). D3D12 and WebGPU agreed to the second decimal. The local filter's jumps in District come from the monitor's picture, whose halo switches between colours from frame to frame. At the shipped `bloom = 0.06` the halo is smaller and 8-bit rounding a larger share of it: starter frames 0–59 step 7.8% whole and 15.2% window, District 8.8% and 22.2%.
+
+**Off path.** On D3D12, kit check's 535 default and 242 exposure images were byte-identical to `51ed2e0`, and the starter's Low smoke capture too. Medium and High change by default: the starter's look on those levels needs the owner's sign-off.
+
+**Cost.** One indicative D3D12 reading at 1672×941, 4×: grading with the pyramid added 0.06 ms GPU p95 to the resolve and output, against 0.21 ms for the local filter. WebGPU was not timed.
+
+**Strength.** The pyramid lifts dark pixels across the whole frame, not only next to bright areas. Pixels whose brightest channel is below code 40 rose by a mean of 4.4 codes on starter High (frame 50) and 4.3 in District frame 150 at `bloom = 0.15`, and by 1.8 and 1.8 at 0.06, which the starter and District now ship. In zoomed captures the cyan emitters show no ring of their own at either strength: the change is a veil. See [choose the pyramid's strength](finish.md#choose-the-pyramids-strength).
+
+**Review round.** The D3D12 pyramid kept a raw pointer to the linear image it read and skipped rebuilding its descriptors when a new image had the same size and address. With prints, after a resize and back the pointer it held belonged to a freed image, and in 60 resizes one address was handed out 11 times. Forcing that reuse drew frame 4 of the new `kit-check --bloom` lifetime step up to 21 codes wrong; the debug layer said nothing. The pyramid now holds the image and is released with it, on both backends. New kit check steps: a 1× ↔ 4× `alternateRaster` switch during the pan (0.61% worst frame), the sun in view, 0.5 and 0.75 pixel squares and a filtered sphere (1.75%), all passing on D3D12 with the debug layer and in Chromium.
+
+**Remaining limits.** District's metering moved by 0.0017 EV with the pyramid, attributed to the monitor's bloomed picture inside the main view, not isolated. Firefly suppression is left out: at full strength it made a moving point pulse by 13% in the oracle.
+
+**Next check.** Qualify on a second workload with an independent review, and time the pyramid in Chromium and on the MacBook Air.
+
 ## Build, run and check a game from an AI agent
 
 **19 December 2026 · adoption P0.1–P0.3, P1.1 · branch `baseline/agent` · revision `c3ae5da`.** Added [agent-first starter tooling](agents.md) to every generated game (`./dev check`, `./dev shot`, `./dev compare`, upgraded `./dev doctor`, `--json` across all commands, `game.schema.json`, `AGENTS.md`, `CLAUDE.md`, stable `RS-*` codes in [docs/errors.md](errors.md)), plus generic read-only object inspection (`Stage::objects()`, `visible()`, `modelOf()`, `modelName()`, `clipName()`) on `engine::stage::Stage`. Activation: create a project with `./dev new <folder> --json` or `create-raysynapse --json` and run `./dev check --all --json` or `./dev shot --input <script> --json`. Ordinary gameplay leaves state observation off at zero cost.
