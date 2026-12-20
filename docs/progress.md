@@ -32,9 +32,13 @@ Windows shared and DXR first completions took up to 367 and 777 ms. A fresh Chro
 
 ## Install the C++ SDK
 
-20 December 2026 · Adoption P0.1 · C++ SDK `0.1.0-cpp.1` on public `c45fc35` (alpha 4 engine). [Distribution and next checks](distribution.md#distribution-tracker) · [Reproduce the package checks](../packaging/README.md).
+20 December 2026 · Adoption P0.1 · [C++ SDK `0.1.0-cpp.1`](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) shipped from [`ad90734`](https://github.com/georgevibing/raysynapse/commit/ad9073493e2efa8fa6c6e1edafc6530df4c55b4c) after [Windows and Linux CI](https://github.com/georgevibing/raysynapse/actions/runs/50646604762). [Distribution and next checks](distribution.md#distribution-tracker) · [Reproduce the package checks](../packaging/README.md).
 
 The [source archive](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-0.1.0-cpp.1.tar.gz) has SHA-256 `78f9319fc9c1baa3a7721317f643c690e4621019779d71abae2e76eed275b7c3`. It includes the MIT license and notices, CMake files, engine, two small examples and Conan recipe. No game content, browser player, compiler or proprietary runtime is included.
+
+The [vcpkg projects](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-vcpkg-0.1.0-cpp.1.zip) have SHA-256 `729c3e2d1632fe2be8a9043953b2c03ce651d986898e7893f2979aedb49b5029`. Anonymous downloads of both archives and the [checksums](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/SHA256SUMS.txt) matched the release files. A separate direct CMake install from the downloaded tarball produced one draw.
+
+The [first Ubuntu download check](https://github.com/georgevibing/raysynapse/actions/runs/50647550442) could read the SDK archive, but the runner's vcpkg checkout lacked the pinned built-in baseline. The repeat check fetches that commit, verifies both project manifests against the SDK tag and uses the ZIP directly.
 
 - Windows x64, CMake 3.28.2, MSVC 19.51. The relocated core prepared one opaque draw and rejected a missing device by name. The first isolated project tried to compile a planet that depended on a viewer fixture. Keep that test in the full repository. The archive builds the standalone triangle.
 - vcpkg and Conan 2.35.0 exercised the CPU core and optional modules. The Windows device staged four forward and HUD shaders. The installed shader fixture also checked 88 stock DXIL and 83 WGSL programs and compiled custom materials. Loading a WebGPU package as a Windows device failed as required.

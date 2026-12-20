@@ -18,7 +18,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
 }
 ```
 
-3. Save this as `vcpkg-configuration.json`. Replace `SDK_COMMIT` with the first column printed by `git ls-remote https://github.com/georgevibing/raysynapse.git "refs/tags/sdk-0.1.0-cpp.1^{}"`. This resolves the annotated tag to the registry commit.
+3. Save this as `vcpkg-configuration.json`. The baseline pins the [SDK release commit](https://github.com/georgevibing/raysynapse/commit/ad9073493e2efa8fa6c6e1edafc6530df4c55b4c).
 
 ```json
 {
@@ -26,7 +26,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
     {
       "kind": "git",
       "repository": "https://github.com/georgevibing/raysynapse.git",
-      "baseline": "SDK_COMMIT",
+      "baseline": "ad9073493e2efa8fa6c6e1edafc6530df4c55b4c",
       "packages": ["raysynapse"]
     }
   ]
@@ -71,9 +71,9 @@ For browser builds in an activated Emscripten 7.0.5 environment, run these comma
 
 ```powershell
 $env:EMSCRIPTEN_ROOT = "$env:EMSDK/upstream/emscripten"
-cmake -S . -B web -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=wasm32-emscripten "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$env:EMSCRIPTEN_ROOT/cmake/Modules/Platform/Emscripten.cmake"
-cmake --build web
-python -m http.server 8080 --bind 127.0.0.1 --directory web/player
+cmake -S . -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=wasm32-emscripten "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$env:EMSCRIPTEN_ROOT/cmake/Modules/Platform/Emscripten.cmake"
+cmake --build out/web
+python -m http.server 8080 --bind 127.0.0.1 --directory out/web/player
 ```
 
 Open [localhost](http://127.0.0.1:8080/) and check for the same triangle and a hardware adapter name.
@@ -118,6 +118,7 @@ Add the absolute path to `sdk` to the consumer's `CMAKE_PREFIX_PATH` and use the
 
 ## Recovery and upgrades
 
+- If vcpkg cannot read `versions/baseline.json`, your checkout may predate the built-in pin. Run `git -C "$env:VCPKG_ROOT" fetch origin 9818f30a97c7d9a6e00fc86708cd065773d16ec8` in PowerShell, or use a fresh vcpkg checkout. Retry in a new build directory.
 - If CMake cannot find RaySynapse, check the vcpkg toolchain setting, Conan preset or install prefix. Reconfigure in a fresh directory after changing toolchains.
 - A missing requested component names the available set. Add its feature or option, rebuild the SDK and relink. Keep the GLM installation, architecture and Windows C runtime compatible with the player.
 - Keep the installed headers, libraries, CMake files and shader data together. Use separate prefixes for different module sets and versions. Rebuild shaders, assets and the application together on upgrade. Revert the dependency pins and rebuild to roll back.
@@ -129,9 +130,9 @@ Adoption P0.1 covers distribution to other projects. This table tracks the user-
 
 | Language and channel | State | Next check |
 | --- | --- | --- |
-| C++ · source and CMake SDK | Candidate · 0.1.0-cpp.1 | Check the named archive after download and build the examples away from the checkout |
-| C++ · project vcpkg registry | Candidate · core and optional modules | Restore from the public Git baseline with an empty install tree |
-| C++ · Conan 2 | Candidate · recipe, local cache and consumer test | Rebuild from the downloaded archive on a new machine |
+| C++ · source and CMake SDK | Published · [0.1.0-cpp.1](https://github.com/georgevibing/raysynapse/releases/tag/sdk-0.1.0-cpp.1) · standalone consumer passed | Retest relocation, missing components and shader staging on each release |
+| C++ · project vcpkg registry | Published · [pinned projects](https://github.com/georgevibing/raysynapse/releases/download/sdk-0.1.0-cpp.1/raysynapse-vcpkg-0.1.0-cpp.1.zip) | Verify both manifests and repeat an uncached install on each release |
+| C++ · Conan 2 | Published · [recipe](../packaging/conan/README.md) for a local cache or team remote | Repeat the external consumer test with fresh profiles on Windows and Linux |
 | C++ · central registries | Planned | Track public usage, compatibility and maintenance history before applying to the [vcpkg registry](https://learn.microsoft.com/en-us/vcpkg/contributing/maintainer-guide) and [ConanCenter](https://github.com/conan-io/conan-center-index/blob/master/docs/adding_packages/inclusion_criteria_for_new_recipes.md) |
 | JavaScript · `create-raysynapse` | Local [creator and pack tests](../packages/create-raysynapse/package.test.mjs). No public npm release | Select a creator version and renderer pin, test the packed CLI on a clean machine and verify both generated game builds before publishing |
 | TypeScript · browser bindings | Planned. The C++ WebGPU player has a JavaScript host. There is no public typed renderer package | Define the browser API, object lifetime and error behavior. Test declarations against the runtime from a strict TypeScript app, including unsupported WebGPU before payload download |
