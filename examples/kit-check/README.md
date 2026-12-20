@@ -53,3 +53,16 @@ The same run draws a 480 m ground with four 2 × 10 × 2 m posts 2, 10, 40 and 1
 
 The thresholds are fixed. A failure names the frame, the point and its cascade.
 
+
+## Shadows on curved ground
+
+`kit-check <new folder> --receiver [--debug]` and `node examples/kit-check/check.mjs --receiver <folder>` look for dark specks on curved ground lit by a low sun. In the browser use `--receiver --web <player folder> <new folder>`. [receiver.hpp](receiver.hpp) builds the scenes and [receiver.mjs](receiver.mjs) traces every pixel against the same triangles, so it knows which ground is lit without reading the renderer.
+
+The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 sin(0.175 column) cos(0.125 row)`) and a saddle (`0.15 x z` over ±20 m). The sun is 5°, 11°, 25° and 60° up. Each view is drawn again after ten 10 cm camera steps. All of this runs with four sun cascades, with nested sun pages and with the single sun map, using the soft, compact and hard page filters at 1× and 4×.
+
+- **Specks.** A speck is a pixel of lit ground that is darker than the median of its 3 × 3 neighbourhood by more than 6 codes, when the same view without shadows is not darker there. Pixels within 4 px of a true shadow edge, the sky, a box, the edge of the fixture or a silhouette do not count. The limit is 0 in every view and every step, with cascades and with pages. The sun map is reported without a limit.
+- **Contact.** A 5 cm cube stands on a flat plane and on the sheet. The sun is 11° and 60° up, as a point with no penumbra. The shadow must start within 1 texel of the cube. No pixel more than 1 texel from its sides and 2 texels from its far end may be lit.
+- **Leaks.** A wall 2 cm thick and 3 m tall must leave no lit pixel more than 2 texels inside its shadow.
+- **Thin casters.** A post 2 cm square and 2 m tall must keep a continuous shadow wherever a pixel is at most half the post's width.
+
+**This check fails today.** The stock shaders draw specks with cascades and with nested pages: 10,567 with soft cascades at 1×, 229 of them on the sheet at 11°, and 818,150 with soft nested pages at 1×. Contact, leaks and thin casters pass. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and the two fixes that were rejected.

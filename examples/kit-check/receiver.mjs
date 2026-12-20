@@ -4,8 +4,9 @@
 // cascade squares. Each pixel is traced here against the same triangles and boxes, so the lit
 // ground, the true shadow edges and the contact lines are known without reading the renderer.
 // Limits frozen before the first run (docs/sun-shadows.md):
-//  - specks: a pixel of lit ground more than 4 px from any true shadow edge, from the sky, a box
-//    or the edge of the fixture, that is darker than the median of its 3 x 3 neighbourhood by
+//  - specks: a pixel of lit ground more than 4 px from any true shadow edge, from the sky, a box,
+//    the edge of the fixture or a silhouette of the ground over ground farther away (added after
+//    the first run: four samples there see two slopes), that is darker than the median of its 3 x 3 neighbourhood by
 //    more than 6 SDR codes of luminance. Darkness the unshadowed frame of the same view also
 //    has there (a silhouette, a crease in the shading) is shading, not a speck. Limit 0 in every
 //    view and in each of the ten 10 cm camera steps after it, with cascades and nested pages.
@@ -14,7 +15,8 @@
 //    a 5 cm cube, on a flat ground and on the sheet,
 //    the first pixel darker than half way from the unshadowed to the ambient-only frame is at
 //    most 1 texel of the shading page from the contact line, and every pixel after it in the
-//    analytic shadow, farther than 1 texel from its end and its sides, is dark too;
+//    analytic shadow, farther than 1 texel from its sides and 2 texels from its far end, is
+//    dark too. The depth tolerance shortens the far end along a low sun, as for the post's tip;
 //  - wall: no lit pixel (at least half way to the unshadowed frame) in the wall's analytic
 //    shadow farther than 2 texels from every edge of that shadow;
 //  - post: along the 2 cm post's shadow, from 1 texel past its base to 2 texels before its tip,
@@ -255,6 +257,15 @@ export function specks(dir, meta, frame, offFrame) {
   const on = image(dir, meta.setup, frame.name), off = image(dir, meta.setup, offFrame.name);
   const ground = new Uint8Array(w * h);
   for (let i = 0; i < w * h; ++i) ground[i] = t.kind[i] === 1 && t.lit[i] ? 1 : 0;
+  // A silhouette: the distance to the ground jumps by more than 5% from one pixel to the next.
+  const far = (i) => Math.hypot(t.points[i * 3] - frame.eye[0], t.points[i * 3 + 1] - frame.eye[1], t.points[i * 3 + 2] - frame.eye[2]);
+  for (let y = 0; y < h; ++y)
+    for (let x = 0; x < w; ++x) {
+      const i = y * w + x;
+      if (!ground[i]) continue;
+      for (const j of [x + 1 < w ? i + 1 : -1, y + 1 < h ? i + w : -1])
+        if (j >= 0 && t.kind[j] === 1 && Math.abs(far(i) - far(j)) > 0.05 * Math.min(far(i), far(j))) ground[i] = ground[j] = 0;
+    }
   const flank = erode(w, h, ground, SPECK_EDGE);
   const mOn = median3(on), mOff = median3(off);
   const found = [];
@@ -318,7 +329,7 @@ function contact(dir, meta, frames, box) {
     const gap = !first || first.s > CONTACT_TEXELS * T ? Infinity : dark ? dark.s : Infinity;
     worstGap = Math.max(worstGap, gap);
     for (const s of samples)
-      if (s.v !== null && s.shade && dark && s.s >= dark.s && s.s <= end - T && s.v >= DARK) ++holes;
+      if (s.v !== null && s.shade && dark && s.s >= dark.s && s.s <= end - 2 * T && s.v >= DARK) ++holes;
     measured += samples.filter((s) => s.v !== null).length;
     lines.push(gap);
   }
