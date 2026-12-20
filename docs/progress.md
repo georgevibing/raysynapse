@@ -4,7 +4,7 @@
 
 ## Specks on curved ground under a low sun
 
-**20 December 2026 · rendering S1b · Not fixed, parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages draw dark specks on the lit slopes of rolling ground, and the specks crawl as the camera moves. A new test step, `kit-check --receiver`, counts them. It fails on the unchanged shaders on both backends. Two variations of one fix were tried and rejected, and the shaders are unchanged. See [the parked issue](roadmap.md#parked-issues).
+**20 December 2026 · rendering S1b · Reduced, remainder parked.** Based on `b87666d`. With a low sun, sun cascades and nested sun pages drew dark specks on the lit slopes of rolling ground, and the specks crawled as the camera moved. A new test step, `kit-check --receiver`, counts them. Four changes were tried. The third, a per-tap reference that never moves away from the light (k = 1), shipped in round 3. It cuts the specks by about 1,000 times with cascades at 1× and 40 times with nested pages, but it does not meet the frozen limit of 0. The remainder is [parked](roadmap.md#parked-issues).
 
 **Reproduce.** Build kit-check, then run `kit-check.exe <new folder> --receiver --debug` and `node examples/kit-check/check.mjs --receiver <folder>`. In the browser, run `check.mjs --receiver --web <player> <new folder>`. [The README](../examples/kit-check/README.md#shadows-on-curved-ground) gives the fixtures, views and limits. Each setup draws 200 frames at 960 × 540, and the analysis takes about 6 minutes.
 
@@ -72,6 +72,55 @@ Notes on the trials:
 - Neither trial put streaks on the distant ridges.
 
 Both trials failed the limit of 0, and k = 2 leaks through a 2 cm wall. Both are reverted, and their patches are kept as `k1.patch` and `k2.patch`. Evidence: `r2-sheet-before-k1-k2.png` shows nested pages at 60° (top) and cascades at 11° (bottom), unchanged, k = 1 and k = 2.
+
+**Round 3: k = 1 ships.** The owner chose to ship k = 1 as it is, keep the frozen limit of 0, and park the remainder. There were no further variants. The shader change is the k = 1 trial above, in `pageSoft`, `pageCompact` and the bilinear path of `pageRead`. Each tap's reference is `refDepth + reach + |reach|`. The full gate ran with it on D3D12 with the debug layer and in Chromium WebGPU. It was on an RTX 4090 and the merged tree of `ed5fef8`. The counts were the same on both backends.
+
+All four trials, soft filter. The second figure in each cell includes silhouette pixels (before rule 3):
+
+| Trial | Cascades 1× | Cascades 4× | Nested pages 1× | Nested pages 4× | Contact, wall, post |
+|---|---|---|---|---|---|
+| Unchanged shaders | 10,567 · 10,860 | 6,420 · 7,625 | 818,150 · 901,757 | 1,250,656 · 1,376,530 | pass |
+| Lift v1 | 0 | 46 | 1,066 | 22,425 | pass |
+| Lift v2 | 7–11 | 0–5 | 11 | 0 | pass; the starter robot's self-shadows narrow by up to 91 codes |
+| **k = 1, shipped** | **11 · 11** | **154 · 657** | **19,225 · 21,847** | **70,972 · 89,962** | **pass** |
+| k = 2 | 2 · 2 | 80 · 467 | 9,679 · 11,002 | 36,441 · 47,055 | fails: cube holes, wall leaks |
+
+The lift trials were counted before rule 3 existed. Their figures above use the final rules on D3D12. The compact and hard filters are within 1 of soft with k = 1. The single sun map, which is reported only, stays at 152,729 (D3D12) and 152,734 (WebGPU).
+
+**The receiver step joins the default run.** `kit-check <folder>` and `check.mjs <folder>` now run it, and so does the default `--web` run. There are two kinds of result:
+- **Checks that fail the run.** These are contact, the wall, the post, and a regression bound on sun cascades at 1×: at most 22 specks over all 88 views for each filter. The bound is twice the k = 1 count (11 on both backends). It was chosen after the measurement. It is a regression bound, not the quality limit.
+- **The frozen limit of 0 specks.** It is reported as `limit of 0 specks not met: <setup>: n specks in v of 88 views` and does not fail the run.
+
+The negative control was the unchanged shaders (k = 0) on both backends. The bound fails for all three filters, at 10,567, 10,570 and 10,570 specks against a bound of 22.
+
+**The rest of the gate with k = 1.**
+- **Default kit-check.** Exit 0 on D3D12 (`--debug`, only the 3 known `ClearRenderTargetView` messages) and on WebGPU (0 `uncapturederror`). The reach, cascade, seam, motion, vertex and mode checks keep their original limits.
+- **Off path.**
+  - Default kit-check frames without pages are byte-identical to `f520070`: all 12 `sun-*` and the vertex frames except `vertex-pages`.
+  - Stage-check is byte-identical in all 46 `sun` frames, and its checks pass.
+  - The starter's Low frames are identical, 30 of 30.
+- **Fog step.** D3D12 and WebGPU, still and games mode, against `f520070`. Every frozen check gives the same result as before. The values change only in `wall-light-page` and `wall-point-page`: 0.000973 to 0.001004 against a limit of 0.00717. On WebGPU `halo-1-page` also moves, 4.36% to 4.37% against 10%. The failures are the known parked ones, unchanged:
+  - pan: 16.55 codes still and 16.28 in games mode;
+  - in still mode only: stability (99th percentile 1.484 on D3D12, 1.486 on WebGPU), render target 14.06 and resize 15.38.
+- **Terrain step** (`--terrain`, four cascades). Deep-lit pixels read dark: 63, 44 and 63 of 27,933 (fixed, 4×, Stage) before; 1, 0 and 1 after. The sun map is 0 both ways. The same on D3D12 and WebGPU. Cracks, popping, shadow holes (0 of 7,249), weights, layers, render target and Stage pass.
+- **Hills.** Hills now uses the starter's cascades on Medium and High. Deleting `q.shadowPages = 0` was not enough, because the pipeline also needs `raster::shadows` to fit the cascades. Without it the frames matched the sun map to 1 code. Its check passes on both players. In the ridge view the k = 0 cascades draw faint dark streaks along creases on the grass, which k = 1 removes. These are the largest differences: 11 codes, 517 pixels over 4.
+- **Starter, Medium and High.** Every tenth frame from 0 to 290 was compared with `f520070`.
+  - **Frame 20.** The largest change more than 3 px from an edge is 18 codes on Medium, on the band of the lower body between the belt and the wheels. That band is in the body's own shadow. With k = 1 faint lighter blotches appear in it. That is less correct: light leaks under a caster a few centimetres above the receiver, the known cost of k = 1. On High the largest change is 10 codes.
+  - **Wobble frames.** The largest change is 13 codes, at frame 250 on High. It removes dark blotches from the lit side of the body, which is more correct.
+  - **Elsewhere.** The robot's cast shadows do not narrow, and the wheel contacts keep their shape. Around the wheels the change sits on shadow outlines and the hub edge: up to 31 codes, 99th percentile 6.
+- **District, frames 0–190.** The largest change away from edges is 20 codes. It is a single pixel at the belt crease in frame 90, which becomes lighter. Frames 20 and 150 change by at most 5 and 4 codes away from edges. Everything else is on shadow edges.
+
+**Where the remaining specks sit.**
+- Cascades at 1×: 0 in the first view of every fixture; all 11 are in the camera steps, on the sheet at 11° (1) and 25° (10), next to the shadow line. They are one-pixel darkenings of 6 to 9 codes below their 3 × 3 median.
+- Cascades at 4×: all on pixels whose samples cross a triangle edge.
+- Nested pages: at 60°, 1,266 of 1,562 specks are on such pixels. The rest are where a neighbouring slope is tilted past perpendicular to the light. Seen at full size, they are isolated single dark pixels with no pattern. The triangle wireframe of the unchanged shaders is gone.
+
+Evidence in `out/evidence/S1b/`:
+- `r3-sheet-{cascades,pages}-soft-1x-before-k1-5-11-25-60.png`: the sheet at 5, 11, 25 and 60°. The unchanged shaders are on the left, k = 1 on the right.
+- `r3-pages-residual-3x-before-k1.png`, `r3-pages-residual-12x-before-k1.png` and `r3-residual-cascade-specks-12x-before-k1.png`
+- `r3-starter-{medium,high}-f20-body-4x.png`, `r3-starter-medium-f20-wheels-4x.png`, `r3-starter-high-f250-wobble-body-4x.png` and `r3-starter-medium-f20-largest-change-8x.png`: before, after and the difference.
+- `r3-district-f{20,90,150}-largest-change-4x.png`
+- `r3-hills-ridge-map-casc0-casc1.png` and `r3-hills-ridge-map-casc0-casc1-4x.png`: the sun map, k = 0 cascades and k = 1 cascades.
 
 ## Heightfield terrain: fix round 1 and textured layers
 

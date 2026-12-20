@@ -148,9 +148,6 @@ class Hills final : public host::Game {
 
     gpu::Quality quality() const {
         auto q = raster::quality(sky);
-        // One sun map instead of the starter's cascades until the cascade receiver stops
-        // drawing dark specks on curved ground under a low sun (docs/roadmap.md, parked issues).
-        q.shadowPages = 0;
         q.shaders = {gpu::terrainLayersShader};
         q.skinning = stage.skinning();
         return q;
@@ -158,6 +155,7 @@ class Hills final : public host::Game {
     void restart() {
         pipeline.reset();
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality());
+        raster::shadows(*pipeline); // The starter's sun cascades on Medium and High, fitted to the camera.
         render::checkTerrainDevice(*pipeline); // Refuses, by name, a pipeline that takes no scene edits.
         // A new pipeline starts without layers: send them again. The game keeps its copy.
         layerBytes = pipeline->setTerrainLayers(groundMaterial(), layers, terrain);
@@ -323,7 +321,7 @@ class Hills final : public host::Game {
         light.direction = glm::normalize(vec3(-.55f, .42f, .5f));
         light.radiance = vec3(3.3f, 3.1f, 2.8f);
         gpu::Effects effects;
-        // The sun map covers the ground around what the camera looks at.
+        // On Low the sun map covers the ground around what the camera looks at. Cascades follow the camera.
         effects.center = asked.contains("ridge") ? vec3(-75, 12, 60) : asked.contains("far") ? vec3(-20, 0, -20) : position;
         effects.extent = asked.contains("far") ? 120.f : asked.contains("ridge") ? 60.f : 40.f;
         effects.bias = .01f;
