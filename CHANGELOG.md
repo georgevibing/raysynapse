@@ -2,20 +2,28 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.5...HEAD)
+
+## [0.1.0-alpha.5](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) · 2026-12-20
+
+This is a developer prerelease. See the [changes since alpha 4](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.4...v0.1.0-alpha.5).
 
 ### Added
 
 - Try [scene-derived diffuse lighting](docs/indirect-light.md) in the [Blender light room](examples/light-room/README.md). Use shared triangle visibility on both players. Compare experimental DXR on Windows with the explicit `enhanced` setting. It stays off by default. Photometric automatic local ray shadows now fall back to raster pages and report the selection.
-- [C++ SDK 0.1.0-cpp.1](docs/distribution.md), published on 20 December 2026 on its own page, with a project vcpkg registry, Conan 2 recipe and relocatable CMake packages. Link `RaySynapse::render` or opt into the device and [stage the stock shaders](examples/installed/README.md). Existing source integrations keep their `engine::` targets.
+- The [C++ SDK](docs/distribution.md) ships in the release, with a project vcpkg registry, Conan 2 recipe and relocatable CMake packages. Link `RaySynapse::render` or opt into the device and [stage the stock shaders](examples/installed/README.md). Existing source integrations keep their `engine::` targets.
 
 ### Changed
 
 - [Indirect light](docs/indirect-light.md) now accepts levels beyond 64 draws. Check `Pipeline::diffuseLimited()` for reduced coverage or detail. The shared solver uses scene triangles for visibility, including holes in a single mesh. `automatic` now selects shared on both players. Restage the grid shaders when updating.
-- [One version, one release](docs/releases.md#maintain-a-release). From the next release the C++ SDK, its vcpkg port and its Conan recipe carry the release version and ship on the same page as `raysynapse-<version>-sdk.tar.gz` and `raysynapse-<version>-vcpkg.zip`. One `SHA256SUMS.txt` lists every file. `0.1.0-cpp.1` stays published under `sdk-0.1.0-cpp.1` and is not updated. To move from it, change the registry baseline or the Conan requirement.
+- [One version, one release](docs/releases.md#maintain-a-release). The C++ SDK, its vcpkg port and its Conan recipe carry the release version and ship on the release page as `raysynapse-<version>-sdk.tar.gz` and `raysynapse-<version>-vcpkg.zip`. One `SHA256SUMS.txt` lists every file.
 - [Alpha, beta and stable channels](docs/releases.md#channels) on the one version line, with what each promises and how to follow one.
 - `node packaging/release.mjs version <version>` writes the next version in every file that names the current release. CI installs the C++ SDK archive of every commit with vcpkg and Conan, and `node packaging/candidate.mjs` runs the same test on Windows with the device module.
 - `node packaging/release.mjs` makes every release file from one commit. The SDK scripts write to `out/release` in place of `out/sdk`.
+
+### Removed
+
+- The separate SDK prerelease `0.1.0-cpp.1` and its tag `sdk-0.1.0-cpp.1` were withdrawn on the day they were published. Its version sorted above every alpha and beta. If you pinned it, set the vcpkg registry `baseline` to the [commit of this release](docs/distribution.md#start-with-vcpkg) and require `raysynapse/0.1.0-alpha.5` in Conan.
 
 ### Fixed
 

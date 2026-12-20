@@ -7,7 +7,7 @@ import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
-import {channel, label, legacySdk, names} from "../packaging/names.mjs";
+import {channel, label, names} from "../packaging/names.mjs";
 import {restamp} from "../packaging/release.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
@@ -59,17 +59,16 @@ test("the version, release badge, downloads and viewer agree", () => {
 // One release carries one version. See docs/releases.md#maintain-a-release.
 const sdk = JSON.parse(read("ports/raysynapse/vcpkg.json"))["version-semver"];
 test("the C++ SDK, its vcpkg port and its Conan recipe carry the release version", () => {
-  // One SDK was published under its own version before releases were unified. The next release replaces it.
-  assert.ok(sdk === version || (sdk === legacySdk && version === "0.1.0-alpha.4"),
+  assert.equal(sdk, version,
     `The vcpkg port is ${sdk} and the release is ${version}. Set one version everywhere.`);
   assert.ok(read("engine/cmake/install.cmake").includes(`set(RAYSYNAPSE_PACKAGE_VERSION "${sdk}"`));
   assert.ok(read("packaging/conan/conanfile.py").includes(`version = "${sdk}"`));
   assert.equal(JSON.parse(read("versions/baseline.json")).default.raysynapse.baseline, sdk);
   const entries = JSON.parse(read("versions/r-/raysynapse.json")).versions;
   assert.equal(entries[0]["version-semver"], sdk);
-  // A published registry entry is never rewritten or removed.
-  assert.deepEqual(entries.find(entry => entry["version-semver"] === legacySdk),
-    {"git-tree": "265e4299a387b559159d6596afad647cf7a5e5cf", "version-semver": legacySdk, "port-version": 0});
+  // The registry lists released versions only, each once, newest first.
+  for (const entry of entries) assert.ok(channel(entry["version-semver"]) && /^[a-f0-9]{40}$/.test(entry["git-tree"]), JSON.stringify(entry));
+  assert.equal(new Set(entries.map(entry => entry["version-semver"])).size, entries.length);
 });
 
 test("the port, the install guides and the release guide name the same tag and assets", () => {

@@ -2,14 +2,14 @@
 //   node packaging/candidate.mjs
 // Run it in a C++23 developer shell with Ninja and Conan 2 on PATH and VCPKG_ROOT set to a bootstrapped vcpkg at the
 // built-in baseline of the install guide. On Windows it also builds the device module and draws one frame.
-// It makes the SDK archive from HEAD, works in out/candidate and writes one log per step there. See docs/releases.md.
+// It makes the SDK archive from HEAD, works in out/package-test and writes one log per step there. See docs/releases.md.
 import {execFileSync, spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {names} from "./names.mjs";
 
-const root = resolve(import.meta.dirname, ".."), work = join(root, "out/candidate"), windows = process.platform === "win32";
+const root = resolve(import.meta.dirname, ".."), work = join(root, "out/package-test"), windows = process.platform === "win32";
 const version = JSON.parse(readFileSync(join(root, "ports/raysynapse/vcpkg.json"), "utf8"))["version-semver"];
 const sdk = names(version).sdk, at = (...parts) => join(work, ...parts);
 if (!process.env.VCPKG_ROOT) throw new Error("Set VCPKG_ROOT to a bootstrapped vcpkg checkout.");

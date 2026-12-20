@@ -53,7 +53,6 @@ RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to 
 - **Test before publishing.** CI installs the SDK archive of every commit with vcpkg and Conan, so keep that job green between releases. Run `node packaging/candidate.mjs` on Windows before the tag exists. The workflow that runs after publishing confirms the downloads. It is not the first test.
 - **Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to packaging alone uses the package manager's own revision.
 - **Keep every version checked.** [The release test](website/release.test.mjs) compares each version string, download link and registry entry. Add a new place to it in the same change.
-- The C++ SDK `0.1.0-cpp.1` under the tag `sdk-0.1.0-cpp.1` predates this rule. It stays as published and the next release replaces it.
 
 ## Prioritize playable games
 

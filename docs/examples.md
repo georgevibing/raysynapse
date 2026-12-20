@@ -1,7 +1,7 @@
 # Games and examples
 
 [![CI](https://github.com/georgevibing/raysynapse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/georgevibing/raysynapse/actions/workflows/ci.yml)
-[![Alpha 4](https://img.shields.io/badge/v0.1.0--alpha.4-preview-ff854e)](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4)
+[![Alpha 5](https://img.shields.io/badge/v0.1.0--alpha.5-preview-ff854e)](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5)
 [![License: MIT](https://img.shields.io/badge/license-MIT-39826e)](../LICENSE)
 
 **RaySynapse is a C++23 renderer for real-time 3D games.** Build a Windows game with **Direct3D 12** and a playable browser version with **WebGPU** from the same C++ code, meshes, animations and Slang shaders.
@@ -16,7 +16,7 @@ In [Night Shift](#play-night-shift), follow the moving lantern and press **V** t
 
 ## Start a game
 
-The game starter ships in the [Alpha 4 download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.4) and on **main**. Already have a game loop? [Add the renderer to CMake](../docs/build.md#integrate-with-cmake).
+The game starter ships in the [Alpha 5 download](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) and on **main**. Already have a game loop? [Add the renderer to CMake](../docs/build.md#integrate-with-cmake).
 
 Install Node.js 24 and Git. For Windows use Visual Studio 2022 or newer with Desktop development with C++. For the browser use [the web toolchain](../examples/starter/README.md#what-you-need) and desktop Chromium with WebGPU.
 
