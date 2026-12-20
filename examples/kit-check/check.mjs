@@ -505,7 +505,12 @@ function temporal(dir, strict = true) {
 const args = process.argv.slice(2);
 const gates = args.includes('--gates') ? 'gates' : true;
 if (gates === 'gates') args.splice(args.indexOf('--gates'), 1);
-if (args[0] === '--occlusion') {
+if (args[0] === '--indirect') {
+  const { capture, check } = await import('./indirect.mjs');
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect [--web <player folder>] <directory>');
+  check(args.at(-1));
+} else if (args[0] === '--occlusion') {
   const { captureOcclusion, occlusion } = await import('./occlusion.mjs');
   if (args[1] === '--web' && args.length === 4) await captureOcclusion(args[2], args[3], serve);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --occlusion [--web <player folder>] <directory>');
@@ -540,4 +545,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory>');

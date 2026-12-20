@@ -48,6 +48,7 @@ constexpr unsigned feedWidth = 480, feedHeight = 270;
 //   burst    Load every block that is wanted in one frame, to compare with one at a time.
 //   main     At frame `compare` draw only the main view.
 //   monitor  At frame `compare` draw only the monitor.
+//   lamp     Fit an amber lamp under the screen. Add bounce to light the walk beneath it.
 //   manual   Fixed exposure instead of automatic, for pixel comparisons between runs.
 //   dusk     A low orange sun and a darker sky.
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
@@ -113,7 +114,9 @@ render::Scene makeStreets() {
 }
 // A screen over the street on two posts. It faces the walk as it comes up the first street.
 constexpr vec3 screenCentre{5 * lot + 3.5f, 4.4f, 5 * lot};
-render::Scene makeScreen() {
+constexpr gpu::IndirectSurface lamp{screenCentre + vec3(0, -1.58f, 0), {.4f, 0, 0}, {0, 0, 2.25f},
+                                    {}, {24, 12, 4}};
+render::Scene makeScreen(bool lit) {
     render::MeshBuilder builder;
     const float x = screenCentre.x, y = screenCentre.y, z = screenCentre.z, w = 2.4f, h = 1.35f;
     // White, unlit and opaque, so the feed shows as it was drawn. See docs/display.md.
@@ -137,6 +140,11 @@ render::Scene makeScreen() {
     post({x + .05f, 0, z + w}, {x + .3f, y + h + .2f, z + w + .3f});
     post({x + .02f, y - h - .2f, z - w}, {x + .3f, y - h, z + w});
     builder.mesh(std::move(frame), steel);
+    if (lit) {
+        const auto [p, u, v, albedo, radiance] = lamp;
+        builder.mesh(quad(p - u - v, p + u - v, p + u + v, p - u + v),
+                     builder.material({.name = "Downlight", .base = vec4(albedo, 1), .emissive = radiance}));
+    }
     return builder.finish();
 }
 
@@ -194,6 +202,7 @@ class District final : public host::Game {
     const std::string asked = options();
     const bool onCpu = asked.contains("cpu"), burst = asked.contains("burst");
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
+    const bool bounce = asked.contains("bounce"), lit = bounce || asked.contains("lamp");
     const bool pinned = asked.contains("manual");
     const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog");
     float frameSeconds = 1.f / 60;
@@ -389,7 +398,7 @@ class District final : public host::Game {
         // later never has to move the crowd's vertices out of its way.
         stage.reserve(1 << 20, 256);
         (void)stage.spawn(stage.load(makeStreets(), "Streets"));
-        const auto billboard = stage.load(makeScreen(), "Screen");
+        const auto billboard = stage.load(makeScreen(lit), "Screen");
         (void)stage.spawn(billboard);
         screen = unsigned(stage.material(billboard, "Screen") - stage.scene().materials.data());
 
@@ -413,9 +422,12 @@ class District final : public host::Game {
         // redraws only the cascades a walking robot can reach.
         quality.shadowPages = 6;
         quality.pageSize = 1024;
+        quality.indirectSurfaces = bounce;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         pipeline->setSunCascades(3, 90);
+        if (bounce)
+            pipeline->setIndirectSurfaces(std::span(&lamp, 1));
         stage.setTextureSupport(pipeline->compressionSupport());
         std::cout << "district posing=" << (onCpu ? "cpu" : "gpu") << " loading="
                   << (loads.threaded() ? "worker" : "steps") << (burst ? " burst" : "") << std::endl;
@@ -584,6 +596,11 @@ class District final : public host::Game {
         effects.extent = 40;
         effects.bias = .01f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
+        if (bounce) {
+            effects.indirect = 1;
+            effects.bounceRadius = 9;
+            effects.indirectGrid = fast ? 2 : 4;
+        }
         effects.samples = 1;
         effects.packedMotion = true; // Posed characters report how they moved, so they leave no trail.
         effects.environmentScale = .6f * cover;

@@ -15,6 +15,7 @@
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "fog.hpp"
+#include "indirect.hpp"
 
 #include <array>
 #include <cmath>
@@ -930,6 +931,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawReceiver(int setup, int frame) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+indirectcheck::Check& indirectCheck() {
+    static indirectcheck::Check check("/shaders", false, "#view");
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* indirectNames() {
+    static std::string names;
+    names.clear();
+    for (const auto& shot : indirectCheck().shots)
+        names += shot.name + ",";
+    return names.c_str();
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawIndirect(int shot) try {
+    indirectCheck().draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 // Volumetric fog: one page draws every shot in order. fogLog describes them and the checks.
 std::unique_ptr<fogcheck::Check> fogged;
 std::string fogText;
@@ -1077,6 +1096,10 @@ int main(int argc, char** argv) try {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--indirect-cost") {
+        indirectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--fog-cost") {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1090,16 +1113,17 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
+    const bool indirect = std::ranges::find(args, "--indirect") != args.end();
     const bool fog = std::ranges::find(args, "--fog") != args.end();
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool temporal = std::ranges::find(args, "--temporal") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
-    if (args.empty() || args.size() != 1u + debug + exposure + occlusion + fog + bloom + temporal + ground + games + receivers ||
-        int(exposure) + occlusion + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
+    if (args.empty() || args.size() != 1u + debug + exposure + occlusion + indirect + fog + bloom + temporal + ground + games + receivers ||
+        int(exposure) + occlusion + indirect + fog + bloom + temporal + ground + receivers > 1 || (games && !fog))
         throw std::invalid_argument(
-            "Usage: kit-check <new directory> [--exposure | --occlusion | --fog [--games] | --bloom | --temporal | --terrain | --receiver] [--debug]");
+            "Usage: kit-check <new directory> [--exposure | --occlusion | --indirect | --fog [--games] | --bloom | --temporal | --terrain | --receiver] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1108,6 +1132,15 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (occlusion)
         return occlusionMain(root, out, debug);
+    if (indirect) {
+        indirectcheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::cout << "indirect " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
     if (fog) {
         fogcheck::Check check(root / "shaders", debug);
         check.games = games;

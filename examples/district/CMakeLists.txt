@@ -53,6 +53,7 @@ target_link_libraries(district PRIVATE engine::device engine::stage engine::text
 set_target_properties(district PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 engine_stage_pipeline(district)
 engine_stage_photometric(district)
+engine_stage_indirect_light(district) # DISTRICT=bounce
 engine_stage_output(district) # Quality::outputPass: automatic exposure.
 engine_stage_fog(district) # DISTRICT=fog: volumetric fog.
 engine_stage_bloom(district) # Quality::bloomPyramid.

@@ -20,6 +20,7 @@ target_link_libraries(kit-check PRIVATE engine::device engine::text engine::stag
 engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check)
+engine_stage_indirect_light(kit-check)
 engine_stage_output(kit-check)
 engine_stage_fog(kit-check) # The fog check.
 engine_stage_bloom(kit-check) # kit-check --bloom: the bloom pyramid.
