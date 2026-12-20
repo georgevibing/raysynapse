@@ -61,6 +61,13 @@ inline render::Perspective low() {
     const glm::vec3 eye{0, .6f, 6};
     return {eye, glm::normalize(glm::vec3(0, .45f, 0) - eye), pi / 3, float(width) / height, .1f, 100};
 }
+// Fix round 1, after its first run: low over the floor, 12 degrees down, so that the rays of the
+// lower floor rows leave through the top of the image.
+inline render::Perspective lowDown() {
+    const glm::vec3 eye{0, .6f, 6};
+    return {eye, glm::normalize(glm::vec3(0, .6f - 6 * std::tan(12 * pi / 180), 0) - eye), pi / 3,
+            float(width) / height, .1f, 100};
+}
 // The cut's other view: the same floor and post, turned 90 degrees.
 inline render::Perspective aside() {
     const glm::vec3 eye{6, 1.2f, 0};
@@ -136,8 +143,8 @@ struct Check {
         // Fix round 1: a block 1 m deep, 0.4 m wide and 1.2 m tall beside the mirror wall, and its
         // mirror image; and a second post for the single-maximum control.
         const auto blockShape = b.geometry(render::box(.4f, 1.2f, 1));
-        block = unsigned(b.mesh(blockShape, glow, at({-.6f, .6f, -3})).index());
-        blockMirrored = unsigned(b.mesh(blockShape, glow, at({-2.4f, .6f, -3})).index());
+        block = unsigned(b.mesh(blockShape, red, at({-.6f, .6f, -3})).index());
+        blockMirrored = unsigned(b.mesh(blockShape, red, at({-2.4f, .6f, -3})).index());
         twin = unsigned(b.mesh(postShape, glow, at({.7f, postHeight / 2, 0})).index());
         const auto ballShape = b.geometry(render::sphere(ballRadius));
         ball = unsigned(b.mesh(ballShape, green, at({0, ballRadius, 1})).index());
@@ -321,6 +328,19 @@ inline void Check::makeShots() {
     mirrorShots("-ortho", plain, parallel(), false);
     mirrorShots("-env", env, view(), true);
     mirrorShots("-ortho-steep", plain, parallelSteep(), false); // Added after the first run.
+    // Fix round 1: the frozen parallel view's rows from contact to where its eye plane meets the
+    // floor (y = 0). Below that row the parallel rays meet the floor behind the camera, so no floor
+    // is drawn there and the frozen check above measures a reflection where there is no mirror.
+    {
+        const auto camera = parallel();
+        const auto contact = pixel(camera, {0, 0, postHalf}).y;
+        const glm::vec3 up = glm::vec3(0, 1, 0) - camera.forward * camera.forward.y; // In the eye plane.
+        const auto under = pixel(camera, camera.eye - up * (camera.eye.y / up.y)).y;
+        record(R"({"kind":"edges","check":"mirror-edges-ortho-floor","shot":"mirror-ortho","other":"mirror-reference-ortho","rows":[)" +
+               num(contact + 2) + "," + num(under - 2) + R"(],"maximum":1,"control":false})");
+        record(R"({"kind":"edges","check":"mirror-edges-ortho-floor","shot":"mirror-ortho","other":"mirror-shifted-ortho","rows":[)" +
+               num(contact + 2) + "," + num(under - 2) + R"(],"maximum":1,"control":true})");
+    }
     mirrorShots("-grazing", plain, grazing(), false);            // Added in fix round 1.
 
     // Fix round 1: on the rough floor after 60 temporal frames the post's reflection has one
@@ -401,28 +421,32 @@ inline void Check::makeShots() {
 
     // A ray leaving the image: the wall's reflection fades to the sky over the band without a
     // step above 2 codes between neighbouring rows. Control: the narrowest band, 0.01.
-    const auto fade = [](float band) {
+    const auto fade = [](float band, bool down) {
         return [=](Check& c) {
             c.show({c.mirror, c.wall});
             auto fx = effects();
             fx.screenReflections.edgeFade = band;
-            c.settleView(temporal(low()), fx);
+            c.settleView(temporal(down ? lowDown() : low()), fx);
         };
     };
-    add("fade", env, fade(.1f));
-    add("fade-sharp", env, fade(.01f));
+    add("fade", env, fade(.1f, false));
+    add("fade-sharp", env, fade(.01f, false));
+    add("fade-top", env, fade(.1f, true));
+    add("fade-top-sharp", env, fade(.01f, true));
     // The rays leave the image at its sides: steps between neighbouring columns of 8-row means
     // (changed after the first run from rows, whose control did not fail).
     for (const auto* shot : {"fade", "fade-sharp"})
         record(R"({"kind":"steps","check":"edge-fade","shot":")" + std::string(shot) +
                R"(","bands":[[340,348],[420,428],[480,488]],"columns":[0,960],"maximum":2,"control":)" +
                flag(std::string(shot) == "fade-sharp") + "}");
-    // Fix round 1: the rays of the lowest floor rows leave through the top of the image. Steps
-    // between neighbouring rows of 8-column means, rows 480 to 540. Same limit and control.
-    for (const auto* shot : {"fade", "fade-sharp"})
+    // Fix round 1: rays leaving through the top of the image. Steps between neighbouring rows of
+    // 8-column means. Same limit and control. First frozen on the fade shot's rows 480 to 540, whose
+    // rays all stay in the image (its control passed); moved after that run to a view 12 degrees
+    // down whose rows 300 to 440 hold the top band.
+    for (const auto* shot : {"fade-top", "fade-top-sharp"})
         record(R"({"kind":"vsteps","check":"edge-fade-top","shot":")" + std::string(shot) +
-               R"(","bands":[[300,308],[476,484],[652,660]],"rows":[480,540],"maximum":2,"control":)" +
-               flag(std::string(shot) == "fade-sharp") + "}");
+               R"(","bands":[[300,308],[476,484],[652,660]],"rows":[300,440],"maximum":2,"control":)" +
+               flag(std::string(shot) == "fade-top-sharp") + "}");
 
     // A flat mirror with nothing above reflects only the sky: within 1 code of no reflections.
     // Control: the post above it.
