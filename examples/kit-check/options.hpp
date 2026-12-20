@@ -22,6 +22,7 @@ struct Check {
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::vector<Pair> pairs;
     unsigned refused = 0;
+    int tint = -1, scalar = -1;
     gpu::Config config;
     gpu::Quality quality(const Pair& pair) const {
         gpu::Quality q{.shadowResolution = 512, .photometric = true};
@@ -53,6 +54,12 @@ struct Check {
         auto& glass = scene.materials[scene.draws[room.boxNode].material];
         glass.blend = true;
         glass.base.a = .5f;
+        // White RGB and linear alpha leave the image unchanged. Different footprints
+        // force the independent-map shader, including on an edit after upload.
+        tint = int(scene.textures.size());
+        scene.textures.push_back({"tint", 2, 1, 1, render::Format::srgb8, {255,255,255,0, 255,255,255,0}});
+        scalar = int(scene.textures.size());
+        scene.textures.push_back({"strength", 1, 1, 1, render::Format::rgba8, {0,0,0,255}});
         scene.nodes[room.boxNode].local = glm::translate(glm::mat4(1), glm::vec3(.2f, .55f, -1.9f));
         scene.updateWorld();
         weights.resize(room.stalkBind.size());
@@ -100,6 +107,9 @@ struct Check {
         if (q.lobes) {
             pane.lobes.transmission = .7f;
             pane.lobes.specular = .6f;
+            pane.lobes.specularColourMap = tint;
+            if (pair.has(terrain))
+                pane.lobes.specularMap = scalar;
         }
         scene.materials[room.groundMaterial].shader = pair.has(terrain) ? 1 : -1;
         scene.nodes[room.floorNode].visible = !pair.has(terrain);
@@ -140,6 +150,10 @@ struct Check {
                 pipeline->selectRaster(next, k % 2 ? 2 : 3, 32, k % 2 ? 128 : 256);
                 if (pipeline->rasterProfile() != next)
                     throw std::runtime_error("Wrong raster profile after switch");
+            }
+            if (q.lobes && pair.has(cascades) && (k == 4 || k == 6)) {
+                pane.lobes.specularMap = k == 4 ? scalar : -1;
+                (void)pipeline->edit({});
             }
             // Exercise plain, lobed and restored materials without re-creating the pipeline.
             fx.disableLobes = q.lobes && k >= 2 && k < 4;

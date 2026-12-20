@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "lobe-packing.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
 #include <bit>
@@ -1193,6 +1194,22 @@ void hostShaders() {
 // Quality::lobes refuses each unsupported option by name, and routes lobed materials.
 void lobes() {
     using namespace engine;
+    {
+        render::Texture tint{"colour", 2, 1, 2, render::Format::srgb8, {1,2,3,4, 5,6,7,8, 9,10,11,12}};
+        render::Texture alpha{"strength", 2, 1, 2, render::Format::rgba8, {0,0,0,21, 0,0,0,42, 0,0,0,63}};
+        const auto packed = gpu::detail::packLobePair(&tint, &alpha);
+        require(packed.format == render::Format::srgb8 && packed.levels == 2 &&
+                    packed.bytes == std::vector<std::uint8_t>{1,2,3,21, 5,6,7,42, 9,10,11,63},
+                "Packing changed RGB or lost the scalar mip");
+        require(gpu::detail::packLobePair(nullptr, &alpha).bytes[0] == 255 &&
+                    gpu::detail::packLobePair(&tint, nullptr).bytes[11] == 255 && tint.bytes[11] == 12,
+                "Missing lobe maps must multiply by one without editing source data");
+        alpha.levels = 1;
+        require(!gpu::detail::packable(&tint, &alpha), "Do not replace an independent mip chain");
+        alpha.levels = 2;
+        alpha.format = render::Format::rgba16f;
+        require(!gpu::detail::packable(&tint, &alpha), "Do not quantize high precision maps");
+    }
     using gpu::detail::validateQuality;
     const auto refused = [](gpu::Quality q, const std::string& option) {
         q.lobes = true;

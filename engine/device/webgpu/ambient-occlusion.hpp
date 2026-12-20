@@ -76,6 +76,9 @@ class OcclusionPass {
     [[nodiscard]] bool running() const { return step.run; }
     [[nodiscard]] bool history() const { return step.history; }
 
+    unsigned readIndex() const { return step.read; }
+    const wgpu::Buffer& readField(unsigned slot) const { return views.at(slot).fields[step.read]; }
+
     // The camera pass's scene group for this view, reading the field last frame wrote.
     // make builds the stock scene group around a field buffer; generation changes when the
     // stock group is made again.

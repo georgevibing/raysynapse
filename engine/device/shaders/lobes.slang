@@ -133,7 +133,7 @@ float3 lobeSheenAmbient(Lobes l,float nv) {
 #ifdef TRANSPORT
 // Opaque scene colour, copied after the opaque surfaces with a box-filtered mip chain.
 // The copy may be larger than the view. Only the top-left view rectangle is valid.
-[[vk::binding(0,2)]] Texture2D<float4> sceneColour : register(t10);
+[[vk::binding(18,0)]] Texture2D<float4> sceneColour : register(t10);
 
 // Scene colour seen through the surface, already exposed like the HDR target. Thin walls
 // pass straight through. A volume refracts the view ray by thickness in world units. `depth`

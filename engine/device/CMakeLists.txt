@@ -261,6 +261,12 @@ engine_shader(mipPS "${dir}" lobes-mip-ps "${mip}" psMip fragment)
 engine_shader(copyPS "${dir}" lobes-copy-ps "${mip}" psCopy fragment)
 engine_shader(copyMS "${dir}" lobes-copy-ms-ps "${mip}" psCopy fragment -DMULTISAMPLED=1)
 set(lobePrograms "${lobeScene}" "${lobePages}" "${lobeLight}" "${lobeCaster}" "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}")
+if(EMSCRIPTEN)
+    engine_shader(lobePacked "${dir}" lobes-packed-scene-ps "${advanced}" psScene fragment ${lobeOptions} -DLOBE_PACKED=1)
+    engine_shader(lobePackedPages "${dir}" lobes-packed-center-pages-ps "${advanced}" psScene fragment ${lobeOptions}
+                  -DLOBE_PACKED=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
+    list(APPEND lobePrograms "${lobePacked}" "${lobePackedPages}")
+endif()
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
 # Screen-space reflections: the scene programs that trace the previous frame and its pyramid.

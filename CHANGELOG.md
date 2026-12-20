@@ -6,8 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- WebGPU [packs compatible sheen and specular maps](docs/meshes.md#glass-cloth-and-brushed-metal) without changing source files or mip levels. Rebuild and restage `engine_stage_lobes` to pick up the new layouts.
 - The starter can load a Blender level and switch a lobed model to Low without rebuilding. `Pipeline::hasLobes()` reports the reservation and `Effects::disableLobes` selects plain surfaces for a view.
-- The [starter recipe tests](docs/recipes/index.md) exercise all 25 examples in hardware Chromium, including the quality switch. The layered terrain limit check includes bindings for page tables, occlusion and reflections.
+- The [starter recipe tests](docs/recipes/index.md) exercise all 26 examples in hardware Chromium, including the quality switch. The layered terrain limit check includes bindings for page tables, occlusion and reflections.
 - The browser reports unused shadow pages as a console warning so the loading or gameplay loop can continue.
 - [Replay a scripted tier change](examples/starter/README.md#replay-tier-changes) in a review build of the starter or District. The game API guide includes logical image costs and indicative GPU timings.
 - The starter selects quality tiers without restarting the renderer. `Pipeline::rasterStorage()` reports logical image bytes. Disconnected material checks report the missing JSON dependency even with a stale cache.

@@ -14,7 +14,13 @@ struct SceneColour {
     std::vector<wgpu::TextureView> levels; // One single-level view each.
     std::vector<wgpu::BindGroup> steps;    // Step i writes level i. Step 0 copies the view.
     std::vector<wgpu::Buffer> limits;
-    wgpu::BindGroup sample;                // Group 2 of the lobe programs: the whole chain.
+    // The transmissive pass's group 0, cached separately for each occlusion read buffer.
+    struct Binding {
+        unsigned generation{};
+        wgpu::Buffer field;
+        wgpu::BindGroup group;
+    };
+    std::array<Binding, 3> samples;
     unsigned width = 0, height = 0;
 
     [[nodiscard]] std::uint64_t bytes() const {

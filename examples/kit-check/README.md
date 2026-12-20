@@ -10,7 +10,7 @@ node examples/kit-check/check.mjs --options out/options-win
 node examples/kit-check/check.mjs --options --web out/kit-check-web/player out/options-web
 ```
 
-Each permitted pair draws eight frames. Inspect the skinning, cutout, glass, light and shade in the PNGs. The automatic check rejects flat or empty images. The prepared profile case switches the map size, coverage and cascade fit and tries an invalid selection. For the larger field list run the `engine-raster-options-tests` CTest. Edit `engine/device/raster-options.def` and run `node tools/raster-options.mjs --write` when adding a setting.
+The fixture pairs fog, ambient occlusion, screen reflections, indirect surfaces, cascades, terrain and material lobes. Each permitted pair draws eight frames. Lobed cases draw plain materials on frames 2 and 3 and then restore transmission. The standalone lobe check grades the packed colour and scalar channels against sphere references. Inspect the skinning, cutout, glass, light and shade in the PNGs. The automatic check rejects flat or empty images. The prepared profile case switches the map size, coverage and cascade fit and tries an invalid selection. For the larger field list run the `engine-raster-options-tests` CTest. Edit `engine/device/raster-options.def` and run `node tools/raster-options.mjs --write` when adding a setting.
 
 ## Indirect light
 

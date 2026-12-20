@@ -130,7 +130,7 @@ These are refused when the pipeline is created, naming both settings:
 | `screenReflections` with `sampleCutouts`, `jointFiltering` or `differentialMotion` | Those programs do not read the pyramid |
 | `screenReflections` with `directionalRefinement` or a compact or hard `pageFilter` while `shadowPages` is set | Those page programs have no reflecting variant |
 | `screenReflections` with `Quality::ambientOcclusion` (the message says to turn one off) | No program both traces and applies the occlusion field yet, and the field must darken the environment fallback once and leave the traced reflection alone, which is not yet checked |
-| `screenReflections` with `Quality::lobes` (the message names both and says to turn one off) | Material lobes use 14 sampled textures and all 4 bind groups on WebGPU, so the reflection history would take 16 of the 16 a stage allows, and lobed surfaces have no reflecting variant |
+| `screenReflections` with `Quality::lobes` (the message names both and says to turn one off) | Lobed surfaces have no reflecting variant. The packed layout saves two texture bindings, but edits can still require the independent layout |
 
 ### Ambient occlusion
 

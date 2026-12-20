@@ -157,7 +157,7 @@ The program is a [host surface shader](shaders.md) staged under the reserved nam
 2. Before each run of one material, bind that material's layers: on WebGPU bind group 2 (`TerrainLayerSet::group(material)`) with a pipeline layout of its own group 0, the material layout and `TerrainLayerSet::layout`; on D3D12 point the `MAPS` root table (t10 to t14) at `TerrainLayerSet::first(material)` in the heap the pass uses.
 3. On D3D12, if the pass uses its own descriptor heap, write the layer views into its reserved prefix with `TerrainLayerSet::views`, again after every `setTerrainLayers`.
 4. Depth-only passes need nothing: the page program compiles without the layer resources.
-5. After each run, give bind group 2 and the `MAPS` table back to the pass's own binding, or have each program bind its own before its draws. The lobed program (`Quality::lobes`) reads the scene-colour copy in the same slots, so a lobed or glass draw after a layered run would read the layers: on WebGPU an incompatible group 2 fails validation, and on D3D12 glass shows a layer texture. The camera pass at 1 and 4 samples, the transmissive pass and render targets restore it; kit-check's lobe steps on terrain fail without it on both backends.
+5. After each run, give bind group 2 and the `MAPS` table back to the pass's own binding, or have each program bind its own before its draws. On WebGPU each lobed draw binds its maps in group 2. Binding 18 in group 0 holds the scene copy. On D3D12 the camera and transmissive passes restore the scene copy after layered runs. Run `kit-check --lobes` in both draw orders.
 
 ## Cost
 

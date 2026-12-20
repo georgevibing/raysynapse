@@ -634,7 +634,7 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     const Prepared* wire, gpu::FrameStats::Pass* stats) const {
+                     const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed) const {
     pass.SetVertexBuffer(0, vertices);
     pass.SetIndexBuffer(indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
@@ -651,8 +651,8 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
                 active = side;
             }
             pass.SetBindGroup(1, m.maps);
-            if (m.lobes)
-                pass.SetBindGroup(3, m.lobes);
+            if (lobed)
+                pass.SetBindGroup(2, m.lobes);
         },
         [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
             if (active == 2)

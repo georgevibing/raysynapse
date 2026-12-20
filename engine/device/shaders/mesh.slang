@@ -19,21 +19,35 @@ float4 vertexColor(float4 packed) {
 #include "lobes.slang"
 // MaterialLobes maps, bound per material. Missing maps are white, or for the direction
 // (1, 0.5, 1): the factors then draw unchanged.
-[[vk::binding(0,3)]] Texture2D<float4> transmissionMap : register(t0,space2);
-[[vk::binding(1,3)]] Texture2D<float4> sheenColourMap : register(t1,space2);
-[[vk::binding(2,3)]] Texture2D<float4> sheenRoughnessMap : register(t2,space2);
-[[vk::binding(3,3)]] Texture2D<float4> anisotropyMap : register(t3,space2);
-[[vk::binding(4,3)]] Texture2D<float4> specularMap : register(t4,space2);
-[[vk::binding(5,3)]] Texture2D<float4> specularColourMap : register(t5,space2);
+[[vk::binding(0,2)]] Texture2D<float4> transmissionMap : register(t0,space2);
+[[vk::binding(1,2)]] Texture2D<float4> sheenColourMap : register(t1,space2);
+#ifdef LOBE_PACKED
+[[vk::binding(2,2)]] Texture2D<float4> anisotropyMap : register(t2,space2);
+[[vk::binding(3,2)]] Texture2D<float4> specularColourMap : register(t3,space2);
+#else
+[[vk::binding(2,2)]] Texture2D<float4> sheenRoughnessMap : register(t2,space2);
+[[vk::binding(3,2)]] Texture2D<float4> anisotropyMap : register(t3,space2);
+[[vk::binding(4,2)]] Texture2D<float4> specularMap : register(t4,space2);
+[[vk::binding(5,2)]] Texture2D<float4> specularColourMap : register(t5,space2);
+#endif
 // Factors times maps as glTF defines them. The glTF anisotropy direction (red, green in the
 // tangent frame) turns detail.xy, and blue scales its strength. Mirrored by
 // render::lobes::sampled.
 void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
     l.transmission*=transmissionMap.Sample(wrap,uv).r;
+#ifdef LOBE_PACKED
+    float4 sheen=sheenColourMap.Sample(wrap,uv);
+    float4 spec=specularColourMap.Sample(wrap,uv);
+    l.sheen*=sheen.rgb;
+    l.sheenRough*=sheen.a;
+    l.specular*=spec.a;
+    l.specColour*=spec.rgb;
+#else
     l.sheen*=sheenColourMap.Sample(wrap,uv).rgb;
     l.sheenRough*=sheenRoughnessMap.Sample(wrap,uv).a;
     l.specular*=specularMap.Sample(wrap,uv).a;
     l.specColour*=specularColourMap.Sample(wrap,uv).rgb;
+#endif
     float3 turn=anisotropyMap.Sample(wrap,uv).rgb;
     float2 d=turn.xy*2-1;
     d=dot(d,d)>1e-8 ? d*rsqrt(dot(d,d)) : float2(1,0);

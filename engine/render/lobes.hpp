@@ -47,7 +47,7 @@ struct MaterialLobes {
     // multiplied into the factors as glTF does: transmission by red, sheen colour by RGB
     // (sRGB), sheen roughness by alpha, specular by alpha, specular colour by RGB (sRGB), and
     // anisotropy by blue with red and green as a tangent-space direction (linear, 0.5 is 0).
-    // Quality::lobes binds six more textures per material for them. Shadows use the factors.
+    // Quality::lobes binds four packed or six independent maps. Shadows use the factors.
     int transmissionMap = -1, sheenColourMap = -1, sheenRoughnessMap = -1, anisotropyMap = -1,
         specularMap = -1, specularColourMap = -1;
 

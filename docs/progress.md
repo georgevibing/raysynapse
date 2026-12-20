@@ -2,6 +2,12 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Pack compatible lobe maps
+
+**20 December 2026 · adoption P1.2 · `cf1a20d` with WebGPU binding changes.** Run `kit-check --lobes` against the D3D12 reference, then `--options` on both players. The 243 images per player passed the lobe checks, including the swapped channels, the turned direction and the opaque and transparent runs over terrain. The 17 option images per player matched the previous hashes exactly. Forcing a 2×1 colour and 1×1 scalar on the terrain pair and switching layouts twice during the cascade pair kept all 17 hashes. Device CTests passed for every mip, missing maps and fallback selection. The WebGPU layouts now use three groups. With pages, the packed one uses 12 sampled textures. The independent one uses 14. They both fit, but the extra shader programs and packed copies cost space. Reflection and indirect variants remain unsupported for lobed surfaces. Next measure the upload overhead with many distinct maps.
+
+The first merged recipe harness requested a prepared profile on the one-profile cascade example. Both players refused it. Limiting selection to the quality example restored all 26 recipes on each player, including the yard spawn and trigger. With the yard, `./dev check --all --json` reported two pixels beyond two codes, matching the count seen when the yard landed. The wall edge at (640,142) differed by 28 codes and a crate at (540,185) by 25. The 0.5% acceptance limit is unchanged. The plain starter with no level remains the separate off control. Both District frame-60 images matched their earlier hashes.
+
 ## Switch prepared material lobes
 
 **20 December 2026 · adoption P1.2 · `557da95` integrated with `e06b9db`.** Both device CTests passed, including 2,926 pairs over 77 fields and calls with 86 direct exclusions. On the RTX 4090, `kit-check --options` drew 16 of 21 feature pairs and a separate prepared profile on D3D12 with debug enabled and in Chromium WebGPU. The glass panel switched to stock material for two of eight frames. Lobes with fog, occlusion, cascades or a separate layered terrain drew. The existing three exclusions and lobes with indirect surfaces or screen reflections failed by name. No validation errors. The eight-frame test checks populated frames and call order. Repeat the lobe reference check after changing bindings.

@@ -566,7 +566,6 @@ class RecipeHarness final : public host::Game {
         : config(cfg), content(c), world(std::make_unique<host::World>(c)), hud(c),
           pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), cfg, quality())),
           loadFont(loadFonts.add(host::readFile(c / "fonts/NotoSans.ttf"))) {
-        raster::select(*pipeline);
         if (mode == "change-quality-slow-device") raster::select(*pipeline);
         if (mode == "sun-shadow-cascades") enableSunCascades(*pipeline, 4, 80.f);
         if (mode == "picture-on-screen") badgeTex = loadBadgeTexture(*world, *pipeline);

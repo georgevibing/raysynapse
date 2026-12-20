@@ -31,7 +31,7 @@ struct Image {
 struct SurfaceMaterial {
     wgpu::BindGroup maps;
     bool doubleSided;
-    wgpu::BindGroup lobes; // Quality::lobes: the six MaterialLobes maps, group 3.
+    wgpu::BindGroup lobes; // Quality::lobes: packed or independent maps, group 2.
 };
 // A render pipeline the browser compiles in the background, so the page keeps running and
 // several compile at once. Reading one that is not ready compiles it at that moment, which
@@ -195,7 +195,7 @@ class ScenePass {
     void writeFrame(std::span<const std::byte> uniforms, std::span<const render::Instance> items);
     void updateWires(const std::vector<bool>& selected);
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-              const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr) const;
+              const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr, bool lobed = false) const;
     wgpu::Limits limits; // The device's.
 
   private:
