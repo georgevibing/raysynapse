@@ -18,6 +18,7 @@ struct OcclusionFrame {
     float4 temporal;    // Jitter change in UV (xy), history usable (z), accumulate (w).
     float4 control;     // Slices, steps, noise frame, farthest sample in pixels.
     float4 depth;       // Key of a depth value: x * depth + y. Clear depth (z).
+    float4 eye;         // The eye in the world.
 };
 [[vk::binding(0,0)]] ConstantBuffer<OcclusionFrame> occlusion : register(b0);
 #ifdef FOUR_SAMPLES
@@ -52,7 +53,8 @@ float3 positionAt(float2 pixel,float z) {
 float depthClamped(int2 p) { return depthAt(clamp(p,int2(0,0),extent()-1)); }
 
 // Depth at continuous pixel coordinates: bilinear where the four pixels around lie on one
-// plane, else the nearest pixel. ambient-occlusion.hpp, coplanar and OcclusionImage::surface.
+// plane, else the nearest pixel, and the sky where one of the four is the sky.
+// ambient-occlusion.hpp, coplanar and OcclusionImage::surface.
 float surfaceDepth(float2 pixel) {
     float2 t=pixel-.5, base=floor(t), f=t-base;
     float nearest=depthClamped(int2(floor(pixel)));
@@ -60,7 +62,7 @@ float surfaceDepth(float2 pixel) {
     bool plane=true;
     [unroll] for(int i=0;i<4;++i) {
         z[i]=depthClamped(int2(base)+int2(i&1,i>>1));
-        plane=plane && !isSky(z[i]);
+        if(isSky(z[i])) return occlusion.depth.z;
         k[i]=depthKey(z[i]);
     }
     float lo=min(min(k[0],k[1]),min(k[2],k[3])), hi=max(max(k[0],k[1]),max(k[2],k[3]));
@@ -184,6 +186,37 @@ float3 decodeNormal(uint bits) {
     if(n.z<0.) n.xy=(1.-abs(n.yx))*float2(n.x>=0.?1.:-1.,n.y>=0.?1.:-1.);
     return normalize(n);
 }
+// The inverse of a general 4 x 4 matrix, by cofactors.
+float4x4 inverseOf(float4x4 m) {
+    float4x4 r;
+    [unroll] for(int i=0;i<4;++i)
+        [unroll] for(int j=0;j<4;++j) {
+            float3x3 minor;
+            [unroll] for(int a=0,ra=0;a<4;++a) {
+                if(a==j) continue;
+                [unroll] for(int b=0,cb=0;b<4;++b) {
+                    if(b==i) continue;
+                    minor[ra][cb]=m[a][b];
+                    ++cb;
+                }
+                ++ra;
+            }
+            r[i][j]=(((i+j)&1)!=0?-1.:1.)*determinant(minor);
+        }
+    float det=dot(float4(m[0][0],m[0][1],m[0][2],m[0][3]),float4(r[0][0],r[1][0],r[2][0],r[3][0]));
+    return r/det;
+}
+// The header after the field: see ambient-occlusion.hpp, occlusionHeader.
+void writeHeader(uint at) {
+    float4x4 project=inverseOf(occlusion.unproject);
+    [unroll] for(int r=0;r<4;++r)
+        [unroll] for(int c=0;c<4;++c)
+            field[at+uint(r*4+c)]=asuint(project[r][c]);
+    [unroll] for(int k=0;k<3;++k) {
+        field[at+16u+uint(k)]=asuint(occlusion.eye[k]);
+        field[at+19u+uint(k)]=asuint(occlusion.forward[k]);
+    }
+}
 uint packField(float visibility,uint frames,float depth) {
     uint v=uint(round(saturate(visibility)*4095.));
     return (v<<4u)|min(frames,15u)|(f32tof16(min(depth,65504.))<<16u);
@@ -194,6 +227,7 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
     int2 px=int2(id.xy);
     int2 size=extent();
     if(any(px>=size)) return;
+    if(all(px==0)) writeHeader(uint(size.x)*uint(size.y));
     uint index=uint(px.y)*uint(size.x)+uint(px.x);
     float z=depthAt(px);
     if(isSky(z)) {

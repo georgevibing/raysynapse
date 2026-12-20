@@ -54,20 +54,22 @@ class OcclusionPass {
     // Before the camera pass of a view. Allocates the view's buffers on first use or a new size.
     // Returns the camera pass constant.
     glm::vec4 prepare(unsigned slot, unsigned width, unsigned height, const gpu::AmbientOcclusion& settings, bool cut,
-                      const gpu::detail::OcclusionCamera& camera, bool accumulate) {
+                      bool reset, const gpu::detail::OcclusionCamera& camera, bool accumulate) {
         auto& view = views.at(slot);
-        step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
+        step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
         if (!step.run)
             return glm::vec4(0);
         if (view.width != width || view.height != height) {
             release(slot);
             const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage, .size = uint64_t(width) * height * 4};
             view.raw = gpu.CreateBuffer(&desc);
+            const wgpu::BufferDescriptor fieldDesc{.usage = wgpu::BufferUsage::Storage,
+                                                   .size = desc.size + gpu::detail::occlusionHeader * 4};
             for (auto& field : view.fields)
-                field = gpu.CreateBuffer(&desc);
+                field = gpu.CreateBuffer(&fieldDesc);
             view.width = width;
             view.height = height;
-            step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
+            step = gpu::detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
         }
         return gpu::detail::occlusionConstant(step, settings, width, height);
     }
@@ -125,7 +127,7 @@ class OcclusionPass {
     }
     [[nodiscard]] uint64_t bytes(unsigned slot) const {
         const auto& view = views.at(slot);
-        return view.raw ? uint64_t(view.width) * view.height * 12 : 0;
+        return view.raw ? uint64_t(view.width) * view.height * 12 + 2 * gpu::detail::occlusionHeader * 4 : 0;
     }
 
   private:

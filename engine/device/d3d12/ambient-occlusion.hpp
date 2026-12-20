@@ -42,10 +42,9 @@ class OcclusionPass {
     // Before the camera pass of a view. Allocates the view's buffers on first use or a new
     // size; replacing buffers drains the GPU. Returns the camera pass constant.
     glm::vec4 prepare(Context& context, UINT slot, UINT width, UINT height, const AmbientOcclusion& settings,
-                      bool cut,
-                      const detail::OcclusionCamera& camera, bool accumulate) {
+                      bool cut, bool reset, const detail::OcclusionCamera& camera, bool accumulate) {
         auto& view = views.at(slot);
-        step = detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
+        step = detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
         if (!step.run)
             return glm::vec4(0);
         if (view.width != width || view.height != height) {
@@ -56,12 +55,12 @@ class OcclusionPass {
             view.raw = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                       L"Ambient occlusion horizons", uav);
             for (auto& field : view.fields)
-                field = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                field = context.buffer(bytes + detail::occlusionHeader * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                        L"Ambient occlusion field", uav);
             view.width = width;
             view.height = height;
             view.track = {};
-            step = detail::occlusionStep(view.track, settings, width, height, cut, camera, accumulate);
+            step = detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
         }
         return detail::occlusionConstant(step, settings, width, height);
     }
@@ -72,6 +71,7 @@ class OcclusionPass {
     }
     [[nodiscard]] bool running() const { return step.run; }
     [[nodiscard]] bool history() const { return step.history; }
+    [[nodiscard]] bool reprojecting() const { return step.reproject; }
 
     // After the camera pass, with its depth in DEPTH_WRITE and motion readable by pixel
     // shaders. Leaves both as it found them. Rebinds nothing of the caller's.
@@ -121,7 +121,7 @@ class OcclusionPass {
     // Bytes held for a view.
     [[nodiscard]] UINT64 bytes(UINT slot) const {
         const auto& view = views.at(slot);
-        return view.raw ? UINT64(view.width) * view.height * 12 : 0;
+        return view.raw ? UINT64(view.width) * view.height * 12 + 2 * detail::occlusionHeader * 4 : 0;
     }
 
   private:

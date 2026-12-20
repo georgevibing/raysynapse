@@ -70,21 +70,38 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #endif
 #define OCCLUSION_APPLY 1
 // The view's ambient occlusion from the last frame (ambient-occlusion.slang, FILTER).
-// frame.occlusion: x strength, or 0 with no usable field; zw its width and height.
+// frame.occlusion: x strength, or 0 with no usable field; y 1 where the renderer reset the
+// motion; zw the field's width and height.
 [[vk::binding(12,0)]] StructuredBuffer<uint> occlusionField : register(t5,space1);
 // Jimenez et al. 2016, equation 10, per channel. ambient-occlusion.hpp, multiBounce.
 float3 occlusionBounce(float v,float3 albedo) {
     float3 a=2.0404*albedo-.3324, b=-4.7951*albedo+.6417, c=2.7552*albedo+.6903;
     return min(1.,max(float3(v,v,v),((v*a+b)*v+c)*v));
 }
+float occlusionHeader(uint at) { return asfloat(occlusionField[at]); }
 // Reproject the surface into the last frame's field. Pixels whose stored depth does not
 // match, or that were off the screen, keep their light: a revealed surface is never dark.
-float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo) {
-    float depth=previous.w;
-    if(!(depth>1e-6)) return 1.;
-    float2 uv=projectUV(float4(previous.xyz,parallel?1.:depth));
-    if(any(uv<0.) || any(uv>1.)) return 1.;
+// After a reset of the renderer every motion is zero, so the field's own camera (its
+// header) finds the point instead. That holds for still geometry; a moving object meets
+// the depth test.
+float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,float3 position) {
     float2 size=frame.occlusion.zw;
+    float depth=previous.w;
+    float2 uv=projectUV(float4(previous.xyz,parallel?1.:depth));
+    [branch] if(frame.occlusion.y>0.) {
+        uint at=uint(size.x)*uint(size.y);
+        float4x4 project;
+        [unroll] for(int r=0;r<4;++r)
+            [unroll] for(int c=0;c<4;++c)
+                project[r][c]=occlusionHeader(at+uint(r*4+c));
+        float3 eye=float3(occlusionHeader(at+16u),occlusionHeader(at+17u),occlusionHeader(at+18u));
+        float3 forward=float3(occlusionHeader(at+19u),occlusionHeader(at+20u),occlusionHeader(at+21u));
+        float3 relative=position-eye;
+        uv=projectUV(mul(project,float4(relative,1)));
+        depth=dot(relative,forward);
+    }
+    if(!(depth>1e-6)) return 1.;
+    if(any(uv<0.) || any(uv>1.)) return 1.;
     float2 t=uv*size-.5, base=floor(t), f=t-base;
     float tolerance=max(.02*depth,2.*slope);
     float kept=0., value=0.;
@@ -97,7 +114,24 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo) {
             value+=w*float((packed>>4u)&4095u)/4095.;
         }
     }
-    if(!(kept>.01)) return 1.;
+    [branch] if(!(kept>.01)) {
+        // All four belong to another surface, as where 4 x samples put an object's depth in
+        // a pixel the floor also covers. The texel of the 3 x 3 around with the closest
+        // depth decides, if it is close enough.
+        int2 centre=int2(floor(uv*size));
+        float closest=tolerance;
+        [unroll] for(int i=0;i<9;++i) {
+            int2 q=clamp(centre+int2(i%3-1,i/3-1),int2(0,0),int2(size)-1);
+            uint packed=occlusionField[uint(q.y)*uint(size.x)+uint(q.x)];
+            float miss=abs(f16tof32(packed>>16u)-depth);
+            if(miss<=closest) {
+                closest=miss;
+                kept=1.;
+                value=float((packed>>4u)&4095u)/4095.;
+            }
+        }
+        if(!(kept>0.)) return 1.;
+    }
     return lerp(float3(1,1,1),occlusionBounce(value/kept,saturate(albedo)),frame.occlusion.x);
 }
 #endif
@@ -403,7 +437,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // Ambient, bounce, environment and probe light only. Direct, local and emitted light stay.
     float3 occluded=1.;
     [branch] if(frame.occlusion.x>0.) {
-        occluded=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb);
+        occluded=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
         diffuse*=occluded;
         exposedBounce*=occluded;
     }

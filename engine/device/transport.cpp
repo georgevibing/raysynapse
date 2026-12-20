@@ -511,8 +511,6 @@ void validateQuality(const Quality& quality) {
             refuse("Quality::alternateRaster");
         if (quality.differentialMotion)
             refuse("Quality::differentialMotion");
-        if (quality.computeBend)
-            refuse("Quality::computeBend");
         if (quality.jointFiltering)
             refuse("Quality::jointFiltering");
         if (quality.materialMaps)

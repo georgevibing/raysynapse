@@ -172,6 +172,10 @@ void constantsMatchTheCamera() {
         const float expected = parallel ? axial : 1 / axial;
         expect(std::abs(key - expected) < 1e-3f * expected, "depth key");
         expect(f.depth.z == 1, "clear depth");
+        expect(glm::vec3(f.eye) == eye, "eye for the header");
+        // The header's matrix is the inverse of unproject: eye-relative positions to clip space.
+        const glm::vec4 again = glm::inverse(f.unproject) * glm::vec4(world - eye, 1);
+        expect(glm::length(glm::vec2(again) / again.w - glm::vec2(clip) / clip.w) < 1e-4f, "header projection");
         expect(occlusionFrame(vp, eye, {}, 1600, 900, {.enabled = true}, true, true, 5, true).depth.z == 0,
                "reversed clear depth");
     }
@@ -183,19 +187,30 @@ void history() {
     const AmbientOcclusion on{.enabled = true};
     const OcclusionCamera at{{0, 1.7f, 0}, {0, 0, -1}};
     OcclusionTrack track;
-    auto step = occlusionStep(track, on, 64, 32, false, at, true);
+    auto step = occlusionStep(track, on, 64, 32, false, false, at, true);
     expect(step.run && !step.apply, "first frame: run, apply nothing");
     occlusionRecorded(track, on, 64, 32, step);
-    step = occlusionStep(track, on, 64, 32, false, {{.1f, 1.7f, 0}, glm::normalize(glm::vec3(.1f, 0, -1))}, true);
-    expect(step.apply && step.history && step.read != step.write, "walking keeps the field");
-    expect(!occlusionStep(track, on, 64, 32, true, at, true).apply, "a cut drops it");
-    expect(!occlusionStep(track, on, 64, 33, false, at, true).apply, "a new size drops it");
-    expect(!occlusionStep(track, {.enabled = true, .radius = 1}, 64, 32, false, at, true).apply, "new settings drop it");
-    expect(!occlusionStep(track, on, 64, 32, false, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply, "a jump drops it");
-    expect(!occlusionStep(track, on, 64, 32, false, {at.eye, {1, 0, 0}}, true).apply, "a turn drops it");
-    step = occlusionStep(track, on, 64, 32, false, at, false);
+    const OcclusionCamera walked{{.1f, 1.7f, 0}, glm::normalize(glm::vec3(.1f, 0, -1))};
+    step = occlusionStep(track, on, 64, 32, false, false, walked, true);
+    expect(step.apply && step.history && !step.reproject && step.read != step.write, "walking keeps the field");
+    expect(occlusionConstant(step, on, 64, 32) == glm::vec4(1, 0, 64, 32), "constant with motion");
+    // The renderer reset its motion (a lens or effects change): apply through the field's
+    // camera, blend nothing.
+    step = occlusionStep(track, on, 64, 32, false, true, walked, true);
+    expect(step.apply && !step.history && step.reproject, "a reset applies through the header without history");
+    expect(occlusionConstant(step, on, 64, 32) == glm::vec4(1, 1, 64, 32), "constant of a reset");
+    expect(!occlusionStep(track, on, 64, 32, true, false, at, true).apply, "a cut drops it");
+    expect(!occlusionStep(track, on, 64, 32, true, true, at, true).apply, "a cut with a reset drops it");
+    expect(!occlusionStep(track, on, 64, 33, false, false, at, true).apply, "a new size drops it");
+    expect(!occlusionStep(track, {.enabled = true, .radius = 1}, 64, 32, false, false, at, true).apply,
+           "new settings drop it");
+    expect(!occlusionStep(track, on, 64, 32, false, false, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply, "a jump drops it");
+    expect(!occlusionStep(track, on, 64, 32, false, true, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply,
+           "a jump with a reset drops it");
+    expect(!occlusionStep(track, on, 64, 32, false, false, {at.eye, {1, 0, 0}}, true).apply, "a turn drops it");
+    step = occlusionStep(track, on, 64, 32, false, false, at, false);
     expect(step.apply && !step.history, "single sampling applies without blending");
-    expect(!occlusionStep(track, {}, 64, 32, false, at, true).run, "off runs nothing");
+    expect(!occlusionStep(track, {}, 64, 32, false, false, at, true).run, "off runs nothing");
     const auto camera = occlusionCamera(glm::inverse(glm::perspectiveRH_ZO(.9f, 2.f, .1f, 50.f) *
                                                      glm::lookAtRH(glm::vec3(1, 2, 3), glm::vec3(1, 2, 2), {0, 1, 0})),
                                         {1, 2, 3});
@@ -245,10 +260,11 @@ void openPlane() {
                             edge = std::min(edge, occlusionKernel(far, x, y + row, .5, tier.slices, tier.steps,
                                                                   occlusionNoise(cell % 4, cell / 4, 0, false),
                                                                   occlusionReach * far.height));
-        // Parked: the rows beside the sky darken at 5 degrees. Reported, not required.
-        // docs/ambient-occlusion.md, limits.
+        // A sample whose footprint touches the sky is skipped, as one off the screen is.
         std::printf("ambient-occlusion: open plane at %.0f degrees, beside the sky: least visibility %.4f\n", grazing,
                     edge);
+        expect(edge >= .99, "open plane at " + std::to_string(grazing) + " degrees beside the sky: visibility " +
+                                std::to_string(edge));
     }
 }
 

@@ -1123,7 +1123,7 @@ struct Pipeline::Impl {
         if (occlusion.ready())
             frame.occlusion = occlusion.prepare(
                 context, outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                packet.exposureCut || (offscreen && !views->drawn[packet.target]),
+                packet.exposureCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         auto& list = slot.begin(context, frame, packet.instances);
         if (offscreen)
@@ -1320,7 +1320,7 @@ struct Pipeline::Impl {
                              *surface(*raster, MOTION, offscreen).Get(),
                              detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
                                                     viewWidth, viewHeight, effects.ambientOcclusion,
-                                                    occlusion.history(), accumulate, unsigned(frame.temporal.y), reverse),
+                                                    occlusion.history(), occlusion.history(), unsigned(frame.temporal.y), reverse),
                              effects.ambientOcclusion);
             list.SetDescriptorHeaps(1, heaps);
         }

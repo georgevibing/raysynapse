@@ -760,7 +760,7 @@ struct Pipeline::Impl final : MapScene {
         if (occlusion.ready())
             uniforms.occlusion = occlusion.prepare(
                 outputSlot, viewWidth, viewHeight, effects.ambientOcclusion,
-                packet.exposureCut || (target && !display.rendered[packet.target]),
+                packet.exposureCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool occluding = occlusion.ready() && occlusion.running();
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
@@ -850,7 +850,7 @@ struct Pipeline::Impl final : MapScene {
                              detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
                                                     glm::vec2(uniforms.jitter.z, uniforms.jitter.w), viewWidth,
                                                     viewHeight, effects.ambientOcclusion, occlusion.history(),
-                                                    accumulate, unsigned(uniforms.temporal.y), reverse),
+                                                    occlusion.history(), unsigned(uniforms.temporal.y), reverse),
                              effects.ambientOcclusion);
         pass("Temporal resolve", images.resolve[images.write], linear ? linearTarget : output,
              images.history[images.write].view, {},

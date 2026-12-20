@@ -62,8 +62,13 @@ struct alignas(16) OcclusionFrame {
     glm::vec4 temporal;  // Jitter change since the last frame in UV (xy), history usable (z), accumulate (w).
     glm::vec4 control;   // Slices, steps, noise frame, farthest sample in pixels.
     glm::vec4 depth;     // Inverse axial depth (axial if parallel) = x * depth value + y. Clear depth in z.
+    glm::vec4 eye;       // The eye in the world. FILTER copies it into the field's header.
 };
-static_assert(sizeof(OcclusionFrame) == 176);
+static_assert(sizeof(OcclusionFrame) == 192);
+// After a view's field of width * height values: the matrix from eye-relative positions to
+// the clip space its depth was drawn in (16 floats), the eye (3) and forward (3). The camera
+// pass reprojects with it when the renderer reset its motion. ambient-occlusion.slang, FILTER.
+inline constexpr unsigned occlusionHeader = 32;
 
 // viewProjection is the jittered matrix the depth was drawn with, reversed or not.
 inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 eye, glm::vec2 jitterChange,
@@ -96,6 +101,7 @@ inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 
     }
     const double scale = (key[1] - key[0]) / (z[1] - z[0]);
     f.depth = {float(scale), float(key[0] - scale * z[0]), reverse ? 0.f : 1.f, 0};
+    f.eye = {eye, 0};
     return f;
 }
 
@@ -119,18 +125,23 @@ struct OcclusionTrack {
     bool valid = false;
 };
 struct OcclusionStep {
-    bool run = false;     // Record the passes this frame.
-    bool apply = false;   // The camera pass reads last frame's field.
-    bool history = false; // The filter blends last frame's field.
+    bool run = false;       // Record the passes this frame.
+    bool apply = false;     // The camera pass reads last frame's field.
+    bool history = false;   // The filter blends last frame's field. Also rotates the noise.
+    bool reproject = false; // The camera pass finds the field through its header, not the motion.
     unsigned read = 0, write = 0;
     OcclusionCamera camera{}; // Of this frame.
 };
 // A cut, a new size, new settings or a jump of the camera start again: no occlusion for one
-// frame, never stale. A jump uses render::CutPolicy's default limits. Changes of lighting or
-// other effects keep the field: it depends on depth alone. `cut` is the host's
+// frame, never stale. A jump uses render::CutPolicy's default limits. `cut` is the host's
 // ViewInput::cut, the first frame of a view or a resize, as Packet::exposureCut has it.
+// `reset` is the renderer's FrameView::reset: it also follows a change of lens or effects,
+// and it sets every motion of the frame to zero. Then the field applies through the camera
+// it was drawn with, which holds for still geometry, and nothing blends: each frame shows
+// its own spatially filtered field.
 inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
-                                   unsigned height, bool cut, const OcclusionCamera& camera, bool accumulate) {
+                                   unsigned height, bool cut, bool reset, const OcclusionCamera& camera,
+                                   bool accumulate) {
     if (!settings.enabled)
         return {};
     constexpr float translation = .25f, directionCosine = .94f;
@@ -138,17 +149,19 @@ inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcc
                        glm::dot(camera.forward, track.camera.forward) >= directionCosine;
     const bool same = track.valid && track.settings == settings && track.width == width &&
                       track.height == height && !cut && still;
-    return {true, same, same && accumulate, track.parity, 1 - track.parity, camera};
+    return {true, same, same && accumulate && !reset, same && reset, track.parity, 1 - track.parity, camera};
 }
 // After the passes are recorded.
 inline void occlusionRecorded(OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
                               unsigned height, const OcclusionStep& step) {
     track = {settings, step.camera, width, height, step.write, track.frames + 1, true};
 }
-// The camera pass constant: strength while last frame's field applies, field size.
+// The camera pass constant: strength while last frame's field applies, 1 to reproject
+// through the field's header, field size.
 inline glm::vec4 occlusionConstant(const OcclusionStep& step, const AmbientOcclusion& settings, unsigned width,
                                    unsigned height) {
-    return step.apply ? glm::vec4(settings.strength, 0, float(width), float(height)) : glm::vec4(0);
+    return step.apply ? glm::vec4(settings.strength, step.reproject ? 1.f : 0.f, float(width), float(height))
+                      : glm::vec4(0);
 }
 
 // Jimenez et al. 2016, equation 10: multiple bounces from surfaces of the same albedo.
@@ -240,7 +253,9 @@ struct OcclusionImage {
     // the inverse depth (or the depth, if parallel) is affine on the screen, so bilinear
     // interpolation is exact there. Where the four pixels around do not lie on one plane,
     // at an edge or a crease, the nearest pixel decides. Off its centre that depth puts the
-    // point above or below a grazing surface: see docs/ambient-occlusion.md, limits.
+    // point above or below a grazing surface: see docs/ambient-occlusion.md, limits. Where
+    // one of the four is the sky nothing is known, as off the screen: on a grazing floor
+    // the nearest depth would lift the point above the floor beside the horizon.
     [[nodiscard]] std::optional<double> surface(glm::dvec2 pixel) const {
         const glm::dvec2 t = pixel - .5, base = glm::floor(t), f = t - base;
         const auto& nearest = at(int(std::floor(pixel.x)), int(std::floor(pixel.y)));
@@ -251,7 +266,7 @@ struct OcclusionImage {
         for (int i = 0; i < 4; ++i) {
             const auto& q = at(int(base.x) + (i & 1), int(base.y) + (i >> 1));
             if (!q)
-                return nearestDepth();
+                return std::nullopt;
             value[i] = parallel ? axial(*q) : 1 / axial(*q);
         }
         if (!coplanar(value))
