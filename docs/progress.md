@@ -134,6 +134,21 @@ No step between two regions was visible on these routes.
 
 **Next check.** Run both games and the tier replay on D3D12.
 
+## Keep reducing a mesh with a few difficult places
+
+22 December 2026 · P2.3 · CPU tool · Windows, MSVC
+
+**Outcome.** [`generateLods`](lod.md) gave up on a whole level when a single thin part strayed past the error limit. It now holds such places still and reduces the rest. The limit itself is unchanged and still measured for every original position.
+
+| Check, `c28ecd2` against this change | Result |
+|---|---|
+| Wavy sheet with needles, target 1152 triangles, error limit 0.002 | 1734 → 1151 triangles |
+| 20 synthetic meshes, triangles in the coarsest level | Never more than before |
+| Needle tips in every level | Kept |
+| New case in [the tests](../engine/render/lod-tests.cpp) with the old header | Fails, as it should |
+
+**Limits.** A level may take up to 12 attempts, so a difficult mesh takes longer to generate. Generation is an offline step.
+
 ## Switch presets on Windows without spare images
 
 21 December 2026 · P4.1 · Starter · RTX 4090, Windows D3D12

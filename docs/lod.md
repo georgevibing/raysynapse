@@ -107,7 +107,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 ## Limits
 
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
-- **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. Pole fans and points where several seams meet also stay fixed.
+- **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. So do scans whose faces were never joined. Join them in your modelling tool first. Pole fans and points where several seams meet also stay fixed.
 - **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. Shadows use the level chosen by the camera.
 - **Cutout textures have no coverage test.** Compare foliage and fences before using a coarse level.
 - **Skinned meshes are measured in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.

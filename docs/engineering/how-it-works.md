@@ -707,7 +707,7 @@ Guide: [Draw distant meshes with fewer triangles](../lod.md).
 
 **Generation.** Generation collapses edges in order of [quadric error](https://www.cs.cmu.edu/~garland/Papers/quadrics.pdf) and reuses existing vertices, so attributes are never averaged. Extra planes hold borders, seams and material boundaries in place. A collapse is rejected if it changes topology, turns a face too far, folds UVs or empties a section. Triangles with two corners at the same position appear only in level 0.
 
-**Measuring the error.** After each level, the code measures the distance from every original position to nearby simplified faces. It retries twice with a tighter limit before giving up. The [tests](../../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
+**Measuring the error.** After each level, the code measures the distance from every original position to nearby simplified faces. When at most one position in fifty strays past the limit, it restores the previous level, holds the faces around those positions still and tries again, so a few thin parts do not stop the rest of a mesh. When more stray, or holding them blocks the level, it retries up to twice with a tighter cost limit before giving up. The [tests](../../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
 
 ## Culling
 

@@ -182,7 +182,8 @@ struct Work {
     bool lockBorders = false, guarded = false;
 
     std::vector<std::uint32_t> ringStart, ring, fill, mark, seen, killed;
-    std::vector<std::uint8_t> locked, constraints, dirty;
+    std::vector<std::uint8_t> locked, constraints, dirty, pinned;
+    std::vector<std::uint32_t> strays; // Positions the last measure() found beyond its limit.
     std::vector<std::array<std::uint32_t, 2>> neighbor;
     std::vector<Edge> edges;
     std::vector<Candidate> candidates;
@@ -307,8 +308,21 @@ struct Work {
                     edgePlane(edges[e].tri, a, b);
         }
         for (std::size_t p = 0; p < count; ++p)
-            if (constraints[p] != 0 && constraints[p] != 2)
+            if ((constraints[p] != 0 && constraints[p] != 2) || pinned[p])
                 locked[p] = 1;
+    }
+
+    // Keep the surface around every stray as it is in this state, which was within the limit.
+    // Call it on the restored state, so that only the places that failed stop shrinking.
+    void pin() {
+        rings();
+        for (auto x : strays) {
+            const auto p = pos[find(posVertex[x])];
+            pinned[p] = 1;
+            for (auto t : around(p))
+                for (std::uint32_t c = 0; c < 3; ++c)
+                    pinned[place(t, c)] = 1;
+        }
     }
 
     [[nodiscard]] bool movable(std::uint32_t from, std::uint32_t to) const {
@@ -504,9 +518,11 @@ struct Work {
     // the vertices it absorbed. Walk over adjacent triangles while they get
     // closer. The walk stays on the connected surface, so a nearby unrelated
     // sheet never hides a deviation, and every stop is an upper bound on the
-    // distance to the level. Vertices within the current maximum need no walk.
-    double measure() {
+    // distance to the level. Vertices within the limit and the current maximum
+    // need no walk.
+    double measure(double limit) {
         rings();
+        strays.clear();
         double worst = 0;
         for (auto x : usedPositions) {
             double best = std::numeric_limits<double>::infinity();
@@ -527,13 +543,15 @@ struct Work {
             visit(pos[find(posVertex[x])]);
             if (nearest == none)
                 return best; // No surface represents this vertex. Reject the level.
-            for (bool closer = true; closer && best > worst;) {
+            for (bool closer = true; closer && best > (std::min)(worst, limit);) {
                 closer = false;
                 const std::array corners{place(nearest, 0), place(nearest, 1), place(nearest, 2)};
                 for (auto p : corners)
                     if (visit(p))
                         closer = true;
             }
+            if (best > limit)
+                strays.push_back(x);
             worst = (std::max)(worst, best);
         }
         return worst;
@@ -708,6 +726,7 @@ struct Work {
             q.area += area;
         }
     }
+    w.pinned.assign(positions, 0);
     w.mark.assign(positions, 0);
     w.seen.assign(positions, 0);
     w.topology(true);
@@ -727,20 +746,33 @@ struct Work {
         bool accepted = false;
         double error = 0, guard = limit;
         LodStop failure = LodStop::noProgress;
-        for (int attempt = 0; attempt < 3 && !accepted; ++attempt, guard *= .25) {
-            if (attempt)
-                state = saved;
+        // A level can fail in a few places only. Hold those still and let the rest shrink. When many
+        // places fail, or holding them blocks the level, the cost limit is too loose for all of them.
+        const auto held = w.pinned;
+        for (int attempt = 0, tighter = 0; attempt < 12 && !accepted; ++attempt) {
             for (int round = 0; round < 256 && state.alive > target; ++round)
                 if (!w.pass(target, guard))
                     break;
             // Round the 10% up so a tiny mesh cannot pass without any change.
-            if (state.alive > target && state.alive + (current + 9) / 10 > current) {
-                failure = attempt || w.guarded ? LodStop::errorLimit : LodStop::noProgress;
-                break;
+            const bool enough = state.alive <= target || state.alive + (current + 9) / 10 <= current;
+            if (enough) {
+                error = w.measure(limit);
+                accepted = error <= limit;
             }
-            error = w.measure();
-            accepted = error <= limit;
-            failure = LodStop::errorLimit;
+            if (accepted)
+                break;
+            failure = enough || attempt || w.guarded ? LodStop::errorLimit : LodStop::noProgress;
+            const bool local = enough && w.strays.size() * 50 <= w.usedPositions.size();
+            state = saved;
+            if (local) {
+                w.pin();
+                continue;
+            }
+            const bool pins = w.pinned != held;
+            w.pinned = held;
+            if ((!enough && !pins) || ++tighter > 2)
+                break;
+            guard *= .25;
         }
         if (!accepted) {
             state = saved;
