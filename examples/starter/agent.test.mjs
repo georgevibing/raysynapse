@@ -918,7 +918,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
     frame: 121, elapsedSeconds: 2.01666667, quality: 'high', locale: 'en-US',
-    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionProbe: false, receiverHistory: false, fog: true, textureFormats: 'srgb8', temporal: 'stock', internalSize: { width: 1280, height: 720 } },
+    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionPlane: null, reflectionProbe: false, receiverHistory: false, fog: true, textureFormats: 'srgb8', temporal: 'stock', internalSize: { width: 1280, height: 720 } },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },
@@ -951,6 +951,21 @@ test('cli-output.schema.json validates complete success shapes for every command
     sampleState.rendering.reflectionTechnique = technique;
     assert.deepEqual(validateSchema(sampleState, stateSchema), []);
   }
+  sampleState.rendering.reflectionTechnique = 'planar';
+  for (const plane of [0, 7]) {
+    sampleState.rendering.reflectionPlane = plane;
+    assert.deepEqual(validateSchema(sampleState, stateSchema), []);
+  }
+  for (const plane of [null, -1, 1.5, 4294967295]) {
+    sampleState.rendering.reflectionPlane = plane;
+    assert(validateSchema(sampleState, stateSchema).length, 'reject a missing or invalid plane index');
+  }
+  sampleState.rendering.reflectionTechnique = 'screen';
+  sampleState.rendering.reflectionPlane = 0;
+  assert(validateSchema(sampleState, stateSchema).length, 'screen did not use a plane');
+  delete sampleState.rendering.reflectionPlane;
+  assert(validateSchema(sampleState, stateSchema).length, 'require the reflection plane field');
+  sampleState.rendering.reflectionPlane = null;
   delete sampleState.rendering.reflectionTechnique;
   assert(validateSchema(sampleState, stateSchema).length, 'require the active reflection technique');
   sampleState.rendering.reflectionTechnique = 'automatic';

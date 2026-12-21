@@ -9,6 +9,8 @@ struct ReflectionConstants {
     float4 currentEye;     // w 1 for orthographic projection.
     float4 currentForward;
     uint4 viewport;        // xy active scene dimensions, zw output dimensions.
+    float4 plane, center, tangent, bitangent;
+    float4 mirror;          // xy active dimensions, inverse exposure, strength.
 };
 [[vk::binding(2,0)]] Texture2D<float4> reflectHistory : register(t2);
 [[vk::binding(3,0)]] Texture2D<float4> reflectPyramid : register(t3);
@@ -259,7 +261,11 @@ float4 reflectRay(float3 origin,float3 direction,float2 extent,float dither,uint
     // premultiplied with coverage.
     float level=clamp(log2(max(1.,spread*hit.lengthPixels)),0.,reflection.march.w);
     float4 full=float4(reflectHistory.SampleLevel(reflectClamp,uv,0).rgb,1);
-    float4 coarse=reflectPyramid.SampleLevel(reflectClamp,uv,max(0.,level-1));
+    // Blend levels explicitly. Two trilinear samplers can assign different
+    // weights at the same fractional LOD, most visibly on brushed metal.
+    float lod=max(0.,level-1.);
+    float4 coarse=lerp(reflectPyramid.SampleLevel(reflectClamp,uv,floor(lod)),
+                       reflectPyramid.SampleLevel(reflectClamp,uv,ceil(lod)),frac(lod));
     float4 c=level<1 ? lerp(full,coarse,level) : coarse;
     float w=fade*hit.confidence*saturate(c.a);
     return float4(c.rgb/max(c.a,1e-4)*w,w);

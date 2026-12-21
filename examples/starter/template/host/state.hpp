@@ -261,6 +261,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     const auto reflection = game.renderer().reflectionState();
     out += ",\"reflectionTechnique\":";
     appendJsonString(out, engine::gpu::reflectionName(reflection.technique));
+    out += ",\"reflectionPlane\":";
+    out += reflection.plane == UINT32_MAX ? "null" : std::to_string(reflection.plane);
     out += ",\"reflectionProbe\":";
     out += reflection.probe ? "true" : "false";
     out += ",\"fog\":";

@@ -1,12 +1,12 @@
 # Screen-space reflections
 
-A glass lens can transmit the scene while the polished floor reflects it. On D3D12 and WebGPU, a glossy surface first sees the previous image. Off screen it can still show a baked lamp in a [room probe](local-probes.md). A moving lamp can disappear.
+A moving lamp can leave the screen and stay in a polished floor. Supply the floor as a rectangle for a mirrored view. A glass lens can transmit the scene in the same build. Both players can fall back to a screen trace, a [room probe](local-probes.md) and the sky.
 
 ## Turn it on
 
 **Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
-Try `.3f` for Paving in the yard. The legacy Ground in `host/world.hpp` appears only without a level. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
+This first setup uses the screen alone. Try `.3f` for Paving in the yard. The legacy Ground in `host/world.hpp` appears only without a level. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
 ### In your own loop
 
@@ -25,6 +25,10 @@ Reserve the effect when you create the pipeline. Choose its strength each frame.
 
 engine::gpu::Quality q{.photometric = true};
 q.screenReflections = true;
+const engine::gpu::ReflectionPlane floor[]{
+    {.center = {0, 0, 0}, .halfExtent = {14, 14}, .maxRoughness = .35f}
+};
+q.reflectionPlanes = floor;
 engine::gpu::Pipeline pipeline(scene, config, q);
 
 engine::gpu::Effects fx;
@@ -35,6 +39,8 @@ pipeline.draw(view, light, fx);
 auto active = pipeline.reflectionState();
 auto name = engine::gpu::reflectionName(active.technique);
 ```
+
+The pipeline copies the rectangles during construction. Each centre and pair of positive half extents is in metres. The front normal defaults to +Y and the first axis to +X. Supply perpendicular unit vectors in `normal` and `tangent` for a wall. The other axis is their cross product. Both the rectangle and the view must allow the material's roughness.
 
 ### Settings
 
@@ -51,13 +57,13 @@ Set the last five fields on `fx.screenReflections`.
 
 ### Ambient occlusion
 
-To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects environment reflections. A reflected object already carries the shade at its own surface.
+To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects environment reflections. A screen hit already carries the shade at its own surface. The mirrored camera reuses the shadows and lights without another contact-shade pass.
 
 For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_indirect_light(my_game)`, reserve `q.indirectSurfaces` and supply the panels. If you use the diffuse grid, stage that grid last.
 
 ### Check it
 
-The [starter replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with glass, contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. Reflections still read the previous image at output size.
+Run `node examples/starter/review/tier.mjs ../my-game --compose` from the renderer root with a fresh starter. The [replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with glass, contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. The mirrored floor draws the current scene. The screen trace reads the previous image at output size.
 
 After a draw, `pipeline.temporalState().technique` tells you which history fits. The starter reports `rendering.temporal` as `supersampled` with the larger history or `shared` with output-sized history. Fine lines can look softer on the fallback. Reflections remain enabled in both cases.
 
@@ -67,26 +73,27 @@ Each window or render target reserves about 13.3 bytes per output pixel, or 26.4
 
 ### Tiers
 
-**Shared screen trace.** Both players need a photometric raster pipeline. At High, [Meridian exceeded the GPU budget and District exceeded the CPU budget](progress.md#cost-in-the-games). Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.screenReflections = false`.
+**Shared screen trace.** Both players need a photometric raster pipeline. At High, [Meridian took about 1.4 ms GPU](progress.md#final-reflection-budgets) and District exceeded the CPU budget. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
 
-**Enhanced geometry.** Inline rays need ray queries and an acceleration structure. Shared triangle traversal needs the visible scene and its off-camera blockers in memory. Neither is selectable. Both add preparation and traversal costs. Even on a ray-tracing adapter, `automatic` draws the shared screen trace. It loses moving objects outside the image. See the [cost comparison](progress.md#reflect-a-lamp-beyond-the-screen).
+**Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. The cap is 128 MiB per view. At 1080p High the [median GPU cost ranged from 0.56 to 1.46 ms](progress.md#final-reflection-budgets). District still exceeded 0.30 ms CPU and WebGPU allocates pass handles. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
 
 ## Limits
 
+- **Moving sources.** Curved glossy surfaces and the screen fallback still lose moving objects that leave the screen. A plane needs matching flat geometry. A roughness map or a hidden draw can still cost a mirrored view.
 - **Off screen.** Set `q.environment` for the sky, `q.probeEnvironment` for a room bake of the same size, and `fx.probes` for the box. A miss shows the corrected room inside the box and the sky outside. A bake contains only the light captured at bake time.
-- **Glass.** The front layer reflects at its own depth. The transmitted background can change brightness when the lamp is lit. A single result cannot represent every pane of stacked glass. Surface shaders can supply a normal and roughness too.
+- **Glass.** The glass and the floor behind it reflect at their own depths. A lit lens can show bright flecks while moving. With a parallel camera the glass keeps the room or sky. The mirrored camera draws a glass object as an opaque surface. It cannot show transmission through stacked panes. Surface shaders can supply a normal and roughness too.
 - **Thin objects.** The screen can hide a back face. The size estimate can still miss a long, narrow object. A stable mirror traces more accurately than a jittered view.
-- **Rough surfaces can show diagonal grain.** Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+- **Rough surfaces.** The screen trace can show diagonal grain. A mirrored view can show steps along a soft reflection as the object moves. Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
 
-The [Meridian comparison](progress.md#reflect-a-lamp-beyond-the-screen) still exceeds the cross-player limit. Choose the `glass` build when matching the lens takes priority.
+In [Meridian](progress.md#keep-the-lamp-in-the-floor) the lit lens still differs from the ray reference. Choose the `glass` build to isolate transmission.
 
 ### Read the result
 
-After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. The shared tier reports `screen`, even when a pixel falls back to the room or sky. Use `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;` to force this path. With the effect disabled the technique is `off`. A rejected request leaves the previous state intact. Prepare a replacement pipeline before releasing the old one.
+After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. A mirrored view reports `planar` and a zero-based `plane` index. With no mirror the index is `UINT32_MAX`. The shared tier reports `screen`, even when a pixel falls back to the room or sky. Use `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;` to force this path. With the effect disabled the technique is `off`. A rejected request leaves the previous state intact. Prepare a replacement pipeline before releasing the old one.
 
 ### One frame late
 
-A moving object's reflection follows one frame behind. A cut, resize or reset of shared temporal history leaves the view with the environment reflection for one frame while the next source is prepared.
+On the screen path a moving object's reflection follows one frame behind. A cut, resize or reset of shared temporal history leaves the view with the environment reflection for one frame while the next source is prepared.
 
 ### Fog
 
@@ -98,6 +105,7 @@ Use a photometric raster pipeline. Leave `atmosphere` and `alternateRaster` off.
 
 ## When it fails
 
+- **The plane stays on `screen`.** Check the normal faces the camera, the receiver is inside the rectangle, quality is at least Medium and both roughness limits exceed the material value. A smaller view may fit when a larger one does not.
 - **A shader is missing.** Check the staging calls on your executable target and rebuild.
 - **Creation names two settings.** Remove the conflicting reservation from every tier, then create the pipeline again.
 - **A draw throws `std::invalid_argument`.** Give the named field a finite value within its [range](#settings). If the message says `Effects::screenReflections requires Quality::screenReflections`, restore `fx.screenReflections = {}` or reserve the pass at creation. The last valid frame remains available. Retry the draw with corrected settings.

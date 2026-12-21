@@ -49,6 +49,26 @@ The game and test host choose history size per view. Inspect `technique` in `tem
 
 For a separate composition test, configure and rebuild the kit on each API with `-DKIT_CHECK_TEMPORAL_EFFECTS=ON` and run the existing `--options` and `--exposure` checks below in fresh folders. The selected pairs and their controls ask for 67% and test the submitted technique. The atmosphere controls exercise one and four scene samples. Keep the switch off for the ordinary full-size checks.
 
+### Native spatial reference on Windows
+
+Measure what the wire chart can retain without temporal reconstruction. From the renderer root, use a separate D3D12 build, the usual kit dependencies and two fresh capture directories. The capture waits for readback on every frame. Keep it separate from timing.
+
+```powershell
+cmake -S examples/kit-check -B out/ceiling-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_TEMPORAL_CEILING=ON -DKIT_CHECK_CEILING_GRID=16
+cmake --build out/ceiling-build --target kit-check
+out\ceiling-build\player\kit-check.exe out/ceiling-raw --temporal --debug
+node examples/kit-check/temporal-ceiling.mjs out/ceiling-raw out/ceiling-display
+node examples/kit-check/check.mjs --temporal --gates out/ceiling-display
+$env:KIT_CHECK_TEMPORAL_CEILING_CAPTURE = 'out/ceiling-display'
+node --test examples/kit-check/temporal-ceiling.test.mjs
+```
+
+In `temporal-samples.json`, each `ceiling` step draws every tick with a regular grid of unjittered samples per output pixel. The example uses 16 × 16. Repeat with `-DKIT_CHECK_CEILING_GRID=8` for the default 64-sample comparison. Two full 16 × 16 render targets exceed the combined memory budget. Those two target checks draw the left and right halves separately on the same sample grid. Each half still draws both views in the paired check.
+
+The automatic sequence replays the measured gain from the same tick of its single-sample control. The [display filter](temporal-ceiling.mjs) averages linear light before Reinhard and sRGB, producing 320 × 180 PNGs except during the three smaller resize frames. The original 8× and 16× stills and turning-light images remain independent scorer inputs. The history-weight walk still runs on the temporal pipeline. Its spatial colour counterpart is saved separately.
+
+Read `ceiling.json` for the [original scorer](temporal.mjs) results, including the motion ratio against the one-sample control. `ratio4` uses the same ceiling with the four-sample control. Compare still captures with `still-ceiling-1x-119.png`. A missed gate returns a nonzero status and keeps the scores and frames. If the manifest is missing, verify that the build has only the ceiling reference enabled. Use a standard build for ordinary player comparisons.
+
 ### AMD FSR 2.2.1 reference on Windows
 
 Use a separate Ninja build from an x64 Visual Studio developer prompt. Install the normal kit dependencies, put `slangc` and the Windows SDK's `fxc` on PATH and enable the D3D12 debug layer. The [test build](fsr.cmake) downloads a [pinned archive](../../NOTICES.md#optional-windows-test-dependency), runs its Windows shader compiler and builds the API and Direct3D 12 backend from source. Use a new capture directory.
@@ -243,7 +263,17 @@ The `-nofog` twins of the stability, pan, target and resize shots draw the same 
 
 ## Screen-space reflections
 
-`kit-check <new folder> --reflections [--debug]` draws 205 shots of [screen-space reflections](../../docs/reflections.md) from [reflect.hpp](reflect.hpp) and writes `reflections.json`. `node examples/kit-check/check.mjs --reflections <folder>` runs [reflect.mjs](reflect.mjs) on them. In the browser use `--reflections --web <player folder> <new folder>`; the run fails on any WebGPU error. Measured shots read `Effects::measurement` exposed radiance with single sampling. The limits were fixed before the first run and every check has a control that must fail.
+Use [the same fixtures](reflect.hpp) to compare [screen-space reflections and mirrored views](../../docs/reflections.md). From a Windows developer prompt, give each player a new capture folder. Set `KIT_CHECK_REFLECTION_REFERENCE` to a separate directory of ray-traced PNGs of the same size, camera, light and ticks (`crossing-0.png` through `crossing-40.png` and `room-dark.png`). Leave it unset for a partial check that skips the ray comparisons.
+
+```bat
+set KIT_CHECK_REFLECTION_REFERENCE=out\reference\ideal
+out\kit-check\player\kit-check.exe out/reflect-win --reflections --debug
+node examples/kit-check/check.mjs --reflections out/reflect-win
+node examples/kit-check/check.mjs --reflections --web out/kit-check-web/player out/reflect-web
+node --test examples/kit-check/reflect.test.mjs
+```
+
+Keep the D3D12 debug log and browser adapter and error output. Check each folder's `reflections.json` for the expected shots. The [grader](reflect.mjs) writes `reflections-results.json` with individual measurements and failed controls. Compare `crossing-results.json` and `plane-crossing-results.json` for the same lamp and worst tick with each technique. To regrade the browser frames, use `node examples/kit-check/check.mjs --reflections out/reflect-web`. A missed limit or an ineffective negative control returns a nonzero status. Measured shots read `Effects::measurement` exposed radiance with single sampling.
 
 - Mirror. An unlit post on a metal floor at roughness 0.05: the reflection's edges within 1 px of the post mirrored in the floor, row by row, at 1× and 4×, with an environment, in a grazing perspective view, in the frozen orthographic view (whose lower rows see no floor, [limits](../../docs/reflections.md#limits)), on the rows of that view where the floor is drawn, and in a steeper orthographic view added after the first run; its value the post times the split-sum weight within 3%; and never above the post times Schlick's Fresnel. Controls: the reference 2 px aside, half strength, 0.9 of Schlick. The original shallow parallel view still misses rows behind the camera. See the [trial log](../../docs/progress.md#reflect-a-lamp-beyond-the-screen).
 - Rough. At roughness 0.4 the reflection's edge is 1.5 times wider far from contact than near it in a single frame; settled, the post's reflection has one maximum across its width (no rise after a fall above 10% of the peak); and over 30 temporal frames the per-pixel deviation's 99th percentile is at most 1.5 SDR codes. Controls: the mirror floor, two posts side by side, and a cut every frame.
@@ -262,7 +292,16 @@ The `-nofog` twins of the stability, pan, target and resize shots draw the same 
 - Room. A wall outside the camera must keep the reflected patch within two luminance codes above a dark ray reference. The sky through the open wall must be at least 32 codes brighter.
 - Refusals. Each refused combination throws naming both settings, and the next valid draw works.
 
-Set `KIT_CHECK_REFLECTION_REFERENCE` to a separate directory of ray-traced PNGs of the same size, camera, light and ticks (`crossing-0.png` through `crossing-40.png` and `room-dark.png`). The checker writes `crossing-results.json` with each aligned reading and the worst tick. Without the reference it reports the probe and edge checks and skips the two comparisons that require rays. Run `node --test examples/kit-check/reflect.test.mjs` to check the pass and fail controls.
+### Mirrored views
+
+The `plane-` shots supply a bounded rectangle in `Quality::reflectionPlanes`. The fixture checks `reflectionState()` after the draw and fails if the active technique or plane index differs from the expected one. Use the same camera and limits as the screen shots.
+
+- Inspect `plane-mirror` and `plane-mirror-4x` row by row to the point of contact. The post must stay within one pixel of its analytic image. Check the five samples across the edge in `plane-split` for a gap. The `plane-edge` check requires colour within 3%.
+- Compare the floor under `plane-emitter` against `plane-sphere`. A tiny source filtered in the primary camera must reflect exactly like the same mesh without the filter. An empty floor must break this match. The invalid distance after `plane-mirror` must preserve the reported target, technique, probe and plane.
+- In `plane-window`, a clear pane with refractive index 1 and zero specular strength must transmit the floor reflection on the first frame. The `plane-through` check allows 3% error at the middle of the reflected post. The half-strength control `plane-window-half` must fail.
+- Compare `plane-under` with `plane-clear`. The submerged post must leave no changed pixels. The visible post in `plane-mirror` must break that match. The sky in `plane-empty` must agree with `empty-off` within one code. Inspect `plane-thin` and `plane-block` on the side mirror for leaks.
+- Follow `plane-crossing-0` through `plane-crossing-40`, including all 19 hidden poses from tick 22. Inspect `plane-ball` for lag and trails. Check `plane-rough`, `plane-rough-settled` and the 30 `plane-noise-` frames for softening away from contact without a moving pattern.
+- `plane-force` requests the screen path. `plane-away` moves the rectangle out of view. Each must match `mirror` exactly. `plane-low` and `plane-matte` must also report the screen path. If these cases select a plane, check the tier, projected rectangle and roughness threshold before comparing images.
 
 Build with `-DKIT_CHECK_COST=ON` and run `kit-check --reflections-cost` for the indicative D3D12 cost per tier.
 

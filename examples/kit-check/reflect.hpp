@@ -6,6 +6,7 @@
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/materials/probes.hpp>
+#include <engine/render/emitter.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
@@ -82,7 +83,7 @@ constexpr float ballRadius = .3f, ballStep = .04f; // Metres per frame: 2.4 m/s 
 constexpr unsigned ballFrames = 40;
 
 struct Check {
-    enum Config { plain, env, msaa, fogged, off, room, lamp, cutout, integrated, motion, compact, hard, refine, configs };
+    enum Config { plain, env, msaa, fogged, off, room, lamp, cutout, integrated, motion, compact, hard, refine, plane, plane4, planeEnv, planeSide, partial, clipped, forced, through, configs };
     struct Shot {
         std::string name;
         Config config;
@@ -91,7 +92,7 @@ struct Check {
     render::Scene scene;
     unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
              thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0, block = 0,
-             blockMirrored = 0, twin = 0, interior = 0, mapped = 0;
+             blockMirrored = 0, twin = 0, interior = 0, mapped = 0, pane = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -183,6 +184,11 @@ struct Check {
         interior = unsigned(b.mesh(b.geometry(render::plane(14, 4)), unlit("Interior", wallColour),
                                    at({0, 2, 0})).index());
 #ifndef KIT_CHECK_SSSR
+        render::Material clear{.name = "Window", .roughness = .05f};
+        clear.lobes.transmission = 1;
+        clear.lobes.ior = 1;
+        clear.lobes.specular = 0;
+        pane = unsigned(b.mesh(b.geometry(render::plane(3, 3)), b.material(clear), at({0, 1, 4})).index());
         // A flat tangent-space map selects the mapped integral, even though
         // its analytic reflected colour is the same as the plain mirror.
         const auto normal = b.texture({"Flat normal", 1, 1, 1, render::Format::rgba8, {128, 128, 255, 255}});
@@ -235,6 +241,27 @@ struct Check {
         q.differentialMotion = config == motion;
         if (config == fogged)
             q.fogTile = 8;
+#ifndef KIT_CHECK_SSSR
+        gpu::ReflectionPlane surface{.center = {0, 0, -5}, .halfExtent = {20, 20}, .maxRoughness = .5f};
+        q.lobes = config == through;
+        if (config == planeSide)
+            surface = {.center = {-1.5f, 3, -5}, .normal = {1, 0, 0}, .tangent = {0, 0, 1},
+                       .halfExtent = {15, 3}};
+        if (config == partial) {
+            surface.center.x = -10;
+            surface.halfExtent.x = 10;
+        }
+        if (config == clipped)
+            surface.center = {0, 0, 100};
+        if (config == plane4)
+            q.sceneSamples = 4;
+        if (config == planeEnv)
+            q.environment = &sky;
+        if (config == forced)
+            q.reflectionTechnique = gpu::ReflectionTechnique::screen;
+        if (config >= plane)
+            q.reflectionPlanes = {&surface, 1};
+#endif
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
 #ifndef __EMSCRIPTEN__
         std::cout << "reflection adapter " << pipeline->adapter() << std::endl;
@@ -301,6 +328,30 @@ struct Check {
     void draw(size_t i) {
         use(shots.at(i).config);
         shots[i].draw(*this);
+#ifndef KIT_CHECK_SSSR
+        if (shots[i].config >= plane && shots[i].config != configs) {
+            const auto state = pipeline->reflectionState();
+            const auto& name = shots[i].name;
+            const bool fallback = current == clipped || current == forced ||
+                                  name == "plane-low" || name == "plane-matte";
+            if (state.technique != (fallback ? gpu::ReflectionTechnique::screen : gpu::ReflectionTechnique::planar) ||
+                state.plane != (fallback ? UINT32_MAX : 0u))
+                throw std::runtime_error(name + ": wrong plane or technique");
+            if (name == "plane-mirror") {
+                auto invalid = effects(true);
+                invalid.screenReflections.maxDistance = 0;
+                try {
+                    pipeline->draw(single(view()), dark(), invalid);
+                    throw std::runtime_error("Accepted invalid reflection distance");
+                } catch (const std::invalid_argument&) {
+                    const auto kept = pipeline->reflectionState();
+                    if (kept.technique != state.technique || kept.plane != state.plane ||
+                        kept.target != state.target || kept.probe != state.probe)
+                        throw std::runtime_error("Rejected draw changed the last reflection state");
+                }
+            }
+        }
+#endif
     }
     std::string describe() const {
         std::string s = R"({"width":)" + std::to_string(width) + R"(,"height":)" + std::to_string(height) +
@@ -891,6 +942,117 @@ inline void Check::makeShots() {
     });
     record(R"({"kind":"pixels","check":"room-distant","shot":"room-distant","other":"room-open","rows":[0,540],"maximum":2,"control":false})");
     record(R"({"kind":"pixels","check":"room-distant","shot":"room-dark","other":"room-open","rows":[0,540],"maximum":2,"control":true})");
+#endif
+
+#ifndef KIT_CHECK_SSSR
+    // Reuse the frozen camera paths and negative controls. Check the original screen
+    // technique separately, including the identical shot with a plane forced off.
+    const auto repeat = [&](const std::string& name, Config config = plane) {
+        const auto i = std::ranges::find(shots, name, &Shot::name);
+        if (i == shots.end())
+            throw std::logic_error("Missing reflection fixture " + name);
+        add("plane-" + name, config, i->draw);
+    };
+    for (const char* name : {"mirror", "mirror-half", "rough", "rough-settled", "rough-two", "ball"})
+        repeat(name);
+    for (unsigned tick = 0; tick <= 40; ++tick)
+        repeat("crossing-" + std::to_string(tick));
+    repeat("mirror-4x", plane4);
+    // The primary camera can enlarge a tiny emitter using screen coordinates.
+    // The virtual camera must rasterize its geometry at the reflected position.
+    for (bool filter : {false, true}) {
+        add(filter ? "plane-emitter" : "plane-sphere", plane, [filter](Check& c) {
+            struct Footprint : render::ScenePolicy {
+                unsigned draw;
+                glm::vec3 center;
+                float radius;
+                mutable const render::FrameView* camera = nullptr;
+                void begin(const render::FrameView& frame, const render::Frustum&) const { camera = &frame; }
+                void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+                    if (id == draw && !render::filterEmissiveSphere(style, *camera, center, radius))
+                        throw std::runtime_error("Expected a filtered sphere in the primary camera");
+                }
+            };
+            c.show({c.mirror, c.ball});
+            auto& local = c.scene.nodes[c.scene.draws[c.ball].node].local;
+            const auto saved = local;
+            const glm::vec3 center{.6f, 1.3f, 0};
+            const float radius = .018f;
+            local = glm::scale(at(center), glm::vec3(radius / ballRadius));
+            c.scene.updateWorld();
+            auto camera = single(view());
+            camera.cut = true;
+            if (filter)
+                c.pipeline->draw(camera, dark(), effects(true), Footprint{.draw = c.ball, .center = center, .radius = radius});
+            else
+                c.pipeline->draw(camera, dark(), effects(true));
+            local = saved;
+            c.scene.updateWorld();
+        });
+    }
+    record(R"({"kind":"pixels","check":"plane-footprint","shot":"plane-emitter","other":"plane-sphere","rows":[320,540],"maximum":0,"control":false})");
+    record(R"({"kind":"pixels","check":"plane-footprint","shot":"plane-emitter","other":"plane-clear","rows":[320,540],"maximum":0,"control":true})");
+    // A unit-index window with zero specular must pass the floor reflection
+    // through, even on the first frame. The half-strength control must fail.
+    for (bool control : {false, true}) {
+        const std::string name = control ? "plane-window-half" : "plane-window";
+        add(name, through, [control](Check& c) {
+            c.show({c.mirror, c.post, c.pane});
+            auto fx = effects(true);
+            fx.reflections = control ? .5f : 1.f;
+            c.settleView(single(view()), fx, 1);
+        });
+        const auto middle = floorPoint(view(), .5f * postHeight);
+        const auto colour = postColour.y * gpu::detail::reflectionWeight(
+            floorBase, .072f, cosine(view(), middle)).y;
+        record(R"({"kind":"value","check":"plane-through","shot":")" + name + R"(","px":)" +
+               px(pixel(view(), middle)) + R"(,"expected":)" + num(colour) +
+               R"(,"tolerance":0.03,"control":)" + flag(control) + "}");
+    }
+    add("plane-split", partial, [](Check& c) {
+        c.show({c.mirror, c.post});
+        c.settleView(single(view()), effects(true));
+    });
+    for (const auto* name : {"plane-split", "mirror-half"}) {
+        const auto middle = floorPoint(view(), .5f * postHeight);
+        const auto colour = postColour.y * gpu::detail::reflectionWeight(
+            floorBase, .072f, cosine(view(), middle)).y;
+        for (int x = -2; x <= 2; ++x)
+            record(R"({"kind":"value","check":"plane-edge","shot":")" + std::string(name) + R"(","px":)" +
+                   px(pixel(view(), middle) + glm::vec2(x, 0)) + R"(,"expected":)" + num(colour) +
+                   R"(,"tolerance":0.03,"control":)" + flag(std::string_view(name) == "mirror-half") + "}");
+    }
+    for (unsigned tick = 0; tick < 30; ++tick)
+        repeat("noise-" + std::to_string(tick), planeEnv);
+    repeat("thin", planeSide);
+    repeat("block", planeSide);
+    add("plane-under", plane, [](Check& c) {
+        c.show({c.mirror, c.mirrored});
+        c.settleView(single(view()), effects(true));
+    });
+    repeat("empty", planeEnv);
+    add("plane-clear", plane, [](Check& c) {
+        c.show({c.mirror});
+        c.settleView(single(view()), effects(true));
+    });
+    for (const auto& [name, config] : {std::pair{"plane-force", forced}, {"plane-away", clipped},
+                                      {"plane-low", plane}, {"plane-matte", plane}}) {
+        add(name, config, [=](Check& c) {
+            const std::string_view mode(name);
+            c.show({mode == "plane-matte" ? c.rough : c.mirror, c.post});
+            auto fx = effects(true);
+            if (mode == "plane-low")
+                fx.screenReflections.quality = gpu::ReflectionQuality::low;
+            if (mode == "plane-matte")
+                fx.screenReflections.maxRoughness = .2f;
+            c.settleView(single(view()), fx);
+        });
+    }
+    for (const auto* name : {"plane-force", "plane-away"})
+        record(R"({"kind":"pixels","check":"plane-fallback","shot":")" + std::string(name) +
+               R"(","other":"mirror","rows":[0,540],"maximum":0,"control":false})");
+    record(R"({"kind":"pixels","check":"plane-clip","shot":"plane-under","other":"plane-clear","rows":[0,540],"maximum":0,"control":false})");
+    record(R"({"kind":"pixels","check":"plane-clip","shot":"plane-mirror","other":"plane-clear","rows":[0,540],"maximum":0,"control":true})");
 #endif
 
     // Refused combinations and settings name what to change. A refused draw keeps the pipeline:

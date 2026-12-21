@@ -1,6 +1,6 @@
 #pragma once
-// The WebGPU reflection pass reads surface data before shading and builds a pyramid
-// after the resolve. Only the result texture is visible to the scene pass.
+// The WebGPU reflection pass builds the previous history's pyramid before tracing.
+// Only the result texture is visible to the scene pass.
 
 #include "../reflections.hpp"
 #include "scene-pass.hpp"
@@ -11,17 +11,30 @@
 
 namespace engine::webgpu {
 
-// New views, including replacements at the same size, start without a source.
-struct ReflectionImages {
-    engine::gpu::detail::ReflectionSource source;
-    std::uint32_t frame = 0;
-    wgpu::Texture result;
-    wgpu::TextureView reflected;
-    std::array<wgpu::BindGroup, 2> trace;
+struct ReflectionLevels {
     wgpu::Texture pyramid, depthRange;
     std::array<wgpu::BindGroup, 2> first; // From history 0 or 1 into level 0.
     std::vector<wgpu::BindGroup> reduce;  // Level k - 1 into level k.
     std::array<unsigned, 2> size{};
+    void destroy() const {
+        if (pyramid)
+            pyramid.Destroy();
+        if (depthRange)
+            depthRange.Destroy();
+    }
+};
+
+// New views, including replacements at the same size, start without a source.
+struct ReflectionImages : ReflectionLevels {
+    engine::gpu::detail::ReflectionSource source;
+    std::uint32_t frame = 0;
+    Image radiance, motion, depth;
+    wgpu::Texture result;
+    wgpu::TextureView reflected;
+    std::array<wgpu::BindGroup, 2> trace, combined;
+    unsigned frontRow = 0;
+    std::uint64_t extraBytes = 0;
+    ReflectionLevels mirror;
     // Opaque and glass groups for each AO field (or the empty binding).
     struct Binding {
         unsigned generation{};
@@ -30,12 +43,15 @@ struct ReflectionImages {
     };
     std::array<std::array<Binding, 3>, 2> samples;
     void destroy() const {
+        if (radiance.texture) {
+            radiance.texture.Destroy();
+            motion.texture.Destroy();
+            depth.texture.Destroy();
+        }
         if (result)
             result.Destroy();
-        if (pyramid)
-            pyramid.Destroy();
-        if (depthRange)
-            depthRange.Destroy();
+        mirror.destroy();
+        ReflectionLevels::destroy();
     }
 };
 
@@ -71,7 +87,9 @@ class ReflectionPass {
                 .texture = {.sampleType = TextureSampleType::UnfilterableFloat, .multisampled = samples > 1}};
         };
         const std::array traceEntries{
-            input(0), input(1),
+            input(0), input(1), input(8),
+            BindGroupLayoutEntry{.binding = 9, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
+            BindGroupLayoutEntry{.binding = 10, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
             BindGroupLayoutEntry{.binding = 2, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
             BindGroupLayoutEntry{.binding = 3, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
             BindGroupLayoutEntry{.binding = 4, .visibility = compute, .buffer = {.type = BufferBindingType::Uniform}},
@@ -101,11 +119,9 @@ class ReflectionPass {
         return std::min<unsigned>(engine::gpu::detail::reflectionLevels, std::bit_width(std::max(w, h)));
     }
 
-    // The result and the two half-size pyramids use about 13.3 bytes per output pixel.
-    ReflectionImages images(const wgpu::TextureView& surface, const wgpu::TextureView& position,
-                            const std::array<Image, 2>& history, unsigned width, unsigned height) const {
+    void prepare(ReflectionLevels& r, unsigned width, unsigned height, const wgpu::TextureView& source0,
+                 const wgpu::TextureView& source1, const wgpu::TextureView& fullSize = {}) const {
         using namespace wgpu;
-        ReflectionImages r;
         const unsigned count = levels(width, height);
         const TextureDescriptor desc{.label = "Reflection pyramid",
                                      .usage = TextureUsage::StorageBinding | TextureUsage::TextureBinding,
@@ -114,11 +130,9 @@ class ReflectionPass {
                                      .format = HDR,
                                      .mipLevelCount = count};
         r.pyramid = gpu.CreateTexture(&desc);
-        const auto all = r.pyramid.CreateView();
         auto ranges = desc;
         ranges.label = "Reflection depth bounds";
         r.depthRange = gpu.CreateTexture(&ranges);
-        const auto bounds = r.depthRange.CreateView();
         r.size = {width, height};
         struct Level {
             TextureView colour, depth;
@@ -134,20 +148,48 @@ class ReflectionPass {
             return gpu.CreateBindGroup(&group);
         };
         const auto base = level(0);
-        const TextureDescriptor result{.label = "Reflection result", .usage = desc.usage,
+        // A combined view's first reduction reads both radiance and depth from source0.
+        // Give the shader the exact output dimensions so it can exclude the lower region.
+        r.first[0] = pair({source0, fullSize ? fullSize : source0}, base);
+        if (source1)
+            r.first[1] = pair({source1, source1}, base);
+        for (unsigned k = 1; k < count; ++k)
+            r.reduce.push_back(pair(level(k - 1), level(k)));
+    }
+
+    // The result and the two half-size pyramids use about 13.3 bytes per output pixel.
+    ReflectionImages images(const wgpu::TextureView& surface, const wgpu::TextureView& position,
+                            const std::array<Image, 2>& history, unsigned width, unsigned height,
+                            const wgpu::TextureView& mirror, bool filterMirror,
+                            const wgpu::TextureView& combinedMotion) const {
+        using namespace wgpu;
+        ReflectionImages r;
+        prepare(r, width, height, history[0].view, history[1].view);
+        const auto all = r.pyramid.CreateView();
+        const auto bounds = r.depthRange.CreateView();
+        if (mirror && filterMirror) {
+            const auto size = engine::gpu::detail::mirrorExtent(width, height);
+            prepare(r.mirror, size.x, size.y, mirror, {}, combinedMotion ? surface : TextureView{});
+        }
+        const auto filtered = r.mirror.pyramid ? r.mirror.pyramid.CreateView() : all;
+        const auto distance = r.mirror.depthRange ? r.mirror.depthRange.CreateView() : bounds;
+        const TextureDescriptor result{.label = "Reflection result", .usage = TextureUsage::StorageBinding | TextureUsage::TextureBinding,
                                        .dimension = TextureDimension::e2D, .size = {width, height, 1}, .format = HDR};
         r.result = gpu.CreateTexture(&result);
         r.reflected = r.result.CreateView();
         for (unsigned i = 0; i < 2; ++i) {
             // The first pass reads colour and axial depth from the same history.
-            r.first[i] = pair({history[i].view, history[i].view}, base);
-            const std::array entries{bind(0, surface), bind(1, position), bind(2, history[1 - i].view), bind(3, all),
-                                     bind(4, uniform), bind(5, clamp), bind(6, r.reflected), bind(7, bounds)};
+            std::array entries{bind(0, surface), bind(1, position), bind(2, history[1 - i].view), bind(3, all),
+                                     bind(4, uniform), bind(5, clamp), bind(6, r.reflected), bind(7, bounds),
+                                     bind(8, mirror ? mirror : surface), bind(9, filtered), bind(10, distance)};
             const BindGroupDescriptor group{.layout = traceLayout, .entryCount = entries.size(), .entries = entries.data()};
             r.trace[i] = gpu.CreateBindGroup(&group);
+            if (combinedMotion) {
+                entries[0] = bind(0, mirror);
+                entries[1] = bind(1, combinedMotion);
+                r.combined[i] = gpu.CreateBindGroup(&group);
+            }
         }
-        for (unsigned k = 1; k < count; ++k)
-            r.reduce.push_back(pair(level(k - 1), level(k)));
         return r;
     }
 
@@ -158,16 +200,18 @@ class ReflectionPass {
         queue.WriteBuffer(uniform, 0, &values, sizeof(values));
         const wgpu::ComputePassDescriptor desc{.label = "Trace reflections"};
         auto pass = encoder.BeginComputePass(&desc);
+        // The previous resolve wrote 1 - write. A cold or cut view has no source.
+        if (values.limits.x > 0)
+            filter(pass, r, 1 - write);
+        if (values.mirror.w > 0 && r.mirror.pyramid)
+            filter(pass, r.mirror, 0);
         pass.SetPipeline(trace);
-        pass.SetBindGroup(0, r.trace[write]);
+        pass.SetBindGroup(0, values.mirror.w > 0 && r.frontRow ? r.combined[write] : r.trace[write]);
         pass.DispatchWorkgroups((width + 7) / 8, (height + 7) / 8, 1);
         pass.End();
     }
 
-    // After the resolve wrote history `written`.
-    void encode(const wgpu::CommandEncoder& encoder, const ReflectionImages& r, unsigned written) const {
-        const wgpu::ComputePassDescriptor desc{.label = "Reflection pyramid"};
-        auto pass = encoder.BeginComputePass(&desc);
+    void filter(const wgpu::ComputePassEncoder& pass, const ReflectionLevels& r, unsigned written) const {
         unsigned w = r.size[0], h = r.size[1];
         for (unsigned k = 0; k <= r.reduce.size(); ++k) {
             w = (w + 1) / 2;
@@ -176,7 +220,6 @@ class ReflectionPass {
             pass.SetBindGroup(0, k ? r.reduce[k - 1] : r.first[written]);
             pass.DispatchWorkgroups((w + 7) / 8, (h + 7) / 8, 1);
         }
-        pass.End();
     }
 
   private:

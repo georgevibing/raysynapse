@@ -76,7 +76,7 @@ Use the same capture position for both calls, or the reflections shift. Move the
 **A moving lamp or block.** Use [scene-derived diffuse light](indirect-light.md#light-a-small-scene) alongside the bake. Keep the probes for static surroundings and glossy reflections, and leave the changing light out of the bake so it counts once. Older games can keep [supplied rectangles](indirect-light.md#keep-a-supplied-panel-list) instead of the scene grid.
 
 <a id="how-it-works"></a>
-**What is on screen.** Each corner stores the mean incoming light and one direction, and each reflection ray is followed to the walls of the box. Add [screen-space reflections](reflections.md) to show visible objects in a glossy surface: where the trace finds the reflected object it replaces the box reflection, and elsewhere the box reflection stays.
+**What is on screen.** Each corner stores the mean incoming light and one direction, and each reflection ray is followed to the walls of the box. Add [reflections](reflections.md) for moving objects. A mirrored plane can keep an object outside the view. Other surfaces use the screen trace. A miss keeps the box reflection inside the room and the sky outside.
 
 ## Cost
 

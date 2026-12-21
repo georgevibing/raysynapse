@@ -22,7 +22,7 @@ function(engine_shader output directory name source entry stage)
     # explicitly staged target will build and package its grid variants.
     if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND
        NOT "-DINDIRECT_SURFACES=1" IN_LIST ARGN AND NOT "-DRAY=1" IN_LIST ARGN AND
-       NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN)
+       NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN AND NOT "-DPLAIN_MATERIAL=1" IN_LIST ARGN)
         set_property(GLOBAL PROPERTY "ENGINE_GRID_${file}" "grid-${name};${source};${entry};${stage};${ARGN}")
         set_property(GLOBAL PROPERTY "ENGINE_GRID_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
     endif()

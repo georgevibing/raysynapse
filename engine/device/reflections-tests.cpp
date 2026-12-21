@@ -1,6 +1,6 @@
 // CPU contracts for screen-space reflections: the ray march of shaders/reflections.slang against a
 // synthetic depth image of a floor, a far wall and a thin post, with analytic answers. Also the
-// fades, the cone level, the per-view source and validation.
+// fades, the cone level, the per-view source, mirrored views and validation.
 #include "reflections.hpp"
 #include <cmath>
 #include <cstdio>
@@ -35,6 +35,58 @@ template <class F> void rejects(F&& f, const char* field) {
         return;
     }
     expect(false, std::string("rejects ") + field);
+}
+
+void mirroredViews() {
+    const ReflectionState idle;
+    expect(idle.technique == ReflectionTechnique::off && idle.plane == UINT32_MAX && idle.target == UINT32_MAX,
+           "no mirror before a successful submission");
+    expect(std::string(reflectionName(ReflectionTechnique::planar)) == "planar", "name the active mirror");
+    expect(detail::mirrorExtent(1920, 1080) == glm::uvec2(1440, 810), "high reserves three quarters per axis");
+    expect(detail::mirrorExtent(5, 1) == glm::uvec2(4, 1) &&
+               detail::mirrorExtent(5, 1, ReflectionQuality::medium) == glm::uvec2(3, 1),
+           "round each dimension up, including a one-pixel side");
+    expect(detail::mirrorBytes(1920, 1080, 1) == 29542224 && detail::mirrorBytes(1920, 1080, 4) == 93312000,
+           "count colour, motion and depth, with the two mip chains only at one sample");
+    expect(!detail::canMirror(0, 1, 1) && !detail::canMirror(1, 0, 4), "an empty view has no mirror");
+    expect(detail::canMirror(1920, 1080, 4) && detail::canMirror(3840, 2160, 1) &&
+               !detail::canMirror(3840, 2160, 4),
+           "a four-sample 4K view falls back under the 128 MiB cap");
+    expect(detail::canMirror(4360, 2160, 1) && !detail::canMirror(4361, 2160, 1) &&
+               detail::canMirror(2761, 1080, 4) && !detail::canMirror(2762, 1080, 4),
+           "the next column breaks the mirror budget at one and four samples");
+
+    // A translated, oblique plane with unequal half extents. A screen-space flip
+    // or a reflection about the origin cannot fix the far corner.
+    const ReflectionPlane p{{2, -3, 4}, {.6f, .8f, 0}, {0, 0, 1}, {3, 5}, .05f};
+    detail::validatePlane(p);
+    detail::validatePlane({.maxRoughness = 1});
+    const auto reflect = detail::mirrorTransform(p);
+    const glm::vec4 corner(p.center + 3.f * p.tangent + glm::vec3(4, -3, 0), 1);
+    const glm::vec4 normal(p.normal, 0);
+    const auto above = corner + 2.f * normal, below = corner - 2.f * normal;
+    expect(glm::length(reflect * corner - corner) < 1e-5f, "a point on the edge is stationary");
+    expect(glm::length(reflect * above - below) < 1e-5f && glm::length(reflect * below - above) < 1e-5f,
+           "reflect twice to return to the original point");
+    expect(glm::length(reflect * normal + normal) < 1e-5f && std::abs(glm::determinant(reflect) + 1) < 1e-5f,
+           "reflect directions without translation and reverse winding");
+    const auto clip = detail::mirrorEquation(p);
+    expect(std::abs(glm::dot(clip, corner)) < 1e-5f && glm::dot(clip, above) > 0 && glm::dot(clip, below) < 0,
+           "clip the submerged side at the rectangle");
+
+    const auto invalid = [](ReflectionPlane bad) {
+        rejects([&] { detail::validatePlane(bad); }, "Quality::reflectionPlanes");
+    };
+    invalid({.center = {0, NAN, 0}});
+    invalid({.normal = {0, 0, 0}});
+    invalid({.normal = {0, 2, 0}});
+    invalid({.tangent = {0, 1, 0}});
+    invalid({.tangent = {NAN, 0, 0}});
+    invalid({.halfExtent = {0, 1}});
+    invalid({.halfExtent = {1, -1}});
+    invalid({.halfExtent = {1, INFINITY}});
+    for (const float v : {0.f, .049f, 1.01f, NAN})
+        invalid({.maxRoughness = v});
 }
 
 // Axis-aligned boxes and a floor plane at y = 0, traced per pixel centre into axial depth.
@@ -136,6 +188,7 @@ void wallHit(const Perspective& camera, const char* name) {
 } // namespace
 
 int main() {
+    mirroredViews();
     const glm::uvec2 size{320, 180};
     Perspective camera{{0, 1.5f, 5}, glm::normalize(glm::vec3(0, -.12f, -1)), 1.f, 16.f / 9, .1f, 200};
     wallHit(camera, "perspective");

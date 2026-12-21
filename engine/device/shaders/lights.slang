@@ -73,6 +73,11 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
     uint count=lightSet[0];
     if(count==0u) return 0;
     uint stride=lightSet[1];
+#ifdef REFLECT
+    // The light array and shadow pages are shared. The main eye's tile
+    // bounds cannot cull lights for a different eye.
+    if(frame.occlusion.y==-2.) stride=0u;
+#endif
     uint first=0u, end=(count+31u)>>5u;
     uint tile=0u, depth=0u, sampleSlice=0u;
     if(stride!=0u) {

@@ -147,7 +147,8 @@ try {
   for (const [frame, views] of [[0, [['feed', 0], ['fine', 1]]], [202, [['feed', 0], ['fast', 2]]]])
     assert.deepEqual(wet.filter(v => v.frame === frame).map(v => [v.view, v.target]), views);
   for (const view of wet) {
-    assert.equal(view.technique, 'screen', JSON.stringify(view));
+    assert(['planar', 'screen'].includes(view.technique), JSON.stringify(view));
+    assert.equal(view.plane, view.technique === 'planar' ? 0 : -1, JSON.stringify(view));
     assert.equal(view.probe, 0, 'This street has no local probe');
   }
   console.log('district wet views', wet);

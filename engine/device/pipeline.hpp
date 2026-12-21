@@ -226,6 +226,8 @@ struct Quality {
     // Optional local specular bake for Effects::probes. Borrowed during construction.
     // Supply the same dimensions as environment, which remains the distant sky.
     const materials::Environment* probeEnvironment = nullptr;
+    // Copied at construction. Automatic uses one visible rectangle per view when it fits.
+    std::span<const ReflectionPlane> reflectionPlanes{};
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -630,6 +632,10 @@ class Pipeline final {
     static constexpr unsigned diffuseEnd = triangleBegin + (12u << 20);
     struct Packet : render::FramePacket<1> {
         FieldFrame field{};
+        detail::Mirror mirror;
+        std::vector<unsigned> mirrorDraws;
+        std::vector<float> mirrorPadding;
+        bool collectMirror = false;
         TemporalState temporal{};
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
@@ -680,6 +686,10 @@ class Pipeline final {
                 invalidateMotion(id);
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
+            if (collectMirror && visible) {
+                mirrorDraws.push_back(id);
+                mirrorPadding[id] = style.padding;
+            }
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
@@ -751,6 +761,10 @@ class Pipeline final {
     bool selectResidentMaps(bool enabled);
     void prepareMaps(std::span<const MaterialMap> maps) const;
     void commitMaps(std::span<const MaterialMap> maps) noexcept;
+    std::vector<ReflectionPlane> planes;
+    void reserveMirror(Packet&, size_t count) const;
+    void prepareMirror(Packet&, const ScreenReflections&) const;
+    bool mirrorAvailable(unsigned target) const noexcept;
     void initShadows(const render::Scene&, const Quality&);
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
     void checkShaders(const render::Scene&) const;
@@ -831,6 +845,11 @@ class Pipeline final {
         checkShaders(active.source());
         const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
         auto& output = active.output();
+        output.mirror.index = UINT32_MAX;
+        output.mirrorDraws.clear();
+        output.collectMirror = !planes.empty() && effects.reflections > 0 &&
+                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface() &&
+                               effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
         const auto scale = input.sampling == render::Sampling::temporal ? temporalScale : TemporalScale::off;
         output.temporal = detail::temporalViewport(scale, w, h);
         if (input.sampling == render::Sampling::temporal)
@@ -893,6 +912,8 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
+            if (output.collectMirror)
+                prepareMirror(output, effects.screenReflections);
             active.output().hostCut = hostCut;
             active.output().effectCut = hostCut || (temporalScale != TemporalScale::off && packet.view.reset);
             if (photometric) {
@@ -911,8 +932,9 @@ class Pipeline final {
                 activeTemporal = packet.temporal;
                 const bool reflecting = screenReflections && effects.reflections > 0 &&
                                         effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-                activeReflection = {reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off,
-                                    reflecting && effects.probes.center.w > 0, target};
+                const auto technique = packet.mirror.index != UINT32_MAX ? ReflectionTechnique::planar
+                                       : reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off;
+                activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index};
                 if (activeTemporal.technique == TemporalTechnique::shared)
                     reportTemporal(activeTemporal);
                 activeDiffuseLimited = packet.diffuseLimited;
@@ -965,7 +987,7 @@ class Pipeline final {
     }
 
 
-    void chargeTemporal(RasterStorage& storage) const noexcept;
+    void chargeViewStorage(RasterStorage& storage) const noexcept;
     void reportTemporal(TemporalState& state) const noexcept;
     bool submit(const Packet& packet, const Lighting& light, const Effects& effects, FrameStats::Totals* stats);
 };

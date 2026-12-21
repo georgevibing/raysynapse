@@ -455,13 +455,18 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionProbe", "receiverHistory", "fog", "textureFormats", "temporal", "internalSize"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "receiverHistory", "fog", "textureFormats", "temporal", "internalSize"],
+          "oneOf": [
+            { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
+            { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
+          ],
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
             "ambientOcclusion": { "type": "boolean" },
             "screenReflections": { "type": "boolean" },
-            "reflectionTechnique": { "enum": ["off", "screen"] },
+            "reflectionTechnique": { "enum": ["off", "screen", "planar"] },
+            "reflectionPlane": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967294 },
             "reflectionProbe": { "type": "boolean" },
             "receiverHistory": { "type": "boolean" },
             "fog": { "type": "boolean" },

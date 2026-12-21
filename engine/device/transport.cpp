@@ -170,8 +170,80 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
     checkOverrides(maps, mapNormals.size(), [&](unsigned i) { return mapNormals[i]; });
 }
 
+void Pipeline::reserveMirror(Packet& packet, size_t count) const {
+    if (!planes.empty()) {
+        packet.mirrorDraws.reserve(count);
+        packet.mirrorPadding.resize(count);
+    }
+}
+
+void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) const {
+    auto& mirror = packet.mirror;
+    const auto bounds = [&](unsigned id) {
+        const auto& draw = shadowScene->draws[id];
+        auto box = render::worldBounds(draw.minimum, draw.maximum, packet.instances[id].world);
+        box.half += packet.mirrorPadding[id];
+        return box;
+    };
+    const auto& camera = packet.camera;
+    const render::Frustum visible(packet.view.viewProjection);
+    float nearest = camera.farClip;
+    constexpr float tolerance = .002f;
+    for (unsigned index = 0; index < planes.size(); ++index) {
+        const auto& p = planes[index];
+        const auto side = glm::cross(p.normal, p.tangent);
+        const auto extent = glm::abs(p.tangent) * p.halfExtent.x + glm::abs(side) * p.halfExtent.y;
+        const auto distance = glm::dot(camera.eye - p.center, p.normal);
+        if (distance <= 0 || distance >= nearest || !visible.intersects({p.center, extent}))
+            continue;
+        // Conservative for textured roughness, host surfaces, padded geometry and occlusion.
+        // The per-pixel check uses the actual shaded normal, roughness and rectangle.
+        const auto receiver = [&](unsigned id) {
+            const auto& inst = packet.instances[id];
+            const auto& mat = shadowScene->materials[shadowScene->draws[id].material];
+            if (inst.detail.w != 0 ||
+                (mat.orm < 0 && mat.shader < 0 && inst.surface.x >= std::min(settings.maxRoughness, p.maxRoughness)))
+                return false;
+            const auto box = bounds(id);
+            const auto delta = box.center - p.center;
+            const auto overlaps = [&](glm::vec3 axis, float radius) {
+                return std::abs(glm::dot(delta, axis)) <= glm::dot(box.half, glm::abs(axis)) + radius;
+            };
+            return overlaps(p.normal, tolerance) && overlaps(p.tangent, p.halfExtent.x) && overlaps(side, p.halfExtent.y);
+        };
+        if (std::ranges::any_of(packet.opaque, receiver) || std::ranges::any_of(packet.transparent, receiver)) {
+            nearest = distance;
+            mirror.index = index;
+            mirror.plane = p;
+        }
+    }
+    if (mirror.index == UINT32_MAX)
+        return;
+    mirror.size = detail::mirrorExtent(packet.temporal.width, packet.temporal.height, settings.quality);
+    const auto normal = mirror.plane.normal;
+    mirror.transform = detail::mirrorTransform(mirror.plane);
+    const render::Frustum reflected(packet.view.viewProjection * mirror.transform);
+    const auto eye = glm::vec3(mirror.transform * glm::vec4(camera.eye, 1));
+    const auto forward = glm::vec3(mirror.transform * glm::vec4(camera.forward, 0));
+    const auto reach = settings.maxDistance * (settings.quality == ReflectionQuality::high ? 1.f : .75f);
+    std::erase_if(packet.mirrorDraws, [&](unsigned id) {
+        const auto box = bounds(id);
+        return glm::dot(normal, box.center - mirror.plane.center) + glm::dot(glm::abs(normal), box.half) <= 0 ||
+               glm::dot(forward, box.center - eye) - glm::dot(glm::abs(forward), box.half) > reach ||
+               !reflected.intersects(box);
+    });
+}
+
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     fieldProgram = quality.field;
+    if (quality.reflectionTechnique == ReflectionTechnique::automatic && !quality.reflectionPlanes.empty()) {
+        planes.assign(quality.reflectionPlanes.begin(), quality.reflectionPlanes.end());
+        for (auto& p : planes) {
+            p.normal = glm::normalize(p.normal);
+            p.tangent = glm::normalize(p.tangent - p.normal * glm::dot(p.tangent, p.normal));
+        }
+        reserveMirror(renderer.output(), scene.draws.size());
+    }
     customResolve = quality.resolve != nullptr;
     render::checkPoser(scene, quality.skinning);
     preparedOptions = detail::rasterOptions(quality);
@@ -293,15 +365,19 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
     if (spareRaster)
         charge(*spareRaster, spareRaster->sceneSamples != activeRaster.sceneSamples,
                spareRaster->shadowResolution != activeRaster.shadowResolution);
-    if (temporalScale != TemporalScale::off)
-        chargeTemporal(out);
+    if (temporalScale != TemporalScale::off || !planes.empty())
+        chargeViewStorage(out);
     if (screenReflections)
         out.window += detail::reflectionBytes(width, height);
+    if (!planes.empty() && mirrorAvailable(UINT32_MAX))
+        out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples);
     out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
     for (const auto& target : targets) {
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
         if (screenReflections)
             out.targets += detail::reflectionBytes(target.width, target.height);
+        if (!planes.empty() && mirrorAvailable(unsigned(&target - targets.data())))
+            out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples);
     }
     return out;
 }
@@ -413,6 +489,8 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     next.reserve(list.size());
     for (size_t i = 0; i < list.size(); ++i)
         next.emplace_back(std::make_unique<View>(*shadowScene, shadowSet != nullptr, renderer.output().motion));
+    for (auto& view : next)
+        reserveMirror(view->renderer.output(), shadowScene->draws.size());
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
@@ -586,6 +664,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
                 view.restart(id);
         view.output().firstDynamic = scene.deform.firstDraw;
         view.output().motion.grow(count);
+        reserveMirror(view.output(), count);
         if (shadowSet)
             view.output().casters.resize(count);
     };
@@ -902,6 +981,10 @@ void validateQuality(const Quality& quality) {
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);
     if (quality.fogTile && (!quality.photometric || quality.tracing != Tracing::raster))
         throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
+    if (!quality.reflectionPlanes.empty() && !quality.screenReflections)
+        throw std::invalid_argument("Quality::reflectionPlanes needs Quality::screenReflections");
+    for (const auto& p : quality.reflectionPlanes)
+        validatePlane(p);
     if (quality.reflectionTechnique != ReflectionTechnique::automatic &&
         quality.reflectionTechnique != ReflectionTechnique::screen)
         throw std::invalid_argument("Quality::reflectionTechnique must be automatic or screen");

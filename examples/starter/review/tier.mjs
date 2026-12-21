@@ -29,6 +29,10 @@ edit('raster.hpp', source => {
   const setup = [
     'q.temporalScale = engine::gpu::TemporalScale::' + (native ? 'native' : 'percent67') + ';',
     'q.sceneSamples = ' + (four ? 4 : 1) + ';',
+    'static const engine::gpu::ReflectionPlane paving[]{{.center = {0, 0, 0}, .normal = {0, 1, 0},',
+    '                                                   .tangent = {1, 0, 0}, .halfExtent = {14, 14},',
+    '                                                   .maxRoughness = .35f}};',
+    'q.reflectionPlanes = paving;',
     'q.reflectionTechnique = engine::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
   ];
   return fogged.replace('80, 8, .01f}', '80, 8, .01f, true, {.enabled = true}}')
@@ -76,7 +80,9 @@ try {
     if (!compose) continue;
     assert.equal(rendering.ambientOcclusion, true);
     assert.equal(rendering.screenReflections, true);
-    assert.equal(rendering.reflectionTechnique, 'screen');
+    if (screen) assert.equal(rendering.reflectionTechnique, 'screen');
+    else assert(['planar', 'screen'].includes(rendering.reflectionTechnique));
+    assert.equal(rendering.reflectionPlane, rendering.reflectionTechnique === 'planar' ? 0 : null);
     assert.equal(rendering.reflectionProbe, false);
     assert.equal(rendering.receiverHistory, false);
     assert(['shared', 'supersampled'].includes(rendering.temporal), rendering.temporal);

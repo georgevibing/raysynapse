@@ -55,11 +55,21 @@ let raster=load('raster.hpp').replace('namespace raster {','namespace raster {\n
   .replace('if (!pipeline.hasLobes()', 'if (!returns && !pipeline.hasLobes()')
   .replace('fx.environmentScale = .6f;', 'fx.environmentScale = .32f;')
   .replace('level().autoExposure, 1.8f','level().autoExposure, .92f');
+if (mirror) raster=raster.replace('q.shaders = looks::shaders;', [
+    'q.shaders = looks::shaders;',
+    'static const engine::gpu::ReflectionPlane obsidian[]{{.center = {0, 0, -8.5f},',
+    '                                                      .normal = {0, 1, 0},',
+    '                                                      .tangent = {1, 0, 0},',
+    '                                                      .halfExtent = {8.5f, 8.5f},',
+    '                                                      .maxRoughness = .3f}};',
+    'q.reflectionPlanes = obsidian;',
+].join('\n    '));
 if (returns) raster=raster.replace('fx.indirect = fx.bounceRadius = 0;',
     'fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;');
 if (off) raster=raster.replace('output.apply(pipeline);','output.hdr = false;\n    output.apply(pipeline);');
 if (!raster.includes(table) || !raster.includes('q.indirectSurfaces = returns;') ||
     !raster.includes('const bool fixedShadowMap = returns ||') || !raster.includes('autoExposure, .92f') ||
+    (mirror && !raster.includes('q.reflectionPlanes = obsidian;')) ||
     (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('engine_stage_hud(game)'))
   throw Error('Starter settings changed. Update the Meridian overlay in create.mjs.');
 put('raster.hpp',raster);

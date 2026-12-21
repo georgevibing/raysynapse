@@ -163,6 +163,17 @@ function(engine_stage_page_filters target)
     engine_stage_shaders(${target} engine-page-filter-shaders)
 endfunction()
 
+# Keep the original camera arithmetic for Direct3D materials when no
+# reflection, local atlas or indirect surface is requested.
+function(_engine_material_camera output directory name source)
+    engine_shader(camera "${directory}" "${name}" "${source}" psScene fragment ${ARGN})
+    if(NOT EMSCRIPTEN)
+        engine_shader(plain "${directory}" "plain-${name}" "${source}" psScene fragment ${ARGN} -DPLAIN_MATERIAL=1)
+        list(APPEND camera "${plain}")
+    endif()
+    set(${output} "${camera}" PARENT_SCOPE)
+endfunction()
+
 # Compile a host's surface shader for every pass that draws it. NAME goes into
 # Quality::shaders. FILTERS lists the PageFilter programs to build, soft by default.
 # SOURCE defines materialSurface and materialColor. VERTEX also compiles its
@@ -196,20 +207,20 @@ function(engine_stage_material target)
     set(pages -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
     set(stem "material-${arg_NAME}")
     engine_shader(light "${dir}" ${stem}-light-ps "${shaders}/transport.slang" psLight fragment ${options})
-    engine_shader(scene "${dir}" ${stem}-scene-ps "${shaders}/transport.slang" psScene fragment ${options})
+    _engine_material_camera(scene "${dir}" ${stem}-scene-ps "${shaders}/transport.slang" ${options})
     engine_shader(page "${dir}" ${stem}-page-ps "${shaders}/shadow-pages.slang" psPage fragment
                   -DPAGE_CAST=1 -DMATERIAL=1 -I "${include}")
     set(files "${light}" "${scene}" "${page}")
     engine_material_vertex(files "${target}" "${dir}" "${stem}" "${arg_SOURCE}" "${include}" ${arg_VERTEX})
     foreach(filter IN LISTS arg_FILTERS)
         if(filter STREQUAL "soft")
-            engine_shader(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang" psScene fragment
+            _engine_material_camera(ps "${dir}" ${stem}-center-pages-ps "${shaders}/transport.slang"
                           ${options} ${pages})
         elseif(filter STREQUAL "compact")
-            engine_shader(ps "${dir}" ${stem}-compact-pages-ps "${shaders}/transport.slang" psScene fragment
+            _engine_material_camera(ps "${dir}" ${stem}-compact-pages-ps "${shaders}/transport.slang"
                           ${options} ${pages} -DPAGE_FILTER=1)
         elseif(filter STREQUAL "hard")
-            engine_shader(ps "${dir}" ${stem}-hard-pages-ps "${shaders}/transport.slang" psScene fragment
+            _engine_material_camera(ps "${dir}" ${stem}-hard-pages-ps "${shaders}/transport.slang"
                           ${options} ${pages} -DPAGE_FILTER=2)
         else()
             message(FATAL_ERROR "Unknown page filter ${filter}. Use soft, compact or hard")
@@ -217,10 +228,9 @@ function(engine_stage_material target)
         list(APPEND files "${ps}")
     endforeach()
     if(arg_OCCLUSION)
-        engine_shader(scene "${dir}" ${stem}-occlusion-scene-ps "${shaders}/transport.slang" psScene fragment
+        _engine_material_camera(scene "${dir}" ${stem}-occlusion-scene-ps "${shaders}/transport.slang"
                       ${options} -DOCCLUSION=1)
-        engine_shader(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" psScene
-                      fragment ${options} ${pages} -DOCCLUSION=1)
+        _engine_material_camera(center "${dir}" ${stem}-occlusion-center-pages-ps "${shaders}/transport.slang" ${options} ${pages} -DOCCLUSION=1)
         list(APPEND files "${scene}" "${center}")
     endif()
     add_custom_target(${target}-${stem} DEPENDS ${files})

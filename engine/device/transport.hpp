@@ -27,6 +27,38 @@ struct alignas(16) Constants {
 static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
               offsetof(Constants, finishBloom) == 528 && offsetof(Constants, occlusion) == 752);
+inline void enableReflections(Constants& frame, const ScreenReflections& settings) {
+    frame.occlusion.y += 2.f;
+    // The clear has no alpha in the resolve. Keep the two range limits in
+    // this lane for the glass draw, after the opaque copy has been made.
+    frame.clear.w = std::bit_cast<float>(glm::packHalf2x16(glm::vec2{settings.maxDistance, settings.maxRoughness}));
+}
+
+inline Constants mirrorConstants(Constants frame, const Mirror& m) {
+    // Restore the original front winding. The reader reverses X at lookup.
+    glm::mat4 flip(1);
+    flip[0].x = -1;
+    frame.vp = flip * frame.vp * m.transform;
+    frame.previous = flip * frame.previous * m.transform;
+    frame.jitter.x = -frame.jitter.x;
+    frame.jitter.z = -frame.jitter.z;
+    frame.eyeTime = {glm::vec3(m.transform * glm::vec4(glm::vec3(frame.eyeTime), 1)), frame.eyeTime.w};
+    const glm::vec2 size(m.size);
+    frame.screen = {size, 1.f / size};
+    frame.occlusion = {0, -2, 0, 0};
+    frame.clear = m.equation();
+    return frame;
+}
+
+inline void mirrorTrace(ReflectionConstants& c, const Mirror& m, const Constants& frame, float strength) {
+    const auto& p = m.plane;
+    c.plane = m.equation();
+    c.center = {p.center, p.maxRoughness};
+    c.tangent = {p.tangent, p.halfExtent.x};
+    c.bitangent = {glm::cross(p.normal, p.tangent), p.halfExtent.y};
+    c.mirror = {glm::vec2(m.size), 1.f / std::max(1e-8f, frame.reserved[1].x * frame.reserved[1].w), strength};
+}
+
 void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
 // Finish::bloomFilter pyramid with a visible strength: the output pass draws the glow.

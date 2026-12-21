@@ -33,8 +33,13 @@ constexpr float pan = .375f;  // Pixels per frame. 8 and 16 times it are whole n
 
 // single: Sampling::single, the control. stock: temporal with the default resolve.
 // guarded, centred: Effects::guardHistory, Effects::recenter.
-enum Mode { single, stock, guarded, centred, nativeScale, scale67, scale50 };
-constexpr std::array modeNames{"single", "stock", "guarded", "centred", "native", "scale67", "scale50"};
+enum Mode { single, stock, guarded, centred, nativeScale, scale67, scale50, ceiling };
+constexpr std::array modeNames{"single", "stock", "guarded", "centred", "native", "scale67", "scale50", "ceiling"};
+#ifdef KIT_CHECK_TEMPORAL_CEILING
+constexpr unsigned spatialScale = KIT_CHECK_TEMPORAL_CEILING;
+#else
+constexpr unsigned spatialScale = 1;
+#endif
 constexpr auto scaleFor(Mode m) {
     using Scale = gpu::TemporalScale;
     return m == nativeScale ? Scale::native : m == scale67 ? Scale::percent67 : m == scale50 ? Scale::percent50 : Scale::off;
@@ -63,6 +68,9 @@ struct Step {
     int frames;
     Event of = pans; // cold: the run it starts again.
     int at = 0;      // cold: its frame. reference: the run's frame it draws.
+    // Two 5120 × 2880 targets exceed the combined reservation. Split both
+    // target controls into identical adjacent views on output pixel boundaries.
+    unsigned columns() const { return mode == ceiling && route != window && spatialScale == 16 ? 2 : 1; }
 };
 constexpr int eventFrame = 20; // When exposure, automatic, resize and cut happen.
 constexpr int eventFrames = 40;
@@ -106,7 +114,26 @@ inline std::vector<Step> makeSteps() {
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
     for (int at : {10, 20, 30, 39})
         steps.push_back({"reference-light-" + std::to_string(at), reference, single, 16, window, 1, light, at});
+#ifdef KIT_CHECK_TEMPORAL_CEILING
+    // Keep the scorer's controls. Draw one independent native reference for
+    // every camera and event, including warmup, holds and the reverse view.
+    std::vector<Step> selected;
+    for (auto step : steps) {
+        if (step.event == reference ||
+            (step.mode == single && (step.event == pans || (step.event == automatic && step.samples == 1))))
+            selected.push_back(step);
+        if (step.mode != nativeScale || step.samples != 1)
+            continue;
+        if (step.event == walk)
+            selected.push_back(step); // Retain the actual history diagnostic as a separate control.
+        step.mode = ceiling;
+        step.name.replace(step.name.find("-native-"), 8, "-ceiling-");
+        selected.push_back(step);
+    }
+    return selected;
+#else
     return steps;
+#endif
 }
 
 struct Check {
@@ -122,6 +149,7 @@ struct Check {
     unsigned current = 0; // samples * 4 + route + 1 of the pipeline, or 100 + scale for a reference.
     gpu::Hud hud;
     std::string readings; // Exposure readings of the latest run, as JSON.
+    std::array<float, eventFrames> metered{}; // Gain of the matching automatic single-sample sequence.
 
     explicit Check(const fs::path& directory, bool debugLayer) : root(directory), debug(debugLayer) {
         render::MeshBuilder b;
@@ -224,7 +252,7 @@ struct Check {
         effects.guardHistory = m == guarded;
         effects.recenter = m == centred;
     }
-    void draw(const Step& step, int i) {
+    void draw(const Step& step, int i, unsigned column = 0) {
         if (step.event == reference) {
             const unsigned w = (width + margin) * step.samples, h = height * step.samples;
             use(100 + step.samples, config(w, h), {.photometric = true});
@@ -240,47 +268,62 @@ struct Check {
         }
         const Event e = step.event == cold ? step.of : step.event;
         const int frame = step.event == cold ? step.at : i;
+        const unsigned scale = step.mode == ceiling ? spatialScale : 1;
+        const unsigned columns = step.columns();
+        const float offset = columns == 1 ? 0.f : (column ? .25f : -.25f) * width;
         gpu::Quality quality{.photometric = true, .outputPass = true};
         quality.sceneSamples = step.samples;
         quality.temporalScale = scaleFor(step.mode);
 #ifdef KIT_CHECK_OUTPUT_HISTORY
         quality.temporalHistory = gpu::TemporalHistory::output;
 #endif
-        if (step.event == cold || i == 0)
+        if ((step.event == cold || i == 0) && !column)
             current = 0; // A run starts on a new pipeline.
-        use(step.samples * 4 + unsigned(step.route) + 1, config(width, height), quality);
+        use(step.samples * 4 + unsigned(step.route) + 1, config(width * scale / columns, height * scale), quality);
         gpu::Lighting light;
         gpu::Effects effects;
         state(e, frame, light, effects);
         configure(step.mode, effects);
         if (e == walk) {
             effects.center = glm::vec3(shift(step, i) * pixel, 0, 0); // As a game's sun map follows its player.
-            effects.finish.debug = 4;
+            effects.finish.debug = step.mode == ceiling ? 0 : 4;
             light.direction = glm::normalize(glm::vec3(.3f, .5f, 1));
+        }
+        if (step.mode == ceiling) {
+            effects.measurement = gpu::Measurement::exposed;
+            effects.channel = 0;
+            // The mapping pass would tone-map the packed float bytes. Use the
+            // actual gain read back after this tick of the unjittered control.
+            if (e == automatic) {
+                effects.exposure = {};
+                light.exposure = metered.at(i);
+            }
         }
         unsigned w = width, h = height;
         if (e == resize && frame >= eventFrame && frame < eventFrame + 3)
             w = width * 3 / 4, h = height * 3 / 4;
-        render::ViewInput view{.camera = camera(shift(step, frame), w, h), .width = w, .height = h,
-                               .sampling = step.mode == single ? render::Sampling::single : render::Sampling::temporal,
+        w = w * scale / columns;
+        h *= scale;
+        render::ViewInput view{.camera = camera(shift(step, frame) + offset, w, h), .width = w, .height = h,
+                               .sampling = step.mode == single || step.mode == ceiling ? render::Sampling::single
+                                                                                     : render::Sampling::temporal,
                                .cut = frame == 0 || (e == cut && frame == eventFrame)};
-        view.camera.aspect = float(width) / float(height);
         if (step.route == window) {
             pipeline->resize(w, h);
             pipeline->setHud({});
             pipeline->draw(view, light, effects);
         } else {
-            const std::array shapes{gpu::RenderTarget{.width = width, .height = height, .clearHint = {0, 0, 0, 1}},
-                                    gpu::RenderTarget{.width = width, .height = height, .clearHint = {0, 0, 0, 1}}};
-            if (i == 0)
+            const std::array shapes{gpu::RenderTarget{.width = w, .height = h, .clearHint = {0, 0, 0, 1}},
+                                    gpu::RenderTarget{.width = w, .height = h, .clearHint = {0, 0, 0, 1}}};
+            if (i == 0 && !column)
                 pipeline->setTargets(std::span(shapes.data(), step.route == targets ? 2u : 1u));
             hud.clear();
-            hud.target(0, {0, 0, float(width), float(height)});
+            hud.target(0, {0, 0, float(w), float(h)});
             pipeline->setHud({});
             pipeline->renderTo(0, view, light, effects);
             if (step.route == targets) {
                 auto other = view;
-                other.camera = camera(shift(step, 119 - frame), width, height);
+                other.camera = camera(shift(step, 119 - frame) + offset, w, h);
                 pipeline->renderTo(1, other, light, effects);
             }
             pipeline->present(hud);
@@ -322,6 +365,9 @@ struct Check {
     }
     std::string json(const Step& step) const {
         auto result = describe(step, readings);
+        if (step.mode == ceiling)
+            result.insert(result.size() - 1, ",\"spatialScale\":" + std::to_string(spatialScale) +
+                                                ",\"columns\":" + std::to_string(step.columns()));
         if (scaleFor(step.mode) != gpu::TemporalScale::off) {
             result.pop_back();
             result += ",\"technique\":\"" + history + "\"";

@@ -1340,7 +1340,11 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
 
 int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     temporalcheck::Check check(root, debug);
+#ifdef KIT_CHECK_TEMPORAL_CEILING
+    std::ofstream json(out / "temporal-samples.json");
+#else
     std::ofstream json(out / "temporal.json");
+#endif
     json << "{\"steps\":[";
     auto steps = temporalcheck::makeSteps();
 #ifdef KIT_CHECK_FSR2
@@ -1361,8 +1365,19 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     for (std::size_t s = 0; s < steps.size(); ++s) {
         const auto& step = steps[s];
         for (int i = 0; i < step.frames; ++i) {
-            check.draw(step, i);
-            check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + ".png"));
+            for (unsigned column = 0; column < step.columns(); ++column) {
+                check.draw(step, i, column);
+                const auto part = step.columns() == 1 ? "" : "-part" + std::to_string(column);
+                check.pipeline->capture(out / (step.name + "-" + std::to_string(i) + part + ".png"));
+            }
+#ifdef KIT_CHECK_TEMPORAL_CEILING
+            if (step.event == temporalcheck::automatic && step.mode == temporalcheck::single) {
+                const auto meter = check.pipeline->exposure();
+                if (!meter || meter->frame != std::uint64_t(i + 1) || !(meter->gain > 0))
+                    throw std::runtime_error("Missing temporal ceiling exposure at tick " + std::to_string(i));
+                check.metered.at(i) = meter->gain;
+            }
+#endif
         }
         if (s == 0)
             std::cout << "temporal " << check.pipeline->adapter() << '\n';

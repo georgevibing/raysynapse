@@ -33,7 +33,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects. |
-| [Reflect floors and glass](reflections.md) | Yes | Yes | Opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Effects::reflections`, `Effects::screenReflections` | About 26.4 MiB per 1080p view. A moving source outside the screen disappears. Read reflectionState() after drawing. |
+| [Reflect floors and glass](reflections.md) | Yes | Yes | Opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Quality::reflectionPlanes`, `Effects::reflections`, `Effects::screenReflections` | A mirrored plane can keep moving objects off screen. The screen fallback uses about 26.4 MiB per 1080p view and loses them. Read reflectionState() after drawing. |
 | [Light from the scene](indirect-light.md) | Shared or DXR | Shared | Opt-in | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples` | Up to 128 nearby draws, 16 MiB for grids and mesh trees. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
 | [Transmit glass, shade cloth and brush metal](meshes.md#glass-cloth-and-brushed-metal) | Yes | Yes | Medium, High with data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion. |
@@ -107,6 +107,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere`, `Quality::alternateRaster` |
+| `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
 | `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |

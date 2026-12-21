@@ -218,6 +218,18 @@ struct TransportStates {
     struct Host {
         Sides light, opaque, blended, caster;
         std::optional<Sides> layers;
+        struct Plain {
+            Sides opaque, blended;
+        };
+        std::optional<Plain> plain;
+
+        const Sides& colour(bool reflecting, bool inspect, bool blend) const {
+            if (inspect)
+                return layers.value();
+            if (!reflecting && plain)
+                return blend ? plain->blended : plain->opaque;
+            return blend ? blended : opaque;
+        }
     };
     std::vector<Host> hosts;
 
@@ -361,8 +373,17 @@ struct TransportStates {
             // without darkening, and still occludes through its depth.
             const auto camera = std::string(quality.ambientOcclusion && name != terrainLayersShader
                                                 ? "occlusion-" : "") + (pages ? detail::pageProgram(quality) : "scene");
-            const Shader surface(program(camera.c_str(), grid)), sunVs(vertexProgram("light", "light-vs.dxil")),
+            // The shared reflection and dual-atlas branches change the generated DXIL
+            // even when idle. Prepare the plain program too if strength can drop to zero.
+            const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && !quality.diffuseGrid;
+            const auto prefix = plain && !quality.screenReflections ? "plain-" : grid;
+            const Shader surface(program(camera.c_str(), prefix)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
+            std::optional<Shader> unreflected;
+            if (plain && quality.screenReflections) {
+                unreflected.emplace(program(camera.c_str(), "plain-"));
+                host.plain.emplace();
+            }
             if (quality.layerInspection)
                 host.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
@@ -375,6 +396,12 @@ struct TransportStates {
                 desc.RasterizerState.MultisampleEnable = samples > 1;
                 host.opaque[side] = build(ctx, desc);
                 host.blended[side] = build(ctx, blend(desc));
+                if (unreflected) {
+                    auto idle = desc;
+                    idle.PS = unreflected->code();
+                    host.plain->opaque[side] = build(ctx, idle);
+                    host.plain->blended[side] = build(ctx, blend(idle));
+                }
                 if (host.layers)
                     (*host.layers)[side] = build(ctx, countLayers(desc));
                 auto reflected = graphics(mesh.Get(), sunVs, sun.code(), side != 0);
@@ -614,6 +641,8 @@ struct Pipeline::Impl {
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
     d3d12::Resource windowPyramid, windowReflection, windowRange;
+    d3d12::MirrorTargets windowMirror;
+    bool mirrors = false;
     UINT reflectBase = 0;
     Output request;
     OutputState state;
@@ -684,7 +713,9 @@ struct Pipeline::Impl {
         if (quality.screenReflections) {
             reflectBase = firstMaterial;
             ++firstMaterial;
-            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples);
+            mirrors = !quality.reflectionPlanes.empty() &&
+                      quality.reflectionTechnique == ReflectionTechnique::automatic;
+            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors);
         }
         for (size_t i = 0; i < quality.shaders.size(); ++i)
             if (quality.shaders[i] == terrainLayersShader) {
@@ -1166,10 +1197,14 @@ struct Pipeline::Impl {
             windowPyramid = ReflectionPass::image(context, w, h);
             windowRange = ReflectionPass::image(context, w, h);
             windowReflection = ReflectionPass::result(context, w, h);
+            windowMirror = {};
+            if (mirrors)
+                windowMirror.prepare(context, w, h, primary.profile.sceneSamples, reverse,
+                                     localHeadroom().value_or(targetMemoryLimit));
             reflect.views(context, 0, *primary.window.color[HISTORY0 - HDR].Get(),
-                          *primary.window.color[HISTORY1 - HDR].Get(), *windowPyramid.Get(), *windowRange.Get(),
-                          *primary.window.color[0].Get(), *primary.window.color[1].Get(),
-                          *windowReflection.Get(), w, h);
+                          *primary.window.color[HISTORY1 - HDR].Get(), *windowPyramid.Get(),
+                          *windowRange.Get(), *primary.window.color[0].Get(), *primary.window.color[1].Get(),
+                          *windowReflection.Get(), windowMirror, w, h);
         }
         windowViews(primary);
         growColour(w, h);
@@ -1281,6 +1316,20 @@ struct Pipeline::Impl {
                 remaining -= charge;
             }
         }
+        // Preserve the original target and history budget. Earlier views get
+        // first choice of the remaining room for optional mirror attachments.
+        if (mirrors) {
+            UINT64 remaining = targetMemoryLimit;
+            for (const auto& view : next)
+                remaining -= view.imageBytes;
+            remaining = std::min(remaining, localHeadroom().value_or(remaining));
+            for (auto& view : next) {
+                const auto bytesUsed = view.mirror.prepare(context, view.shape.width, view.shape.height,
+                                                           samples, reverse, remaining);
+                view.imageBytes += bytesUsed;
+                remaining -= bytesUsed;
+            }
+        }
         const auto albedo = feedView(true);
         for (auto& target : next) {
             reservedViews(target.heap, &target);
@@ -1323,7 +1372,7 @@ struct Pipeline::Impl {
                 reflect.views(context, 1 + i, *t.images[TargetView::HISTORY0].Get(),
                               *t.images[TargetView::HISTORY1].Get(), *t.pyramid.Get(), *t.depthRange.Get(),
                               *t.images[TargetView::HDR].Get(), *t.images[TargetView::MOTION].Get(),
-                              *t.reflection.Get(), t.shape.width, t.shape.height);
+                              *t.reflection.Get(), t.mirror, t.shape.width, t.shape.height);
             }
         for (UINT i = 0; i < maxTargets; ++i)
             v.hud.setFeed(context, i,
@@ -1550,7 +1599,7 @@ struct Pipeline::Impl {
         const bool reflecting = reflect.ready() && effects.reflections > 0 &&
                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflecting)
-            frame.occlusion.y += 2.f;
+            detail::enableReflections(frame, effects.screenReflections);
         const auto technique = packet.diffuseOffset
                                    ? diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(),
                                                      effects.diffuseLight)
@@ -1772,9 +1821,6 @@ struct Pipeline::Impl {
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
-            const auto address = reflect.upload(outputSlot, flightIndex, cfg, frame);
-            list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
-            start(HDR, 0, glm::vec4(0));
             const auto capture = [&](const auto& visible) {
                 detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
                                      [&](auto run, int shader) {
@@ -1788,14 +1834,40 @@ struct Pipeline::Impl {
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
             };
+            auto& targetMirror = offscreen ? offscreen->mirror : windowMirror;
+            const bool mirrorActive = packet.mirror.index != UINT32_MAX;
+            std::optional<detail::Constants> mirrored;
+            if (mirrorActive) {
+                if (!targetMirror.radiance)
+                    throw std::logic_error("Missing reflection plane target");
+                detail::mirrorTrace(cfg, packet.mirror, frame,
+                                    effects.reflections);
+                mirrored = detail::mirrorConstants(frame, packet.mirror);
+            }
+            const auto address =
+                reflect.upload(outputSlot, flightIndex, cfg, frame,
+                               mirrored ? &*mirrored : nullptr);
+            if (mirrorActive) {
+                list.SetGraphicsRootConstantBufferView(
+                    FRAME, address + ReflectionPass::STRIDE);
+                viewport(list, packet.mirror.size.x, packet.mirror.size.y);
+                targetMirror.begin(list, reverse);
+                capture(packet.mirrorDraws);
+                targetMirror.end(list);
+                viewport(list, packet.temporal.width, packet.temporal.height);
+            }
+            list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
+            start(HDR, 0, glm::vec4(0));
             capture(packet.opaque);
             capture(packet.transparent);
             finish(HDR);
             auto& output = offscreen ? offscreen->reflection : windowReflection;
+            auto& prefiltered = offscreen ? offscreen->pyramid : windowPyramid;
+            auto& bounds = offscreen ? offscreen->depthRange : windowRange;
             reflect.computeTrace(list, outputSlot, 1 - historyWrite, address,
                                  *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
                                  *surface(*raster, HISTORY0 + 1 - historyWrite, offscreen).Get(), *output.Get(),
-                                 packet.temporal.width, packet.temporal.height);
+                                 *prefiltered.Get(), *bounds.Get(), targetMirror, cfg);
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -1815,7 +1887,7 @@ struct Pipeline::Impl {
         detail::splitShaders(packet.opaque, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
-                const auto& chosen = inspect ? host.layers.value() : host.opaque;
+                const auto& chosen = host.colour(reflecting, inspect, false);
                 if (shader == lobeProgram && needColour)
                     detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
                 else
@@ -1844,7 +1916,7 @@ struct Pipeline::Impl {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 layered(list, active, run, shader, [&](auto part) {
-                    draw(part, inspect ? host.layers.value() : host.blended, transparentStats);
+                    draw(part, host.colour(reflecting, inspect, true), transparentStats);
                 });
             } else {
                 draw(run, inspect ? solid : states.blended, transparentStats);
@@ -1911,19 +1983,6 @@ struct Pipeline::Impl {
         if (field)
             field->snapshot(list, fieldResult, plan);
         transition(list, feedback, DRAWING, READ);
-        if (reflect.ready()) {
-            // The pyramid of the history just written, for the next frame of this view. A view
-            // with reflections off keeps none, so its next frame starts without a source.
-            auto& prefiltered = offscreen ? *offscreen->pyramid.Get() : *windowPyramid.Get();
-            if (reflecting) {
-                auto& bounds = offscreen ? offscreen->depthRange : windowRange;
-                reflect.record(list, outputSlot, historyWrite, feedback, prefiltered, *bounds.Get());
-                list.SetDescriptorHeaps(1, heaps);
-            }
-            const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-            reflect.source(outputSlot).store(packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
-                                             !shaded || !reflecting);
-        }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (!offscreen && overlay && !overlay->quads.empty()) {
@@ -1960,6 +2019,12 @@ struct Pipeline::Impl {
             if (linear)
                 mapping.abandon();
             throw;
+        }
+        if (reflect.ready()) {
+            // The next trace prefilters this history only if it can use it.
+            const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            reflect.source(outputSlot).store(packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
+                                             !shaded || !reflecting);
         }
         skin.committed();
         skins.committed();
@@ -2007,7 +2072,7 @@ void Pipeline::reportTemporal(TemporalState& state) const noexcept {
     if (impl_->submittedEnhanced)
         state.technique = TemporalTechnique::supersampled;
 }
-void Pipeline::chargeTemporal(RasterStorage& storage) const noexcept {
+void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->temporal.bytes;
     if (impl_->views)
         for (const auto& view : impl_->views->targets)
@@ -2089,6 +2154,13 @@ void Pipeline::setHud(const Hud& hud) {
 }
 void Pipeline::configureTargets(std::span<const RenderTarget> list) {
     impl_->configureTargets(list);
+}
+bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
+    if (target == UINT32_MAX)
+        return impl_->windowMirror.radiance != nullptr;
+    const auto& configured = impl_->views;
+    return configured && target < configured->targets.size() &&
+           configured->targets[target].mirror.radiance != nullptr;
 }
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& configured = impl_->views;

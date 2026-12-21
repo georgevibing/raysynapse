@@ -320,6 +320,8 @@ The UV derivatives and handedness follow [Lengyel's derivation](https://terathon
 | Planar reflections | Exact for one plane, but redraws the scene. Out of scope. |
 | Ray tracing | Available on Windows DXR through `Tracing`. Not available on WebGPU. |
 
+**Scope change, 21 December 2026.** The owner accepted a second draw for opt-in flat reflectors. The original decision above still describes the screen-only experiment. See [the mirrored-view trials](../progress.md#keep-the-lamp-in-the-floor).
+
 ## reflections 80
 
 [Current guide](../reflections.md)

@@ -124,6 +124,55 @@ void bends() {
     rejects([&] { (void)job.groups(133, 130); });
 }
 
+void mirroredViews() {
+    using namespace engine::gpu;
+    Quality q{.photometric = true};
+    require(q.reflectionPlanes.empty() && !q.screenReflections &&
+                q.reflectionTechnique == ReflectionTechnique::automatic,
+            "Screen and planar reflections require a reservation");
+    std::array<ReflectionPlane, 2> planes{};
+    planes[1] = {.center = {0, 2, 0}, .halfExtent = {4, 5}, .maxRoughness = .4f};
+    q.reflectionPlanes = planes;
+    rejects([&] { detail::validateQuality(q); });
+    q.screenReflections = true;
+    detail::validateQuality(q);
+    q.reflectionTechnique = ReflectionTechnique::screen;
+    detail::validateQuality(q);
+    planes[1].halfExtent.y = 0;
+    rejects([&] { detail::validateQuality(q); });
+    planes[1].halfExtent.y = 5;
+    detail::validateQuality(q);
+    q.reflectionTechnique = ReflectionTechnique::planar;
+    rejects([&] { detail::validateQuality(q); }); // A reported result, never a request.
+    q.reflectionTechnique = ReflectionTechnique::automatic;
+    detail::validateQuality(q);
+
+    const detail::Mirror m{1, {480, 270}, planes[1], detail::mirrorTransform(planes[1])};
+    detail::Constants frame{};
+    frame.vp = frame.previous = glm::mat4(1);
+    frame.vp[3].x = .125f;
+    frame.previous[3].x = -.25f;
+    frame.eyeTime = {1, 5, 3, 10};
+    frame.reserved[1] = {2, 0, 0, 4};
+    const auto view = detail::mirrorConstants(frame, m);
+    const glm::vec4 point(1, 3, 2, 1);
+    require(view.vp * point == glm::vec4(-1.125f, 1, 2, 1) &&
+                view.previous * point == glm::vec4(-.75f, 1, 2, 1),
+            "Mirror current and previous views with their own jitter and restore winding");
+    require(view.eyeTime == glm::vec4(1, -1, 3, 10) && view.clear == glm::vec4(0, 1, 0, -2) &&
+                view.screen == glm::vec4(480, 270, 1.f / 480, 1.f / 270),
+            "Mirror the eye while preserving time and using the selected viewport");
+    detail::ReflectionConstants trace{};
+    require(trace.mirror.w == 0, "A screen-only trace starts with no mirror weight");
+    detail::mirrorTrace(trace, m, frame, .75f);
+    require(trace.plane == view.clear && trace.center == glm::vec4(0, 2, 0, .4f) &&
+                trace.tangent == glm::vec4(1, 0, 0, 4) && trace.bitangent == glm::vec4(0, 0, -1, 5) &&
+                trace.mirror == glm::vec4(480, 270, .125f, .75f),
+            "Trace the same rectangle with the mirrored view's inverse exposure and strength");
+    detail::mirrorTrace(trace, m, frame, 0);
+    require(trace.mirror.w == 0, "Zero strength disables a previously requested mirror");
+}
+
 void transport() {
     using namespace engine;
     gpu::Lighting light{.direction = {0, 3, 0}};
@@ -1710,6 +1759,7 @@ int main() try {
     lobes();
     hostShaders();
     bends();
+    mirroredViews();
     transport();
     skinRanges();
     skinGrowth();

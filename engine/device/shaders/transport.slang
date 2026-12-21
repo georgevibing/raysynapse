@@ -1,5 +1,5 @@
 #define TRANSPORT 1
-#if defined(PHOTOMETRIC) && !defined(RAY) && !defined(ATMOSPHERE)
+#if defined(PHOTOMETRIC) && !defined(RAY) && !defined(ATMOSPHERE) && !defined(PLAIN_MATERIAL)
 #define REFLECT 1
 #endif
 #include "mesh.slang"
@@ -182,6 +182,52 @@ float2 encodeSurface(float3 n,float rough,bool layer) {
     uint r=2u*uint(round(saturate(rough)*500.))+(layer?1u:0u);
     return float2(surfaceBits(xy.x+((r&31u)<<10)),surfaceBits(xy.y+((r>>5)<<10)));
 }
+#ifdef LOBES
+// The glass draw follows the opaque copy. Trace that copy in its own
+// current camera, with no glass or previous-frame highlight in the source.
+// Interpolate 1/w along the projected segment. Opposite sides of an
+// occluder cannot bracket a hit on one continuous surface.
+float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float rough,float2 pixel) {
+    float reach=lobeLow(frame.clear.w);
+    if(rough>=lobeHigh(frame.clear.w) || reach<=0. || parallelProjection()) return 0.;
+    float3 dir=reflect(-view,normal);
+    float4 last=frame.vp.apply(float4(origin+dir*reach,1));
+    if(last.w<.001) {
+        reach*=saturate((depth-.001)/max(1e-6,depth-last.w));
+        last=frame.vp.apply(float4(origin+dir*reach,1));
+    }
+    float2 delta=(last.xy/max(.001,last.w)*float2(.5,-.5)+.5)*frame.screen.xy-pixel;
+    float2 room=lerp(-pixel,frame.screen.xy-pixel,step(float2(0),delta));
+    float2 clip=abs(room)/max(float2(1e-6),abs(delta));
+    float end=min(1.,min(clip.x,clip.y));
+    float span=max(abs(delta.x),abs(delta.y))*end;
+    if(span<1. || abs(last.w-depth)<1e-6) return 0.;
+    uint width,height;
+    sceneColour.GetDimensions(width,height);
+    float2 extent=float2(width,height);
+    float2 z=1./max(float2(depth,last.w),float2(.001));
+    float prior=depth;
+    [loop] for(int k=1;k<=32;k++) {
+        float t=end*(float(k)/32.);
+        float2 at=pixel+delta*t;
+        float here=1./lerp(z.x,z.y,t);
+        float test=sceneColour.Load(int3(clamp(int2(at),int2(0),int2(frame.screen.xy)-1),0)).a;
+        [branch] if(test>0. && (prior-test)*(here-test)<=0.) {
+            float u=saturate((1./test-z.x)/(z.y-z.x));
+            float2 q=pixel+delta*u;
+            float4 candidate=sceneColour.Load(int3(clamp(int2(q),int2(0),int2(frame.screen.xy)-1),0));
+            if(candidate.a>0. && (prior-candidate.a)*(here-candidate.a)<=0.) {
+                float radius=max(1.,rough*rough*length(q-pixel));
+                float3 colour=sceneColour.SampleLevel(wrap,clamp(q,radius*.5,
+                    max(radius*.5,frame.screen.xy-radius*.5))/extent,log2(radius)).rgb;
+                return float4(colour/max(1e-8,frame.reserved[1].x*frame.reserved[1].w),frame.bounce.z);
+            }
+        }
+        prior=here;
+    }
+    return 0.;
+}
+#endif
 // A single screen-space result across all photometric raster materials.
 [[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
 // Split-sum weight of the base lobe without an environment table (Karis 2014).
@@ -216,7 +262,9 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
     // Enlarge only the support of a declared small emitter. Leave clip Z
     // and W alone so the rasterizer still tests the surface against depth.
     float4 footprint=instances[o.id].detail;
-    [branch] if(emitterPass && footprint.w==2. && frame.reserved[1].w>0.) {
+    // A compact emitter footprint is expressed in the primary camera's
+    // pixels. The mirror and the surface capture rasterize its mesh.
+    [branch] if(emitterPass && footprint.w==2. && frame.reserved[1].w>0. && frame.occlusion.y>=0.) {
         float2 center=(footprint.xy*frame.screen.zw-.5)*float2(2,-2)*o.clip.w;
         // Bound both diagonals of the filtered square, with margin for a
         // tessellated silhouette. The pixel shader evaluates the true weight.
@@ -339,10 +387,16 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
 #ifdef REFLECT
-    // Capture the nearest layer, including the host normal and transmissive surfaces.
+    // Capture the nearest layer drawn before the colour copy, including host normals.
+#ifdef LOBES
+    if(frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
+#endif
     // Carry both halves of each position coordinate to the trace. An error along
     // the receiver plane shifts the reflected edge even on a perfectly flat floor.
-    [branch] if(frame.occlusion.y<0.) {
+    // Discard after the last implicit texture gradient. The virtual eye
+    // sees only the front half space, including geometry outside the main view.
+    if(frame.occlusion.y==-2. && dot(frame.clear,float4(i.position,1))<=0.) discard;
+    [branch] if(frame.occlusion.y==-1.) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
         float2 packed=encodeSurface(s.n,s.rough,transmitting(s));
@@ -571,10 +625,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // lobe by its confidence, or adds to the analytic lobe without an environment.
     float4 traced=0;
     [branch] if(frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
-        traced=reflectionImage.Load(int3(int2(i.clip.xy),0));
-        // A glass hit belongs to the front layer only. In particular the opaque
-        // copy behind that pane must never add the glass reflection a second time.
-        traced.a=(traced.a<0)==transmitting(s) ? abs(traced.a) : 0.;
+#ifdef LOBES
+        if(lobeLow(a.normal.w.z)>0.)
+            traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,i.clip.xy);
+        else
+#endif
+        {
+            traced=reflectionImage.Load(int3(int2(i.clip.xy),0));
+            traced.a=(traced.a<0)==transmitting(s) ? abs(traced.a) : 0.;
+        }
     }
     [branch] if(traced.a>0) {
         [branch] if(frame.reserved[0].w>0) reflectSpecular=float4(traced.rgb/frame.reserved[0].w,traced.a);
@@ -629,7 +688,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef VOLUME_FOG
     // The fog in front of this surface, transparent or not: blending keeps the order right.
     float4 volume=float4(0,0,0,1);
+#ifdef REFLECT
+    [branch] if(!meter && frame.occlusion.y!=-2. && fogOn()) {
+#else
     [branch] if(!meter && fogOn()) {
+#endif
         volume=fogIntegrated(i.clip.xy,axialDepth);
         light=light*volume.a+volume.rgb;
     }
@@ -653,7 +716,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // Keep texture sampling in uniform flow on WebGPU. A fragment-local
     // return or discard before readSurface invalidates implicit derivatives.
 #ifdef PHOTOMETRIC
+#ifdef REFLECT
+    [branch] if(emitterPass && a.detail.w==2. && frame.occlusion.y>=0.) {
+#else
     [branch] if(emitterPass && a.detail.w==2.) {
+#endif
         float alpha=a.base.a*emitterWeight(i.clip.xy-a.detail.xy,a.detail.z);
         if(alpha<=0.) discard;
         Result source;
@@ -668,10 +735,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
+#ifdef REFLECT
+    if(frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
+#endif
 #ifdef LOBES
     // Add the copied opaque scene through the surface. It is exposed and fogged already, so
     // the fog in front of this surface, which `light` holds, is taken out of it.
-    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter) {
+    [branch] if(s.lobe.transmission>0 && a.detail.w==0 && !meter && frame.occlusion.y!=-2.) {
         float3 front=0;
 #ifndef ATMOSPHERE
         [branch] if(frame.fog.w>0) { // Lighting::fogDensity, as above, exposed.

@@ -101,6 +101,8 @@ Supply tightly packed mips in descending size, one or more levels. The alpha of 
 
 **Glass, sheen and anisotropy follow the model** on Medium and High. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
+Supply the floor in `q.reflectionPlanes` to retain off-screen objects behind the glass. Check a lit lens in motion for bright flecks.
+
 In code, set `Material::lobes` ([MaterialLobes](../engine/render/lobes.hpp)) and draw in a photometric raster Pipeline with `Quality::lobes = true`. Every field starts neutral, so a material that leaves it alone draws exactly as before.
 
 ```cpp

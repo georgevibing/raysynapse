@@ -131,6 +131,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `FieldProgram field{}`
 - `ReflectionTechnique reflectionTechnique = ReflectionTechnique::automatic` — screen forces the shared path.
 - `const materials::Environment* probeEnvironment = nullptr` — Optional local specular bake for Effects::probes. Borrowed during construction.
+- `std::span<const ReflectionPlane> reflectionPlanes{}` — Copied at construction.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.

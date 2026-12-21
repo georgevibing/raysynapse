@@ -28,12 +28,21 @@ struct ScreenReflections {
     bool operator==(const ScreenReflections&) const = default;
 };
 
+// A rectangle in metres. tangent and cross(normal, tangent) are its two unit axes.
+// Only the front side reflects. maxRoughness also respects ScreenReflections.
+struct ReflectionPlane {
+    glm::vec3 center{0}, normal{0, 1, 0}, tangent{1, 0, 0};
+    glm::vec2 halfExtent{1};
+    float maxRoughness = .5f;
+};
+
 // One request. The state belongs to the last successfully submitted window or target.
-enum class ReflectionTechnique : std::uint32_t { automatic, screen, off };
+enum class ReflectionTechnique : std::uint32_t { automatic, screen, off, planar };
 [[nodiscard]] constexpr const char* reflectionName(ReflectionTechnique technique) noexcept {
     switch (technique) {
     case ReflectionTechnique::automatic: return "automatic";
     case ReflectionTechnique::screen: return "screen";
+    case ReflectionTechnique::planar: return "planar";
     case ReflectionTechnique::off: return "off";
     }
     return "unknown";
@@ -42,9 +51,42 @@ struct ReflectionState {
     ReflectionTechnique technique = ReflectionTechnique::off;
     bool probe = false;
     unsigned target = UINT32_MAX;
+    unsigned plane = UINT32_MAX; // Index in Quality::reflectionPlanes, or none.
 };
 
 namespace detail {
+
+inline void validatePlane(const ReflectionPlane& p) {
+    const auto unit = [](glm::vec3 v) { return std::abs(glm::dot(v, v) - 1.f) <= 1e-4f; };
+    const auto diagonal = glm::length(glm::abs(p.center) + glm::vec3(p.halfExtent, 0));
+    if (!std::isfinite(diagonal) || !unit(p.normal) || !unit(p.tangent) ||
+        std::abs(glm::dot(p.normal, p.tangent)) > 1e-4f || !(p.halfExtent.x > 0 && p.halfExtent.y > 0) ||
+        !(p.maxRoughness >= .05f && p.maxRoughness <= 1))
+        throw std::invalid_argument("Quality::reflectionPlanes needs finite rectangles, positive halfExtent, "
+                                    "orthogonal unit normal and tangent and maxRoughness 0.05 to 1");
+}
+
+inline glm::uvec2 mirrorExtent(unsigned w, unsigned h, ReflectionQuality tier = ReflectionQuality::high) {
+    const auto extent = [tier](unsigned n) { return tier == ReflectionQuality::high ? n - n / 4 : n - n / 2; };
+    return {extent(w), extent(h)};
+}
+
+inline glm::vec4 mirrorEquation(const ReflectionPlane& p) {
+    return {p.normal, -glm::dot(p.normal, p.center)};
+}
+
+// Reflect points and vectors in world space. A vector's zero w omits the plane offset.
+inline glm::mat4 mirrorTransform(const ReflectionPlane& p) {
+    return glm::mat4(1) - 2.f * glm::outerProduct(glm::vec4(p.normal, 0), mirrorEquation(p));
+}
+
+struct Mirror {
+    unsigned index = UINT32_MAX;
+    glm::uvec2 size{};
+    ReflectionPlane plane;
+    glm::mat4 transform{1};
+    [[nodiscard]] glm::vec4 equation() const { return mirrorEquation(plane); }
+};
 
 struct ReflectionTier {
     unsigned steps, refinements;
@@ -98,6 +140,17 @@ inline constexpr unsigned reflectionLevels = 6;
     return bytes;
 }
 
+inline std::uint64_t mirrorBytes(unsigned w, unsigned h, unsigned samples) {
+    const auto size = mirrorExtent(w, h);
+    const auto pixels = std::uint64_t(size.x) * size.y;
+    // The single-sample view filters its colour and depth bounds before lookup.
+    const auto mips = samples == 1 ? reflectionBytes(size.x, size.y) - pixels * 8 : 0;
+    return pixels * samples * 20 + mips;
+}
+inline bool canMirror(unsigned w, unsigned h, unsigned samples) {
+    return w && h && mirrorBytes(w, h, samples) <= 128ull * 1024 * 1024;
+}
+
 // The previous frame of one view: where its camera was and how it stored colour. The history it
 // describes is rewritten by every resolve. Reject a host cut, a new size, a measurement frame
 // or a profile switch. Shared reconstruction also rejects a reset of colour history.
@@ -121,7 +174,7 @@ struct ReflectionSource {
     }
 };
 
-// Constants of shaders/reflections.slang. 176 bytes, std140 compatible.
+// Constants of shaders/reflections.slang. 256 bytes, std140 compatible.
 struct ReflectionConstants {
     glm::mat4 source{1};   // World to the previous unjittered clip space.
     glm::vec4 eye{0};      // xyz previous eye in metres, w 1 / previous pre-exposure.
@@ -131,8 +184,9 @@ struct ReflectionConstants {
     glm::vec4 currentEye{0};     // w 1 for an orthographic camera.
     glm::vec4 currentForward{0};
     glm::uvec4 viewport{0}; // xy active scene dimensions, zw output dimensions.
+    glm::vec4 plane{}, center{}, tangent{}, bitangent{}, mirror{};
 };
-static_assert(sizeof(ReflectionConstants) == 176);
+static_assert(sizeof(ReflectionConstants) == 256);
 
 inline ReflectionConstants reflectionConstants(const ReflectionSource& source, bool usable, float strength,
                                                const ScreenReflections& r, std::uint32_t frame, glm::uvec4 viewport) {

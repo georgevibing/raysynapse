@@ -127,7 +127,8 @@ function measure(dir, c) {
     case 'widen': {
       const img = image(dir, c.shot);
       const near = edgeWidth(img, Math.round(c.near), c.centre), far = edgeWidth(img, Math.round(c.far), c.centre);
-      return { pass: far >= c.factor * near, text: `edge 10-90% over ${near} px near contact, ${far} px far ` +
+      // A perfectly sharp edge in both rows has zero widening.
+      return { pass: Number.isFinite(far) && far > 0 && far >= c.factor * near, text: `edge 10-90% over ${near} px near contact, ${far} px far ` +
         `(far at least ${c.factor} times near)`, number: far / near };
     }
     case 'stable': {
@@ -303,7 +304,7 @@ function measure(dir, c) {
 // The same eight-pixel square follows the virtual lamp even after the real one
 // leaves the camera. The analytical ball is an independent signal control.
 // For a decision about geometry, supply matched D3D12 ray captures as well.
-export function crossingChecks(dir, log, reference) {
+export function crossingChecks(dir, log, reference, prefix = '') {
   const { crossing, roomPx, width, height } = log;
   if (crossing.length !== 41 || crossing.some((c, i) => c.shot !== `crossing-${i}` || c.outside !== (i >= 22)))
     throw Error('Expected the complete 41-tick lamp crossing, fully outside from tick 22');
@@ -328,7 +329,7 @@ export function crossingChecks(dir, log, reference) {
   const dark = mean(dir, 'room-dark', roomPx, luma);
   const baked = mean(dir, 'crossing-baked', end, green);
   const samples = crossing.map(({ shot, px, outside }) => ({
-    shot, px, outside, signal: mean(dir, shot, px, green),
+    shot, px, outside, signal: mean(dir, prefix + shot, px, green),
     reference: reference ? mean(reference, shot, px, green) : null,
   }));
   const outside = samples.filter(s => s.outside);
@@ -342,7 +343,7 @@ export function crossingChecks(dir, log, reference) {
     throw Error('Inconclusive reference. Check the lit lamp, occluding wall and matched camera.');
   const result = { exact, empty, open, dark, baked, min, step, worstTick: steps.indexOf(step) + 1,
     room, error, controls, samples };
-  writeFileSync(join(dir, 'crossing-results.json'), JSON.stringify(result, null, 1));
+  writeFileSync(join(dir, prefix + 'crossing-results.json'), JSON.stringify(result, null, 1));
   const rows = [
     { check: 'crossing-controls', pass: controls, text: `ball ${exact}, empty ${empty}, open ${open}` },
     { check: 'crossing-step', pass: step <= 4, number: step, text: `${step} codes to tick ${result.worstTick} (limit 4)` },
@@ -353,7 +354,8 @@ export function crossingChecks(dir, log, reference) {
     { check: 'room-dark', pass: dark <= room + 2, number: dark - room, text: `${dark - room} codes over reference (limit 2)` },
   );
   else console.log(`Lamp minimum ${min}, wall brightness ${dark}. Set KIT_CHECK_REFLECTION_REFERENCE to compare rays.`);
-  return rows;
+  return prefix ? rows.filter(r => ['crossing-step', 'crossing-outside'].includes(r.check))
+    .map(r => ({ ...r, check: prefix + r.check })) : rows;
 }
 
 // Refused combinations and settings, in the order reflect.hpp tries them. Each names its settings.
@@ -366,7 +368,19 @@ export function check(dir) {
   W = log.width;
   H = log.height;
   const failures = [], results = [];
-  for (const c of log.checks) {
+  const paired = log.shots.includes('plane-mirror');
+  const more = [];
+  if (paired) {
+    for (const c of log.checks) {
+      // The reference and intentionally false cases stay independent. A plane
+      // does not use a hit thickness, screen margin or previous source.
+      if (c.check === 'rough-noise' && !c.control)
+        more.push({ ...c, check: 'plane-noise', series: c.series.map(s => 'plane-' + s) });
+      if (c.shot && !c.check.startsWith('plane-') && !c.shot.startsWith('plane-') && log.shots.includes('plane-' + c.shot))
+        more.push({ ...c, check: 'plane-' + c.check, shot: 'plane-' + c.shot });
+    }
+  }
+  for (const c of [...log.checks, ...more]) {
     const r = measure(dir, c);
     const ok = c.report ? true : c.control ? !r.pass : r.pass;
     const label = `${c.check}${c.control ? ' control' : ''}${r.report || c.report ? ' (report)' : ''} ${c.shot ?? ''}`.trim();
@@ -375,7 +389,10 @@ export function check(dir) {
     if (!ok) failures.push(label);
   }
   if (log.crossing) {
-    for (const r of crossingChecks(dir, log, process.env.KIT_CHECK_REFLECTION_REFERENCE)) {
+    const reference = process.env.KIT_CHECK_REFLECTION_REFERENCE;
+    const checks = crossingChecks(dir, log, reference);
+    if (paired) checks.push(...crossingChecks(dir, log, reference, 'plane-'));
+    for (const r of checks) {
       console.log(`${r.pass ? 'ok  ' : 'FAIL'} ${r.check}: ${r.text}`);
       results.push({ ...r, control: false, ok: r.pass });
       if (!r.pass) failures.push(r.check);

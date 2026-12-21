@@ -440,6 +440,14 @@ class District final : public host::Game {
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         // Prepare the same request for the feed and both main views. Each has its own history.
         quality.screenReflections = wet;
+        // The asphalt covers the whole grid. Pavements and roofs are above this plane.
+        const gpu::ReflectionPlane asphalt[]{{.center = {48, 0, 48},
+                                              .normal = {0, 1, 0},
+                                              .tangent = {1, 0, 0},
+                                              .halfExtent = {72, 72},
+                                              .maxRoughness = .3f}};
+        if (wet)
+            quality.reflectionPlanes = asphalt;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         if (bounce)
             pipeline->setIndirectSurfaces(std::span(&lamp, 1));
@@ -653,8 +661,9 @@ class District final : public host::Game {
         const auto reportReflections = [&](const char* target) {
             if (scripted && wet && view.cut) {
                 const auto state = pipeline->reflectionState();
-                std::printf("district reflections frame=%u view=%s target=%u technique=%s probe=%u\n", tick, target,
-                            state.target, gpu::reflectionName(state.technique), unsigned(state.probe));
+                std::printf("district reflections frame=%u view=%s target=%u technique=%s probe=%u plane=%d\n", tick, target,
+                            state.target, gpu::reflectionName(state.technique), unsigned(state.probe),
+                            state.plane == UINT32_MAX ? -1 : int(state.plane));
             }
         };
         if (feed) {

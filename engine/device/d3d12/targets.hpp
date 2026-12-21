@@ -36,6 +36,7 @@ struct TargetView {
     TemporalPair temporal;
     std::array<Resource, IMAGES> images;
     Resource reflection, depthRange;
+    MirrorTargets mirror;
     Resource pyramid; // Quality::screenReflections: the previous frame, halved. See reflections.hpp.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.

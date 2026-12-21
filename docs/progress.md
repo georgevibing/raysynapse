@@ -2,6 +2,80 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the lamp in the floor
+
+21 December 2026 · Rendering P4.1 and Adoption P1.2 · [Setup](reflections.md) · [Earlier screen and geometry trials](#reflect-a-lamp-beyond-the-screen) · [Mechanism](engineering/how-it-works.md#a-second-view-in-the-floor)
+
+Starting at `05d4354` the owner reopened planar reflection, reversing the earlier exclusion in [measurements](engineering/measurements.md#reflections-68). Keep the original result. A plane supplied by the game can justify drawing the scene a second time. Geometry through the reflection resolve remains parked. All controls use the RTX 4090, D3D12 and Chromium WebGPU. The feature stays off by default.
+
+### Test the moving lamp
+
+Use the [kit-check reflection replay](../examples/kit-check/README.md) with the same ideal mirror, calibrated post, block, receiver and 19 hidden ticks. The screen control still misses all five shallow parallel checks, including negative controls with no signal. It loses the moving source completely. Do not count those as successes when checking a plane. The first empty-scene comparison used a different sky and an empty width could pass a ratio test. Repeat the empty fixture, require a nonzero near width and retain the half-energy control. With the corrected controls the [mirrored view](reflections.md) gives these results.
+
+| 960 × 540 control | Original limit | Windows | Browser |
+|---|---|---|---|
+| Red outside post / blue through block | ≤0.5% / ≤5% | 0/592 and 0/1,854 | Same |
+| All 117 visible edges, one / four samples | ≤1 pixel on every row | 1 / 0.5 px | 1 / 0.5 px |
+| Submerged object / gap at contact | 0 / 0 | 0 / 0 | 0 / 0 |
+| Mirror colour / through a clear pane | ≤3% | 0.15% / 0.20% | Same |
+| Half return through pane, must fail | ≤3% | 50.10% | 50.10% |
+| Off-screen signal / largest step | ≤10% / ≤4 codes | 0.77% / 0.1875 | Same |
+| Moving ball lag / trail | ≤4.64 px / ≤230 px | 0.70 / 73 | Same |
+| Secondary rise / far width over near | ≤10% / ≥1.5 | 0% / 40 over 13 | Same |
+| Noise p99 | ≤1.5 codes | 0.249 | 0.340 |
+| Full-size motion | No visible pattern | Stepped blur | Stepped blur |
+
+The sharp trial gave 2.64 / 2.65 px lag and 230 / 231 trail pixels, failing the browser. The first depth blur mixed empty texels into a false near surface. Widths grew from 6 to 8 and 6 to 30 px. The second took the deepest covered neighbour. Widths grew from 12 to 44 and 13 to 44. Both still showed rectangular shoulders. Stop the blur trials. At 1920 × 1080 the post moved three pixels on ticks 64–65 while the red boundary at row 740 jumped from x977 to x928. The moving ball kept a reflection in 48/48 frames against 21/48 on screen alone. In District at tick 68, red dropped from 88 to 59 codes across column 1088 on row 880. It rose from 56 to 78 across column 1216. Both boundaries coincide with the cells used for the deepest neighbour outside the silhouette. Use independent object silhouette coverage through the reductions before revisiting rough motion.
+
+### Match the mip levels
+
+The first sharp trial exceeded the 0.5% cross-player allowance in four of 19 views. With blur the mirror reached 7.846% above two codes. Depth bounds, colours and nominal LOD agreed at the input, but the hardware assigned different weights between levels. Explicit interpolation with actual cell coordinates reduced the mirror discrepancy at tick 303 to 0.6314%. Of 13,092 remaining pixels, 11,105 were brushed copper outside the plane. Blending the two integer screen levels explicitly reduced that tick to 0.2175%. Across the next 41 paired keys the maximum was 0.222%. Check the full route independently. No change to hit thresholds, rays or the roughness curve.
+
+The full replay with the updated receiver check gave 402 matched frames. Worst percentages over two codes were 0.2176% in `mirror`, 0.2210% in `return`, 0.0097% in `glass` and 0.0256% in District. The entire route was below 0.5%. On the District street at (815,895), a bright amber rectangle is missing from the older 1,024-sample reference. Unoccluded geometry supports a return there. The recorded rays do not identify their first hit, so that patch cannot establish the true brightness. On the lit Meridian floor the orange highlight below the wheel at (945,1040) remains even with reflections off. At unlit tick 60 both wheels meet their reflections.
+
+A subsequent check found a camera-specific emitter footprint in the reflected view. Reuse the emitter mesh there and in the surface capture. The two new tiny-sphere checks gave zero changed codes in the floor versus unfiltered geometry and 160 against the empty control on both players. All 295 existing images per player matched the previous run byte for byte. An invalid distance after a successful mirror draw left the reported state unchanged. The final emitter guard also matched all 551 game frames on each player. Out of those controls, all 117 disabled frames per API matched stock, and all 41 zero-strength frames per API matched the same game with no reflection reservation.
+
+### Separate the lens from its background
+
+Restore transmission 0.86 and thickness 0.23 on the primary lens in both test-only ray builds. With 65,536 then 262,144 samples at lit tick 120 the floor mean absolute difference was 0.100 / 0.099 codes in `mirror` / `return`. The lens box gave 0.039 in both. All p99 values were at most one code. The peak floor residual was 157. The unlit and transmission-zero lens controls converged from 16,384 to 65,536 samples. Keep the 40,566-pixel projected hull and the 29,592-pixel visible subset. Sum the RGB changes with the sign of the ray change and divide by total absolute ray signal.
+
+On the original Windows run the visible signed signal was 95.625% / 95.684% after current shading, 94.307% / 94.379% after temporal reuse and 94.466% / 94.556% on display against the matched references. Most of the loss came from brightening the opaque control. At (892,408) the warm return was already in the current trace at tick 120. At (900,395) the current trace missed on ticks 163–168. The first warm difference was in the history, adding 5, 48, 131, 126, 112 and 66 codes. At 169 the point left the eroded mask. The 4,096-sample moving crop did not converge. It locates the defect but cannot prove a two-code match.
+
+The first change traced the background through the shared pass and the held pane against the current opaque copy. Lit visible transmission rose to 95.314% / 95.330% in `mirror` and 95.436% / 95.453% in `return`, in Windows / browser order. The hull stayed under 95%. Visible error above two codes grew from 56.36% to 57.26% in Windows mirror, far above 0.5%. Peak errors at ticks 167–169 fell from 156, 154, 150 to 117, 121, 127. Keep the failed masks alongside the signal gain.
+
+A second lens trial rejected reprojection over half a pixel of glass motion. In the fixed 32 × 32 crop it improved mean error on all three poses but raised the peaks on both APIs to 129, 127 and 131 codes. Transmission at rest did not change. Reject it. With separate depths and explicit mip blending the lit hull retained 94.06% on both players. The lit visible lens kept 95.32% in `mirror` and 95.44% in `return`. At least 57.59% of those pixels still exceeded two codes. Park the lit edge pending a specular motion estimate independent of the primary pane.
+
+### Cost of the extra view
+
+The original 1.395 ms Windows mirror overhead included 0.220 ms surface capture and 1.069 ms tracing. District took 0.693 ms including 0.147 and 0.505 ms. Early rejection of impossible hits left four probes identical and gave 1.356 ms total in mirror. Prefetching four samples and testing in order gave 1.404 ms. Neither met 1.0 ms. Both were withdrawn. Use the same frozen 60 warm ticks and three pairs of 360 measured ticks, reversing the middle order. Keep presentation and capture outside the samples.
+
+The disabled silk program was sensitive to the added paths in `transport.slang`. Replacing the environment include alone left three differing channels. Compiling a separate plain material with the original transport and local-atlas guards restored the old result. Select it only where there is no reflected or local lighting work.
+
+### Final reflection budgets
+
+Release High, 1920 × 1080 on the RTX 4090, driver 616.92. GPU and CPU are paired deltas in ms, using the median of the three run pairs. WebGPU used hardware Chromium with timestamps. The browser CPU readings are quantized. Zero means no measured median increase at this precision. Windows District CPU used a separate replay with per-view timestamps disabled so explicit waits fell outside the interval.
+
+| View | GPU D3D12 / WebGPU | CPU D3D12 / WebGPU | Miss |
+|---|---|---|---|
+| Screen only, ≤1.0 / 0.10 | | | |
+| Meridian | 1.38138 / 1.42533 | 0.09995 / 0.10000 | GPU |
+| District | 0.65741 / 0.48198 | 0.61740 / 0.30000 | CPU |
+| All work with a plane, ≤2.0 / 0.30 | | | |
+| Meridian | 1.38138 / 1.45283 | 0.13690 / 0.00000 | None on time |
+| District | 0.56013 / 0.94709 | 0.30945 / 0.55000 | CPU |
+
+Including waits the District Windows CPU medians were 0.69980 and 1.14820. Even excluding waits the three planar pairs gave 0.3095, −0.2300 and 1.0213. Keep the miss despite the spread. The browser submits the additional draws and trace twice in District because of the monitor. Among 360 measured ticks the mirrored view ran on 359 in Meridian and all 360 on both District cameras. The other Meridian view had no eligible receiver.
+
+The fullest camera keeps 15 of 16 sampled textures and 24 bindings across three groups. The trace uses 11 bindings. At one sample the screen reservation is 27,643,200 bytes. The mirror adds 29,542,224 bytes including colour and depth levels, or 78,790,224 for the packed WebGPU pass. At four samples the mirror uses 93,312,000 bytes.
+
+Prefilter the previous usable history in the trace pass. On WebGPU combine the mirror and the front layer into one render pass where space permits. With no mirror keep the front draw on the camera attachments. Windows uses a separate front draw with no additional allocations. Windows renderer heap calls over 360 ticks stayed at 14,426 in Meridian and 38,344 in District across all three modes. Browser calls went from 19,531 to 20,251 and from 34,184 to 35,624 for either path. One `Pipeline::submit` render pass and one `ReflectionPass::reflect` compute pass still cost a 16-byte wrapper each per view. This misses zero even after eliminating one compute encoder and the second planar render encoder. No browser buffer growth. District created 27 streaming textures in every mode and Meridian created none.
+
+### Check the native ceiling
+
+Before changing either renderer path, draw [each scored tick on a regular spatial grid](../examples/kit-check/README.md#native-spatial-reference-on-windows) and pass it through the same display filter and unchanged scorer. At 64 samples per pixel the wire retained 98.541% of contrast but lost 21 tile-frames. The 8 × 8 grid missed all coverage at (255,119) on tick 19 where a 16 × 16 grid saw seven covered samples. The 256-sample pan reached 99.019% with no losses, no top or bottom error and 0.491 code on uniform reveal. Motion error divided by the single sample was 0.00879 or 0.04275 against the four-sample control. The original 90%, zero lost tile-frames, three-code top edge, two-code reveal and 0.70 limits still apply.
+
+Only the turning-light contrast and loss failed on the denser reference. The scorer shifts an already shifted reference on four poses. Preserve the 69.6116993% and 237 misses against 90% and zero. Only for these two rows, the owner accepts ceiling parity when both players reach 66.13111435% or better and lose at most 248 whole tile-frames respectively. Keep the scorer and the other original limits, including two codes at rest against the native ceiling.
+
 ## Measure temporal detail
 
 20–21 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Predeclared budgets](engineering/temporal-quality.md) · [Earlier results](#shared-temporal-reconstruction)

@@ -166,7 +166,9 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     uint width,height;
     atlas.GetDimensions(width,height);
     // Both layouts are four tiles across. A local bake adds three rows.
+#ifndef PLAIN_MATERIAL
     q.rowScale=height>width ? 1./6 : 1./3;
+#endif
     float invSize=4./float(width);
     float3 n=s.n;
     float3 v=unit(view+n*max(0.,.001-dot(view,n)));

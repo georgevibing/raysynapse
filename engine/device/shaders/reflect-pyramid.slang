@@ -1,5 +1,5 @@
 // The prefiltered previous frame for rough screen-space reflections (Quality::screenReflections).
-// After each resolve, reflectFirst halves the new history into mip 0, premultiplied by coverage
+// reflectFirst halves the source into mip 0, premultiplied by coverage
 // (history alpha above zero is a surface, zero is sky), and reflectReduce halves each mip into the
 // next. The next frame's scene pass reads it as a cone of the reflected ray (Uludag 2014).
 // See shaders/reflections.slang and docs/reflections.md.
@@ -21,6 +21,18 @@ void pyramidStep(uint2 id,bool first) {
     pyramidTarget.GetDimensions(tw,th);
     pyramidSource.GetDimensions(sw,sh);
     if(id.x>=tw || id.y>=th) return;
+#ifdef WEB
+    // The full-size camera supplies dimensions for the combined mirror/front pass.
+    // Crop before colour taps and bounds reduction, including the last odd row.
+    if(first) {
+        uint w,h;
+        rangeSource.GetDimensions(w,h);
+        if(sh>h) {
+            sw=w-w/4;
+            sh=h-h/4;
+        }
+    }
+#endif
     int2 size=int2(sw,sh), p=int2(id)*2;
     float4 sum=pyramidTap(p,size,first)+pyramidTap(p+int2(1,0),size,first)+
                pyramidTap(p+int2(0,1),size,first)+pyramidTap(p+int2(1,1),size,first);
@@ -31,7 +43,11 @@ void pyramidStep(uint2 id,bool first) {
     if(id.y+1==th) end.y=size.y;
     float2 bounds=float2(65504,0);
     for(int y=p.y;y<end.y;y++) for(int x=p.x;x<end.x;x++) {
+#ifdef WEB
+        float4 t=first ? pyramidSource.Load(int3(x,y,0)) : rangeSource.Load(int3(x,y,0));
+#else
         float4 t=rangeSource.Load(int3(x,y,0));
+#endif
         float2 pair=first ? t.aa : t.rg;
         if(pair.y>0) bounds=float2(min(pair.x,bounds.x),max(pair.y,bounds.y));
     }
