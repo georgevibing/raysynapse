@@ -78,6 +78,17 @@ struct Rig {
     int bone(std::string_view name) const;
 };
 
+// Append the clips of a rig with the same skeleton, so many characters can play one library of
+// motions. Bones and morphs match by name. Rotations and scales carry over as they are, so the
+// rest rotation of a keyed bone may differ by at most one degree between the rigs. A
+// translation keeps its offset from the rest position, times travelScale: pass the hip height
+// of this character over that of the library to keep its feet on the ground. Its pace then
+// scales alike. Tracks for bones and morphs that the rig lacks are left out and counted in the
+// result. Throws std::invalid_argument naming the clip or bone and leaves the rig unchanged
+// when a clip name is taken, a rest rotation differs, no track of a clip fits or travelScale
+// is not positive and finite. Call it before binding a Player or building a Graph.
+size_t shareClips(Rig& rig, const Rig& library, float travelScale = 1);
+
 // Each instance borrows an immutable Rig. Allocate working storage only at bind time.
 // Times are seconds. The caller owns the clock, pause and simulation cadence.
 class Player {

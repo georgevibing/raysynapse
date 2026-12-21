@@ -118,6 +118,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour)` — Give one material of a model another texture while the game runs, for example a change of clothes. Every copy of the model shows it after the next sync, and the model keeps it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour and a linear one for the others. An image that cannot be used throws std::invalid_argument and a full texture budget throws Full. False for a model that is gone or a material it does not have.
 - `int clip(Model model, std::string_view name) const` — Clips of an animated model.
 - `std::size_t clips(Model model) const`
+- `bool shareClips(Model model, Model library, float travelScale = 1)` — Let a model play the clips of another one with the same skeleton, matched by joint name. Throws what animation::shareClips throws and leaves the model unchanged.
 - `double duration(Model model, int clip) const` — Seconds.
 - `bool play(Object object, int clip, bool loop = true, float fadeSeconds = .2f)`
 - `bool play(Object object, std::string_view name, bool loop = true, float fadeSeconds = .2f)`

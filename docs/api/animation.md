@@ -7,6 +7,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 
 ## Free Functions, Enums and Constants
 - `bool engine::animation::sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration, std::vector<Cue>& out)` — Ordered source times in [0, loopDuration), or nonnegative for a one-shot (duration 0). Names are borrowed, input and output must not alias. Rejects more than 4096 hits per call.
+- `size_t engine::animation::shareClips(Rig& rig, const Rig& library, float travelScale = 1)` — Append the clips of a rig with the same skeleton, so many characters can play one library of motions. Rotations and scales carry over as they are, so the rest rotation of a keyed bone may differ by at most one degree between the rigs. Throws std::invalid_argument naming the clip or bone and leaves the rig unchanged when a clip name is taken, a rest rotation differs, no track of a clip fits or travelScale is not positive and finite.
 - `enum class engine::animation::graph::Kind { number, flag, trigger }` — number holds any finite float, flag holds 0 or 1. A trigger is set by Animator::trigger and cleared at the end of the update in which a transition that tests it fires, in every layer that tests it, or after it has waited `lasts` seconds, or by Animator::reset.
 - `enum class engine::animation::graph::Is { greater, less, atLeast, atMost, set, clear }`
 - `enum class engine::animation::graph::Ease { linear, smooth, in, out }` — Shape of the blend weight over a transition. smooth is smoothstep.

@@ -1272,6 +1272,19 @@ class Stage {
         const auto* asset = find(model);
         return asset && asset->rig ? asset->rig->clips.size() : 0;
     }
+    // Let a model play the clips of another one with the same skeleton, matched by joint name.
+    // They follow the model's own clips. travelScale is its hip height over that of the library
+    // model. False unless both are animated. Throws what animation::shareClips throws and
+    // leaves the model unchanged. Call it before building an animation::Graph for the model,
+    // and again when a reload replaced it.
+    bool shareClips(Model model, Model library, float travelScale = 1) {
+        auto* asset = find(model);
+        const auto* from = find(library);
+        if (!asset || !asset->rig || !from || !from->rig)
+            return false;
+        (void)animation::shareClips(*asset->rig, *from->rig, travelScale);
+        return true;
+    }
     // Seconds. 0 when the model has no such clip.
     [[nodiscard]] double duration(Model model, int clip) const {
         const auto* asset = find(model);

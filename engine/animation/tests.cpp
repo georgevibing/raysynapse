@@ -237,6 +237,49 @@ void deformation() {
           "move preserves only the destination binding");
     check(player.bind(mirrored) && player.skin(vertices), "rebind moved-from player");
 }
+
+// One library of clips on two bodies: a rig with other lengths, another joint order, a joint of
+// its own and no morph.
+void sharedClips() {
+    const auto library = arm();
+    Rig tall;
+    tall.bones = {{"base"}, {"hat", 0}, {"link", 0}, {"tip", 2}};
+    tall.bones[0].rest.translation.y = 1;
+    tall.bones[2].rest.translation.x = tall.bones[3].rest.translation.x = 2;
+    tall.bindings = {{3, glm::mat4(1)}};
+    tall.vertices = {{{0, 0, 0}, {0, 0, 1}, {0, 0}, {1, 0, 0, 1}, glm::vec4(1)}};
+    tall.influences = {{{0}, {1}}};
+    check(shareClips(tall, library, 2) == 1, "one morph track has no target");
+    std::string error;
+    check(tall.validate(error) && tall.clips.size() == 2, "shared clips are valid");
+    Player player;
+    check(player.bind(tall) && player.play(tall.clip("push"), false) && player.advance(1), "play a shared clip");
+    // Rest height stays, the travel of one unit doubles and the longer links keep their length.
+    check(close(player.joints()[3][3], {6, 1, 0}), "a shared translation keeps the rest offset");
+    check(player.play(tall.clip("turn"), false) && player.advance(1), "play a shared turn");
+    check(close(player.joints()[3][3], {8, 1, 0}), "a shared rotation finds its joint by name");
+
+    const auto refuses = [&](Rig rig, const Rig& from, float scale, const char* named) {
+        const auto before = rig.clips.size();
+        try {
+            (void)shareClips(rig, from, scale);
+        } catch (const std::invalid_argument& e) {
+            check(std::string_view(e.what()).contains(named) && rig.clips.size() == before, "a refusal names its cause");
+            return;
+        }
+        check(false, "a wrong library was accepted");
+    };
+    refuses(tall, library, 1, "push");
+    refuses(tall, library, 0, "travelScale");
+    auto bent = tall;
+    bent.clips.clear();
+    bent.bones[2].rest.rotation = glm::angleAxis(.1f, glm::vec3(0, 0, 1));
+    refuses(bent, library, 1, "link");
+    auto stranger = bent;
+    for (auto& bone : stranger.bones)
+        bone.name += "2";
+    refuses(stranger, library, 1, "push");
+}
 } // namespace
 
 int main() try {
@@ -245,6 +288,7 @@ int main() try {
     refusePlayback();
     skinRuns();
     deformation();
+    sharedClips();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

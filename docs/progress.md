@@ -2,9 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Share one library of clips between characters
+
+22 December 2026 · P2.4 · Animation module and Stage
+
+**Outcome.** [`animation::shareClips`](playback.md#one-library-of-clips-for-many-characters) and `Stage::shareClips` let every character with the same skeleton play one set of motions. Before, each model file had to carry its own copy or the game had to rewrite tracks by hand.
+
+| Check | Result |
+|---|---|
+| Rig with longer links, another joint order, an extra joint and no morph | Plays both clips. Joints match by name and rest lengths stay |
+| Travel scale 2 | Root travel doubles and the rest height stays |
+| Taken clip name, rest angle off by 6 degrees, no matching joint, scale 0 | Refused by name, rig unchanged |
+
+**Limits.** Skeletons with other rest angles still need a retargeting tool. Clips are copied into each rig.
+
 ## Keep reducing a mesh with a few difficult places
 
-22 December 2026 · P2.3 · CPU tool · Windows, MSVC
+22 December 2026 · P3.2 · CPU tool · Windows, MSVC
 
 **Outcome.** [`generateLods`](lod.md) gave up on a whole level when a single thin part strayed past the error limit. It now holds such places still and reduces the rest. The limit itself is unchanged and still measured for every original position.
 

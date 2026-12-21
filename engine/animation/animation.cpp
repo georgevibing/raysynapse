@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <stdexcept>
 #if defined(_M_X64) || defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -143,6 +145,66 @@ int Rig::clip(std::string_view name) const {
 }
 int Rig::bone(std::string_view name) const {
     return named(bones, name);
+}
+
+size_t shareClips(Rig& rig, const Rig& library, float travelScale) {
+    if (!std::isfinite(travelScale) || !(travelScale > 0))
+        throw std::invalid_argument("shareClips: travelScale must be positive and finite");
+    std::vector<int> bones(library.bones.size()), morphs(library.morphs.size());
+    for (size_t i = 0; i < bones.size(); ++i)
+        bones[i] = rig.bone(library.bones[i].name);
+    for (size_t i = 0; i < morphs.size(); ++i) {
+        const auto at = std::find_if(rig.morphs.begin(), rig.morphs.end(),
+                                     [&](const Morph& m) { return m.name == library.morphs[i].name; });
+        morphs[i] = at == rig.morphs.end() ? -1 : static_cast<int>(at - rig.morphs.begin());
+    }
+    constexpr float oneDegree = .99996192f; // cos(1 degree / 2), the dot of two such rotations.
+    size_t left = 0;
+    std::vector<Clip> added;
+    added.reserve(library.clips.size());
+    for (const auto& source : library.clips) {
+        const auto taken = [&](const Clip& c) { return c.name == source.name; };
+        if (std::any_of(rig.clips.begin(), rig.clips.end(), taken) || std::any_of(added.begin(), added.end(), taken))
+            throw std::invalid_argument("shareClips: the rig already has a clip \"" + source.name + "\"");
+        Clip clip{source.name, source.duration, {}};
+        clip.tracks.reserve(source.tracks.size());
+        for (const auto& track : source.tracks) {
+            const bool shape = track.channel == Channel::weight;
+            const auto& map = shape ? morphs : bones;
+            if (track.target >= map.size())
+                throw std::invalid_argument("shareClips: clip \"" + source.name + "\" has an invalid track");
+            const int to = map[track.target];
+            if (to < 0) {
+                ++left;
+                continue;
+            }
+            auto copy = track;
+            copy.target = static_cast<uint32_t>(to);
+            if (!shape) {
+                const auto& a = library.bones[track.target].rest;
+                const auto& b = rig.bones[static_cast<size_t>(to)].rest;
+                if (track.channel == Channel::rotation && std::abs(glm::dot(glm::normalize(a.rotation), glm::normalize(b.rotation))) < oneDegree)
+                    throw std::invalid_argument("shareClips: bone \"" + rig.bones[static_cast<size_t>(to)].name +
+                                                "\" rests at another angle than in the library");
+                if (track.channel == Channel::translation) {
+                    // Cubic keys store in, value, out. Tangents are differences and only scale.
+                    const bool cubic = track.interpolation == Interpolation::cubic;
+                    for (size_t k = 0; k < copy.values.size(); ++k) {
+                        const bool tangent = cubic && k % 3 != 1;
+                        const glm::vec3 from = tangent ? glm::vec3(0) : a.translation;
+                        const glm::vec3 rest = tangent ? glm::vec3(0) : b.translation;
+                        copy.values[k] = glm::vec4(rest + (glm::vec3(track.values[k]) - from) * travelScale, track.values[k].w);
+                    }
+                }
+            }
+            clip.tracks.push_back(std::move(copy));
+        }
+        if (clip.tracks.empty() && !source.tracks.empty())
+            throw std::invalid_argument("shareClips: no bone of the rig appears in clip \"" + source.name + "\"");
+        added.push_back(std::move(clip));
+    }
+    rig.clips.insert(rig.clips.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    return left;
 }
 
 bool sampleCues(std::span<const Cue> cues, double from, double to, double loopDuration,

@@ -555,6 +555,20 @@ void animated(const std::vector<std::byte>& rig) {
         }
         check(refused, "Stage::reshape refuses an animated model by name");
     }
+    // A second model plays the clips of the first. A name it already has is refused, unchanged.
+    {
+        stage::Stage shared;
+        const auto library = shared.load(rig, "library"), other = shared.load(rig, "other");
+        auto renamed = false;
+        try {
+            (void)shared.shareClips(other, library);
+        } catch (const std::invalid_argument& e) {
+            renamed = std::string(e.what()).find("already has a clip") != std::string::npos;
+        }
+        check(renamed && shared.clips(other) == shared.clips(library) && !shared.shareClips(other, {}) &&
+                  !shared.shareClips({}, library),
+              "Stage::shareClips names a clip that is taken and refuses a missing model");
+    }
     const auto shownFirst = view.frame();
     check(shownFirst.size() >= 2 && stage.player(a) && stage.player(b) && stage.player(a) != stage.player(b),
           "Each copy has its own player");

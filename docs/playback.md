@@ -59,7 +59,7 @@ Pass camera cuts through `view.cut` so submission resets motion and history. Opt
 
 ### Play a clip with a stage
 
-Try the [folding sign](../examples/night-line/README.md#flip-the-counter-sign). On Windows pass a static pack, `--stage scene.stage` and `--rig actor.rig` together. In the browser use `?stage&rig` with all three demo files. In orbit, stepping the actor pauses the stage clock and **P** resumes both. During a camera take, **P**, **J/L** and **K** pause, step and restart the take, and **T** returns to the orbit clock.
+Try the [folding sign](../examples/night-line/README.md#flip-the-counter-sign). On Windows pass a static pack, `--stage scene.stage` and `--rig actor.rig` together. In the browser use `?stage&rig` with all three demo files. During a camera take, **P**, **J/L** and **K** pause, step and restart the take, and **T** returns to orbit.
 
 ### Reload a running scene
 
@@ -74,11 +74,11 @@ Wait for **Updated**, then press **Shift+U** to keep the current action or **U**
 - **Windows** rereads the paths given at launch. To share the file above, open `out/viewer/player/model-viewer.exe out/viewer-web/player/demo.rig`.
 - **Chromium** rereads the fixed files for `?stage`, `?rig` or `?stage&rig`: `demo.pack`, `demo.stage` and `demo.rig` beside `index.html`. If serving the counter example from `out/counter/web`, use `out/counter/web/demo.rig` as the output.
 
-**Shift+U** keeps the action, its speed, play or pause state and fraction of the clip, and a running fade. It matches the full compiled name exactly, including case, so give actions unique, stable names in Blender. Generated names such as `Clip0` can follow export order. It keeps an active camera take on an animated rig. **U** always returns to orbit. Both keep quality and Studio settings. Finish replacing all files before reloading.
+**Shift+U** keeps the action, its speed and place, a pause, a running fade and an active camera take. It matches the full name, including case, so give actions unique, stable names in Blender. **U** returns to orbit. Replace all files first.
 
 ### Keep the camera take through an edit
 
-Build the [bending ticket](../examples/night-line/README.md#bend-the-ticket). Use a copy of `ticket.stage` and start at `--studio --shot-frame 38` on Windows or [frame 38 in Chromium](http://127.0.0.1:8081/?stage&rig&still&shot=38) with the copy named `demo.stage`. Replace the copy with [ticket-stamp.stage](../examples/night-line/ticket-stamp.stage) and press **Shift+U**: the take stays paused at frame 38 and the cancellation stripe appears on the same bend. In free flight, **Shift+U** keeps the flight view and the held frame, and **backtick** returns to the take.
+Build the [bending ticket](../examples/night-line/README.md#bend-the-ticket). Use a copy of `ticket.stage` and start at `--studio --shot-frame 38` on Windows or [frame 38 in Chromium](http://127.0.0.1:8081/?stage&rig&still&shot=38) with the copy named `demo.stage`. Replace the copy with [ticket-stamp.stage](../examples/night-line/ticket-stamp.stage) and press **Shift+U**: the take stays paused at frame 38 and the cancellation stripe appears on the same bend.
 
 Keep all `cut` and `move` keys identical, including frame numbers, eye positions and targets.
 
@@ -92,11 +92,22 @@ out/viewer/pose-oracle.exe out/ribbon.rig
 out/viewer/pose-oracle.exe out/counter/counter.rig
 ```
 
-The last line needs the optional [counter build](../examples/night-line/README.md#flip-the-counter-sign). With `make viewer-web`, use `node out/viewer-web/tests/pose-oracle.js out/ribbon.rig`. The ribbon should report 121 poses and zero failures. Then check your own trusted, metre-scale rig. The tool runs offline and changes no input. Run `--self-test` to check the tool without an asset.
+The last line needs the optional [counter build](../examples/night-line/README.md#flip-the-counter-sign). With `make viewer-web`, use `node out/viewer-web/tests/pose-oracle.js out/ribbon.rig`. The ribbon should report 121 poses and zero failures. Then check your own rig in metres. The tool changes no input.
 
 ### Follow the deformed surface
 
-Optional [surface reconstruction](../engine/animation/README.md#follow-the-deformed-surface) makes shading follow smooth, deforming geometry. In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig, a draw with its own vertices. On the [ticket](../examples/night-line/README.md#bend-the-ticket) the shading follows the bend and the small curl near the corner.
+Optional [surface reconstruction](../engine/animation/README.md#follow-the-deformed-surface) makes shading follow smooth, deforming geometry. In a copy of the viewer stage, add `rig-surface 0` for the first draw of the attached rig, a draw with its own vertices.
+
+### One library of clips for many characters
+
+Export the clips once with any mesh on the skeleton. Give them to each model that has it, before you build an [animation graph](animation-graph.md) for it:
+
+```cpp
+stage.shareClips(baker, library, bakerHip / libraryHip); // With Stage.
+anim::shareClips(rig, libraryRig, hip / libraryHip);     // With your own Rig.
+```
+
+Joints match by name and each character keeps its own bone lengths. The last value, its hip height over that of the library, scales travel and pace so feet stay on the ground.
 
 ## Cost
 
@@ -107,15 +118,17 @@ Optional [surface reconstruction](../engine/animation/README.md#follow-the-defor
 
 ## Limits
 
+- **Shared clips need one skeleton.** The rest angle of every animated joint must agree within a degree. Hands on a prop do not follow another arm length: use a [limb](animation-graph.md#ik).
 - **Dropped GLBs** load in their rest pose. They, Pocket Cosmos and the built-in browser camera have no reloadable file set.
 - **Fades.** Interrupting a fade with another blend leaves a mixed pose without a source clip.
 - **Clocks.** Reversing time or switching clocks resamples the clip and ends any blend. Startup seek and pause arguments apply only at launch.
 - **Viewer bounds** include the stage and every clip, so large rotations can leave space around a model. Vertex alpha can need a single-frame fallback in Studio.
 - **Surface reconstruction** cannot remove a ripple in the geometry or repair moving shadow bands.
-- **The rig checker** refuses clips over 60 s, over 200,000 poses or over 200 million estimated vertex or palette and morph visits. Split long or complex studies.
+- **The rig checker** refuses clips over 60 s, over 200,000 poses or over 200 million estimated vertex or palette and morph visits.
 
 ## When it fails
 
+- **Sharing clips is refused.** The error names the clip whose name is taken or the bone that rests at another angle. The model is unchanged.
 - **No clip targets the exported scene.** The compiler keeps the previous rig. Check the selected scene, action and Animation setting and export again. A clip can hold a single pose: step with **J/L** to check.
 - **Shift+U finds no match.** Inspect clip names in the imported model. If the selected name is missing, blank or ambiguous, or a camera track changed during a take, the old scene stays active. Restore the name or keys and retry. Or press **U** to accept the new first clip, then **T** to play a new track from the start.
 - **A reload follows an interrupted fade.** Resume playback, let it finish and retry, or press **U** to restart.
