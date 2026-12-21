@@ -13,7 +13,9 @@ The browser player needs WebGPU, and the page checks for it before it downloads 
 | Firefox on Windows, in a window | The starter plays. It starts at medium, because Firefox does not name the graphics card |
 | Firefox without a window | Stops before the download with "no graphics adapter is available" |
 | WebKit, the build Playwright installs | Stops before the download with "cannot show 3D graphics with WebGPU" |
-| Mac, phone, tablet, Linux, laptop graphics | Not verified. Use the check below |
+| Chromium on a MacBook Air with an Apple M5 | The starter and District play. Auto starts at high and settles on medium within half a minute. Medium [holds 60 frames a second](progress.md#rebuild-detail-by-default-on-a-macbook-air) after ten minutes. With District's crowd of 120 robots it goes on to low |
+| Safari 26.6 on the same MacBook Air | The starter and District play in a window half the screen wide. The starter stays at high. District goes from high to medium once the machine is warm. A window that fills the screen is not verified |
+| Phone, tablet, Linux, other laptop graphics | Not verified. Use the check below |
 
 Touch was tried with emulated fingers only. [How it works](engineering/how-it-works.md#devices-and-browsers) has the browser versions and the computer.
 

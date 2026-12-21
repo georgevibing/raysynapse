@@ -51,7 +51,7 @@ A cascade is drawn again only when its position, its size or its casters change:
 - **Turning or walking.** Usually all of them.
 - **Several views.** With `cascades` pages for each view, a still view keeps its cascades while another moves. With fewer, the views take turns and redraw every frame.
 
-`shadowStats()` counts the updates. The cost is given in passes, not milliseconds, so measure your own scene on your devices.
+`shadowStats()` counts the updates. The depth passes are cheap. Most of the time goes to the soft edge while the scene is shaded: [on a MacBook Air](progress.md#what-the-shadows-cost-before-the-next-stage) a quarter to half of the frame. The [compact filter](#change-the-edge-filter) saves most of that in the starter. Measure your own scene on your devices.
 
 ## Limits
 

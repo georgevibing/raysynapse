@@ -10,6 +10,7 @@
 //                               switch to change the preset during play and time each change
 //   --minutes 10                keep playing, then measure the warm machine
 //   --browser chromium|webkit|Safari   --query "&district=wet"   --no-gpu   --json <file>
+//   --crowd                     with auto, fill the view first: District's crowd or eight copies
 //   --uncapped                  Chromium without the display's limit. A GPU with time to spare lowers
 //                               its clock, so compare the cost of two settings this way
 import assert from 'node:assert/strict';
@@ -26,7 +27,7 @@ if (process.argv.includes('--play')) {
   assert(['starter', 'district'].includes(game), 'Name the game: --play starter or --play district');
   const routes = game === 'starter' ? { walk: 360, turn: 360, busy: 360 } : { walk: 900, turn: 240, busy: 900 };
   const players = option('quality', 'low,medium,high').split(',').map((quality) => ({ name: `${game} ${quality}`, folder: resolve(process.argv[2]), game,
-    quality, switches: quality === 'switch' ? ['medium', 'high', 'low', 'high', 'medium', 'low'] : undefined, routes, minutes: Number(option('minutes', 0)), auto: quality === 'auto' ? Math.max(20, 60 * Number(option('minutes', 0))) : 0, query: option('query', '') }));
+    quality, switches: quality === 'switch' ? ['medium', 'high', 'low', 'high', 'medium', 'low'] : undefined, routes, minutes: Number(option('minutes', 0)), auto: quality === 'auto' ? Math.max(20, 60 * Number(option('minutes', 0))) : 0, query: option('query', ''), crowd: process.argv.includes('--crowd') }));
   const results = await measure(players, { browser: option('browser', 'chromium'), gpu: !process.argv.includes('--no-gpu'),
     uncapped: process.argv.includes('--uncapped') });
   if (option('json')) writeFileSync(option('json'), JSON.stringify(results, null, 1) + '\n');

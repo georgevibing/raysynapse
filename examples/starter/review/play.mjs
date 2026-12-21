@@ -172,6 +172,15 @@ function probe(plan) {
       result.started = structuredClone(game.resolution);
       const target = performance.now() + plan.auto * 1000, held = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
       result.steps = [];
+      if (plan.crowd) { // The busiest view: District's crowd, or eight copies of the player in the yard.
+        const code = plan.game === 'district' ? 'Digit1' : 'Space';
+        for (let i = 0; i < (code === 'Space' ? 8 : 1); ++i) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+          await new Promise((go) => setTimeout(go, 120));
+          window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+          await new Promise((go) => setTimeout(go, 120));
+        }
+      }
       for (let k = 0; performance.now() < target; ++k) {
         if (game.resolution.tier !== (result.steps.at(-1)?.tier ?? result.started.tier))
           result.steps.push({ tier: game.resolution.tier, seconds: round(performance.now() / 1000), reason: game.resolution.reason });
