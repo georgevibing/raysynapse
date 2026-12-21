@@ -138,6 +138,27 @@ Each lobe can also take a map: a scene texture index in `MaterialLobes`, `-1` fo
 
 glTF files carry lobes as `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` and `_anisotropy`, and the [importers](engineering/import-report.md) read them. The library brush (`materials::Surface::anisotropy`) is not a lobe and stays the stock brush. The [model viewer](../examples/model-viewer/README.md) draws them at Cinematic when a model uses them.
 
+### Keep a wire visible
+
+Estimate [local widths](../engine/render/README.md#supply-the-width-of-a-thin-mesh) before creating the pipeline.
+
+```cpp
+#include <engine/render/thin.hpp>
+
+const auto marked = engine::render::deriveThinFeatures(scene);
+engine::render::validateThinFeatures(scene);
+```
+
+| Input | What to supply |
+|---|---|
+| Rigid file | Set `ReadOptions::deriveThinFeatures` at load. Only recognised strips, rods and rectangular lamps get widths. |
+| Rig | Pass `stage.skinning()` as the second argument. Use rigid single-joint pieces with unit tangent frames. |
+| Assemble | `appendStatic` keeps imported widths. It fills any missing part with zeros. To infer widths after assembly, leave all input streams empty. |
+| Inspect | Disable widths for motion or depth inspection. The foreground can cover a diagnostic colour and skips camera blur and local bloom. A switch to a host shader restores the complete original mesh. |
+| Exact widths | Resize `scene.thin` to match `scene.vertices`. In `across` set XYZ to the outward unit direction from the centre line and W to the full local width. Use `secondary` for the other lamp axis. Leave unused axes zero. |
+| Strip spanning ±1 cm along X | Give the edges `{-1,0,0,.02f}` and `{1,0,0,.02f}`. Enable the same axes on every triangle corner. See the [bars and lights](../examples/kit-check/temporal.hpp). |
+| Cost and fallback | Allow 32 bytes per vertex and a foreground pass with [reconstruction](lighting-motion.md). A mixed mesh also needs a second index buffer. Use opaque rigid strips. Rebuild after geometry edits. Steps remain possible. Leave `scene.thin` empty for ordinary rasterization. |
+
 ### Material map replacements
 
 **Live map overrides are off** because the starter needs scene edits and the renderer refuses overrides on that path. There is no tier entry in `raster.hpp`. Enable `ENGINE_MATERIAL_MAPS` at build time and set `q.materialMaps = true;` in `prepared`. Use `pipeline.setMaterialMaps(maps);` with your own fixed scene. There is no Effects field. Keep `engine_stage_photometric(game)`, use [one profile](choose.md#one-profile-without-material-hooks) and omit render targets and lobes. Use ordinary imports for a game that edits its scene.

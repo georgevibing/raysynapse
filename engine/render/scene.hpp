@@ -17,6 +17,12 @@ struct Vertex {
     glm::vec4 tangent, color;
 };
 static_assert(sizeof(Vertex) == 64);
+// Optional separate stream. Each active axis stores the outward unit vector
+// and full width in mesh units. Two axes describe a small rectangular light.
+struct ThinFeature {
+    glm::vec4 across{}, secondary{};
+};
+static_assert(sizeof(ThinFeature) == 32);
 struct Node {
     std::string name;
     int parent = -1; // parents precede children
@@ -113,6 +119,7 @@ struct Scene {
     bool preserveOpaqueOrder = false; // Also keep submission order for individual draws.
 
     bool packedMotion = false; // Producer stores previous positions in the dynamic tail's COLOR.
+    std::vector<ThinFeature> thin; // Empty, or one record per vertex. See thin.hpp.
 
     void updateWorld() {
         for (auto& n : nodes)

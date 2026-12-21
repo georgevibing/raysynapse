@@ -69,23 +69,32 @@ After a draw, `pipeline.temporalState().technique` tells you which history fits.
 
 ## Cost
 
-Each window or render target reserves about 13.3 bytes per output pixel, or 26.4 MiB at 1920 × 1080. The pass reuses the camera attachments. Resizing recreates the view resources. Changing strength or march quality keeps the reservation.
+Each window or render target reserves about 26.5 MiB at 1920 × 1080, including the list of screen tiles. The pass reuses the camera attachments. Resizing recreates the view resources. Changing strength or march quality keeps the reservation.
 
 ### Tiers
 
-**Shared screen trace.** Both players need a photometric raster pipeline. At High, [Meridian took about 1.4 ms GPU](progress.md#final-reflection-budgets) and District exceeded the CPU budget. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
+**Shared screen trace.** Both players need a photometric raster pipeline. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
 
-**Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. The cap is 128 MiB per view. At 1080p High the [median GPU cost ranged from 0.56 to 1.46 ms](progress.md#final-reflection-budgets). District still exceeded 0.30 ms CPU and WebGPU allocates pass handles. With [both effects at 67%](progress.md#combine-a-mirrored-floor-with-67-history), the High mirror and larger history together added about 0.62–0.66 ms GPU. District added 0.46 ms CPU on Windows. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
+**Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. When [temporal reconstruction](lighting-motion.md) is reserved, allow another 17.8 MiB for mirror history at 1080p and reduced levels at four samples. The cap is 128 MiB per view. WebGPU creates two pass handles per view. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
+
+[Measured additions](progress.md#follow-a-reflection-through-the-lens) at 1080p High on an RTX 4090, in milliseconds. Each column includes all reflection work for that path.
+
+| View | Screen GPU / CPU | Mirrored GPU / CPU |
+|---|---:|---:|
+| Meridian, Windows | 1.223 / 0.050 | 1.195 / 0.078 |
+| Meridian, Chromium | 2.185 / 0.053 | 1.839 / 0.045 |
+| District, Windows | 0.720 / 0.175 | 0.598 / 0.050 |
+| District, Chromium | 0.578 / 0.386 | 0.626 / 0.430 |
 
 ## Limits
 
 - **Moving sources.** Curved glossy surfaces and the screen fallback still lose moving objects that leave the screen. A plane needs matching flat geometry. A roughness map or a hidden draw can still cost a mirrored view.
 - **Off screen.** Set `q.environment` for the sky, `q.probeEnvironment` for a room bake of the same size, and `fx.probes` for the box. A miss shows the corrected room inside the box and the sky outside. A bake contains only the light captured at bake time.
-- **Glass.** The glass and the floor behind it reflect at their own depths. A lit lens can show bright flecks while moving. With a parallel camera the glass keeps the room or sky. The mirrored camera draws a glass object as an opaque surface. It cannot show transmission through stacked panes. Surface shaders can supply a normal and roughness too.
+- **Glass.** The glass and the floor behind it reflect at their own depths. A moving lens can still flash. Screen-space transmission can shift a lit edge or miss objects hidden behind the pane. Even the same glass over a traced floor differs from traced refraction. That enhanced tier remains experimental and unavailable in a game. Parallel views of the glass use the room or sky. The mirrored camera sees glass as opaque. Stacked transmission is unavailable.
 - **Thin objects.** The screen can hide a back face. The size estimate can still miss a long, narrow object. A stable mirror traces more accurately than a jittered view.
-- **Rough surfaces.** The screen trace can show diagonal grain. A mirrored view can show steps along a soft reflection as the object moves. Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+- **Rough surfaces.** The screen trace can show diagonal grain. A mirrored view can show steps along a soft reflection as the object moves. With temporal reconstruction the mirror has its own history. At 67% watch the rim of a moving lamp for steps even at High. Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
 
-In [Meridian](progress.md#keep-the-lamp-in-the-floor) the lit lens still differs from the ray reference. Choose the `glass` build to isolate transmission.
+Use [Meridian’s](progress.md#keep-the-lamp-in-the-floor) `glass` build to isolate transmission.
 
 ### Read the result
 

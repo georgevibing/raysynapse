@@ -173,18 +173,12 @@ void Device::prepareMaps(std::span<const MaterialMap> maps) const {
 void Pipeline::reserveMirror(Packet& packet, size_t count) const {
     if (!planes.empty()) {
         packet.mirrorDraws.reserve(count);
-        packet.mirrorPadding.resize(count);
+        packet.mirrorBounds.resize(count);
     }
 }
 
 void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) const {
     auto& mirror = packet.mirror;
-    const auto bounds = [&](unsigned id) {
-        const auto& draw = shadowScene->draws[id];
-        auto box = render::worldBounds(draw.minimum, draw.maximum, packet.instances[id].world);
-        box.half += packet.mirrorPadding[id];
-        return box;
-    };
     const auto& camera = packet.camera;
     const render::Frustum visible(packet.view.viewProjection);
     float nearest = camera.farClip;
@@ -202,9 +196,10 @@ void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) 
             const auto& inst = packet.instances[id];
             const auto& mat = shadowScene->materials[shadowScene->draws[id].material];
             if (inst.detail.w != 0 ||
-                (mat.orm < 0 && mat.shader < 0 && inst.surface.x >= std::min(settings.maxRoughness, p.maxRoughness)))
+                (mapState.empty() && mat.orm < 0 && mat.shader < 0 && !mat.lobes.active() &&
+                 inst.surface.x > std::min(settings.maxRoughness, p.maxRoughness) + .001f))
                 return false;
-            const auto box = bounds(id);
+            const auto& box = packet.mirrorBounds[id];
             const auto delta = box.center - p.center;
             const auto overlaps = [&](glm::vec3 axis, float radius) {
                 return std::abs(glm::dot(delta, axis)) <= glm::dot(box.half, glm::abs(axis)) + radius;
@@ -227,7 +222,7 @@ void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) 
     const auto forward = glm::vec3(mirror.transform * glm::vec4(camera.forward, 0));
     const auto reach = settings.maxDistance * (settings.quality == ReflectionQuality::high ? 1.f : .75f);
     std::erase_if(packet.mirrorDraws, [&](unsigned id) {
-        const auto box = bounds(id);
+        const auto& box = packet.mirrorBounds[id];
         return glm::dot(normal, box.center - mirror.plane.center) + glm::dot(glm::abs(normal), box.half) <= 0 ||
                glm::dot(forward, box.center - eye) - glm::dot(glm::abs(forward), box.half) > reach ||
                !reflected.intersects(box);
@@ -250,6 +245,12 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     temporalScale = quality.temporalScale;
     surfaceHistory = quality.temporalHistory == TemporalHistory::surface;
     skinningSetup = quality.skinning;
+    thinVertices = scene.thin.size();
+    if (thinVertices) {
+        thinRanges.reserve(scene.draws.size());
+        for (const auto& draw : scene.draws)
+            thinRanges.push_back(detail::thinRange(draw));
+    }
     activeRaster = {quality.sceneSamples, quality.shadowResolution};
     spareRaster = quality.alternateRaster;
     shadowScene = &scene;
@@ -371,14 +372,14 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
     if (screenReflections)
         out.window += detail::reflectionBytes(width, height);
     if (!planes.empty() && mirrorAvailable(UINT32_MAX))
-        out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples);
+        out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples, temporalScale != TemporalScale::off);
     out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
     for (const auto& target : targets) {
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
         if (screenReflections)
             out.targets += detail::reflectionBytes(target.width, target.height);
         if (!planes.empty() && mirrorAvailable(unsigned(&target - targets.data())))
-            out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples);
+            out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples, temporalScale != TemporalScale::off);
     }
     return out;
 }
@@ -634,6 +635,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
         throw std::logic_error("Edit the scene between frames");
     const auto& scene = renderer.source();
     render::checkPoser(scene, skinningSetup);
+    detail::checkThinLayout(scene, thinVertices, change, thinRanges);
     preparedOptions.call(detail::Option::Pipeline_edit);
     if (tracing())
         throw std::logic_error("Scene edits need Tracing::raster");
@@ -724,6 +726,7 @@ void detail::checkShaders(const render::Scene& scene, std::size_t count) {
     }
 }
 void Pipeline::checkShaders(const render::Scene& scene) const {
+    detail::checkThinLayout(scene, thinVertices);
     detail::checkShaders(scene, shaderCount);
 }
 

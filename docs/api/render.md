@@ -7,6 +7,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 
 ## Free Functions, Enums and Constants
 - `inline glm::vec2 engine::render::haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
+- `inline glm::vec2 engine::render::sobolJitter(unsigned phase)` — Zero-based, digitally shifted two-dimensional Sobol sequence.
 - `enum class engine::render::Sampling { single, temporal, progressive }`
 - `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — Values 5..10 are 4x4 16-byte block formats.
 - `constexpr bool engine::render::isKnownFormat(Format format) noexcept`
@@ -86,10 +87,11 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `float time = 0` — Elapsed time in seconds for shaders and motion.
 - `Sampling sampling = Sampling::single` — Single-frame, temporal TAA, or progressive sampling.
 - `bool gpuDriven = false` — Forward Device::render only; rejected by Pipeline.
-- `bool jitter = true` — Sub-pixel Halton jitter when Sampling::temporal.
+- `bool jitter = true` — Sub-pixel jitter when Sampling::temporal.
 - `bool cut = false` — Discontinuity in host state, e.g. a lighting change.
-- `unsigned period = 32` — Halton jitter sequence length in frames.
+- `unsigned period = 32` — Temporal sequence length in frames.
 - `float jitterScale = 1` — Fraction of a pixel, (0, 1]. Temporal sampling only.
+- `bool sobol = false` — Stratified 256-phase temporal sequence instead of Halton.
 
 ### `engine::render::Vertex`
 - `glm::vec3 position`
@@ -97,6 +99,10 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `glm::vec2 uv`
 - `glm::vec4 tangent`
 - `glm::vec4 color`
+
+### `engine::render::ThinFeature` — Optional separate stream. Each active axis stores the outward unit vector and full width in mesh units.
+- `glm::vec4 across{}`
+- `glm::vec4 secondary{}`
 
 ### `engine::render::Node`
 - `std::string name`
@@ -145,6 +151,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `bool instanceRuns = false` — Opt in before constructing a renderer or device. Keep opaque submission order so adjacent copies can use a single indexed instance range.
 - `bool preserveOpaqueOrder = false` — Also keep submission order for individual draws.
 - `bool packedMotion = false` — Producer stores previous positions in the dynamic tail's COLOR.
+- `std::vector<ThinFeature> thin` — Empty, or one record per vertex. See thin.hpp.
 - `void updateWorld()`
 - `void updateVisibility(std::vector<bool>& visible) const`
 

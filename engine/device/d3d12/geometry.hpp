@@ -140,10 +140,11 @@ struct Geometry {
     // remains the original scene ID, even when the pass was culled and sorted.
     template <class Select>
     void draw(List& list, const Descriptors& heap, std::span<const unsigned> ids, UINT drawRoot,
-              UINT materialRoot, Select&& select, FrameStats::Pass* stats = nullptr) const {
+              UINT materialRoot, Select&& select, FrameStats::Pass* stats = nullptr,
+              std::span<const render::Draw> ranges = {}) const {
         ID3D12PipelineState* previous = nullptr;
         FrameStats::encode(
-            draws, ids, instanceRuns, stats,
+            ranges.empty() ? std::span<const render::Draw>(draws) : ranges, ids, instanceRuns, stats,
             [&](unsigned id, unsigned material) {
                 const Binding binding = select(id, material, twoSided.at(material) ? 1u : 0u);
                 if (previous != binding.state) {

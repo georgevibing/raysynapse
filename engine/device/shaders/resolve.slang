@@ -471,7 +471,9 @@ Resolved psResolve(float4 position:SV_Position) {
     // validates the support of the colour filter, including at a cutout.
     float historyWeight=0;
     float weight=frame.temporal.x;
-    float storedDepth=mv.z>0?mv.w:0;
+    // A current planar reflection rejects display history but can still
+    // supply next frame's screen trace with a valid surface.
+    float storedDepth=mv.z>0 || (frame.occlusion.y>=2. && mv.z==-2.) ? mv.w : 0;
 #ifdef RECONSTRUCTION
     [branch] if(sharedResolve) {
         Reconstruction sample=reconstruct(position.xy,pixel,value,mv);

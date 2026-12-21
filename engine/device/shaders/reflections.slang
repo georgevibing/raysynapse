@@ -7,7 +7,7 @@ struct ReflectionConstants {
     float4 limits;        // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
     float4 march;         // x steps, y refinements, z edge fade, w pyramid levels.
     float4 currentEye;     // w 1 for orthographic projection.
-    float4 currentForward;
+    float4 currentForward; // w 0 single, 1 temporal, 2 temporal with resolved mirror.
     uint4 viewport;        // xy active scene dimensions, zw output dimensions.
     float4 plane, center, tangent, bitangent;
     float4 mirror;          // xy active dimensions, inverse exposure, strength.

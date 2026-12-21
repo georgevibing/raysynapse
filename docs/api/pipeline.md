@@ -17,6 +17,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::TemporalHistory { automatic, output, surface }`
 - `enum class engine::gpu::TemporalTechnique { single, stock, shared, supersampled }`
 - `enum class engine::gpu::TemporalCoverage { none, estimated, samples }` — When a view settles, record which coverage observations feed the finer history.
+- `enum class engine::gpu::TemporalIdentity { none, packed }` — The packed key can collide.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
@@ -93,6 +94,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::uint64_t historyBytes = 0` — Extra history pair for this view, excluding the stock colour buffers.
 - `bool receiverHistory = false`
 - `TemporalCoverage coverage = TemporalCoverage::none`
+- `constexpr TemporalIdentity identity() const noexcept`
 
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`

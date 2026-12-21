@@ -1,5 +1,6 @@
 #include "primitives.hpp"
 #include "mesh.hpp"
+#include "thin.hpp"
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -142,6 +143,51 @@ void sections() {
             "Cylinder cap ranges");
 }
 
+void widths() {
+    MeshBuilder builder;
+    const auto solid = builder.material({});
+    const auto lamp = builder.material({.emissive = glm::vec3(3)});
+    const auto glass = builder.material({.blend = true});
+    builder.mesh(box(.1f, 3.f, .1f), solid);
+    builder.mesh(plane(.03f, .05f), lamp);
+    builder.mesh(plane(1, 1), solid);
+    builder.mesh(plane(1, .05f), glass);
+    builder.mesh(cylinder(.015f, .015f, .26f, 12, 1, true), solid);
+    builder.mesh(plane(1, .05f), solid);
+    auto scene = builder.finish();
+    scene.deform.firstDraw = 5;
+    validateThinFeatures(scene);
+    require(scene.thin.empty() && !hasThinFeatures(scene, scene.draws[0]), "No implicit thin stream");
+    const auto count = deriveThinFeatures(scene);
+    validateThinFeatures(scene);
+    require(count > 0 && deriveThinFeatures(scene) == count, "Do not replace supplied widths");
+    for (unsigned i = 0; i < scene.draws.size(); ++i)
+        require(hasThinFeatures(scene, scene.draws[i]) == (i == 0 || i == 1 || i == 4),
+                "Only rigid rods and emitter cards");
+    const auto feature = [&](unsigned i) -> ThinFeature& {
+        return scene.thin[scene.indices[scene.draws[i].firstIndex]];
+    };
+    require(std::abs(feature(4).across.w - .03f) < 1e-6f && feature(4).secondary == glm::vec4(0),
+            "The radial width is the full diameter");
+    auto& p = feature(1);
+    require(std::abs(p.across.w - .03f) < 1e-6f && std::abs(p.secondary.w - .05f) < 1e-6f,
+            "Two perpendicular widths on a rectangle");
+    const auto good = p;
+    for (auto bad : {glm::vec4(0), glm::vec4(1), glm::vec4(1, 0, 0, -1), glm::vec4(1, 0, 0, 0),
+                     glm::vec4(1, 0, 0, std::numeric_limits<float>::infinity()), good.secondary}) {
+        p.across = bad;
+        rejects([&] { validateThinFeatures(scene); });
+    }
+    p = good;
+    p.secondary = {};
+    rejects([&] { validateThinFeatures(scene); });
+    p = {};
+    rejects([&] { validateThinFeatures(scene); });
+    p = good;
+    scene.thin.pop_back();
+    rejects([&] { validateThinFeatures(scene); });
+}
+
 void cost() {
     using Clock = std::chrono::steady_clock;
     std::array<double, 21> times{};
@@ -162,6 +208,7 @@ void cost() {
 } // namespace
 
 int main() try {
+    widths();
     controls();
     sections();
     cost();

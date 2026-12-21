@@ -125,6 +125,11 @@ inline constexpr unsigned reflectionLevels = 6;
     return std::min<unsigned>(reflectionLevels, std::bit_width((std::max(width, height) + 1) / 2));
 }
 
+// One packed tile origin per 8x8 group, the active count and depth requests.
+[[nodiscard]] constexpr std::uint64_t reflectionTiles(unsigned width, unsigned height) noexcept {
+    return 4 * (2 + std::uint64_t((width + 7) / 8) * ((height + 7) / 8));
+}
+
 // Logical storage for one reserved view, even on a frame with zero strength.
 // One RGBA16F result and two mip chains for colour and depth bounds.
 // Only the first reduction rounds up. Texture mip extents then truncate.
@@ -137,18 +142,19 @@ inline constexpr unsigned reflectionLevels = 6;
         w = std::max(1u, w / 2);
         h = std::max(1u, h / 2);
     }
-    return bytes;
+    return bytes + reflectionTiles(width, height) + 12;
 }
 
-inline std::uint64_t mirrorBytes(unsigned w, unsigned h, unsigned samples) {
+inline std::uint64_t mirrorBytes(unsigned w, unsigned h, unsigned samples, bool temporal = false) {
     const auto size = mirrorExtent(w, h);
     const auto pixels = std::uint64_t(size.x) * size.y;
-    // The single-sample view filters its colour and depth bounds before lookup.
-    const auto mips = samples == 1 ? reflectionBytes(size.x, size.y) - pixels * 8 : 0;
-    return pixels * samples * 20 + mips;
+    // Resolve to a pair of single-sample histories before filtering either sample count.
+    const auto mips = samples == 1 || temporal ? reflectionBytes(size.x, size.y) - pixels * 8 -
+                                                  reflectionTiles(size.x, size.y) - 12 : 0;
+    return pixels * (samples * 20 + (temporal ? 16 : 0)) + mips;
 }
-inline bool canMirror(unsigned w, unsigned h, unsigned samples) {
-    return w && h && mirrorBytes(w, h, samples) <= 128ull * 1024 * 1024;
+inline bool canMirror(unsigned w, unsigned h, unsigned samples, bool temporal = false) {
+    return w && h && mirrorBytes(w, h, samples, temporal) <= 128ull * 1024 * 1024;
 }
 
 // The previous frame of one view: where its camera was and how it stored colour. The history it
@@ -160,11 +166,15 @@ struct ReflectionSource {
     float gain = 1; // Pre-exposure the history was stored at.
     glm::uvec2 size{0};
     bool valid = false;
+    unsigned plane = UINT32_MAX;
+    glm::uvec2 extent{};
 
     // Before drawing a frame: whether this frame may read the previous one.
     [[nodiscard]] bool usable(bool cut, glm::uvec2 now) const { return valid && !cut && size == now; }
     // After recording a frame. A measurement frame stores lux, not colour.
-    void store(const render::Perspective& camera, float preExposure, glm::uvec2 now, bool measuring) {
+    void store(const render::Perspective& camera, float preExposure, glm::uvec2 now, bool measuring, const Mirror& m = {}) {
+        plane = m.index;
+        extent = m.size;
         viewProjection = camera.projection() * camera.view();
         eye = camera.eye;
         forward = camera.forward;

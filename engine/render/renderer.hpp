@@ -93,7 +93,7 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const bool reset =
         fresh || in.cut || last.width != in.width || last.height != in.height ||
         last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
-        last.jitterScale != in.jitterScale ||
+        last.jitterScale != in.jitterScale || last.sobol != in.sobol ||
         prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
         prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
         glm::dot(prev.forward, c.forward) < cuts.directionCosine || lensCut ||
@@ -107,8 +107,9 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const auto w = float(in.width), h = float(in.height);
     auto proj = c.projection();
     if (progressive || (in.sampling == Sampling::temporal && in.jitter)) {
-        const auto offset = haltonJitter(progressive ? out.sample : (out.sample - 1) % in.period + 1) *
-                            (progressive ? 1.f : in.jitterScale);
+        const unsigned phase = (out.sample - 1) % in.period;
+        const auto offset = progressive ? haltonJitter(out.sample)
+                                        : (in.sobol ? sobolJitter(phase) : haltonJitter(phase + 1)) * in.jitterScale;
         if (parallel) {
             // Translation shifts every depth equally, matching the perspective image shift.
             proj[3][0] -= 2 * offset.x / w;
@@ -273,6 +274,9 @@ class Renderer {
         policy.begin(packet.view, view);
         const auto shadowTargets = targets(std::make_index_sequence<Layers>{});
         DrawQueue queue(input.camera, view, depths, packet.opaque, packet.transparent, shadowTargets);
+        const bool ordered = packet.gpuDriven || scene.instanceRuns || scene.preserveOpaqueOrder;
+        if constexpr (requires { packet.retainBounds(queue, ordered); })
+            packet.retainBounds(queue, ordered);
         for (unsigned id = 0; id < scene.draws.size(); ++id) {
             const auto& d = scene.draws[id];
             const auto& m = scene.materials[d.material];
@@ -354,7 +358,7 @@ class Renderer {
                                                                    : DrawMode::opaque;
             queue.submit(id, d, world, mode, style.castsShadow && style.castsShadowMap, style.padding);
         }
-        queue.finish(!packet.gpuDriven && !scene.instanceRuns && !scene.preserveOpaqueOrder);
+        queue.finish(!ordered);
         for (const auto id : reborn) {
             packet.instances[id].previous = packet.instances[id].world;
             if constexpr (requires { packet.invalidateMotion(id); })

@@ -89,6 +89,21 @@ struct FieldFrame {
 
 namespace detail {
 struct TerrainPack;
+
+// The front layer is a depth-tested pass. A single potential receiver requires
+// the whole view, including every matte occluder. Unmapped roughness can round
+// down by .001 in encodeSurface. Programs, lobe maps and ORM can change it.
+inline bool needsReflectionFront(const render::Scene& scene, const render::FramePacket<1>& packet,
+                                 float limit, bool liveMaps = false) {
+    const auto candidate = [&](unsigned id) {
+        const auto& instance = packet.instances[id];
+        if (instance.detail.w != 0)
+            return false;
+        const auto& m = scene.materials[scene.draws[id].material];
+        return liveMaps || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
+    };
+    return std::ranges::any_of(packet.opaque, candidate) || std::ranges::any_of(packet.transparent, candidate);
+}
 }
 // Name of the engine's terrain layer program in Quality::shaders. Stage it with
 // engine_stage_terrain_layers. See docs/terrain.md#textured-layers.
@@ -121,6 +136,8 @@ enum class TemporalHistory { automatic, output, surface };
 enum class TemporalTechnique { single, stock, shared, supersampled };
 // When a view settles, record which coverage observations feed the finer history.
 enum class TemporalCoverage { none, estimated, samples };
+// The packed key can collide. It is not a draw or triangle identifier.
+enum class TemporalIdentity { none, packed };
 
 struct TemporalState {
     TemporalScale scale = TemporalScale::off;
@@ -129,6 +146,9 @@ struct TemporalState {
     std::uint64_t historyBytes = 0; // Extra history pair for this view, excluding the stock colour buffers.
     bool receiverHistory = false;
     TemporalCoverage coverage = TemporalCoverage::none;
+    [[nodiscard]] constexpr TemporalIdentity identity() const noexcept {
+        return coverage == TemporalCoverage::none ? TemporalIdentity::none : TemporalIdentity::packed;
+    }
 };
 
 namespace detail {
@@ -638,8 +658,12 @@ class Pipeline final {
         FieldFrame field{};
         detail::Mirror mirror;
         std::vector<unsigned> mirrorDraws;
-        std::vector<float> mirrorPadding;
-        bool collectMirror = false;
+        std::vector<render::Bounds> mirrorBounds;
+        bool collectMirror = false, captureFront = false;
+        void retainBounds(render::DrawQueue& queue, bool ordered) {
+            if (collectMirror)
+                queue.retain(mirrorBounds, mirrorDraws, ordered);
+        }
         TemporalState temporal{};
         bool unchangedSurfaces = false;
         bool accumulate = false;
@@ -698,10 +722,6 @@ class Pipeline final {
                 invalidateMotion(id);
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
-            if (collectMirror && visible) {
-                mirrorDraws.push_back(id);
-                mirrorPadding[id] = style.padding;
-            }
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
@@ -725,6 +745,8 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
+    std::vector<std::array<unsigned, 4>> thinRanges;
     FieldProgram fieldProgram{};
     bool customResolve = false, lastBypass = true;
     bool photometric = false, reversedDepth = false, directionalRefinement = false;
@@ -861,8 +883,9 @@ class Pipeline final {
         auto& output = active.output();
         output.mirror.index = UINT32_MAX;
         output.mirrorDraws.clear();
-        output.collectMirror = !planes.empty() && effects.reflections > 0 &&
-                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface() &&
+        const bool reflecting = screenReflections && effects.reflections > 0 &&
+                                effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+        output.collectMirror = reflecting && !planes.empty() &&
                                effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
         const auto scale = input.sampling == render::Sampling::temporal ? temporalScale : TemporalScale::off;
         const auto lastCamera = output.camera;
@@ -903,8 +926,8 @@ class Pipeline final {
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
         // After one complete unchanged frame a static view can integrate
-        // actual raster observations. A moving or custom view keeps its
-        // existing period and quarter-pixel 4x jitter. Respect explicit phases.
+        // actual raster observations. Keep the same full footprint through
+        // the transition so the first still frame does not restart the cycle.
         const auto& camera = input.camera;
         output.unchangedSurfaces =
             surfaceHistory && scale != TemporalScale::off && history.finer && !input.cut && !bend &&
@@ -915,9 +938,11 @@ class Pipeline final {
             camera.orthoHeight == lastCamera.orthoHeight && camera.nearClip == lastCamera.nearClip &&
             camera.farClip == lastCamera.farClip;
         const bool integrate = output.unchangedSurfaces && history.steady;
-        if (integrate)
+        if (surfaceHistory && scale != TemporalScale::off && input.jitter &&
+            input.period == render::ViewInput{}.period) {
             input.period = 256;
-        else if (scale != TemporalScale::off && activeRaster.sceneSamples == 4)
+            input.sobol = true;
+        } else if (scale != TemporalScale::off && activeRaster.sceneSamples == 4 && !input.sobol)
             input.jitterScale *= .25f;
         // The policy is caller code. Replacing targets or shadow options from it
         // would destroy or desynchronize the view being prepared.
@@ -943,7 +968,9 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
-            if (output.collectMirror)
+            output.captureFront = reflecting && detail::needsReflectionFront(
+                active.source(), packet, effects.screenReflections.maxRoughness, !mapState.empty());
+            if (output.collectMirror && output.captureFront)
                 prepareMirror(output, effects.screenReflections);
             active.output().hostCut = hostCut;
             active.output().effectCut = hostCut || (temporalScale != TemporalScale::off && packet.view.reset);
@@ -961,8 +988,6 @@ class Pipeline final {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 activeTemporal = packet.temporal;
-                const bool reflecting = screenReflections && effects.reflections > 0 &&
-                                        effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
                 const auto technique = packet.mirror.index != UINT32_MAX ? ReflectionTechnique::planar
                                        : reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off;
                 activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index};

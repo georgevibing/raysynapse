@@ -185,6 +185,18 @@ void checkQueue() {
     const Draw draw{0, 0, 0, 3, glm::vec3(-.05f), glm::vec3(.05f)};
     auto at = [](float x, float depth) { return glm::translate(glm::mat4(1), glm::vec3(x, 0, -depth)); };
     DrawQueue queue(camera, view, depths, opaque, transparent, targets);
+    std::array<Bounds, 8> boxes{};
+    std::vector<unsigned> candidates;
+    candidates.reserve(boxes.size());
+    bool shortBounds = false;
+    try {
+        queue.retain(std::span(boxes).first(7), candidates, false);
+    } catch (const std::invalid_argument&) {
+        shortBounds = true;
+    }
+    check(shortBounds, "Reject a missing secondary bound before submitting");
+    const auto* base = candidates.data();
+    queue.retain(boxes, candidates, false);
     queue.submit(0, draw, at(0, 5), DrawMode::opaque, true);
     queue.submit(1, draw, at(0, 1), DrawMode::opaque);
     queue.submit(2, draw, at(0, 3), DrawMode::transparent);
@@ -197,8 +209,13 @@ void checkQueue() {
     check(opaque == std::vector<unsigned>{1, 7, 0}, "Opaque near to far, with optional bounds padding");
     check(transparent == std::vector<unsigned>{4, 3, 2}, "Stable transparent far to near");
     check(casters == std::vector<unsigned>{5} && inactive.empty(), "Offscreen caster, inactive target");
+    check(candidates == std::vector<unsigned>{1, 7, 0, 4, 3, 2, 5, 6} && candidates.data() == base,
+          "Secondary culling reuses sorted IDs and keeps offscreen candidates without growing");
+    check(boxes[5].center == glm::vec3(12, 0, -2) && boxes[7].half == glm::vec3(.05f + .1f),
+          "Reuse the padded world bounds for both cameras");
 
     DrawQueue mixed(camera, view, depths, opaque, transparent, targets);
+    mixed.retain(boxes, candidates, true);
     mixed.submit(0, draw, at(0, 5), DrawMode::opaque);
     mixed.submit(5, draw, at(12, 2), DrawMode::indirect, true);
     mixed.submit(1, draw, at(0, 1), DrawMode::opaque);
@@ -206,10 +223,14 @@ void checkQueue() {
     check(opaque == std::vector<unsigned>{0, 5, 1} && transparent.empty() &&
               casters == std::vector<unsigned>{5},
           "Reuse buffers and preserve mixed indirect order");
+    check(candidates == opaque, "Secondary view keeps authored order for instance runs");
     DrawQueue unlit(camera, view, depths, opaque, transparent);
+    unlit.retain(boxes, candidates, false);
     unlit.submit(6, draw, at(12, 2), DrawMode::indirect, true);
     unlit.finish();
     check(opaque == std::vector<unsigned>{6}, "Indirect draws skip main view culling without shadows");
+    check(candidates == opaque && boxes[6].center == glm::vec3(12, 0, -2),
+          "Indirect candidates get world bounds once without an active shadow");
 }
 void checkEncoding() {
     const std::array draws{Draw{0, 7, 0, 3, {}, {}}, Draw{1, 4, 3, 9, {}, {}}, Draw{2, 7, 12, 6, {}, {}}};

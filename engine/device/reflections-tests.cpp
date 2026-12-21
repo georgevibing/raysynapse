@@ -12,10 +12,10 @@
 namespace {
 using namespace engine::gpu;
 using engine::render::Perspective;
-static_assert(detail::reflectionBytes(1, 1) == 24);
-static_assert(detail::reflectionBytes(5, 3) == 5 * 3 * 8 + (3 * 2 + 1) * 16);
-static_assert(detail::reflectionBytes(1, 15) == 15 * 8 + (8 + 4 + 2 + 1) * 16);
-static_assert(detail::reflectionBytes(1920, 1080) == 27643200);
+static_assert(detail::reflectionBytes(1, 1) == 24 + 24);
+static_assert(detail::reflectionBytes(5, 3) == 5 * 3 * 8 + (3 * 2 + 1) * 16 + 24);
+static_assert(detail::reflectionBytes(1, 15) == 15 * 8 + (8 + 4 + 2 + 1) * 16 + 28);
+static_assert(detail::reflectionBytes(1920, 1080) == 27643200 + 4 * (240 * 135 + 5));
 // Four 1800 x 1080 4x views fit the target budget only without the reflection reservation.
 constexpr auto plain = std::uint64_t(1800) * 1080 * 100;
 static_assert(4 * plain < (768u << 20));
@@ -55,6 +55,12 @@ void mirroredViews() {
     expect(detail::canMirror(4360, 2160, 1) && !detail::canMirror(4361, 2160, 1) &&
                detail::canMirror(2761, 1080, 4) && !detail::canMirror(2762, 1080, 4),
            "the next column breaks the mirror budget at one and four samples");
+
+    expect(detail::mirrorBytes(1920, 1080, 1, true) == 48204624 &&
+               detail::mirrorBytes(1920, 1080, 4, true) == 118188624,
+           "temporal mirrors filter the resolved history at both sample counts");
+    expect(detail::canMirror(1920, 1080, 4, true) && !detail::canMirror(3840, 2160, 1, true),
+           "budget both mirror histories before choosing a plane");
 
     // A translated, oblique plane with unequal half extents. A screen-space flip
     // or a reflection about the origin cannot fix the far corner.

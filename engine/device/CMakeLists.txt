@@ -143,7 +143,27 @@ engine_shader(pageCamera "${dir}" pages-scene-vs "${advanced}" vsScene vertex ${
 engine_shader(receiver "${dir}" physical-pages-ps "${advanced}" psScene fragment -DPHOTOMETRIC=1 -DSHADOW_PAGES=1)
 engine_shader(center "${dir}" physical-center-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
-list(APPEND physical "${ms}" "${pageVS}" "${pagePS}" "${center}")
+foreach(samples IN ITEMS 1 4)
+    set(flags)
+    if(samples EQUAL 4)
+        list(APPEND flags -DFOUR_SAMPLES=1)
+    endif()
+    engine_shader(composite "${dir}" thin-${samples} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/thin.slang"
+                  psThin fragment ${flags})
+    engine_shader(linear "${dir}" thin-linear-${samples} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/thin.slang"
+                  psThin fragment -DLINEAR_OUTPUT=1 ${flags})
+    list(APPEND physical "${composite}" "${linear}")
+endforeach()
+set(thinOptions -DTHIN_FOOTPRINT=1)
+if(NOT EMSCRIPTEN)
+    list(APPEND thinOptions -DPRECISE_CAMERA=1)
+endif()
+engine_shader(thinVS "${dir}" physical-thin-vs "${advanced}" vsScene vertex ${thinOptions})
+engine_shader(thinMotionVS "${dir}" physical-thin-motion-vs "${advanced}" vsScene vertex
+              ${thinOptions} -DDIFFERENTIAL_MOTION=1)
+engine_shader(thinPagesVS "${dir}" physical-thin-pages-vs "${advanced}" vsScene vertex
+              ${thinOptions} -DSHADOW_PAGES=1 -DPHOTOMETRIC=1)
+list(APPEND physical "${ms}" "${pageVS}" "${pagePS}" "${center}" "${thinVS}" "${thinMotionVS}" "${thinPagesVS}")
 # The same centre receiver with cheaper filters. See PageFilter in pipeline.hpp.
 engine_shader(compact "${dir}" physical-compact-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DPAGE_FILTER=1)
@@ -273,12 +293,19 @@ engine_shader(mipVS "${dir}" lobes-mip-vs "${mip}" vsMip vertex)
 engine_shader(mipPS "${dir}" lobes-mip-ps "${mip}" psMip fragment)
 engine_shader(copyPS "${dir}" lobes-copy-ps "${mip}" psCopy fragment)
 engine_shader(copyMS "${dir}" lobes-copy-ms-ps "${mip}" psCopy fragment -DMULTISAMPLED=1)
-set(lobePrograms "${lobeScene}" "${lobePages}" "${lobeLight}" "${lobeCaster}" "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}")
+engine_shader(pairPS "${dir}" lobes-pair-ps "${mip}" psCopyMotion fragment)
+engine_shader(pairMS "${dir}" lobes-pair-ms-ps "${mip}" psCopyMotion fragment -DMULTISAMPLED=1)
+set(lobePrograms "${pairPS}" "${pairMS}" "${lobeScene}" "${lobePages}" "${lobeLight}" "${lobeCaster}" "${mipVS}" "${mipPS}" "${copyPS}" "${copyMS}")
 if(EMSCRIPTEN)
     engine_shader(lobePacked "${dir}" lobes-packed-scene-ps "${advanced}" psScene fragment ${lobeOptions} -DLOBE_PACKED=1)
     engine_shader(lobePackedPages "${dir}" lobes-packed-center-pages-ps "${advanced}" psScene fragment ${lobeOptions}
                   -DLOBE_PACKED=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
     list(APPEND lobePrograms "${lobePacked}" "${lobePackedPages}")
+endif()
+if(WIN32)
+    engine_shader(motionPS "${dir}" lobes-motion-ps "${mip}" psMotion fragment)
+    engine_shader(motionMS "${dir}" lobes-motion-ms-ps "${mip}" psMotion fragment -DMULTISAMPLED=1)
+    list(APPEND lobePrograms "${motionPS}" "${motionMS}")
 endif()
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
@@ -289,7 +316,19 @@ engine_shader(reflectTrace "${dir}" reflect-trace "${trace}" reflectTraceCS comp
 engine_shader(reflectFour "${dir}" reflect-trace-4 "${trace}" reflectTraceCS compute -DMULTISAMPLED=1)
 engine_shader(reflectFirst "${dir}" reflect-first "${pyramid}" reflectFirst compute)
 engine_shader(reflectReduce "${dir}" reflect-reduce "${pyramid}" reflectReduce compute)
-set(reflectPrograms "${reflectTrace}" "${reflectFour}" "${reflectFirst}" "${reflectReduce}")
+set(mirrorHistory "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reflect-history.slang")
+engine_shader(resolveMirror "${dir}" reflect-history "${mirrorHistory}" reflectHistoryCS compute)
+engine_shader(resolveMirrorFour "${dir}" reflect-history-4 "${mirrorHistory}" reflectHistoryCS compute -DMULTISAMPLED=1)
+engine_shader(resolvedTrace "${dir}" reflect-trace-4-history "${trace}" reflectTraceCS compute
+              -DMULTISAMPLED=1 -DMIRROR_HISTORY=1)
+engine_shader(resetTrace "${dir}" reflect-reset "${trace}" reflectResetCS compute)
+engine_shader(classify "${dir}" reflect-classify "${trace}" reflectClassifyCS compute)
+engine_shader(classifyFour "${dir}" reflect-classify-4 "${trace}" reflectClassifyCS compute -DMULTISAMPLED=1)
+engine_shader(classifyResolved "${dir}" reflect-classify-4-history "${trace}" reflectClassifyCS compute
+              -DMULTISAMPLED=1 -DMIRROR_HISTORY=1)
+set(reflectPrograms "${resetTrace}" "${classify}" "${classifyFour}" "${classifyResolved}"
+                    "${reflectTrace}" "${reflectFour}" "${reflectFirst}" "${reflectReduce}"
+                    "${resolveMirror}" "${resolveMirrorFour}" "${resolvedTrace}")
 add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
 set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
 

@@ -16,9 +16,30 @@ Set `scene.instanceRuns = true` before constructing the renderer and device to r
 
 For [live mesh replacement](../../docs/streaming.md), reserve `MeshStream` pages before binding the renderer. Use an optional [`MeshStream::Prefix`](../../docs/streaming.md#animate-vertices-while-pages-change) for fixed-topology animation before those pages. Keep the stream as the only writer and call `publishVertices` with a complete pose inside the original bounds. To inspect hit volumes or improve the order of overlapping glass, see [debug geometry and transparent sorting](../../docs/draw-tools.md).
 
+To cull a second camera using the same padded world bounds, call `queue.retain(boxes, candidates, ordered)` before submitting any draws. Size `boxes` to the draw count and reserve that many IDs in a separate `candidates` vector. A short bounds array throws. After `finish()`, test only those IDs against the second frustum. Set `ordered` for indirect draws, instance runs or authored order. Otherwise the list starts with the camera's sorted runs and ends with offscreen draws. The [queue test](tests.cpp) exercises both paths.
+
 ### Edit surface roughness
 
 Before upload, call [`applyRoughnessMask`](roughness.hpp) on a linear RGBA8 ORM texture with a base-resolution coverage span and a multiplier in [0, 1]. Each mip keeps its own green value outside the covered area. The other channels and geometry stay intact. The operation takes a CPU copy of the coverage and performs no uploads. Sharing a texture or UVs shares the edit. See [the two-pixel example](../../docs/fx.md#paint-roughness-under-a-mask) for application order, layout and error handling.
+
+## Supply the width of a thin mesh
+
+Use the optional `Scene::thin` stream for narrow opaque strips, rods and small planar lights. Supply it before constructing the photometric raster pipeline. Leave it empty for ordinary draws. A [running example](../../examples/kit-check/temporal.hpp) supplies exact widths for a rotating strip and a lamp.
+
+```cpp
+#include <engine/render/thin.hpp>
+// After building or loading the complete scene
+const auto enabledVertices = engine::render::deriveThinFeatures(scene);
+engine::render::validateThinFeatures(scene);
+```
+
+To supply the data yourself, resize `scene.thin` to `scene.vertices.size()`. Each 32-byte `ThinFeature` has two `vec4` fields. In `across`, give XYZ the local unit direction from the centre line to the vertex and W the **full** local width. For example, the edges of a strip spanning ±0.01 along Y use `{0,-1,0,.02f}` and `{0,1,0,.02f}`. A rectangular light may also use `secondary` along the other perpendicular axis. Leave an unused axis all zero. Enable each axis on every corner of a triangle or none. Split shared vertices where this changes. Validation throws on malformed data. Inspect each submitted range with `hasThinFeatures(scene, draw)`.
+
+`appendStatic` preserves each stream and fills the other mesh with zero records if only one mesh supplies widths. To infer widths across an entire assembly, leave every input stream empty and call `deriveThinFeatures` after the last append. Derivation keeps an existing stream. For meshes without one, it joins triangle neighbours and coincident seams within each indexed range. It estimates the centre line from the ends, accepts straight strips and rods at least eight diameters long with little variation in radius, and recognises four-corner rectangular emitters. It skips ambiguous or unsupported parts, including CPU deformation, blended surfaces, cutouts, lobes and host programs. Inspect the result on curved or irregular geometry. Supply exact widths where inference misses the shape. Recreate the pipeline after topology or width edits.
+
+For GPU skinning use `deriveThinFeatures(stage.scene(), stage.skinning())` and pass the same skinning object in `Quality::skinning`. A rigid part on one joint can use its bind-pose widths. Each corner of an enabled triangle needs the same joint at unit weight and an orthonormal tangent frame. The upload expresses the width axes in that frame. The vertex shader rotates them with the posed normals and tangents. Use rigid joint transforms without scale, shear or morphs. Previous widening uses the previous object transform and the current joint orientation, so a fast joint turn can leave a small motion error at the edges. Leave the stream empty on unsupported parts.
+
+The shader follows [Persson’s phone-wire method](https://www.humus.name/Articles/Persson_GraphicsGemsForGames.pdf#page=27). It widens subpixel geometry to one scene pixel and scales coverage by the true projected width. This keeps small parts represented. Jagged edges and varying specular lighting can still shimmer. Keep the stream empty for a control.
 
 ## Keep small signals visible
 

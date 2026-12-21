@@ -21,6 +21,8 @@ void rejects(auto read) {
 
 void verify(const std::filesystem::path& path) {
     auto scene = loadScene(path, {.reserve = {8, 24}, .validateSurface = true});
+    require(scene.thin.empty() && loadScene(path, {.deriveThinFeatures = true}).thin.empty(),
+            "Ordinary square cards stay unchanged with automatic width derivation");
     require(scene.nodes.size() == 2 && scene.draws.size() == 2 && scene.materials.size() == 2 &&
                 scene.textures.size() == 1,
             "Expected two cards and one shared texture");

@@ -1,7 +1,9 @@
 #pragma once
 #include "pipeline.hpp"
+#include "../render/thin.hpp"
 #include <array>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <bit>
 
@@ -34,7 +36,10 @@ inline void enableReflections(Constants& frame, const ScreenReflections& setting
     frame.clear.w = std::bit_cast<float>(glm::packHalf2x16(glm::vec2{settings.maxDistance, settings.maxRoughness}));
 }
 
-inline Constants mirrorConstants(Constants frame, const Mirror& m) {
+inline Constants mirrorConstants(Constants frame, const Mirror& m, const ReflectionSource& source = {},
+                                 bool cut = false) {
+    if (cut || !source.valid || source.plane != m.index || source.extent != m.size)
+        frame.temporal.x = 0;
     // Restore the original front winding. The reader reverses X at lookup.
     glm::mat4 flip(1);
     flip[0].x = -1;
@@ -52,6 +57,9 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m) {
 
 inline void mirrorTrace(ReflectionConstants& c, const Mirror& m, const Constants& frame, float strength) {
     const auto& p = m.plane;
+    // A temporal camera with reconstruction supplies a resolved mirror.
+    if (frame.finishBloom.w >= 4 && c.currentForward.w > 0)
+        c.currentForward.w = 2;
     c.plane = m.equation();
     c.center = {p.center, p.maxRoughness};
     c.tangent = {p.tangent, p.halfExtent.x};
@@ -198,6 +206,183 @@ void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
                          bool reconstruct = false);
+
+// Check the count at construction even when the caller has already cleared
+// the stream. Adding a draw would otherwise invalidate the cached partition.
+inline void checkThinLayout(const render::Scene& scene, size_t uploaded) {
+    if (scene.thin.size() != uploaded || (uploaded && scene.vertices.size() != uploaded))
+        throw std::invalid_argument("Rebuild the Pipeline after adding, removing or resizing Scene::thin");
+}
+
+inline std::array<unsigned, 4> thinRange(const render::Draw& draw) {
+    return {draw.node, draw.material, draw.firstIndex, draw.indexCount};
+}
+
+inline void checkThinLayout(const render::Scene& scene, size_t uploaded, const render::SceneEdit& change,
+                            std::span<const std::array<unsigned, 4>> ranges) {
+    checkThinLayout(scene, uploaded);
+    if (!uploaded)
+        return;
+    if (!change.vertices.empty() || !change.indices.empty() || scene.draws.size() != ranges.size())
+        throw std::invalid_argument("Rebuild the Pipeline after editing Scene::thin geometry");
+    // A texture replacement can dirty draws to refresh cached cutout shadows.
+    // Accept that notification only if each uploaded range still names the
+    // same instance and material. Bounds do not affect the index partition.
+    for (const auto& r : change.draws) {
+        if (r.first > ranges.size() || r.count > ranges.size() - r.first)
+            throw std::invalid_argument("Edited draws are outside the scene");
+        for (size_t i = r.first; i < size_t(r.first) + r.count; ++i)
+            if (thinRange(scene.draws[i]) != ranges[i])
+                throw std::invalid_argument("Rebuild the Pipeline after editing Scene::thin draws");
+    }
+}
+
+// Compensated silhouettes need the background. Draw them back to front
+// after the solids, with ordinary depth tests and their own motion output.
+// Keep the original shadow, light and reflection draw lists unchanged.
+struct ThinDraws {
+    std::vector<std::uint8_t> enabled;
+    std::vector<unsigned> solids, features, remainders;
+    std::vector<render::Draw> foreground, background;
+
+    // Mixed batches stay instanced. Separate only the camera index ranges,
+    // preserving draw IDs, vertices, material and the original caster list.
+    // The returned staging data is released immediately after upload.
+    std::vector<std::uint32_t> splitIndices(const render::Scene& scene) {
+        const auto marked = [&](unsigned i) { return scene.thin[i].across.w > 0; };
+        bool mixed = false;
+        for (size_t id = 0; id < enabled.size(); ++id)
+            if (enabled[id] && !std::ranges::all_of(render::detail::thinIndices(scene, scene.draws[id]), marked)) {
+                mixed = true;
+                break;
+            }
+        if (!mixed)
+            return {};
+
+        std::vector<std::uint32_t> indices;
+        std::map<std::pair<unsigned, unsigned>, size_t> copies;
+        foreground = background = scene.draws;
+        remainders.reserve(enabled.size());
+        for (size_t id = 0; id < enabled.size(); ++id) {
+            if (!enabled[id])
+                continue;
+            const auto& draw = scene.draws[id];
+            auto& wide = background[id];
+            auto& thin = foreground[id];
+            const auto [it, unique] = copies.emplace(std::pair{draw.firstIndex, draw.indexCount}, id);
+            if (!unique) {
+                const auto source = it->second;
+                wide.firstIndex = background[source].firstIndex;
+                wide.indexCount = background[source].indexCount;
+                thin.firstIndex = foreground[source].firstIndex;
+                thin.indexCount = foreground[source].indexCount;
+                continue;
+            }
+            if (indices.size() + draw.indexCount > UINT32_MAX / sizeof(std::uint32_t))
+                throw std::length_error("Scene::thin camera indices exceed the buffer size");
+            const auto src = render::detail::thinIndices(scene, draw);
+            // Validation guarantees that all corners agree. Stable copies keep
+            // winding, provoking vertices and within-surface order intact.
+            wide.firstIndex = unsigned(indices.size());
+            std::ranges::copy_if(src, std::back_inserter(indices), [&](auto i) { return !marked(i); });
+            thin.firstIndex = unsigned(indices.size());
+            std::ranges::copy_if(src, std::back_inserter(indices), marked);
+            wide.indexCount = thin.firstIndex - wide.firstIndex;
+            thin.indexCount = draw.indexCount - wide.indexCount;
+        }
+        return indices;
+    }
+
+    static bool supported(const render::Material& m) {
+        return !m.blend && !m.wireframe && m.cutoff <= 0 && m.shader < 0 && !m.lobes.active();
+    }
+
+    bool prepare(const render::Scene& scene, const Quality& quality) {
+        if (scene.thin.empty())
+            return false;
+        render::validateThinFeatures(scene);
+        if (!quality.photometric || quality.atmosphere || quality.tracing != Tracing::raster ||
+            quality.alternateRaster || quality.computeBend)
+            throw std::invalid_argument("Scene::thin requires photometric raster without atmosphere, alternate raster or bend");
+        if (scene.thin.size() > UINT32_MAX / sizeof(render::ThinFeature))
+            throw std::length_error("Scene::thin vertex stream exceeds the buffer size");
+        enabled.reserve(scene.draws.size());
+        for (const auto& draw : scene.draws) {
+            const bool use = render::hasThinFeatures(scene, draw);
+            if (use) {
+                const auto& m = scene.materials.at(draw.material);
+                if (!supported(m) ||
+                    (!quality.skinning && enabled.size() >= scene.deform.firstDraw))
+                    throw std::invalid_argument("Scene::thin needs a rigid, opaque standard material on each enabled draw");
+            }
+            enabled.push_back(use);
+        }
+        solids.reserve(enabled.size());
+        features.reserve(enabled.size());
+        return true;
+    }
+
+    // Encode only the GPU copy of single-joint axes in bind tangent space.
+    // The existing posed normal and tangent rotate that direction each frame.
+    static std::span<const render::ThinFeature> upload(const render::Scene& scene, const Quality& quality,
+                                                       std::vector<render::ThinFeature>& packed) {
+        const auto* skin = quality.skinning;
+        if (scene.deform.firstVertex >= scene.thin.size())
+            return scene.thin;
+        if (skin)
+            skin->associate(scene);
+        for (const auto& draw : scene.draws) {
+            unsigned joint = UINT32_MAX;
+            const auto indices = render::detail::thinIndices(scene, draw);
+            for (size_t i = 0; i < indices.size(); ++i) {
+                const auto id = indices[i];
+                if (scene.thin[id].across.w == 0)
+                    continue;
+                const bool moving = id >= scene.deform.firstVertex;
+                const auto bone = skin && moving ? render::detail::thinJoint(*skin, id) : UINT32_MAX;
+                if ((moving && bone == UINT32_MAX) || (i % 3 && joint != bone))
+                    throw std::invalid_argument("A posed thin triangle needs a single shared joint");
+                joint = bone;
+                if (!moving)
+                    continue;
+                const auto& v = skin->rest()[id - skin->firstVertex()];
+                if (!render::detail::thinFrame(v))
+                    throw std::invalid_argument("A posed thin vertex needs a unit tangent frame");
+                if (packed.empty())
+                    packed = scene.thin;
+                const glm::vec3 t(v.tangent);
+                const auto basis = glm::transpose(glm::mat3(t, glm::cross(v.normal, t) * v.tangent.w, v.normal));
+                const auto encode = [&](glm::vec4 axis) {
+                    return axis.w > 0 ? glm::vec4(basis * glm::vec3(axis), -axis.w) : axis;
+                };
+                packed[id] = {encode(scene.thin[id].across), encode(scene.thin[id].secondary)};
+            }
+        }
+        return packed.empty() ? std::span(scene.thin) : std::span<const render::ThinFeature>(packed);
+    }
+
+    std::span<const unsigned> partition(std::span<const unsigned> opaque, bool inspect,
+                                        const render::Scene& scene) {
+        features.clear();
+        remainders.clear();
+        if (enabled.empty() || inspect)
+            return opaque;
+        solids.clear();
+        for (auto id : opaque) {
+            // A runtime material edit can give the draw to a host shader or
+            // another surface program. Keep its complete original index range.
+            if (!enabled[id] || !supported(scene.materials[scene.draws[id].material])) {
+                solids.push_back(id);
+                continue;
+            }
+            features.push_back(id);
+            if (!background.empty() && background[id].indexCount)
+                remainders.push_back(id);
+        }
+        std::ranges::reverse(features);
+        return solids;
+    }
+};
 
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and
 // split before the backend can batch consecutive draws by material alone.

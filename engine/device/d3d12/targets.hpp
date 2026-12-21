@@ -88,6 +88,9 @@ inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::s
             const auto& view = list[t];
             charge(ReflectionPass::fullDesc(view.width, view.height), 1);
             charge(ReflectionPass::pyramidDesc(view.width, view.height), 2);
+            constexpr auto writable = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            charge(bufferDesc(detail::reflectionTiles(view.width, view.height), writable), 1);
+            charge(bufferDesc(sizeof(D3D12_DISPATCH_ARGUMENTS), writable), 1);
         }
     }
     return bytes;

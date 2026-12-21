@@ -17,7 +17,7 @@ struct SceneColour {
     Resource image;
     UINT width = 0, height = 0, levels = 0;
     UINT srv = 0, rtv = 0; // First shader-visible and render target descriptor.
-    Pipeline copy, mip;
+    Pipeline copy, mip, pair, velocity;
 
     static void barrier(List& list, ID3D12Resource& resource, D3D12_RESOURCE_STATES before,
                         D3D12_RESOURCE_STATES after, UINT subresource) {
@@ -28,7 +28,8 @@ struct SceneColour {
     }
     // Both passes use the mesh signature: inputs in the material table, the source limit in the
     // per-draw root constant and the clear colour in the frame constants.
-    void create(Context& context, ID3D12RootSignature* mesh, const std::filesystem::path& dir, UINT samples) {
+    void create(Context& context, ID3D12RootSignature* mesh, const std::filesystem::path& dir, UINT samples,
+                bool reflections) {
         const Shader vs(dir / "lobes-mip-vs.dxil"), ps(dir / "lobes-mip-ps.dxil");
         const Shader first(dir / (samples > 1 ? "lobes-copy-ms-ps.dxil" : "lobes-copy-ps.dxil"));
         auto desc = graphics(mesh, vs, ps.code(), true, true);
@@ -37,6 +38,16 @@ struct SceneColour {
         mip = build(context, desc);
         desc.PS = first.code();
         copy = build(context, desc);
+        if (reflections) {
+            const Shader motion(dir / (samples > 1 ? "lobes-motion-ms-ps.dxil" : "lobes-motion-ps.dxil"));
+            desc.PS = motion.code();
+            velocity = build(context, desc);
+            const Shader both(dir / (samples > 1 ? "lobes-pair-ms-ps.dxil" : "lobes-pair-ps.dxil"));
+            desc.PS = both.code();
+            desc.NumRenderTargets = 2;
+            desc.RTVFormats[1] = HDR_FORMAT;
+            pair = build(context, desc);
+        }
         allocate(context, 1, 1);
     }
     [[nodiscard]] bool fits(UINT w, UINT h) const { return w <= width && h <= height; }
@@ -82,20 +93,34 @@ struct SceneColour {
     // `inputs` is the shader-visible pair of HDR and motion views. Both targets return to
     // RENDER_TARGET. The caller binds its targets, viewport and pipeline again.
     void record(List& list, ID3D12Resource& hdr, ID3D12Resource& motion, D3D12_GPU_DESCRIPTOR_HANDLE inputs, UINT w,
-                UINT h, const Descriptors& table, const Descriptors& rtvs, UINT materialRoot, UINT drawRoot) const {
+                UINT h, const Descriptors& table, const Descriptors& rtvs, UINT materialRoot, UINT drawRoot,
+                ID3D12Resource* travel, D3D12_CPU_DESCRIPTOR_HANDLE destination) const {
         constexpr auto READ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         constexpr auto DRAW = D3D12_RESOURCE_STATE_RENDER_TARGET;
         transition(list, hdr, DRAW, READ);
         transition(list, motion, DRAW, READ);
+        // The shared colour copy can be larger than this view. In that case
+        // draw the motion copy separately to keep target dimensions equal.
+        const bool shared = travel && width == w && height == h;
+        if (travel) {
+            transition(list, *travel, READ, DRAW);
+            if (!shared) {
+                list.OMSetRenderTargets(1, &destination, FALSE, nullptr);
+                viewport(list, w, h);
+                list.SetPipelineState(velocity.Get());
+                list.SetGraphicsRootDescriptorTable(materialRoot, inputs);
+                list.DrawInstanced(3, 1, 0, 0);
+            }
+        }
         UINT sw = w, sh = h;
         for (UINT i = 0; i < levels; ++i) {
             const UINT dw = i ? std::min((sw + 1) / 2, std::max(1u, width >> i)) : w;
             const UINT dh = i ? std::min((sh + 1) / 2, std::max(1u, height >> i)) : h;
             barrier(list, *image.Get(), READ, DRAW, i);
-            const auto target = rtvs.cpu(rtv + i);
-            list.OMSetRenderTargets(1, &target, FALSE, nullptr);
+            const D3D12_CPU_DESCRIPTOR_HANDLE targets[]{rtvs.cpu(rtv + i), destination};
+            list.OMSetRenderTargets(!i && shared ? 2 : 1, targets, FALSE, nullptr);
             viewport(list, dw, dh);
-            list.SetPipelineState(i ? mip.Get() : copy.Get());
+            list.SetPipelineState(i ? mip.Get() : shared ? pair.Get() : copy.Get());
             list.SetGraphicsRootDescriptorTable(materialRoot, i ? table.gpu(srv + i) : inputs);
             list.SetGraphicsRoot32BitConstant(drawRoot, (sw - 1) | ((sh - 1) << 16), 0);
             list.DrawInstanced(3, 1, 0, 0);
@@ -105,6 +130,8 @@ struct SceneColour {
                 sh = dh;
             }
         }
+        if (travel)
+            transition(list, *travel, DRAW, READ);
         transition(list, hdr, READ, DRAW);
         transition(list, motion, READ, DRAW);
     }

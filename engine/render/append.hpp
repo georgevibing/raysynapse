@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene.hpp"
+#include "thin.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +36,7 @@ inline void checkStatic(const Scene& scene, int parent, std::vector<glm::mat4>& 
         scene.deform.revision != 0)
         throw std::invalid_argument("Assemble static geometry before adding deformation ranges");
 
+    validateThinFeatures(scene);
     const auto first = worlds.size();
     for (const auto& node : scene.nodes) {
         if (node.parent < -1 ||
@@ -107,6 +109,14 @@ inline StaticRange appendStatic(Scene& host, Scene&& attachment, int parent = -1
     reserve(host.indices, attachment.indices);
     reserve(host.materials, attachment.materials);
     reserve(host.textures, attachment.textures);
+    if (!host.thin.empty() || !attachment.thin.empty()) {
+        // Keep widths parallel with the vertices, even when only one mesh
+        // supplies a stream. Finish all allocations before consuming inputs.
+        const auto count = host.vertices.size() + attachment.vertices.size();
+        host.thin.reserve(count);
+        host.thin.resize(attachment.thin.empty() ? count : host.vertices.size());
+        host.thin.insert(host.thin.end(), attachment.thin.begin(), attachment.thin.end());
+    }
     for (auto& node : attachment.nodes)
         node.parent = node.parent < 0 ? parent : node.parent + static_cast<int>(r.firstNode);
     for (auto& draw : attachment.draws) {

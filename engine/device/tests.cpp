@@ -73,6 +73,168 @@ void rejects(auto operation) {
     throw std::runtime_error("Invalid device input was accepted");
 }
 
+void widthEdits() {
+    using namespace engine;
+    render::Scene scene;
+    scene.vertices.resize(3);
+    scene.draws.resize(1);
+    const render::SceneEdit::Range changed{0, 1};
+    const std::span ranges(&changed, 1);
+    const std::uint32_t image = 0;
+    const render::SceneEdit textures{.textures = std::span(&image, 1)};
+    const std::array<std::array<unsigned, 4>, 1> cached{gpu::detail::thinRange(scene.draws.front())};
+    gpu::detail::checkThinLayout(scene, 0, {.vertices = ranges}, cached);
+    scene.thin.resize(3);
+    rejects([&] { gpu::detail::checkThinLayout(scene, 0); });
+    gpu::detail::checkThinLayout(scene, 3, textures, cached);
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {.vertices = ranges}, cached); });
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {.indices = ranges}, cached); });
+    gpu::detail::checkThinLayout(scene, 3, {.textures = textures.textures, .draws = ranges}, cached);
+    ++scene.draws[0].firstIndex;
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {.draws = ranges}, cached); });
+    --scene.draws[0].firstIndex;
+    const render::SceneEdit::Range outside{1, 1};
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {.draws = std::span(&outside, 1)}, cached); });
+    scene.draws.resize(2);
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {}, cached); });
+    scene.thin.clear();
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3); });
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3, {.draws = ranges}, cached); });
+    gpu::detail::checkThinLayout(scene, 0, {.draws = ranges}, cached);
+    scene.thin.resize(4);
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3); });
+    scene.thin.resize(3);
+    scene.vertices.resize(4);
+    rejects([&] { gpu::detail::checkThinLayout(scene, 3); });
+}
+
+void mixedWidths() {
+    using namespace engine;
+    render::Scene scene;
+    scene.materials.resize(1);
+    scene.vertices.resize(6);
+    scene.thin.resize(6);
+    for (unsigned i = 0; i < 3; ++i)
+        scene.thin[i].across = {1, 0, 0, .1f};
+    scene.indices = {0, 1, 2, 4, 3, 5, 2, 1, 0};
+    scene.draws = {{0, 0, 0, 9}, {1, 0, 0, 9}, {2, 0, 3, 3}};
+    const gpu::Quality quality{.photometric = true};
+    gpu::detail::ThinDraws support;
+    require(support.prepare(scene, quality), "Mixed thin mesh");
+    const auto indices = support.splitIndices(scene);
+    require(indices == std::vector<std::uint32_t>{4, 3, 5, 0, 1, 2, 2, 1, 0},
+            "Partition a shared range once without changing winding or order");
+    for (unsigned id : {0u, 1u})
+        require(support.foreground[id].firstIndex == 3 && support.foreground[id].indexCount == 6 &&
+                    support.background[id].firstIndex == 0 && support.background[id].indexCount == 3 &&
+                    support.foreground[id].node == id,
+                "Preserve instance and material identity across the two layers");
+    const unsigned visible[] = {0, 1, 2};
+    const auto solids = support.partition(visible, false, scene);
+    require(solids.size() == 1 && solids[0] == 2 && support.remainders == std::vector<unsigned>{0, 1} &&
+                support.features == std::vector<unsigned>{1, 0},
+            "Only marked triangles move to the foreground");
+    require(support.partition(visible, true, scene).size() == 3 && support.remainders.empty() && support.features.empty(),
+            "Inspect the original geometry without split ranges");
+    auto& material = scene.materials.front();
+    material.shader = 0;
+    require(support.partition(visible, false, scene).size() == 3 && support.remainders.empty() &&
+                support.features.empty(), "Restore whole ranges for a host shader selected after upload");
+    material.shader = -1;
+    material.wireframe = true;
+    rejects([&] { gpu::detail::ThinDraws{}.prepare(scene, quality); });
+    require(support.partition(visible, false, scene).size() == 3, "Runtime wireframe keeps its program");
+    material.wireframe = false;
+    require(support.partition(visible, false, scene).size() == 1, "Restore widths with the original material");
+    scene.draws[0].indexCount = scene.draws[1].indexCount = 3;
+    gpu::detail::ThinDraws separate;
+    require(separate.prepare(scene, quality) && separate.splitIndices(scene).empty(),
+            "No extra index storage for pure thin and broad batches");
+}
+
+void posedWidths() {
+    using namespace engine;
+    render::Scene scene;
+    scene.vertices.resize(4);
+    scene.draws.push_back({0, 0, 0, 6, {}, {}});
+    scene.indices = {0, 1, 2, 1, 3, 2};
+    scene.materials.resize(1);
+    scene.deform.firstDraw = scene.deform.firstVertex = 0;
+    std::array<render::Vertex, 4> rest{};
+    std::array<render::SkinWeights, 4> weights{};
+    for (unsigned i = 0; i < 4; ++i) {
+        rest[i].position = {i % 2 ? 1.f : -1.f, i / 2 ? .01f : -.01f, 0};
+        rest[i].normal = {0, 0, 1};
+        rest[i].tangent = {1, 0, 0, -1};
+        weights[i].weights[0] = 1;
+    }
+    const render::SkinActor actor{rest, weights, 2, 0};
+    const render::Skinning skin(scene, std::span(&actor, 1));
+    require(render::deriveThinFeatures(scene) == 0, "Do not infer widths from a posed CPU tail");
+    require(render::deriveThinFeatures(scene, &skin) == 4, "Read widths from the single-joint rest mesh");
+    gpu::Quality quality{.photometric = true};
+    gpu::detail::ThinDraws support;
+    rejects([&] { (void)support.prepare(scene, quality); });
+    quality.skinning = &skin;
+    require(support.prepare(scene, quality), "Single-joint thin slot");
+    std::vector<render::ThinFeature> packed;
+    auto encoded = support.upload(scene, quality, packed);
+    require(encoded[0].across == glm::vec4(0, 1, 0, -.02f) && scene.thin[0].across == glm::vec4(0, -1, 0, .02f),
+            "The GPU copy carries the signed tangent-frame axis and preserves the source");
+    const glm::mat3 quarterTurn(glm::vec3(0, 1, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 0, 1));
+    const auto t = quarterTurn * glm::vec3(rest[0].tangent);
+    const auto n = quarterTurn * rest[0].normal;
+    const auto moved = glm::mat3(t, glm::cross(n, t) * rest[0].tangent.w, n) * glm::vec3(encoded[0].across);
+    require(moved == glm::vec3(1, 0, 0), "Posed tangent and handedness rotate the original width");
+    weights[1].joints[0] = 1;
+    const render::Skinning split(scene, std::span(&actor, 1));
+    quality.skinning = &split;
+    rejects([&] { (void)support.upload(scene, quality, packed); });
+    scene.thin.clear();
+    require(render::deriveThinFeatures(scene, &split) == 0, "Skip a strip bent by two joints");
+    weights[1].weights[0] = weights[1].weights[1] = .5f;
+    const render::Skinning blended(scene, std::span(&actor, 1));
+    require(render::deriveThinFeatures(scene, &blended) == 0, "Skip a multi-weight strip");
+}
+
+void frontCapture() {
+    using namespace engine;
+    render::Scene scene;
+    scene.materials.resize(2);
+    scene.draws.resize(2);
+    scene.draws[1].material = 1;
+    render::FramePacket<1> packet;
+    packet.instances.resize(2);
+    for (auto& i : packet.instances) {
+        i.detail = {};
+        i.surface = glm::vec4(1);
+    }
+    const auto needed = [&] { return gpu::detail::needsReflectionFront(scene, packet, .5f); };
+    packet.opaque.push_back(0);
+    packet.instances[1].surface.x = .2f;
+    require(!needed(), "An invisible glossy surface cannot require a front pass");
+    packet.transparent.push_back(1);
+    require(needed() && packet.opaque.size() == 1, "Keep matte occluders when a glossy layer is visible");
+    packet.instances[1].detail.w = 1;
+    require(!needed(), "Unlit surfaces bypass reflections");
+    packet.instances[1].detail.w = 0;
+    packet.instances[1].surface.x = .5005f;
+    require(needed(), "Allow for packed roughness at the threshold");
+    packet.instances[1].surface.x = .8f;
+    require(!needed(), "A matte view can skip all front draws");
+    require(gpu::detail::needsReflectionFront(scene, packet, .5f, true),
+            "A live ORM overlay can lower roughness without an original map");
+    auto& m = scene.materials[0];
+    m.orm = 0;
+    require(needed(), "A map can lower roughness");
+    m.orm = -1;
+    m.shader = 0;
+    require(needed(), "A host surface can lower roughness");
+    m.shader = -1;
+    m.lobes.anisotropy = .75f;
+    require(needed(), "Keep the lobe path conservative");
+}
+
 void bindings() {
     using namespace engine::render;
     Scene scene;
@@ -314,6 +476,9 @@ void transport() {
         using gpu::detail::temporalViewport;
         static_assert(!gpu::TemporalState{}.receiverHistory);
         static_assert(gpu::TemporalState{}.coverage == gpu::TemporalCoverage::none);
+        static_assert(gpu::TemporalState{}.identity() == gpu::TemporalIdentity::none);
+        static_assert(gpu::TemporalState{.coverage = gpu::TemporalCoverage::samples}.identity() ==
+                      gpu::TemporalIdentity::packed);
         static_assert(temporalViewport(Scale::native, 320, 180).coverage == gpu::TemporalCoverage::none);
         for (auto scale : {Scale::off, Scale::native, Scale::percent67, Scale::percent50})
             require(!temporalViewport(scale, 1920, 1080).receiverHistory,
@@ -1795,6 +1960,10 @@ void lobes() {
 }
 
 int main() try {
+    widthEdits();
+    mixedWidths();
+    posedWidths();
+    frontCapture();
     bindings();
     lobes();
     hostShaders();

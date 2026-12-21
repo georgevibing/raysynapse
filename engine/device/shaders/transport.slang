@@ -192,7 +192,9 @@ float2 encodeSurface(float3 n,float rough,bool layer) {
 // current camera, with no glass or previous-frame highlight in the source.
 // Interpolate 1/w along the projected segment. Opposite sides of an
 // occluder cannot bracket a hit on one continuous surface.
-float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float rough,float2 pixel) {
+float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float rough,float2 pixel,
+                       out int2 opaquePixel) {
+    opaquePixel=int2(-1);
     float reach=lobeLow(frame.clear.w);
     if(rough>=lobeHigh(frame.clear.w) || reach<=0. || parallelProjection()) return 0.;
     float3 dir=reflect(-view,normal);
@@ -225,6 +227,7 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
                 float radius=max(1.,rough*rough*length(q-pixel));
                 float3 colour=sceneColour.SampleLevel(wrap,clamp(q,radius*.5,
                     max(radius*.5,frame.screen.xy-radius*.5))/extent,log2(radius)).rgb;
+                opaquePixel=clamp(int2(q),int2(0),int2(frame.screen.xy)-1);
                 return float4(colour/max(1e-8,frame.reserved[1].x*frame.reserved[1].w),frame.bounce.z);
             }
         }
@@ -235,6 +238,13 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 #endif
 // A single screen-space result across all photometric raster materials.
 [[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
+// The sign identifies the nearest layer. Fully answered mirrors carry
+// a two-unit bias so the camera resolve can skip their history, too.
+float reflectConfidence(float value,Surface s,out bool current) {
+    float magnitude=(value<0)==transmitting(s) ? abs(value) : 0.;
+    current=magnitude>=2.;
+    return current ? magnitude-2. : magnitude;
+}
 // Split-sum weight of the base lobe without an environment table (Karis 2014).
 float3 reflectWeight(float3 f0,float rough,float nv) {
     const float4 c0=float4(-1,-.0275,-.572,.022);
@@ -261,8 +271,39 @@ float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30))
 static const bool emitterPass = true;
 #endif
 
+#ifdef THIN_FOOTPRINT
+// Project the full edge, including nonuniform object scale and perspective.
+// Move only clip XY, leaving the true depth test and lighting position alone.
+float2 footprintOffset(float4 clip,float4 across,out float coverage) {
+    coverage=1.;
+    if(clip.w<=0. || clip.w-across.w<=0.) return 0.;
+    float2 span=(across.xy-clip.xy*(across.w/clip.w))/(clip.w-across.w);
+    float2 size=frame.finishBloom.w>=4. ? frame.reserved[2].zw : frame.screen.xy;
+    float pixels=length(.5*size*span);
+    coverage=saturate(pixels);
+    return pixels>0. && pixels<1. ? span*(.5*clip.w*(1.-pixels)/pixels) : float2(0.);
+}
+float widen(inout Varying o,Instance a,float4 axis,Input v) {
+    if(axis.w==0.) return 1.;
+    // Only the GPU copy of a single-joint part uses the tangent frame.
+    // Packed motion provides its previous point, but only the current basis.
+    if(axis.w<0.) {
+        float3 t=v.tangent.xyz,b=cross(v.normal,t)*v.tangent.w;
+        axis=float4(unit(t*axis.x+b*axis.y+v.normal*axis.z),-axis.w);
+    }
+    float4 edge=float4(axis.xyz*axis.w,0.);
+    float coverage,unused;
+    o.clip.xy+=footprintOffset(o.clip,frame.vp.apply(a.world.apply(edge)),coverage);
+    o.previous.xy+=footprintOffset(o.previous,frame.previous.apply(a.previous.apply(edge)),unused);
+    return coverage;
+}
+#endif
 #ifdef SURFACE_SAMPLES
-Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID) {
+Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID
+#ifdef THIN_FOOTPRINT
+                ,float4 across:TEXCOORD1,float4 secondary:TEXCOORD2
+#endif
+) {
     Varying o=vertex(v,id,frame.vp);
     o.leadingVertex=vertexIndex;
 #else
@@ -289,6 +330,18 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
     o.previous=previous;
 #else
     o.previous=frame.previous.apply(o.previous);
+#endif
+#ifdef THIN_FOOTPRINT
+    Instance draw=instances[o.id];
+    float weight=widen(o,draw,across,v);
+    weight*=widen(o,draw,secondary,v);
+    // After reconstruction this pass writes to the unjittered output grid.
+    if(frame.finishBloom.w>=4.) o.clip.xy-=float2(2,-2)*frame.jitter.xy*o.clip.w;
+    o.color.a=weight;
+    o.coveredTint.a=weight;
+    // The alpha output must carry geometric coverage through source-over.
+    // No indexed draw can address vertex UINT32_MAX.
+    o.leadingVertex=0xffffffffu;
 #endif
     // Clip W stays one for UV and covered-sample interpolation. Its previous
     // lane is free to carry previous axial depth for the history test. A lens
@@ -360,6 +413,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                ,uint sampleID:SV_SampleIndex
 #endif
 ) {
+    float2 cameraPixel=i.clip.xy;
+#ifdef SURFACE_SAMPLES
+    // Convert back to camera coordinates for lighting, fog and velocity.
+    if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4.)
+        cameraPixel=(cameraPixel/frame.reserved[2].zw+frame.jitter.xy)*frame.screen.xy;
+#endif
 #ifdef SHADOW_PAGES
     // Interpolated shading normals generally differ from the receiver plane.
     float3 face=unit(cross(ddx(i.position),ddy(i.position)));
@@ -393,11 +452,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     if(frame.reserved[3].w>0) tint=i.coveredTint;
 #endif
     Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
+#ifdef SURFACE_SAMPLES
+    // An opaque map can carry unrelated data in alpha. Only geometric
+    // coverage sets the source-over weight for a widened footprint.
+    if(i.leadingVertex==0xffffffffu) s.base.a=tint.a;
+#endif
 #endif
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
 #ifdef REFLECT
+    bool currentReflection=false;
+#ifdef LOBES
+    float4 opaqueMotion=0;
+    bool traceGlass=false;
+#endif
     // Capture the nearest layer drawn before the colour copy, including host normals.
 #ifdef LOBES
     if(frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
@@ -441,8 +510,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // or weight the resolved hit once if the scene has no environment.
         float4 mappedHit=0;
         [branch] if(frame.occlusion.y>=2. && frame.reserved[0].y!=1) {
-            mappedHit=reflectionImage.Load(int3(int2(i.clip.xy),0));
-            mappedHit.a=(mappedHit.a<0)==transmitting(s) ? abs(mappedHit.a) : 0.;
+            mappedHit=reflectionImage.Load(int3(int2(cameraPixel),0));
+            mappedHit.a=reflectConfidence(mappedHit.a,s,currentReflection);
             if(frame.reserved[0].w>0)
                 reflectSpecular=float4(mappedHit.rgb/frame.reserved[0].w,mappedHit.a);
         }
@@ -490,7 +559,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Interpolating world XYZ can move a sub-milliradian beam across
         // the pixel. Intersect the two pixel planes through the eye and
         // scale that ray by interpolated clip W (including camera jitter).
-        float2 pixel=i.clip.xy;
+        float2 pixel=cameraPixel;
         float z=axialDepth;
 #ifdef SAMPLE_CUTOUTS
         // At a cutout the directional falloff of a narrow spotlight can
@@ -538,12 +607,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Uniform for the whole draw. Keep the unshadowed spot loop free
         // of per-light page lookups, retaining sun and built-in point pages.
         [branch] if(frame.reserved[0].x>1.)
-            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),plane,true);
+            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane,true);
         else
 #endif
-            extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),plane);
+            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane);
 #else
-        extra=localLights(s,a,v,i.position,receiver,eye,i.clip.xy,axialDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
+        extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
 #endif
     }
     float3 exposedBounce=0;
@@ -554,7 +623,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef RAY
         float3 plane=unit(i.normal)*(front?1:-1);
         float3 p=i.position+plane*max(frame.filterData.z,.0001);
-        float2 seed=sequence(i.clip.xy);
+        float2 seed=sequence(cameraPixel);
         float3 sun=sampleDirection(frame.direction.xyz,seed,frame.filterData.w/frame.filterData.x);
         direct*=visibility(p,sun,2*frame.filterData.y);
         if(any(local>0)) local*=visibility(p,unit(d),length(d));
@@ -637,13 +706,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float4 traced=0;
     [branch] if(frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
 #ifdef LOBES
-        if(lobeLow(a.normal.w.z)>0.)
-            traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,i.clip.xy);
-        else
+        if(lobeLow(a.normal.w.z)>0.) {
+            int2 q;
+            traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,cameraPixel,q);
+            traceGlass=s.rough<lobeHigh(frame.clear.w) && lobeLow(frame.clear.w)>0. && !parallelProjection();
+            // The held draw binds opaque motion in place of reflection radiance.
+            // Blended draws invalidate motion regardless of these outputs.
+            if(traced.a>0.) opaqueMotion=reflectionImage.Load(int3(q,0));
+        } else
 #endif
         {
-            traced=reflectionImage.Load(int3(int2(i.clip.xy),0));
-            traced.a=(traced.a<0)==transmitting(s) ? abs(traced.a) : 0.;
+            traced=reflectionImage.Load(int3(int2(cameraPixel),0));
+            traced.a=reflectConfidence(traced.a,s,currentReflection);
         }
     }
     [branch] if(traced.a>0) {
@@ -704,7 +778,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
     [branch] if(!meter && fogOn()) {
 #endif
-        volume=fogIntegrated(i.clip.xy,axialDepth);
+        volume=fogIntegrated(cameraPixel,axialDepth);
         light=light*volume.a+volume.rgb;
     }
 #endif
@@ -732,7 +806,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
     [branch] if(emitterPass && a.detail.w==2.) {
 #endif
-        float alpha=a.base.a*emitterWeight(i.clip.xy-a.detail.xy,a.detail.z);
+        float alpha=a.base.a*emitterWeight(cameraPixel-a.detail.xy,a.detail.z);
         if(alpha<=0.) discard;
         Result source;
         float3 exposed=a.emissive.rgb*frame.reserved[1].x*frame.reserved[1].w;
@@ -763,7 +837,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef VOLUME_FOG
         front+=volume.rgb*frame.reserved[1].w;
 #endif
-        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,i.clip.xy,
+        o.hdr.rgb=min(o.hdr.rgb+lobeTransmission(s.lobe,a,s.base.rgb,s.rough,s.metal,s.n,v,i.position,cameraPixel,
                                                        axialDepth,front),65000);
     }
 #endif
@@ -772,12 +846,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef DIFFERENTIAL_MOTION
     // For current NDC q, previous NDC minus q is (deltaXY - q*deltaW)/previousW.
     // Avoid reusing a surface at or behind the previous eye plane.
-    float2 centreNdc=(i.clip.xy-.5*frame.screen.xy)*float2(2.,-2.)*frame.screen.zw;
+    float2 centreNdc=(cameraPixel-.5*frame.screen.xy)*float2(2.,-2.)*frame.screen.zw;
     float2 displacement=(i.previous.xy-centreNdc*i.previous.z)/max(1e-6,previousW);
     float2 motion=displacement*float2(.5,-.5)+frame.jitter.zw;
     o.motion=i.previous.w>=1e-6 ? float4(motion,i.previous.w,i.viewDepth) : float4(0,0,0,i.viewDepth);
 #else
-    float2 motion=projectUV(float4(i.previous.xyz,previousW))-i.clip.xy*frame.screen.zw+frame.jitter.zw;
+    float2 motion=projectUV(float4(i.previous.xyz,previousW))-cameraPixel*frame.screen.zw+frame.jitter.zw;
     o.motion=float4(motion,i.previous.w,i.viewDepth);
 #endif
     [branch] if(parallel) {
@@ -786,6 +860,20 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         o.motion.w=clamp(axialDepth,6.103515625e-5,65504.);
         if(o.motion.w!=axialDepth || !(i.previous.w>0 && i.previous.w<=65504.)) o.motion.z=0;
     }
+#ifdef REFLECT
+#ifdef LOBES
+    // A missed screen ray must drop the old reflected hit, even on a
+    // stationary pane. On a hit validate depth and motion at the source.
+    if(traceGlass) {
+        if(opaqueMotion.z>0. && opaqueMotion.w>0.) o.motion=opaqueMotion;
+        else o.motion.xyz=float3(0.,0.,-1.);
+    }
+#endif
+    // Reserve -2 for a current planar answer, including when a vertex
+    // has just crossed the previous eye plane.
+    if(currentReflection) o.motion.xyz=float3(0.,0.,-2.);
+    else if(frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
+#endif
     // Negative previous depth rejects on this frame and seeds a fresh opaque
     // surface for the next. Blending clears xyz to zero and never seeds one.
     if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.))
@@ -794,7 +882,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The main opaque draw is also the input pass for the temporal resolve.
     // Store a positive normal half in the otherwise unused coverage lane.
     // The provoking vertex works on both APIs, including indexed WebGPU.
-    if(frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0.) {
+    if(frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0. && i.leadingVertex!=0xffffffffu) {
         uint key=(i.id*2654435761u)^(i.leadingVertex*2246822519u);
         key^=key>>16u;
         o.hdr.a=f16tof32(1024u+key%30720u);

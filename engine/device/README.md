@@ -250,6 +250,14 @@ For local shadows on a separate photometric camera, `Tracing::automatic` with `E
 
 **Temporal.** Select `Sampling::temporal` to accumulate linear HDR history. The [resolve](shaders/resolve.slang) removes projection jitter from motion, rejects depth mismatches and clamps history against a 3 × 3 neighbourhood in YCoCg. Motion and partial coverage reduce reuse. Blended fragments invalidate history at covered pixels. `Sampling::single` disables history. Both paths require filled, direct draws. Pipeline rejects progressive accumulation.
 
+### Draw thin geometry
+
+For photometric raster supply [local widths](../render/README.md#supply-the-width-of-a-thin-mesh) before creating the pipeline. The physical programs include the foreground vertex and composite variants. The stream costs 32 bytes per vertex. A scene with mixed draws also needs four bytes per index in each distinct range that contains a marked triangle. The camera keeps the unmarked triangles of that range in the opaque pass. Separate foreground draws from their backing to avoid this extra buffer. Rebuild and stage them together. Without temporal reconstruction the input draws after the opaque surfaces with depth testing. With reconstruction the foreground reuses the camera attachments at output size and compares each sample to resolved axial depth. It contributes to the displayed image and the exposure meter, outside the background history. Standard opaque materials only. Leave atmosphere, alternate raster and compute bend off.
+
+If a game switches a marked mesh to a surface shader, cutout or lobe, the camera uses the complete original geometry with its new material. Switching back restores the width pass. Temporal foreground pixels bypass focus, shutter and local bloom. Use ordinary geometry for depth, motion and lighting inspections because a covered foreground pixel can retain its surface colour there.
+
+Texture replacements can mark draws for shadow refresh if the instance, material and index range stay the same. Recreate the pipeline for topology or width edits. `Pipeline::edit` rejects geometry changes with a width stream. Drawing and editing both reject a stream added, removed or resized since construction. To restore ordinary rendering, clear `scene.thin` and construct a new pipeline.
+
 ### Reconstruct a temporal view
 
 When GPU skinning is enabled, stage the entire `engine_stage_skinning` group again after updating the engine. D3D12 uses `skin.dxil` for the default and `skin-posed.dxil` for a Pipeline that reserves reconstruction. WebGPU shares `skin.wgsl`. All three use the `skinVertices` entry. A missing shader fails during creation. Rebuild and restage the player.

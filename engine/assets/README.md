@@ -1,5 +1,7 @@
 # Scene compilation and loading
 
+For rigid models use `engine::assets::loadScene(path, {.deriveThinFeatures = true})` to infer [local widths](../render/README.md#supply-the-width-of-a-thin-mesh) after loading. The default leaves `Scene::thin` empty. Existing pack bytes and version numbers stay unchanged. When combining models or adding animation, call `engine::render::deriveThinFeatures(scene)` once after assembly to skip deformed ranges. Pass `stage.skinning()` as the second argument to include eligible single-joint parts in a GPU-skinned scene.
+
 Use `engine::assets` to load a validated [render scene](../render/scene.hpp). The library depends on `engine::render` and the C++ standard library. The compiler runs offline. A scene can have no textures, one shared material, many instances or supplemental images such as a custom lighting atlas.
 
 For loading packs in a game player, see [Loading](../../docs/loading.md). [Night Shift](../../examples/game/README.md) reads the Night Line station pack.

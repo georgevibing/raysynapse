@@ -159,4 +159,20 @@ struct Perspective {
     };
     return {radical(2), radical(3)};
 }
+
+// Zero-based, digitally shifted two-dimensional Sobol sequence. Each
+// dyadic prefix fills its strata exactly once. Stay off sample boundaries.
+[[nodiscard]] inline glm::vec2 sobolJitter(unsigned phase) {
+    phase &= 255u;
+    unsigned x = 128, y = 128, u = 128, v = 128;
+    for (unsigned g = phase ^ (phase >> 1); g; g >>= 1) {
+        if (g & 1u) {
+            x ^= u;
+            y ^= v;
+        }
+        u >>= 1;
+        v ^= v >> 1;
+    }
+    return (glm::vec2(float(x), float(y)) + .5f) / 256.f - .5f;
+}
 } // namespace engine::render

@@ -45,6 +45,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `Reserve reserve{}`
 - `bool validateSurface = false` — Validate calibrated metallic-roughness geometry and map semantics.
 - `PackInfo* info = nullptr` — Optional output filled with decoded pack header metadata on success.
+- `bool deriveThinFeatures = false` — Derive local widths for rigid rods, strips and rectangular emitters after decoding.
 
 ### `engine::assets::Cancelled` — Thrown by a reader whose load was cancelled through CancelScope. Plain loads never throw it.
 - `Cancelled()`

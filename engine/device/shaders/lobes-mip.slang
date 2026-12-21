@@ -63,6 +63,34 @@ float4 psCopy(float4 position : SV_Position) : SV_Target0 {
 #endif
 }
 
+// Keep the motion of the same opaque sample as psCopy's depth. While
+// drawing glass the current resolve output is free to hold this copy.
+float4 psMotion(float4 position : SV_Position) : SV_Target0 {
+    int2 p=int2(position.xy);
+#ifdef MULTISAMPLED
+    uint width,height,samples;
+    motion.GetDimensions(width,height,samples);
+    float4 nearest=0;
+    for(uint k=0;k<samples;++k) {
+        float4 v=motion.Load(p,int(k));
+        if(v.w>0 && (nearest.w==0 || v.w<nearest.w)) nearest=v;
+    }
+    return nearest;
+#else
+    return motion.Load(int3(p,0));
+#endif
+}
+struct OpaqueCopy {
+    float4 colour : SV_Target0;
+    float4 velocity : SV_Target1;
+};
+OpaqueCopy psCopyMotion(float4 position : SV_Position) {
+    OpaqueCopy result;
+    result.colour=psCopy(position);
+    result.velocity=psMotion(position);
+    return result;
+}
+
 #ifndef MULTISAMPLED
 float4 psMip(float4 position : SV_Position) : SV_Target0 {
     uint2 p=uint2(position.xy), limit=sourceLimit();

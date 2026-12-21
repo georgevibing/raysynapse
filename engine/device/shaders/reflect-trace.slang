@@ -10,7 +10,8 @@ float3 unit(float3 v) { return v * rsqrt(max(dot(v,v),1e-14)); }
 [[vk::binding(0,0)]] Texture2D<float4> normals : register(t0);
 [[vk::binding(1,0)]] Texture2D<float4> positions : register(t1);
 #endif
-#ifdef MULTISAMPLED
+#if defined(MULTISAMPLED) && !defined(MIRROR_HISTORY)
+#define RAW_MS_MIRROR 1
 [[vk::binding(8,0)]] Texture2DMS<float4> mirrorImage : register(t5);
 #else
 [[vk::binding(8,0)]] Texture2D<float4> mirrorImage : register(t5);
@@ -32,27 +33,40 @@ float3 surfaceNormal(uint2 code) {
 
 float4 mirrorPoint(int2 coord) {
     int2 q=clamp(coord,int2(0),int2(reflection.mirror.xy)-1);
-#ifdef MULTISAMPLED
+#ifdef RAW_MS_MIRROR
     return mirrorImage.Load(q,0);
 #else
     return mirrorImage.Load(int3(q,0));
 #endif
 }
 
-#ifndef MULTISAMPLED
-// Each reduction halves the integer coordinates. The last row of an
-// odd-sized image does not stretch all the other rows. Interpolate the
-// actual cells and levels explicitly so both players use the same weights.
-float4 planarLevel(float2 target,uint2 size,uint level) {
-    int2 last=int2(max(uint2(1),size>>level))-1;
-    float2 cell=target/float(2u<<level)-.5;
-    int2 base=int2(floor(cell));
-    int2 a=clamp(base,int2(0),last), b=clamp(base+1,int2(0),last);
-    float2 f=frac(cell);
-    int l=int(level);
-    float4 top=lerp(mirrorColour.Load(int3(a,l)),mirrorColour.Load(int3(b.x,a.y,l)),f.x);
-    float4 bottom=lerp(mirrorColour.Load(int3(a.x,b.y,l)),mirrorColour.Load(int3(b,l)),f.x);
-    return lerp(top,bottom,f.y);
+#ifndef RAW_MS_MIRROR
+// Reduce the virtual image with coverage. For an empty destination only
+// covered neighbours can scatter into it. Interpolate the depth moment and
+// coverage together, so crossing a coarse cell never selects a new maximum.
+float mirrorRadius(float aperture,float receiver,float distance) {
+    return aperture*saturate(1.-receiver/max(1e-5,distance));
+}
+float2 levelUV(float2 target,uint2 size,uint level) {
+    float2 cells=float2(max(uint2(1),size>>level));
+    return target/(float(2u<<level)*cells);
+}
+float4 planarLevel(float2 target,uint2 size,uint level,float depth,float aperture,float radius) {
+    float4 light=0.;
+    float total=0.;
+    // A fixed disc, identical between frames. Each sample has its own
+    // distance from contact and therefore its own projected support.
+    [unroll] for(int k=0;k<4;k++) {
+        float2 offset=(float2(k&1,k>>1)-.5)*radius;
+        float2 uv=levelUV(target+offset,size,level);
+        float4 tap=mirrorColour.SampleLevel(reflectClamp,uv,float(level));
+        float2 moment=mirrorDepth.SampleLevel(reflectClamp,uv,float(level)).zw;
+        float local=mirrorRadius(aperture,depth,moment.x/max(moment.y,1e-6));
+        float weight=saturate((local+.5)/max(.5,radius));
+        light+=tap*weight;
+        total+=lerp(1.,weight,saturate(tap.a));
+    }
+    return light/max(1.e-5,total);
 }
 #endif
 
@@ -76,8 +90,23 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
             smoothstep(.99,1.,alignment)*(1.-smoothstep(.85*reach,reach,depth));
     float4 hit=mirrorPoint(int2(target));
     float4 light=float4(hit.rgb,hit.a>0.?1.:0.);
+#ifndef RAW_MS_MIRROR
+    // Temporal sampling consumes the virtual camera at fractional pixel
+    // positions. Preserve holes and silhouette coverage across that read.
+    if(rough<.2 && reflection.currentForward.w>1.) {
+        int2 start=int2(floor(target-.5));
+        float2 f=frac(target-.5);
+        light=0.;
+        [unroll] for(int k=0;k<4;k++) {
+            int2 offset=int2(k&1,k>>1);
+            float2 weight=1.-abs(float2(offset)-f);
+            float4 tap=mirrorPoint(start+offset);
+            if(tap.a>0.) light+=float4(tap.rgb,1.)*weight.x*weight.y;
+        }
+    }
+#endif
     [branch] if(rough>=.2) {
-#ifdef MULTISAMPLED
+#ifdef RAW_MS_MIRROR
         // At four camera samples avoid a second pair of mip chains. Read
         // the footprint directly at the mirrored sample positions.
         float distance=hit.a;
@@ -100,38 +129,58 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
 #else
         uint w,h,levels;
         mirrorColour.GetDimensions(0,w,h,levels);
-        // Extend the footprint past silhouettes using the deepest neighbour.
-        // This is a geometric cone in the virtual view. Its width goes to
-        // zero where the object at the reflected depth touches the plane.
-        float diameter=reflection.mirror.y*rough*rough;
-        float distance=hit.a;
-        [branch] if(distance<=0.) {
-            // A filtered depth against an empty texel invents a closer
-            // object. Read the bounds themselves, ignoring the zero side.
-            uint level=min(levels-1,uint(log2(max(1.,diameter))));
-            uint2 dims=max(uint2(1),uint2(w,h)>>level);
-            int2 cell=int2(floor(target/float(2u<<level)-.5));
-            [unroll] for(int k=0;k<4;k++) {
-                int2 p=clamp(cell+int2(k&1,k>>1),int2(0),int2(dims)-1);
-                distance=max(distance,mirrorDepth.Load(int3(p,int(level))).g);
-            }
+        float aperture=.5*reflection.mirror.y*rough*rough;
+        float radius=mirrorRadius(aperture,depth,hit.a);
+        uint2 size=uint2(w,h);
+        if(hit.a<=0.) {
+            uint gather=min(levels-1,uint(log2(max(1.,aperture))));
+            float2 uv=levelUV(target,size,gather);
+            float2 moment=mirrorDepth.SampleLevel(reflectClamp,uv,float(gather)).zw;
+            radius=mirrorRadius(aperture,depth,moment.x/max(moment.y,1e-6));
         }
-        diameter*=saturate(1.-depth/max(1e-4,distance));
-        float lod=log2(max(1.,diameter));
-        float level=clamp(lod-1.,0.,float(levels-1));
+        // A two-texel footprint bridges the unfiltered centre and mip 0.
+        float level=clamp(log2(max(1.,radius))-.5,0.,float(levels-1));
         uint lo=uint(level), hi=min(lo+1,levels-1);
-        float4 filtered=lerp(planarLevel(target,uint2(w,h),lo),planarLevel(target,uint2(w,h),hi),frac(level));
-        light=lerp(light,filtered,saturate(lod));
+        float4 a=planarLevel(target,size,lo,depth,aperture,radius);
+        float4 b=planarLevel(target,size,hi,depth,aperture,radius);
+        light=lerp(light,lerp(a,b,frac(level)),saturate(radius));
 #endif
     }
     return float4(light.rgb*reflection.mirror.z/max(1e-5,light.a),light.a);
 }
 
+// The longest indirect axis on either device is 65535 workgroups. Split
+// the append list into rows so the last 8x8 tile of a large target fits too.
+[[vk::binding(11,0)]] RWStructuredBuffer<Atomic<uint>> tiles : register(u1);
+[[vk::binding(0,1)]] RWStructuredBuffer<Atomic<uint>> arguments : register(u2);
+static const uint rowLength=16384u;
+groupshared uint eligible[64];
+groupshared float4 sharedRay[64];
+
 [shader("compute")]
-[numthreads(8,8,1)]
-void reflectTraceCS(uint3 id:SV_DispatchThreadID) {
-    if(any(id.xy>=reflection.viewport.xy)) return;
-    int2 p=int2(id.xy);
+[numthreads(1,1,1)]
+void reflectResetCS(uint3 id:SV_DispatchThreadID) {
+    tiles[0].store(0);
+    tiles[1].store(0);
+    arguments[0].store(0);
+    arguments[1].store(0);
+    arguments[2].store(1);
+}
+
+struct Receiver {
+    float3 origin, n;
+    float rough, cover;
+    float4 planar;
+    bool reverse, trace;
+};
+
+Receiver receiver(int2 p) {
+    Receiver r;
+    r.origin=r.n=0.;
+    r.cover=r.rough=0.;
+    r.planar=0.;
+    r.reverse=r.trace=false;
+    if(any(p>=int2(reflection.viewport.xy))) return r;
     int2 front=p;
 #ifdef WEB
     // A shared render pass puts the front surface below the mirrored view.
@@ -150,24 +199,88 @@ void reflectTraceCS(uint3 id:SV_DispatchThreadID) {
 #else
     float4 surface=normals.Load(int3(front,0)), location=positions.Load(int3(front,0));
 #endif
-    float4 reflected=0;
     uint2 code=uint2(surfaceCode(surface.w),surfaceCode(location.w));
-    float rough=float(((code.x>>10)&30u)|((code.y>>10)<<5))/1000.;
-    [branch] if(surface.w!=0 && rough<reflection.limits.w) {
-        float3 n=surfaceNormal(code);
-        float3 origin=surface.xyz+location.xyz;
-        float3 v=reflection.currentEye.w>0 ? -unit(reflection.currentForward.xyz) : unit(reflection.currentEye.xyz-origin);
-        float2 fragment=float2(p)+.5;
-        float4 planar=0;
-        float covered=0;
-        [branch] if(reflection.mirror.w>0.) planar=planarHit(origin,n,rough,fragment,covered);
-        [branch] if(covered<1.) reflected=reflectTrace(origin,n,v,rough,fragment);
-        [branch] if(covered>0.) {
-            float weight=covered*planar.a*reflection.mirror.w;
-            float tail=(1.-covered)*reflected.a;
-            reflected=float4((planar.rgb*weight+reflected.rgb*tail)/max(1e-8,weight+tail),weight+tail);
+    r.reverse=(code.x&1024u)!=0;
+    r.rough=float(((code.x>>10)&30u)|((code.y>>10)<<5))/1000.;
+    if(surface.w!=0 && r.rough<reflection.limits.w) {
+        r.n=surfaceNormal(code);
+        r.origin=surface.xyz+location.xyz;
+        if(reflection.mirror.w>0.)
+            r.planar=planarHit(r.origin,r.n,r.rough,float2(p)+.5,r.cover);
+        r.trace=r.cover<1. && reflection.limits.x>0.;
+    }
+    return r;
+}
+
+void storeReflection(uint2 p,Receiver r,float4 reflected) {
+    if(r.cover>0.) {
+        float weight=r.cover*r.planar.a*reflection.mirror.w;
+        float tail=(1.-r.cover)*reflected.a;
+        reflected=float4((r.planar.rgb*weight+reflected.rgb*tail)/max(1e-8,weight+tail),weight+tail);
+    }
+    if(r.cover>=1.) reflected.a+=2.;
+    if(r.reverse) reflected.a=-reflected.a;
+    result.Store(p,min(reflected,65000.));
+}
+
+// Finish sky, matte surfaces and complete plane answers here. Only groups
+// with an outstanding ray enter the indirect dispatch.
+[shader("compute")]
+[numthreads(8,8,1)]
+void reflectClassifyCS(uint3 id:SV_DispatchThreadID,uint lane:SV_GroupIndex) {
+    Receiver r=receiver(int2(id.xy));
+    if(!r.trace && all(id.xy<reflection.viewport.xy)) storeReflection(id.xy,r,0.);
+    // Only the stable sharp march reads upper depth levels. The
+    // dithered march needs the first level for its thickness bound.
+    bool hierarchy=reflection.currentForward.w==0. && r.rough<.2;
+    eligible[lane]=r.trace?(hierarchy?3u:1u):0u;
+    GroupMemoryBarrierWithGroupSync();
+    if(lane==0) {
+        uint rays=0;
+        [unroll] for(int k=0;k<64;++k) rays|=eligible[k];
+        // The low bit marks the screen phase after the mirror reduction.
+        if(all(id.xy==0u)) tiles[1].add(1u);
+        if((rays&2u)!=0u) tiles[1].add(2u);
+        if(rays!=0) {
+            uint slot=tiles[0].add(1u);
+            tiles[slot+2].store(id.x|(id.y<<16u));
+            if(slot<rowLength) arguments[0].add(1u);
+            if((slot%rowLength)==0) arguments[1].add(1u);
         }
     }
-    if((code.x&1024u)!=0) reflected.a=-reflected.a;
-    result.Store(id.xy,min(reflected,65000.));
+}
+
+[shader("compute")]
+[numthreads(8,8,1)]
+void reflectTraceCS(uint3 group:SV_GroupID,uint3 local:SV_GroupThreadID,uint lane:SV_GroupIndex) {
+    uint slot=group.x+group.y*rowLength;
+    uint start=slot<tiles[0].load()?tiles[slot+2].load():0xffffffffu;
+    uint2 p=uint2(start&65535u,start>>16u)+local.xy;
+    Receiver r=receiver(int2(p));
+    // Keep silhouettes and sharp edges at full resolution. A complete
+    // rough 2x2 quad shares one cone only on a continuous surface.
+    uint key=0;
+    // Estimate the half-cone footprint one High rough step away (32
+    // strides along the shorter screen axis). Sharing a narrower cone
+    // aliases the contact edge when the camera or the reflecting view shrinks.
+    float radius=.5*r.rough*r.rough*min(reflection.viewport.x,reflection.viewport.y)/32.;
+    if(r.trace && r.rough>=.2 && radius>=2.) {
+        uint3 normal=uint3(round((r.n+1.)*31.));
+        float distance=dot(r.origin-reflection.currentEye.xyz,reflection.currentForward.xyz);
+        key=1u+normal.x+(normal.y<<6)+(normal.z<<12)+(uint(r.rough*16.)<<18)+
+            (uint(clamp(log2(max(.001,distance))*32.+384.,0.,1023.))<<22);
+    }
+    eligible[lane]=key;
+    GroupMemoryBarrierWithGroupSync();
+    uint base=lane&~9u;
+    bool share=key!=0 && key==eligible[base] && key==eligible[base+1] &&
+               key==eligible[base+8] && key==eligible[base+9];
+    float4 traced=0.;
+    if(r.trace && (!share || lane==base)) {
+        float3 v=reflection.currentEye.w>0 ? -unit(reflection.currentForward.xyz) : unit(reflection.currentEye.xyz-r.origin);
+        traced=reflectTrace(r.origin,r.n,v,r.rough,float2(p)+.5);
+    }
+    sharedRay[lane]=traced;
+    GroupMemoryBarrierWithGroupSync();
+    if(r.trace) storeReflection(p,r,sharedRay[share?base:lane]);
 }

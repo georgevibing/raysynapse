@@ -13,6 +13,12 @@
 #include <engine/device/pipeline.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
+#ifdef KIT_CHECK_THIN_GEOMETRY
+#include <engine/render/thin.hpp>
+#endif
+#ifdef KIT_CHECK_RECORD_INPUTS
+#include "record/input.hpp"
+#endif
 
 #include <array>
 #include <cstdio>
@@ -114,6 +120,17 @@ inline std::vector<Step> makeSteps() {
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
     for (int at : {10, 20, 30, 39})
         steps.push_back({"reference-light-" + std::to_string(at), reference, single, 16, window, 1, light, at});
+#ifdef KIT_CHECK_RECORD_INPUTS
+    if (kit_record::pilot()) {
+        std::erase_if(steps, [](const Step& step) {
+            return step.name != "pan-native-1x" && step.name != "pan-scale67-4x-targets" &&
+                   step.name != "automatic-scale50-4x" && step.name != "resize-scale67-1x" &&
+                   step.name != "still-scale50-4x" && step.name != "pan-stock-1x";
+        });
+        for (auto& s : steps)
+            s.frames = s.event == automatic || s.event == resize ? 25 : 4;
+    }
+#endif
 #ifdef KIT_CHECK_TEMPORAL_CEILING
     // Keep the scorer's controls. Draw one independent native reference for
     // every camera and event, including warmup, holds and the reverse view.
@@ -132,12 +149,20 @@ inline std::vector<Step> makeSteps() {
     }
     return selected;
 #else
+#ifdef KIT_CHECK_RECORD_FOREGROUND
+    // At scale off the width stream belongs to the main pass. Only scaled
+    // steps submit an independent layer at full output resolution.
+    std::erase_if(steps, [](auto& s) { return scaleFor(s.mode) == gpu::TemporalScale::off; });
+#endif
     return steps;
 #endif
 }
 
 struct Check {
     render::Scene scene;
+#ifdef KIT_CHECK_THIN_GEOMETRY
+    std::vector<render::ThinFeature> widths;
+#endif
     int occluderNode = -1;
     std::size_t lampNode{};
     glm::mat4 lampHome{1};
@@ -185,6 +210,22 @@ struct Check {
         }
         occluderNode = int(b.mesh(b.geometry(render::box(60 * pixel, 3, .01f)), cover, put(-400, 0, 1)).index());
         scene = b.finish();
+#ifdef KIT_CHECK_THIN_GEOMETRY
+        scene.thin.resize(scene.vertices.size());
+        for (const auto& d : scene.draws) {
+            if (d.material != wire.index() && d.material != bright.index() && d.material != lamp.index())
+                continue;
+            const auto size = d.maximum - d.minimum;
+            for (auto index : std::span(scene.indices).subspan(d.firstIndex, d.indexCount)) {
+                const auto p = scene.vertices[index].position;
+                auto& f = scene.thin[index];
+                f.across = {0, p.y < 0 ? -1.f : 1.f, 0, size.y};
+                if (d.material == lamp.index())
+                    f.secondary = {p.x < 0 ? -1.f : 1.f, 0, 0, size.x};
+            }
+        }
+        render::validateThinFeatures(scene);
+#endif
     }
 
     static float shift(const Step& step, int i) {
@@ -311,6 +352,16 @@ struct Check {
         }
     }
     void draw(const Step& step, int i, unsigned column = 0) {
+#ifdef KIT_CHECK_THIN_GEOMETRY
+        // Keep the 8x8 and 16x16 spatial references independent of the trial.
+        if ((step.event == reference) != scene.thin.empty()) {
+            pipeline.reset();
+            widths.swap(scene.thin);
+        }
+#endif
+#ifdef KIT_CHECK_RECORD_INPUTS
+        kit_record::begin(step.name, unsigned(i));
+#endif
         if (step.event == reference) {
             const unsigned w = (width + margin) * step.samples, h = height * step.samples;
             use(100 + step.samples, config(w, h), {.photometric = true});
@@ -334,13 +385,13 @@ struct Check {
         quality.temporalScale = scaleFor(step.mode);
 #ifdef KIT_CHECK_OUTPUT_HISTORY
         quality.temporalHistory = gpu::TemporalHistory::output;
-#elif !defined(KIT_CHECK_FSR2)
+#elif !defined(KIT_CHECK_FSR2) && (!defined(KIT_CHECK_RECORD_INPUTS) || defined(KIT_CHECK_RECORD_FOREGROUND))
         if (quality.temporalScale != gpu::TemporalScale::off)
             quality.temporalHistory = gpu::TemporalHistory::surface;
 #endif
         if ((step.event == cold || i == 0) && !column)
             current = 0; // A run starts on a new pipeline.
-#ifndef KIT_CHECK_FSR2
+#if !defined(KIT_CHECK_FSR2) && !defined(KIT_CHECK_RECORD_INPUTS)
         if (e == still && step.mode == nativeScale && step.samples == 1 && i == 0) {
             pipeline.reset();
             Check(root, debug).checkEdits(quality);
@@ -411,10 +462,12 @@ struct Check {
             history = "reference";
 #else
             using Coverage = gpu::TemporalCoverage;
-            const bool stationary = enhanced && step.event == still && i >= 2;
+            const bool stationary = enhanced && quality.temporalHistory == gpu::TemporalHistory::surface &&
+                                    step.event == still && i >= 2;
             const auto expected = !stationary ? Coverage::none
                                   : step.samples == 4 ? Coverage::samples : Coverage::estimated;
-            if (active.coverage != expected)
+            const auto key = stationary ? gpu::TemporalIdentity::packed : gpu::TemporalIdentity::none;
+            if (active.coverage != expected || active.identity() != key)
                 throw std::runtime_error(step.name + " frame " + std::to_string(frame) +
                                          " reported the wrong temporal coverage");
             coverage = !stationary ? "none" : active.coverage == Coverage::samples ? "samples" : "estimated";
@@ -438,10 +491,25 @@ struct Check {
                       R"({"name":"%s","event":"%s","mode":"%s","samples":%u,"route":%d,"frames":%d,"at":%d,"of":"%s")",
                       step.name.c_str(), eventNames[step.event], modeNames[step.mode], step.samples, int(step.route),
                       step.frames, step.at, eventNames[step.of]);
-        return std::string(text) + (step.event == automatic ? ",\"gains\":[" + gains + "]}" : "}");
+        std::string description(text);
+#ifdef KIT_CHECK_RECORD_FOREGROUND
+        description += ",\"layer\":\"background\"";
+#endif
+        return description + (step.event == automatic ? ",\"gains\":[" + gains + "]}" : "}");
     }
     std::string json(const Step& step) const {
         auto result = describe(step, readings);
+#ifdef KIT_CHECK_THIN_GEOMETRY
+        if (step.event != reference)
+            result.insert(result.size() - 1, ",\"thin\":true");
+#ifdef KIT_CHECK_RECORD_INPUTS
+#ifdef KIT_CHECK_RECORD_IDENTITIES
+        result.insert(result.size() - 1, ",\"observation\":\"identity\"");
+#else
+        result.insert(result.size() - 1, ",\"observation\":\"colour\"");
+#endif
+#endif
+#endif
         if (step.mode == ceiling)
             result.insert(result.size() - 1, ",\"spatialScale\":" + std::to_string(spatialScale) +
                                                 ",\"columns\":" + std::to_string(step.columns()));

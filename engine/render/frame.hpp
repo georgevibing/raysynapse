@@ -26,10 +26,11 @@ struct ViewInput {
     float time = 0;                         // Elapsed time in seconds for shaders and motion.
     Sampling sampling = Sampling::single;   // Single-frame, temporal TAA, or progressive sampling.
     bool gpuDriven = false;                 // Forward Device::render only; rejected by Pipeline.
-    bool jitter = true;                     // Sub-pixel Halton jitter when Sampling::temporal.
+    bool jitter = true;                     // Sub-pixel jitter when Sampling::temporal.
     bool cut = false; // Discontinuity in host state, e.g. a lighting change.
-    unsigned period = 32;                   // Halton jitter sequence length in frames.
+    unsigned period = 32;                   // Temporal sequence length in frames.
     float jitterScale = 1;                   // Fraction of a pixel, (0, 1]. Temporal sampling only.
+    bool sobol = false;                      // Stratified 256-phase temporal sequence instead of Halton.
 };
 
 struct CutPolicy {

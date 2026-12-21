@@ -164,6 +164,8 @@ window.ready = (async () => {
     };
     if (query.has('exposure') || query.has('lobes') || query.has('occlusion') || kind === 'bloom' || query.has('temporal')) {
         const { vendor, architecture, description } = adapter.info;
+        if (query.has('temporal'))
+            return { vendor, architecture, description, primitiveIndex: adapter.features.has('primitive-index') };
         return { vendor, architecture, description };
     }
     if (reach < 0 && vertex < 0 && receiver < 0 && !options && !indirect && !fog && !reflections && ground < 0) await window.draw(5);

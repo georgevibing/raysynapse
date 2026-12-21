@@ -21,6 +21,7 @@ struct SceneColour {
         wgpu::BindGroup group;
     };
     std::array<Binding, 3> samples;
+    std::array<std::array<Binding, 3>, 2> travel; // One group per feedback write and AO read pair.
     unsigned width = 0, height = 0;
 
     [[nodiscard]] std::uint64_t bytes() const {
@@ -31,12 +32,14 @@ struct SceneColour {
     }
     // Copy the view over the clear colour and downsample after the opaque pass.
     void encode(const wgpu::CommandEncoder& encoder, const wgpu::RenderPipeline& copy,
-                const wgpu::RenderPipeline& mip) const {
+                const wgpu::RenderPipeline& mip, const wgpu::TextureView& destination) const {
         for (unsigned i = 0; i < levels.size(); ++i) {
-            const auto target = attachment(levels[i]);
+            std::array targets{attachment(levels[i]), wgpu::RenderPassColorAttachment{}};
+            if (!i && destination)
+                targets[1] = attachment(destination);
             const wgpu::RenderPassDescriptor desc{.label = "Transmission scene colour",
-                                                  .colorAttachmentCount = 1,
-                                                  .colorAttachments = &target};
+                                                  .colorAttachmentCount = !i && destination ? 2u : 1u,
+                                                  .colorAttachments = targets.data()};
             auto pass = encoder.BeginRenderPass(&desc);
             pass.SetPipeline(i ? mip : copy);
             pass.SetBindGroup(0, steps[i]);

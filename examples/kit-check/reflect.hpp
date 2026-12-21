@@ -953,7 +953,7 @@ inline void Check::makeShots() {
             throw std::logic_error("Missing reflection fixture " + name);
         add("plane-" + name, config, i->draw);
     };
-    for (const char* name : {"mirror", "mirror-half", "rough", "rough-settled", "rough-two", "ball"})
+    for (const char* name : {"mirror", "mirror-half", "mirror-ortho", "mirror-half-ortho", "rough", "rough-settled", "rough-two", "ball"})
         repeat(name);
     for (unsigned tick = 0; tick <= 40; ++tick)
         repeat("crossing-" + std::to_string(tick));

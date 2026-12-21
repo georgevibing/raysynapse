@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace engine::render {
@@ -26,6 +27,9 @@ class DrawQueue {
     std::vector<unsigned>& transparent;
     std::span<const ShadowTarget> shadows;
     bool anyShadows = false, hasIndirect = false;
+    std::span<Bounds> retained;
+    std::vector<unsigned>* candidates = nullptr;
+    bool authoredOrder = false;
 
   public:
     DrawQueue(const Perspective& camera, const Frustum& frustum, std::span<float> depthBuffer,
@@ -41,14 +45,25 @@ class DrawQueue {
         }
     }
 
+    // A second camera can reuse the first camera's work, including padded boxes
+    // outside its frustum. The caller reserves one entry per draw in both arrays.
+    void retain(std::span<Bounds> bounds, std::vector<unsigned>& draws, bool ordered) {
+        if (bounds.size() < depths.size())
+            throw std::invalid_argument("Provide one secondary bound per draw");
+        retained = bounds;
+        candidates = &draws;
+        candidates->clear();
+        authoredOrder = ordered;
+    }
+
     void submit(unsigned id, const Draw& draw, const glm::mat4& world, DrawMode mode,
                 bool castsShadow = false, float padding = 0) {
-        // The indirect pass handles its own view culling. Only compute CPU
-        // bounds if a shadow target can still need this draw.
+        // The indirect pass handles its own main-view culling. Shadows and
+        // secondary views can still need the same world bounds.
         if (mode == DrawMode::indirect) {
             hasIndirect = true;
             opaque.push_back(id);
-            if (!anyShadows || !castsShadow)
+            if (!candidates && (!anyShadows || !castsShadow))
                 return;
         }
         auto bounds = worldBounds(draw.minimum, draw.maximum, world);
@@ -58,7 +73,13 @@ class DrawQueue {
             for (const auto& target : shadows)
                 if (target.active && target.volume.intersects(bounds))
                     target.casters.push_back(id);
-        if (mode == DrawMode::indirect || !view.intersects(bounds))
+        const bool listed = mode == DrawMode::indirect || view.intersects(bounds);
+        if (candidates) {
+            retained[id] = bounds;
+            if (authoredOrder || !listed)
+                candidates->push_back(id);
+        }
+        if (mode == DrawMode::indirect || !listed)
             return;
         depths[id] = glm::dot(bounds.center - eye, forward);
         (mode == DrawMode::transparent ? transparent : opaque).push_back(id);
@@ -68,6 +89,14 @@ class DrawQueue {
         if (sortOpaque && !hasIndirect)
             std::ranges::sort(opaque, [&](unsigned a, unsigned b) { return depths[a] < depths[b]; });
         std::ranges::stable_sort(transparent, [&](unsigned a, unsigned b) { return depths[a] > depths[b]; });
+        if (candidates && !authoredOrder) {
+            // Reuse both sorted runs and append offscreen candidates. Keep the
+            // extra IDs in the same reserved vector throughout.
+            const auto extra = candidates->size();
+            candidates->insert(candidates->end(), opaque.begin(), opaque.end());
+            candidates->insert(candidates->end(), transparent.begin(), transparent.end());
+            std::rotate(candidates->begin(), candidates->begin() + extra, candidates->end());
+        }
     }
 };
 } // namespace engine::render

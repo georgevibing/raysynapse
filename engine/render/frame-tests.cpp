@@ -142,6 +142,23 @@ void checkAssembly() {
               host.indices == std::vector<std::uint32_t>{0, 1, 2, 3, 4, 5},
           "Stable host IDs, global vertex references and shared index ranges");
 
+    check(host.thin.empty(), "Ordinary assemblies must not allocate a width stream");
+    auto strip = studio();
+    strip.thin.resize(strip.vertices.size());
+    for (auto& width : strip.thin)
+        width.across = glm::vec4(0, 1, 0, .05f);
+    Scene group;
+    appendStatic(group, std::move(strip));
+    check(group.thin.size() == 3 && group.thin.front().across.w == .05f && strip.thin.empty(),
+          "Preserve an imported stream when mounting its first mesh");
+    appendStatic(group, studio());
+    auto ordinary = studio();
+    appendStatic(ordinary, std::move(group));
+    check(ordinary.thin.size() == ordinary.vertices.size() && ordinary.thin[2].across == glm::vec4(0) &&
+              ordinary.thin[3].across.w == .05f && ordinary.thin[5].across.w == .05f &&
+              ordinary.thin[6].across == glm::vec4(0),
+          "Zero-fill missing widths on both sides of a static assembly");
+
     const auto more = appendStatic(host, studio());
     check(more.firstNode == 8 && host.nodes[8].parent == -1 && host.nodes[9].parent == 8 &&
               more.firstDraw == 6 && host.draws[6].firstIndex == 6 && host.indices.back() == 8,
@@ -177,6 +194,7 @@ void checkAssemblyErrors() {
     reject([](Scene& s) { s.nodes[1].parent = -2; });
     reject([](Scene& s) { s.nodes[3].local = glm::mat4(0.f); });
     reject([](Scene& s) { s.nodes[3].local[3].x = std::numeric_limits<float>::infinity(); });
+    reject([](Scene& s) { s.thin.resize(1); });
     reject([](Scene& s) { s.indices.back() = 3; });
     reject([](Scene& s) { s.draws.back().node = 4; });
     reject([](Scene& s) { s.draws.back().material = 2; });
@@ -221,6 +239,19 @@ void checkHistory() {
               next.jitter.w == next.jitter.y - initial.jitter.y && next.jitter.z != 0,
           "UV jitter delta");
     check(b.prepare(input).view.reset, "Each view starts independently");
+    auto stratified = input;
+    stratified.sobol = true;
+    check(a.prepare(stratified).view.reset, "Changing temporal sequence resets the view");
+    for (unsigned n = 1; n <= 256; n *= 2) {
+        std::array<bool, 256> occupied{};
+        for (unsigned i = 0; i < n; ++i) {
+            const auto offset = sobolJitter(i);
+            const auto cell = static_cast<unsigned>((offset.x + .5f) * n);
+            check(cell < n && !occupied[cell] && sobolJitter(i + 256) == offset,
+                  "Sobol prefix covers every stratum once");
+            occupied[cell] = true;
+        }
+    }
     auto quarter = input;
     quarter.jitterScale = .25f;
     const auto changed = a.prepare(quarter).view;

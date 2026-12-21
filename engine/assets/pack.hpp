@@ -78,6 +78,8 @@ struct ReadOptions {
     bool validateSurface = false;
     // Optional output filled with decoded pack header metadata on success.
     PackInfo* info = nullptr;
+    // Derive local widths for rigid rods, strips and rectangular emitters after decoding.
+    bool deriveThinFeatures = false;
 };
 
 inline void require(bool valid, const char* message) {

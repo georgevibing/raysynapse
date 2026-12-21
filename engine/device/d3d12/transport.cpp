@@ -209,8 +209,9 @@ struct TransportStates {
     UINT linearState = 0;                     // Root parameter of that state.
     UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
     Sides light, opaque, blended, caster;
-    std::optional<Sides> masked, integrated, alternate, layers, maskedLayers;
+    std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
     Pipeline resolve;
+    Pipeline composite, compositeLinear;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     UINT reflectTable = 0;
@@ -259,7 +260,7 @@ struct TransportStates {
         motion.DestBlendAlpha = D3D12_BLEND_ONE;
         return desc;
     }
-    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality) {
+    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality, bool hasThin = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
@@ -285,7 +286,13 @@ struct TransportStates {
                                                             : "scene-vs.dxil";
         const auto passName = quality.differentialMotion ? "motion-" + scene : scene;
         const Shader vs(dir / vertex), ps(pixel(passName, grid));
-        std::optional<Shader> coverage, filter;
+        std::optional<Shader> coverage, filter, featureVertex;
+        if (hasThin) {
+            featureVertex.emplace(dir / (quality.differentialMotion ? "physical-thin-motion-vs.dxil"
+                                         : quality.directionalRefinement ? "physical-thin-pages-vs.dxil"
+                                                                         : "physical-thin-vs.dxil"));
+            thin.emplace();
+        }
         if (quality.jointFiltering) {
             filter.emplace(pixel("joint", grid));
             integrated.emplace();
@@ -310,6 +317,22 @@ struct TransportStates {
                 desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             desc.RasterizerState.MultisampleEnable = samples > 1;
             opaque[side] = build(ctx, desc);
+            if (featureVertex) {
+                auto support = desc;
+                support.VS = featureVertex->code();
+                std::vector<D3D12_INPUT_ELEMENT_DESC> layout(desc.InputLayout.pInputElementDescs,
+                    desc.InputLayout.pInputElementDescs + desc.InputLayout.NumElements);
+                for (UINT axis = 0; axis < 2; ++axis)
+                    layout.push_back({"TEXCOORD", 1 + axis, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, axis * 16,
+                                      D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
+                support.InputLayout = {layout.data(), UINT(layout.size())};
+                support.BlendState.IndependentBlendEnable = TRUE;
+                support.BlendState.RenderTarget[0].BlendEnable = TRUE;
+                auto& hdr = support.BlendState.RenderTarget[0];
+                hdr.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+                hdr.DestBlend = hdr.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+                (*thin)[side] = build(ctx, support);
+            }
             if (filter) {
                 desc.PS = filter->code();
                 (*integrated)[side] = build(ctx, desc);
@@ -499,6 +522,17 @@ struct TransportStates {
         desc.RTVFormats[0] = OUTPUT_FORMAT;
         desc.RTVFormats[1] = HDR_FORMAT;
         resolve = build(ctx, desc);
+        const auto foreground = [&](bool linear) {
+            auto layer = desc;
+            const auto path = std::string(linear ? "thin-linear-" : "thin-") + std::to_string(samples) + ".dxil";
+            const Shader ps(dir / path);
+            layer.PS = ps.code();
+            layer.NumRenderTargets = 1;
+            layer.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+            return build(ctx, layer);
+        };
+        if (hasThin && historyState)
+            composite = foreground(false);
         if (quality.outputPass) {
             chosen.push_back(descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 4));
             linearState = UINT(chosen.size() - 1);
@@ -508,6 +542,8 @@ struct TransportStates {
             desc.PS = linearPs.code();
             desc.RTVFormats[0] = HDR_FORMAT;
             resolveLinear = build(ctx, desc);
+            if (hasThin && historyState)
+                compositeLinear = foreground(true);
         }
     }
 };
@@ -600,6 +636,10 @@ struct Pipeline::Impl {
     // Quality::lobes: the opaque scene colour behind transmissive surfaces, and their program.
     std::unique_ptr<d3d12::SceneColour> colour;
     int lobeProgram = -1;
+    detail::ThinDraws thin;
+    d3d12::Resource widths, splitIndices;
+    D3D12_INDEX_BUFFER_VIEW splitView{};
+    D3D12_VERTEX_BUFFER_VIEW widthView{};
     std::vector<unsigned> held; // Transmissive draws waiting for the copy.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
@@ -642,7 +682,7 @@ struct Pipeline::Impl {
     d3d12::ReflectionPass reflect;
     d3d12::Resource windowPyramid, windowReflection, windowRange;
     d3d12::MirrorTargets windowMirror;
-    bool mirrors = false;
+    bool mirrors = false, temporalMirror = false;
     UINT reflectBase = 0;
     Output request;
     OutputState state;
@@ -698,7 +738,27 @@ struct Pipeline::Impl {
         reverse = quality.reversedDepth;
         temporalHistory = quality.temporalHistory;
         primary.profile = {quality.sceneSamples, quality.shadowResolution};
-        primary.states.create(context, config.shaderDirectory, trace, quality);
+        const bool hasThin = thin.prepare(scene, quality);
+        if (hasThin) {
+            std::vector<render::ThinFeature> packed;
+            const auto stream = thin.upload(scene, quality, packed);
+            const auto bytes = UINT(stream.size_bytes());
+            widths = context.buffer(bytes, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
+                                    L"Thin geometry");
+            const Mapping mapped(*widths.Get());
+            std::memcpy(mapped.data(), stream.data(), bytes);
+            widthView = {widths->GetGPUVirtualAddress(), bytes, sizeof(render::ThinFeature)};
+            const auto indices = thin.splitIndices(scene);
+            if (!indices.empty()) {
+                const auto size = UINT(indices.size() * sizeof(std::uint32_t));
+                splitIndices = context.buffer(size, D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
+                                              L"Thin camera indices");
+                const Mapping data(*splitIndices.Get());
+                std::memcpy(data.data(), indices.data(), size);
+                splitView = {splitIndices->GetGPUVirtualAddress(), size, DXGI_FORMAT_R32_UINT};
+            }
+        }
+        primary.states.create(context, config.shaderDirectory, trace, quality, hasThin);
         if (quality.field.enabled())
             field = std::make_unique<FieldPass>(context, config.shaderDirectory, quality.field);
         if (quality.photometric)
@@ -715,7 +775,9 @@ struct Pipeline::Impl {
             ++firstMaterial;
             mirrors = !quality.reflectionPlanes.empty() &&
                       quality.reflectionTechnique == ReflectionTechnique::automatic;
-            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors);
+            temporalMirror = mirrors && quality.temporalScale != TemporalScale::off;
+            reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors,
+                           temporalMirror);
         }
         for (size_t i = 0; i < quality.shaders.size(); ++i)
             if (quality.shaders[i] == terrainLayersShader) {
@@ -742,7 +804,7 @@ struct Pipeline::Impl {
                 other.sceneSamples = alternate->profile.sceneSamples;
                 other.shadowResolution = alternate->profile.shadowResolution;
                 other.alternateRaster.reset();
-                alternate->states.create(context, config.shaderDirectory, false, other);
+                alternate->states.create(context, config.shaderDirectory, false, other, hasThin);
             }
         }
         auto bindings = render::bindMaterials(scene);
@@ -816,7 +878,8 @@ struct Pipeline::Impl {
                     FRAME_COUNT + profiles * COUNT + (colour ? d3d12::SceneColour::TARGETS : 0));
         if (colour) {
             colour->rtv = FRAME_COUNT + profiles * COUNT;
-            colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
+            colour->create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples,
+                           quality.screenReflections);
             colour->views(context, heap);
             colour->targets(context, rtvs);
             lobeProgram = int(primary.states.hosts.size()) - 1;
@@ -1198,9 +1261,10 @@ struct Pipeline::Impl {
             windowRange = ReflectionPass::image(context, w, h);
             windowReflection = ReflectionPass::result(context, w, h);
             windowMirror = {};
+            windowMirror.prepareTrace(context, w, h);
             if (mirrors)
                 windowMirror.prepare(context, w, h, primary.profile.sceneSamples, reverse,
-                                     localHeadroom().value_or(targetMemoryLimit));
+                                     localHeadroom().value_or(targetMemoryLimit), temporalMirror);
             reflect.views(context, 0, *primary.window.color[HISTORY0 - HDR].Get(),
                           *primary.window.color[HISTORY1 - HDR].Get(), *windowPyramid.Get(),
                           *windowRange.Get(), *primary.window.color[0].Get(), *primary.window.color[1].Get(),
@@ -1293,6 +1357,7 @@ struct Pipeline::Impl {
                 next.back().pyramid = ReflectionPass::image(context, list[i].width, list[i].height);
                 next.back().depthRange = ReflectionPass::image(context, list[i].width, list[i].height);
                 next.back().reflection = ReflectionPass::result(context, list[i].width, list[i].height);
+                next.back().mirror.prepareTrace(context, list[i].width, list[i].height);
             }
         }
         if (primary.states.historyState) {
@@ -1325,7 +1390,7 @@ struct Pipeline::Impl {
             remaining = std::min(remaining, localHeadroom().value_or(remaining));
             for (auto& view : next) {
                 const auto bytesUsed = view.mirror.prepare(context, view.shape.width, view.shape.height,
-                                                           samples, reverse, remaining);
+                                                           samples, reverse, remaining, temporalMirror);
                 view.imageBytes += bytesUsed;
                 remaining -= bytesUsed;
             }
@@ -1698,10 +1763,11 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
         }
         // Any buffer serves while the field is off: the shader reads it only with a strength.
-        if (occlusion.ready())
-            list.SetGraphicsRootShaderResourceView(states.occlusionField, frame.occlusion.x > 0
-                                                                              ? occlusion.field(outputSlot)
-                                                                              : localData->GetGPUVirtualAddress());
+        D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
+        if (occlusion.ready()) {
+            cameraField = frame.occlusion.x > 0 ? occlusion.field(outputSlot) : localData->GetGPUVirtualAddress();
+            list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
+        }
         if (atmosphere)
             list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
         if (colour)
@@ -1803,11 +1869,13 @@ struct Pipeline::Impl {
                             effects.finish.debug != Finish::layers;
         if (fog.ready() && !fogged)
             fog.disable(outputSlot);
-        if (states.fogVolume)
-            list.SetGraphicsRootShaderResourceView(
-                states.fogVolume, fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
-                                                     {packet.temporal.width, packet.temporal.height}, offscreen)
-                                         : fogOff->GetGPUVirtualAddress());
+        D3D12_GPU_VIRTUAL_ADDRESS volume = 0;
+        if (states.fogVolume) {
+            volume = fogged ? fogVolume(list, packet, effects, exposed, frame, active, base, outputSlot,
+                                        {packet.temporal.width, packet.temporal.height}, offscreen)
+                            : fogOff->GetGPUVirtualAddress();
+            list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+        }
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
@@ -1844,7 +1912,7 @@ struct Pipeline::Impl {
                     throw std::logic_error("Missing reflection plane target");
                 detail::mirrorTrace(cfg, packet.mirror, frame,
                                     effects.reflections);
-                mirrored = detail::mirrorConstants(frame, packet.mirror);
+                mirrored = detail::mirrorConstants(frame, packet.mirror, source, packet.effectCut);
             }
             const auto address =
                 reflect.upload(outputSlot, flightIndex, cfg, frame,
@@ -1860,8 +1928,10 @@ struct Pipeline::Impl {
             }
             list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
             start(HDR, 0, glm::vec4(0));
-            capture(packet.opaque);
-            capture(packet.transparent);
+            if (packet.captureFront) {
+                capture(packet.opaque);
+                capture(packet.transparent);
+            }
             finish(HDR);
             auto& output = offscreen ? offscreen->reflection : windowReflection;
             auto& prefiltered = offscreen ? offscreen->pyramid : windowPyramid;
@@ -1886,7 +1956,7 @@ struct Pipeline::Impl {
         const auto& cutouts = inspect ? states.maskedLayers : states.masked;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        detail::splitShaders(packet.opaque, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+        detail::splitShaders(thin.partition(packet.opaque, inspect, scene), scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
@@ -1900,18 +1970,42 @@ struct Pipeline::Impl {
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
                                effects.jointFiltering ? &states.integrated.value() : nullptr);
         });
+        const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
+            if (splitIndices)
+                list.IASetIndexBuffer(&splitView);
+            geometry.draw(list, active, ids, DRAW, MATERIAL,
+                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; },
+                          opaqueStats, ranges);
+            if (splitIndices)
+                list.IASetIndexBuffer(&geometry.ibv);
+        };
+        if (!thin.remainders.empty())
+            splitDraw(thin.remainders, solid, thin.background);
+        if (!thin.features.empty() && packet.temporal.scale == TemporalScale::off) {
+            list.IASetVertexBuffers(1, 1, &widthView);
+            splitDraw(thin.features, *states.thin, thin.foreground);
+        }
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, reverse);
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
-                           active.gpu(raster->srv + HDR), viewWidth, viewHeight, active, rtvs, MATERIAL, DRAW);
+                           active.gpu(raster->srv + HDR), viewWidth, viewHeight, active, rtvs, MATERIAL, DRAW,
+                           reflecting ? surface(*raster, HISTORY0 + historyWrite, offscreen).Get() : nullptr,
+                           rtv(HISTORY0 + historyWrite));
             const auto first = rtv(HDR);
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             viewport(list, packet.temporal.width, packet.temporal.height);
             const auto& host = states.hosts[size_t(lobeProgram)];
+            // Held glass traces the opaque copy. The resolve writes this
+            // feedback image later, and reads only the opposite slot.
+            if (reflecting)
+                list.SetGraphicsRootDescriptorTable(
+                    states.reflectTable, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite) + 2));
             draw(held, inspect ? host.layers.value() : host.opaque, opaqueStats);
+            if (reflecting)
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
             held.clear();
         }
         detail::splitShaders(packet.transparent, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
@@ -1985,6 +2079,40 @@ struct Pipeline::Impl {
         if (field)
             field->snapshot(list, fieldResult, plan);
         transition(list, feedback, DRAWING, READ);
+        if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
+            // The camera sources are dead. Reuse the full allocation for
+            // the unjittered foreground and its independent depth/motion.
+            list.SetGraphicsRootSignature(states.mesh.Get());
+            list.SetGraphicsRootConstantBufferView(FRAME, base);
+            list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
+            list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
+            if (occlusion.ready())
+                list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
+            if (shadowDepth) {
+                list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
+                                                                       render::lights::MAX_BYTES);
+                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+            }
+            if (states.fogVolume)
+                list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+            if (states.reflectTable)
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
+            if (colour)
+                list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            start(HDR, 0, glm::vec4(0));
+            geometry.bind(list);
+            list.IASetVertexBuffers(1, 1, &widthView);
+            splitDraw(thin.features, *states.thin, thin.foreground);
+            finish(HDR);
+            list.OMSetRenderTargets(1, resolved, FALSE, nullptr);
+            list.SetGraphicsRootSignature(linear ? states.screenLinear.Get() : states.screen.Get());
+            list.SetPipelineState(linear ? states.compositeLinear.Get() : states.composite.Get());
+            list.SetGraphicsRootConstantBufferView(0, resolveBase);
+            list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite)));
+            list.DrawInstanced(3, 1, 0, 0);
+        }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (!offscreen && overlay && !overlay->quads.empty()) {
@@ -2026,7 +2154,7 @@ struct Pipeline::Impl {
             // The next trace prefilters this history only if it can use it.
             const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
             reflect.source(outputSlot).store(packet.camera, frame.reserved[1].x, {viewWidth, viewHeight},
-                                             !shaded || !reflecting);
+                                             !shaded || !reflecting, packet.mirror);
         }
         skin.committed();
         skins.committed();

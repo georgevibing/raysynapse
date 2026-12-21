@@ -1,4 +1,5 @@
 #include "pack.hpp"
+#include "../render/thin.hpp"
 
 #include <algorithm>
 #include <array>
@@ -406,6 +407,8 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);
+    if (options.deriveThinFeatures)
+        deriveThinFeatures(scene);
     if (options.info)
         *options.info = std::move(info);
     return scene;

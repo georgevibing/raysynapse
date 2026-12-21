@@ -100,7 +100,7 @@ struct Pipeline::Impl final : MapScene {
     // Quality::lobes: the program index of lobed stock materials and the scene-colour copy.
     int lobeProgram = -1;
     wgpu::BindGroupLayout mipLayout, copyLayout, lobeLayout, independentLayout;
-    Prepared mipState, copyState;
+    Prepared mipState, copyState, pairState;
     Image noColourImage;
     struct PackedPair {
         wgpu::TextureView rgb, alpha, map;
@@ -108,6 +108,8 @@ struct Pipeline::Impl final : MapScene {
     std::map<std::pair<int, int>, PackedPair> packedPairs;
     bool packedLobes = true;
     std::optional<Sides> otherLobeLayers;
+    detail::ThinDraws thin;
+    wgpu::Buffer widths, splitIndices;
     std::vector<unsigned> held;
     // The terrain_layers host shader binds each material's layers as group 2.
     TerrainLayerSet terrainLayers;
@@ -131,7 +133,8 @@ struct Pipeline::Impl final : MapScene {
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
         wgpu::BindGroupLayout postLayout;
         Prepared post, postLinear; // postLinear feeds the output pass.
-        Sides solids, blends;
+        Sides solids, blends, support;
+        Prepared composite, compositeLinear;
         struct Surface {
             Sides opaque, blended;
         };
@@ -180,6 +183,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::ReflectionPass reflect;
     Image noReflection;
     wgpu::Buffer surfaceFrame, mirrorFrame;
+    bool temporalMirror = false;
     wgpu::BindGroup mirrorGroup;
     wgpu::BindGroup surfaceGroup;
     Output request;
@@ -427,6 +431,14 @@ struct Pipeline::Impl final : MapScene {
         detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
+        if (thin.prepare(scene, quality)) {
+            std::vector<render::ThinFeature> packed;
+            const auto stream = thin.upload(scene, quality, packed);
+            widths = buffer(wgpu::BufferUsage::Vertex, stream.size_bytes(), stream.data());
+            const auto split = thin.splitIndices(scene);
+            if (!split.empty())
+                splitIndices = buffer(wgpu::BufferUsage::Index, split.size() * sizeof(std::uint32_t), split.data());
+        }
         const auto maps = render::bindMaterials(scene);
         if (quality.lobes)
             (void)render::bindLobeMaps(scene); // Appends the direction fallback before the upload.
@@ -479,9 +491,16 @@ struct Pipeline::Impl final : MapScene {
             if (!quality.reflectionPlanes.empty() && quality.reflectionTechnique == ReflectionTechnique::automatic)
                 mirrorFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
             surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
+            temporalMirror = mirrorFrame && quality.temporalScale != TemporalScale::off;
+            const auto* four = temporalMirror ? "reflect-trace-4-history" : "reflect-trace-4";
+            const auto* resolve = camera.samples == 4 ? "reflect-history-4" : "reflect-history";
+            const auto* class4 = temporalMirror ? "reflect-classify-4-history" : "reflect-classify-4";
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
-                           shader(cfg.shaderDirectory, camera.samples == 4 ? "reflect-trace-4" : "reflect-trace"),
-                           camera.samples);
+                           shader(cfg.shaderDirectory, camera.samples == 4 ? four : "reflect-trace"),
+                           shader(cfg.shaderDirectory, camera.samples == 4 ? class4 : "reflect-classify"),
+                           shader(cfg.shaderDirectory, "reflect-reset"),
+                           camera.samples, temporalMirror ? shader(cfg.shaderDirectory, resolve) : wgpu::ShaderModule{},
+                           mirrorFrame);
         }
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
@@ -569,6 +588,18 @@ struct Pipeline::Impl final : MapScene {
             opaque.samples = view.samples;
             view.solids = pipelines(opaque);
         });
+        if (widths) {
+            const auto shaderModule = load(quality.differentialMotion ? "physical-thin-motion-vs"
+                                          : quality.directionalRefinement ? "physical-thin-pages-vs"
+                                                                          : "physical-thin-vs");
+            Program features{shaders, shaderModule, ps, outputs, "vsScene", "psScene"};
+            features.thin = true;
+            features.reversed = reverse;
+            prepare([&](Camera& view) {
+                features.samples = view.samples;
+                view.support = pipelines(features);
+            });
+        }
         if (quality.layerInspection) {
             auto count = program;
             count.countLayers = true;
@@ -705,6 +736,17 @@ struct Pipeline::Impl final : MapScene {
             } else {
                 view.postLayout = skyLayout(5, uniform(0, FRAGMENT), colorInput(1), colorInput(2), sampled(3),
                                             sampler(4));
+            }
+            if (widths && reconstruction) {
+                const auto foreground = [&](bool linear) {
+                    const auto name = std::string(linear ? "thin-linear-" : "thin-") + std::to_string(view.samples);
+                    const std::array color{linear ? HDR : OUTPUT};
+                    return pipeline({pipelineLayout({view.postLayout}), resolve, load(name), color,
+                                     "vsResolve", "psThin", true});
+                };
+                view.composite = foreground(false);
+                if (quality.outputPass)
+                    view.compositeLinear = foreground(true);
             }
             const auto post = [&](bool linear) {
                 std::string name = reconstruction ? "temporal-" : "";
@@ -1095,6 +1137,13 @@ struct Pipeline::Impl final : MapScene {
         Program copy{copyShaders, mipVs, copyPs, one, "vsMip", "psCopy"};
         copy.fullscreen = true;
         copyState = pipeline(copy);
+        if (quality.screenReflections) {
+            const auto pairPs = shader(shaderDirectory, camera.samples > 1 ? "lobes-pair-ms-ps" : "lobes-pair-ps");
+            constexpr std::array two{HDR, HDR};
+            Program pair{copyShaders, mipVs, pairPs, two, "vsMip", "psCopyMotion"};
+            pair.fullscreen = true;
+            pairState = pipeline(pair);
+        }
         lobeProgram = int(hosts.size()) - 1;
     }
     std::shared_ptr<SceneColour> sceneColour(wgpu::Extent3D extent, const Image& hdr, const Image& motion) const {
@@ -1147,13 +1196,13 @@ struct Pipeline::Impl final : MapScene {
             wgpu::Extent3D scaled{size.x, size.y, 1};
             unsigned frontRow = 0;
             std::uint64_t extraBytes = 0;
-            if (mirrorFrame && allowMirror && detail::canMirror(extent.width, extent.height, view.samples)) {
+            if (mirrorFrame && allowMirror && detail::canMirror(extent.width, extent.height, view.samples, temporalMirror)) {
                 // Place the front surface on an even row to keep derivatives in the same
                 // 2x2 groups. The mirror stays at the origin for the camera's light lists.
                 const unsigned row = size.y + (size.y & 1);
                 const auto combined = std::uint64_t(extent.width) * (extent.height + row);
                 const auto growth = (combined - std::uint64_t(size.x) * size.y) * 20 * view.samples;
-                const auto bytes = detail::mirrorBytes(extent.width, extent.height, view.samples);
+                const auto bytes = detail::mirrorBytes(extent.width, extent.height, view.samples, temporalMirror);
                 if (extent.height + row <= limits.maxTextureDimension2D && growth <= extra &&
                     bytes + growth <= (128ull << 20)) {
                     frontRow = row;
@@ -1164,7 +1213,7 @@ struct Pipeline::Impl final : MapScene {
                 motion = image(scaled, HDR, ATTACH, 1, view.samples);
             }
             v.reflect = reflect.images(v.hdr.view, v.motion.view, v.history, extent.width, extent.height,
-                                       radiance.view, view.samples == 1, frontRow ? motion.view : wgpu::TextureView{});
+                                       radiance.view, view.samples == 1, motion.view, frontRow != 0);
             if (radiance.texture) {
                 v.reflect.frontRow = frontRow;
                 v.reflect.extraBytes = extraBytes;
@@ -1176,9 +1225,13 @@ struct Pipeline::Impl final : MapScene {
             // occlusion field or an instance-buffer replacement invalidates the cache.
             const auto& result = v.reflect.reflected;
             v.reflect.samples[0][2] = {sceneGeneration, noOcclusion, shadingGroup(sun, noOcclusion, {}, result)};
-            if (v.colour)
+            if (v.colour) {
                 v.reflect.samples[1][2] = {sceneGeneration, noOcclusion,
                                            shadingGroup(sun, noOcclusion, v.colour->image.view, result)};
+                for (unsigned i = 0; i < 2; ++i)
+                    v.colour->travel[i][2] = {sceneGeneration, noOcclusion,
+                                              shadingGroup(sun, noOcclusion, v.colour->image.view, v.history[i].view)};
+            }
         }
         return v;
     }
@@ -1227,8 +1280,8 @@ struct Pipeline::Impl final : MapScene {
         if (mirrorFrame)
             for (std::size_t i = 0; i < list.size(); ++i) {
                 const auto& t = list[i];
-                const auto bytes = detail::mirrorBytes(t.width, t.height, camera.samples);
-                if (bytes <= available && detail::canMirror(t.width, t.height, camera.samples)) {
+                const auto bytes = detail::mirrorBytes(t.width, t.height, camera.samples, temporalMirror);
+                if (bytes <= available && detail::canMirror(t.width, t.height, camera.samples, temporalMirror)) {
                     mirrors[i] = true;
                     available -= bytes;
                 }
@@ -1451,7 +1504,8 @@ struct Pipeline::Impl final : MapScene {
                                  effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflections) {
             if (packet.mirror.index != UINT32_MAX) {
-                const auto mirrored = detail::mirrorConstants(uniforms, packet.mirror);
+                const auto mirrored = detail::mirrorConstants(uniforms, packet.mirror, images.reflect.source,
+                                                               packet.effectCut);
                 queue.WriteBuffer(mirrorFrame, 0, &mirrored, sizeof(mirrored));
             }
             auto surface = uniforms;
@@ -1512,7 +1566,8 @@ struct Pipeline::Impl final : MapScene {
             emit(commands);
             commands.End();
             if (copy)
-                copy->encode(encoder, copyState, mipState);
+                copy->encode(encoder, reflections ? pairState : copyState, mipState,
+                             reflections ? images.history[images.write].view : wgpu::TextureView{});
         };
         const bool custom = !hosts.empty();
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
@@ -1573,8 +1628,10 @@ struct Pipeline::Impl final : MapScene {
             // Glass writes depth here, so the trace starts at the front surface.
             const auto front = [&](auto& cmds, unsigned row) {
                 cmds.SetViewport(0, float(row), float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-                capture(cmds, packet.opaque);
-                capture(cmds, packet.transparent);
+                if (packet.captureFront) {
+                    capture(cmds, packet.opaque);
+                    capture(cmds, packet.transparent);
+                }
             };
             const auto mirror = [&](auto& cmds) {
                 cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
@@ -1642,7 +1699,7 @@ struct Pipeline::Impl final : MapScene {
                  if (packet.temporal.scale != TemporalScale::off)
                      cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                  const auto& cutouts = inspect ? maskedLayers : masked;
-                 detail::splitShaders(packet.opaque, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                 detail::splitShaders(thin.partition(packet.opaque, inspect, scene), scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
                          const auto& chosen =
@@ -1660,6 +1717,13 @@ struct Pipeline::Impl final : MapScene {
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr);
                  });
+                 if (!thin.remainders.empty())
+                     draw(cmds, thin.remainders, solid, nullptr, opaqueStats, false, thin.background, &splitIndices);
+                 if (!thin.features.empty() && packet.temporal.scale == TemporalScale::off) {
+                     cmds.SetVertexBuffer(1, widths);
+                     draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
+                          &splitIndices);
+                 }
                  if (fogged) // The background has no surface to carry the fog in front of it.
                      fog.background(cmds, reverse);
                  if (!needColour)
@@ -1685,12 +1749,14 @@ struct Pipeline::Impl final : MapScene {
             // The copy is a scene input. Keep the same AO read field as the opaque pass.
             const auto& copy = images.colour->image.view;
             cmds.SetBindGroup(0, reflections
-                ? cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected)
+                ? cachedGroup(images.colour->travel[images.write][readIndex], copy, images.history[images.write].view)
                 : cachedGroup(images.colour->samples[readIndex], copy, {}));
             const auto index = size_t(lobeProgram);
             draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
                  opaqueStats, true);
             held.clear();
+            if (reflections && !packet.transparent.empty())
+                cmds.SetBindGroup(0, cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected));
             transparentDraws(cmds);
             cmds.End();
         }
@@ -1714,6 +1780,24 @@ struct Pipeline::Impl final : MapScene {
                  cmds.Draw(3);
              },
              {0, 0, 0, 0});
+        if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
+            // Recycle the now unused camera attachments at full output size.
+            pass("Thin foreground", shading, images.hdr.view, images.motion.view, images.depth.view,
+                 [&](auto& cmds) {
+                     cmds.SetVertexBuffer(1, widths);
+                     draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
+                          &splitIndices);
+                 },
+                 {0, 0, 0, 0});
+            const auto color = attachment(linear ? linearTarget : output, true);
+            const wgpu::RenderPassDescriptor desc{.label = "Depth-tested foreground",
+                                                  .colorAttachmentCount = 1, .colorAttachments = &color};
+            auto cmds = encoder.BeginRenderPass(&desc);
+            cmds.SetPipeline(linear ? camera.compositeLinear : camera.composite);
+            cmds.SetBindGroup(0, images.resolve[1 - images.write]);
+            cmds.Draw(3);
+            cmds.End();
+        }
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
         if (!target && overlay && !overlay->quads.empty()) {
@@ -1732,7 +1816,8 @@ struct Pipeline::Impl final : MapScene {
         if (reflect.ready()) {
             // The next trace prefilters this history only if it can use it.
             const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-            reflection.source.store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight}, !shaded || !reflections);
+            reflection.source.store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
+                                    !shaded || !reflections, packet.mirror);
         }
         skin.committed();
         skins.committed();
@@ -1829,7 +1914,7 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     return webgpu::targetBytes(items[index].shape, impl_->camera.samples, impl_->reflect.ready()) +
            items[index].scene.temporal.bytes + items[index].scene.reflect.extraBytes +
            (mirrorAvailable(index) ? detail::mirrorBytes(items[index].shape.width, items[index].shape.height,
-                                                         impl_->camera.samples) : 0);
+                                                         impl_->camera.samples, impl_->temporalMirror) : 0);
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;

@@ -145,7 +145,7 @@ namespace {
 // it in the background and hands it over, or hands over nothing when it was refused.
 RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Program& program, bool transparent,
                      bool bothSides, bool lines, std::function<void(RenderPipeline)> later = {}) {
-    const VertexAttribute attributes[] = {
+    VertexAttribute attributes[] = {
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, position), .shaderLocation = 0},
         {.format = VertexFormat::Float32x3, .offset = offsetof(Vertex, normal), .shaderLocation = 1},
         {.format = VertexFormat::Float32x2, .offset = offsetof(Vertex, uv), .shaderLocation = 2},
@@ -156,6 +156,16 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                                 .attributeCount = std::size(attributes),
                                 .attributes = attributes};
 
+    // Slang reserves the two explicit TEXCOORD locations first. The
+    // remaining members of Input follow position in the free locations.
+    if (program.thin)
+        for (size_t i = 1; i < std::size(attributes); ++i)
+            attributes[i].shaderLocation += 2;
+    const VertexAttribute widths[] = {
+        {.format = VertexFormat::Float32x4, .offset = 0, .shaderLocation = 1},
+        {.format = VertexFormat::Float32x4, .offset = 16, .shaderLocation = 2}};
+    const VertexBufferLayout streams[]{vertices, {.stepMode = VertexStepMode::Vertex,
+        .arrayStride = sizeof(render::ThinFeature), .attributeCount = std::size(widths), .attributes = widths}};
     const bool post = program.fullscreen;
     DepthStencilState depth{.format = DEPTH,
                             .depthWriteEnabled = !transparent,
@@ -188,7 +198,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                 colors[i].blend = &addition;
             continue;
         }
-        if (transparent && i == 0)
+        if ((transparent || program.thin) && i == 0)
             colors[i].blend = &blend;
         if (transparent && i == 1 && program.invalidateMotion)
             colors[i].blend = &invalidate;
@@ -211,8 +221,8 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                    .entryPoint = program.vs,
                    .constantCount = constants ? 1u : 0u,
                    .constants = constants,
-                   .bufferCount = post ? 0u : 1u,
-                   .buffers = post ? nullptr : &vertices},
+                   .bufferCount = post ? 0u : program.thin ? 2u : 1u,
+                   .buffers = post ? nullptr : streams},
         .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,
                       .frontFace = FrontFace::CCW,
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
@@ -241,7 +251,7 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
                       program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
-                      program.emitterPass},
+                      program.emitterPass, program.thin},
                      transparent, bothSides, lines);
     };
     ++*pending;
@@ -644,12 +654,13 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
 }
 
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
-                     const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed) const {
+                     const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
+                     std::span<const render::Draw> ranges, const Buffer* split) const {
     pass.SetVertexBuffer(0, vertices);
-    pass.SetIndexBuffer(indices, IndexFormat::Uint32);
+    pass.SetIndexBuffer(split && *split ? *split : indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
     gpu::FrameStats::encode(
-        draws, ids, instanceRuns, stats,
+        ranges.empty() ? std::span<const render::Draw>(draws) : ranges, ids, instanceRuns, stats,
         [&](unsigned, unsigned material) {
             const auto& m = materials.at(material);
             const bool lines = wire && !wireframe.empty() && wireframe[material];

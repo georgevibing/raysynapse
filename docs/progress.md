@@ -2,6 +2,146 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Replay a thin edge
+
+21 December 2026 · Rendering P1.4 · Both raster players on an RTX 4090 · Experimental
+
+The game can supply a [local width](meshes.md#keep-a-wire-visible) on straight edges or infer it before the pipeline loads. With a scaled camera the thin foreground is drawn at output size. The comparison below keeps [the old limits](engineering/temporal-quality.md), [the 03 measurements](#measure-temporal-detail) and [the first still hold](#hold-a-still-view). The owner changed the parity rule for time and sample budgets. A miss remains a miss unless the equal-sample accumulator also misses and both players are within 5% of its score, or one code on a code row. The 256-sample spatial reference remains the target image at rest. Matching FSR does not close a row.
+
+**Reproduce the observation.** Follow [the kit-check recording recipe](../examples/kit-check/README.md). Preserve the scene and motion attachments, both axial depths, exact integer draw labels, jitter and exposure before the resolve. Record all samples and hidden reversed target draws. Capture the shaded result separately when alpha carries coverage. In that case the identity run must reproduce the camera, depth and masks. Always use motion from the shaded run. See [the mechanism](engineering/how-it-works.md#sample-wires-before-resolving-motion).
+
+| Check | D3D12 | Chromium WebGPU |
+|---|---|---|
+| 03 displays, maximum allowed error 1 code | 7,110 exact, peak 0 | 7,110 exact, peak 0 |
+| Extra reversed target draws without a separate 03 image | 960, primary unchanged | 960, primary unchanged |
+| Reference stills | 6 exact | 6 exact |
+| Paired width capture, changed velocity samples on the identity run | 1,414, peak 0.000000954 | 1,267, peak 0.000000060 |
+
+The first D3D12 replay stopped with a device hang at the odd-height resize. The bounded four-sample restore and a direct single-sample copy passed the 66-frame pilot on both players, then the whole set. The first browser width stream occupied the wrong shader locations. The corrected input layout matched all 57,600 red samples of the first paired pan check. The unmodified scorer processed a separate accumulator that moved samples with the measured draw motion and binned them into output pixels at their raster positions. It kept the surface observations separate at a reveal. On 253 comparisons it met 154 limits on both players. The previous resolve met 62. The accumulator is a control for the given observations. It does not bound a different rasterizer.
+
+| Frozen pan | Motion error / single ≤0.70 | Edge contrast ≥90% | Lost tile-frames ≤0 | Top edge ≤3 codes |
+|---|---|---|---|---|
+| Measured accumulator, one sample, native / 67% / 50% | 0.173 / 0.237 / 0.302 | 96.9 / 96.6 / 98.3% | 281 / 345 / 88 | Worst 108 at 50% |
+| Same, four samples | 0.503 / 0.653 / 0.624 | 98.0 / 99.1 / 98.6% | 26 / 3 / 38 | See [the chart](../examples/kit-check/temporal.hpp) |
+| Widths before reconstruction, one | 0.219 / 0.252 / 0.275 | 72.17 / 58.19 / 49.34% | 4,288 / 11,567 / 16,550, web 11,565 at 67% | 10 / 13 / 15 |
+| Widths before reconstruction, four | 1.194 / 1.301 / 1.361 | 73.93 / 50.67 / 41.47% | 5,396 / 14,668 / 17,482 | 1 / 4 / 4 |
+
+The width forecast matched all 3,600 pan frames exactly on each player. One-sample contrast at half scale still fell to about half the reference. An offline reconstruction of the native foreground over separately captured backing improved Windows contrast to 95.94 / 95.74 / 95.68% at one sample and 90.18 / 90.04 / 89.75% at four. Even on flat backing, one and four samples still lost at least 238 and 98 tile-frames. The four-sample foreground alone exceeded 0.83 of the single-frame motion error after allowing a code on each participating frame. A change to history behind it cannot recover those losses.
+
+At rest the original samples put the ideal result 26 / 52 / 121 codes from the native spatial image at one sample and 121 / 161 / 171 at four. In the worst four-sample pixels the backing received 120 / 194 / 480 observations and the lamp received none. The revised 256-phase sequence leaves no output quadrant empty by tick 119 on any scale. Covering a quadrant does not guarantee a hit on a smaller light.
+
+The two revised players matched within one code on all 4,668 display frames per API. The wire pans had zero pixel-frames over two codes in each of the six modes. The previous counts at one sample were 117 / 267 / 307. The independent compositor matched within one on 720 panning frames per API. The earlier capture with the incorrect WebGPU vertex layout and the later failed WGSL build that modified an interpolated input remain failed controls. Using a local variable for the camera coordinate fixed the latter without changing Windows bytecode.
+
+| Output-sized foreground, native / 67% / 50% | 1 sample | 4 samples | Requirement |
+|---|---|---|---|
+| Motion error / single | 0.325 / 0.333 / 0.333 | 1.116 / 1.167 / 1.188 | ≤0.70 |
+| Edge contrast | 96.07 / 95.88 / 95.94% | 90.31 / 90.07 / 89.65% | ≥90% |
+| Lost tile-frames | 338 / 353 / 329 | 102 / 132 / 145 | 0 |
+| Top edge | 12 / 13 / 17 | 5 / 7 / 6 | ≤3 codes |
+| Bottom edge | 0 / 0 / 0 | 13 / 22 / 26 | 0 |
+| Still vs native, tick 119 | same / 1 / 0 | same / 3 / 3 | ≤2 codes |
+| Still vs 256 samples, tick 119 | 171 / 171 / 171 | 143 / 143 / 143 | ≤2 codes |
+| Still vs the previous frame, maximum | 27 / 80 / 93 | 23 / 75 / 108 | No visible flash |
+
+The new sample phases cover every quadrant after ticks 3 / 27 / 15 at one sample and 0 / 12 / 21 at four. The lamp at X 237, Y 149 (Y 148 at four) stays dark from the first tick. The full-size layer uses a fixed sample grid. Changing the background clip, storage precision or display order cannot recover a missed endpoint. The equal-budget integrator sees the same dark lamp. Across 253 scored pairs the player meets 154 original thresholds and reaches budget parity on 33. The other 66 miss. Count parity only when both ideal results miss and the players stay within one code or 5% of those results. Keep the two-code still failure on record.
+
+The initial foreground path took every triangle of a mixed draw. In one railing draw only 1,296 of 2,896 triangles carried widths. The corrected loader partitions the camera index ranges and preserves their winding and instances. The original occluders, shadow casters and mirror inputs stay intact. Opacity on a thin opaque strip comes entirely from its geometry, even if the albedo stores another value in alpha. The first District replay stopped at tick −30. Replacing a cloth texture marked unchanged draws dirty for shadow refresh. The updated edit check accepts that notification after matching the instance, material and index range to their uploaded values. A changed range, topology or stream still requires a new pipeline.
+
+At 50% the mean worst-channel error against the 64-sample control over the 90 ticks on Windows and WebGPU is 0.595 / 0.596 in the yard, 2.445 / 2.445 in Meridian, 2.427 / 2.427 in District and 2.756 / 2.755 on the rail route. The test uses fixed rectangles, so it misses the yard lamp. At 67% with four samples that lamp still pulses 50 → 114 → 60, against 51 → 52 → 53 without widths. The half-scale yard lamp reads 52 at one sample and 65 at four at tick 108.
+
+**Full-size cost.** Use 60 warm and 360 measured ticks per run at 1920 × 1080 on the RTX 4090, with three alternating pairs. Across the three games, two sample counts and two players, 360 runs cover 129,600 measured ticks. Compare native GPU with stock, scaled GPU with native at the same history size, CPU with stock and the width pass with the same scale without widths. Report each range of paired medians in milliseconds. Use elapsed CPU sums divided by 360 in Chromium. A negative change within the spread cannot establish a saving.
+
+| Camera and player | Native GPU | 67% GPU | 50% GPU | CPU | Widths GPU |
+|---|---:|---:|---:|---:|---:|
+| Shared D3D12 | +0.0532 to +0.1638 | −0.8806 to −0.1475 | −1.1971 to −0.2007 | −0.3049 to +0.1792 | — |
+| Shared WebGPU | +0.0521 to +0.5517 | −0.9397 to −0.1740 | −1.3021 to −0.0402 | −0.1153 to +0.0931 | — |
+| Supersampled D3D12 | +0.2058 to +0.3476 | −0.8889 to −0.1485 | −1.2022 to −0.2038 | −0.1410 to +0.3038 | +0.0000 to +0.0599 |
+| Supersampled WebGPU | +0.1064 to +0.4124 | −0.9688 to +0.0223 | −1.3335 to +0.0076 | −0.0369 to +0.1333 | −0.0136 to +0.2952 |
+
+At native, the 0.50 ms shared limit fails on the four-sample District route in Chromium. The larger history stays within 1.50 ms. At 67% and 50% the larger history misses the required saving over native in that same browser case. Both players can miss 0.10 ms CPU. The foreground work stays within 0.30 ms on all 36 medians. Of 108 pairs, one WebGPU District run at 50% with one sample missed at 0.486912 ms. The width pass adds zero raster bytes against 16 MB. Widths and split indices belong to the scene and occupy 423,232 bytes in the yard, 11,088,236 bytes in Meridian and 26,517,728 bytes in District. A camera still needs the ordinary history plus 33,177,600 or 165,888,000 bytes for the selected tier.
+
+**Offline selection.** Screen the original 253 rows before compiling any new reconstruction shader. Fitting straight edges to the measured foreground and to the transition intervals between two valid surface labels improves the pan. It can still jump by 78 codes at the start. In the complete prediction 234 rows meet the original limits and 16 reach budget parity. At one sample the remaining turning-sun rows are 68.645% contrast at 67% and 69.074 / 69.076% at 50%, against 90%. The ideal reaches 73.410% and 74.259%, so these also miss the 5% band. At 67% the model loses 247 tile-frames against zero and the ideal loses 233. Keeping older radiance distorted real lighting. A separate local illumination correction left the turning-sun images unchanged and added two reveal failures at 2.318 and 2.509 codes. This last trial met 231 limits with 17 at parity and five missed. No design cleared the offline gate. No new history shader was built.
+
+Those light references already contain the pan. Applying the scoring translation a second time produces peaks of 190 / 192 / 194 / 194 codes against the independent 256-sample images at ticks 10, 20, 30 and 39. At their measured camera positions the peaks are 0 / 0 / 0 / 1 and the Windows fit keeps 96.99 / 98.04% contrast at the two smaller scales with no losses. This is a separate calibration observation. All outcomes above use the unmodified scorer.
+
+The Chromium adapter offered [primitive index](https://www.w3.org/TR/webgpu/#primitive-index). Slang compiled the DXIL probe but rejected `SV_PrimitiveID` for WGSL with E55202. The player still reports a packed key during the hold. Exact integer draw labels in the offline replay do not establish an exact identity path in the player.
+
+**Assembly and runtime edits.** A regression test lost an imported width stream on the first static attachment. Mixing ordinary and marked meshes also produced an incomplete stream. The assembly now validates both inputs before moving them, fills missing widths with zero and keeps both ranges aligned. A later material switch to a host program could leave the draw in the standard foreground pass. The camera now restores the full index range while the material is incompatible. The portable and device tests exercise these transitions. The temporal foreground still bypasses focus, shutter and local bloom. Disable widths for depth or motion inspection.
+
+**Full-size motion.** Use a 1920 × 1080 camera advancing at 60 ticks per second. Pan at 0.0007 radians per tick from 60 through 87, turn at 0.05 from 88 through 97, reverse through 106 and cut at 107. Lower cascade quality at 125 and restore it at 140. Compare the same player and motion against its 64-sample control. The 256-sample reference applies to the chart.
+
+| Game check on both players | Earlier measurement | Width stream | Limit |
+|---|---|---|---|
+| Yard lamp red, (91,114), 67%, ticks 107–109 | 51 → 52 → 75 in the previous version, reference 51 → 52 → 55 | 50 → 187 → 53 | No flash |
+| Yard post red, (301,242), tick 63 | 132 reference, 172 stock | 44 at one sample, 134 at four | No steps |
+| Rail samples below half contrast, native / 67%, one sample | 2 / 3 of 937 | 0 / 0, with 69 / 70 steps over half a pixel | 0 losses, no steps |
+| Same, four samples | 0 / 62 | 9 / 9, no such steps | 0 losses, no steps |
+| District blue, (940,592), 67%, ticks 124–126 | 210 → 209 → 210 stock, reference 210 → 208 → 210 | 208 → 50 → 207 | No flash |
+
+Disabling widths in District at one sample gives 204 → 206 → 207 on both players. Half scale with widths gives 205 → 50 → 202. The same yard shot without widths gives 51 → 92 → 53. Widths amplify a smaller transient. Native with widths gives 52 → 50 → 58. At tick 75 the centre of one picket jumps from 687.289 to 688.000 across two scanlines. The reference moves from 687.680 to 687.713. Four samples smooth that step and reduce contrast on nine of the tested sections. In District at 67% with four samples the blue value at (942,592) is 206 → 92 → 207, against 210 → 209 → 210 in the reference.
+
+## Follow a reflection through the lens
+
+21 December 2026 · P4.1 · Experimental · [Earlier plane measurements](#keep-the-lamp-in-the-floor)
+
+**References.** The previous primary lens sampled a slab. The new reference A follows a refracted outgoing ray. A second reference B applies the game lens to a traced opaque floor and scene without the lens. Compare the player C to B. The B versus A difference measures the model. The two comparisons cannot be combined. At 262,144 versus 65,536 samples the traced lens comparison had at most one code at the 99th percentile. The independent opaque image uses 65,536 samples. The same glass program shades that linear image before display mapping.
+
+The model alone changes 78.72–93.90% of hull pixels by more than two codes. It does not excuse the player’s error against the matched model. The first combined run measured 96.08–96.35% signal unlit and 91.67–91.72% lit against 95%. Over two codes remained above 59% of the hull against 0.5%.
+
+The integrated raster player accounts for more than two codes on 54.20–64.25% of hull pixels and 40.13–52.64% of the visible glass against B, over the 0.5% limit. Lit signal reaches 92.13–92.20% against 95%. The initial fleck correction alone reduced mean absolute error from 5.716 to 1.164 codes. With tiles and mirror history, on the four 32 × 32 crop series over ticks 162–169 it reaches 1.280. Count over 16 codes falls from 6,373 to 242. Red minus blue excess over 30 codes falls from 1,124 to zero, deficit from 2,325 to 40. Small coloured flashes remain on the lower rim.
+
+At 1280 × 720, the unlit, lit and Basalt shots in the mirror build differ between players by over two codes on 0.0452 / 0.0446 / 0.0941% of pixels. At 1920 × 1080 the corresponding counts are 1,421 / 1,262 / 2,076. All 403 matched frames stay within the 0.5% limit. The largest count is 4,374 on return tick 303. With the settings off, 213/213 Windows and 212/212 browser outputs match the previous build. This includes all 117 earlier controls per API. Strength zero matches all 41 unreserved shots per API.
+
+**Moving floor.** The new depth and coverage gather is the one replacement of the earlier reduced-cell maximum. Over the moving post at 1080p the threshold shifts on rows 644, 680, 740, 800 and 910 changed from 24 / 29 / 49 / 31 / 50 pixels to 12 / 21 / 22 / 29 / 19 on both players. Peak adjacent red change still reached 80 codes at fixed locations and 61.12 after following the projected centre. The old values were 75 and 70.04. The hard limit is four. The lamp patch and the edge are different tests. The centre can pass while the rim steps.
+
+**Shallow view.** Run the [analytic mirror check](../examples/kit-check/README.md) with `mirror-ortho` and `plane-mirror-ortho`. Both lack 108 of the 168 expected rows on each player. The reflected camera can see objects outside the main image but cannot shade a receiver behind the eye. Both over-depth energy controls are still invalid. The projective contact and submerged-post checks stay separate.
+
+In District the spatial red differences at the old boundaries at X 832, 1088 and 1216 fell from 19 / 29 / 22 to 2 / 2 / 2 on both players. Absolute adjacent-tick differences were 6 / 22 / 46. At X 1216, Y 904 the neighbouring 17 columns changed by 38 to 52 as the light moved. This is still a miss under the raw four-code limit.
+
+**The reflected edge at 67%.** A mirror now resolves its own depth, motion and history before the rough gather. In the first trial the brightest adjacent step along the tracked rim on ticks 19–26 was still 183.76 / 181.57 codes at Medium / High. Correcting the jitter difference, handling direct display exposure and sampling sharp returns at the projected position reduced that to 151.41 / 131.04 on Windows and 151.41 / 131.06 in Chromium. Both miss four. The unfiltered target itself changes by 161.63. A fixed pixel changes by 184. The integrated lamp still passes at 0.7634% outside against 10% and 0.3125 codes against four, in both tiers. The ball follows by 0.29 / 0.63 px and leaves 417 / 311 px against 8.28 and 864.
+
+At tick 60 the wheel has a dark image in the floor. At ticks 165–168 a bright return hides contact. At (960,1006) the lit pixel on tick 168 reads RGB 246,171,107 with the plane and 246,171,108 without it. The moving edge and contact checks remain open.
+
+The first tile implementation at half rate on every continuous rough group broke the screen lobe, width and noise controls. Secondary rise reached 14.4% against 10%, the far to near width was 34 / 27 against 1.5 and p99 noise reached 2.116 codes against 1.5. We restricted sharing to cones covering the two-pixel footprint. The next pass uses tile requests to omit screen reductions without rays and upper depth levels when all requests use the linear march. Matte donors remain available to reflected rays.
+
+A live material overlay can supply an ORM map even when the static material has none. Such a camera conservatively keeps front capture and considers the plane, including packed roughness at the threshold. Windows now creates the tile and argument buffers in the proposed target set before replacing live targets. A reduced set releases the obsolete buffers with its old attachments.
+
+The final 299-shot run per API leaves 12 failed checks on each, five for each shallow camera and two for the screen-only lamp. The screen control loses 100% of the moving lamp and steps 17.156 / 17.188 codes. With a plane both players lose 0.769% and step 0.1875. Both keep all 117 post rows within 1 / 0.5 px at one / four samples. Red outside is 0 of 592 and blue inside the thick block is 0 of 1,854. The worst colour error is 0.15%, or 0.20% through the pane. On the rough floor secondary rise, widths and p99 noise are 0%, 13 → 42 px and 0.423 codes with the plane, 7.5%, 18 → 28 px and 1.315 codes with screen tracing. The ball on the plane lags 0.03 px with a 31-pixel trail against 4.64 and 230. The dark room admits two excess codes against two. Each measured cut, second target, below-plane control and effect-off comparison agrees with its control.
+
+**Starter.** The previous starter copy omitted the coverage field required by the current state check. With the new field, 5 of 921,600 pixels differ by more than two codes across the players at 67% with the plane and one sample. Native with the screen path and four samples gives 21. The strength-zero control gives 10. All meet 0.5%. On an immediate repeat across the host edit, Windows matched every frame. WebGPU matched the 67% image, with 19 pixels over two codes in the native repeat and one in the strength-zero repeat.
+
+**Both features at 67%.** Use the same High camera with widths, the larger history and the plane. Repeat without the plane and screen trace, then with the mirror and no widths. Across the three paths all 558 matched frames meet the 0.5% limit. At worst 1,462 pixels in Meridian and 60 in District differ over two codes in the combined view. The moving characters keep the camera out of the still hold. Neither a second head nor a separate cyan return over 12 pixels from the antenna appeared in 90 District frames. The tip itself flashes at the quality change, blue 206 → 45 → 208, against 206 → 46 → 208 with widths alone. In the street, red at (1473,966) steps 40 → 106 → 70 at ticks 72–74. In the observatory, red at (186,877) in the reflected groove goes 67 → 126 → 101 → 72 at ticks 120–123, against 86 → 86 → 87 → 89 without reflections. Both flashes remain when only widths are disabled. The bright patch still obscures wheel contact.
+
+At 67% with widths, enabling the floor adds 1.035 / 1.338 ms GPU and 0.073 / 0.152 ms CPU on Windows / WebGPU in Meridian. In District the increases are 0.610 / 0.717 GPU and 0.729 / 0.435 CPU, missing 0.30 ms on both players. Adding widths with the plane already on costs 0.061 / 0.047 ms GPU in Meridian and 0.034 / 0.017 in District. All 12 enabled Meridian traces use the screen at the survey tick 299 and the plane on 359 other measured ticks. Both District views use the plane throughout. The first camera comparison recorded a negative zero and stopped after a JSON round trip changed its sign. The repeat accepts either sign for zero.
+
+**Cost at High.** Three paired RTX 4090 runs with 60 warm and 360 measured ticks at 1920 × 1080. The middle pair reverses order. Each path is relative to disabled. Windows CPU uses paired medians. Chromium sums the 360 ticks before dividing. The first classified version cost 1.25 / 2.20 ms screen GPU in Meridian. Testing the reduction requests with atomic loads per thread cost 1.22 / 2.78 ms and raised the WebGPU plane cost from 1.85 to 2.60 ms. The previous dispatch has finished writing the counters. Ordinary loads recovered the loss, with unchanged Windows binaries and no image change in the 299 controls.
+
+| View | GPU / CPU limits, ms | D3D12 added GPU / CPU, ms | WebGPU added GPU / CPU, ms |
+|---|---|---|---|
+| Meridian screen | 1 / 0.10 | 1.214 / 0.038 | 2.187 / 0.026 |
+| District screen | 1 / 0.10 | 0.706 / −0.002 | 0.469 / 0.243 |
+| Meridian plane | 2 / 0.30 | 1.195 / 0.078 | 1.849 / 0.040 |
+| District plane | 2 / 0.30 | 0.584 / 0.437 | 0.687 / 0.390 |
+
+The negative value is within run noise. First-use increases were at most 39.944 ms on Windows and 435.9 ms on WebGPU against 1,000 ms. The browser test uses a warm cache. Screen GPU still misses in Meridian. District exceeds the plane CPU limit on both players and the screen CPU limit in the browser.
+
+The final CPU changes preserved all 451 repeated game images. A Windows debug run dropped and restored 231,800,832 bytes of targets at ticks 61 and 121. Both planar cameras resumed the next tick, with zero messages across 131 frames. The final paired measurements follow. Additional startup time peaked at 83.298 ms on Windows and 557.5 ms on Chromium.
+
+| View | GPU / CPU limits, ms | D3D12 added GPU / CPU, ms | WebGPU added GPU / CPU, ms |
+|---|---|---|---|
+| Meridian screen | 1 / 0.10 | 1.223 / 0.050 | 2.185 / 0.053 |
+| District screen | 1 / 0.10 | 0.720 / 0.175 | 0.578 / 0.386 |
+| Meridian plane | 2 / 0.30 | 1.195 / 0.078 | 1.839 / 0.045 |
+| District plane | 2 / 0.30 | 0.598 / 0.050 | 0.626 / 0.430 |
+
+District still misses screen CPU on both players and plane CPU on Chromium. Windows plane CPU passed this time with one pair at 0.5174 ms. Meridian screen GPU still misses.
+
+For the District monitor the first instrumented run added 0.183 ms for the front on Chromium and 0.084 ms for the mirror. With the final reduction shader the monitor front adds 0.199 / 0.192 ms to the screen / plane path in Chromium and 0.054 / 0.050 ms on Windows. The monitor mirror adds 0.090 and 0.025 ms respectively. Both plane selections together add 0.056 and 0.032 ms. The Windows instrumented total varies from 0.836 to 0.134 ms for the plane, so the table uses the uninstrumented pairs.
+
+The repeat after the CPU changes puts the monitor front at 0.191 / 0.202 ms on Chromium and 0.053 / 0.049 on Windows for screen / plane. The monitor mirror is 0.089 and 0.025 ms respectively. The per-view handle counts and heap sizes below were unchanged.
+
+The [WebGPU compute pass creation algorithm](https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-begincomputepass) says “Let `pass` be a new `GPUComputePassEncoder` object.” The [render pass algorithm](https://www.w3.org/TR/webgpu/#dom-gpucommandencoder-beginrenderpass) likewise creates a new render pass object. The surface draw has to finish before compute reads its attachments and the scene draw reads the compute result. Keep the command encoder. Over 360 ticks Windows adds no allocations. At one view per tick the WebGPU submission creates 360 render and 360 compute handles of 16 bytes each. District uses twice that many for two views. The starting wasm heaps of 94,830,592 and 330,498,048 bytes do not grow. Other added renderer allocations are zero. Two handles still exceed the single-object allowance. The extra 1080p tile list, header and dispatch arguments need 129,620 bytes per view. At one sample the screen result and pyramid together with this list use 27,772,820 bytes. Reserving history on the plane adds 48,204,624 bytes in separate attachments or 97,452,624 with the WebGPU combined front. At four samples the history-enabled mirror uses 118,188,624 bytes and the front uses the separate pass.
+
 ## Reuse triangle trees when the region changes
 
 21 December 2026 · Rendering P4.1 · [Guide](indirect-light.md) · [Earlier review](#indirect-light-at-level-scale)

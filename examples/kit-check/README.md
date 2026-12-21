@@ -53,6 +53,54 @@ Before the native one-sample still, a separate pipeline changes node visibility,
 
 For a separate composition test, configure and rebuild the kit on each API with `-DKIT_CHECK_TEMPORAL_EFFECTS=ON` and run the existing `--options` and `--exposure` checks below in fresh folders. The selected pairs and their controls ask for 67% and test the submitted technique. The atmosphere controls exercise one and four scene samples. Keep the switch off for the ordinary full-size checks.
 
+### Record resolve inputs
+
+For an offline comparison, use a separate build with `KIT_CHECK_RECORD_INPUTS=ON`. This test-only build instruments a private engine copy and runs the opaque chart with automatic history. It excludes the separate edit probe and the surface opt-in. The normal kit and SDK stay unchanged. Use Node 24, the kit's usual dependencies and hardware WebGPU in Chromium. The Windows capture enables the debug layer.
+
+```powershell
+cmake -S examples/kit-check -B out/record-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_RECORD_INPUTS=ON
+cmake --build out/record-win --target kit-check
+emcmake cmake -S examples/kit-check -B out/record-web -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_RECORD_INPUTS=ON
+cmake --build out/record-web --target kit-check
+node examples/kit-check/record/capture.mjs --win out/record-win/player out/input-win --pilot
+node examples/kit-check/record/capture.mjs --web out/record-web/player out/input-web --pilot
+$env:KIT_CHECK_RECORDED_INPUTS='out/input-win'
+node --test examples/kit-check/record.test.mjs
+```
+
+Run the test again with the browser directory. For complete scoring remove `--pilot` and choose fresh directories. The six supersized spatial controls remain PNGs. Use the other PNGs only to check a replay. Saved inputs exclude all previous colour and detail histories. Keep readback and compression outside timed runs.
+
+Read `record.json` or each sequence's `step.json`. Every tick in `inputs` points to `<sequence>/<tick>.bin.gz`. A second target uses `other` and `<tick>-other.bin.gz`. Width and height describe the complete backing textures. The scene occupies the top-left rectangle given by `sceneWidth` and `sceneHeight`. After gzip decompression the little-endian fields are in the following order. Set N to width × height × samples. Every plane is row-major with consecutive samples per pixel.
+
+| Bytes | Contents |
+|---|---|
+| 768 | Resolve frame constants, including both view matrices, jitter and exposure |
+| 8 N | RGBA16F scene colour before the resolve |
+| 8 N | RGBA16F motion, previous depth and current depth |
+| 4 N | Unsigned draw index, or `0xffffffff` for clear |
+| 112 | Output constants for the metering and display passes, zero when inactive |
+| 32 | Prior meter state for comparison only. Rebuild exposure from the start when replaying. |
+
+This recorder relies on the chart's opaque unit alpha and small draw indices. It carries the exact index plus one in covered alpha and restores unit alpha when saving. Do not apply it to blended materials. If capture reports a missing map or stale adapter, check the selected build and update the named insertion point in [the test adapter](record/prepare.mjs) before rebuilding.
+
+To supply the optional [thin mesh widths](../../engine/render/README.md#supply-the-width-of-a-thin-mesh) for the wires, grille and lights, configure with `-DKIT_CHECK_THIN_GEOMETRY=ON`. The two spatial reference resolutions keep their original geometry. A separate colour recording retains the actual coverage in alpha. To collect draw numbers as well, configure a second build with both thin geometry and `-DKIT_CHECK_RECORD_IDENTITIES=ON`. Use `-DKIT_CHECK_RECORD_INPUTS=ON` for both. The identity pass disables colour blending and carries the nearest draw index in alpha. Only the colour pass is suitable for display comparisons.
+
+```sh
+node examples/kit-check/record/capture.mjs --win out/colour/player out/chart-colour
+node examples/kit-check/record/capture.mjs --win out/identity/player out/chart-identity
+node examples/kit-check/record/merge.mjs out/chart-colour out/chart-identity out/chart-paired
+```
+
+For WebGPU substitute `--web` and the matching browser player folders, using new output paths. Merge checks camera constants, current and previous depths and coverage masks before replacing only the unsigned ID plane. Inspect `velocity.jsonl` for half-float rounding differences between the two runs. Keep the primary colour pass's motion and exposure. If the checks fail, rebuild both players from matching inputs and repeat the two captures.
+
+To observe the output-resolution foreground separately, add `-DKIT_CHECK_RECORD_FOREGROUND=ON` to both builds. This selects the 87 scaled sequences and surface history. The primary folder contains the actual composed PNGs and the background before reconstruction. Its sibling ending in `-fg` contains the separate per-sample foreground before depth testing against the reconstructed background. Foreground RGB is premultiplied and A holds coverage. Its viewport spans the output. Both folders preserve the same frame constants because the foreground vertex shader removes jitter explicitly. Merge the two foreground recordings into `out/chart-paired-fg` as follows.
+
+```sh
+node examples/kit-check/record/merge.mjs out/chart-colour-fg out/chart-identity-fg out/chart-paired-fg
+```
+
+Set `KIT_CHECK_RECORDED_INPUTS` to the merged background path and run the test above. The test checks both layers. Set `KIT_CHECK_RECORDED_LAYER` too if the foreground folder uses another name. The scaled selection needs matching ordinary controls and spatial references for full chart grading.
+
 ### Native spatial reference on Windows
 
 Measure what the wire chart can retain without temporal reconstruction. From the renderer root, use a separate D3D12 build, the usual kit dependencies and two fresh capture directories. The capture waits for readback on every frame. Keep it separate from timing.
