@@ -39,7 +39,8 @@ template <class F> void rejects(F&& f, const char* field) {
 
 void mirroredViews() {
     const ReflectionState idle;
-    expect(idle.technique == ReflectionTechnique::off && idle.plane == UINT32_MAX && idle.target == UINT32_MAX,
+    expect(idle.technique == ReflectionTechnique::off && idle.plane == UINT32_MAX && idle.target == UINT32_MAX &&
+               !idle.movingMirror,
            "no mirror before a successful submission");
     expect(std::string(reflectionName(ReflectionTechnique::planar)) == "planar", "name the active mirror");
     expect(detail::mirrorExtent(1920, 1080) == glm::uvec2(1440, 810), "high reserves three quarters per axis");
@@ -61,6 +62,23 @@ void mirroredViews() {
            "temporal mirrors filter the resolved history at both sample counts");
     expect(detail::canMirror(1920, 1080, 4, true) && !detail::canMirror(3840, 2160, 1, true),
            "budget both mirror histories before choosing a plane");
+
+    // At native size the two margins may differ by one pixel. The crop
+    // still has to put every camera sample on a mirror pixel centre.
+    for (glm::uvec2 scene : {glm::uvec2(960, 540), glm::uvec2(965, 551), glm::uvec2(1287, 724)}) {
+        const auto size = scene.x == 1287 ? scene : detail::mirrorExtent(scene.x, scene.y);
+        const auto crop = detail::mirrorCrop(scene, size);
+        const auto origin = (scene - size) / 2u;
+        const auto p = glm::vec2(origin) + glm::vec2(8.5f, 20.5f);
+        const glm::vec2 scale(2, -2);
+        const auto clip = crop * glm::vec4((p / glm::vec2(scene) - .5f) * scale, .5f, 1.f);
+        const auto sample = (glm::vec2(clip) / scale + .5f) * glm::vec2(size);
+        expect(glm::length(sample - p + glm::vec2(origin)) < 1e-4f, "moving crop preserves sample centres");
+        expect(detail::enclosed(crop, {0, 0, .5f}, glm::vec3(.1f)) &&
+                   !detail::enclosed(crop, {.95f, 0, .5f}, glm::vec3(.1f)) &&
+                   !detail::enclosed(crop, {0, 0, .95f}, glm::vec3(.1f)),
+               "moving mirror requires fully enclosed padding and depth");
+    }
 
     // A translated, oblique plane with unequal half extents. A screen-space flip
     // or a reflection about the origin cannot fix the far corner.

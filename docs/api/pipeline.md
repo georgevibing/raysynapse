@@ -96,7 +96,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `TemporalCoverage coverage = TemporalCoverage::none`
 - `bool recovering = false` — Filling the footprint after an in-place cut.
 - `bool splitCoverage = false` — Output-sized thin strips use two independently covered half pixels.
-- `bool solidFallback = false` — Non-planar width axes kept with the opaque camera geometry.
+- `bool solidFallback = false` — Mixed or posed radial draws use the opaque camera depth test.
+- `bool radialCoverage = false` — Fully marked rigid rods select one foreground weight for this view.
 - `constexpr TemporalIdentity identity() const noexcept`
 
 ### `engine::gpu::Quality`

@@ -227,6 +227,39 @@ void Pipeline::prepareMirror(Packet& packet, const ScreenReflections& settings) 
                glm::dot(forward, box.center - eye) - glm::dot(glm::abs(forward), box.half) > reach ||
                !reflected.intersects(box);
     });
+    // Narrow the current-geometry path to a shared camera footprint. Never
+    // crop a second source off the mirror or infer motion from camera travel.
+    if (activeRaster.sceneSamples != 1 || packet.view.sampling != render::Sampling::temporal ||
+        packet.view.reset || packet.mirrorDraws.empty() || !packet.transparent.empty())
+        return;
+    const glm::uvec2 scene(packet.temporal.width, packet.temporal.height);
+    const bool reduced = packet.temporal.scale == TemporalScale::percent67 ||
+                         packet.temporal.scale == TemporalScale::percent50;
+    const auto dense = reduced ? scene : detail::mirrorExtent(scene.x, scene.y);
+    const auto physical = packet.view.viewProjection;
+    auto flip = glm::mat4(1);
+    flip[0][0] = -1;
+    const auto crop = detail::mirrorCrop(scene, dense) * flip * physical * mirror.transform;
+    bool moving = false;
+    for (const auto id : packet.mirrorDraws) {
+        const auto& box = packet.mirrorBounds[id];
+        const auto& inst = packet.instances[id];
+        const auto& mat = shadowScene->materials[shadowScene->draws[id].material];
+        // A flat receiver can straddle the mathematical plane by a few ulps.
+        if (std::abs(glm::dot(normal, box.center - mirror.plane.center)) +
+                glm::dot(glm::abs(normal), box.half) <= tolerance &&
+            inst.world == inst.previous)
+            continue;
+        if (!detail::enclosed(crop, box.center, box.half) || !detail::enclosed(physical, box.center, box.half) ||
+            id >= packet.firstDynamic || mat.shader >= 0 || mat.blend || mat.lobes.active() ||
+            inst.previous[3].w != 1 || inst.detail.w == 2)
+            return;
+        moving |= inst.world != inst.previous;
+    }
+    if (moving) {
+        mirror.size = dense;
+        mirror.moving = true;
+    }
 }
 
 void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {

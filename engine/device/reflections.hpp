@@ -53,6 +53,8 @@ struct ReflectionState {
     unsigned target = UINT32_MAX;
     unsigned plane = UINT32_MAX; // Index in Quality::reflectionPlanes, or none.
     bool roughFallback = false;  // Wide footprints fade to the local probe or sky.
+    bool glassFallback = false;  // Reconstructed panes use local or distant light for their own reflection.
+    bool movingMirror = false;   // Co-visible moving solids use the camera's sample density and motion.
 };
 
 namespace detail {
@@ -86,8 +88,31 @@ struct Mirror {
     glm::uvec2 size{};
     ReflectionPlane plane;
     glm::mat4 transform{1};
+    bool moving = false;
     [[nodiscard]] glm::vec4 equation() const { return mirrorEquation(plane); }
 };
+
+// Keep one mirror sample per camera pixel without increasing the reservation.
+// Scaled cameras fit directly. For a larger camera, crop only empty margins.
+inline glm::mat4 mirrorCrop(glm::uvec2 scene, glm::uvec2 size) {
+    const glm::uvec2 gap = scene - size;
+    glm::mat4 crop(1);
+    crop[0][0] = float(scene.x) / float(size.x);
+    crop[1][1] = float(scene.y) / float(size.y);
+    crop[3][0] = float(gap.x & 1u) / float(size.x);
+    crop[3][1] = -float(gap.y & 1u) / float(size.y);
+    return crop;
+}
+
+// Require the entire padded box, including its nearest and farthest corners.
+inline bool enclosed(const glm::mat4& vp, glm::vec3 center, glm::vec3 half) {
+    const auto m = glm::transpose(vp);
+    const auto inside = [&](glm::vec4 plane) {
+        return glm::dot(plane, glm::vec4(center, 1)) > glm::dot(glm::abs(glm::vec3(plane)), half);
+    };
+    return inside(m[3] + m[0]) && inside(m[3] - m[0]) && inside(m[3] + m[1]) &&
+           inside(m[3] - m[1]) && inside(m[2]) && inside(m[3] - m[2]);
+}
 
 struct ReflectionTier {
     unsigned steps, refinements;
@@ -169,6 +194,7 @@ struct ReflectionSource {
     bool valid = false;
     unsigned plane = UINT32_MAX;
     glm::uvec2 extent{};
+    bool moving = false;
 
     // Before drawing a frame: whether this frame may read the previous one.
     [[nodiscard]] bool usable(bool cut, glm::uvec2 now) const { return valid && !cut && size == now; }
@@ -176,6 +202,7 @@ struct ReflectionSource {
     void store(const render::Perspective& camera, float preExposure, glm::uvec2 now, bool measuring, const Mirror& m = {}) {
         plane = m.index;
         extent = m.size;
+        moving = m.moving;
         viewProjection = camera.projection() * camera.view();
         eye = camera.eye;
         forward = camera.forward;

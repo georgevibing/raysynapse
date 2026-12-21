@@ -267,6 +267,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += reflection.probe ? "true" : "false";
     out += ",\"roughFallback\":";
     out += reflection.roughFallback ? "true" : "false";
+    out += ",\"movingMirror\":";
+    out += reflection.movingMirror ? "true" : "false";
+    out += ",\"glassFallback\":";
+    out += reflection.glassFallback ? "true" : "false";
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
@@ -287,6 +291,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += temporal.splitCoverage ? "true" : "false";
     out += ",\"solidFallback\":";
     out += temporal.solidFallback ? "true" : "false";
+    out += ",\"radialCoverage\":";
+    out += temporal.radialCoverage ? "true" : "false";
     out += ",\"recovering\":";
     out += temporal.recovering ? "true" : "false";
     out += ",\"internalSize\":{\"width\":";

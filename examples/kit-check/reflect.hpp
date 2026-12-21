@@ -337,6 +337,9 @@ struct Check {
             if (state.technique != (fallback ? gpu::ReflectionTechnique::screen : gpu::ReflectionTechnique::planar) ||
                 state.plane != (fallback ? UINT32_MAX : 0u))
                 throw std::runtime_error(name + ": wrong plane or technique");
+            if ((name == "plane-ball" && !state.movingMirror) ||
+                ((fallback || name == "plane-mirror" || name == "plane-mirror-4x") && state.movingMirror))
+                throw std::runtime_error(name + ": wrong moving reflection route");
             if (name == "plane-mirror") {
                 auto invalid = effects(true);
                 invalid.screenReflections.maxDistance = 0;
@@ -346,7 +349,7 @@ struct Check {
                 } catch (const std::invalid_argument&) {
                     const auto kept = pipeline->reflectionState();
                     if (kept.technique != state.technique || kept.plane != state.plane ||
-                        kept.target != state.target || kept.probe != state.probe)
+                        kept.target != state.target || kept.probe != state.probe || kept.movingMirror != state.movingMirror)
                         throw std::runtime_error("Rejected draw changed the last reflection state");
                 }
             }

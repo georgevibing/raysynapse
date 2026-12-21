@@ -107,7 +107,7 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
     float2 size=frame.occlusion.zw;
     float depth=previous.w;
     float2 uv=projectUV(float4(previous.xyz,parallel?1.:depth));
-    [branch] if(frame.occlusion.y==1. || frame.occlusion.y==3.) {
+    [branch] if(frame.occlusion.y==1. || frame.occlusion.y==3. || frame.occlusion.y==7.) {
         uint at=uint(size.x)*uint(size.y);
         float4x4 project;
         [unroll] for(int r=0;r<4;++r)
@@ -238,6 +238,7 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 #endif
 // A single screen-space result across all photometric raster materials.
 [[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
+[[vk::binding(19,0)]] Texture2D<float4> reflectedMotion : register(t10,space1);
 // The sign identifies the nearest layer. Fully answered mirrors carry
 // a two-unit bias so the camera resolve can skip their history, too.
 float reflectConfidence(float value,Surface s,out bool current) {
@@ -750,12 +751,17 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
 #ifdef LOBES
         if(lobeLow(a.normal.w.z)>0.) {
-            int2 q;
-            traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,cameraPixel,q);
-            traceGlass=s.rough<lobeHigh(frame.clear.w) && lobeLow(frame.clear.w)>0. && !parallelProjection();
-            // The held draw binds opaque motion in place of reflection radiance.
-            // Blended draws invalidate motion regardless of these outputs.
-            if(traced.a>0.) opaqueMotion=reflectionImage.Load(int3(q,0));
+            // The pane and the opaque capture have different correspondences.
+            // Under reconstruction keep the transmitted capture (including
+            // planar light) but retain the probe/sky specular on the pane.
+            if(frame.finishBloom.w<4.) {
+                int2 q;
+                traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,cameraPixel,q);
+                traceGlass=s.rough<lobeHigh(frame.clear.w) && lobeLow(frame.clear.w)>0. && !parallelProjection();
+                // The held draw binds opaque motion in place of reflection radiance.
+                // Blended draws invalidate motion regardless of these outputs.
+                if(traced.a>0.) opaqueMotion=reflectionImage.Load(int3(q,0));
+            }
         } else
 #endif
         {
@@ -914,8 +920,25 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Reserve -2 for a current planar answer, including when a vertex
     // has just crossed the previous eye plane.
-    if(currentReflection) o.motion.xyz=float3(0.,0.,-2.);
-    else if(frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
+    if(currentReflection) {
+        bool carried=false;
+        [branch] if(frame.occlusion.y>=6. && s.rough<.2 && !transmitting(s)) {
+            float2 full=frame.screen.xy;
+            float2 output=frame.finishBloom.w>=4. ? frame.reserved[2].zw : full;
+            float2 crop=min(full,output-floor(.25*output));
+            float2 source=float2(full.x-cameraPixel.x,cameraPixel.y)-floor(.5*(full-crop));
+            if(all(source>=0.) && all(source<crop)) {
+                float4 velocity=reflectedMotion.Load(int3(int2(source),0));
+                if(velocity.w<0. && o.motion.z>0.) {
+                    // Follow the moving image but leave the receiver's
+                    // physical depth available to the next screen trace.
+                    o.motion.xy=velocity.xy*float2(-1,1);
+                    carried=true;
+                }
+            }
+        }
+        if(!carried) o.motion.xyz=float3(0.,0.,-2.);
+    } else if(frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
 #endif
     // Negative previous depth rejects on this frame and seeds a fresh opaque
     // surface for the next. Blending clears xyz to zero and never seeds one.
@@ -925,6 +948,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     )
         o.motion.xyz=float3(0.,0.,-1.);
+#ifdef REFLECT
+    // Virtual colour already carries its own positive axial depth. In the
+    // separate velocity attachment a negative W identifies a moving solid.
+    // Zero previous depth bypasses the mirror history for this sample only.
+    if(frame.occlusion.y==-2. && frame.occlusion.z>0. && o.motion.z>0. &&
+       (any(a.world.w!=a.previous.w) || any(a.world.x!=a.previous.x) ||
+        any(a.world.y!=a.previous.y) || any(a.world.z!=a.previous.z))) {
+        o.motion.xy*=frame.occlusion.zw;
+        o.motion.z=0.;
+        o.motion.w=-o.motion.w;
+    }
+#endif
 #ifdef SURFACE_SAMPLES
     // A crossing shares the same two horizontal bands for every strip.
     // The two attachment alphas accumulate their own covered area. Give

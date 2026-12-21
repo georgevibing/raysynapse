@@ -158,8 +158,13 @@ void mixedWidths() {
             "Opposite strip edges use area coverage");
     scene.thin[1].across = {0, 1, 0, .1f};
     gpu::detail::ThinDraws rod;
-    require(rod.prepare(scene, reconstructed) && rod.solidFallback &&
-                rod.partition(visible, false, scene).size() == 3 && rod.features.empty(),
+    require(rod.prepare(scene, reconstructed) && !rod.solidFallback && rod.radialCoverage &&
+                rod.partition(visible, false, scene).size() == 1 && rod.features.size() == 2,
+            "Fully marked rigid rods use one foreground weight");
+    scene.draws[0].indexCount = scene.draws[1].indexCount = 9;
+    gpu::detail::ThinDraws capped;
+    require(capped.prepare(scene, reconstructed) && capped.solidFallback && !capped.radialCoverage &&
+                capped.partition(visible, false, scene).size() == 3 && capped.features.empty(),
             "Turning axes keep the closed rod and cap in the ordinary depth test");
     scene.thin.assign(scene.thin.size(), {});
     gpu::detail::ThinDraws empty;
@@ -490,6 +495,15 @@ void transport() {
         tooLarge(UINT32_MAX, UINT32_MAX, UINT64_MAX, UINT64_MAX);
         tooLarge(0, 1, 16, 16);
         using gpu::detail::temporalViewport;
+        using gpu::detail::stockMirror;
+        static_assert(stockMirror(Scale::native, 1, true, false, false));
+        static_assert(!stockMirror(Scale::native, 1, false, false, false));
+        static_assert(!stockMirror(Scale::native, 1, true, true, false));
+        static_assert(!stockMirror(Scale::native, 1, true, false, true));
+        static_assert(!stockMirror(Scale::native, 4, true, false, false));
+        static_assert(!stockMirror(Scale::percent67, 1, true, false, false));
+        static_assert(!stockMirror(Scale::percent50, 1, true, false, false));
+        static_assert(!stockMirror(Scale::off, 1, true, false, false));
         static_assert(!gpu::TemporalState{}.receiverHistory);
         static_assert(gpu::TemporalState{}.coverage == gpu::TemporalCoverage::none);
         static_assert(gpu::TemporalState{}.identity() == gpu::TemporalIdentity::none);

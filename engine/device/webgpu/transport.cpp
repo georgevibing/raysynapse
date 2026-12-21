@@ -371,30 +371,32 @@ struct Pipeline::Impl final : MapScene {
     template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
     }
-    // Photometric shaders without atmosphere always have one reflection input.
-    // The off path and the surface pass use an independent placeholder.
+    // The second reflection input reuses the mirror's velocity attachment.
+    // Use independent placeholders during both captures, including the packed pass.
     template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
         if (atmosphere.view)
             return occlusionLayout ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
                                    : layout({entries..., sampled(11)});
         const auto schema = [&](const auto&... extra) {
-            return occlusionLayout ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), extra...})
-                                   : layout({entries..., storage(12, FRAGMENT), sampled(14), extra...});
+            return occlusionLayout
+                       ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), sampled(19), extra...})
+                       : layout({entries..., storage(12, FRAGMENT), sampled(14), sampled(19), extra...});
         };
         return noColourImage.view ? schema(sampled(18)) : schema();
     }
     template <class... E>
     wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const wgpu::Buffer& field,
                                const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
-                               const E&... entries) const {
+                               const wgpu::TextureView& velocity, const E&... entries) const {
         if (atmosphere.view)
             return field ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
                          : group(schema, {entries..., bind(11, atmosphere.view)});
         const auto& volume = fog.ready() ? fog.volumeBuffer() : fogOff;
         const auto result = bind(14, reflected ? reflected : noReflection.view);
+        const auto motion = bind(19, velocity ? velocity : noReflection.view);
         const auto make = [&](const auto&... extra) {
-            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), result, extra...})
-                         : group(schema, {entries..., bind(12, volume), result, extra...});
+            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), result, motion, extra...})
+                         : group(schema, {entries..., bind(12, volume), result, motion, extra...});
         };
         return noColourImage.view ? make(bind(18, copy ? copy : noColourImage.view)) : make();
     }
@@ -417,7 +419,7 @@ struct Pipeline::Impl final : MapScene {
             // Count the entire fragment layout, even where an individual shader does not
             // use every entry. Groups 0, 1 and 2 have 3, 3 and 4 textures before extensions.
             const unsigned pages = quality.shadowPages != 0;
-            const unsigned textures = 10 + pages + 1 + unsigned(quality.lobes);
+            const unsigned textures = 10 + pages + 2 + unsigned(quality.lobes);
             // Instances, lighting, fog (12) and layer weights, then the page table and AO (13).
             const unsigned storageBuffers = 4 + pages + unsigned(quality.ambientOcclusion);
             wgpu::Limits limits;
@@ -798,17 +800,17 @@ struct Pipeline::Impl final : MapScene {
     // A photometric scene group. With ambient occlusion it also reads one field.
     wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field,
                                   const wgpu::TextureView& copy = {}, const wgpu::TextureView& reflected = {},
-                                  const wgpu::Buffer& constants = {}) const {
+                                  const wgpu::Buffer& constants = {}, const wgpu::TextureView& velocity = {}) const {
         const auto& cameraFrame = constants ? constants : frame;
         if (pageTable) {
             const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            return sceneGroup(sceneLayout, field, copy, reflected, bind(0, cameraFrame), bind(1, instances),
+            return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
                               bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                               bind(6, environment.view), bind(7, pageTable),
                               bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare),
                               bind(10, pageNearest));
         }
-        return sceneGroup(sceneLayout, field, copy, reflected, bind(0, cameraFrame), bind(1, instances),
+        return sceneGroup(sceneLayout, field, copy, reflected, velocity, bind(0, cameraFrame), bind(1, instances),
                           bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                           bind(6, environment.view));
     }
@@ -1225,7 +1227,9 @@ struct Pipeline::Impl final : MapScene {
             // Prepare both camera draws with the resident scene. A larger fog or
             // occlusion field or an instance-buffer replacement invalidates the cache.
             const auto& result = v.reflect.reflected;
-            v.reflect.samples[0][2] = {sceneGeneration, noOcclusion, shadingGroup(sun, noOcclusion, {}, result)};
+            const auto velocity = view.samples == 1 ? v.reflect.motion.view : wgpu::TextureView{};
+            v.reflect.samples[0][2] = {sceneGeneration, noOcclusion,
+                                        shadingGroup(sun, noOcclusion, {}, result, {}, velocity)};
             if (v.colour) {
                 v.reflect.samples[1][2] = {sceneGeneration, noOcclusion,
                                            shadingGroup(sun, noOcclusion, v.colour->image.view, result)};
@@ -1516,7 +1520,7 @@ struct Pipeline::Impl final : MapScene {
             auto surface = uniforms;
             surface.occlusion.y = -1.f;
             queue.WriteBuffer(surfaceFrame, 0, &surface, sizeof(surface));
-            detail::enableReflections(uniforms, effects.screenReflections);
+            detail::enableReflections(uniforms, effects.screenReflections, packet.mirror.moving);
         }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
@@ -1608,9 +1612,10 @@ struct Pipeline::Impl final : MapScene {
         const bool ao = uniforms.occlusion.x > 0;
         const unsigned readIndex = ao ? occlusion.readIndex() : 2;
         const auto& readField = ao ? occlusion.readField(outputSlot) : noOcclusion;
-        const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected) {
+        const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
+                                     const wgpu::TextureView& velocity = {}) {
             if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != readField.Get())
-                cache = {sceneGeneration, readField, shadingGroup(sun, readField, copy, reflected)};
+                cache = {sceneGeneration, readField, shadingGroup(sun, readField, copy, reflected, {}, velocity)};
             return cache.group;
         };
         auto& reflection = images.reflect;
@@ -1670,7 +1675,8 @@ struct Pipeline::Impl final : MapScene {
             if (packet.mirror.index != UINT32_MAX)
                 detail::mirrorTrace(c, packet.mirror, uniforms, effects.reflections);
             reflect.reflect(queue, encoder, reflection, c, images.write, packet.temporal.width, packet.temporal.height);
-            shading = cachedGroup(reflection.samples[0][readIndex], {}, reflection.reflected);
+            shading = cachedGroup(reflection.samples[0][readIndex], {}, reflection.reflected,
+                                  camera.samples == 1 ? reflection.motion.view : wgpu::TextureView{});
         } else if (ao) {
             shading = occlusion.shading(outputSlot, sceneGeneration,
                                          [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); });
@@ -1847,6 +1853,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     solidWidths = impl_->thin.solidFallback;
+    radialWidths = impl_->thin.radialCoverage;
     stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
@@ -1931,6 +1938,7 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
 }
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
     state.splitCoverage &= !impl_->thin.features.empty();
+    state.radialCoverage &= !impl_->thin.features.empty();
     state.historyBytes = impl_->lastHistoryBytes;
     if (impl_->lastSupersampled)
         state.technique = TemporalTechnique::supersampled;

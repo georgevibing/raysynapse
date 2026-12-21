@@ -88,6 +88,9 @@ try {
     assert.equal(typeof rendering.recovering, 'boolean');
     assert.equal(typeof rendering.solidFallback, 'boolean');
     assert.equal(typeof rendering.splitCoverage, 'boolean');
+    assert.equal(typeof rendering.movingMirror, 'boolean');
+    assert.equal(typeof rendering.glassFallback, 'boolean');
+    assert.equal(typeof rendering.radialCoverage, 'boolean');
     if (four) assert.equal(rendering.splitCoverage, false);
     assert.equal(rendering.receiverHistory, false);
     assert.equal(rendering.temporalCoverage, 'none', 'moving skinned geometry keeps the motion filter');

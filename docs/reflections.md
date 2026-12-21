@@ -63,9 +63,9 @@ For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_
 
 ### Check it
 
-Run `node examples/starter/review/tier.mjs ../my-game --compose` from the renderer root with a fresh starter. The [replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with glass, contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. The mirrored floor draws the current scene. The screen trace reads the previous image at output size.
+Run `node examples/starter/review/tier.mjs ../my-game --compose` from the renderer root with a fresh starter. The [replay](../examples/starter/README.md#check-the-combined-effects) combines glass, reflections, shade, fog and [reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. Expect `rendering.screenReflections` and `rendering.ambientOcclusion` on both players. Check the reported scale in case a [width fallback](lighting-motion.md#limits) chose stock. The mirror shows this frame. The trace reads the previous one.
 
-After a draw, `pipeline.temporalState().technique` tells you which history fits. The starter reports `rendering.temporal` as `supersampled` with the larger history or `shared` with output-sized history. Fine lines can look softer on the fallback. Reflections remain enabled in both cases. Read `pipeline.reflectionState().technique` for the floor itself. The combination to look for at High is `planar` and `supersampled`. A moving view or a glass draw keeps stationary coverage at `none`. At 67%, [the reflected lamp](progress.md#combine-a-mirrored-floor-with-67-history) can shimmer at the rim even when its centre stays bright.
+At High look for `planar` in `pipeline.reflectionState().technique` and `supersampled` in `pipeline.temporalState().technique`. The starter reports the latter as `rendering.temporal`. On `shared`, output-sized history can soften fine lines. A moving view or a glass draw keeps stationary coverage at `none`. At 67%, [the reflected lamp](progress.md#combine-a-mirrored-floor-with-67-history) can shimmer at the rim even when its centre stays bright.
 
 ## Cost
 
@@ -90,10 +90,10 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080, including 
 
 - **Moving sources.** Curved glossy surfaces and the screen fallback still lose moving objects that leave the screen. A plane needs matching flat geometry. A roughness map or a hidden draw can still cost a mirrored view.
 - **Off screen.** Set `q.environment` for the sky, `q.probeEnvironment` for a room bake of the same size, and `fx.probes` for the box. A miss shows the corrected room inside the box and the sky outside. A bake contains only the light captured at bake time.
-- **Glass.** The glass and the floor behind it reflect at their own depths. The upper edge of a moving lens can still sparkle at native and 67%. Screen-space transmission can shift a lit edge or miss objects hidden behind the pane. Even the same glass over a traced floor differs from traced refraction. That enhanced tier remains experimental and unavailable in a game. Parallel views of the glass use the room or sky. The mirrored camera sees glass as opaque. Stacked transmission is unavailable.
+- **Glass.** With reconstruction, `active.glassFallback` reflects the room or sky. You see the reflected floor through it but lose moving highlights on the glass. Without reconstruction the pane traces its own reflection and its edge can sparkle. Screen-space transmission can shift a lit edge or miss objects hidden behind the pane. Even the same glass over a traced floor differs from traced refraction. That enhanced tier remains experimental and unavailable in a game. Parallel views of the glass use the room or sky. The mirrored camera sees glass as opaque. Stacked transmission is unavailable.
 - **Thin objects.** The screen can hide a back face. The size estimate can still miss a long, narrow object. A stable mirror traces more accurately than a jittered view.
-- **Rough surfaces.** A screen trace can show diagonal grain. When `active.roughFallback` is true, broad reflections fade into the room probe or sky. This can soften or hide moving objects far from contact. A wheel can show a narrow stripe at contact. Look for steps on wet streets. Lower the plane’s `maxRoughness` to leave rougher materials to the screen trace.
-- **Motion.** Each mirrored camera keeps its own history with temporal reconstruction. Check the moving rim of a light at 67%. At 50% thin reflections lose contrast. Four samples without reconstruction use the raw mirrored samples and can show hard edges.
+- **Rough surfaces.** A screen trace can show diagonal grain. When `active.roughFallback` is true, broad reflections fade into the room probe or sky. This can soften or hide moving objects far from contact. A wheel can show a narrow stripe at contact. A seam can step on a wet street. Lower the plane’s `maxRoughness` to leave rougher materials to the screen trace.
+- **Motion.** `active.movingMirror` marks a matched mirror grid for moving solids fully inside both views. The ordinary mirrored view covers the rest, including objects off screen. A rolling object can leave a short trail. At native with one sample, a view using planes without lobes or marked widths selects `stock` temporal resolve to keep the edge tight. You lose finer history for that view. Read `pipeline.temporalState().technique`. Check the moving rim of a light at 67%. At 50% thin reflections lose contrast. Four samples without reconstruction use the raw mirrored samples and can show hard edges.
 
 Use [Meridian’s](progress.md#keep-the-lamp-in-the-floor) `glass` build to isolate transmission.
 
@@ -103,7 +103,7 @@ After each view, read `reflectionState()` or the starter's `rendering.reflection
 
 ### One frame late
 
-On the screen path a moving object's reflection follows one frame behind. A cut, resize or reset of shared temporal history leaves the view with the environment reflection for one frame while the next source is prepared.
+Screen reflections lag motion by one frame. A cut, resize or history reset shows the environment for one frame.
 
 ### Fog
 
@@ -111,11 +111,11 @@ On the screen path a moving object's reflection follows one frame behind. A cut,
 
 ### Which features work together
 
-Use a photometric raster pipeline. Leave `atmosphere` and `alternateRaster` off. The atmosphere needs a separate camera layout. Switching raster profiles would invalidate the sample count of the prepared trace. See the [compatibility table](game-api.md#which-features-work-together).
+Use photometric raster. Leave `atmosphere` and `alternateRaster` off. They require a different camera layout or sample count. See the [compatibility table](game-api.md#which-features-work-together).
 
 ## When it fails
 
-- **The plane stays on `screen`.** Check the normal faces the camera, the receiver is inside the rectangle, quality is at least Medium and both roughness limits exceed the material value. A smaller view may fit when a larger one does not.
+- **The plane stays on `screen`.** Face the normal toward the camera. Check the rectangle covers the receiver, quality is at least Medium and both roughness limits exceed the material value. Try a smaller view.
 - **A shader is missing.** Check the staging calls on your executable target and rebuild.
 - **Creation names two settings.** Remove the conflicting reservation from every tier, then create the pipeline again.
 - **A draw throws `std::invalid_argument`.** Give the named field a finite value within its [range](#settings). If the message says `Effects::screenReflections requires Quality::screenReflections`, restore `fx.screenReflections = {}` or reserve the pass at creation. The last valid frame remains available. Retry the draw with corrected settings.

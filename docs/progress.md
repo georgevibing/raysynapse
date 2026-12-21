@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Watch the same shot beside the reference
+
+21 December 2026 · P1.4 and P4.1 · Experimental · High, one sample, native and 67%, supersampled history where it fits
+
+**Owner decision.** Compare the same clip, ticks and position on D3D12 and WebGPU. A defect equally strong in stock or the shipped reference stays a stretch item. Where a reference cannot show the effect, a visible loss to `d852e68` or the disabled feature blocks. A regression beyond one code or 1% only blocks when it loses to the shipped reference or shows in that matched comparison. Machine review ranks shots. The owner watches at real speed and has the last word. Only that viewing can reopen an item after this run. Chart clips 101–121 count only for numbers. The [previous comparison](#compare-detail-and-reflections-in-play), missed targets, two-filter failures and [production limits](qualification.md) stand.
+
+**Outcome.** Stable detail is open on antennae and window gaps. Reflections close at these settings on the matched comparison. The corrected roll brings the original 13 of 14 comparisons to 14 of 14 against FidelityFX SSSR after narrowing the native path. The 28 matched chart checks against FSR 2.2.1 do not test the lost detail in the street. Four samples, 50%, the shallow view without a visible floor, allocation, pass count and timing still have their original limits.
+
+### One attempt and the restored image
+
+**Same shot first.** Replayed the existing FSR 2.2.1 host for 300 ticks per stopped or walking camera. The first 120 District frames load the level, ahead of the comparison. The matched walking sequences agree with the 90 earlier reference frames per setting. The separate turn, gate route and lens do not have equivalent vendor cameras. For those use the older player or turn the feature off. A still camera on the animated lamp is a match at that lamp only. A difference in the number of bright pixels cannot distinguish a reflected light from a flash. The independent review compared the same surfaces on adjacent full-size images. It predicts what to watch at 60 Hz. It cannot certify human viewing.
+
+| P1.4 · one sample | Earlier result and rejected change | What remains |
+|---|---|---|
+| Lamp underside, 67%, right patch centred near (1612,118) | Earlier green 89.71 / 92.14 / 90.62 / 92.57 / 94.29 at 72 / 126 / 153 / 207 / 234. A long Halton cycle reached the same vertical extremes at multiples of 27. Restoring stationary Sobol gave 52.33 / 52.05 / 52.90 / 52 / 52 there but flashed at 15, 57, 95, 147, 245 and 271. Peak right / left 92.43 / 89.63 against 83.33 / 81.93 on `d852e68`. Rejected. | When every marked draw has to use opaque depth, fall back to stock at output size for the 67% request. Giving up the reduced shading cost avoids a tier change when the camera stops. Stock can still glint. In the yard pan at tick 112 green rose from 50.00 to the stock 74.38. The pole returned to the earlier 172 / 43 / 42 / 42 / 41. |
+| Gate, x440–729 y720–767 | The previous player lost half contrast in 2 / 937 native and 3 / 937 reduced samples against zero on the earlier player. | A fully marked rigid radial draw returns to one foreground weight. Zero on both scales. At 67% the narrow dark runs on ticks 76–79 recover the earlier 6.22 / 5.11 / 5.16 / 5.56 per row. Stock has 9 / 8 / 7.73 / 8. At green below 100 the posts are continuous but lighter. |
+| Distant lines and windows | Bounded display contrast raised the moving head gradients from 12.27 / 11.24 to 19.58 / 17.04 against FSR 15.32 / 14.13. At 67% a window patch only reached 8.83 vs 10.42. At rest the far row moved by 7.26 codes vs 2.46 earlier and 0.45 with FSR. | Limiting correction to slow turns left a dark flash on the moving orange stripes. At local tick 38 red fell to 61.78 against 87.57 on the earlier player. Withdrew the correction completely. Keep the unsharpened history. The fine detail comparison remains open. The rear row in the pan reached 13.55 / 13.56 at native against FSR 15.32 and 11.48 on both at 67% against 14.13. At 67% the stationary rear row gradient reached 12.58 against FSR 21.66 and the window patch reached 7.74 against 10.42. |
+
+**P4.1.** A moving rigid solid wholly in both cameras can use the same sampling density in both. This uses the existing virtual velocity attachment. The fullest WebGPU layout goes from 15 to 16 sampled textures and from 24 to 25 bindings in three groups. The independent lobe program emits 24 bindings because the occlusion slot is unused. Packed lobes take 14 textures. The change does not add a filter. The two [failed filters](#compare-detail-and-reflections-in-play) stay withdrawn. Reconstructed glass keeps the room or sky at the pane and still transmits the opaque image with the floor already shaded.
+
+| Reflection comparison | Prior | Control | Current D3D12 / WebGPU |
+|---|---|---|---|
+| Trailing pixels, original native 960 × 540, tick 39, Medium | 31 | SSSR 20 | 17 / 17 |
+| Native High at 960 × 540 | 58 with supersampled history | SSSR 20 | 17 / 17 on stock history |
+| Same roll, High at 67% of 1920 × 1080 | 311 | Earlier High 169 | 155 / 155 |
+| Native 1920 × 1080 viewing control | Medium 30, High 109 with supersampled history | SSSR 80 | 30 / 30 on stock history |
+
+**Native fallback.** The original roll used Medium and stock temporal sampling. Repeating it on High with supersampled history exposed the wider edge in both sizes. All four control images matched the original inputs. On both players the 960 × 540 count rose to 58, of which 15 were left of centre and 43 right. At full size 109 pixels were outside, split 28 and 81. Use the existing stock temporal path at native for a one-sample mirrored view without lobes or marked widths. It keeps the planar reflection and gives up the finer history for this view. The camera reports `stock` from the cut and `movingMirror` from tick 1 through 39. The 67% row keeps supersampled history. No third filter was tried.
+
+**Glass and floor.** The pane can no longer pick up moving highlights of its own under reconstruction. That loss is intentional. In the 38 × 25 upper arc at (952,209), local ticks 5–28, the count of green extrema more than 25 codes from both neighbours dropped from 581 / 683 / 581 / 684 to zero at native and 67% on both players. The mean green step fell from 6.31 / 8.21 to 0.59 / 0.69. Reflected light in the transmitted floor at local 115 and 121 still reached 85.50 and 182.18 at native, 166.37 and 151.32 at 67%. The corresponding stock readings were 60.19 and 60.14.
+
+SSSR's 960 × 540 repeat had the same 20 trailing pixels with the archived executable and the recorder. The RGB files differed, even on a repeat with the original executable. The 1080p roll changes the output dimensions and has its own mask. It does not replace the original gate. The production motion and cost limits still apply. The test log retains every earlier stretch miss.
+
 ## Compare detail and reflections in play
 
 21 December 2026 · Owner decision · P1.4 and P4.1 · Experimental · Defaults unchanged

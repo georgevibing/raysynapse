@@ -148,7 +148,8 @@ struct TemporalState {
     TemporalCoverage coverage = TemporalCoverage::none;
     bool recovering = false; // Filling the footprint after an in-place cut.
     bool splitCoverage = false; // Output-sized thin strips use two independently covered half pixels.
-    bool solidFallback = false; // Non-planar width axes kept with the opaque camera geometry.
+    bool solidFallback = false; // Mixed or posed radial draws use the opaque camera depth test.
+    bool radialCoverage = false; // Fully marked rigid rods select one foreground weight for this view.
     [[nodiscard]] constexpr TemporalIdentity identity() const noexcept {
         return coverage == TemporalCoverage::none ? TemporalIdentity::none : TemporalIdentity::packed;
     }
@@ -166,6 +167,14 @@ constexpr std::uint64_t temporalStorage(TemporalHistory requested, unsigned widt
     return pixels * (requested != TemporalHistory::output && pixels <= limit / 40 && pixels <= UINT32_MAX / 5
                          ? 40
                          : 8);
+}
+
+// Native reconstruction can widen a sharp moving reflection. Keep the
+// stock resolve for plain mirrors from the first jitter sample, even when
+// the moving source is briefly hidden. Glass and thin foregrounds still
+// need the reconstruction path.
+constexpr bool stockMirror(TemporalScale scale, unsigned samples, bool mirrors, bool lobes, bool widths) {
+    return scale == TemporalScale::native && samples == 1 && mirrors && !lobes && !widths;
 }
 
 constexpr TemporalState temporalViewport(TemporalScale scale, unsigned width, unsigned height) {
@@ -748,7 +757,7 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
-    bool stripWidths = false, solidWidths = false;
+    bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
     std::vector<std::array<unsigned, 4>> thinRanges;
     FieldProgram fieldProgram{};
@@ -816,6 +825,7 @@ class Pipeline final {
         bool reconstruction = false;
         bool exposureFresh = true;
         bool finer = false, steady = false, accumulated = false;
+        bool stockMirror = false;
         glm::uvec2 size{};
         std::uint64_t frames = 0;
     } direct;
@@ -886,12 +896,22 @@ class Pipeline final {
         const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
         auto& output = active.output();
         output.mirror.index = UINT32_MAX;
+        output.mirror.moving = false;
         output.mirrorDraws.clear();
         const bool reflecting = screenReflections && effects.reflections > 0 &&
                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         output.collectMirror = reflecting && !planes.empty() &&
                                effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
-        const auto scale = input.sampling == render::Sampling::temporal ? temporalScale : TemporalScale::off;
+        // An entirely unsupported width stream leaves narrow surfaces in
+        // the scene depth test. At 67% this can pulse even with a fixed
+        // camera. Keep the whole view on stock so motion never changes tier.
+        const bool stockWidths = temporalScale == TemporalScale::percent67 && activeRaster.sceneSamples == 1 &&
+                                 solidWidths && !stripWidths;
+        const bool temporal = input.sampling == render::Sampling::temporal;
+        const bool stockMirror = temporal && detail::stockMirror(temporalScale, activeRaster.sceneSamples,
+                                                                 output.collectMirror, hasLobes(),
+                                                                 stripWidths || solidWidths);
+        const auto scale = temporal && !stockWidths && !stockMirror ? temporalScale : TemporalScale::off;
         const auto lastCamera = output.camera;
         output.temporal = detail::temporalViewport(scale, w, h);
         if (input.sampling == render::Sampling::temporal)
@@ -904,7 +924,8 @@ class Pipeline final {
         }
         // Continuous lighting keeps the earlier single weight. Splitting
         // coverage during a light change can drop contrast on a dark strip.
-        output.temporal.splitCoverage = stripWidths && scale != TemporalScale::off &&
+        output.temporal.radialCoverage = radialWidths && scale != TemporalScale::off && activeRaster.sceneSamples == 1;
+        output.temporal.splitCoverage = stripWidths && !output.temporal.radialCoverage && scale != TemporalScale::off &&
                                         activeRaster.sceneSamples == 1 && !effects.continuousLighting;
         output.diffuseOffset = output.diffuseCells = 0;
         output.diffuseReuse = output.diffuseLimited = false;
@@ -929,6 +950,7 @@ class Pipeline final {
                                              history.effects.exposure.mode, effects.exposure.mode);
         // Manual and automatic exposure store history at different pre-exposures and the
         // stock resolve cannot rescale it, so a change of mode starts history again.
+        input.cut |= history.stockMirror != stockMirror;
         input.cut |= !effects.sharesHistory(history.effects, screenReflections) || lighting.exposure != compared.exposure ||
                      history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
@@ -1012,6 +1034,9 @@ class Pipeline final {
                 activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index,
                                     technique == ReflectionTechnique::planar && filtered &&
                                         packet.mirror.plane.maxRoughness > .25f};
+                activeReflection.movingMirror = packet.mirror.moving;
+                activeReflection.glassFallback = reflecting && scale != TemporalScale::off && hasLobes() &&
+                                                 !effects.disableLobes;
                 if (activeTemporal.technique == TemporalTechnique::shared) {
                     reportTemporal(activeTemporal);
                     if (packet.accumulate && activeTemporal.technique == TemporalTechnique::supersampled)
@@ -1064,6 +1089,7 @@ class Pipeline final {
             lastBend = *bend;
         history.lightsChanged = false;
         history.reconstruction = selection.reconstructSpots;
+        history.stockMirror = stockMirror;
         history.effects = effects;
         history.light = lighting;
         history.exposureFresh = false;

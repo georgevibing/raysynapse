@@ -29,8 +29,8 @@ struct alignas(16) Constants {
 static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
               offsetof(Constants, finishBloom) == 528 && offsetof(Constants, occlusion) == 752);
-inline void enableReflections(Constants& frame, const ScreenReflections& settings) {
-    frame.occlusion.y += 2.f;
+inline void enableReflections(Constants& frame, const ScreenReflections& settings, bool moving = false) {
+    frame.occlusion.y += moving ? 6.f : 2.f;
     // The clear has no alpha in the resolve. Keep the two range limits in
     // this lane for the glass draw, after the opaque copy has been made.
     frame.clear.w = std::bit_cast<float>(glm::packHalf2x16(glm::vec2{settings.maxDistance, settings.maxRoughness}));
@@ -38,7 +38,7 @@ inline void enableReflections(Constants& frame, const ScreenReflections& setting
 
 inline Constants mirrorConstants(Constants frame, const Mirror& m, const ReflectionSource& source = {},
                                  bool cut = false) {
-    if (cut || !source.valid || source.plane != m.index || source.extent != m.size)
+    if (cut || !source.valid || source.plane != m.index || source.extent != m.size || source.moving != m.moving)
         frame.temporal.x = 0;
     // Restore the original front winding. The reader reverses X at lookup.
     glm::mat4 flip(1);
@@ -49,8 +49,16 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.jitter.z = -frame.jitter.z;
     frame.eyeTime = {glm::vec3(m.transform * glm::vec4(glm::vec3(frame.eyeTime), 1)), frame.eyeTime.w};
     const glm::vec2 size(m.size);
+    glm::vec2 ratio(0);
+    if (m.moving) {
+        ratio = size / glm::vec2(frame.screen);
+        const auto crop = mirrorCrop(glm::uvec2(frame.screen), m.size);
+        frame.vp = crop * frame.vp;
+        frame.previous = crop * frame.previous;
+        frame.jitter /= glm::vec4(ratio, ratio);
+    }
     frame.screen = {size, 1.f / size};
-    frame.occlusion = {0, -2, 0, 0};
+    frame.occlusion = {0, -2, ratio};
     frame.clear = m.equation();
     return frame;
 }
@@ -60,6 +68,8 @@ inline void mirrorTrace(ReflectionConstants& c, const Mirror& m, const Constants
     // A temporal camera with reconstruction supplies a resolved mirror.
     if (frame.finishBloom.w >= 4 && c.currentForward.w > 0)
         c.currentForward.w = 2;
+    if (m.moving)
+        c.currentForward.w = 3;
     c.plane = m.equation();
     c.center = {p.center, p.maxRoughness};
     c.tangent = {p.tangent, p.halfExtent.x};
@@ -242,10 +252,11 @@ inline void checkThinLayout(const render::Scene& scene, size_t uploaded, const r
 // Keep the original shadow, light and reflection draw lists unchanged.
 struct ThinDraws {
     bool solidFallback = false;
+    bool radialCoverage = false;
 
     // The projected centre line must have two sides. A radial stream on
-    // a closed rod instead turns around its circumference. Keep the whole
-    // draw with its cap and occluders in the ordinary camera depth test.
+    // a closed rod instead turns around its circumference. Never estimate
+    // its coverage from distances to two parallel edges.
     static bool stripAxes(const render::Scene& scene, const render::Draw& draw) {
         const auto src = render::detail::thinIndices(scene, draw);
         for (size_t i = 0; i < src.size(); i += 3) {
@@ -338,8 +349,14 @@ struct ThinDraws {
             }
             const bool solid = use && quality.sceneSamples == 1 && quality.temporalScale != TemporalScale::off &&
                                !stripAxes(scene, draw);
-            solidFallback |= solid;
-            enabled.push_back(use && !solid);
+            // Keep a mixed cap and shaft together in the camera depth test.
+            // A completely marked rigid draw has no unmarked cap to split.
+            const bool radial = solid && std::ranges::all_of(render::detail::thinIndices(scene, draw), [&](auto i) {
+                return i < scene.deform.firstVertex && scene.thin[i].across.w > 0;
+            });
+            radialCoverage |= radial;
+            solidFallback |= solid && !radial;
+            enabled.push_back(use && (!solid || radial));
         }
         solids.reserve(enabled.size());
         features.reserve(enabled.size());

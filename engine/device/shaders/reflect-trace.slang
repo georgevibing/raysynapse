@@ -99,6 +99,13 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
     // texel proves that an old screen hit cannot occupy that direction.
     covered=smoothstep(0.,max(.001,depth/reflection.viewport.y),min(edge.x,edge.y))*
             smoothstep(.99,1.,alignment)*(1.-smoothstep(.85*reach,reach,depth));
+    // At matching sample density the mirror is an integer crop. Bounds
+    // outside that crop were proven empty before submitting the view.
+    if(reflection.currentForward.w==3.) {
+        float2 offset=floor(.5*(float2(reflection.viewport.xy)-reflection.mirror.xy));
+        target=float2(float(reflection.viewport.x)-fragment.x,fragment.y)-offset;
+        if(any(target<0.) || any(target>=reflection.mirror.xy)) return 0.;
+    }
     float4 hit=mirrorPoint(int2(target));
     // A close opaque hit blocks light arriving along this same ray.
     // Fade over the first few virtual pixels away from the contact.
@@ -108,7 +115,7 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
 #ifndef RAW_MS_MIRROR
     // Temporal sampling consumes the virtual camera at fractional pixel
     // positions. Preserve holes and silhouette coverage across that read.
-    if(rough<.2 && reflection.currentForward.w>1.) {
+    if(rough<.2 && reflection.currentForward.w==2.) {
         int2 start=int2(floor(target-.5));
         float2 f=frac(target-.5);
         light=0.;

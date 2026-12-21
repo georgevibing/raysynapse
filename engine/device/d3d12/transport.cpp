@@ -176,8 +176,11 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     }
     // One result for all raster materials. Use the environment as an inert binding when off.
     const D3D12_DESCRIPTOR_RANGE reflection{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 9, 1, 0};
-    if (reflect)
+    const D3D12_DESCRIPTOR_RANGE reflectedMotion{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 10, 1, 0};
+    if (reflect) {
         chosen.push_back(table(reflection));
+        chosen.push_back(table(reflectedMotion));
+    }
     if (occlusion) {
         auto parameter = srv(5);
         parameter.Descriptor.RegisterSpace = 1;
@@ -778,7 +781,7 @@ struct Pipeline::Impl {
         }
         if (quality.screenReflections) {
             reflectBase = firstMaterial;
-            ++firstMaterial;
+            firstMaterial += 2;
             mirrors = !quality.reflectionPlanes.empty() &&
                       quality.reflectionTechnique == ReflectionTechnique::automatic;
             temporalMirror = mirrors && quality.temporalScale != TemporalScale::off;
@@ -1051,8 +1054,12 @@ struct Pipeline::Impl {
                 context.gpu->CreateShaderResourceView(surface(set, fields[slot], offscreen).Get(), nullptr,
                                                       table.cpu(set.srv + POST_INPUTS + 3 * i + slot));
         }
-        if (auto* image = offscreen ? offscreen->reflection.Get() : windowReflection.Get(); reflectBase && image)
+        if (auto* image = offscreen ? offscreen->reflection.Get() : windowReflection.Get(); reflectBase && image) {
             context.gpu->CreateShaderResourceView(image, nullptr, table.cpu(reflectBase));
+            const auto& mirror = offscreen ? offscreen->mirror : windowMirror;
+            if (mirror.motion && mirror.motion->GetDesc().SampleDesc.Count == 1)
+                context.gpu->CreateShaderResourceView(mirror.motion.Get(), nullptr, table.cpu(reflectBase + 1));
+        }
     }
     UINT firstResolve() const { return firstMaterial - static_cast<UINT>(resolveTextures.size()); }
     void resolveViews(const d3d12::Descriptors& table) {
@@ -1676,7 +1683,7 @@ struct Pipeline::Impl {
         const bool reflecting = reflect.ready() && effects.reflections > 0 &&
                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflecting)
-            detail::enableReflections(frame, effects.screenReflections);
+            detail::enableReflections(frame, effects.screenReflections, packet.mirror.moving);
         const auto technique = packet.diffuseOffset
                                    ? diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(),
                                                      effects.diffuseLight)
@@ -1784,8 +1791,10 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
         const bool needColour = !effects.disableLobes && colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                            detail::anyTransmissive(packet.transparent, scene));
-        if (states.reflectTable)
+        if (states.reflectTable) {
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
+        }
         geometry.bind(list);
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
                                   FrameStats::Pass* counts = nullptr) {
@@ -1812,8 +1821,10 @@ struct Pipeline::Impl {
                         list.SetGraphicsRootDescriptorTable(MAPS, table.gpu(colour->srv));
                     // Every bound table must lie in the heap that is set, also one these draws
                     // do not read.
-                    if (states.reflectTable)
+                    if (states.reflectTable) {
                         list.SetGraphicsRootDescriptorTable(states.reflectTable, table.gpu(RESERVED));
+                        list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, table.gpu(RESERVED));
+                    }
                 };
                 if (offscreen)
                     select(maps);
@@ -1955,6 +1966,10 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
             list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
+            if (packet.mirror.moving)
+                transition(list, *targetMirror.motion.Get(), DRAWING, READ);
+            list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
+                                                active.gpu(packet.mirror.moving ? reflectBase + 1 : RESERVED));
             if (shadowDepth)
                 list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
             if (colour)
@@ -2031,6 +2046,10 @@ struct Pipeline::Impl {
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
+        if (packet.mirror.moving) {
+            auto& targetMirror = offscreen ? offscreen->mirror : windowMirror;
+            transition(list, *targetMirror.motion.Get(), READ, DRAWING);
+        }
         if (occlusion.ready() && occlusion.running()) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
             occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
@@ -2107,8 +2126,10 @@ struct Pipeline::Impl {
             }
             if (states.fogVolume)
                 list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
-            if (states.reflectTable)
+            if (states.reflectTable) {
                 list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
+                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
+            }
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
             start(HDR, 0, glm::vec4(0));
@@ -2203,6 +2224,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
     solidWidths = impl_->thin.solidFallback;
+    radialWidths = impl_->thin.radialCoverage;
     stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
     if (tracing())
@@ -2211,6 +2233,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
 Pipeline::~Pipeline() = default;
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
     state.splitCoverage &= !impl_->thin.features.empty();
+    state.radialCoverage &= !impl_->thin.features.empty();
     state.historyBytes = impl_->submittedBytes;
     if (impl_->submittedEnhanced)
         state.technique = TemporalTechnique::supersampled;

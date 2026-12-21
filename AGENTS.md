@@ -97,7 +97,7 @@ Start with [what works and the work order](docs/roadmap.md#building-a-game), the
 
 - **Find the bar before you freeze a limit.** If you do not know what the industry reaches, search for it: primary research, a vendor's released technique, a shipped engine or game. Then measure one shipped reference on our own scene, on the same sequence. Keep vendor code in the test host and out of `engine/`. Where no reference can run here, say so and use the best published result.
 - **Parity is the minimum.** An exit asks for equal or better than that reference on every row it was measured on, on both backends, with no regression against our last pushed result. Go beyond it where that is cheap.
-- **Then look at it.** An independent review of real footage at normal speed and zoom must find nothing a player would notice. A number that passes while a player sees a flaw closes nothing.
+- **Then look at it.** An independent review of real footage at normal speed and zoom must find nothing a player would notice. A number that passes while a player sees a flaw closes nothing. Watch it beside the shipped reference. A flaw the reference shows as strongly does not block. A person watching at real speed has the last word.
 - **Keep stricter limits apart.** A limit beyond the shipped bar is a stretch target. Record it and every miss. It belongs to [production qualification](docs/qualification.md) and never blocks an exit. If an ideal result cannot meet a limit, the limit is wrong: say so before tuning against it.
 - **Always leave a way to finish.** Scope the claim to a recommended setting. When a defect survives two attempts, narrow where the technique applies and let the fallback draw there. Do not start another round of tuning.
 

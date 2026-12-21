@@ -157,7 +157,7 @@ engine::render::validateThinFeatures(scene);
 | Inspect | Disable widths for motion or depth inspection. The foreground can cover a diagnostic colour and skips camera blur and local bloom. A switch to a host shader restores the complete original mesh. |
 | Exact widths | Resize `scene.thin` to match `scene.vertices`. In `across` set XYZ to the outward unit direction from the centre line and W to the full local width. Use `secondary` for the other lamp axis. Leave unused axes zero. |
 | Strip spanning ±1 cm along X | Give the edges `{-1,0,0,.02f}` and `{1,0,0,.02f}`. Enable the same axes on every triangle corner. See the [bars and lights](../examples/kit-check/temporal.hpp). |
-| Cost and fallback | Allow 32 bytes per vertex and a foreground pass with [reconstruction](lighting-motion.md). A mixed mesh also needs a second index buffer. With one scene sample, `temporalState().solidFallback` tells you when a draw with turning width axes stays in the opaque pass. Put flat strips in separate draws to keep their coverage. Rebuild after geometry edits. Closed rods can still step. Leave `scene.thin` empty for ordinary rasterization. |
+| Cost and fallback | Allow 32 bytes per vertex and a foreground pass with [reconstruction](lighting-motion.md). A mixed mesh also needs a second index buffer. With one scene sample, `temporalState().solidFallback` tells you when a mixed or posed rod stays in the opaque pass. `radialCoverage` selects one foreground weight for fully marked rigid rods. Rebuild after geometry edits. Closed rods can still step. Leave `scene.thin` empty for ordinary rasterization. |
 
 ### Material map replacements
 
@@ -175,7 +175,7 @@ engine::render::validateThinFeatures(scene);
 - **Instance runs.** For adjacent copies of one geometry and material, try `scene.instanceRuns = true` before creating the renderer and device.
 - **Picking** tests every draw's bounds on the CPU. Use a spatial index for frequent queries in a large scene.
 - **Lobes keep a scene copy** of `8 × width × height × 4/3` bytes, about 10.7 bytes per pixel and 16 MiB at 1672 × 941, whether or not a surface is transmissive. Direct3D 12 shares one between views and WebGPU keeps one per view and display target. The copy runs only in frames that draw a transmissive surface. Sheen, specular and anisotropy cost no measurable time.
-- **Lobe maps** add up to six textures per material. On WebGPU the lobed pass uses three bind groups, up to 15 sampled textures and up to 5 storage buffers.
+- **Lobe maps** add up to six textures per material. On WebGPU the lobed pass uses three bind groups, up to 16 sampled textures and up to 5 storage buffers.
 - **First glass in a running game.** Saving the first lobed model into a running starter restarts its renderer once, as a shader save does.
 
 ## Limits
