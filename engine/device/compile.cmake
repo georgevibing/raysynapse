@@ -22,9 +22,33 @@ function(engine_shader output directory name source entry stage)
     # explicitly staged target will build and package its grid variants.
     if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND
        NOT "-DINDIRECT_SURFACES=1" IN_LIST ARGN AND NOT "-DRAY=1" IN_LIST ARGN AND
-       NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN AND NOT "-DPLAIN_MATERIAL=1" IN_LIST ARGN)
-        set_property(GLOBAL PROPERTY "ENGINE_GRID_${file}" "grid-${name};${source};${entry};${stage};${ARGN}")
+       NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN AND NOT "-DPLAIN_MATERIAL=1" IN_LIST ARGN AND
+       NOT "-DBAKED_LIGHT=1" IN_LIST ARGN)
+        set_property(GLOBAL PROPERTY "ENGINE_GRID_${file}" "${name};${source};${entry};${stage};${ARGN}")
         set_property(GLOBAL PROPERTY "ENGINE_GRID_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
+    endif()
+    # Baked light adds vertex values, so it needs a variant of both camera stages. Skip the
+    # programs of settings that Quality::bakedLight refuses.
+    set(eligible FALSE)
+    if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN)
+        set(eligible TRUE)
+        if("-DSHADOW_PAGES=1" IN_LIST ARGN AND NOT "-DCENTER_PAGES=1" IN_LIST ARGN)
+            set(eligible FALSE)
+        endif()
+    elseif(entry STREQUAL "vsScene" AND NOT "-DSHADOW_PAGES=1" IN_LIST ARGN)
+        if(EMSCRIPTEN OR "-DPRECISE_CAMERA=1" IN_LIST ARGN)
+            set(eligible TRUE)
+        endif()
+    endif()
+    foreach(option IN ITEMS BAKED_LIGHT DIFFUSE_GRID INDIRECT_SURFACES RAY PLAIN_MATERIAL JOINT_FILTER
+            SAMPLE_CUTOUTS DIFFERENTIAL_MOTION)
+        if("-D${option}=1" IN_LIST ARGN)
+            set(eligible FALSE)
+        endif()
+    endforeach()
+    if(eligible)
+        set_property(GLOBAL PROPERTY "ENGINE_BAKED_${file}" "${name};${source};${entry};${stage};${ARGN}")
+        set_property(GLOBAL PROPERTY "ENGINE_BAKED_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
     endif()
     set(${output} "${file}" PARENT_SCOPE)
 endfunction()

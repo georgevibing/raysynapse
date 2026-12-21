@@ -159,8 +159,11 @@ struct Pipeline::Impl final : MapScene {
     std::filesystem::path shaderDirectory;
     // Only the camera fragment program reads the diffuse grid. Keep the
     // original programs for vertex, light, shadow and supplied-panel passes.
+    // Baked light also has its own camera vertex programs.
     wgpu::ShaderModule scenePixel(const Quality& quality, std::string name) const {
-        if (quality.diffuseGrid && quality.photometric && !quality.indirectSurfaces)
+        if (quality.bakedLight)
+            name.insert(0, "baked-");
+        else if (quality.diffuseGrid && quality.photometric && !quality.indirectSurfaces)
             name.insert(0, "grid-");
         return shader(shaderDirectory, name.c_str());
     }
@@ -428,6 +431,8 @@ struct Pipeline::Impl final : MapScene {
                                             " storage buffers and 3 bind groups on WebGPU. Use a stock ground material instead.");
         }
         moving = detail::movingShaders(cfg.shaderDirectory, quality);
+        detail::checkBaked(scene, quality.bakedLight);
+        bakedLight = quality.bakedLight; // Before uploadScene.
         detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
@@ -569,12 +574,14 @@ struct Pipeline::Impl final : MapScene {
                                       (quality.shadowPages ? std::string(detail::pageProgram(quality)) + "-ps"
                                                            : "scene-ps");
         // load adds the physical prefix only for fragment programs.
-        const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs"
+        const auto vertex = bakedLight                      ? "baked-scene-vs"
+                            : quality.differentialMotion    ? "physical-motion-scene-vs"
                             : quality.directionalRefinement ? "pages-scene-vs"
                                                             : "scene-vs";
         const auto vs = load(vertex);
         const auto ps = load(quality.differentialMotion ? "motion-scene-ps" : scenePass, true);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
+        program.bakedLight = bakedLight;
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
         program.reversed = reverse;
@@ -589,11 +596,13 @@ struct Pipeline::Impl final : MapScene {
             view.solids = pipelines(opaque);
         });
         if (widths) {
-            const auto shaderModule = load(quality.differentialMotion ? "physical-thin-motion-vs"
+            const auto shaderModule = load(bakedLight                   ? "baked-physical-thin-vs"
+                                          : quality.differentialMotion ? "physical-thin-motion-vs"
                                           : quality.directionalRefinement ? "physical-thin-pages-vs"
                                                                           : "physical-thin-vs");
             Program features{shaders, shaderModule, ps, outputs, "vsScene", "psScene"};
             features.thin = true;
+            features.bakedLight = bakedLight;
             features.reversed = reverse;
             prepare([&](Camera& view) {
                 features.samples = view.samples;
@@ -663,8 +672,13 @@ struct Pipeline::Impl final : MapScene {
             const auto pass = std::string(quality.ambientOcclusion && !terrain ? "occlusion-" : "") +
                               (quality.shadowPages ? detail::pageProgram(quality) : "scene");
             const auto surface = scenePixel(quality, detail::materialProgram(name, pass.c_str()));
-            Program colour{terrain ? layered(sceneLayout) : shaders, moves ? moved("scene", "") : vs, surface, outputs,
+            const auto movedScene = [&] {
+                const auto program = (bakedLight ? "baked-" : "") + detail::materialVertexProgram(name, "scene");
+                return shader(cfg.shaderDirectory, program.c_str());
+            };
+            Program colour{terrain ? layered(sceneLayout) : shaders, moves ? movedScene() : vs, surface, outputs,
                            "vsScene", "psScene"};
+            colour.bakedLight = bakedLight;
             colour.reversed = reverse;
             prepare([&](Camera& view) {
                 auto& states = view.surfaces.emplace_back();
@@ -1116,6 +1130,7 @@ struct Pipeline::Impl final : MapScene {
             const auto shaders = pipelineLayout({sceneLayout, materialLayout, maps});
             const auto surface = scenePixel(quality, prefix + pass + "-ps");
             Program material{shaders, vs, surface, outputs, "vsScene", "psScene"};
+            material.bakedLight = bakedLight;
             material.reversed = reverse;
             material.samples = camera.samples;
             states.opaque = pipelines(material);
@@ -1732,7 +1747,7 @@ struct Pipeline::Impl final : MapScene {
                  if (!thin.remainders.empty())
                      draw(cmds, thin.remainders, solid, nullptr, opaqueStats, false, thin.background, &splitIndices);
                  if (!thin.features.empty() && packet.temporal.scale == TemporalScale::off) {
-                     cmds.SetVertexBuffer(1, widths);
+                     cmds.SetVertexBuffer(bakedLight ? 2 : 1, widths);
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  }
@@ -1796,7 +1811,7 @@ struct Pipeline::Impl final : MapScene {
             // Recycle the now unused camera attachments at full output size.
             pass("Thin foreground", shading, images.hdr.view, images.motion.view, images.depth.view,
                  [&](auto& cmds) {
-                     cmds.SetVertexBuffer(1, widths);
+                     cmds.SetVertexBuffer(bakedLight ? 2 : 1, widths);
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  },

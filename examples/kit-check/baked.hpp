@@ -1,0 +1,552 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Baked light on both players: kit-check --baked (docs/baked-light.md). A wall of white patches
+// carries known values in Scene::baked and DrawStyle::baked. Most shots read exposed linear
+// green (Measurement::exposed). describe() lists where to read each shot and the value to
+// expect, and baked.mjs compares them.
+#include <engine/device/pipeline.hpp>
+#include <engine/materials/environment.hpp>
+#include <engine/render/append.hpp>
+#include <engine/render/mesh.hpp>
+#include <engine/render/primitives.hpp>
+#include <engine/render/skinning.hpp>
+#include <engine/render/thin.hpp>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <iomanip>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace bakedcheck {
+using namespace engine;
+inline constexpr unsigned width = 960, height = 540;
+inline constexpr float albedo = .5f, spacing = 1.2f, side = 1.f;
+inline constexpr glm::vec3 ambient{.6f, .5f, .4f};
+
+enum Patch : unsigned {
+    neutral, closed, half, bounce, ramp, styled, both, host, lobed, metal, moved, swayed, skinned, patchCount
+};
+inline constexpr unsigned columns = 7;
+
+inline glm::vec3 centre(unsigned patch) {
+    return {(float(patch % columns) - 3) * spacing, 1.9f - float(patch / columns) * spacing, 0};
+}
+// Looks at the wall from straight ahead.
+inline render::Perspective front() {
+    render::Perspective c{{0, 1.3f, 6}, {0, 0, -1}, .8f, float(width) / height, .1f, 40};
+    c.orthoHeight = 5;
+    return c;
+}
+// The same wall through a long lens. The atmosphere refuses an orthographic camera.
+inline render::Perspective lens() {
+    return {{0, 1.3f, 20}, {0, 0, -1}, 2 * std::atan(2.5f / 20), float(width) / height, .1f, 40};
+}
+// Looks down at a mirror in front of the wall.
+inline render::Perspective low() {
+    const glm::vec3 eye(0, 1.6f, 6);
+    return {eye, glm::normalize(glm::vec3(0, .2f, 0) - eye), .9f, float(width) / height, .1f, 40};
+}
+
+struct Policy : render::ScenePolicy {
+    const std::vector<render::BakedLight>* styles = nullptr;
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+        if (styles && id < styles->size())
+            style.baked = (*styles)[id];
+    }
+};
+
+enum Setup { stock, plain, pages, four, occluded, sky, distant, mirrored, thin, foggy };
+struct Read {
+    std::string shot;
+    glm::vec2 at;
+    float value;     // Expected linear green, or a share of `of` when that names another shot.
+    float tolerance; // Relative. Absolute for an expected 0.
+    std::string note;
+    std::string of;
+};
+
+struct Check {
+    struct Shot {
+        std::string name;
+        std::function<void()> draw;
+    };
+    std::vector<Shot> shots;
+    std::vector<Read> reads;
+    std::vector<std::array<std::string, 3>> equal; // Two shots and the largest difference in codes.
+    std::string refusals = "[]";
+    std::filesystem::path shaders;
+    bool debug;
+    std::string canvas;
+    render::Scene scene, grown;
+    std::array<unsigned, patchCount> draws{};
+    unsigned floorDraw = 0;
+    std::vector<render::BakedLight> styles, stream;
+    std::vector<render::Vertex> bar;
+    std::vector<render::SkinWeights> weights;
+    std::optional<render::Skinning> skinning;
+    materials::Environment environment;
+    std::unique_ptr<render::atmosphere::Atlas> air;
+    gpu::ReflectionPlane surface{{0, 0, 2}, {0, 1, 0}, {1, 0, 0}, {6, 2}, .5f};
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    Setup current = stock;
+    bool stale = false; // A shot changed the scene or the pipeline for itself. Build both again.
+
+    // The four lamps that carry a channel and one without, all over the wall.
+    std::vector<render::lights::Light> lamps(int only = -2) const {
+        std::vector<render::lights::Light> out;
+        for (int i = -1; i < 4; ++i) {
+            if (only != -2 && only != i)
+                continue;
+            render::lights::Light light;
+            light.position = {float(i) * .8f - 1, 1.3f, 4};
+            light.intensity = glm::vec3(12.f + 6 * float(i + 1));
+            light.bakedLamp = only == -2 ? i : -1;
+            out.push_back(light);
+        }
+        return out;
+    }
+
+    static render::BakedLight value(unsigned patch) {
+        switch (patch) {
+        case closed: return render::bakeLight({0, 0, 0}, 0, {0, 1, 0, 0});
+        case half: return render::bakeLight({0, 0, 0}, .5f, {0, 0, 1, 0});
+        case bounce: return render::bakeLight({.4f, .2f, .1f}, 0, {0, 0, 0, 1});
+        case styled: return {};
+        case both: return render::bakeLight({.1f, .2f, .3f}, .5f, {1, 1, 0, 0});
+        case host:
+        case swayed:
+        case lobed: return render::bakeLight({0, .1f, 0}, .5f, {.5f, .5f, .5f, .5f});
+        case metal: return render::bakeLight({.4f, .4f, .4f}, 0, {0, 0, 0, 0});
+        default: return {};
+        }
+    }
+    static render::BakedLight style(unsigned patch) {
+        switch (patch) {
+        case styled: return render::bakeLight({0, 0, 0}, .5f, {0, 1, 0, 0});
+        case both: return render::bakeLight({.4f, .4f, .4f}, .5f, {0, 1, 1, 0});
+        case host:
+        case swayed:
+        case lobed: return render::bakeLight({0, .2f, 0}, .5f, {1, 0, 1, 0}); // A lobed draw ignores it.
+        case moved: return render::bakeLight({0, .1f, 0}, .25f, {0, 0, 0, 1});
+        case skinned: return render::bakeLight({0, .3f, 0}, .25f, {1, 0, 0, 0});
+        default: return {};
+        }
+    }
+
+    Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
+        : shaders(directory), debug(debugLayer), canvas(std::move(selector)) {
+        const auto at = [](glm::vec3 p) { return glm::translate(glm::mat4(1), p); };
+        render::MeshBuilder b;
+        const auto white = b.material({.name = "White", .base = {albedo, albedo, albedo, 1}, .roughness = 1});
+        const auto shaded = b.material({.name = "Host", .base = {albedo, albedo, albedo, 1}, .roughness = 1, .shader = 0});
+        const auto waving = b.material({.name = "Vertex host", .base = {albedo, albedo, albedo, 1}, .roughness = 1,
+                                        .shader = 1});
+        render::Material cloth{.name = "Lobes", .base = {albedo, albedo, albedo, 1}, .roughness = 1};
+        cloth.lobes.specular = .5f;
+        const auto lobes = b.material(cloth);
+        const auto steel = b.material({.name = "Metal", .base = {.8f, .8f, .8f, 1}, .roughness = .4f, .metallic = 1});
+        const auto glossy = b.material({.name = "Mirror", .base = {.95f, .95f, .95f, 1}, .roughness = .05f, .metallic = 1});
+        // Four vertices per patch, except the ramp, whose value changes along x.
+        for (unsigned i = 0; i < skinned; ++i)
+            draws[i] = unsigned(b.mesh(b.geometry(render::plane(side, side, i == ramp ? 8 : 1, 1)),
+                                       i == host ? shaded : i == swayed ? waving : i == lobed ? lobes : i == metal ? steel : white,
+                                       at(centre(i))).index());
+        floorDraw = unsigned(b.mesh(b.geometry(render::plane(12, 4)), glossy,
+                                    glm::rotate(at({0, 0, 2}), -glm::half_pi<float>(), {1, 0, 0})).index());
+        scene = b.finish();
+        scene.baked.resize(scene.vertices.size());
+        for (unsigned i = 0; i < skinned; ++i)
+            for (unsigned k = 0; k < scene.draws[draws[i]].indexCount; ++k) {
+                const auto v = scene.indices[scene.draws[draws[i]].firstIndex + k];
+                scene.baked[v] = i == ramp ? render::bakeLight({0, 0, 0}, glm::clamp(scene.vertices[v].position.x / side + .5f, 0.f, 1.f))
+                                           : value(i);
+            }
+        // The animated tail lies past the end of the stream, so its vertices are neutral.
+        const auto shape = render::plane(side, side);
+        bar = shape.vertices;
+        scene.deform.firstDraw = std::uint32_t(scene.draws.size());
+        scene.deform.firstVertex = std::uint32_t(scene.vertices.size());
+        const auto first = std::uint32_t(scene.indices.size());
+        for (const auto index : shape.indices)
+            scene.indices.push_back(scene.deform.firstVertex + index);
+        scene.vertices.insert(scene.vertices.end(), bar.begin(), bar.end());
+        scene.nodes.push_back({.name = "Skinned"});
+        scene.nodes.back().local = at(centre(skinned));
+        draws[skinned] = scene.deform.firstDraw;
+        scene.draws.push_back({std::uint32_t(scene.nodes.size() - 1), scene.draws[draws[neutral]].material, first,
+                               std::uint32_t(shape.indices.size()), glm::vec3(-1), glm::vec3(1)});
+        scene.updateWorld();
+        stream = scene.baked;
+        styles.resize(scene.draws.size());
+        for (unsigned i = 0; i < patchCount; ++i)
+            styles[draws[i]] = style(i);
+        weights.assign(bar.size(), {});
+        for (auto& w : weights)
+            w.weights[0] = 1;
+        environment = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.5f)}, 64, 64);
+        makeShots();
+    }
+
+    gpu::Quality quality(Setup setup) {
+        gpu::Quality q{.photometric = true, .bakedLight = setup != plain};
+        q.shaders = {"plain", "wave"};
+        q.lobes = true;
+        q.skinning = &*skinning;
+        if (setup == pages)
+            q.shadowPages = 24;
+        if (setup == four)
+            q.sceneSamples = 4;
+        if (setup == occluded) {
+            q.ambientOcclusion = true;
+            q.outputPass = true;
+        }
+        if (setup == sky) {
+            if (!air)
+                air = std::make_unique<render::atmosphere::Atlas>(render::atmosphere::bake());
+            q.atmosphere = air.get();
+            q.shaders.clear();
+            q.lobes = false;
+        }
+        if (setup == distant)
+            q.environment = &environment;
+        if (setup == foggy)
+            q.fogTile = 16;
+        if (setup == mirrored) {
+            q.screenReflections = true;
+            q.reflectionPlanes = {&surface, 1};
+        }
+        return q;
+    }
+    void use(Setup setup) {
+        if (pipeline && setup == current && !stale)
+            return;
+        stale = false;
+        pipeline.reset(); // One pipeline per window.
+        // The plain pipeline must refuse the stream, so it draws the scene without one.
+        scene.baked = setup == plain ? std::vector<render::BakedLight>{} : stream;
+        scene.materials[scene.draws[draws[host]].material].shader = setup == sky ? -1 : 0;
+        scene.materials[scene.draws[draws[swayed]].material].shader = setup == sky ? -1 : 1;
+        scene.thin.clear();
+        if (setup == thin) { // One patch draws through the thin feature program, wider than any pixel.
+            scene.thin.resize(scene.vertices.size());
+            const auto& d = scene.draws[draws[half]];
+            for (unsigned k = 0; k < d.indexCount; ++k)
+                scene.thin[scene.indices[d.firstIndex + k]].across = {1, 0, 0, side};
+        }
+        const render::SkinActor actor{.rest = bar, .weights = weights, .joints = 1,
+                                      .firstVertex = scene.deform.firstVertex};
+        skinning.emplace(scene, std::span(&actor, 1));
+        const glm::mat4 pose(1);
+        if (!skinning->setPalette(0, std::span(&pose, 1)))
+            throw std::runtime_error("Skinning rejected the palette");
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        c.canvas = canvas;
+        pipeline = std::make_unique<gpu::Pipeline>(scene, c, quality(setup));
+        if (setup == pages)
+            pipeline->setShadowPages(render::shadows::Options{.directional = true});
+        current = setup;
+    }
+
+    struct Frame {
+        Setup setup = stock;
+        bool measured = true;
+        glm::vec3 fill = ambient;
+        std::vector<render::lights::Light> lights;
+        bool styled = true;  // Pass DrawStyle::baked.
+        bool mirror = false; // Show the glossy floor from a low camera.
+        int channel = 1;
+    };
+    void render(const Frame& f) {
+        use(f.setup);
+        for (auto& node : scene.nodes)
+            node.visible = true;
+        scene.nodes[scene.draws[floorDraw].node].visible = f.mirror;
+        gpu::Lighting light;
+        light.clear = {0, 0, 0, 1};
+        light.radiance = glm::vec3(0);
+        light.ambient = f.fill;
+        gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = f.mirror ? 1.f : 0.f, .samples = 1};
+        fx.packedMotion = true;
+        fx.ambientOcclusion.enabled = f.setup == occluded;
+        if (f.setup == distant)
+            fx.environmentScale = 1;
+        if (f.measured) {
+            fx.measurement = gpu::Measurement::exposed;
+            fx.channel = f.channel;
+        }
+        pipeline->setLights(f.lights);
+        render::ViewInput view{.camera = f.mirror ? low() : f.setup == sky ? lens() : front(), .width = width, .height = height,
+                               .sampling = render::Sampling::single, .jitter = false, .cut = !f.mirror};
+        Policy policy;
+        policy.styles = f.styled ? &styles : nullptr;
+        // A reflection continues from the frame before it.
+        for (int i = 0; i < (f.mirror ? 4 : 1); ++i)
+            pipeline->draw(view, light, fx, policy);
+    }
+
+    static glm::vec2 pixel(glm::vec3 p, const render::Perspective& camera) {
+        const auto projected = camera.project(p);
+        if (!projected)
+            throw std::logic_error("Read point outside the view");
+        return projected->uv * glm::vec2(width, height);
+    }
+    void read(const std::string& shot, unsigned patch, float expected, float tolerance, const std::string& note,
+              const std::string& of = {}, float x = 0) {
+        reads.push_back({shot, pixel(centre(patch) + glm::vec3(x, 0, 0), shot == "atmosphere" ? lens() : front()), expected, tolerance, note, of});
+    }
+
+    // Every setup must show the same patches. Green only.
+    void wall(const std::string& name, Setup setup, bool complete = true) {
+        shots.push_back({name, [this, setup] { render({.setup = setup}); }});
+        const float a = ambient.y * albedo;
+        const float gloss = 1.05f; // The bounce adds up to 5% as the specular reflection of the white patch.
+        read(name, neutral, a, .01f, "neutral");
+        read(name, closed, 0, .002f, "closed to the sky");
+        read(name, half, a * .5f, .01f, "half the sky");
+        for (const float x : {-.3f, 0.f, .3f})
+            read(name, ramp, a * (x + .5f), .02f, "ramp", {}, x);
+        read(name, styled, a * .5f, .01f, "half the sky by DrawStyle");
+        const auto lit = [&](unsigned patch, float skyShare, float bounced, const std::string& note) {
+            // Between the diffuse answer and the diffuse answer with the bounce's gloss.
+            const float low = a * skyShare + bounced * albedo, high = a * skyShare + bounced * albedo * gloss;
+            read(name, patch, .5f * (low + high), .5f * (high - low) / low + .01f, note);
+        };
+        lit(bounce, 0, .2f, "vertex bounce");
+        lit(both, .25f, .2f + .4f * .5f, "vertex and draw together");
+        lit(moved, .25f, .1f, "draw bounce on a still patch");
+        lit(skinned, .25f, .3f, "draw bounce on a skinned patch");
+        if (!complete)
+            return;
+        lit(host, .25f, .1f + .2f * .5f, "host shader");
+        lit(swayed, .25f, .1f + .2f * .5f, "host vertex shader");
+        reads.back().value /= a; // wave.slang draws stripes. Compare with the same patch without a bake.
+        reads.back().of = "open";
+        lit(lobed, .5f, .1f, "lobes keep their vertices' values");
+    }
+
+    void makeShots() {
+        shots.push_back({"plain", [this] { render({.setup = plain, .measured = false, .lights = lamps(), .styled = false}); }});
+        shots.push_back({"open", [this] { render({.setup = plain, .styled = false}); }});
+        // Neutral values on a pipeline that reads them give the picture of one that does not.
+        shots.push_back({"neutral", [this] {
+            const auto kept = stream;
+            stream.clear();
+            render({.measured = false, .lights = lamps(), .styled = false});
+            stream = kept;
+            stale = true;
+        }});
+        equal.push_back({"plain", "neutral", "1"});
+        wall("wall", stock);
+        // Red and blue of the coloured bounce.
+        for (const auto& [name, channel, expected] : {std::tuple{"wall-red", 0, .4f}, std::tuple{"wall-blue", 2, .1f}}) {
+            shots.push_back({name, [this, channel] { render({.channel = channel}); }});
+            read(name, bounce, expected * albedo * 1.025f, .035f, "coloured bounce");
+        }
+        const float shine = gpu::detail::reflectionWeight(glm::vec3(.8f), .4f, 1).y;
+        read("wall", metal, .4f * shine, .02f, "bounce on metal");
+        // Each lamp alone without a channel gives the sums the open shares must produce. The baked
+        // bounce stays in every shot, so the sums take the shots without a lamp into account.
+        shots.push_back({"dark", [this] { render({.fill = glm::vec3(0), .styled = false}); }});
+        shots.push_back({"dark-styled", [this] { render({.fill = glm::vec3(0)}); }});
+        for (int i = -1; i < 4; ++i)
+            shots.push_back({"lamp-" + std::to_string(i + 1),
+                             [this, i] { render({.fill = glm::vec3(0), .lights = lamps(i), .styled = false}); }});
+        makeLamps("lamps", stock);
+        wall("pages", pages);
+        makeLamps("lamps-pages", pages);
+        wall("msaa", four);
+        makeLamps("lamps-msaa", four);
+        wall("occlusion", occluded);
+        wall("fog-program", foggy);
+        wall("thin", thin);
+        wall("atmosphere", sky, false);
+        makeMirror();
+        makeDistant();
+        makeEdits();
+        shots.push_back({"refused", [this] { refuse(); render({}); }});
+    }
+    void makeLamps(const std::string& name, Setup setup) {
+        shots.push_back({name, [this, setup] { render({.setup = setup, .fill = glm::vec3(0), .lights = lamps()}); }});
+        // Shares of the lamps with channels 0 to 3, from value() and style().
+        const auto sum = [&](unsigned patch, glm::vec4 shares) {
+            std::string of = "dark-styled+lamp-0";
+            for (int i = 0; i < 4; ++i)
+                of += "+" + std::to_string(shares[i]) + "*lamp-" + std::to_string(i + 1);
+            of += "+" + std::to_string(-1 - shares.x - shares.y - shares.z - shares.w) + "*dark";
+            read(name, patch, 1, .01f, "lamp shares", of);
+        };
+        sum(neutral, {1, 1, 1, 1});
+        sum(closed, {0, 1, 0, 0});
+        sum(half, {0, 0, 1, 0});
+        sum(bounce, {0, 0, 0, 1});
+        sum(styled, {0, 1, 0, 0});
+        sum(both, {0, 1, 0, 0});
+        sum(host, {128 / 255.f, 0, 128 / 255.f, 0});
+        sum(swayed, {128 / 255.f, 0, 128 / 255.f, 0});
+        sum(lobed, glm::vec4(128 / 255.f));
+        sum(moved, {0, 0, 0, 1});
+        sum(skinned, {1, 0, 0, 0});
+    }
+    // The planar mirror draws the wall a second time through the camera programs.
+    void makeMirror() {
+        const auto shot = [this] { render({.setup = mirrored, .mirror = true}); };
+        shots.push_back({"mirror", shot});
+        const auto image = [&](unsigned patch) {
+            auto p = centre(patch);
+            p.y = -p.y;
+            return pixel(p, low());
+        };
+        const auto share = [&](unsigned patch, float expected, float tolerance, const char* note) {
+            reads.push_back({"mirror", image(patch), expected, tolerance, note, "mirror@" + std::to_string(neutral)});
+        };
+        reads.push_back({"mirror", image(neutral), ambient.y * albedo * .93f, .06f, "mirrored neutral patch", {}});
+        // Patches of the lower row stand nearer to the floor. Read the upper row like the reference.
+        share(closed, 0, .01f, "mirrored closed patch");
+        share(half, .5f, .02f, "mirrored half patch");
+        share(styled, .5f, .02f, "mirrored DrawStyle");
+        share(bounce, .2f / ambient.y * 1.025f, .035f, "mirrored bounce");
+    }
+    void makeDistant() {
+        // The environment follows the share of the sky, its gloss included.
+        shots.push_back({"environment", [this] { render({.setup = distant, .fill = glm::vec3(0)}); }});
+        shots.push_back({"environment-open",
+                         [this] { render({.setup = distant, .fill = glm::vec3(0), .styled = false}); }});
+        read("environment", closed, 0, .002f, "environment on a closed patch");
+        read("environment", half, .5f, .01f, "environment on a half patch", "environment-open@" + std::to_string(neutral));
+        read("environment", styled, .5f, .01f, "environment by DrawStyle", "environment-open");
+        read("environment", moved, 1, .015f, "environment and bounce", "0.25*environment-open+dark-styled");
+    }
+    void makeEdits() {
+        // A live edit rewrites the values of listed vertices.
+        shots.push_back({"edited", [this] {
+            render({});
+            const auto& d = scene.draws[draws[closed]];
+            const auto [low, high] = std::ranges::minmax(std::span(scene.indices).subspan(d.firstIndex, d.indexCount));
+            for (auto v = low; v <= high; ++v)
+                scene.baked[v] = render::bakeLight({0, 0, 0}, .75f);
+            const render::SceneEdit::Range range{low, high - low + 1};
+            (void)pipeline->edit({.vertices = {&range, 1}});
+            render({});
+            stale = true;
+        }});
+        read("edited", closed, ambient.y * albedo * .75f, .01f, "edited patch");
+        read("edited", half, ambient.y * albedo * .5f, .01f, "its neighbour");
+        read("edited", styled, ambient.y * albedo * .5f, .01f, "a DrawStyle beside it");
+        // Appended meshes grow the stream. The first of three arrives without values.
+        shots.push_back({"grown", [this] {
+            stale = true;
+            pipeline.reset();
+            grown = part(closed, true);
+            gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+            c.canvas = canvas;
+            pipeline = std::make_unique<gpu::Pipeline>(grown, c, gpu::Quality{.photometric = true, .bakedLight = true});
+            const auto show = [&] {
+                gpu::Lighting light;
+                light.radiance = glm::vec3(0);
+                light.ambient = ambient;
+                gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+                fx.measurement = gpu::Measurement::exposed;
+                fx.channel = 1;
+                pipeline->draw({.camera = front(), .width = width, .height = height, .cut = true}, light, fx);
+            };
+            show();
+            for (const auto& [patch, valued] : {std::pair{neutral, false}, std::pair{half, true}}) {
+                const auto vertices = std::uint32_t(grown.vertices.size()), indices = std::uint32_t(grown.indices.size());
+                render::appendStatic(grown, part(patch, valued));
+                const render::SceneEdit::Range v{vertices, std::uint32_t(grown.vertices.size()) - vertices},
+                    n{indices, std::uint32_t(grown.indices.size()) - indices};
+                (void)pipeline->edit({.vertices = {&v, 1}, .indices = {&n, 1}});
+                show();
+            }
+        }});
+        read("grown", closed, 0, .002f, "first mesh");
+        read("grown", neutral, ambient.y * albedo, .01f, "appended without values");
+        read("grown", half, ambient.y * albedo * .5f, .01f, "appended with values");
+    }
+    static render::Scene part(unsigned patch, bool valued) {
+        render::MeshBuilder b;
+        (void)b.mesh(b.geometry(render::plane(side, side)),
+                     b.material({.name = "White", .base = {albedo, albedo, albedo, 1}, .roughness = 1}),
+                     glm::translate(glm::mat4(1), centre(patch)));
+        auto out = b.finish();
+        if (valued)
+            out.baked.assign(out.vertices.size(), value(patch));
+        return out;
+    }
+
+    void refuse() {
+        std::string out = "[";
+        const auto attempt = [&](const char* name, const char* expected, const std::function<void()>& run) {
+            std::string message = "accepted";
+            try {
+                run();
+            } catch (const std::invalid_argument& e) {
+                message = e.what();
+            }
+            out += std::string(out.size() > 1 ? "," : "") + R"({"case":")" + name + R"(","expected":")" + expected +
+                   R"(","message":")" + message + "\"}";
+        };
+        const gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders, .canvas = canvas};
+        const auto make = [&](gpu::Quality q) { gpu::Pipeline p(scene, small, std::move(q)); };
+        const auto with = [&](auto change) {
+            auto q = quality(stock);
+            change(q);
+            return q;
+        };
+        use(stock);
+        pipeline.reset();
+        attempt("missing setting", "Quality::bakedLight", [&] { make(with([](auto& q) { q.bakedLight = false; })); });
+        attempt("not photometric", "photometric", [&] { make({.bakedLight = true}); });
+        attempt("diffuse grid", "diffuseGrid", [&] { make(with([](auto& q) { q.diffuseGrid = true; })); });
+        attempt("sky share", "sky must lie in", [&] {
+            scene.baked[3].sky = 1.5f;
+            make(quality(stock));
+        });
+        scene.baked = stream;
+        attempt("too long", "entries for", [&] {
+            scene.baked.resize(scene.vertices.size() + 1);
+            make(quality(stock));
+        });
+        scene.baked = stream;
+        attempt("lamp channel", "bakedLamp", [&] {
+            gpu::Pipeline p(scene, small, quality(stock));
+            render::lights::Light light;
+            light.intensity = glm::vec3(1);
+            light.bakedLamp = 4;
+            p.setLights(std::span(&light, 1));
+        });
+        refusals = out + "]";
+        pipeline.reset();
+    }
+
+    void draw(std::size_t shot) { shots.at(shot).draw(); }
+    std::string describe() const {
+        std::ostringstream out;
+        out << std::setprecision(9) << R"({"shots":[)";
+        for (std::size_t i = 0; i < shots.size(); ++i)
+            out << (i ? "," : "") << '"' << shots[i].name << '"';
+        out << R"(],"patches":[)";
+        for (unsigned i = 0; i < patchCount; ++i) {
+            const auto p = pixel(centre(i), front());
+            out << (i ? "," : "") << '[' << p.x << ',' << p.y << ']';
+        }
+        out << R"(],"equal":[)";
+        for (std::size_t i = 0; i < equal.size(); ++i)
+            out << (i ? "," : "") << R"([")" << equal[i][0] << R"(",")" << equal[i][1] << R"(",)" << equal[i][2] << ']';
+        out << R"(],"reads":[)";
+        for (std::size_t i = 0; i < reads.size(); ++i) {
+            const auto& r = reads[i];
+            out << (i ? "," : "") << R"({"shot":")" << r.shot << R"(","at":[)" << r.at.x << ',' << r.at.y
+                << R"(],"value":)" << r.value << R"(,"tolerance":)" << r.tolerance << R"(,"note":")" << r.note
+                << R"(","of":")" << r.of << "\"}";
+        }
+        out << R"(],"refusals":)" << refusals << '}';
+        return out.str();
+    }
+};
+} // namespace bakedcheck

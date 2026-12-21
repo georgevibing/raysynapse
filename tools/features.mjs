@@ -30,6 +30,7 @@ const rows = [
   ['Switch prepared profiles','game-api','All, internal selection','Q.alternateRaster P.selectRaster','Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall.'],
   ['Sample geometry four times','lighting-motion','Opt-in','Q.sceneSamples','Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes.'],
   ['Light from many lamps','many-lights','With scene data','P.setLights','Upload light lists. Finite range and per-view selection.'],
+  ['Bake bounce and lamp shadows','baked-light','Opt-in','Q.bakedLight','Supply values per vertex or per draw. 12 bytes per vertex. Detail follows the mesh. Stage engine_stage_baked_light last.'],
   ['Sample baked light','local-probes','Opt-in','Q.probeEnvironment E.probes','Supply a box and a matching prefiltered room atlas. A static bake cannot follow a moving lamp.'],
   ['Draw a sky from altitude','weather','Opt-in','Q.atmosphere E.atmosphereSteps E.seaLevel','Perspective view within the shell. More integration steps cost more per pixel.'],
   ['Keep a wire visible','meshes#keep-a-wire-visible','Opt-in','','Scene::thin takes 32 bytes per vertex. Opaque fixed meshes or a rigid single-joint part. With one sample, flat strips can use split coverage. Closed rods stay opaque.'],

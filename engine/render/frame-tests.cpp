@@ -511,6 +511,75 @@ void checkBend() {
     rejects([&] { field.validate(); }, "Invalid compliance");
 }
 
+void checkBaked() {
+    // The format keeps a bounce within half a step of its largest channel.
+    for (const auto bounce : {glm::vec3(0), glm::vec3(.4f, .2f, .1f), glm::vec3(1), glm::vec3(.9999f, .5f, 0),
+                              glm::vec3(1e-6f, 0, 3e-6f), glm::vec3(1234, 3, 60000), glm::vec3(maxBakedBounce)}) {
+        const auto back = bakedBounce(bakeLight(bounce));
+        const float step = std::max({bounce.x, bounce.y, bounce.z, 1e-5f}) / 510;
+        check(glm::all(glm::lessThanEqual(glm::abs(back - bounce), glm::vec3(step))), "Bounce round trip");
+    }
+    check(bakeLight({0, 0, 0}) == BakedLight{} && bakedBounce({}) == glm::vec3(0), "Neutral value");
+    const auto value = bakeLight({.4f, .2f, .1f}, .5f, {0, 1, .5f, .25f});
+    check(value.sky == .5f && value.lamps == std::array<std::uint8_t, 4>{0, 255, 128, 64}, "Shares");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    rejects([&] { (void)bakeLight({-1, 0, 0}); }, "Negative bounce");
+    rejects([&] { (void)bakeLight({0, nan, 0}); }, "Bounce NaN");
+    rejects([&] { (void)bakeLight({0, 0, 70000}); }, "Bounce above the format");
+    rejects([&] { (void)bakeLight({0, 0, 0}, 1.1f); }, "Sky above one");
+    rejects([&] { (void)bakeLight({0, 0, 0}, nan); }, "Sky NaN");
+    rejects([&] { (void)bakeLight({0, 0, 0}, 1, {0, 0, 2, 0}); }, "Lamp share above one");
+
+    // A draw carries its value as whole numbers a float holds exactly.
+    const auto words = detail::packBaked(value);
+    const auto x = std::uint32_t(words.x), y = std::uint32_t(words.y), z = std::uint32_t(words.z);
+    check((x | y << 24) == value.bounce && ((y >> 8) & 255) == 128 && y >> 16 == value.lamps[0] &&
+              (z & 255) == value.lamps[1] && ((z >> 8) & 255) == value.lamps[2] && z >> 16 == value.lamps[3],
+          "Draw value layout");
+    struct Policy : ScenePolicy {
+        BakedLight baked;
+        void configure(unsigned id, const Material&, DrawStyle& style) const {
+            if (id == 0)
+                style.baked = baked;
+        }
+    } policy;
+    policy.baked = value;
+    auto scene = studio();
+    Renderer<> renderer(scene);
+    const auto read = [&](unsigned draw) {
+        const auto& m = renderer.output().instances[draw].inverseTranspose;
+        return glm::vec4(m[0][3], m[1][3], m[2][3], m[3][3]);
+    };
+    (void)renderer.prepare(view(), {}, policy);
+    check(read(0) == glm::vec4(words, 1) && read(1) == glm::vec4(detail::packBaked({}), 1), "One value per draw");
+    policy.baked = {};
+    (void)renderer.prepare(view(), {}, policy);
+    check(read(0) == read(1), "A changed value reaches the next frame");
+
+    // Joined scenes keep every value beside its vertex.
+    auto host = studio();
+    appendStatic(host, studio());
+    check(host.baked.empty(), "Ordinary assemblies carry no baked light");
+    auto part = studio();
+    part.baked = {value}; // Shorter than its vertices.
+    appendStatic(host, std::move(part));
+    check(host.baked.size() == 7 && host.baked[5] == BakedLight{} && host.baked[6] == value, "Fill the host");
+    appendStatic(host, studio());
+    auto last = studio();
+    last.baked.assign(3, value);
+    appendStatic(host, std::move(last));
+    check(host.baked.size() == 15 && host.baked[7] == BakedLight{} && host.baked[11] == BakedLight{} &&
+              host.baked[12] == value,
+          "Fill between attachments");
+    const auto range = detail::bakedRange(host, 14, 3);
+    check(range.size() == 3 && range[0] == value && range[1] == BakedLight{} &&
+              detail::bakedRange(host, 90, 1)[0] == BakedLight{},
+          "Neutral past the end");
+    auto bad = studio();
+    bad.baked.resize(4);
+    rejects([&] { appendStatic(host, std::move(bad)); }, "More values than vertices");
+}
+
 void checkInputs() {
     auto scene = studio();
     scene.nodes[0].parent = 1;
@@ -538,6 +607,7 @@ int main() try {
     checkPasses();
     checkBillboards();
     checkBend();
+    checkBaked();
     checkInputs();
     return 0;
 } catch (const std::exception& e) {

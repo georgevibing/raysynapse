@@ -278,6 +278,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     temporalScale = quality.temporalScale;
     surfaceHistory = quality.temporalHistory == TemporalHistory::surface;
     skinningSetup = quality.skinning;
+    bakedLight = quality.bakedLight;
     thinVertices = scene.thin.size();
     if (thinVertices) {
         thinRanges.reserve(scene.draws.size());
@@ -670,6 +671,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     render::checkPoser(scene, skinningSetup);
     detail::checkThinLayout(scene, thinVertices, change, thinRanges);
     preparedOptions.call(detail::Option::Pipeline_edit);
+    detail::checkBaked(scene, bakedLight, change.vertices);
     if (tracing())
         throw std::logic_error("Scene edits need Tracing::raster");
     const auto before = renderer.output().instances.size();
@@ -760,6 +762,7 @@ void detail::checkShaders(const render::Scene& scene, std::size_t count) {
 }
 void Pipeline::checkShaders(const render::Scene& scene) const {
     detail::checkThinLayout(scene, thinVertices);
+    detail::checkBaked(scene, bakedLight, {});
     detail::checkShaders(scene, shaderCount);
 }
 

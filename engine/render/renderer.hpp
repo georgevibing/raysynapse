@@ -50,6 +50,10 @@ struct DrawStyle {
     float cutoffScale = 1;
     // Starts as Material::parameters. Read only by a host shader.
     glm::vec4 parameters{0};
+    // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
+    // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
+    // see the sky. A material with active lobes keeps its vertices' values alone.
+    BakedLight baked{};
 };
 
 // Derive from this policy to override only what the host needs. These calls
@@ -314,6 +318,8 @@ class Renderer {
             // Static draws keep their normal matrix. The first frame, a cut or
             // any bit change (including a signed zero) rebuilds the transform.
             const bool lobed = m.shader < 0 && m.lobes.active();
+            const glm::vec3 lastBaked(inst.inverseTranspose[0][3], inst.inverseTranspose[1][3],
+                                      inst.inverseTranspose[2][3]);
             if (packet.view.reset || ((hosted[id] & 3) == 1 && m.shader < 0) || ((hosted[id] & 3) == 2 && !lobed) ||
                 std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
                 inst.world = world;
@@ -343,7 +349,8 @@ class Renderer {
                 state = (enabled ? 4 : 0) | (style.castsShadow ? 8 : 0) | (style.castsShadowMap ? 16 : 0);
                 if (packet.unchangedSurfaces &&
                     ((hosted[id] & ~3) != state || inst.base != style.base || inst.emissive != emission ||
-                     inst.surface != surface || inst.detail != style.detail))
+                     inst.surface != surface || inst.detail != style.detail ||
+                     (!lobed && lastBaked != detail::packBaked(style.baked))))
                     packet.unchangedSurfaces = false;
             }
             inst.base = style.base;
@@ -356,6 +363,14 @@ class Renderer {
                 inst.inverseTranspose[3] = style.parameters;
             else if (lobed)
                 lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
+            if (!lobed) {
+                // The three words lobes use otherwise. The corner tells the stock programs which.
+                const auto baked = detail::packBaked(style.baked);
+                for (int i = 0; i < 3; ++i)
+                    inst.inverseTranspose[i][3] = baked[i];
+                if (m.shader < 0)
+                    inst.inverseTranspose[3][3] = 1;
+            }
             // A packet that keeps per-draw history can also take the restart flag.
             if constexpr (requires { packet.classify(id, enabled, m, style, restart); })
                 packet.classify(id, enabled, m, style, restart);

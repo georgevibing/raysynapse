@@ -224,6 +224,29 @@ inline void checkThinLayout(const render::Scene& scene, size_t uploaded) {
         throw std::invalid_argument("Rebuild the Pipeline after adding, removing or resizing Scene::thin");
 }
 
+// Quality::bakedLight: check the entries of the listed vertices. A pipeline without it refuses
+// the stream, so a missing setting cannot pass for a dark or a flat bake.
+inline void checkBaked(const render::Scene& scene, bool enabled, std::span<const render::SceneEdit::Range> ranges) {
+    if (scene.baked.empty())
+        return;
+    if (!enabled)
+        throw std::invalid_argument("Scene::baked needs Quality::bakedLight and engine_stage_baked_light. "
+                                    "Set both or clear Scene::baked");
+    if (scene.baked.size() > scene.vertices.size())
+        throw std::invalid_argument("Scene::baked has " + std::to_string(scene.baked.size()) + " entries for " +
+                                    std::to_string(scene.vertices.size()) + " vertices");
+    for (const auto& r : ranges) {
+        const size_t end = std::min(scene.baked.size(), size_t(r.first) + r.count);
+        for (size_t i = r.first; i < end; ++i)
+            if (!(scene.baked[i].sky >= 0 && scene.baked[i].sky <= 1))
+                throw std::invalid_argument("Scene::baked[" + std::to_string(i) + "].sky must lie in [0, 1]");
+    }
+}
+inline void checkBaked(const render::Scene& scene, bool enabled) {
+    const render::SceneEdit::Range all{0, unsigned(scene.baked.size())};
+    checkBaked(scene, enabled, std::span(&all, 1));
+}
+
 inline std::array<unsigned, 4> thinRange(const render::Draw& draw) {
     return {draw.node, draw.material, draw.firstIndex, draw.indexCount};
 }

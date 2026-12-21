@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+// Baked light drawn by kit-check --baked (baked.hpp), against the values its baked.json lists.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+
+const W = 960, H = 540;
+// Measured shots hold the top 24 bits of a binary32 per pixel (Effects::measurement exposed).
+const word = new DataView(new ArrayBuffer(4));
+export const sample = (img, [x, y]) => {
+  let sum = 0;
+  for (let dy = -1; dy <= 1; ++dy)
+    for (let dx = -1; dx <= 1; ++dx) {
+      const i = ((Math.floor(y) + dy) * W + Math.floor(x) + dx) * 4;
+      word.setUint32(0, ((img[i] << 24) | (img[i + 1] << 16) | (img[i + 2] << 8)) >>> 0);
+      sum += word.getFloat32(0);
+    }
+  return sum / 9;
+};
+
+export async function capture(serve, player, out) {
+  mkdirSync(out);
+  const { browser, open, close } = await serve(player);
+  try {
+    const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+    await open(page, '?baked');
+    console.log('baked', JSON.stringify(await page.evaluate(() => window.ready)));
+    const { shots } = JSON.parse(await page.evaluate(() => window.bakedLog()));
+    for (const [i, name] of shots.entries()) {
+      await page.evaluate((shot) => window.draw(shot), i);
+      writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
+    }
+    writeFileSync(join(out, 'baked.json'), await page.evaluate(() => window.bakedLog()));
+  } finally {
+    await close();
+  }
+}
+
+export function check(dir) {
+  const log = JSON.parse(readFileSync(join(dir, 'baked.json'), 'utf8'));
+  const images = new Map();
+  const image = (name) => {
+    if (!images.has(name)) {
+      const png = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
+      assert.deepEqual([png.width, png.height], [W, H]);
+      images.set(name, png.data);
+    }
+    return images.get(name);
+  };
+  const failures = [];
+  for (const [a, b, most] of log.equal) {
+    const [x, y] = [image(a), image(b)];
+    let worst = 0, lit = 0;
+    for (let i = 0; i < x.length; ++i) {
+      worst = Math.max(worst, Math.abs(x[i] - y[i]));
+      if (i % 4 === 1 && x[i] > 40) ++lit;
+    }
+    assert(lit > 50000, `${a}: only ${lit} lit pixels`);
+    if (worst > most) failures.push(`${a} and ${b} differ by ${worst} codes`);
+  }
+  for (const r of log.reads) {
+    // A reference is another shot at the same place, one of its patches, or a sum of shares.
+    let scale = 1;
+    if (r.of) {
+      scale = r.of.split('+').reduce((sum, term) => {
+        const [name, factor = '1'] = term.split('*').reverse();
+        const [shot, patch] = name.split('@');
+        const at = patch === undefined ? r.at : r.shot === 'mirror' ? log.reads.find((q) => q.shot === 'mirror').at
+          : log.patches[patch];
+        return sum + Number(factor) * sample(image(shot), at);
+      }, 0);
+      assert(scale > 0.01, `${r.shot}: dark reference ${r.of}`);
+    }
+    const got = sample(image(r.shot), r.at), want = r.value * scale;
+    const error = Math.abs(got - want) / (r.value ? want : 1);
+    if (!(error <= r.tolerance))
+      failures.push(`${r.shot}: ${r.note} reads ${got.toFixed(4)}, expected ${want.toFixed(4)} within ${r.tolerance}`);
+  }
+  for (const r of log.refusals)
+    if (!r.message.includes(r.expected)) failures.push(`${r.case}: expected "${r.expected}", got "${r.message}"`);
+  assert(log.refusals.length >= 6, 'refusals missing');
+  assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
+  console.log(`baked: ${log.reads.length} readings, ${log.equal.length} equal pair and ${log.refusals.length} refusals passed`);
+}

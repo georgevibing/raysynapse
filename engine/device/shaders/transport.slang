@@ -1,4 +1,7 @@
 #define TRANSPORT 1
+#if defined(BAKED_LIGHT) && !defined(PHOTOMETRIC)
+#define PHOTOMETRIC 1 // Vertex recipes leave it out. Only photometric cameras draw baked light.
+#endif
 #if defined(PHOTOMETRIC) && !defined(RAY) && !defined(ATMOSPHERE) && !defined(PLAIN_MATERIAL)
 #define REFLECT 1
 #endif
@@ -8,6 +11,12 @@
 #define SURFACE_SAMPLES 1
 #endif
 #include "mesh.slang"
+#ifdef BAKED_LIGHT
+#if defined(RAY) || defined(INDIRECT_SURFACES) || defined(DIFFUSE_GRID) || defined(JOINT_FILTER)
+#error "Baked light has no variant of this camera program"
+#endif
+#include "baked.slang"
+#endif
 #ifdef ATMOSPHERE
 #include "atmosphere.slang"
 [[vk::binding(11,0)]] Texture2D<float4> atmosphereAtlas : register(t4,space1);
@@ -246,6 +255,8 @@ float reflectConfidence(float value,Surface s,out bool current) {
     current=magnitude>=2.;
     return current ? min(1.,magnitude-2.) : magnitude;
 }
+#endif
+#if defined(REFLECT) || defined(BAKED_LIGHT)
 // Split-sum weight of the base lobe without an environment table (Karis 2014).
 float3 reflectWeight(float3 f0,float rough,float nv) {
     const float4 c0=float4(-1,-.0275,-.572,.022);
@@ -315,12 +326,23 @@ Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID
 #ifdef THIN_FOOTPRINT
                 ,float4 across:TEXCOORD1,float4 secondary:TEXCOORD2
 #endif
+#ifdef BAKED_LIGHT
+                ,uint bounce:TEXCOORD3,float4 lamps:TEXCOORD4,float skyShare:TEXCOORD5
+#endif
 ) {
     Varying o=vertex(v,id,frame.vp);
     o.leadingVertex=vertexIndex;
 #else
-Varying vsScene(Input v,uint id:SV_InstanceID) {
+Varying vsScene(Input v,uint id:SV_InstanceID
+#ifdef BAKED_LIGHT
+                ,uint bounce:TEXCOORD3,float4 lamps:TEXCOORD4,float skyShare:TEXCOORD5
+#endif
+) {
     Varying o=vertex(v,id,frame.vp);
+#endif
+#ifdef BAKED_LIGHT
+    o.baked=float4(bakedBounce(bounce),skyShare);
+    o.lamps=lamps;
 #endif
     // The photometric path shares this vertex entry with standard raster.
     // Enlarge only the support of a declared small emitter. Leave clip Z
@@ -523,6 +545,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         return surface;
     }
 #endif
+#ifdef BAKED_LIGHT
+    Baked baked=readBaked(i.baked,i.lamps,a);
+    bakedLamps=baked.lamps;
+#endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
     [branch] if(inspectingSurface()) {
@@ -586,6 +612,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
 #endif
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
+#ifdef BAKED_LIGHT
+    diffuse*=baked.sky;
+#endif
 #ifdef JOINT_FILTER
     if(useGrid) diffuse=0;
 #endif
@@ -722,6 +751,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #endif
     }
+#ifdef BAKED_LIGHT
+    float3 bakedGlow=0;
+    [branch] if(a.detail.w==0 && !meter) {
+        bakedGlow=baked.bounce*s.ao;
+        diffuse+=bakedGlow;
+    }
+#endif
 // Lobed programs (-DLOBES) have no occlusion term: lobed surfaces are not occluded.
 #ifdef OCCLUSION_APPLY
     // Ambient, bounce, environment and probe light only. Direct, local and emitted light stay.
@@ -729,6 +765,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(frame.occlusion.x>0.) {
         occluded=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
         diffuse*=occluded;
+#ifdef BAKED_LIGHT
+        bakedGlow*=occluded;
+#endif
         exposedBounce*=occluded;
     }
 #endif
@@ -778,6 +817,30 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         }
     }
 #endif
+#ifdef BAKED_LIGHT
+    {
+        // The bounce also shines on metal and gloss. It arrives from all sides, so weigh it like
+        // a uniform surrounding and let a reflection found on the screen replace it.
+        float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
+        float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
+        float3 glow=bakedGlow*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)));
+        // Only the open share of the distant light arrives. The occlusion above darkens it too.
+        float3 open=baked.sky;
+#ifdef OCCLUSION_APPLY
+        open*=occluded;
+#endif
+#ifdef REFLECT
+        glow*=1.-saturate(traced.a);
+        if(traced.a>0.) {
+            reflectedVisibility=open;
+            open=1.;
+        }
+#endif
+        light+=glow;
+        [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
+            light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*open;
+    }
+#else
 #if defined(REFLECT) && defined(OCCLUSION_APPLY)
     if(traced.a>0.) reflectedVisibility=occluded;
     #define APPLY_OCCLUSION (traced.a==0.)
@@ -791,6 +854,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position);
+#endif
 #ifdef JOINT_FILTER
     }
 #endif

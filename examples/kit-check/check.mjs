@@ -23,6 +23,9 @@
 // The bloom pyramid on a moving point, every resolve program and output route. See bloom.mjs.
 //   node check.mjs --bloom <capture directory from kit-check --bloom>
 //   node check.mjs --bloom --web <player folder> <new directory>
+// Baked light on patches of known values. See baked.mjs.
+//   node check.mjs --baked <capture directory from kit-check --baked>
+//   node check.mjs --baked --web <player folder> <new directory>
 // Shadow receivers on curved ground under a low sun. See receiver.mjs.
 //   node check.mjs --receiver <capture directory from kit-check --receiver>
 //   node check.mjs --receiver --web <player folder> <new directory>
@@ -573,6 +576,11 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect [--web <player folder>] <directory>');
   check(args.at(-1));
+} else if (args[0] === '--baked') {
+  const { capture, check } = await import('./baked.mjs');
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --baked [--web <player folder>] <directory>');
+  check(args.at(-1));
 } else if (args[0] === '--options') {
   const { capture, check } = await import('./options.mjs');
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
@@ -621,4 +629,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory> | --baked [--web <player folder>] <directory>');

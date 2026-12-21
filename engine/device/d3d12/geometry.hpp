@@ -21,6 +21,7 @@ struct Layout {
     std::span<const unsigned> images;
     std::span<const Volume> volumes;
     bool hitRecords = false;
+    bool bakedLight = false; // Quality::bakedLight: also upload Scene::baked.
     // Quality::lobes: each material table holds its six lobe maps (space 2) after its three.
     std::span<const render::LobeMaps> lobes;
 };
@@ -76,6 +77,9 @@ struct Geometry {
     UINT stride = 3;                              // Descriptors per material table, 9 with lobes.
     std::vector<Retired> retired;
     D3D12_VERTEX_BUFFER_VIEW vbv{};
+    Resource baked; // With Quality::bakedLight, Scene::baked for every vertex.
+    UINT64 bakedCapacity = 0;
+    D3D12_VERTEX_BUFFER_VIEW bakedView{};
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;
@@ -133,6 +137,8 @@ struct Geometry {
     void bind(List& list) const {
         list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         list.IASetVertexBuffers(0, 1, &vbv);
+        if (baked) // Slot 1 holds the widths of thin draws. Only camera programs read this one.
+            list.IASetVertexBuffers(2, 1, &bakedView);
         list.IASetIndexBuffer(&ibv);
     }
 

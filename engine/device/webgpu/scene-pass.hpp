@@ -81,6 +81,7 @@ struct Program {
     bool emitterPass = false;
     bool thin = false;
     bool splitCoverage = false;
+    bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);
@@ -146,6 +147,9 @@ class ScenePass {
     wgpu::Extent3D size{};
     Image depth;
     wgpu::Buffer vertices, indices, frame, instances;
+    // Quality::bakedLight, set before uploadScene. Draws then bind Scene::baked in slot 1.
+    bool bakedLight = false;
+    wgpu::Buffer baked;
     wgpu::Sampler wrap;
     wgpu::BindGroupLayout materialLayout;
     std::span<const render::Draw> draws;
@@ -192,7 +196,7 @@ class ScenePass {
     // changes when this throws.
     Growth edit(const render::Scene& scene, const render::SceneEdit& change, std::span<const MaterialMaps> before,
                 std::span<const MaterialMaps> after, std::vector<wgpu::TextureView>& views);
-    uint64_t reserved() const { return vertexCapacity + indexCapacity; }
+    uint64_t reserved() const { return vertexCapacity + indexCapacity + bakedCapacity; }
     void validateMap(const render::Texture& source) const;
     wgpu::TextureView uploadMap(const render::Texture& source) const;
     wgpu::TextureView uploadLayers(std::span<const render::Texture> layers) const;
@@ -207,7 +211,7 @@ class ScenePass {
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     std::span<const uint32_t> triangles;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
-    uint64_t vertexCapacity = 0, indexCapacity = 0; // bytes
+    uint64_t vertexCapacity = 0, indexCapacity = 0, bakedCapacity = 0; // bytes
     std::vector<bool> wireframe;
     std::vector<uint32_t> wireOffsets;
     wgpu::Buffer wireIndices;

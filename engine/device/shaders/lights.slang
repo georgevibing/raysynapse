@@ -23,8 +23,17 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     float3 direction=delta*rsqrt(dist2);
     float cosine=dot(s.n,direction);
     if(cosine<=0) return 0;
+#ifdef BAKED_LIGHT
+    // A closed lamp costs nothing beyond this point.
+    uint channel=lightSet[offset+15];
+    float open=channel==0u ? 1. : bakedLamps[channel-1u];
+    if(open<=0) return 0;
+#endif
     float4 power=localRecord(offset+4);
     float weight=1/max(power.w,dist2);
+#ifdef BAKED_LIGHT
+    weight*=open;
+#endif
     // Finite sources end with a smooth quartic window. Unbounded lights
     // retain physical falloff and are included in every depth slice.
     if(point.w>0) weight*=square(saturate(1-square(dist2/point.w)));

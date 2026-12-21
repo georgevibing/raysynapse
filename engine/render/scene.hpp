@@ -1,5 +1,6 @@
 #pragma once
 
+#include "baked.hpp"
 #include "material.hpp"
 #include "texture-format.hpp"
 #include <array>
@@ -120,6 +121,9 @@ struct Scene {
 
     bool packedMotion = false; // Producer stores previous positions in the dynamic tail's COLOR.
     std::vector<ThinFeature> thin; // Empty, or one record per vertex. See thin.hpp.
+    // Baked light in vertex order, drawn with Quality::bakedLight. Vertices past its end are
+    // neutral: no bounce, all of the sky and every lamp. See baked.hpp.
+    std::vector<BakedLight> baked;
 
     void updateWorld() {
         for (auto& n : nodes)
@@ -133,6 +137,16 @@ struct Scene {
         }
     }
 };
+
+namespace detail {
+// Scene::baked for a range of vertices, neutral past its end.
+inline std::vector<BakedLight> bakedRange(const Scene& scene, std::size_t first, std::size_t count) {
+    std::vector<BakedLight> out(count);
+    if (first < scene.baked.size())
+        std::copy_n(scene.baked.data() + first, std::min(count, scene.baked.size() - first), out.begin());
+    return out;
+}
+} // namespace detail
 
 // What the caller appended to a scene, or rewrote in place, since a device last saw it.
 // Arrays may grow and never shrink. Nodes, draws and materials are small and are read

@@ -526,6 +526,24 @@ void transport() {
         gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .outputPass = true,
                                       .diffuseGrid = true, .temporalScale = Scale::percent50});
     }
+    gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .bakedLight = true});
+    rejects([] { gpu::detail::validateQuality({.bakedLight = true}); });
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .bakedLight = true}); });
+    {
+        render::Scene baked;
+        baked.vertices.resize(3);
+        gpu::detail::checkBaked(baked, false); // An empty stream suits every pipeline.
+        baked.baked.resize(2);
+        gpu::detail::checkBaked(baked, true);
+        rejects([&] { gpu::detail::checkBaked(baked, false); });
+        baked.baked[1].sky = -.5f;
+        rejects([&] { gpu::detail::checkBaked(baked, true); });
+        const render::SceneEdit::Range first{0, 1}, both{0, 3};
+        gpu::detail::checkBaked(baked, true, std::span(&first, 1)); // An edit checks what it lists.
+        rejects([&] { gpu::detail::checkBaked(baked, true, std::span(&both, 1)); });
+        baked.baked.assign(4, {});
+        rejects([&] { gpu::detail::checkBaked(baked, true); });
+    }
     rejects([] { gpu::detail::validateQuality({.shadowResolution = 0}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .separateCoverage = true}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .separateCoverage = true});

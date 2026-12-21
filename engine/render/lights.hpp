@@ -22,6 +22,9 @@ struct Light {
     float radius = .01f;
     glm::vec3 direction{0, 0, -1};
     float outer{}, inner{};
+    // Channel of BakedLight::lamps, 0 to 3, that holds the shadows of this light. The renderer
+    // multiplies the light by that share on a pipeline with Quality::bakedLight. -1 for none.
+    int bakedLamp = -1;
     bool operator==(const Light&) const = default;
 };
 
@@ -61,6 +64,8 @@ inline void validate(const Light& light) {
         !(light.radius >= 1.e-4f && light.radius <= 1.e15f) ||
         !std::isfinite(glm::dot(light.direction, light.direction)))
         throw std::invalid_argument("Invalid light, radius, range or intensity");
+    if (light.bakedLamp < -1 || light.bakedLamp > 3)
+        throw std::invalid_argument("Light::bakedLamp must be a channel from 0 to 3, or -1 for none");
     if (light.inner == 0 && light.outer == 0)
         return;
     if (!(glm::dot(light.direction, light.direction) > 1.e-12f && light.inner >= 0 &&
@@ -93,6 +98,7 @@ inline void pack(uint32_t* dest, const Light& l, bool reconstruct = false) {
                                          glm::vec4(axis, cosOuter), glm::vec4(scale, limit, inverse, 0)};
     const auto words = std::bit_cast<std::array<uint32_t, LIGHT>>(light);
     std::copy(words.begin(), words.end(), dest);
+    dest[LIGHT - 1] = uint32_t(l.bakedLamp + 1);
 }
 
 struct Span {

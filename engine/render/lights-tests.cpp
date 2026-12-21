@@ -108,6 +108,8 @@ void negatives() {
     bad({.outer = .01f, .inner = .2f});
     bad({.outer = .2f, .inner = -.1f});
     bad({.outer = 1.e-10f});
+    bad({.bakedLamp = 4});
+    bad({.bakedLamp = -2});
     auto invalid = view;
     invalid.screen.x = 0;
     rejects([&] { assign(invalid, l); });
@@ -575,6 +577,14 @@ int main(int argc, char** argv) {
         require(std::abs(edge - (2 - 2 * std::cos(double(spot.outer)))) < 1.e-7 &&
                     std::abs(inverse * (edge - (2 - 2 * std::cos(double(spot.inner)))) - 1) < 1.e-6,
                 "Reconstructed broad spot must preserve the photometric cone");
+    }
+    { // The channel of a baked shadow fills a word that was always zero.
+        Set set;
+        for (const int channel : {-1, 0, 3}) {
+            const Light lamp{.bakedLamp = channel};
+            set.build(frame(camera, 0), std::span(&lamp, 1));
+            require(set.words()[8 + 15] == uint32_t(channel + 1), "Baked lamp channel");
+        }
     }
     negatives();
     pressure();

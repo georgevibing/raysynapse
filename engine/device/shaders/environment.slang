@@ -3,7 +3,7 @@
 // Screen-space reflection of this pixel in environment units and its confidence. The scene
 // program sets it before environmentLight. See reflections.slang.
 static float4 reflectSpecular=0;
-#ifdef OCCLUSION
+#if defined(OCCLUSION) || defined(BAKED_LIGHT)
 static float3 reflectedVisibility=1.;
 #endif
 #endif
@@ -181,7 +181,7 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     float3 table=envIntegral(atlas,bilinear,invSize,nv,rough,q.rowScale);
     float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
 #ifdef REFLECT
-#ifdef OCCLUSION
+#if defined(OCCLUSION) || defined(BAKED_LIGHT)
     // Darken the distant fallback once. A screen hit already carries its own shading.
     diffuse*=reflectedVisibility;
     specular*=reflectedVisibility;
@@ -212,7 +212,7 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
         float coatRough=max(.1432,rough*.76916);
         float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough,q.rowScale);
         float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0),q);
-#if defined(REFLECT) && defined(OCCLUSION)
+#if defined(REFLECT) && (defined(OCCLUSION) || defined(BAKED_LIGHT))
         reflected*=reflectedVisibility;
 #endif
         envWeights(float3(.04),film.xy,single,multiple);

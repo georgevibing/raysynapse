@@ -17,6 +17,7 @@
 #endif
 #include "terrain.hpp"
 #include "vertex.hpp"
+#include "baked.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
 #include "indirect.hpp"
@@ -1171,6 +1172,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* fogLog() {
     fogText = fogged->describe();
     return fogText.c_str();
 }
+// Baked light: one page draws every shot in order. bakedLog describes them.
+std::unique_ptr<bakedcheck::Check> bakedWall;
+std::string bakedText;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawBaked(int shot) try {
+    if (!bakedWall)
+        bakedWall = std::make_unique<bakedcheck::Check>("/shaders", false);
+    bakedWall->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* bakedLog() {
+    if (!bakedWall)
+        bakedWall = std::make_unique<bakedcheck::Check>("/shaders", false);
+    bakedText = bakedWall->describe();
+    return bakedText.c_str();
+}
 // Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
 std::unique_ptr<reflectcheck::Check> reflected;
 std::string reflectionText;
@@ -1454,6 +1473,7 @@ int main(int argc, char** argv) try {
     const bool bloom = std::ranges::find(args, "--bloom") != args.end();
     const bool temporal = std::ranges::find(args, "--temporal") != args.end();
     const bool vectors = std::ranges::find(args, "--vectors") != args.end();
+    const bool baked = std::ranges::find(args, "--baked") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
@@ -1464,10 +1484,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors ||
-        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors > 1 || (games && !fog))
+                           reflections + vectors + baked ||
+        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1518,6 +1538,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "fog.json") << check.describe();
         std::cout << "fog " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (baked) {
+        bakedcheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "baked.json") << check.describe();
+        std::cout << "baked " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (reflections) {

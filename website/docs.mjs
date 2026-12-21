@@ -32,6 +32,7 @@ const sources = [
   ["Features", "Light", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md", "Soft shade where surfaces meet."],
   ["Features", "Light", "reflections", "Reflections", "docs/reflections.md", "Wet floors and polished metal that mirror the scene."],
   ["Features", "Light", "indirect-light", "Indirect light", "docs/indirect-light.md", "Light that bounces off walls and floors."],
+  ["Features", "Light", "baked-light", "Baked static light", "docs/baked-light.md", "Bounce, sky shade and lamp shadows you work out ahead of time."],
   ["Features", "Light", "local-probes", "Baked room light", "docs/local-probes.md", "Bake the light of a room once and reuse it."],
   ["Features", "Image", "exposure", "Automatic exposure", "docs/exposure.md", "The picture adapts from a dark hall to daylight."],
   ["Features", "Image", "finish", "Bloom and colour", "docs/finish.md", "Glow, tone and the final look of the frame."],

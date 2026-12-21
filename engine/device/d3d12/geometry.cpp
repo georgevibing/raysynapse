@@ -319,6 +319,13 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes.size()), DXGI_FORMAT_R32_UINT};
     vertexCapacity = vertexBytes.size();
     indexCapacity = indexBytes.size();
+    if (layout.bakedLight) {
+        const auto stream = render::detail::bakedRange(scene, 0, scene.vertices.size());
+        const auto bytes = std::as_bytes(std::span(stream));
+        baked = uploader.geometry(bytes, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"Baked light");
+        bakedView = {baked->GetGPUVirtualAddress(), static_cast<UINT>(bytes.size()), sizeof(render::BakedLight)};
+        bakedCapacity = bytes.size();
+    }
     draws = scene.draws;
     instanceRuns = scene.instanceRuns;
     if (layout.hitRecords) {
@@ -421,13 +428,17 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     auto& list = upload.commands();
     const UINT64 serial = context.latest() + 1; // This edit's own submission.
     std::vector<Retired> leaving;
-    Resource nextVertices, nextIndices;
+    Resource nextVertices, nextIndices, nextBaked;
+    const UINT64 bakedBytes = baked ? scene.vertices.size() * sizeof(render::BakedLight) : 0;
     if (vertexBytes > vertexCapacity)
         nextVertices = context.buffer(roomFor(vertexBytes), D3D12_RESOURCE_STATE_COMMON,
                                       D3D12_HEAP_TYPE_DEFAULT, L"Scene vertices");
     if (indexBytes > indexCapacity)
         nextIndices = context.buffer(roomFor(indexBytes), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                      L"Scene indices");
+    if (bakedBytes > bakedCapacity)
+        nextBaked = context.buffer(roomFor(bakedBytes), D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                                   L"Baked light");
     std::vector<Resource> images(textures);
     std::vector<TextureSlot> nextInfo(textureInfo);
     images.resize(scene.textures.size());
@@ -478,8 +489,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
 
     // Record the copies. From here on only std::bad_alloc or a lost device can interrupt.
     const auto fill = [&](Resource& live, Resource& next, UINT64 used, D3D12_RESOURCE_STATES state,
-                          std::span<const render::SceneEdit::Range> ranges, std::span<const std::byte> source,
-                          size_t stride) {
+                          std::span<const render::SceneEdit::Range> ranges, const auto& source, size_t stride) {
         if (ranges.empty() && !next)
             return;
         // Staging below can run out of memory. The live buffer stays in place until it cannot.
@@ -492,13 +502,20 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         }
         for (const auto& r : ranges)
             if (r.count)
-                upload.write(*target.Get(), UINT64(r.first) * stride, source.subspan(r.first * stride, r.count * stride));
+                upload.write(*target.Get(), UINT64(r.first) * stride, std::as_bytes(source(r)));
         transition(list, *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, state);
     };
     fill(vertices, nextVertices, vertexUsed, vertexState, change.vertices,
-         std::as_bytes(std::span(scene.vertices)), sizeof(Vertex));
-    fill(indices, nextIndices, indexUsed, indexState, change.indices, std::as_bytes(std::span(scene.indices)),
-         sizeof(uint32_t));
+         [&](auto r) { return std::span(scene.vertices).subspan(r.first, r.count); }, sizeof(Vertex));
+    fill(indices, nextIndices, indexUsed, indexState, change.indices,
+         [&](auto r) { return std::span(scene.indices).subspan(r.first, r.count); }, sizeof(uint32_t));
+    if (baked) {
+        std::vector<render::BakedLight> stream; // The write copies it before the next range.
+        fill(baked, nextBaked, bakedView.SizeInBytes, vertexState, change.vertices, [&](auto r) {
+            stream = render::detail::bakedRange(scene, r.first, r.count);
+            return std::span<const render::BakedLight>(stream);
+        }, sizeof(render::BakedLight));
+    }
     leaving.reserve(leaving.size() + 8 + upload.pending());
     const auto adopt = [&](Resource& live, Resource& next) {
         if (!next)
@@ -509,10 +526,15 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     };
     adopt(vertices, nextVertices);
     adopt(indices, nextIndices);
+    adopt(baked, nextBaked);
     vertexCapacity = vertices->GetDesc().Width;
     indexCapacity = indices->GetDesc().Width;
     vbv = {vertices->GetGPUVirtualAddress(), static_cast<UINT>(vertexBytes), sizeof(Vertex)};
     ibv = {indices->GetGPUVirtualAddress(), static_cast<UINT>(indexBytes), DXGI_FORMAT_R32_UINT};
+    if (baked) {
+        bakedCapacity = baked->GetDesc().Width;
+        bakedView = {baked->GetGPUVirtualAddress(), static_cast<UINT>(bakedBytes), sizeof(render::BakedLight)};
+    }
     result.uploaded = upload.staged();
     auto batch = upload.detach();
     if (context.submit(*batch->list.Get()) != serial)

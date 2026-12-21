@@ -117,6 +117,13 @@ inline StaticRange appendStatic(Scene& host, Scene&& attachment, int parent = -1
         host.thin.resize(attachment.thin.empty() ? count : host.vertices.size());
         host.thin.insert(host.thin.end(), attachment.thin.begin(), attachment.thin.end());
     }
+    if (!host.baked.empty() || !attachment.baked.empty()) {
+        if (host.baked.size() > host.vertices.size() || attachment.baked.size() > attachment.vertices.size())
+            throw std::invalid_argument("Scene::baked has more entries than vertices");
+        host.baked.reserve(host.vertices.size() + attachment.baked.size());
+        host.baked.resize(host.vertices.size()); // Fill a short stream before the attachment's.
+        host.baked.insert(host.baked.end(), attachment.baked.begin(), attachment.baked.end());
+    }
     for (auto& node : attachment.nodes)
         node.parent = node.parent < 0 ? parent : node.parent + static_cast<int>(r.firstNode);
     for (auto& draw : attachment.draws) {

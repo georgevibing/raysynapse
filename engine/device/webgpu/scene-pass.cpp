@@ -156,16 +156,30 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                                 .attributeCount = std::size(attributes),
                                 .attributes = attributes};
 
-    // Slang reserves the two explicit TEXCOORD locations first. The
-    // remaining members of Input follow position in the free locations.
-    if (program.thin)
-        for (size_t i = 1; i < std::size(attributes); ++i)
-            attributes[i].shaderLocation += 2;
+    // Slang reserves the explicit TEXCOORD locations first: widths in 1 and 2, baked light in
+    // 3 to 5. The remaining members of Input follow position in the free locations.
+    for (uint32_t i = 1, next = 1; i < std::size(attributes); ++i, ++next) {
+        if (program.thin && next == 1)
+            next = 3;
+        if (program.bakedLight && next == 3)
+            next = 6;
+        attributes[i].shaderLocation = next;
+    }
     const VertexAttribute widths[] = {
         {.format = VertexFormat::Float32x4, .offset = 0, .shaderLocation = 1},
         {.format = VertexFormat::Float32x4, .offset = 16, .shaderLocation = 2}};
-    const VertexBufferLayout streams[]{vertices, {.stepMode = VertexStepMode::Vertex,
-        .arrayStride = sizeof(render::ThinFeature), .attributeCount = std::size(widths), .attributes = widths}};
+    const VertexAttribute light[] = {
+        {.format = VertexFormat::Uint32, .offset = offsetof(render::BakedLight, bounce), .shaderLocation = 3},
+        {.format = VertexFormat::Unorm8x4, .offset = offsetof(render::BakedLight, lamps), .shaderLocation = 4},
+        {.format = VertexFormat::Float32, .offset = offsetof(render::BakedLight, sky), .shaderLocation = 5}};
+    std::array<VertexBufferLayout, 3> streams{vertices};
+    size_t streamCount = 1;
+    if (program.bakedLight)
+        streams[streamCount++] = {.stepMode = VertexStepMode::Vertex, .arrayStride = sizeof(render::BakedLight),
+                                  .attributeCount = std::size(light), .attributes = light};
+    if (program.thin)
+        streams[streamCount++] = {.stepMode = VertexStepMode::Vertex, .arrayStride = sizeof(render::ThinFeature),
+                                  .attributeCount = std::size(widths), .attributes = widths};
     const bool post = program.fullscreen;
     DepthStencilState depth{.format = DEPTH,
                             .depthWriteEnabled = !transparent,
@@ -226,8 +240,8 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                    .entryPoint = program.vs,
                    .constantCount = constants ? 1u : 0u,
                    .constants = constants,
-                   .bufferCount = post ? 0u : program.thin ? 2u : 1u,
-                   .buffers = post ? nullptr : streams},
+                   .bufferCount = post ? 0u : streamCount,
+                   .buffers = post ? nullptr : streams.data()},
         .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,
                       .frontFace = FrontFace::CCW,
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
@@ -256,7 +270,7 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
                       program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
-                      program.emitterPass, program.thin, program.splitCoverage},
+                      program.emitterPass, program.thin, program.splitCoverage, program.bakedLight},
                      transparent, bothSides, lines);
     };
     ++*pending;
@@ -430,6 +444,12 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
     indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, triangles.size_bytes(), triangles.data());
     vertexCount = scene.vertices.size();
     vertexCapacity = vertices.GetSize();
+    if (bakedLight) {
+        const auto stream = render::detail::bakedRange(scene, 0, vertexCount);
+        baked = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, stream.size() * sizeof(render::BakedLight),
+                       stream.data());
+        bakedCapacity = baked.GetSize();
+    }
     indexCapacity = indices.GetSize();
     std::vector<TextureView> views(scene.textures.size());
 
@@ -549,7 +569,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
 
     Growth result;
     CommandEncoder encoder;
-    std::array<Buffer, 2> old;
+    std::array<Buffer, 3> old;
     const auto grow = [&](Buffer& held, uint64_t& capacity, uint64_t used, uint64_t need, BufferUsage type, Buffer& retired) {
         if (need <= capacity)
             return;
@@ -568,6 +588,9 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     };
     grow(vertices, vertexCapacity, uint64_t(vertexCount) * sizeof(Vertex), vertexBytes, BufferUsage::Vertex, old[0]);
     grow(indices, indexCapacity, uint64_t(oldIndices) * sizeof(uint32_t), indexBytes, BufferUsage::Index, old[1]);
+    if (baked)
+        grow(baked, bakedCapacity, uint64_t(vertexCount) * sizeof(render::BakedLight),
+             uint64_t(scene.vertices.size()) * sizeof(render::BakedLight), BufferUsage::Vertex, old[2]);
     if (encoder) {
         const auto commands = encoder.Finish();
         queue.Submit(1, &commands);
@@ -582,6 +605,12 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
             queue.WriteBuffer(vertices, uint64_t(r.first) * sizeof(Vertex), scene.vertices.data() + r.first,
                               size_t(r.count) * sizeof(Vertex));
             result.uploaded += uint64_t(r.count) * sizeof(Vertex);
+            if (baked) {
+                const auto stream = render::detail::bakedRange(scene, r.first, r.count);
+                const size_t bytes = stream.size() * sizeof(render::BakedLight);
+                queue.WriteBuffer(baked, uint64_t(r.first) * sizeof(render::BakedLight), stream.data(), bytes);
+                result.uploaded += bytes;
+            }
         }
     for (const auto r : change.indices)
         if (r.count) {
@@ -662,6 +691,8 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
                      const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
                      std::span<const render::Draw> ranges, const Buffer* split) const {
     pass.SetVertexBuffer(0, vertices);
+    if (baked) // Only camera programs read it.
+        pass.SetVertexBuffer(1, baked);
     pass.SetIndexBuffer(split && *split ? *split : indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
     gpu::FrameStats::encode(

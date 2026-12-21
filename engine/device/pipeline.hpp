@@ -253,6 +253,10 @@ struct Quality {
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
+    // Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share
+    // of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by
+    // the caller. 12 bytes a vertex. Stage engine_stage_baked_light last. See docs/baked-light.md.
+    bool bakedLight = false;
     // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
     TemporalScale temporalScale = TemporalScale::off;
     // output limits storage, surface also integrates coverage on stationary views.
@@ -757,6 +761,7 @@ class Pipeline final {
     std::optional<RasterProfile> spareRaster;
     void switchRaster();
     size_t bendSize{};
+    bool bakedLight = false;
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
     bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.

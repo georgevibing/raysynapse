@@ -92,6 +92,10 @@ struct Varying {
 #ifdef SURFACE_SAMPLES
     nointerpolation uint leadingVertex : TEXCOORD10;
 #endif
+#ifdef BAKED_LIGHT
+    float4 baked : TEXCOORD11; // Bounce and the share of the sky. See baked.slang.
+    float4 lamps : TEXCOORD12;
+#endif
 #endif
 };
 

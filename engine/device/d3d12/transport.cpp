@@ -263,6 +263,24 @@ struct TransportStates {
         motion.DestBlendAlpha = D3D12_BLEND_ONE;
         return desc;
     }
+    // Vertex streams of a camera program: the scene, thin widths in slot 1, baked light in slot 2.
+    static std::vector<D3D12_INPUT_ELEMENT_DESC> streams(const D3D12_INPUT_LAYOUT_DESC& scene, bool widths,
+                                                         bool bakedLight) {
+        std::vector<D3D12_INPUT_ELEMENT_DESC> out(scene.pInputElementDescs,
+                                                  scene.pInputElementDescs + scene.NumElements);
+        const auto add = [&](UINT id, DXGI_FORMAT format, UINT slot, UINT offset) {
+            out.push_back({"TEXCOORD", id, format, slot, offset, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
+        };
+        if (widths)
+            for (UINT axis = 0; axis < 2; ++axis)
+                add(1 + axis, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, axis * 16);
+        if (bakedLight) {
+            add(3, DXGI_FORMAT_R32_UINT, 2, offsetof(render::BakedLight, bounce));
+            add(4, DXGI_FORMAT_R8G8B8A8_UNORM, 2, offsetof(render::BakedLight, lamps));
+            add(5, DXGI_FORMAT_R32_FLOAT, 2, offsetof(render::BakedLight, sky));
+        }
+        return out;
+    }
     void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality, bool hasThin = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
@@ -274,8 +292,12 @@ struct TransportStates {
         if (reflect)
             reflectTable = fogVolume + 1;
         // Only camera pixel shaders read the diffuse grid. Keep the original
-        // binaries for unreserved profiles and every other pass.
-        const std::string grid = quality.diffuseGrid && physical && !trace && !quality.indirectSurfaces ? "grid-" : "";
+        // binaries for unreserved profiles and every other pass. Baked light also has its own
+        // camera vertex programs.
+        const bool bakedLight = quality.bakedLight;
+        const std::string variant =
+            bakedLight ? "baked-"
+            : quality.diffuseGrid && physical && !trace && !quality.indirectSurfaces ? "grid-" : "";
         const auto pixel = [&](const std::string& name, const std::string& prefix = {}) {
             return dir / (prefix + (sky ? "atmosphere-" : physical ? "physical-" : "") + name + "-ps.dxil");
         };
@@ -283,27 +305,29 @@ struct TransportStates {
         const std::string scene = std::string(quality.indirectSurfaces ? "indirect-" : "") +
                                   (quality.ambientOcclusion ? "occlusion-" : "") +
                                   (trace ? "ray" : pages ? detail::pageProgram(quality) : "scene");
-        const auto vertex = quality.differentialMotion      ? "physical-motion-scene-vs.dxil"
+        const auto vertex = bakedLight                      ? "baked-physical-scene-vs.dxil"
+                            : quality.differentialMotion    ? "physical-motion-scene-vs.dxil"
                             : quality.directionalRefinement ? "pages-scene-vs.dxil"
                             : physical                      ? "physical-scene-vs.dxil"
                                                             : "scene-vs.dxil";
         const auto passName = quality.differentialMotion ? "motion-" + scene : scene;
-        const Shader vs(dir / vertex), ps(pixel(passName, grid));
+        const Shader vs(dir / vertex), ps(pixel(passName, variant));
         std::optional<Shader> coverage, filter, featureVertex;
         if (hasThin) {
-            featureVertex.emplace(dir / (quality.differentialMotion ? "physical-thin-motion-vs.dxil"
+            featureVertex.emplace(dir / (bakedLight ? "baked-physical-thin-vs.dxil"
+                                         : quality.differentialMotion ? "physical-thin-motion-vs.dxil"
                                          : quality.directionalRefinement ? "physical-thin-pages-vs.dxil"
                                                                          : "physical-thin-vs.dxil"));
             thin.emplace();
         }
         if (quality.jointFiltering) {
-            filter.emplace(pixel("joint", grid));
+            filter.emplace(pixel("joint", variant));
             integrated.emplace();
         }
         if (quality.separateCoverage)
             alternate.emplace();
         if (quality.sampleCutouts) {
-            coverage.emplace(pixel("coverage-" + scene, grid));
+            coverage.emplace(pixel("coverage-" + scene, variant));
             masked.emplace();
         }
         if (quality.layerInspection) {
@@ -311,8 +335,12 @@ struct TransportStates {
             if (coverage)
                 maskedLayers.emplace();
         }
+        const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
+        const auto layout = streams(sceneLayout, false, bakedLight), wideLayout = streams(sceneLayout, true, bakedLight);
+        const D3D12_INPUT_LAYOUT_DESC cameraLayout{layout.data(), UINT(layout.size())};
         for (size_t side = 0; side < 2; ++side) {
             auto desc = graphics(mesh.Get(), vs, ps.code(), side != 0);
+            desc.InputLayout = cameraLayout;
             desc.NumRenderTargets = 2;
             desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
             desc.SampleDesc.Count = samples;
@@ -323,12 +351,7 @@ struct TransportStates {
             if (featureVertex) {
                 auto support = desc;
                 support.VS = featureVertex->code();
-                std::vector<D3D12_INPUT_ELEMENT_DESC> layout(desc.InputLayout.pInputElementDescs,
-                    desc.InputLayout.pInputElementDescs + desc.InputLayout.NumElements);
-                for (UINT axis = 0; axis < 2; ++axis)
-                    layout.push_back({"TEXCOORD", 1 + axis, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, axis * 16,
-                                      D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0});
-                support.InputLayout = {layout.data(), UINT(layout.size())};
+                support.InputLayout = {wideLayout.data(), UINT(wideLayout.size())};
                 support.BlendState.IndependentBlendEnable = TRUE;
                 support.BlendState.RenderTarget[0].BlendEnable = TRUE;
                 auto& hdr = support.BlendState.RenderTarget[0];
@@ -390,8 +413,10 @@ struct TransportStates {
             }
         }
         for (const auto& name : quality.shaders) {
-            const auto program = [&](const char* pass, const std::string& prefix = {}) {
-                return Shader(dir / (prefix + detail::materialProgram(name, pass) + ".dxil"));
+            const auto program = [&](const char* pass, const std::string& prefix = {}, bool vertexStage = false) {
+                const auto file = vertexStage ? detail::materialVertexProgram(name, pass)
+                                              : detail::materialProgram(name, pass);
+                return Shader(dir / (prefix + file + ".dxil"));
             };
             auto& host = hosts.emplace_back();
             // A host shader staged with VERTEX moves vertices in every pass that draws it.
@@ -399,7 +424,9 @@ struct TransportStates {
             const auto vertexProgram = [&](const char* pass, const char* stock) {
                 return dir / (moves ? detail::materialVertexProgram(name, pass) + ".dxil" : stock);
             };
-            const std::optional<Shader> cameraVs = moves ? std::optional<Shader>(vertexProgram("scene", "")) : std::nullopt;
+            std::optional<Shader> cameraVs;
+            if (moves)
+                cameraVs.emplace(program("scene", bakedLight ? "baked-" : "", true));
             const Shader& surfaceVs = cameraVs ? *cameraVs : vs;
             // The terrain layer program has no occlusion variant: layered ground is drawn
             // without darkening, and still occludes through its depth.
@@ -407,8 +434,8 @@ struct TransportStates {
                                                 ? "occlusion-" : "") + (pages ? detail::pageProgram(quality) : "scene");
             // The shared reflection and dual-atlas branches change the generated DXIL
             // even when idle. Prepare the plain program too if strength can drop to zero.
-            const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && !quality.diffuseGrid;
-            const auto prefix = plain && !quality.screenReflections ? "plain-" : grid;
+            const bool plain = !quality.probeEnvironment && !quality.indirectSurfaces && variant.empty();
+            const auto prefix = plain && !quality.screenReflections ? "plain-" : variant;
             const Shader surface(program(camera.c_str(), prefix)), sunVs(vertexProgram("light", "light-vs.dxil")),
                 sun(program("light"));
             std::optional<Shader> unreflected;
@@ -420,6 +447,7 @@ struct TransportStates {
                 host.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
                 auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
+                desc.InputLayout = cameraLayout;
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 desc.SampleDesc.Count = samples;
@@ -476,11 +504,12 @@ struct TransportStates {
             // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
             // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
-            const Shader surface(dir / (grid + "lobes-" + lobePass + "-ps.dxil"));
+            const Shader surface(dir / (variant + "lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
                 lobed.layers.emplace();
             for (size_t side = 0; side < 2; ++side) {
                 auto desc = graphics(mesh.Get(), vs, surface.code(), side != 0);
+                desc.InputLayout = cameraLayout;
                 desc.NumRenderTargets = 2;
                 desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
                 desc.SampleDesc.Count = samples;
@@ -747,6 +776,7 @@ struct Pipeline::Impl {
         reverse = quality.reversedDepth;
         temporalHistory = quality.temporalHistory;
         primary.profile = {quality.sceneSamples, quality.shadowResolution};
+        detail::checkBaked(scene, quality.bakedLight);
         const bool hasThin = thin.prepare(scene, quality);
         if (hasThin) {
             std::vector<render::ThinFeature> packed;
@@ -820,7 +850,8 @@ struct Pipeline::Impl {
         const auto lobeMaps = quality.lobes ? render::bindLobeMaps(scene) : std::vector<render::LobeMaps>{};
         geometry.compression.forceUncompressed = config.forceUncompressedTextures;
         geometry.upload(context, heap, scene, bindings,
-                        {.reserved = firstMaterial, .hitRecords = trace, .lobes = lobeMaps});
+                        {.reserved = firstMaterial, .hitRecords = trace, .bakedLight = quality.bakedLight,
+                         .lobes = lobeMaps});
         if (terrainHost >= 0) {
             terrainLayers.create(context, geometry.compression, terrainLayers.base);
             terrainLayers.views(*context.gpu.Get(), heap);
@@ -1155,7 +1186,8 @@ struct Pipeline::Impl {
         UINT64 retiring = 0;
         for (const auto& item : geometry.retired)
             retiring += item.bytes;
-        return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity, retiring, skins.reserved(),
+        return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity + geometry.bakedCapacity, retiring,
+                skins.reserved(),
                 result.grew};
     }
     void replaceMaps(std::span<const MaterialMap> maps) {
