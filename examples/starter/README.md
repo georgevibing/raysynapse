@@ -151,7 +151,7 @@ This was checked in Chromium from a subfolder of a plain local server, with `.wa
 
 A browser without WebGPU gets an explanation before anything large downloads. It names what to do in that browser. Add `"download": "https://…"` to `raysynapse.json` to show a link to your Windows build there.
 
-The page [starts with a quality that fits the device](../../docs/devices.md#what-the-page-does-on-any-device), lowers it when the first seconds are slow and lets the player choose in a box at the top right. On a touch screen a finger on the left half moves the character and a tap presses Space. It ran in Chromium, Edge and Firefox on one Windows computer, and touch was emulated. [Devices and browsers](../../docs/devices.md) has the list and the steps to check another device.
+The page [starts with a quality that fits the device](../../docs/devices.md#what-the-page-does-on-any-device), lowers it when frames keep coming late and lets the player choose in a box at the top right. On a touch screen a finger on the left half moves the character and a tap presses Space. It ran in Chromium, Edge and Firefox on one Windows computer, and touch was emulated. [Devices and browsers](../../docs/devices.md) has the list and the steps to check another device.
 
 ## The renderer is pinned
 

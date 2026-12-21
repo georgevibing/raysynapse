@@ -32,7 +32,9 @@ The pixel budget keeps the viewport shape. The starter selects shadows and bloom
 
 The [browser policy](../examples/starter/template/host/web/support.js) starts at Low on software graphics, a weak or mobile device or touch as the main pointer. Otherwise the adapter's texture and buffer limits choose Low, Medium or High.
 
-Auto skips 45 frames and measures the next 90. A median interval over 25 ms lowers the preset one step and repeats the check. It stops at Low or once the frame time fits. It remembers reductions per game. Manually choose a tier to keep it fixed.
+Auto aims at 60 frames a second. It skips 45 frames, then looks at 90 at a time. A group misses when more than 5% of its frames take longer than 25 ms, which is one and a half refreshes of a 60 Hz display. Auto goes one step lower at once if the middle frame is that slow, and otherwise after two groups in a row miss. It then measures again.
+
+Auto keeps watching while you play. Once a preset has held, three groups in a row must miss before it steps down. One busy moment changes nothing, but a crowd that stays or a device that slows as it warms up does. It never goes up by itself and remembers reductions per game. Choose a tier by hand to keep it fixed.
 
 ### Read and force the choice
 
@@ -77,7 +79,7 @@ On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape
 ## When it fails
 
 - **The page shows recovery steps in place of the game.** WebGPU, an adapter or a device is missing, and the page stops before it downloads the game. Use a supported browser and adapter.
-- **Auto lowered the quality.** The median frame interval was over 25 ms. Choose a tier by hand, or open the page with `?quality=high`, to keep it fixed.
+- **Auto lowered the quality.** More than 5% of the frames took longer than 25 ms. The page says which preset it chose and why. Choose a tier by hand, or open the page with `?quality=high`, to keep it fixed.
 - **Windows Auto picked a lower tier than you expected.** Auto reads free local memory, not the card's total, and an unavailable reading selects Medium. Press **F8** or start with `--quality high`.
 - **Turn Auto off.** Choose a tier in the box, press F6 to F8, or pass `?quality=` or `--quality`.
 

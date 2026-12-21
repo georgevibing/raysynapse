@@ -91,14 +91,17 @@ export async function check(env) {
   return { ok: true, adapter, device, slow: adapter.info?.isFallbackAdapter === true, title: '', steps: [] };
 }
 
-// Decide from measured frame times whether to lower the quality. Give frame() the
-// milliseconds between two frames. After the first frames it looks at the next `count` and
-// answers { preset, median } when the middle one was slower than `slow` milliseconds, then
-// measures the lower preset the same way. Once a preset holds, or at low, it stops for good.
-// It never raises the quality, so it cannot go back and forth.
-export function tuner(preset, { warm = 45, count = 90, slow = 25 } = {}) {
+// Decide from measured frame times whether to lower the quality. The aim is 60 frames a second:
+// at most `share` of the frames may take longer than `slow` milliseconds, one and a half refreshes
+// of a 60 Hz display. Give frame() the milliseconds between two frames. After the first `warm`
+// frames it judges `count` at a time and answers { preset, median, late } when the preset misses:
+// at once when the middle frame is slow, and when two groups in a row have too many late frames.
+// Once a preset has held, three groups in a row must miss, so one busy moment changes nothing but
+// a crowd that stays or a device that grows warm does. It never raises the quality, so it cannot
+// go back and forth.
+export function tuner(preset, { warm = 45, count = 90, slow = 25, share = 0.05 } = {}) {
   const order = ['low', 'medium', 'high'];
-  let skip = warm, times = [], done = order.indexOf(preset) <= 0;
+  let skip = warm, times = [], missed = 0, held = false, done = order.indexOf(preset) <= 0;
   return {
     frame(milliseconds) {
       if (done) return null;
@@ -106,17 +109,22 @@ export function tuner(preset, { warm = 45, count = 90, slow = 25 } = {}) {
         // The tab was hidden or the renderer restarted. Start the count again.
         skip = warm;
         times = [];
+        missed = 0;
         return null;
       }
       if (skip > 0) return --skip, null;
       if (times.push(milliseconds) < count) return null;
       const median = times.sort((a, b) => a - b)[count >> 1];
-      skip = warm;
+      const late = times.filter((ms) => ms > slow).length / count;
       times = [];
-      if (median <= slow) return (done = true), null;
+      if (late <= share) return (missed = 0), (held = true), null;
+      if (++missed < (held ? 3 : median > slow ? 1 : 2)) return null;
       preset = order[order.indexOf(preset) - 1];
       done = preset === 'low';
-      return { preset, median };
+      skip = warm;
+      missed = 0;
+      held = false;
+      return { preset, median, late };
     },
     stop() {
       done = true;

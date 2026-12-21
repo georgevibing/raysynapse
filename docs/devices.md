@@ -21,7 +21,7 @@ Touch was tried with emulated fingers only. [How it works](engineering/how-it-wo
 
 - **It checks before it downloads.** The page asks the browser for WebGPU, a graphics adapter and a device. If one is missing it says which and what to do, and downloads nothing large. The renderer asks only for the limits every WebGPU device has and no optional feature, so a device that starts has what the starter needs.
 - **It guesses a quality.** The address takes priority over a setting saved by the player. Otherwise [Auto](reach.md#how-the-start-is-chosen) uses adapter limits and device information. It can reuse a lower automatic result saved for this game.
-- **It measures the guess.** If the first seconds are slow, it goes one step lower, tells the player and measures again. It never goes up by itself, so it cannot go back and forth. A quality from the address or from the player is never changed.
+- **It measures the guess.** If more than one frame in twenty comes too late for 60 frames a second, it goes one step lower, tells the player and measures again. It keeps watching during play. It never goes up by itself, so it cannot go back and forth. A quality from the address or from the player is never changed.
 - **The player decides.** Choose Auto, High, Medium or Low at the top right. Auto clears both the saved choice and any earlier measurement.
 - **Touch.** The stick holds W, A, S and D, and a second finger presses Space.
 
@@ -67,7 +67,6 @@ node ../raysynapse/examples/starter/review/reach.mjs out/web/player ../reach chr
 
 - **Adapter limits are a guess.** They describe what the browser can allocate and predict frame time poorly on some machines, so check the first seconds of play and the busiest part of the game.
 - **A slow display looks like a slow device.** On a display that refreshes fewer than 40 times a second the page ends at low.
-- **Only the first seconds are measured.** A game that becomes heavy later is not lowered.
 - **Touch covers movement, look and Space.** There are no on-screen buttons for 1, 2, 3 or the free camera.
 - **Not tried.** A phone held upright, a small screen and a browser that loses the graphics device in the background.
 
@@ -76,7 +75,7 @@ node ../raysynapse/examples/starter/review/reach.mjs out/web/player ../reach chr
 - **A message shows in place of the game.** It names what is missing: WebGPU, an adapter or a device, and what to do in that browser. Send its text with the check.
 - **"no graphics adapter is available" in a test run.** Firefox without a window cannot reach the graphics card. Set `REACH_HEADED=1`.
 - **"cannot show 3D graphics with WebGPU".** The browser has no WebGPU. Try another browser.
-- **A line says the quality was lowered.** The first seconds were slow, or the display is slow. The player can raise it in the box.
+- **A line says the quality was lowered.** Frames came late for a few seconds, or the display is slow. The player can raise it in the box.
 - **`state` is `failed`.** The reason is in `error`. Send the whole line.
 
 [How it works](engineering/how-it-works.md#devices-and-browsers)
