@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Switch presets on Windows without spare images
+
+21 December 2026 · P4.1 · Starter · RTX 4090, Windows D3D12
+
+**Outcome.** [`Pipeline::selectViews`](lighting-motion.md) was written on a Mac and its D3D12 side had not run. It now has. Each preset holds only its own images, the picture stays and the two higher presets draw faster.
+
+| Check, `8b86b54` against `ed06319`, 1920 × 1080 [tier replay](../examples/starter/README.md#replay-tier-changes) | Result |
+|---|---|
+| D3D12 debug layer through all switches, replay and `kit-check --options` | 0 messages |
+| Images held at Low / Medium / High | 208.3 MB each → 80.2 / 84.1 / 124.4 MB |
+| GPU median at Low / Medium / High, last of three alternating runs | 0.368 / 0.529 / 0.757 → 0.366 / 0.470 / 0.711 ms |
+| Frame that switches, CPU, cycling a preset every frame | 0.8–1.9 → 1.1–5.6 ms, one at 11.4 ms |
+| Low, 19 sampled frames | Byte-identical |
+| Medium and High, 48 sampled frames | At most three codes, at most 6 pixels over two |
+| Cycling presets, 34 frames | At most four codes, at most 11 pixels over two |
+| [Feature pairs](../examples/kit-check/README.md#raster-options) | 33 allowed and 1 refused on each player |
+
+**Limits.** A switch now creates images, so its frame costs a few milliseconds more. The builds also differ by the baked light change, which the starter does not use.
+
 ## Bake bounce and lamp shadows
 
 21 December 2026 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
