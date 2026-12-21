@@ -475,9 +475,12 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef RECONSTRUCTION
     [branch] if(sharedResolve) {
         Reconstruction sample=reconstruct(position.xy,pixel,value,mv);
-        nextDetail[detailIndex(int2(position.xy),frame.reserved[2].zw)]=packDetail(sample.detail);
-        [branch] if(frame.finishBloom.w>=12.) value=supersample(sample,position.xy);
-        else value=sample.color;
+        [branch] if(frame.finishBloom.w>=28.) value=integrate(sample,position.xy);
+        else {
+            nextDetail[detailIndex(int2(position.xy),frame.reserved[2].zw)]=packDetail(sample.detail);
+            [branch] if(frame.finishBloom.w>=12.) value=supersample(sample,position.xy);
+            else value=sample.color;
+        }
         storedDepth=sample.depth;
         historyWeight=sample.weight;
 #ifdef ATMOSPHERE

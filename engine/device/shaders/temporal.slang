@@ -140,6 +140,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // resolution. A ridge need not be visible in either texel. Follow
     // the same rear plane for the fine grid only while all motion agrees.
     result.anchor=coherent && valid ? float2(backDepth,backNow) : float2(0.);
+    if(frame.finishBloom.w>=28.) return result;
     float2 oldUV=uv+travel;
     if(!valid || frame.temporal.x<=0 || any(oldUV<0) || any(oldUV>=1)) return result;
 
@@ -281,4 +282,96 @@ float3 supersample(Reconstruction r,float2 pixel) {
         sum+=value;
     }
     return sum*.25;
+}
+
+// The stationary grid visits a different point in each phase. Bin each
+// raster sample into exactly one display pixel. Each of the four records
+// keeps its own surface key, mean and count. The count divided by the sum
+// is that surface's measured area over all phases, including phases when
+// the foreground hid a different surface.
+float3 integrate(inout Reconstruction r,float2 pixel) {
+    float2 size=frame.reserved[2].zw;
+    float2 extent=frame.screen.xy;
+    float2 lower=(floor(pixel)/size+frame.jitter.xy)*extent;
+    float2 upper=lower+extent/size;
+    uint parent=detailIndex(int2(pixel),size);
+    uint start=uint(size.x)*uint(size.y)+parent*4u;
+    uint2 packed=uint2(0);
+    uint4 counts=uint4(0);
+    uint4 keys=uint4(0);
+    float3 means[4];
+    float gain=1.;
+#ifdef LINEAR_OUTPUT
+    gain=abs(frame.temporal.w);
+#endif
+    bool warm=frame.temporal.x>0.;
+    if(warm) packed=priorDetail[parent];
+    [unroll] for(int i=0;i<4;++i) {
+        counts[i]=(packed[i/2]>>uint((i%2)*16))&65535u;
+        uint2 tap=uint2(0);
+        if(counts[i]>0u) tap=priorDetail[start+uint(i)];
+        keys[i]=tap.y>>16u;
+        means[i]=unpackDetail(tap).rgb*gain;
+    }
+    uint observed=0u;
+#ifdef FOUR_SAMPLES
+    [unroll] for(int k=0;k<4;++k) {
+        float2 offset=k==0 ? float2(3,1) : k==1 ? float2(7,3) : k==2 ? float2(1,5) : float2(5,7);
+        offset*=.125;
+#else
+    {
+        float2 offset=float2(.5);
+#endif
+        int2 p=int2(ceil(lower-offset));
+        if(all(p>=0) && all(p<int2(extent)) && all(float2(p)+offset<upper)) {
+#ifdef FOUR_SAMPLES
+            float4 texel=sceneColor.Load(p,k);
+            float4 mv=motion.Load(p,k);
+#else
+            float4 texel=sceneColor.Load(int3(p,0));
+            float4 mv=motion.Load(int3(p,0));
+#endif
+            if(mv.z!=0. || (mv.w==0. && texel.a==0.)) {
+                uint id=mv.w==0. ? 0u : f32tof16(texel.a);
+                int slot=0;
+                [unroll] for(int j=1;j<4;++j)
+                    if(counts[j]<counts[slot]) slot=j;
+                [unroll] for(int j=0;j<4;++j)
+                    if(counts[j]!=0u && keys[j]==id) slot=j;
+                float3 rgb=sceneUnits(texel.rgb);
+#ifndef ATMOSPHERE
+                if(id==0u) rgb=frame.clear.rgb;
+#endif
+                if(keys[slot]!=id) {
+                    keys[slot]=id;
+                    counts[slot]=0u;
+                }
+                ++counts[slot];
+                means[slot]+=(rgb-means[slot])/float(counts[slot]);
+                ++observed;
+            }
+        }
+    }
+    float3 sum=0.;
+    uint total=0u;
+    [unroll] for(int i=0;i<4;++i) {
+        total+=counts[i];
+        sum+=means[i]*float(counts[i]);
+        uint2 value=packDetail(float4(means[i],0.));
+        value.y|=keys[i]<<16u;
+        nextDetail[start+uint(i)]=value;
+    }
+#ifdef ATMOSPHERE
+    if(total>0u) {
+        uint empty=0u;
+        [unroll] for(int i=0;i<4;++i)
+            if(keys[i]==0u) empty+=counts[i];
+        r.sky=float(empty)/float(total);
+    }
+#endif
+    if(total>=1024u) counts=(counts+1u)>>1u;
+    nextDetail[parent]=uint2(counts.x|(counts.y<<16u),counts.z|(counts.w<<16u));
+    if(total==0u) return r.color;
+    r.weight=1.-float(observed)/float(total);
+    return sum/float(total);
 }

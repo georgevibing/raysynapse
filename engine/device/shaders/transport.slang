@@ -2,6 +2,11 @@
 #if defined(PHOTOMETRIC) && !defined(RAY) && !defined(ATMOSPHERE) && !defined(PLAIN_MATERIAL)
 #define REFLECT 1
 #endif
+// Host materials can animate at fixed geometry. They keep the ordinary
+// motion path and the existing material interface, including the plain PS.
+#if !defined(MATERIAL) && !defined(RAY)
+#define SURFACE_SAMPLES 1
+#endif
 #include "mesh.slang"
 #ifdef ATMOSPHERE
 #include "atmosphere.slang"
@@ -256,8 +261,14 @@ float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30))
 static const bool emitterPass = true;
 #endif
 
+#ifdef SURFACE_SAMPLES
+Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID) {
+    Varying o=vertex(v,id,frame.vp);
+    o.leadingVertex=vertexIndex;
+#else
 Varying vsScene(Input v,uint id:SV_InstanceID) {
     Varying o=vertex(v,id,frame.vp);
+#endif
     // The photometric path shares this vertex entry with standard raster.
     // Enlarge only the support of a declared small emitter. Leave clip Z
     // and W alone so the rasterizer still tests the surface against depth.
@@ -779,5 +790,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // surface for the next. Blending clears xyz to zero and never seeds one.
     if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.))
         o.motion.xyz=float3(0.,0.,-1.);
+#ifdef SURFACE_SAMPLES
+    // The main opaque draw is also the input pass for the temporal resolve.
+    // Store a positive normal half in the otherwise unused coverage lane.
+    // The provoking vertex works on both APIs, including indexed WebGPU.
+    if(frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0.) {
+        uint key=(i.id*2654435761u)^(i.leadingVertex*2246822519u);
+        key^=key>>16u;
+        o.hdr.a=f16tof32(1024u+key%30720u);
+    }
+#endif
     return o;
 }

@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "receiverHistory", "fog", "textureFormats", "temporal", "internalSize"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "receiverHistory", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -471,6 +471,7 @@
             "receiverHistory": { "type": "boolean" },
             "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" },
+            "temporalCoverage": { "enum": ["none", "estimated", "samples"] },
             "temporal": { "enum": ["single", "stock", "shared", "supersampled"] },
             "internalSize": {
               "anyOf": [

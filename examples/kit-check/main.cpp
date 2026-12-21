@@ -11,7 +11,10 @@
 
 #include "cost.hpp"
 #include "receiver.hpp"
+#ifndef KIT_CHECK_SSSR
+// The reflection reference uses the archived engine from before surface history.
 #include "temporal.hpp"
+#endif
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "vectors.hpp"
@@ -1338,6 +1341,7 @@ int bloomMain(const fs::path& root, const fs::path& out, bool debug) {
     return json ? 0 : 1;
 }
 
+#ifndef KIT_CHECK_SSSR
 int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     temporalcheck::Check check(root, debug);
 #ifdef KIT_CHECK_TEMPORAL_CEILING
@@ -1391,6 +1395,7 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
     json << "]}\n";
     return json ? 0 : 1;
 }
+#endif
 
 int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
     std::ofstream log(out / "terrain.jsonl");
@@ -1547,8 +1552,10 @@ int main(int argc, char** argv) try {
         return bloomMain(root, out, debug);
     if (receivers)
         return receiver::run(root, out, debug);
+#ifndef KIT_CHECK_SSSR
     if (temporal)
         return temporalMain(root, out, debug);
+#endif
     if (vectors) {
         const auto rig = read(root / "robot.rig");
         for (unsigned step = 0; step < vectorcheck::names.size(); ++step) {

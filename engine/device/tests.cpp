@@ -258,6 +258,11 @@ void transport() {
         using gpu::detail::temporalStorage;
         static_assert(temporalStorage(History::automatic, 1920, 1080, 82944000, 165888000) == 82944000);
         static_assert(temporalStorage(History::output, 1920, 1080, 82944000, 165888000) == 16588800);
+        static_assert(temporalStorage(History::surface, 1920, 1080, 82944000, 165888000) == 82944000);
+        static_assert(temporalStorage(History::surface, 1920, 1080, 82943999, 165888000) == 16588800);
+        static_assert(temporalStorage(History::surface, 1920, 1080, 82944000, 165887999) == 16588800);
+        gpu::detail::validateQuality({.photometric = true, .temporalScale = Scale::native,
+                                      .temporalHistory = History::surface});
         static_assert(temporalStorage(History::automatic, 1920, 1080, 82943999, 165888000) == 16588800);
         static_assert(temporalStorage(History::automatic, 1920, 1080, 82944000, 165887999) == 16588800);
         rejects([] { gpu::detail::validateQuality({.temporalHistory = History(99)}); });
@@ -275,6 +280,8 @@ void transport() {
         tooLarge(0, 1, 16, 16);
         using gpu::detail::temporalViewport;
         static_assert(!gpu::TemporalState{}.receiverHistory);
+        static_assert(gpu::TemporalState{}.coverage == gpu::TemporalCoverage::none);
+        static_assert(temporalViewport(Scale::native, 320, 180).coverage == gpu::TemporalCoverage::none);
         for (auto scale : {Scale::off, Scale::native, Scale::percent67, Scale::percent50})
             require(!temporalViewport(scale, 1920, 1080).receiverHistory,
                     "Temporal colour must not enable receiver history");

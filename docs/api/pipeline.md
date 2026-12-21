@@ -14,8 +14,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced }`
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::TemporalScale { off, native, percent67, percent50 }` — Shared photometric raster resolve.
-- `enum class engine::gpu::TemporalHistory { automatic, output }`
+- `enum class engine::gpu::TemporalHistory { automatic, output, surface }`
 - `enum class engine::gpu::TemporalTechnique { single, stock, shared, supersampled }`
+- `enum class engine::gpu::TemporalCoverage { none, estimated, samples }` — When a view settles, record which coverage observations feed the finer history.
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
@@ -91,6 +92,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `TemporalTechnique technique = TemporalTechnique::single`
 - `std::uint64_t historyBytes = 0` — Extra history pair for this view, excluding the stock colour buffers.
 - `bool receiverHistory = false`
+- `TemporalCoverage coverage = TemporalCoverage::none`
 
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`
@@ -126,7 +128,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
 - `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
-- `TemporalHistory temporalHistory = TemporalHistory::automatic` — output caps an opted-in view at output resolution.
+- `TemporalHistory temporalHistory = TemporalHistory::automatic` — output limits storage, surface also integrates coverage on stationary views.
 - `const ResolveProgram* resolve = nullptr` — Stage with engine_stage_resolve.
 - `FieldProgram field{}`
 - `ReflectionTechnique reflectionTechnique = ReflectionTechnique::automatic` — screen forces the shared path.

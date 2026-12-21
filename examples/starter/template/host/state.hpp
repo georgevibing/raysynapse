@@ -275,6 +275,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     appendJsonString(out, temporal.technique == Technique::supersampled ? "supersampled" :
                           temporal.technique == Technique::shared ? "shared" :
                           temporal.technique == Technique::stock ? "stock" : "single");
+    using Coverage = engine::gpu::TemporalCoverage;
+    out += ",\"temporalCoverage\":";
+    appendJsonString(out, temporal.coverage == Coverage::samples ? "samples" :
+                          temporal.coverage == Coverage::estimated ? "estimated" : "none");
     out += ",\"receiverHistory\":";
     out += temporal.receiverHistory ? "true" : "false";
     out += ",\"internalSize\":{\"width\":";

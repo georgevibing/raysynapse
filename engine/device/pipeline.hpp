@@ -117,8 +117,10 @@ struct IndirectSurface {
 
 // Shared photometric raster resolve. The output and HUD remain at the requested size.
 enum class TemporalScale { off, native, percent67, percent50 };
-enum class TemporalHistory { automatic, output };
+enum class TemporalHistory { automatic, output, surface };
 enum class TemporalTechnique { single, stock, shared, supersampled };
+// When a view settles, record which coverage observations feed the finer history.
+enum class TemporalCoverage { none, estimated, samples };
 
 struct TemporalState {
     TemporalScale scale = TemporalScale::off;
@@ -126,6 +128,7 @@ struct TemporalState {
     TemporalTechnique technique = TemporalTechnique::single;
     std::uint64_t historyBytes = 0; // Extra history pair for this view, excluding the stock colour buffers.
     bool receiverHistory = false;
+    TemporalCoverage coverage = TemporalCoverage::none;
 };
 
 namespace detail {
@@ -137,7 +140,7 @@ constexpr std::uint64_t temporalStorage(TemporalHistory requested, unsigned widt
     const auto limit = std::min(bindingLimit, available / 2);
     if (!pixels || pixels > limit / 8 || pixels > UINT32_MAX)
         throw std::length_error("Temporal history exceeds the view budget. Reduce output dimensions or target count");
-    return pixels * (requested == TemporalHistory::automatic && pixels <= limit / 40 && pixels <= UINT32_MAX / 5
+    return pixels * (requested != TemporalHistory::output && pixels <= limit / 40 && pixels <= UINT32_MAX / 5
                          ? 40
                          : 8);
 }
@@ -219,7 +222,8 @@ struct Quality {
     bool diffuseGrid = false;
     // Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
     TemporalScale temporalScale = TemporalScale::off;
-    TemporalHistory temporalHistory = TemporalHistory::automatic; // output caps an opted-in view at output resolution.
+    // output limits storage, surface also integrates coverage on stationary views.
+    TemporalHistory temporalHistory = TemporalHistory::automatic;
     const ResolveProgram* resolve = nullptr; // Stage with engine_stage_resolve.
     FieldProgram field{};
     ReflectionTechnique reflectionTechnique = ReflectionTechnique::automatic; // screen forces the shared path.
@@ -637,6 +641,9 @@ class Pipeline final {
         std::vector<float> mirrorPadding;
         bool collectMirror = false;
         TemporalState temporal{};
+        bool unchangedSurfaces = false;
+        bool accumulate = false;
+        bool resetDetail = false;
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
         bool hostCut = false;   // Automatic exposure. See detail::hostCut.
@@ -682,6 +689,11 @@ class Pipeline final {
             // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
             const bool switched = temporal.scale != TemporalScale::off && motion.switched(id, material.shader);
             (void)motion.update(id, material, style, restart, instances[id]);
+            // Validate every draw, including off-screen casters. A changing
+            // pose, replacement, blend or custom displacement precludes a hold.
+            if (unchangedSurfaces && ((restart && !view.reset) || style.blend || material.shader >= 0 ||
+                                      id >= firstDynamic || material.lobes.active()))
+                unchangedSurfaces = false;
             if (restart || switched)
                 invalidateMotion(id);
             if (!casters.empty())
@@ -706,6 +718,7 @@ class Pipeline final {
     unsigned width, height;
     RasterProfile activeRaster;
     TemporalScale temporalScale = TemporalScale::off;
+    bool surfaceHistory = false;
     TemporalState activeTemporal{};
     detail::RasterOptions preparedOptions;
     std::optional<RasterProfile> spareRaster;
@@ -776,6 +789,7 @@ class Pipeline final {
         bool lightsChanged = false;
         bool reconstruction = false;
         bool exposureFresh = true;
+        bool finer = false, steady = false, accumulated = false;
         glm::uvec2 size{};
         std::uint64_t frames = 0;
     } direct;
@@ -851,15 +865,13 @@ class Pipeline final {
                                effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface() &&
                                effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
         const auto scale = input.sampling == render::Sampling::temporal ? temporalScale : TemporalScale::off;
+        const auto lastCamera = output.camera;
         output.temporal = detail::temporalViewport(scale, w, h);
         if (input.sampling == render::Sampling::temporal)
             output.temporal.technique = scale == TemporalScale::off ? TemporalTechnique::stock : TemporalTechnique::shared;
         if (scale != TemporalScale::off) {
             input.width = output.temporal.width;
             input.height = output.temporal.height;
-            // Keep each 4x sample on its side of a pixel-aligned edge (nearest sample at 1/8).
-            if (activeRaster.sceneSamples == 4)
-                input.jitterScale *= .25f;
             // Two different output sizes can round to the same scene viewport.
             input.cut |= history.size != glm::uvec2(w, h);
         }
@@ -890,12 +902,31 @@ class Pipeline final {
                      history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
+        // After one complete unchanged frame a static view can integrate
+        // actual raster observations. A moving or custom view keeps its
+        // existing period and quarter-pixel 4x jitter. Respect explicit phases.
+        const auto& camera = input.camera;
+        output.unchangedSurfaces =
+            surfaceHistory && scale != TemporalScale::off && history.finer && !input.cut && !bend &&
+            input.jitter && input.period == render::ViewInput{}.period && effects.feedback > 0 &&
+            !history.lightsChanged && lighting == compared && history.effects == effects &&
+            camera.eye == lastCamera.eye && camera.forward == lastCamera.forward && camera.up == lastCamera.up &&
+            camera.fovY == lastCamera.fovY && camera.aspect == lastCamera.aspect &&
+            camera.orthoHeight == lastCamera.orthoHeight && camera.nearClip == lastCamera.nearClip &&
+            camera.farClip == lastCamera.farClip;
+        const bool integrate = output.unchangedSurfaces && history.steady;
+        if (integrate)
+            input.period = 256;
+        else if (scale != TemporalScale::off && activeRaster.sceneSamples == 4)
+            input.jitterScale *= .25f;
         // The policy is caller code. Replacing targets or shadow options from it
         // would destroy or desynchronize the view being prepared.
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
         }();
+        output.accumulate = integrate && output.unchangedSurfaces;
+        output.resetDetail = output.accumulate != history.accumulated;
         if (bend)
             active.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
         try {
@@ -935,8 +966,15 @@ class Pipeline final {
                 const auto technique = packet.mirror.index != UINT32_MAX ? ReflectionTechnique::planar
                                        : reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off;
                 activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index};
-                if (activeTemporal.technique == TemporalTechnique::shared)
+                if (activeTemporal.technique == TemporalTechnique::shared) {
                     reportTemporal(activeTemporal);
+                    if (packet.accumulate && activeTemporal.technique == TemporalTechnique::supersampled)
+                        activeTemporal.coverage = activeRaster.sceneSamples == 4 ? TemporalCoverage::samples
+                                                                                 : TemporalCoverage::estimated;
+                }
+                history.finer = activeTemporal.technique == TemporalTechnique::supersampled;
+                history.steady = packet.unchangedSurfaces;
+                history.accumulated = activeTemporal.coverage != TemporalCoverage::none;
                 activeDiffuseLimited = packet.diffuseLimited;
                 if (packet.diffuseOffset) {
                     diffuseUploaded = unsigned(diffuseGeometry.size());
@@ -955,6 +993,7 @@ class Pipeline final {
                     }
                 }
             } else {
+                history.finer = history.steady = history.accumulated = false;
                 if (field.copy.tag)
                     throw std::runtime_error("No field copy submitted. Retry when the surface is available");
                 if (stats)

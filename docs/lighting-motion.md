@@ -19,7 +19,7 @@ Open the [starter yard](../examples/starter/README.md) and walk past the robot. 
 | `percent67` | 1287 × 724 | Smaller scene with full-size history and HUD |
 | `percent50` | 960 × 540 | Quarter as many scene pixels, greater risk of losing fine lines |
 
-In a capture, check `rendering.temporal` and `rendering.internalSize`. Expect `supersampled` when the larger history fits, or `shared` for output-sized history. The original filter reports `stock`. A single-sampled camera reports `single`. A size of 0 × 0 on the loading screen means the first scene has yet to draw. `rendering.receiverHistory` remains false. The [indirect-light receiver cache](indirect-light.md#follow-a-moving-receiver) was withdrawn after still holds got worse.
+In a capture, check `rendering.temporal` and `rendering.internalSize`. Expect `supersampled` when the larger history fits, or `shared` for output-sized history. With `TemporalHistory::surface` on a stationary, rigid scene `rendering.temporalCoverage` can change from `none` to `estimated` with one scene sample or `samples` with four. Moving views keep `none`. The original filter reports `stock`. A single-sampled camera reports `single`. A size of 0 × 0 on the loading screen means the first scene has yet to draw. `rendering.receiverHistory` remains false. The [indirect-light receiver cache](indirect-light.md#follow-a-moving-receiver) was withdrawn after still holds got worse.
 
 ### Keep thin detail in motion
 
@@ -36,7 +36,9 @@ const auto active = pipeline.temporalState();
 
 Read `active.technique`, `active.width` and `active.height` after each draw. A monitor and the main camera each keep their own history. Keep each view on the same target. Set `view.cut = true` for one frame when teleporting. Use the same exposure and camera when comparing the settings.
 
-The new filter follows a surface using its motion and checks the previous depth before reusing colour. A thin ridge can keep its previous sample as the camera moves. To keep it through a missed frame, the filter needs a separate surface behind it. This keeps a moving shadow from leaving dots on flat ground. A new mesh at the same depth starts fresh. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play.
+The moving filter follows a surface using its motion and checks the previous depth before reusing colour. A thin ridge can keep its previous sample as the camera moves. To keep it through a missed frame, the filter needs a separate surface behind it. This keeps a moving shadow from leaving dots on flat ground. A new mesh at the same depth starts fresh. For moving actors, supply [previous poses](skinning.md). For a [moving material](shaders.md), describe the displacement using position, time and parameters. If an edit replaces the surface, restart its history. Keep [indirect light](indirect-light.md) off for normal play.
+
+For a still comparison, insert `q.temporalHistory = engine::gpu::TemporalHistory::surface;` just before creating the Pipeline. Stop the camera, freeze the scene and leave jitter at its default. Check `active.coverage`. Once the view has stayed still for a complete frame, the larger history can collect separate observations of the surfaces in each pixel. This works with opaque and cutout stock materials. A change of pose, draw visibility, colour or lighting ends the hold. A moving actor, blended draw, extra material lobe or custom shader keeps the moving filter active for that view. Even an off-screen draw can affect a shadow.
 
 ### Use pyramid bloom for moving lights
 
@@ -46,22 +48,22 @@ For a separate coverage comparison, set `switchQuality = true` in the starter an
 
 ## Cost
 
-The smaller viewport reduces scene shading. Shadow maps, resolve, display and HUD retain their sizes. The ordinary pair of colour histories still takes 33.18 MB at 1080p. Each opted-in camera or monitor reserves an extra pair, regardless of scene scale. Check `active.historyBytes` after each draw.
+The smaller viewport reduces scene shading. Shadow maps, resolve, display and HUD retain their sizes. The `surface` request uses the same storage and capability checks as `automatic`. The ordinary pair of colour histories still takes 33.18 MB at 1080p. Each opted-in camera or monitor reserves an extra pair, regardless of scene scale. Check `active.historyBytes` after each draw.
 
 | History | Extra pair at 1080p | What you get |
 | --- | ---: | --- |
 | `shared` | 33.18 MB | One lock per output pixel. Less memory. Subpixel detail can vanish when samples miss it. |
-| `supersampled` | 165.89 MB | The same locks plus a 3840 × 2160 colour and depth history. Four positions per output pixel cost more bandwidth. |
+| `supersampled` | 165.89 MB | The same locks plus a 3840 × 2160 colour and depth history. Four positions per output pixel cost more bandwidth. Still views reuse this memory for coverage. |
 
 Leave `q.temporalHistory` at `TemporalHistory::automatic` to let each player choose at creation and resize. Windows checks local video memory. WebGPU exposes storage limits and no free-memory counter. Both apply a 256 MiB window budget for this pair and check each target against the combined target budget. If the larger grid cannot fit, the player selects `shared`. To force the smaller tier, insert `q.temporalHistory = engine::gpu::TemporalHistory::output;` just before creating the Pipeline. Reduce the output size or target count if the smaller pair also exceeds the budget.
 
-The final filter still reads full-size history. In [the game tests](progress.md#full-size-timing), both tiers sometimes took longer at 67% than at native in Chromium. On Windows the larger history raised CPU time in District. Check your busiest view on both players before choosing a scale.
+The final filter still reads full-size history. In [the 1080p game tests](progress.md#time-the-two-history-sizes-again), native output-sized history added up to 0.15 ms GPU over stock. The larger history added up to 0.37 ms. Counting stationary samples added up to 0.045 ms over the larger history in a rigid yard. These are paired medians on an RTX 4090. At 67% the smaller history could cost more than native in Chromium. With four samples the larger history added 0.45 ms CPU in District on Windows. Check your busiest view on both players before choosing a scale.
 
 Create the Pipeline at load. Keep the loading screen up until the first frame completes.
 
 ## Limits
 
-The filter is experimental. Native keeps more of a moving jacket’s stripes and the grain of stone. At 67% watch the antenna and wheel in the yard for visible steps. The finer history helps with thin wires and lights, but a bright edge can still flash. The smaller history loses more detail. At half scale narrow slats can disappear and at either reduced scale a still view can look different from native. Using four scene samples with the stock filter can cause flashes at the border.
+The filter is experimental. Native keeps more of a moving jacket’s stripes and the grain of stone. At 67% watch the antenna and wheel in the yard for visible steps. The finer history helps with thin wires and lights, but a bright edge can still flash. The optional `surface` mode can flash and show a checkerboard as a hold starts. Use `automatic` for play. The smaller history loses more detail and cannot accumulate separate surfaces at rest. At half scale narrow slats can disappear. Neither 67% nor 50% matches native after 120 frames, even in a still view. Check small lamps against a dark background. Use one scene sample with native temporal sampling for motion. With four scene samples prefer `Sampling::single` if the camera can tolerate steps. The stock temporal filter can flash at the border with four samples.
 
 Use photometric raster on Windows D3D12 or hardware WebGPU. The [starter check](../examples/starter/README.md#check-the-combined-effects) combines ambient occlusion, screen reflections and fog tiles with a scaled view. The atmosphere also accepts a scaled camera. Their usual mutual exclusions still apply. Keep tracing off. The tracing path lacks the scaled raster depth and motion inputs this filter needs. [Custom resolves and fields](fields.md) supply their own final pixel program. Use `TemporalScale::off` with any of these paths, even at native size. See [which features work together](game-api.md#which-features-work-together). Neither player needs a vendor runtime.
 
@@ -72,4 +74,4 @@ Use photometric raster on Windows D3D12 or hardware WebGPU. The [starter check](
 - **Unexpected `shared` or a history budget error.** Check the output size and number of targets. Reduce either to free history storage. Reducing the scene scale alone leaves that cost unchanged.
 - **A shader is missing.** Rebuild the [photometric programs](../engine/device/README.md#reconstruct-a-temporal-view) for each player, including the atmosphere or output variants you use.
 
-[Measured quality and cost](progress.md#measure-temporal-detail) · [Compiled example](../examples/kit-check/temporal.hpp) · [How this was measured](engineering/temporal-quality.md) · [Earlier filter measurements](engineering/measurements.md#lighting-motion-51)
+[Stationary and moving comparisons](progress.md#hold-a-still-view) · [Earlier quality and cost](progress.md#measure-temporal-detail) · [Compiled example](../examples/kit-check/temporal.hpp) · [How this was measured](engineering/temporal-quality.md) · [Earlier filter measurements](engineering/measurements.md#lighting-motion-51)

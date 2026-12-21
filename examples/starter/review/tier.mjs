@@ -85,6 +85,7 @@ try {
     assert.equal(rendering.reflectionPlane, rendering.reflectionTechnique === 'planar' ? 0 : null);
     assert.equal(rendering.reflectionProbe, false);
     assert.equal(rendering.receiverHistory, false);
+    assert.equal(rendering.temporalCoverage, 'none', 'moving skinned geometry keeps the motion filter');
     assert(['shared', 'supersampled'].includes(rendering.temporal), rendering.temporal);
     assert.deepEqual(rendering.internalSize, native ? renderSize : {
       width: Math.ceil(renderSize.width * 67 / 100),

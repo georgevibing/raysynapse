@@ -1376,7 +1376,9 @@ struct Pipeline::Impl final : MapScene {
             mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
-            uniforms.finishBloom.w += images.temporal.supersampled ? 12.f : 4.f;
+            uniforms.finishBloom.w += images.temporal.supersampled ? (packet.accumulate ? 28.f : 12.f) : 4.f;
+            if (packet.resetDetail)
+                uniforms.temporal.x = 0.f;
             uniforms.reserved[2].z = float(viewWidth);
             uniforms.reserved[2].w = float(viewHeight);
         }

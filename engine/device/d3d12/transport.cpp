@@ -1531,7 +1531,9 @@ struct Pipeline::Impl {
             mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
-            frame.finishBloom.w += detailPair.enhanced ? 12.f : 4.f;
+            frame.finishBloom.w += detailPair.enhanced ? (packet.accumulate ? 28.f : 12.f) : 4.f;
+            if (packet.resetDetail)
+                frame.temporal.x = 0.f;
             frame.reserved[2].z = float(viewWidth);
             frame.reserved[2].w = float(viewHeight);
         }

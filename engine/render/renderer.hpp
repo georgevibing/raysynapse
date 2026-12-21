@@ -154,7 +154,10 @@ class Renderer {
     std::vector<float> depths;
     std::vector<bool> visible;
     std::vector<std::uint64_t> stamps; // Last policy history value per draw.
-    std::vector<std::uint8_t> hosted;  // 1: the normal matrix carries host parameters, 2: lobes.
+    // Low two bits describe the normal matrix (1: custom parameters,
+    // 2: lobes). The other bits retain visibility and shadow participation
+    // for packets that need to detect a change at a stationary camera.
+    std::vector<std::uint8_t> hosted;
     std::vector<unsigned> reborn;      // Appended or reused draws that start without motion.
     Packet packet{};
     ViewInput previous{};
@@ -249,6 +252,10 @@ class Renderer {
         if (scene.nodes.size() != visible.size() || scene.draws.size() != depths.size() ||
             scene.materials.size() != packet.wireframe.size())
             throw std::invalid_argument("Rebuild renderer after scene topology changes");
+        if constexpr (requires { packet.unchangedSurfaces; }) {
+            if (fresh || !reborn.empty())
+                packet.unchangedSurfaces = false;
+        }
         detail::advance(packet.view, input, previous, cuts, fresh);
         fresh = true; // A failed host callback invalidates the partial frame.
         for (size_t i = 0; i < Layers; ++i) {
@@ -283,11 +290,17 @@ class Renderer {
                     stamps[id] = stamp;
                 }
             }
+            if constexpr (requires { packet.unchangedSurfaces; }) {
+                // Check before a camera phase reset copies the new transform
+                // into both slots. A reset on its own says nothing about motion.
+                if (packet.unchangedSurfaces && inst.world != world)
+                    packet.unchangedSurfaces = false;
+            }
             inst.previous = restart ? world : inst.world;
             // Static draws keep their normal matrix. The first frame, a cut or
             // any bit change (including a signed zero) rebuilds the transform.
             const bool lobed = m.shader < 0 && m.lobes.active();
-            if (packet.view.reset || (hosted[id] == 1 && m.shader < 0) || (hosted[id] == 2 && !lobed) ||
+            if (packet.view.reset || ((hosted[id] & 3) == 1 && m.shader < 0) || ((hosted[id] & 3) == 2 && !lobed) ||
                 std::memcmp(&inst.world, &world, sizeof(world)) != 0) {
                 inst.world = world;
                 inst.inverseTranspose = glm::transpose(glm::inverse(world));
@@ -307,19 +320,28 @@ class Renderer {
             style.parameters = m.parameters;
             style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
+            const bool enabled = visible[d.node] && style.visible;
+            const auto emission = glm::vec4(style.emissive, m.reflection);
+            auto surface = m.surfaceFactors();
+            surface.w *= style.cutoffScale;
+            std::uint8_t state = 0;
+            if constexpr (requires { packet.unchangedSurfaces; }) {
+                state = (enabled ? 4 : 0) | (style.castsShadow ? 8 : 0) | (style.castsShadowMap ? 16 : 0);
+                if (packet.unchangedSurfaces &&
+                    ((hosted[id] & ~3) != state || inst.base != style.base || inst.emissive != emission ||
+                     inst.surface != surface || inst.detail != style.detail))
+                    packet.unchangedSurfaces = false;
+            }
             inst.base = style.base;
-            inst.emissive = glm::vec4(style.emissive, m.reflection);
-            inst.surface = m.surfaceFactors();
-            inst.surface.w *= style.cutoffScale;
+            inst.emissive = emission;
+            inst.surface = surface;
             inst.detail = style.detail;
             // Normals are directions, so the stock programs never read this column.
-            hosted[id] = m.shader >= 0 ? 1 : lobed ? 2 : 0;
+            hosted[id] = state | (m.shader >= 0 ? 1 : lobed ? 2 : 0);
             if (m.shader >= 0)
                 inst.inverseTranspose[3] = style.parameters;
             else if (lobed)
                 lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
-            // Keep instance history and ray-visible data current even offscreen.
-            const bool enabled = visible[d.node] && style.visible;
             // A packet that keeps per-draw history can also take the restart flag.
             if constexpr (requires { packet.classify(id, enabled, m, style, restart); })
                 packet.classify(id, enabled, m, style, restart);

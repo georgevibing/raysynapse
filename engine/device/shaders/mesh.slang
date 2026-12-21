@@ -89,6 +89,9 @@ struct Varying {
     // Keep pixel-centre derivatives and motion independent of coverage.
     centroid float3 sunReceiver : TEXCOORD8;
 #endif
+#ifdef SURFACE_SAMPLES
+    nointerpolation uint leadingVertex : TEXCOORD10;
+#endif
 #endif
 };
 
@@ -132,6 +135,9 @@ Varying vertex(Input v,uint instanceID,Transform vp) {
 #endif
     if(packed) o.color=vertexColor(v.color);
     o.coveredTint=o.color;
+#ifdef SURFACE_SAMPLES
+    o.leadingVertex=0u;
+#endif
 #endif
     return o;
 }

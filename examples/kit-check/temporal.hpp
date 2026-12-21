@@ -143,6 +143,7 @@ struct Check {
     glm::mat4 lampHome{1};
     unsigned internalWidth{}, internalHeight{};
     std::string history;
+    std::string coverage;
     fs::path root;
     bool debug = false;
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -252,6 +253,63 @@ struct Check {
         effects.guardHistory = m == guarded;
         effects.recenter = m == centred;
     }
+    // A stationary camera does not guarantee a stationary image. Change one
+    // draw at a time without motion or a generation stamp, then undo the edit.
+    // This pipeline never feeds the scored still sequence.
+    void checkEdits(const gpu::Quality& quality) {
+        enum Edit { original, node, visibility, emission, colour, caster, map };
+        constexpr std::array names{"restore", "node visibility", "draw visibility", "emission", "base colour",
+                                   "castsShadow", "castsShadowMap"};
+        struct Policy : render::ScenePolicy {
+            unsigned lamp = 0, cover = 0;
+            Edit edit = original;
+            void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
+                if (id == lamp && edit == visibility)
+                    style.visible = false;
+                if (id == lamp && edit == emission)
+                    style.emissive = glm::vec3(0);
+                if (id == cover && edit == colour)
+                    style.base = glm::vec4(.9f, .9f, .9f, 1);
+                if (id == cover && edit == caster)
+                    style.castsShadow = false;
+                if (id == cover && edit == map)
+                    style.castsShadowMap = false;
+            }
+        } policy;
+        for (unsigned id = 0; id < scene.draws.size(); ++id) {
+            if (scene.draws[id].node == lampNode)
+                policy.lamp = id;
+            if (scene.draws[id].node == unsigned(occluderNode))
+                policy.cover = id;
+        }
+        gpu::Lighting light;
+        gpu::Effects effects;
+        state(still, 0, light, effects);
+        configure(nativeScale, effects);
+        effects.shadows = true;
+        auto& cover = scene.nodes[std::size_t(occluderNode)];
+        cover.local = cover.world = glm::translate(glm::mat4(1), {0, 0, .7f});
+        gpu::Pipeline probe(scene, config(width, height), quality);
+        const auto hold = [&](Edit edit) {
+            policy.edit = edit;
+            scene.nodes[lampNode].visible = edit != node;
+            for (int tick = 0; tick < 3; ++tick) {
+                probe.draw({.camera = camera(0, width, height), .width = width, .height = height,
+                            .sampling = render::Sampling::temporal},
+                           light, effects, policy);
+                const auto active = probe.temporalState();
+                const bool ready = tick == 2 && active.technique == gpu::TemporalTechnique::supersampled;
+                if (active.coverage != (ready ? gpu::TemporalCoverage::estimated : gpu::TemporalCoverage::none))
+                    throw std::runtime_error(std::string("Wrong temporal coverage after ") + names[edit] +
+                                             " at tick " + std::to_string(tick));
+            }
+        };
+        hold(original);
+        for (Edit edit : {node, visibility, emission, colour, caster, map}) {
+            hold(edit);
+            hold(original);
+        }
+    }
     void draw(const Step& step, int i, unsigned column = 0) {
         if (step.event == reference) {
             const unsigned w = (width + margin) * step.samples, h = height * step.samples;
@@ -276,9 +334,18 @@ struct Check {
         quality.temporalScale = scaleFor(step.mode);
 #ifdef KIT_CHECK_OUTPUT_HISTORY
         quality.temporalHistory = gpu::TemporalHistory::output;
+#elif !defined(KIT_CHECK_FSR2)
+        if (quality.temporalScale != gpu::TemporalScale::off)
+            quality.temporalHistory = gpu::TemporalHistory::surface;
 #endif
         if ((step.event == cold || i == 0) && !column)
             current = 0; // A run starts on a new pipeline.
+#ifndef KIT_CHECK_FSR2
+        if (e == still && step.mode == nativeScale && step.samples == 1 && i == 0) {
+            pipeline.reset();
+            Check(root, debug).checkEdits(quality);
+        }
+#endif
         use(step.samples * 4 + unsigned(step.route) + 1, config(width * scale / columns, height * scale), quality);
         gpu::Lighting light;
         gpu::Effects effects;
@@ -328,8 +395,8 @@ struct Check {
             }
             pipeline->present(hud);
         }
+        const auto active = pipeline->temporalState();
         if (quality.temporalScale != gpu::TemporalScale::off) {
-            const auto active = pipeline->temporalState();
             const unsigned percent = step.mode == scale67 ? 67 : step.mode == scale50 ? 50 : 100;
             const bool enhanced = active.technique == gpu::TemporalTechnique::supersampled;
             const auto bytes = std::uint64_t(w) * h * (enhanced ? 80 : 16);
@@ -343,10 +410,20 @@ struct Check {
 #ifdef KIT_CHECK_FSR2
             history = "reference";
 #else
+            using Coverage = gpu::TemporalCoverage;
+            const bool stationary = enhanced && step.event == still && i >= 2;
+            const auto expected = !stationary ? Coverage::none
+                                  : step.samples == 4 ? Coverage::samples : Coverage::estimated;
+            if (active.coverage != expected)
+                throw std::runtime_error(step.name + " frame " + std::to_string(frame) +
+                                         " reported the wrong temporal coverage");
+            coverage = !stationary ? "none" : active.coverage == Coverage::samples ? "samples" : "estimated";
             history = enhanced ? "supersampled" : "shared";
 #endif
             internalWidth = active.width;
             internalHeight = active.height;
+        } else if (active.coverage != gpu::TemporalCoverage::none) {
+            throw std::runtime_error(step.name + " reported temporal coverage with temporal scale off");
         }
         if (e == automatic) {
             const auto r = pipeline->exposure();
@@ -371,6 +448,8 @@ struct Check {
         if (scaleFor(step.mode) != gpu::TemporalScale::off) {
             result.pop_back();
             result += ",\"technique\":\"" + history + "\"";
+            if (!coverage.empty())
+                result += ",\"coverage\":\"" + coverage + "\"";
             result += ",\"internal\":[" + std::to_string(internalWidth) + "," + std::to_string(internalHeight) + "]}";
         }
         return result;

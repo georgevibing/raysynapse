@@ -2,6 +2,141 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Hold a still view
+
+21 December 2026 · Rendering P1.4 and P4.1 · [Setup](lighting-motion.md) · [Earlier temporal trials](#measure-temporal-detail) · [Native spatial ceiling](#check-the-native-ceiling) · [How it works](engineering/how-it-works.md#temporal-detail)
+
+The stationary camera can count real samples on overlapping surfaces. The moving camera keeps the earlier reconstruction. Neither scale matches a native spatial integration. Keep the experimental request off by default. Keep receiver history disabled.
+
+### Test the moving surface keys
+
+Use [kit-check](../examples/kit-check/README.md) with `--temporal` on Windows D3D12 and Chromium WebGPU on the RTX 4090, starting at `27fdb76`. Save each run in a separate directory. Compare every frame of the 320 × 180 pan, including target and reverse-target routes. The two trials reuse the four half4 children and the parent word pair, with a draw and primitive key in opaque colour alpha. The first takes the nearest observed point and stores its subpixel position. Changing the parent surface can throw away three valid observations. Lines become dashes. The second keeps the observed colours and sample counts where motion agrees on a common supporting surface and carries the fractional displacement forward. It leaves a checkerboard in the grille and a second edge where a lamp used to be. A key shared by indexed primitives and a shortened support key can also alias.
+
+Each entry gives Windows / WebGPU where they differ. Pan motion is frame-difference error divided by single-sample error. Lost counts are tile-frames. The flash is the top edge of the card. The bottom and interior stayed at zero. Reveal and trail are absolute display codes in the frozen masks.
+
+| Trial | Samples | Scale | Motion ≤0.70 | Contrast ≥90% | Lost 0 | Flash ≤3 | Reveal ≤2 | Trail ≤2 | Pixels above two codes across players / peak, limits 0 / 2 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nearest | 1× | Native | 0.77271 | 81.738% | 3665 | 52 | 23.318 | 161 | 0 / 1 |
+| Nearest | 1× | 67% | 0.90871 | 66.600% | 7073 | 86 | 24.509 | 182 | 0 / 2 |
+| Nearest | 1× | 50% | 1.13573 | 57.737% / 57.738% | 8931 | 91 | 24.509 / 10.318 | 182 | 78 / 19 |
+| Nearest | 4× | Native | 1.56239 / 1.56240 | 90.565% | 516 | 0 | 0.491 | 0 | 3 / 10 |
+| Nearest | 4× | 67% | 1.74030 / 1.74032 | 84.715% / 84.703% | 1167 / 1169 | 52 | 23.318 | 174 | 300 / 29 |
+| Nearest | 4× | 50% | 1.76060 / 1.76061 | 72.797% | 4946 | 43 | 3.318 | 0 | 25 / 22 |
+| Carried phase | 1× | Native | 0.27809 / 0.27808 | 96.846% / 96.843% | 329 | 5 | 0.491 | 0 | 805 / 44 |
+| Carried phase | 1× | 67% | 0.28906 / 0.28902 | 95.828% / 95.859% | 423 | 74 | 0.491 | 0 | 3176 / 78 |
+| Carried phase | 1× | 50% | 0.39218 / 0.39371 | 95.453% / 95.255% | 583 / 616 | 77 | 0.491 | 0 | 22795 / 78 |
+| Carried phase | 4× | Native | 1.18534 / 1.18514 | 97.791% / 97.795% | 139 | 0 | 0.491 | 0 | 339 / 63 |
+| Carried phase | 4× | 67% | 1.17675 / 1.17702 | 97.322% | 113 / 114 | 58 | 16.318 | 0 | 2706 / 75 |
+| Carried phase | 4× | 50% | 1.26506 / 1.26496 | 96.170% / 96.163% | 240 | 0 | 10.318 | 0 | 286 / 43 |
+| Retained motion | 1× | Native | 0.21308 / 0.21309 | 82.032% | 1512 | 10 | 0.491 | 0 | 117 / 34 |
+| Retained motion | 1× | 67% | 0.24421 / 0.24420 | 78.810% | 1538 | 13 | 0.491 | 0 | 267 / 56 |
+| Retained motion | 1× | 50% | 0.27948 / 0.27949 | 66.300% / 66.302% | 5794 / 5795 | 15 | 5.318 | 0 | 307 / 67 |
+| Retained motion | 4× | Native | 1.07965 / 1.07967 | 79.044% / 79.043% | 3917 / 3918 | 1 | 0.491 | 0 | 0 / 1 |
+| Retained motion | 4× | 67% | 1.28039 / 1.28049 | 60.121% | 9283 / 9282 | 4 | 2.318 | 0 | 135 / 24 |
+| Retained motion | 4× | 50% | 1.34562 / 1.34561 | 51.268% | 15610 | 4 | 8.318 | 0 | 2 / 3 |
+
+The first trial also bypassed the diagnostic’s history-weight assignment. Its walk reported 100% rejection on all three scales. Reporting the accepted fraction in trial two still gave 33.4% at 67% and 53.4% / 53.5% at 50%, over 25%. A single moving score hides failures. In trial two the 67% lamp leaves a line of 13 bright pixels at x = 176. The error reaches 33 codes on tick 15 and 23 on tick 39 with one sample. The original trail strip reads zero. With four samples on the same ticks the residuals reach 31 and 15. Both players show it. Reject both trials. The 211 original rows gave 45 met, two at ceiling parity and 164 missed for the first, then 108 met, 11 at ceiling parity and 92 missed for the second. Only the turning-light rows allow that exception. The retained path meets neither of those exceptions.
+
+### Find the first stalled sample
+
+All 720 original Windows still frames reproduced byte for byte. Every warm one-sample pixel had support for all four fine positions. At 67% the peak error first stops falling on tick 3 at (214,152), 43 against 176. On tick 17 at (236,148) clipping discards four supported observations and 162 becomes 43 against 186. At 50% the peak rises on tick 5 at (236,150) when two taps borrow an adjacent lamp. At tick 119 that pixel holds 140 against native 46 and the reference 43. The 109-code 67% mismatch at (258,145) includes native clipping its only bright child from 95 to 43 against a reference of 116. The final two 32-tick cycles differ by only three codes at matching phases while the images within a cycle swing by 150 and 170. History rejection cannot explain this.
+
+One sample over 32 phases gives 32, 12–18 and 7–9 distinct positions per output pixel at native, 67% and 50%. The four-sample path with quarter jitter never visits 15,430 of the 230,400 half-pixel cells at 67%, and misses 172,800 at 50%. At (280,142) all 119 warm half-size ticks see no bright lamp sample, giving 43 against 204. The stationary trials count each actual observation within the output footprint at full jitter amplitude. The first uses a 256-phase Halton pattern. The second uses a 1024-phase Sobol pattern with the first sample near the centre.
+
+| Trial | Samples | Worst error against the 256-sample ceiling, native / 67% / 50% | 67% vs native | 50% vs native |
+| --- | ---: | --- | ---: | ---: |
+| Limit | Both | 2 / 2 / 2 | 2 | 2 |
+| Previous finer grid | 1 | 73 / 58 / 97 | 109 | 94 |
+| Previous finer grid | 4 | 121 / 124 / 161 | 120 | 161 |
+| Halton | 1 | 13 / 23 / 43 | 31 | 38 |
+| Halton | 4 | 13 / 11 / 27 | 12 | 30 Windows, 32 WebGPU |
+| Sobol | 1 | 16 / 27 / 30 | 24 | 22 |
+| Sobol | 4 | 16 / 17 / 24 | 10 | 14 |
+
+At tick 119 neither trial reaches two codes. The Sobol sequence improved agreement with the native temporal result but increased the peak against the spatial reference in four of six cases. On Windows the counts above two rose from 165/565/817 to 245/567/826 with one sample and from 80/181/527 to 92/256/761 with four. Keep Halton only for explicit `TemporalHistory::surface`. The hold itself has a visible cost. At half scale and four samples the first change of pattern on Windows jumped 195 codes and changed 6,482 pixels by more than two codes. The old grid jumped 36 and changed 341. A fine checkerboard gradually fills in. The ordinary `automatic` request retains the original phases.
+
+The first stationary implementation also missed edits without movement. Toggle node visibility, draw visibility, emission, base colour, casting and direct map casting separately on tick 16. Against the cold control, median error on the changed patch reached 194, 194, 216, 79, 58 and 58 codes on Windows. The hidden lamp was still at 234 against 43 on tick 19. Checking the previous draw flags, transform, colour, emission, surface factors, detail, effects and generation before reuse made all six immediate errors zero. The [kit regression](../examples/kit-check/temporal.hpp) checks the source of coverage at each change, reversal and recovery. No history allocation was added. The four records and their counts overlay the existing 165,888,000 bytes per 1080p view and use the same bindings. The fullest WebGPU material program still uses 15 of 16 sampled textures. The 33,177,600-byte output-sized fallback does not accumulate separate surfaces.
+
+### Compare the hold on the two players
+
+On each player 6,408 frames matched the earlier captures byte for byte, including 2,448 controls. With the opt-in still hold the original gates give 56 met and 155 missed. Adding target and ceiling rows gives 62 met and 191 missed. None earns ceiling parity. For a separate comparison between players, count each pixel once per frame if any display colour channel differs by more than two codes. The first changed samples account for much of the disagreement. The opening pattern is visible at normal size on both players.
+
+| Scale | Samples | Earlier count | Surface count | Surface peak | First tick over two | Peak at 119 | Pixels over two at 119 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Native | 1 | 948 | 0 | 1 | — | 0 | 0 |
+| 67% | 1 | 596 | 19,404 | 135 | 2 | 9 | 13 |
+| 50% | 1 | 2,244 | 10,072 | 135 | 2 | 2 | 0 |
+| Native | 4 | 0 | 3,780 | 85 | 5 | 2 | 0 |
+| 67% | 4 | 168 | 8,835 | 87 | 2 | 4 | 26 |
+| 50% | 4 | 19 | 26,396 | 153 | 5 | 3 | 2 |
+
+### Validate receiver reuse once
+
+The [room test](../examples/light-room/README.md) used the first key implementation to require full estimated coverage and matching identity and depth before reusing a receiver. Each player drew 3,085 steps and saved 748 images. The automatic and explicit enhanced requests agree in the static checks. The beam width was 406.05 px against 406.60. The wall peak was one code and sill steps were 0.43 / 1.00. The moving and unchanged pairs fail on both players. A new line near x = 1015 beside the short block and a flash at (906,905) on the sphere are visible.
+
+| Peak step in codes | Tall | Short | Sphere | Left jamb | Right jamb | Sill |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Limit | 4 | 4 | 4 | 4 | 4 | 4 |
+| Retained single | 3 | 77 | 6 | 6 | 4 | 2 |
+| Earlier Ground trial | 7 | 81 | 9 | 17 | 11 | 6 |
+| Identity trial on each player | 18 | 74 | 36 | 48 | 50 | 41 |
+| Unchanged pairs only | 15 | 14 | 29 | 48 | 50 | 38 |
+| Worst tick | 44 | 18 | 14 | 49 | 77 | 33 |
+
+No second receiver trial. Keep `receiverHistory` false. A future replay needs a separate moving-shadow reference for the same receiver and a way to identify individual occluder changes.
+
+### Check a moving crease and disabled settings
+
+At 960 × 540 and 67% scene resolution, run `--options` for the animated layered crease. Compare the eighth frame across players. With ambient occlusion and reflections, 50 of 518,400 pixels differ by more than two codes with a peak of 16. The previous figures were 53 and 16. Of the 50 pixels, 30 fall around the animated stalk. At (552,197) Windows gives (119,115,110) and WebGPU gives (106,100,94). Removing reflections leaves the same peak at the same point. With fog and reflections the peak is 18 and 67 of 73 pixels lie near the stalk. This scene keeps the moving reconstruction. The crease gate still misses.
+
+Both players match all 101 combination captures from `27fdb76` byte for byte, including 92 without temporal scaling. Each also matches 208 disabled reflection controls, including all 117 earlier stock checks and 41 matching pairs at strength zero and unreserved. The silk programs remain identical on each player. Both players matched the 720 original automatic holds and all 7,116 forced output-sized frames. The archived SSSR fixture uses an earlier engine. Keeping the separate temporal fixture out of that comparison fixed its Windows build against the old headers.
+
+### Inspect fences, poles and rings
+
+At 1920 × 1080 compare High on a GeForce RTX 4090, Windows D3D12 and Chromium WebGPU. Match each moving tick to 64 linear samples with the same pose and exposure on Windows. The yard, Meridian survey and District use the game players with their own poses. Use ticks 60–87 for a slow pan, 88–106 for a turn and reversal, 107 for a cut, 125 for a reduction from four 1024-pixel cascades to three 512-pixel cascades, then 140 to restore them. A second walk puts 6 mm vertical bars and wider rails in District. The main view includes an active 480 × 270 monitor there. All 84 ordinary probes kept the moving filter. The 48 paired stock and supersampled probes at tick 60 matched the earlier player on the same API. Normal animation and material hooks keep the stationary hold off.
+
+In the yard, compare the left pole’s contour with the reference at rows 240–280 on ticks 60–86. The one-sample peaks on each player were 0.986 px stock, 0.826 native, 1.092 at 67% and 1.337 at 50%. Four samples at native improved this local peak to 0.593 but missed the kit’s motion limit. At the cut Meridian’s ring, columns and vane still step. The antenna stays attached. On District’s striped shirt the fifth-to-95th percentile luma range on ticks 139 and 140 stayed at 53 codes in the reference. It changed from 38 to 53 at native, 25 to 38 at 67% and 6 to 17 at half size. The fabric looks nearly plain for a moment.
+
+For the steel bars compare 937 thin profiles selected from the reference at x = 445–724, y = 724–764 during the same slow pan. With one sample, 0 stock, 2 native, 3 at 67% and 136 at 50% fall below half contrast on each player. At tick 67, 67% loses a 44-code bar at (632,724). Half size breaks the bars into dashes. These are additional visual checks. The original wire and flash limits still decide the result.
+
+Four scene samples smooth the cut and turn dashes into a fainter line. The four counts below half contrast become 0, 0, 62 and 683 respectively. Median contrast relative to the reference was 1.020, 0.817, 0.600 and 0.451. At 50% the striped shirt still jumps from about 6 to 17 codes.
+
+Mean absolute display error over 90 frames in the registered game region uses the largest RGB channel difference at each pixel. Values give D3D12 / WebGPU in codes. The 64-sample control is independent of the history and its selected resolution.
+
+| Game | Samples | Stock | Native | 67% | 50% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Starter yard | 1 | 0.2943 / 0.2948 | 0.3303 / 0.3304 | 0.4698 / 0.4709 | 0.6035 / 0.6041 |
+| Starter yard | 4 | 0.2730 / 0.2735 | 0.3307 / 0.3307 | 0.5135 / 0.5146 | 0.6754 / 0.6771 |
+| Meridian | 1 | 1.5528 / 1.5529 | 1.0246 / 1.0248 | 1.7082 / 1.7086 | 2.4278 / 2.4281 |
+| Meridian | 4 | 1.3752 / 1.3752 | 0.9228 / 0.9229 | 2.3776 / 2.3780 | 3.4514 / 3.4518 |
+| District | 1 | 0.9553 / 0.9570 | 0.9336 / 0.9334 | 1.6681 / 1.6682 | 2.4251 / 2.4250 |
+| District | 4 | 0.9196 / 0.9213 | 0.8539 / 0.8536 | 1.7265 / 1.7266 | 2.5411 / 2.5414 |
+| District rails | 1 | 1.3292 / 1.3308 | 1.2706 / 1.2704 | 2.1794 / 2.1795 | 3.0943 / 3.0941 |
+| District rails | 4 | 1.2131 / 1.2146 | 1.1124 / 1.1121 | 2.2572 / 2.2572 | 3.2688 / 3.2689 |
+
+In the three ordinary games, hold the first pose for 120 draws. The peak differences from native at 67% / 50% are 163 / 163 codes in the yard, 206 / 213 in Meridian and 148 / 169 in District with one scene sample. With four they are 158 / 174, 187 / 191 and 119 / 139. Both APIs miss the two-code target. All 1,104 settings-off game images match across the two builds on the same player.
+
+To exercise the stationary hold in isolation, fix the robot’s vertices in the first pose. The first adapter misread packed motion as vertex colour. This made the robot green. Reject those results. After decoding the colour the rigid control again shows an amber robot. Compare against its own fixed pose because the eye contour differs from the animated player. In all twelve cold runs coverage starts at tick 2. At 67% with one sample the largest frame changes on ticks 2, 3 and 39 are 152, 168 and 19 codes on both players. At half scale with four samples 38,860 Windows and 38,858 browser pixels change by more than two codes on tick 2. Stippling on the bulb, eye rims, tires and contact shadow settles as the hold continues.
+
+### Time the two history sizes again
+
+On the corrected rigid scene, comparison with a separate 64-sample exposure found the same reference image as the animated yard at rest. The two stock histories nevertheless differ at the eye. After 119 ticks, native / 67% / 50% peak errors against the reference are 51 / 47 / 50 codes with one sample and 52 / 50 / 46 with four. Against native, 67% and 50% peak at 51 and 33 with one, 45 and 44 with four on Windows and 45 and 45 with four on WebGPU.
+
+On the same RTX 4090, use 60 warm and 360 measured ticks, three paired runs per setting, reversing order. There were 444 runs and 159,840 measured ticks. Times below are ranges of median paired differences in milliseconds for the three animated games, including one and four scene samples. Compare native to stock, 67% to the same history at native, CPU through submission to stock at every scale. The surface column compares the new request with earlier supersampled history at the same scale. The rigid yard separately exercised coverage for all 12,960 measured ticks. The highest median increase there was 0.0441 ms, rounded up. Across 48 comparisons all median changes met 0.30 ms. The active technique needs no additional image storage. Each full-size view uses the same extra 165.888 MB or 33.178 MB. District reserves 415.872 or 83.174 MB across its views and targets.
+
+| History and player | Native GPU | 67% GPU | CPU | Surface vs earlier GPU |
+| --- | ---: | ---: | ---: | ---: |
+| Shared limits | ≤0.50 | <0 | ≤0.10 | — |
+| Shared D3D12 | +0.0522 to +0.1464 | −0.9042 to −0.1449 | −0.3480 to +0.2822 | — |
+| Shared WebGPU | +0.0113 to +0.1331 | −0.9447 to +0.0752 | −0.2000 to +0.1000 | — |
+| Supersampled limits | ≤1.50 | <0 | ≤0.10 | ≤0.30 |
+| Supersampled D3D12 | +0.2089 to +0.3651 | −0.8776 to −0.1485 | −0.2314 to +0.4493 | −0.0374 to +0.0697 |
+| Supersampled WebGPU | +0.0493 to +0.3103 | −0.9577 to −0.0805 | −0.3000 to +0.1000 | −0.1724 to +0.0381 |
+
+The four-sample District CPU cost on Windows missed at native (+0.4493) and 67% (+0.1251) with supersampling. WebGPU CPU samples land on 0.1 ms increments. An entry rounded to 0.1000 cannot establish the CPU limit. One of 108 animated increments missed 0.30. In the WebGPU yard at native with one sample it was +1.1978 ms after runs of −0.0185 and −0.0008. One District shared-history native GPU difference on WebGPU reached +1.5921 against 0.50. The four-sample shared District median was slower at 67% than native. Windows missed three CPU deadlines, worst 29.568 ms. WebGPU missed one GPU deadline, 17.199 ms on the earlier District player. First-use measurements cover different scopes. Windows update through submission took 11.1–360.7 ms. Browser construction through first completed submission took 1526–6215 ms. Neither includes steady-state readback. Clock samples were 250–325 ms apart and cannot explain a single late frame.
+
+Repeat the noisy WebGPU pairs in reverse, normal and reverse order for 42 more sessions. Keep the original three measurements separate. The yard’s native increment was +0.0275, −0.0082 and −0.0482 ms. District at native with one sample and shared history added +0.1770, −0.0537 and +0.0316 ms GPU. Neither earlier large increase repeated. Shared history at 67% still took longer than native once in each set, by 0.1099 ms in the yard with one sample and 0.0013 ms in District with four. District’s shared native CPU deltas were +0.4, −0.1 and −0.2 ms. No deadline was missed in the repeat. Of the original 79,920 WebGPU timing frames, 1,620 had late texture or buffer creation. All were in District and matched stock on the same ticks.
+
 ## Keep the lamp in the floor
 
 21 December 2026 · Rendering P4.1 and Adoption P1.2 · [Setup](reflections.md) · [Earlier screen and geometry trials](#reflect-a-lamp-beyond-the-screen) · [Mechanism](engineering/how-it-works.md#a-second-view-in-the-floor)

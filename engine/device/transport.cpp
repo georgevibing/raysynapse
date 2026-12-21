@@ -248,6 +248,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     render::checkPoser(scene, quality.skinning);
     preparedOptions = detail::rasterOptions(quality);
     temporalScale = quality.temporalScale;
+    surfaceHistory = quality.temporalHistory == TemporalHistory::surface;
     skinningSetup = quality.skinning;
     activeRaster = {quality.sceneSamples, quality.shadowResolution};
     spareRaster = quality.alternateRaster;
@@ -953,8 +954,9 @@ void validateQuality(const Quality& quality) {
     rasterOptions(quality).check();
     if (quality.temporalScale < TemporalScale::off || quality.temporalScale > TemporalScale::percent50)
         throw std::invalid_argument("Unknown Quality::temporalScale. Select off, native, percent67 or percent50");
-    if (quality.temporalHistory != TemporalHistory::automatic && quality.temporalHistory != TemporalHistory::output)
-        throw std::invalid_argument("Unknown Quality::temporalHistory. Select automatic or output");
+    if (quality.temporalHistory != TemporalHistory::automatic && quality.temporalHistory != TemporalHistory::output &&
+        quality.temporalHistory != TemporalHistory::surface)
+        throw std::invalid_argument("Unknown Quality::temporalHistory. Select automatic, output or surface");
     // Pair exclusions are shared with the portable test and the compatibility guide.
     if (quality.indirectSurfaces && !quality.photometric)
         throw std::invalid_argument("Quality::indirectSurfaces requires Quality::photometric");

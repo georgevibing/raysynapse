@@ -56,6 +56,47 @@ ViewInput view() {
             .gpuDriven = false};
 }
 
+void checkStaticDraws() {
+    struct Frame : FramePacket<0> {
+        bool unchangedSurfaces = false;
+    };
+    struct Style : ScenePolicy {
+        bool visible = true, casts = true, page = true;
+        float gain = 0;
+        void configure(unsigned id, const Material&, DrawStyle& style) const {
+            if (id == 1) {
+                style.visible = visible;
+                style.castsShadow = casts;
+                style.castsShadowMap = page;
+                style.emissive.x = gain;
+            }
+        }
+    } style;
+    auto scene = studio();
+    Renderer<0, Frame> renderer(scene);
+    const auto unchanged = [&] {
+        renderer.output().unchangedSurfaces = true;
+        return renderer.prepare(view(), {}, style).unchangedSurfaces;
+    };
+    check(!unchanged() && unchanged(), "A first frame cannot certify a stationary scene");
+    style.visible = false;
+    check(!unchanged() && unchanged(), "Visibility invalidates a hold");
+    style.visible = true;
+    check(!unchanged() && unchanged(), "A returning draw invalidates a hold");
+    style.gain = 1;
+    check(!unchanged() && unchanged(), "Emission invalidates a hold");
+    style.casts = false;
+    check(!unchanged() && unchanged(), "Shadow changes invalidate a hold");
+    style.page = false;
+    check(!unchanged() && unchanged(), "Shadow map changes invalidate a hold");
+    scene.nodes[2].world = at(13, 3);
+    check(!unchanged() && unchanged(), "Offscreen movement invalidates a hold");
+    scene.nodes[2].visible = false;
+    check(!unchanged() && unchanged(), "Node changes invalidate a hold");
+    renderer.reset();
+    check(!unchanged(), "A restarted camera cannot keep a stationary history");
+}
+
 void checkAssembly() {
     auto host = studio();
     host.nodes[0].visible = false;
@@ -431,6 +472,7 @@ void checkInputs() {
 } // namespace
 
 int main() try {
+    checkStaticDraws();
     checkAssembly();
     checkAssemblyErrors();
     checkHistory();
