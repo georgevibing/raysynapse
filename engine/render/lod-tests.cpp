@@ -277,6 +277,35 @@ void checkFallbacks() {
         rejects([&] { (void)generateLods(plate(8), {}, bad); }, "Invalid LOD settings were accepted");
 }
 
+// A wavy sheet with a few thin needles. Their area is tiny, so the averaged cost of a collapse
+// hides how far a tip moves. The places that fail must stay whole and the rest must still reach
+// the target.
+void checkStrays() {
+    constexpr unsigned n = 60;
+    std::vector<glm::vec3> p;
+    std::vector<std::uint32_t> tips;
+    auto source = plate(n);
+    for (const auto& v : source.vertices) {
+        const auto x = unsigned(v.position.x), y = unsigned(v.position.y);
+        const bool tip = x % 20 == 10 && y % 20 == 10;
+        if (tip)
+            tips.push_back(std::uint32_t(p.size()));
+        p.emplace_back(v.position.x, v.position.y,
+                       tip ? 4.f : .6f * std::sin(v.position.x * .3f) * std::cos(v.position.y * .2f));
+    }
+    const LodSettings settings{.levels = 3, .ratio = .4f, .minTriangles = 16, .maxError = .002f, .maxFaceTurn = 2.5f};
+    const auto chain = generateLods(triangles(p, source.indices), {}, settings);
+    check(chain.levels.size() == 3 && chain.levels[2].triangles <= 1152 && chain.stop == LodStop::levels,
+          "A few difficult places held back the whole mesh");
+    for (std::size_t l = 1; l < chain.levels.size(); ++l) {
+        const auto index = indicesOf(chain, l);
+        const std::set<std::uint32_t> live(index.begin(), index.end());
+        check(chain.levels[l].error <= settings.maxError * chain.radius * 1.0001f, "A level passed its error limit");
+        for (auto tip : tips)
+            check(live.contains(tip), "A needle lost its tip");
+    }
+}
+
 struct Stage {
     Scene scene;
     std::uint32_t node = 0, plain = 0;
@@ -531,6 +560,7 @@ int main() try {
     checkTargets();
     checkBall();
     checkFallbacks();
+    checkStrays();
     const auto chain = ballChain();
     checkSelection(chain);
     checkOrthoCamera<Perspective>(chain);
