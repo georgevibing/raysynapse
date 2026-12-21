@@ -36,7 +36,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### More samples and alternate profiles
 
-The starter uses temporal antialiasing while you walk. In `raster.hpp`, change `q.temporalScale = engine::gpu::TemporalScale::off;` to `q.temporalScale = engine::gpu::TemporalScale::percent67;` to try the experimental resolve on both players. Rebuild and select High. Restore `off` to return to the original image filter.
+The starter uses temporal antialiasing while you walk. Each level in `raster.hpp` also names its `detail` and `history`, the last two values of its row. End High with `false, {}, engine::gpu::TemporalScale::native, engine::gpu::TemporalHistory::automatic}` to rebuild detail on both players, or use `percent67` to draw a smaller scene. Rebuild and select High. Leave the two values out, or write `TemporalScale::off`, to return to the original image filter.
 
 The [starter check](../examples/starter/README.md#check-the-combined-effects) shows how to combine a 67% scene with ambient occlusion, screen reflections and fog. In the captured state, `rendering.temporal` reports `supersampled` when the larger history fits or `shared` when only output-sized history fits.
 
@@ -44,7 +44,7 @@ The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp
 
 ### One profile without material hooks
 
-For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();` and replace the `const bool fixedShadowMap = …;` line with `const bool fixedShadowMap = true;`. In `select` remove the block starting with `if constexpr (!switchQuality)`. Keep `pipeline.selectRaster(...)`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. These edits reserve a single large map for all tiers. Costs and limits for prepared switches no longer apply. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
+For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. All tiers then share one raster profile. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
 
 ### Baked probes
 

@@ -275,8 +275,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     customResolve = quality.resolve != nullptr;
     render::checkPoser(scene, quality.skinning);
     preparedOptions = detail::rasterOptions(quality);
-    temporalScale = quality.temporalScale;
-    surfaceHistory = quality.temporalHistory == TemporalHistory::surface;
+    reconstruction = quality.temporalScale != TemporalScale::off;
+    activeViews = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
     skinningSetup = quality.skinning;
     thinVertices = scene.thin.size();
     if (thinVertices) {
@@ -400,19 +400,19 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
     if (spareRaster)
         charge(*spareRaster, spareRaster->sceneSamples != activeRaster.sceneSamples,
                spareRaster->shadowResolution != activeRaster.shadowResolution);
-    if (temporalScale != TemporalScale::off || !planes.empty())
+    if (reconstruction || !planes.empty())
         chargeViewStorage(out);
-    if (screenReflections)
+    if (activeViews.screenReflections)
         out.window += detail::reflectionBytes(width, height);
     if (!planes.empty() && mirrorAvailable(UINT32_MAX))
-        out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples, temporalScale != TemporalScale::off);
-    out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
+        out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples, reconstruction);
+    out.pages = std::uint64_t(pageCount) * pageSize * pageSize * 4;
     for (const auto& target : targets) {
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
-        if (screenReflections)
+        if (activeViews.screenReflections)
             out.targets += detail::reflectionBytes(target.width, target.height);
         if (!planes.empty() && mirrorAvailable(unsigned(&target - targets.data())))
-            out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples, temporalScale != TemporalScale::off);
+            out.targets += detail::mirrorBytes(target.width, target.height, activeRaster.sceneSamples, reconstruction);
     }
     return out;
 }
@@ -444,11 +444,30 @@ void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float dist
     if (shadowSet) {
         setSunCascades(cascades, distance);
         if (pageSize != side) {
+            resizePages(side);
             pageSize = side;
+            shadowSet->reset();
             reset();
         }
     }
     (void)selectRaster(profile);
+}
+
+void Pipeline::selectViews(const ViewProfile& profile) {
+    if (batch || preparing)
+        throw std::logic_error("Select views between frames");
+    if (profile.temporalScale < TemporalScale::off || profile.temporalScale > TemporalScale::percent50 ||
+        profile.temporalHistory < TemporalHistory::automatic || profile.temporalHistory > TemporalHistory::surface)
+        throw std::invalid_argument("Pipeline::selectViews needs a TemporalScale and a TemporalHistory");
+    if (profile.temporalScale != TemporalScale::off && !reconstruction)
+        throw std::invalid_argument("Pipeline::selectViews needs Quality::temporalScale at construction to reconstruct detail");
+    if (profile.screenReflections && !screenReflections)
+        throw std::invalid_argument("Pipeline::selectViews needs Quality::screenReflections at construction to reflect");
+    if (profile == activeViews)
+        return;
+    configureViews(profile);
+    activeViews = profile;
+    reset();
 }
 
 void Pipeline::reset() {

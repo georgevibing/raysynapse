@@ -42,7 +42,7 @@ The first cascade covers the ground around the player and gets the finest texels
 | Medium | 3 cascades of 512, D = 40 m | 3 MiB | 0 still, 1 to 3 with an animated caster, up to 3 moving |
 | High | 4 cascades of 1024, D = 80 to 160 m | 16 MiB | 0 still, 1 to 4 with an animated caster, up to 4 moving |
 
-A page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024. The pipeline also keeps its single sun map for the bounce light: 4 MiB at 1024 and 16 MiB at 2048.
+A page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024. The pipeline also keeps its single sun map, `shadowResolution² × 20` bytes. With cascades fitted, only the [supplied bounce panels](indirect-light.md#keep-a-supplied-panel-list) read it, so it is not drawn without them. The starter keeps the 512² map that Low uses.
 
 A cascade is drawn again only when its position, its size or its casters change:
 
@@ -63,7 +63,7 @@ A cascade is drawn again only when its position, its size or its casters change:
 - **An orthographic view gets one cascade** whatever `cascades` says, because it is as wide at every depth. The other pages stay free.
 - **A sun that crosses straight overhead** makes every cascade redraw once, with a visible jump in the edge steps, within about 2.6° of the zenith. Keep a time-of-day sun off the zenith or accept one redraw there.
 - `sunDistance` needs `directional = true` and does not work with `refineDirectional`. `directionalDivisions` still splits a cascade into finer pages but was not tested with fitted cascades. `Effects::extendSunReceivers` rejects directional pages.
-- A pipeline with `Quality::alternateRaster` shares its page pool between profiles. Fit it at setup with `Quality::sunCascades` and `Quality::sunDistance`, and switch between frames with `pipeline.selectRaster(profile, 3, 40, 512)`.
+- A pipeline with `Quality::alternateRaster` shares its page pool between profiles. Fit it at setup with `Quality::sunCascades` and `Quality::sunDistance`, and switch between frames with `pipeline.selectRaster(profile, 3, 40, 512)`. A smaller page size replaces the pool, so memory follows the size in use.
 
 ## When it fails
 

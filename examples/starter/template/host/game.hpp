@@ -123,7 +123,7 @@ struct Observed {
                pipeline.lightStats().lights);
         if (active) {
             ambientOcclusion = effects.ambientOcclusion.enabled;
-            screenReflections = pipeline.hasScreenReflections() && effects.reflections > 0;
+            screenReflections = pipeline.viewProfile().screenReflections && effects.reflections > 0;
             fog = effects.fog.enabled();
         }
     }

@@ -42,12 +42,17 @@ constexpr float speed = 24 * 60 / (float(straight) + 4 * float(corner) / glm::pi
 constexpr float radius = speed / turning;
 constexpr unsigned crowdSize = 120, crowdStep = 6, churn = 30; // The crowd arrives a few robots a frame.
 constexpr unsigned feedWidth = 480, feedHeight = 270;
-// Fine and Fast share the same camera feed and page pool. Both views are prepared at resize.
+// What each host::Preset draws: low, medium, high. The camera feed and the page pool are the same.
+// The main view has the share of the window's size named first. Detail and history are explained in
+// docs/lighting-motion.md. Only the chosen level's view and history are in memory.
 struct Level {
-    unsigned target, numerator, denominator, indirectGrid;
+    const char* name;
+    unsigned numerator, denominator, indirectGrid;
     float bloom;
+    gpu::TemporalScale detail = gpu::TemporalScale::off;
+    gpu::TemporalHistory history = gpu::TemporalHistory::automatic;
 };
-constexpr Level fineLevel{1, 1, 1, 4, .06f}, fastLevel{2, 2, 3, 2, 0};
+constexpr Level levels[]{{"low", 2, 3, 2, 0}, {"medium", 2, 3, 2, 0}, {"high", 1, 1, 4, .06f}};
 
 // DISTRICT=cpu,burst in the environment, or ?district=cpu,burst in the browser.
 //   cpu      Pose the characters on the CPU, to compare with the GPU.
@@ -215,8 +220,7 @@ class District final : public host::Game {
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
-    // The main view at two thirds of the size and without bloom. Enter switches.
-    bool fast = host::preset != host::Preset::high;
+    host::Preset shown = host::preset; // The level in use. Enter and the quality box change it.
     std::array<Block, side * side> blocks;
     int pending = -1;       // The block being decoded.
     unsigned due = 0;       // The frame a scripted run shows it.
@@ -238,7 +242,8 @@ class District final : public host::Game {
     materials::Environment sky = host::makeSky();
     std::unique_ptr<gpu::Pipeline> pipeline;
     unsigned screen = 0;    // The scene material that shows the feed.
-    std::array<gpu::RenderTarget, 3> targets{}; // The feed, the main view, and the main view at two thirds.
+    std::array<gpu::RenderTarget, 2> targets{}; // The feed and the main view.
+    glm::uvec2 window{0};
     bool cut = true;
     gpu::SceneStorage storage; // What the renderer last reported for the scene.
 
@@ -272,6 +277,27 @@ class District final : public host::Game {
     static render::Perspective watcher() {
         const vec3 eye{5 * lot + 5, 7.5f, 5 * lot}, target{5 * lot + 18, .8f, 5 * lot};
         return {eye, glm::normalize(target - eye), .9f, float(feedWidth) / float(feedHeight), .1f, 220};
+    }
+    const Level& level() const { return levels[unsigned(shown)]; }
+    // Both views take the level's history. A level the device cannot hold leaves the old one in use.
+    void select(host::Preset next) {
+        const auto old = std::exchange(shown, next);
+        const auto use = [&] {
+            pipeline->selectViews({level().detail, level().history, wet});
+            if (window.x)
+                resize(window.x, window.y);
+        };
+        try {
+            use();
+        } catch (const std::exception& error) {
+            trouble = error.what();
+            host::preset = shown = old;
+            use();
+            return;
+        }
+        host::preset = shown;
+        cut = true;
+        note(std::string("quality to ") + level().name);
     }
     static vec3 centre(int index) { return {(float(index % side) + .5f) * lot, 0, (float(index / side) + .5f) * lot}; }
     static std::string name(int index) { return std::to_string(index % side) + "," + std::to_string(index / side); }
@@ -371,17 +397,15 @@ class District final : public host::Game {
         note("changed clothes");
     }
     void resize(unsigned width, unsigned height) {
+        window = {width, height};
         // The sky colour as the last field lets Windows clear each view the fast way.
-        const auto mainView = [&](Level level) {
-            const auto scaled = [&](unsigned n) { return std::max(n * level.numerator / level.denominator, 16u); };
-            return gpu::RenderTarget{scaled(width), scaled(height), UINT32_MAX, skyColour};
-        };
+        const auto scaled = [&](unsigned n) { return std::max(n * level().numerator / level().denominator, 16u); };
         const std::array wanted{gpu::RenderTarget{feedWidth, feedHeight, screen, skyColour},
-                                mainView(fineLevel), mainView(fastLevel)};
+                                gpu::RenderTarget{scaled(width), scaled(height), UINT32_MAX, skyColour}};
         if (wanted == targets)
             return;
         pipeline->resize(width, height);
-        pipeline->setTargets(wanted); // Both sizes of the main view exist from here on, so the switch waits for nothing.
+        pipeline->setTargets(wanted);
         targets = wanted;
         cut = true;
         note("made the views for " + std::to_string(width) + "x" + std::to_string(height));
@@ -423,7 +447,8 @@ class District final : public host::Game {
 
         // Without stage.skinning() here the pipeline would refuse a stage that poses on the GPU.
         // The output pass adapts the exposure of the street and the screen's camera separately.
-        gpu::Quality quality{.shadowResolution = 2048, .photometric = true, .environment = &sky, .outputPass = true};
+        // The street's sun comes from its pages. Only the bounce light reads the single sun map.
+        gpu::Quality quality{.shadowResolution = bounce ? 2048u : 512u, .photometric = true, .environment = &sky, .outputPass = true};
 #ifdef ENGINE_STUDIO_BENCHMARK
         quality.benchmark = true;
 #endif
@@ -438,7 +463,9 @@ class District final : public host::Game {
         quality.pageSize = 1024;
         quality.indirectSurfaces = bounce;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
-        // Prepare the same request for the feed and both main views. Each has its own history.
+        for (const auto& entry : levels) // Prepare the programs of every level. select() keeps one level's images.
+            if (quality.temporalScale == gpu::TemporalScale::off)
+                quality.temporalScale = entry.detail;
         quality.screenReflections = wet;
         // The asphalt covers the whole grid. Pavements and roofs are above this plane.
         const gpu::ReflectionPlane asphalt[]{{.center = {48, 0, 48},
@@ -449,6 +476,7 @@ class District final : public host::Game {
         if (wet)
             quality.reflectionPlanes = asphalt;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
+        pipeline->selectViews({level().detail, level().history, wet});
         if (bounce)
             pipeline->setIndirectSurfaces(std::span(&lamp, 1));
         stage.setTextureSupport(pipeline->compressionSupport());
@@ -459,11 +487,8 @@ class District final : public host::Game {
         note("start");
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
-    // The quality the web page offers. Both sizes of the main view exist, so nothing restarts.
-    void choose() override {
-        fast = host::preset != host::Preset::high;
-        cut = true;
-    }
+    // The quality the web page offers. Nothing restarts: the programs of every level are ready.
+    void choose() override { select(host::preset); }
 
     // The same walk every time: around the block, with the crowd, the clothes and the quality
     // changing on the way. check.mjs plays it on both players.
@@ -478,8 +503,8 @@ class District final : public host::Game {
             input.edges |= bit(host::Key::space); // Other clothes.
         if (at == 120)
             input.edges |= bit(host::Key::digit2); // Some of the crowd leave and others come.
-        if (at == 202 || at == 427)
-            input.edges |= bit(host::Key::enter); // Quality changes in the middle of a turn.
+        if (at == 202 || at == 412 || at == 440)
+            input.edges |= bit(host::Key::enter); // Medium, low and high again, in the middle of a turn.
         scripted = true;
         tick = frame;
         return input;
@@ -515,11 +540,8 @@ class District final : public host::Game {
             ++tick;
         time += seconds;
 
-        if (input.pressed(host::Key::enter)) {
-            fast = !fast;
-            cut = true; // The other view has no history of the last frames.
-            note(fast ? "quality to fast" : "quality to fine");
-        }
+        if (input.pressed(host::Key::enter)) // High, medium, low and back to high.
+            select(host::Preset((unsigned(shown) + 2) % 3));
         if (input.pressed(host::Key::space))
             wear((cloth + 1) % 3);
         if (input.pressed(host::Key::digit1)) {
@@ -570,8 +592,7 @@ class District final : public host::Game {
     void draw(unsigned width, unsigned height) override {
         (void)fonts.beginFrame();
         resize(width, height);
-        const auto& level = fast ? fastLevel : fineLevel;
-        const unsigned shown = level.target;
+        const auto& level = this->level();
         const bool comparing = scripted && tick == compare;
         const bool main = !(comparing && onlyMonitor), feed = !(comparing && onlyMain);
 
@@ -579,7 +600,7 @@ class District final : public host::Game {
         // Below the quality box that the web page keeps in this corner.
         const vec4 inset{float(width) - 16 - feedWidth * .6f, 48, feedWidth * .6f, feedHeight * .6f};
         if (main)
-            hud.target(shown, vec4(0, 0, width, height));
+            hud.target(1, vec4(0, 0, width, height));
         if (feed)
             hud.target(0, inset);
         const float unit = std::min({float(height) / 720, float(width) / 400, 10.f});
@@ -594,7 +615,7 @@ class District final : public host::Game {
         write("District", {32, 22}, 40);
         write(std::to_string(stats.models - 3) + " blocks, " + megabytes(stats.vertexBytes + stats.indexBytes + stats.textureBytes) +
                   " loaded.  " + std::to_string(1 + walkers.size() + crowd.size()) + " robots posed on the " +
-                  (onCpu ? "CPU" : "GPU") + ".  Quality " + (fast ? "fast" : "fine"),
+                  (onCpu ? "CPU" : "GPU") + ".  Quality " + level.name,
               {34, 78}, 20);
         write("W S walk   A D turn   Space clothes   1 crowd   2 change the crowd   Enter quality   ` fly", {34, 680}, 18);
         if (!trouble.empty())
@@ -641,7 +662,7 @@ class District final : public host::Game {
         const render::ViewInput watch{.camera = watcher(), .width = feedWidth, .height = feedHeight, .time = time,
                                       .sampling = render::Sampling::temporal};
         const render::ViewInput view{.camera = flight.active() ? flight.camera(aspect) : camera(aspect),
-                                     .width = targets[shown].width, .height = targets[shown].height, .time = time,
+                                     .width = targets[1].width, .height = targets[1].height, .time = time,
                                      .sampling = render::Sampling::temporal, .cut = std::exchange(cut, false)};
         // Send what was loaded, dropped, spawned or repainted since the last frame.
         const auto syncStart = Clock::now();
@@ -671,8 +692,8 @@ class District final : public host::Game {
             reportReflections("feed");
         }
         if (main) {
-            pipeline->renderTo(shown, view, light, effects, stage.policy());
-            reportReflections(fast ? "fast" : "fine");
+            pipeline->renderTo(1, view, light, effects, stage.policy());
+            reportReflections(level.name);
         }
         pipeline->present(hud);
 
@@ -695,7 +716,7 @@ class District final : public host::Game {
         if (scripted && !events.empty())
             std::cout << "district frame=" << tick << " " << events << std::endl;
         if (scripted && tick % 30 == 0)
-            if (const auto reading = pipeline->exposure(shown))
+            if (const auto reading = pipeline->exposure(1))
                 std::cout << "district exposure frame=" << tick << " ev100=" << reading->ev100
                           << " metered=" << reading->metered << std::endl;
         earlier = std::exchange(events, {});

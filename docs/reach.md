@@ -62,8 +62,8 @@ On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape
 ## Cost
 
 - **Pixels.** A lower pixel cap reduces view storage and fragment work.
-- **Shadows.** With [sun cascades](sun-shadows.md) the shadow map lights only the bounce, but its memory stays: 4 MiB at 1024 and 16 MiB at 2048, beside 3 and 16 MiB of cascade pages.
-- **A tier change.** The starter switches [prepared resources](game-api.md#prepared-tier-costs) between frames. The pixel budget can still trigger a resize. [District](../examples/district/README.md) keeps both target sizes resident.
+- **Shadows.** Medium keeps 4 MiB of [cascade pages](sun-shadows.md) and High 16 MiB, beside the 5 MiB sun map that Low draws.
+- **A tier change.** The [programs of every tier](game-api.md#prepared-tier-costs) are ready at startup. A change replaces the history, reflection images and shadow pages between two frames, so a tier never pays for a higher one. The pixel budget can still trigger a resize.
 - **First frames.** The browser waits for startup compilation before drawing.
 
 ## Limits

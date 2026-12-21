@@ -169,6 +169,15 @@ constexpr std::uint64_t temporalStorage(TemporalHistory requested, unsigned widt
                          : 8);
 }
 
+// Zero when not even the smaller history fits. The view then draws the stock resolve at its full size.
+constexpr std::uint64_t temporalBytes(TemporalHistory requested, unsigned width, unsigned height,
+                                      std::uint64_t bindingLimit, std::uint64_t available) {
+    const auto pixels = std::uint64_t(width) * height;
+    return pixels && pixels <= std::min(bindingLimit, available / 2) / 8 && pixels <= UINT32_MAX
+               ? temporalStorage(requested, width, height, bindingLimit, available)
+               : 0;
+}
+
 // Native reconstruction can widen a sharp moving reflection. Keep the
 // stock resolve for plain mirrors from the first jitter sample, even when
 // the moving source is briefly hidden. Glass and thin foregrounds still
@@ -183,6 +192,15 @@ constexpr TemporalState temporalViewport(TemporalScale scale, unsigned width, un
     return {scale, extent(width), extent(height)};
 }
 } // namespace detail
+
+// What every view of a Pipeline keeps between frames, out of what Quality prepared. The programs
+// stay resident, so a selection compiles nothing. See Pipeline::selectViews.
+struct ViewProfile {
+    TemporalScale temporalScale = TemporalScale::off;
+    TemporalHistory temporalHistory = TemporalHistory::automatic;
+    bool screenReflections = false;
+    bool operator==(const ViewProfile&) const = default;
+};
 
 struct Quality {
     unsigned shadowResolution = 1024;
@@ -500,8 +518,19 @@ class Pipeline final {
     [[nodiscard]] bool selectRaster(RasterProfile profile);
     // Select a prepared profile and fit the shared page pool. Zero disables
     // directional pages. Invalid or unprepared requests leave the old set live.
-    // pageSide selects a smaller power-of-two viewport (128..1024). Zero uses the reserved size.
+    // pageSide selects smaller power-of-two pages (128..1024). Zero uses the reserved size. Only
+    // pages of the selected size stay in memory. A change of size allocates them, redraws every
+    // page and restarts history. D3D12 waits for the GPU once.
     void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0);
+    // Choose between frames what the window and every render target hold: the scale and history of
+    // the temporal resolve, and the images of screen reflections. Only this profile's images stay
+    // in memory. Construct with Quality::temporalScale or Quality::screenReflections to prepare
+    // the programs. Without them a request throws std::invalid_argument and changes nothing.
+    // Allocates at the current sizes and restarts every history. D3D12 waits for the GPU once.
+    // Selecting the active profile does nothing. When a history does not fit, the view draws the
+    // smaller one or the stock resolve, and temporalState() reports it.
+    void selectViews(const ViewProfile& profile);
+    [[nodiscard]] const ViewProfile& viewProfile() const noexcept { return activeViews; }
     // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
     // Declare persistent offscreen views before recording a batch. Each target has
@@ -750,8 +779,8 @@ class Pipeline final {
     render::Renderer<1, Packet> renderer;
     unsigned width, height;
     RasterProfile activeRaster;
-    TemporalScale temporalScale = TemporalScale::off;
-    bool surfaceHistory = false;
+    bool reconstruction = false; // Quality::temporalScale prepared the programs.
+    ViewProfile activeViews;
     TemporalState activeTemporal{};
     detail::RasterOptions preparedOptions;
     std::optional<RasterProfile> spareRaster;
@@ -814,6 +843,9 @@ class Pipeline final {
     void reserveMirror(Packet&, size_t count) const;
     void prepareMirror(Packet&, const ScreenReflections&) const;
     bool mirrorAvailable(unsigned target) const noexcept;
+    bool prepareDetail(unsigned target); // True when the view holds a history pair for this frame.
+    void configureViews(const ViewProfile& profile);
+    void resizePages(unsigned side);
     void initShadows(const render::Scene&, const Quality&);
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
     void checkShaders(const render::Scene&) const;
@@ -899,16 +931,18 @@ class Pipeline final {
         output.mirror.index = UINT32_MAX;
         output.mirror.moving = false;
         output.mirrorDraws.clear();
-        const bool reflecting = screenReflections && effects.reflections > 0 &&
+        const bool reflecting = activeViews.screenReflections && effects.reflections > 0 &&
                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         output.collectMirror = reflecting && !planes.empty() &&
                                effects.screenReflections.quality != ReflectionQuality::low && mirrorAvailable(target);
         // An entirely unsupported width stream leaves narrow surfaces in
         // the scene depth test. At 67% this can pulse even with a fixed
         // camera. Keep the whole view on stock so motion never changes tier.
+        const bool temporal = input.sampling == render::Sampling::temporal;
+        const auto temporalScale = temporal && prepareDetail(target) ? activeViews.temporalScale : TemporalScale::off;
+        const bool surfaceHistory = activeViews.temporalHistory == TemporalHistory::surface;
         const bool stockWidths = temporalScale == TemporalScale::percent67 && activeRaster.sceneSamples == 1 &&
                                  solidWidths && !stripWidths;
-        const bool temporal = input.sampling == render::Sampling::temporal;
         const bool stockMirror = temporal && detail::stockMirror(temporalScale, activeRaster.sceneSamples,
                                                                  output.collectMirror, hasLobes(),
                                                                  stripWidths || solidWidths);
@@ -952,7 +986,7 @@ class Pipeline final {
         // Manual and automatic exposure store history at different pre-exposures and the
         // stock resolve cannot rescale it, so a change of mode starts history again.
         input.cut |= history.stockMirror != stockMirror;
-        input.cut |= !effects.sharesHistory(history.effects, screenReflections) || lighting.exposure != compared.exposure ||
+        input.cut |= !effects.sharesHistory(history.effects, activeViews.screenReflections) || lighting.exposure != compared.exposure ||
                      history.effects.exposure.mode != effects.exposure.mode ||
                      selection.reconstructSpots != history.reconstruction ||
                      (!effects.continuousLighting && (lighting != compared || history.lightsChanged));
@@ -1023,8 +1057,13 @@ class Pipeline final {
                 active.output().reconstructSpots = selection.reconstructSpots;
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty() && !automaticPages;
             }
-            if (shadowSet)
+            if (shadowSet) {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
+                // Surfaces and fog read the sun from its pages. Only the gathered bounce needs the map.
+                if (!output.shadowWords.empty() && output.shadowWords[4] != 0 &&
+                    (effects.indirect <= 0 || effects.bounceRadius <= 0))
+                    output.shadows[0].clear();
+            }
             if (submit(packet, lighting, effects, stats)) {
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;

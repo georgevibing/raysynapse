@@ -100,6 +100,11 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool radialCoverage = false` — Fully marked rigid rods select one foreground weight for this view.
 - `constexpr TemporalIdentity identity() const noexcept`
 
+### `engine::gpu::ViewProfile` — What every view of a Pipeline keeps between frames, out of what Quality prepared.
+- `TemporalScale temporalScale = TemporalScale::off`
+- `TemporalHistory temporalHistory = TemporalHistory::automatic`
+- `bool screenReflections = false`
+
 ### `engine::gpu::Quality`
 - `unsigned shadowResolution = 1024`
 - `Tracing tracing = Tracing::raster`
@@ -245,7 +250,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool hasLobes() const noexcept`
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
-- `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size.
+- `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size. A change of size allocates them, redraws every page and restarts history. D3D12 waits for the GPU once.
+- `void selectViews(const ViewProfile& profile)` — Choose between frames what the window and every render target hold: the scale and history of the temporal resolve, and the images of screen reflections. Without them a request throws std::invalid_argument and changes nothing. Allocates at the current sizes and restarts every history. D3D12 waits for the GPU once. When a history does not fit, the view draws the smaller one or the stock resolve, and temporalState() reports it.
+- `const ViewProfile& viewProfile() const noexcept`
 - `void reset()` — Clear temporal accumulation history (call after camera cuts or look switches).
 - `void setTargets(std::span<const RenderTarget> targets)` — Declare persistent offscreen views before recording a batch. Each target has independent camera cuts and linear history.
 - `std::uint64_t targetStorage(unsigned index) const noexcept` — Bytes charged for this configured target's images, or zero for an absent index. WebGPU reports logical texel storage.

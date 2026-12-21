@@ -490,6 +490,15 @@ void transport() {
             }
             throw std::runtime_error("An invalid history reservation was accepted");
         };
+        using gpu::detail::temporalBytes;
+        static_assert(temporalBytes(History::automatic, 1920, 1080, 82944000, 165888000) == 82944000);
+        static_assert(temporalBytes(History::automatic, 1920, 1080, 82944000, 165887999) == 16588800);
+        static_assert(temporalBytes(History::output, 1920, 1080, 16588800, 33177600) == 16588800);
+        // Where not even the smaller pair fits, the view draws the stock resolve instead.
+        static_assert(temporalBytes(History::automatic, 1920, 1080, 16588799, 33177600) == 0);
+        static_assert(temporalBytes(History::automatic, 1920, 1080, 16588800, 33177599) == 0);
+        static_assert(temporalBytes(History::automatic, UINT32_MAX, UINT32_MAX, UINT64_MAX, UINT64_MAX) == 0);
+        static_assert(temporalBytes(History::automatic, 0, 1, 16, 32) == 0);
         tooLarge(1920, 1080, 16588799, 33177600);
         tooLarge(1920, 1080, 16588800, 33177599);
         tooLarge(UINT32_MAX, UINT32_MAX, UINT64_MAX, UINT64_MAX);

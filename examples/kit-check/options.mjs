@@ -21,7 +21,7 @@ for (const feature of features) if (feature !== 'indirect') {
 }
 for (const feature of ['cloth', 'brush', 'host', 'vertex', 'skin']) names.push('diffuse-' + feature);
 const shots = names.flatMap(name => [name, ...name.split('-').map(f => name + '-no-' + f)]);
-shots.push('cascades-prepared', 'automatic-shadows', 'automatic-unshadowed');
+shots.push('cascades-prepared', 'views-switched', 'views-alone', 'views-off', 'views-stock', 'automatic-shadows', 'automatic-unshadowed');
 shots.push(...modes.map(mode => 'diffuse-mode-' + mode));
 
 // Matched eight-frame controls. Count RGB changes above two codes in the
@@ -107,6 +107,18 @@ export function check(dir) {
       try { console.log(name, feature, effect(name, feature, data, control.data)); }
       catch (error) { failures.push(error.message); }
     }
+  }
+  // A pipeline that switched views draws what one built for that profile draws.
+  for (const [switched, alone] of [['views-switched', 'views-alone'], ['views-off', 'views-stock']]) {
+    const [a, b] = [switched, alone].map(name => PNG.sync.read(readFileSync(join(dir, name + '.png'))).data);
+    let worst = 0, differing = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const step = Math.max(...[0, 1, 2].map(c => Math.abs(a[i + c] - b[i + c])));
+      worst = Math.max(worst, step);
+      differing += step > 0;
+    }
+    console.log(switched, 'against', alone, differing, 'pixels differ, at most by', worst);
+    if (worst > 1 || differing > 50) failures.push(switched + ' differs from ' + alone);
   }
   const shadows = PNG.sync.read(readFileSync(join(dir, 'automatic-shadows.png'))).data;
   const clear = PNG.sync.read(readFileSync(join(dir, 'automatic-unshadowed.png'))).data;

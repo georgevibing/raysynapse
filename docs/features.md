@@ -41,7 +41,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Shade pixels and update fields](fields.md) | Yes | Yes | Experimental | `Quality::field`, `Quality::resolve`, `Effects::resolve` | Supply Slang for the primary view. Storage scales with field records and uploaded images. |
 | [Draw hills from heights](terrain.md) | Yes | Yes | Opt-in | See guide | TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch. |
 | [Blend terrain layers](terrain.md#layers) | Yes | Yes | Opt-in | `Pipeline::setTerrainLayers` | Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection. |
-| [Switch prepared profiles](game-api.md) | Yes | Yes | All, internal selection | `Quality::alternateRaster`, `Pipeline::selectRaster` | Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall. |
+| [Switch prepared profiles](game-api.md) | Yes | Yes | All, internal selection | `Quality::alternateRaster`, `Pipeline::selectRaster`, `Pipeline::selectViews` | A second raster profile is allocated up front. selectViews swaps history and reflection images between frames and compiles nothing. |
 | [Sample geometry four times](lighting-motion.md) | Yes | Yes | Opt-in | `Quality::sceneSamples` | Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes. |
 | [Light from many lamps](many-lights.md) | Yes | Yes | With scene data | `Pipeline::setLights` | Upload light lists. Finite range and per-view selection. |
 | [Sample baked light](local-probes.md) | Yes | Yes | Opt-in | `Quality::probeEnvironment`, `Effects::probes` | Supply a box and a matching prefiltered room atlas. A static bake cannot follow a moving lamp. |
@@ -167,3 +167,4 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Pipeline::edit` | No live material maps | `Quality::materialMaps`, `Quality::computeBend` |
 | `Pipeline::setMaterialMaps` | Requires `Quality::materialMaps`. Reserve live material maps at construction | — |
 | `Pipeline::selectRaster` | Preallocate alternateRaster | — |
+| `Pipeline::selectViews` | Prepare temporalScale or screenReflections | — |
