@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "diffuse-cache.hpp"
 #include "lobe-packing.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 // Exercise the shader's scalar functions here. The hardware checks cover the
@@ -171,6 +173,37 @@ void mirroredViews() {
             "Trace the same rectangle with the mirrored view's inverse exposure and strength");
     detail::mirrorTrace(trace, m, frame, 0);
     require(trace.mirror.w == 0, "Zero strength disables a previously requested mirror");
+}
+
+void diffuseTreeRelocation() {
+    // Five half-unit triangles point along +X, -X, +Y, -Y and +Z. The
+    // missing -Z site stays zero. Area samples land on triangles 2 and 4.
+    constexpr unsigned base = 512;
+    const auto packed = [](unsigned prefix) {
+        const auto p = base + prefix;
+        constexpr auto one = std::bit_cast<uint32_t>(1.f);
+        std::vector<uint32_t> words(prefix, 0xabcdefu);
+        words.insert(words.end(), {
+            p + 25, p + 34, p + 51, p + 60, p + 69, 0, p + 34, p + 60, std::bit_cast<uint32_t>(2.5f),
+            0, 0, 0, p + 78, one, one, one, 0, // Root at 9
+            0, 0, 0, p + 43, 0, one, one, 2,   // Left leaf at 17
+            0, 0, 0, 0, one, 0, 0, 0, one,
+            0, 0, 0, 0, 0, one, 0, one, 0,
+            0, 0, 0, p + 78, one, one, one, 3, // Right leaf at 43
+            0, 0, 0, 0, 0, one, one, 0, 0,
+            0, 0, 0, one, 0, 0, 0, 0, one,
+            0, 0, 0, one, 0, 0, 0, one, 0,
+        });
+        return words;
+    };
+    auto old = packed(32);
+    old.push_back(0xfedcbau); // The next tree must not be copied.
+    for (unsigned prefix : {32u, 57u, 0u}) {
+        std::vector<uint32_t> next(prefix, 0xabcdefu);
+        const auto root = engine::gpu::detail::copyDiffuseTree(old, base + 41, base, next);
+        require(root == base + prefix + 9, "Wrong root after moving a diffuse mesh tree");
+        require(next == packed(prefix), "Diffuse mesh relocation changed payloads or left stale addresses");
+    }
 }
 
 void transport() {
@@ -1767,6 +1800,7 @@ int main() try {
     hostShaders();
     bends();
     mirroredViews();
+    diffuseTreeRelocation();
     transport();
     skinRanges();
     skinGrowth();

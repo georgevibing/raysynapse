@@ -2,6 +2,16 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Reuse triangle trees when the region changes
+
+21 December 2026 · Rendering P4.1 · [Guide](indirect-light.md) · [Earlier review](#indirect-light-at-level-scale)
+
+A changing resident list at capacity could rebuild the same static mesh trees on every update. A previous capacity miss forced compaction even if the expensive part of the list was unchanged. Keep cold admission order, bounds, sample selection and the 12 MiB device budget fixed. Copy the tree with its nine-word sampling table, relocate its absolute site and subtree addresses, and upload only the changed suffix after the last successful submission. Retry a miss when space returns. Scene edits still invalidate the cache.
+
+In a dense moving view on Windows D3D12, the RTX 4090 rendered the same final image before and after the change. The disabled controls also matched. Three serialized 1920 × 1080 runs of 34 frames after six warm-up frames averaged 61.26, 61.67 and 62.80 ms per frame before the change and 40.78, 40.78 and 41.46 ms after it. This comparison isolated the cache change on the same renderer base. It does not establish a general frame budget or a WebGPU timing improvement.
+
+The [device test](../engine/device/tests.cpp) checks a two-leaf tree in place, moving forward and moving back to the start, including absent samples, unchanged triangle data and the next mesh boundary. Run `ctest --test-dir out/core -R engine-device-tests --output-on-failure` in a device-enabled test build. In a dense level alternate the view across the selection boundary and compare the last frame against a cold build. Check both players, the disabled control and the cost of the temporary packing. Keep the effect opt-in. The earlier visibility, motion and qualification limits still apply.
+
 ## Hold a still view
 
 21 December 2026 · Rendering P1.4 and P4.1 · [Setup](lighting-motion.md) · [Earlier temporal trials](#measure-temporal-detail) · [Native spatial ceiling](#check-the-native-ceiling) · [How it works](engineering/how-it-works.md#temporal-detail)

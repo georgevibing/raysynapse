@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pipeline.hpp"
+#include "diffuse-cache.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -270,16 +271,25 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             compact |= found != diffuseMeshes.end() ? found->second.root == missing
                          : 9ull + 17ull * (draw.indexCount / 3) > capacity - diffuseGeometry.size();
         }
-        const auto fill = [&] {
+        // Keep admission identical to a cold build, including the worst-case
+        // space check. An omitted mesh may fit after another leaves the set.
+        const auto fill = [&](auto& meshes, auto& geometry, bool reuse) {
             bool complete = true;
             for (const auto& candidate : chosen) {
-                auto& mesh = diffuseMeshes[key(candidate.draw)];
+                const auto k = key(candidate.draw);
+                auto& mesh = meshes[k];
                 if (!mesh.root) {
                     auto draw = scene.draws[candidate.draw];
-                    mesh.root = meshTree(scene, draw, skinned(candidate.draw), diffuseGeometry,
-                                         triangleBegin / 4, capacity);
-                    mesh.minimum = draw.minimum;
-                    mesh.maximum = draw.maximum;
+                    const auto old = reuse ? diffuseMeshes.find(k) : diffuseMeshes.end();
+                    if (old != diffuseMeshes.end() && old->second.root > missing &&
+                        9ull + 17ull * (draw.indexCount / 3) <= capacity - geometry.size()) {
+                        mesh = old->second;
+                        mesh.root = detail::copyDiffuseTree(diffuseGeometry, mesh.root, triangleBegin / 4, geometry);
+                    } else {
+                        mesh.root = meshTree(scene, draw, skinned(candidate.draw), geometry, triangleBegin / 4, capacity);
+                        mesh.minimum = draw.minimum;
+                        mesh.maximum = draw.maximum;
+                    }
                 }
                 complete &= mesh.root != missing;
                 diffuseRoots.emplace_back(candidate.draw, mesh);
@@ -288,13 +298,20 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         };
         const bool previous = !diffuseMeshes.empty();
         if (!compact)
-            compact = !fill() && previous;
+            compact = !fill(diffuseMeshes, diffuseGeometry, false) && previous;
         if (compact) {
             diffuseRoots.clear();
-            diffuseGeometry.clear();
-            diffuseMeshes.clear();
-            diffuseUploaded = 0;
-            fill();
+            decltype(diffuseMeshes) meshes;
+            decltype(diffuseGeometry) geometry;
+            geometry.reserve(diffuseGeometry.size());
+            fill(meshes, geometry, true);
+            // Never assume a pending upload was submitted. Only the exact
+            // common prefix below the committed cursor can stay on device.
+            const auto limit = std::min<size_t>(diffuseUploaded, geometry.size());
+            const auto same = std::mismatch(geometry.begin(), geometry.begin() + limit, diffuseGeometry.begin());
+            diffuseUploaded = unsigned(same.first - geometry.begin());
+            diffuseGeometry.swap(geometry);
+            diffuseMeshes.swap(meshes);
         }
     }
     packet.diffuseDestination = triangleBegin + diffuseUploaded * 4;

@@ -44,6 +44,8 @@ const bool limited = pipeline.diffuseLimited();
 const auto bytes = pipeline.diffuseBytes();
 ```
 
+In a large static level, walking across a boundary can change which meshes fit. When the triangle store fills, the renderer reuses unchanged trees as it repacks the selection. This reduces CPU spikes. New geometry can still take time to prepare. The device budget and the selection limit are unchanged. Compare a moving view with `fx.indirect = 0` if you suspect a lighting cost.
+
 Read these values after a successful draw. For several cameras, read them after each view. `technique` reports the active `gpu::DiffuseTechnique`. A true `limited` means some geometry, lighting or surface detail was approximated or omitted to fit the solve. It can also indicate a deformed mesh. The camera still draws the scene.
 
 | `gpu::DiffuseLight` request | What the player uses |
