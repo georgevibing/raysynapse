@@ -4,7 +4,7 @@ A moving lamp can leave the screen and stay in a polished floor. Supply the floo
 
 ## Turn it on
 
-**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip them because they cost another surface draw. To turn them off, end High in `raster.hpp` with `.01f, false}`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
+**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
 This first setup uses the screen alone. The robot’s dark visor picks up its orange body. With Paving at `.3f`, rebuild with `./dev check --all --json`, select High and look for the two lamps on the paving. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
