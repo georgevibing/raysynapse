@@ -16,7 +16,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Screen-space reflections](reflections.md)
 
-**Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
+**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip them because they cost another surface draw. To turn them off, end High in `raster.hpp` with `.01f, false}`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
 ### [Indirect light](indirect-light.md)
 

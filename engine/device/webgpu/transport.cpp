@@ -87,7 +87,7 @@ struct Pipeline::Impl final : MapScene {
     struct Sun {
         unsigned resolution;
         Image depth, normals, flux;
-        wgpu::BindGroup shading;
+        wgpu::BindGroup shading, surface, mirror; // The camera, and the reflection passes when reserved.
     };
     Sun sun;
     std::optional<Sun> spareSun;
@@ -184,8 +184,6 @@ struct Pipeline::Impl final : MapScene {
     Image noReflection;
     wgpu::Buffer surfaceFrame, mirrorFrame;
     bool temporalMirror = false;
-    wgpu::BindGroup mirrorGroup;
-    wgpu::BindGroup surfaceGroup;
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -821,13 +819,16 @@ struct Pipeline::Impl final : MapScene {
             sun.shading = group(sceneLayout, {bind(0, frame), bind(1, instances), bind(2, wrap),
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
         } else {
-            sun.shading = shadingGroup(sun, noOcclusion);
-            if (reflect.ready())
-                surfaceGroup = shadingGroup(sun, noOcclusion, {}, {}, surfaceFrame);
-            if (mirrorFrame)
-                mirrorGroup = shadingGroup(sun, noOcclusion, {}, {}, mirrorFrame);
+            const auto prepare = [&](Sun& map) {
+                map.shading = shadingGroup(map, noOcclusion);
+                if (reflect.ready())
+                    map.surface = shadingGroup(map, noOcclusion, {}, {}, surfaceFrame);
+                if (mirrorFrame)
+                    map.mirror = shadingGroup(map, noOcclusion, {}, {}, mirrorFrame);
+            };
+            prepare(sun);
             if (spareSun)
-                spareSun->shading = shadingGroup(*spareSun, noOcclusion);
+                prepare(*spareSun);
         }
         pageGroups.clear();
         for (unsigned i = 0; i < pageLayers.size(); ++i) {
@@ -1649,17 +1650,17 @@ struct Pipeline::Impl final : MapScene {
             };
             const bool active = packet.mirror.index != UINT32_MAX;
             if (active && reflection.frontRow) {
-                pass("Mirror and front surfaces", mirrorGroup, reflection.radiance.view, reflection.motion.view,
+                pass("Mirror and front surfaces", sun.mirror, reflection.radiance.view, reflection.motion.view,
                      reflection.depth.view, [&](auto& cmds) {
                          mirror(cmds);
-                         cmds.SetBindGroup(0, surfaceGroup);
+                         cmds.SetBindGroup(0, sun.surface);
                          front(cmds, reflection.frontRow);
                      }, {0, 0, 0, 0});
             } else {
                 if (active)
-                    pass("Mirrored view", mirrorGroup, reflection.radiance.view, reflection.motion.view,
+                    pass("Mirrored view", sun.mirror, reflection.radiance.view, reflection.motion.view,
                          reflection.depth.view, mirror, {0, 0, 0, 0});
-                pass("Reflection surfaces", surfaceGroup, images.hdr.view, images.motion.view, images.depth.view,
+                pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
                      [&](auto& cmds) { front(cmds, 0); }, {0, 0, 0, 0});
             }
             if (packet.effectCut)

@@ -10,7 +10,7 @@ For an existing C++ project, [install the SDK](distribution.md) and pick the mod
 |---|---|---|---|
 | Low · F6 | One 512² map | Manual, no bloom | Plain surfaces, 1280 × 720 cap |
 | Medium · F7 | Three 512² cascades to 40 m | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
-| High · F8 | Four 1024² cascades to 80 m | Automatic, pyramid 0.06 | Same options as Medium |
+| High · F8 | Four 1024² cascades to 80 m | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
 
 F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
 
@@ -33,7 +33,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects. |
-| [Reflect floors and glass](reflections.md) | Yes | Yes | Opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Quality::reflectionPlanes`, `Effects::reflections`, `Effects::screenReflections` | Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion. |
+| [Reflect floors and glass](reflections.md) | Yes | Yes | High with data. Mirrored floor opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Quality::reflectionPlanes`, `Effects::reflections`, `Effects::screenReflections` | Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion. |
 | [Light from the scene](indirect-light.md) | Shared or DXR | Shared | Opt-in | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples` | Up to 128 nearby draws, 16 MiB for grids and mesh trees. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
 | [Transmit glass, shade cloth and brush metal](meshes.md#glass-cloth-and-brushed-metal) | Yes | Yes | Medium, High with data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion. |
@@ -100,14 +100,14 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
-| `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere`, `Quality::alternateRaster` |
+| `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |

@@ -86,7 +86,7 @@ For example, reserving both `Quality::atmosphere` and `Quality::screenReflection
 
 ### Prepared tier costs
 
-The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure and run pyramid bloom. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Low and Medium both select Fast, with two thirds of each main dimension and no bloom. High selects Fine, with native pixels and pyramid bloom. Both games leave the experimental fog, contact shade and screen reflection passes off.
+The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure and run pyramid bloom. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Low and Medium both select Fast, with two thirds of each main dimension and no bloom. High selects Fine, with native pixels and pyramid bloom. Both games leave the experimental fog and contact shade passes off. The table predates [reflections at High](reflections.md) in the starter. [They add](progress.md#reflect-glossy-surfaces-at-high) about 0.2 ms on D3D12 and 27.8 MB at 1920 × 1080.
 
 The table reports `Pipeline::rasterStorage().total()` in bytes and indicative GPU milliseconds on one shared RTX 4090. Order in each timing cell is Low / Medium / High. All tiers keep the same allocations at the given **fixed window extent**. A live preset can also resize the drawable under the game's pixel cap.
 
@@ -129,14 +129,14 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::screenReflections`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
-| `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere`, `Quality::alternateRaster` |
+| `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |

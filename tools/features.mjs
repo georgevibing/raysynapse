@@ -19,7 +19,7 @@ const rows = [
   ['Smooth motion while walking','lighting-motion','All','E.feedback','Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet.'],
   ['Fill air with light','fog','Opt-in','Q.fogTile Q.fogSlices E.fog','Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans.'],
   ['Shade creases','ambient-occlusion','Opt-in','Q.ambientOcclusion E.ambientOcclusion','Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects.'],
-  ['Reflect floors and glass','reflections','Opt-in','Q.screenReflections Q.reflectionTechnique Q.reflectionPlanes E.reflections E.screenReflections','Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion.'],
+  ['Reflect floors and glass','reflections','High with data. Mirrored floor opt-in','Q.screenReflections Q.reflectionTechnique Q.reflectionPlanes E.reflections E.screenReflections','Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion.'],
   ['Light from the scene','indirect-light','Opt-in','Q.diffuseGrid E.diffuseLight E.diffuseSamples','Up to 128 nearby draws, 16 MiB for grids and mesh trees. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows.','Shared or DXR','Shared'],
   ['Return light from panels','indirect-light#keep-a-supplied-panel-list','Opt-in','Q.indirectSurfaces E.indirect E.bounceRadius E.indirectGrid P.setIndirectSurfaces','Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four.'],
   ['Transmit glass, shade cloth and brush metal','meshes#glass-cloth-and-brushed-metal','Medium, High with data','Q.lobes E.disableLobes','Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion.'],
@@ -69,7 +69,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false},{1024,.15f,true,3,512,40,0,.01f},{2048,.15f,true,4,1024,80,0,.01f}' ||
+  if (levels !== '{512,0,false},{1024,.15f,true,3,512,40,0,.01f},{2048,.15f,true,4,1024,80,0,.01f,true}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

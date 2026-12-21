@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Reflect glossy surfaces at High
+
+21 December 2026 · P4.1 · Starter default · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** The starter now reserves screen reflections when a level asks for them and the scene holds a material under the 0.5 roughness cutoff or one with a roughness map. High asks. In the yard the robot qualifies and the paving at 0.92 does not, so the visible change is small. The report reads `screen` on both players. A wet yard needs Paving at 0.3.
+
+**Why the engine changed.** `Quality::screenReflections` refused every `Quality::alternateRaster`. That would have moved Low from its 512² sun map to the 2048² one. The pair is now refused only when the sample counts differ. D3D12 already shared the view images between such profiles. WebGPU bound the reflection passes to the sun map of the first profile. Each map now has its own bindings.
+
+| Check, base `74451af` | Result |
+|---|---|
+| Low and Medium in the [tier replay](../examples/starter/README.md#replay-tier-changes), 1920 × 1080, D3D12, 18 sampled frames each | Byte-identical |
+| High with a mirrored wet floor, 40 frames on D3D12 | Byte-identical to the earlier single-profile path |
+| The same floor on WebGPU, frame 60 at 1280 × 720 | At most one code |
+| Windows against Chromium, yard and wet yard | 4 of 921,600 pixels over two codes, as in the wet base |
+| Green reversals over 25 codes, High, 59 frames | 230,327 before, 229,090 after |
+| D3D12 debug layer through all switches | 0 messages |
+| [Reflection scenes](../examples/kit-check/README.md#screen-space-reflections), 194 graded rows per player | All equal to the previous build, with the same earlier misses |
+| [Feature pairs](../examples/kit-check/README.md#raster-options) | 33 allowed and 1 refused on each player |
+| High GPU median, D3D12 | 0.565 → 0.750 ms |
+| First switch to High, CPU | 6.4 → 13.9 ms |
+| Window images | 41.47 → 69.24 MB on every tier |
+| Built browser player, uncompressed | 7.71 → 7.92 MB |
+
+**Limits.** All tiers keep the reservation, as with the sun maps, so Low and Medium hold 27.8 MB they do not use at this size. Three interleaved Chromium timing runs moved by more than the effect and give no cost. No other GPU has run this default.
+
 ## Watch the same shot beside the reference
 
 21 December 2026 · P1.4 and P4.1 · Experimental · High, one sample, native and 67%, supersampled history where it fits

@@ -30,7 +30,7 @@ copyFileSync(join(base,'silk.slang'),join(game,'shaders/silk.slang'));
 const mist=mode==='mist', returns=mode==='return', off=mode==='off';
 const flags=!off, glass=!off, mirror=mode==='mirror'||returns, occlusion=mist||returns;
 put('looks.hpp','#pragma once\n#include <vector>\n#include <string>\nnamespace looks { inline const std::vector<std::string> shaders{'+(flags?'"silk"':'')+'}; }\n');
-let cmake=load('CMakeLists.txt').replace(/^engine_stage_material\(game .*\n/gm,'');
+let cmake=load('CMakeLists.txt').replace(/^engine_stage_(?:material|reflections)\(game.*\n/gm,'');
 cmake=cmake.replace('engine_stage_hud(game)',[
   'engine_stage_hud(game)',
   flags && 'engine_stage_material(game NAME silk SOURCE shaders/silk.slang VERTEX'+(occlusion?' OCCLUSION':'')+')',

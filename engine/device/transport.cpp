@@ -1007,6 +1007,9 @@ void validateQuality(const Quality& quality) {
             throw std::invalid_argument("Alternate light map resolution must be 32 to 8192");
         if (*other == RasterProfile{quality.sceneSamples, quality.shadowResolution})
             throw std::invalid_argument("Choose a distinct alternate raster profile or omit it");
+        // The reflection programs and view images are built for one sample count.
+        if (quality.screenReflections && other->sceneSamples != quality.sceneSamples)
+            throw std::invalid_argument("Quality::screenReflections needs the same sceneSamples in Quality::alternateRaster");
     }
     if (quality.ambientOcclusion && !quality.photometric)
         throw std::invalid_argument("Quality::ambientOcclusion requires Quality::photometric");

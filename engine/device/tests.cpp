@@ -1190,6 +1190,10 @@ void options() {
     invalidProfile([](auto& q) { q.alternateRaster->shadowResolution = 8193; });
     invalidProfile([](auto& q) { q.photometric = false; });
     invalidProfile([](auto& q) { q.tracing = gpu::Tracing::automatic; });
+    invalidProfile([](auto& q) { q.screenReflections = true; }); // One sample beside four.
+    variant.alternateRaster = gpu::RasterProfile{1, 2048};
+    variant.screenReflections = true;
+    gpu::detail::validateQuality(variant); // Reflections with a second light map size.
     auto withPages = prepared;
     withPages.shadowPages = 4;
     gpu::detail::validateQuality(withPages);

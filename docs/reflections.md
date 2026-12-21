@@ -4,9 +4,9 @@ A moving lamp can leave the screen and stay in a polished floor. Supply the floo
 
 ## Turn it on
 
-**Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
+**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip them because they cost another surface draw. To turn them off, end High in `raster.hpp` with `.01f, false}`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
-This first setup uses the screen alone. Try `.3f` for Paving in the yard. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
+This first setup uses the screen alone. The robot’s dark visor picks up its orange body. With Paving at `.3f`, rebuild with `./dev check --all --json`, select High and look for the two lamps on the paving. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
 ### In your own loop
 
@@ -111,7 +111,7 @@ Screen reflections lag motion by one frame. A cut, resize or history reset shows
 
 ### Which features work together
 
-Use photometric raster. Leave `atmosphere` and `alternateRaster` off. They require a different camera layout or sample count. See the [compatibility table](game-api.md#which-features-work-together).
+Use photometric raster. Leave `atmosphere` off. A second profile in `alternateRaster` may change the sun map size and must keep the same sample count. See the [compatibility table](game-api.md#which-features-work-together).
 
 ## When it fails
 

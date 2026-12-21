@@ -20,14 +20,16 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
 - `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
-- `inline constexpr Level raster::levels[]{ {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}}`
+- `inline constexpr Level raster::levels[]{ {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true}}`
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
 - `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
 - `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material. Removing them later keeps the scene copy until the next restart.
-- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false)` — Reserve the union once.
+- `inline bool raster::wantsReflections(const engine::render::Scene& scene)` — True when a level asks for reflections and the scene has a surface glossy enough to show them. A roughness map can hold glossy texels under any factor, so a mapped material counts. switchQuality prepares four samples beside one, which reflections cannot share.
+- `inline bool raster::needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — Like needsLobes, for a material that a save has made glossy.
+- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false)` — Reserve the union once.
 - `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
 - `inline void raster::select(engine::gpu::Pipeline& pipeline)`
 - `inline engine::gpu::Effects raster::effects()`
@@ -174,7 +176,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `float sunDistance = 0`
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
-- `bool reflections = false` — Reflections on glossy surfaces. See docs/reflections.md for limits.
+- `bool reflections = false` — Reflections on glossy surfaces, such as the robot's shell. See docs/reflections.md for limits.
 - `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
 
 ### `raster::Controls`

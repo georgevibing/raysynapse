@@ -32,9 +32,9 @@ struct Level {
     // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
-    // Reflections on glossy surfaces. The yard's Paving has roughness .92, above maxRoughness.
-    // To see reflections, lower it to .3, set reflections to true for High and add
-    // engine_stage_reflections(game) to CMakeLists.txt. Glass and occlusion can stay on.
+    // Reflections on glossy surfaces, such as the robot's shell. They draw when a material in the
+    // scene is under the roughness cutoff of .5 and cost nothing otherwise. False turns them off.
+    // The yard's Paving has roughness .92: lower it to .3 for a wet floor.
     // Read rendering.reflectionTechnique after a scene draw. See docs/reflections.md for limits.
     bool reflections = false;
     // Darkens sky and bounce light in creases and under feet. Off by default: with history,
@@ -46,7 +46,7 @@ struct Level {
     engine::gpu::AmbientOcclusion occlusion{};
 };
 inline constexpr Level levels[]{
-    {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f}};
+    {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
@@ -63,7 +63,6 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.pageSize = level().pageSize;
     q.ambientOcclusion = level().occlusion.enabled;
     q.fogTile = level().fogTile;
-    q.screenReflections = level().reflections;
     return q;
 }
 // Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
@@ -86,11 +85,27 @@ inline bool needsLobes(const engine::gpu::Pipeline& pipeline, const engine::rend
     return !pipeline.hasLobes() && wantsLobes(scene);
 }
 
+// True when a level asks for reflections and the scene has a surface glossy enough to show them.
+// A roughness map can hold glossy texels under any factor, so a mapped material counts.
+// switchQuality prepares four samples beside one, which reflections cannot share.
+inline bool wantsReflections(const engine::render::Scene& scene) {
+    const float cutoff = engine::gpu::ScreenReflections{}.maxRoughness;
+    return !switchQuality && std::ranges::any_of(levels, &Level::reflections) &&
+           std::ranges::any_of(scene.materials, [&](const auto& m) {
+               return !m.unlit && (m.orm >= 0 || m.roughness < cutoff);
+           });
+}
+// Like needsLobes, for a material that a save has made glossy.
+inline bool needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
+    return !pipeline.hasScreenReflections() && wantsReflections(scene);
+}
+
 // Reserve the union once. Cascaded levels use their page viewport and share the larger
 // fallback sun map. A level without cascades uses the small map directly.
-inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false) {
+inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false) {
     auto q = quality(sky);
     q.lobes = lobes;
+    q.screenReflections = reflections;
     q.shaders = looks::shaders;
 #ifdef ENGINE_STUDIO_BENCHMARK
     q.benchmark = true;
@@ -100,13 +115,12 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
         q.pageSize = std::max(q.pageSize, entry.pageSize);
         q.bloomPyramid |= entry.bloom > 0;
         q.ambientOcclusion |= entry.occlusion.enabled;
-        q.screenReflections |= entry.reflections;
         if (entry.fogTile)
             q.fogTile = q.fogTile ? std::min(q.fogTile, entry.fogTile) : entry.fogTile;
     }
     // Keep temporal sampling at every level. These opt-ins fix only the shadow map.
     // Requesting the extra Enter profile as well produces a named refusal.
-    const bool fixedShadowMap = q.lobes || q.ambientOcclusion || q.screenReflections || q.fogTile;
+    const bool fixedShadowMap = q.lobes || q.ambientOcclusion || q.fogTile;
     q.shadowResolution = fixedShadowMap && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
     if (switchQuality)
         q.alternateRaster = fine;
@@ -116,13 +130,13 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 }
 
 inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
-    return prepared(sky, wantsLobes(scene));
+    return prepared(sky, wantsLobes(scene), wantsReflections(scene));
 }
 
 inline void select(engine::gpu::Pipeline& pipeline) {
     auto profile = pipeline.rasterProfile();
     if constexpr (!switchQuality) {
-        const auto q = [](const Level& l) { return l.occlusion.enabled || l.reflections || l.fogTile; };
+        const auto q = [](const Level& l) { return l.occlusion.enabled || l.fogTile; };
         if (!pipeline.hasLobes() && !std::ranges::any_of(levels, q))
             profile.shadowResolution = cascades() ? levels[2].shadowMap : levels[0].shadowMap;
     }

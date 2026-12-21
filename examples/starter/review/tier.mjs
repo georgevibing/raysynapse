@@ -35,12 +35,12 @@ edit('raster.hpp', source => {
     'q.reflectionPlanes = paving;',
     'q.reflectionTechnique = engine::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
   ];
-  return fogged.replace('80, 8, .01f}', '80, 8, .01f, true, {.enabled = true}}')
+  return fogged.replace('80, 8, .01f, true}', '80, 8, .01f, true, {.enabled = true}}')
     .replace('q.temporalScale = engine::gpu::TemporalScale::off;', setup.join('\n    '));
 });
 if (compose) {
   edit('CMakeLists.txt', source => source
-    .replace('engine_stage_fog(game)', 'engine_stage_fog(game)\nengine_stage_ambient_occlusion(game)\nengine_stage_reflections(game)')
+    .replace('engine_stage_fog(game)', 'engine_stage_fog(game)\nengine_stage_ambient_occlusion(game)')
     .replaceAll(/engine_stage_material\(game [^)]*\)/g, call => call.slice(0, -1) + ' OCCLUSION)'));
   // Change the real yard materials before prepared() decides whether to reserve glass.
   edit('main.cpp', source => source.replace('return raster::prepared(sky, world->stage.scene());', [

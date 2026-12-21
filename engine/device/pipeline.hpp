@@ -222,7 +222,8 @@ struct Quality {
     // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
     // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
     std::vector<std::string> shaders{};
-    // Reserve a second profile for direct photometric raster draws on the same display.
+    // Reserve a second profile for direct photometric raster draws on the same display. With
+    // screenReflections keep its sceneSamples equal to the first. The light map size may differ.
     std::optional<RasterProfile> alternateRaster{};
     // Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires
     // photometric raster and engine_stage_output. See docs/exposure.md and docs/hdr-display.md.
