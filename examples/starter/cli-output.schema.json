@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -480,6 +480,7 @@
             "textureFormats": { "type": "string" },
             "temporalCoverage": { "enum": ["none", "estimated", "samples"] },
             "temporal": { "enum": ["single", "stock", "shared", "supersampled"] },
+            "imageBytes": { "type": "integer", "minimum": 0, "description": "Bytes of the views, histories and shadow maps the renderer holds" },
             "internalSize": {
               "anyOf": [
                 { "$ref": "#/$defs/size" },
