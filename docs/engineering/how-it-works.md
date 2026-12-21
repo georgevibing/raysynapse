@@ -27,7 +27,7 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 
 Surface shaders that cut out or dissolve change the shadow in every cascade. GPU and CPU skinning, `Pipeline::edit`, Stage spawns and removes, render targets, four samples and spot and point pages in the same pool all work with it. [Kit check](../../examples/kit-check/README.md) and [Stage check](../../examples/stage-check/README.md) test each on both backends.
 
-`setSunCascades` keeps the rest of the current `shadows::Options`. It is the same as `setShadowPages(shadows::Options::sun(3, 80))` when there are no shadowed lights. A fitted cascade is one whole page unless you set `directionalDivisions`. `Effects::center` and `extent` keep placing only the sun map that feeds the bounce light.
+`setSunCascades` keeps the rest of the current `shadows::Options`. It is the same as `setShadowPages(shadows::Options::sun(3, 80))` when there are no shadowed lights. A fitted cascade is one whole page unless you set `directionalDivisions`. `Effects::center` and `extent` keep placing only the sun map that feeds the bounce light. While cascades hold the sun and no bounce reads that map, it is not drawn.
 
 **The overhead sun.** The light's axes come from the sun direction. When the sun passes within about 2.6° of straight up the axes turn by 90° and every cascade is drawn again once. Any continuous choice of axes has such a point somewhere.
 
@@ -1305,7 +1305,7 @@ During a hold the opaque pass puts a surface key into the unused alpha of each r
 
 For each output pixel the resolve finds the actual jittered samples within its half-open bounds. Four-sample views on the tested adapters use the standard rotated pattern. For `surface` with the default period, both sample counts use a digitally shifted, 256-phase Sobol sequence at full amplitude in motion and at rest. In a prefix of length `2^k`, each of the `2^k` equally sized dyadic strata gets one observation. The regular four-sample path still uses quarter-amplitude Halton jitter. For each of up to four observed keys the buffer stores mean linear radiance and a count. Each count divided by the total estimates area. A missed foreground sample therefore adds a background observation without erasing the foreground. An additional surface can replace the least observed key. The counts halve at 1024 observations to allow continued updates. A first observation can still arrive late on a reduced grid. [The stationary tests](../progress.md#hold-a-still-view) compare the result against a native spatial integration.
 
-At load or resize each camera chooses one of these paths from the storage and memory budget. [Pipeline storage](../../engine/device/README.md#reconstruct-a-temporal-view) describes the exact limits. See the [earlier measurements](measurements.md#lighting-motion-51) for the original filter.
+At load, at a resize and after `Pipeline::selectViews` each camera chooses one of these paths from the storage and memory budget. `Quality` prepares the programs once. `selectViews` then releases the images of the old profile, allocates those of the new one at the current sizes and restarts every history, all between two frames. It compiles nothing, so a low tier holds neither the history nor the reflection images of a higher one. [Pipeline storage](../../engine/device/README.md#reconstruct-a-temporal-view) describes the exact limits. See the [earlier measurements](measurements.md#lighting-motion-51) for the original filter.
 
 ## Volumetric fog and light shafts
 

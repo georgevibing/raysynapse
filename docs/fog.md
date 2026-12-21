@@ -4,7 +4,7 @@ Fill a street with low mist or let sunlight through a gap in a roof. Distant sur
 
 ## Turn it on
 
-**Fog is off** because beams broaden during a pan. In `raster.hpp` replace the last High entry in `levels` with `{2048, .15f, true, 4, 1024, 80, 8, .01f}`. Use `16` instead of `8` for cheaper, wider cells. The last number is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
+**Fog is off** because beams broaden during a pan. In `raster.hpp` change the `0` before `.01f` in the High row of `levels` to `8`. Use `16` for cheaper, wider cells. The `.01f` is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
 
 Rebuild and select High. The [starter state](../examples/starter/template/AGENTS.md) should report `rendering.fog`. In [District](../examples/district/README.md), use `DISTRICT=dusk,fog` on Windows or `?district=dusk,fog` in the browser to see a layer of street mist.
 

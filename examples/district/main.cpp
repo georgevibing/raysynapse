@@ -52,7 +52,9 @@ struct Level {
     gpu::TemporalScale detail = gpu::TemporalScale::off;
     gpu::TemporalHistory history = gpu::TemporalHistory::automatic;
 };
-constexpr Level levels[]{{"low", 2, 3, 2, 0}, {"medium", 2, 3, 2, 0}, {"high", 1, 1, 4, .06f}};
+constexpr Level levels[]{{"low", 2, 3, 2, 0},
+                         {"medium", 1, 1, 2, 0, gpu::TemporalScale::percent67, gpu::TemporalHistory::output},
+                         {"high", 1, 1, 4, .06f, gpu::TemporalScale::native, gpu::TemporalHistory::automatic}};
 
 // DISTRICT=cpu,burst in the environment, or ?district=cpu,burst in the browser.
 //   cpu      Pose the characters on the CPU, to compare with the GPU.

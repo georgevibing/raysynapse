@@ -4,7 +4,7 @@ Ambient occlusion adds shade where a character’s feet meet the floor or a wall
 
 ## Turn it on
 
-**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, false, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
+**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
 
 After rebuilding, look under a chair or at the bottom of a doorway. Give the camera two frames to show the shade. Check `rendering.ambientOcclusion` in the [starter state](../examples/starter/template/AGENTS.md).
 

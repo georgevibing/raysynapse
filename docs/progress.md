@@ -15,6 +15,137 @@
 | Taken clip name, rest angle off by 6 degrees, no matching joint, scale 0 | Refused by name, rig unchanged |
 
 **Limits.** Skeletons with other rest angles still need a retargeting tool. Clips are copied into each rig.
+## Rebuild detail by default on a MacBook Air
+
+22 December 2026 · rendering P1.4, P4.1 and adoption P1.3 · Starter and District defaults · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 160.0.8195.19, WebGPU over Metal
+
+**Outcome.** Medium and High now rebuild fine detail from earlier frames, and High keeps its [reflections](#reflect-glossy-surfaces-at-high). Auto settles on Medium on this machine in both games and holds 60 frames a second after ten minutes of play. High misses that here. The page lowers it by itself and says why. **D3D12 is compiled by CI and type-checked here. It has not run on hardware with these defaults.**
+
+| Preset | Starter | District, main view |
+|---|---|---|
+| Low | As before | As before, two thirds of each side and a plain enlargement |
+| Medium | `Scale::native`, `History::output` | 67% of each side rebuilt to full size, `output`. Before: two thirds with a plain enlargement |
+| High | `Scale::native`, `History::automatic`, reflections on glossy surfaces | `native`, `automatic`. Reflections stay with `?district=wet` |
+
+**Speed.** `tiers.mjs --play`, a walk, a fast turn and the busiest view of 300 to 360 frames each, in a window that fills the screen. Straight after ten minutes of Auto in the same game. Each cell is median ms, frames over 25 ms and median GPU ms. The GPU lowers its clock when it has time to spare, so GPU times below 13 ms in this table are not costs.
+
+| Preset | Build | Walk | Turn | Busiest view |
+|---|---|---|---|---|
+| Starter Low | Before | 16.7 / 0.0% / 4.5 | 16.7 / 0.0% / 5.0 | 16.7 / 0.0% / 12.2 |
+| Starter Low | Now | 16.7 / 0.0% / 4.5 | 16.7 / 0.0% / 5.1 | 16.7 / 0.0% / 12.4 |
+| Starter Medium | Before | 16.7 / 0.0% / 13.0 | 16.7 / 0.0% / 12.9 | 16.7 / 0.0% / 12.0 |
+| Starter Medium | Now | 16.7 / 0.0% / 13.1 | 16.7 / 0.0% / 13.0 | 16.7 / 0.0% / 12.3 |
+| Starter High | Before | 16.7 / 0.0% / 12.8 | 16.7 / 0.0% / 12.7 | 16.7 / 19.5% / 15.2 |
+| Starter High | Now | 16.7 / 6.8% / 15.8 | 16.7 / 0.0% / 12.1 | 33.1 / 70.1% / 23.4 |
+| District Low | Before | 16.7 / 0.0% / 13.0 | 16.7 / 0.0% / 12.3 | 16.7 / 0.2% / 13.3 |
+| District Low | Now | 16.7 / 0.0% / 12.4 | 16.7 / 0.0% / 10.7 | 16.7 / 0.1% / 12.4 |
+| District Medium | Before | 16.7 / 0.0% / 13.1 | 16.7 / 0.0% / 13.0 | 16.7 / 16.4% / 15.5 |
+| District Medium | Now | 16.7 / 0.0% / 12.8 | 16.7 / 0.0% / 13.0 | 16.7 / 10.3% / 15.0 |
+| District High | Before | 16.9 / 42.3% / 21.7 | 16.7 / 31.2% / 20.8 | 33.3 / 97.8% / 32.2 |
+| District High | Now | 17.3 / 47.9% / 23.3 | 16.7 / 39.3% / 22.6 | 33.3 / 98.8% / 33.2 |
+
+**What it costs.** The same routes without the display's limit, which keeps the GPU clock up. Median GPU ms for walk / turn / busy.
+
+| | Before | Now |
+|---|---|---|
+| Starter Medium | 6.6 / 5.2 / 10.0 | 9.4 / 7.5 / 13.4 |
+| Starter High | 12.4 / 9.4 / 18.1 | 20.7 / 15.7 / 30.9 |
+| Starter High, no reflections | 12.4 / 9.4 / 18.1 | 16.7 / 12.7 / 21.6 |
+| Starter High, reflections and the old filter | | 17.3 / 11.9 / 25.9 |
+| District Medium | 8.6 / 8.0 / 19.1 | 9.7 / 9.5 / 19.5 |
+| District High | 26.7 / 25.1 / 38.4 | 29.2 / 27.3 / 39.4 |
+
+The rebuild takes about 2.5 ms at 2027 × 1023 and 4.5 ms at 2702 × 1364. Reflections at High cost 3.0 to 4.0 ms on the walk and turn and 7 to 9 ms in the busy view.
+
+**Memory.** A pipeline used to hold the union of all presets. `Pipeline::selectViews` now keeps one preset's history and reflection images, `selectRaster` one page size, and a sun map that no pass reads is small and not drawn. Bytes of images in MB at the sizes above.
+
+| Game | Low | Medium | High |
+|---|---:|---:|---:|
+| Starter, before | 139.1 | 180.6 | 238.6 |
+| Starter, now | 38.7 | 117.3 | 263.0 |
+| District, before | 200.6 | 308.7 | 459.8 |
+| District, now | 85.1 | 228.4 | 385.0 |
+
+The download grew from 1.26 to 1.30 MB packed for the starter with the [reflections](#reflect-glossy-surfaces-at-high). The rebuild itself added no file. District stays at 1.11 MB. The first frame comes after 0.8 to 0.9 seconds, as before.
+
+**Auto.** The old rule accepted 40 frames a second and looked once. On this machine it held High in District, where 74% of the frames of the walk were late after ten minutes. It now aims at 60: more than 5% of 90 frames over 25 ms is a miss. A slow median steps down at once, two misses in a row otherwise, and three once a preset has held. It keeps watching. Over ten minutes it went from High to Medium after 18 seconds in the starter and 5 in District, and stayed there. With District’s crowd of 120 robots it went on to Low after 30 seconds, because Medium has 10% late frames there against 16% before. With eight copies in the yard it stays at Medium.
+
+**Change of quality in play.** `--quality switch` changes the preset six times during a walk, then repeats it and reads every frame back. No frame was black or lost its picture and the walk went on. Longest of the five frames after each change, in ms:
+
+| Change | Starter | District |
+|---|---:|---:|
+| Low to Medium, first | 17.1 | 17.4 |
+| Medium to High, first | 17.5 | 17.6 |
+| High to Low, first | 33.8 | 51.0 |
+| Low to High, later | 17.6 | 17.7 |
+| High to Medium, later | 32.9 | 34.2 |
+| Medium to Low, later | 17.2 | 17.7 |
+
+Only a change away from High shows a longer frame. High's own frames reach 34 ms in the starter and 51 ms in District on the same walk.
+
+**Fallback.** High asks for the larger history. At 2027 × 1023 the state reports `supersampled`, at 2702 × 1364 `shared` and at 8107 × 4092 `stock`, each with a complete picture. A preset the renderer refuses leaves the old one in use and names the reason.
+
+**Picture.** The same frames of the same route, against a reference with 16 samples a pixel in the yard and 9 in District. Mean error in codes, mean change of that error between frames and pixels that jump by more than 24 codes. Lower is better.
+
+| Medium | Walk | Coming to a stop | Turn of 60° a second |
+|---|---|---|---|
+| Yard, before | 0.383 / 0.248 / 4,177 | 0.673 / 0.189 / 3,465 | 0.572 / 0.280 / 2,606 |
+| Yard, 67% | 0.479 / 0.377 / 5,776 | 0.736 / 0.184 / 2,444 | 0.649 / 0.402 / 3,627 |
+| Yard, native with the smaller history, **chosen** | 0.397 / 0.263 / 3,341 | 0.672 / 0.150 / 1,684 | 0.604 / 0.324 / 2,102 |
+| District, before | 3.335 / 3.092 / 46,452 | 2.966 / 0.849 / 10,611 | 2.956 / 3.150 / 44,540 |
+| District, 67%, **chosen** | 3.360 / 3.158 / 48,182 | 2.998 / 0.779 / 8,009 | 3.350 / 3.733 / 61,924 |
+| District, two thirds rebuilt at that size | 3.620 / 3.454 / 56,043 | 3.217 / 0.805 / 7,601 | 3.636 / 4.206 / 74,771 |
+
+In District a turn of 15° a second is level at 3.137 before and 3.171 now, and the windows are visibly sharper at every speed. **A fast turn scores worse than before**, by 13% in mean error and 39% in jumping pixels. The old picture blurs the windows, which probably hides errors as well. The choice rests on looking at the clips, not on the score. In the yard, native has fewer jumping pixels on every row and a mean error 4 to 6% higher on the walk and the turn.
+
+**Tried and dropped.** 67% at Medium in the yard: 3 ms cheaper than native on the walk, and a worse picture than the old Medium on the walk and the turn. In District, a view of two thirds rebuilt at its own size and then enlarged: worse on every moving row. One reservation for all presets: up to 166 MB a view on Low and Medium for a history they never use.
+
+**District's own check.** GPU and CPU posing differ by at most 5 codes in 11 pixels at Medium, in five places, the same on every run. One scene pixel covers 2.25 pixels there, so that frame's limit is 18 in place of 8. The other frames keep 8 and reach 3.
+
+### What the shadows cost before the next stage
+
+Warm, in the same builds, without the display's limit. The clock of this GPU moved by up to 25% between equal runs. So every run is scaled by its resolve pass, which has the same work in all of them, and compared with the plain runs before and after it. The scaled plain runs agree within 5%, so a difference under about 0.5 ms is noise. GPU ms for walk / turn / busiest view.
+
+| Sun shadows on against off | Medium | High | Depth passes in that |
+|---|---|---|---|
+| Starter, three 512² and four 1024² regions | 3.2 / 2.4 / 4.3 | 5.9 / 4.1 / 7.6 | 0.04 to 0.25 |
+| District, three 1024² regions a view | 4.6 / 3.9 / 8.4 | 14.9 / 13.0 / 19.8 | 0.3 to 0.4, 3.8 with the crowd |
+| Share of the frame, starter and District | 32–34% and 42–48% | 26–29% and 50–52% | |
+| Pages in memory, starter | 3.1 MB | 16.8 MB | |
+
+Without shadows the renderer draws its single sun map again. That pass is taken out of these numbers.
+
+**The soft edge is most of the cost, not the depth passes.** At Medium in the starter the compact filter saves 2.7 / 1.6 / 6.0 ms and the hard one 3.6 / 2.1 / 7.0 ms. Both refuse glass, so they were compared with a build that has the soft filter and no glass. That build costs the same as the plain one. The savings in the busiest view are larger than turning the shadows off, because the soft program stays compiled then. The shader says that a compiled filter slows every receiver, and this agrees. The yard's sun is narrow, so the pictures differ by at most 20 codes in about 0.5% of the pixels. The compact filter was not judged in motion here. Compact and hard still refuse reflections, occlusion and glass.
+
+| Local light | Medium | High | Memory |
+|---|---|---|---|
+| Shadow of the yard's gate spotlight, one page | 0.0 / 0.2 / 0.3 | 0.1 / 0.0 / 0.6 | 1.0 and 4.2 MB |
+| The same with one point lamp, seven pages | 1.3 / 0.4 / 0.5 | 1.9 / 0.1 / 0.5 | 7.3 and 29.4 MB |
+| District, a spotlight over the player, no shadow | 3.5 / 1.0 / 5.0 | 10.0 / 4.9 / 14.0 | |
+| Its shadow, on top | 0.7 / 0.7 / 2.5 | 3.0 / 2.4 / 4.3 | 8.4 MB |
+
+**Contact shade.** Neither game has a contact shadow. [Ambient occlusion](ambient-occlusion.md) is the nearest thing. At its medium quality it adds 14 / 10 / 18 ms at Medium and 27 / 22 / 22 ms at High here. It stays off.
+
+**Bloom and glass.** The bloom pyramid takes 0.1 to 0.2 ms at Medium and 0.3 to 0.45 ms at High. The scene copy for glass takes 0.3 and 0.5 ms, and the crates drawn as glass another 0.4 to 1.0 and 0.5 to 1.5 ms. These answer the earlier checks that waited for this machine.
+
+**What is left below 16.7 ms.** At the full clock, walk / turn / busiest view:
+
+| | Medium | High |
+|---|---|---|
+| Starter | 6.6 / 9.1 / 3.9 | −3.8 / 1.3 / −12.3 |
+| District | 6.5 / 7.5 / −0.9 | −12.0 / −9.2 / −21.1 |
+
+**Three flaws to start from.** All on the stock presets, in ordinary play.
+
+1. **Nothing holds an object to the ground in shade.** District at Medium, first street, about 1.5 seconds into the walk: the robot rolls into a building's shadow and its wheels leave no mark, so it seems to float.
+2. **Teeth on the robot's body.** The yard at High: the shadow under the chin, under the belt and beside the arm ends in a saw edge that crawls while the robot turns.
+3. **A ragged shadow on the ground.** District at Medium: the edge of the robot's own shadow shows spikes the size of a map texel, beside building shadows with a soft edge. The yard at Medium shows it too.
+
+No step between two regions was visible on these routes.
+
+**Limits.** One computer, with a few other apps idle in the background. Google Chrome is not installed, so the Chromium of Playwright stands in for it. **Safari 26.6** opened both games in a window half as wide as the screen, 735 points, so its sizes are smaller than the ones above and it gives no GPU times. Low, Medium and High hold 17 ms with no late frame in the starter, with reflections and the larger history at High. District holds it at Low and Medium. At High its busiest view takes 28 ms with 89% late frames. On Auto the starter stayed at High for a short run. District started at High and went to Medium after 320 seconds, when the machine was warm, and held 17 ms to the end of ten minutes. A Safari window that fills the screen was not measured. High's larger history was drawn and checked here at Medium's size only, because it does not fit at High's.
+
+**Next check.** Run both games and the tier replay on D3D12.
 
 ## Keep reducing a mesh with a few difficult places
 

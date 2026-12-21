@@ -6,11 +6,13 @@ Use the [starter](../examples/starter/README.md) to play, then [choose your feat
 
 For an existing C++ project, [install the SDK](distribution.md) and pick the modules you need. The [installed example](../examples/installed/README.md) shows the forward path on both devices. A package only stages the shader profiles the application requests.
 
-| Select | Sun shadows | Exposure and bloom | Materials |
-|---|---|---|---|
-| Low · F6 | One 512² map | Manual, no bloom | Plain surfaces, 1280 × 720 cap |
-| Medium · F7 | Three 512² cascades to 40 m | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
-| High · F8 | Four 1024² cascades to 80 m | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
+| Select | Sun shadows | Fine detail | Exposure and bloom | Materials |
+|---|---|---|---|---|
+| Low · F6 | One 512² map | Original image filter | Manual, no bloom | Plain surfaces, 1280 × 720 cap |
+| Medium · F7 | Three 512² cascades to 40 m | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
+| High · F8 | Four 1024² cascades to 80 m | Rebuilt, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
+
+Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp). `Scale::off` turns rebuilt detail off and `false` turns reflections off. Only the chosen tier's history, reflection images and shadow pages are in memory.
 
 F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
 
