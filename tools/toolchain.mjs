@@ -3,7 +3,7 @@
 // projects made from the starter. Only fetchSlang downloads anything, into out/.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 
@@ -36,7 +36,7 @@ export function which(name, env) {
   for (const folder of (env[pathKey(env)] ?? '').split(delimiter).filter(Boolean))
     for (const suffix of windows ? ['.exe', '.cmd', '.bat'] : ['']) {
       const file = join(folder.replace(/^"|"$/g, ''), name + suffix);
-      if (existsSync(file)) return file;
+      if (existsSync(file) && statSync(file).isFile()) return file; // Emscripten has a folder named cmake.
     }
   return null;
 }
