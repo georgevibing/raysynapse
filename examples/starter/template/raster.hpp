@@ -15,13 +15,14 @@ inline constexpr engine::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
 // host::preset is the one in use.
 // The host also limits pixel count. See host/web/support.js and host/resolution.hpp.
 struct Level {
-    unsigned shadowMap; // Pixels along a side.
+    unsigned shadowMap; // Pixels along a side. Levels with cascades read their pages instead.
     float bloom;        // Glow around bright things. Zero skips the pass.
     bool autoExposure;  // Meter the view and adapt like an eye. Off uses Lighting::exposure.
     // Compensation for new content: run once at 0, then use
     // pipeline->exposure()->metered - log2(1 / (1.2 * Lighting::exposure)). See docs/exposure.md.
     // Sun shadows in cascades fitted to the camera, out to `sunDistance` metres. Zero cascades
-    // keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes.
+    // keeps one sun map around the player. Each cascade holds a page of pageSize² × 4 bytes, and
+    // a level without cascades keeps the pages at 128 to give the memory back.
     // See docs/sun-shadows.md in the RaySynapse repository.
     unsigned cascades = 0, pageSize = 512;
     float sunDistance = 0;
@@ -44,19 +45,34 @@ struct Level {
     // buffers. Add engine_stage_ambient_occlusion(game) and OCCLUSION to each
     // engine_stage_material in CMakeLists.txt. See docs/ambient-occlusion.md.
     engine::gpu::AmbientOcclusion occlusion{};
+    // How frames build up detail. native draws every pixel and keeps thin lines steady. percent67
+    // and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve.
+    // The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where
+    // that fits. Only the chosen level's history is in memory. See docs/lighting-motion.md.
+    engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off;
+    engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic;
 };
 inline constexpr Level levels[]{
-    {512, 0, false}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true}};
+    {512, 0, false, 0, 128}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
 }
 inline bool cascades() { return level().cascades > 0; }
 
+// The one sun map serves the levels without cascades.
+inline unsigned sunMap() {
+    unsigned side = 0;
+    for (const auto& entry : levels)
+        side = std::max(side, entry.cascades ? 0u : entry.shadowMap);
+    return side ? side : levels[0].shadowMap;
+}
+
 // For a game that uses only the chosen level, including the recipe examples.
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     engine::gpu::Quality q{.shadowResolution = level().shadowMap, .photometric = true, .environment = &sky};
     q.outputPass = true; // Keep key 5 even without automatic exposure.
-    q.temporalScale = engine::gpu::TemporalScale::off; // Try native, percent67 or percent50. See lighting-motion.md.
+    q.temporalScale = level().detail;
+    q.temporalHistory = level().history;
     q.bloomPyramid = level().bloom > 0;
     q.sunCascades = level().cascades;
     q.sunDistance = level().sunDistance;
@@ -100,8 +116,8 @@ inline bool needsReflections(const engine::gpu::Pipeline& pipeline, const engine
     return !pipeline.hasScreenReflections() && wantsReflections(scene);
 }
 
-// Reserve the union once. Cascaded levels use their page viewport and share the larger
-// fallback sun map. A level without cascades uses the small map directly.
+// Prepare the programs of every level once. select() then keeps only the chosen level's images,
+// history and shadow pages in memory.
 inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false) {
     auto q = quality(sky);
     q.lobes = lobes;
@@ -115,17 +131,14 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
         q.pageSize = std::max(q.pageSize, entry.pageSize);
         q.bloomPyramid |= entry.bloom > 0;
         q.ambientOcclusion |= entry.occlusion.enabled;
+        if (q.temporalScale == engine::gpu::TemporalScale::off)
+            q.temporalScale = entry.detail;
         if (entry.fogTile)
             q.fogTile = q.fogTile ? std::min(q.fogTile, entry.fogTile) : entry.fogTile;
     }
-    // Keep temporal sampling at every level. These opt-ins fix only the shadow map.
-    // Requesting the extra Enter profile as well produces a named refusal.
-    const bool fixedShadowMap = q.lobes || q.ambientOcclusion || q.fogTile;
-    q.shadowResolution = fixedShadowMap && !switchQuality ? levels[2].shadowMap : levels[0].shadowMap;
-    if (switchQuality)
+    q.shadowResolution = sunMap();
+    if (switchQuality) // Lobes, occlusion and fog refuse a second profile by name.
         q.alternateRaster = fine;
-    else if (!fixedShadowMap && levels[0].shadowMap != levels[2].shadowMap)
-        q.alternateRaster = engine::gpu::RasterProfile{1, levels[2].shadowMap};
     return q;
 }
 
@@ -134,13 +147,8 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 }
 
 inline void select(engine::gpu::Pipeline& pipeline) {
-    auto profile = pipeline.rasterProfile();
-    if constexpr (!switchQuality) {
-        const auto q = [](const Level& l) { return l.occlusion.enabled || l.fogTile; };
-        if (!pipeline.hasLobes() && !std::ranges::any_of(levels, q))
-            profile.shadowResolution = cascades() ? levels[2].shadowMap : levels[0].shadowMap;
-    }
-    pipeline.selectRaster(profile, level().cascades, level().sunDistance, cascades() ? level().pageSize : 0);
+    pipeline.selectViews({level().detail, level().history, level().reflections && pipeline.hasScreenReflections()});
+    pipeline.selectRaster(pipeline.rasterProfile(), level().cascades, level().sunDistance, level().pageSize);
 }
 
 inline engine::gpu::Effects effects() {
@@ -209,9 +217,10 @@ struct Controls {
         try {
             select(pipeline);
             active = host::preset;
-        } catch (const std::invalid_argument& error) {
-            host::preset = active;
+        } catch (const std::exception& error) {
             problem = error.what();
+            host::preset = active;
+            select(pipeline); // Undo a change that stopped halfway. The old level keeps drawing.
         }
     }
     void update(const host::Input& input, float seconds, engine::gpu::Pipeline& pipeline) {

@@ -27,7 +27,7 @@ edit('raster.hpp', source => {
   const fogged = source.replace('4, 1024, 80, 0, .01f', '4, 1024, 80, 8, .01f');
   if (!compose) return fogged;
   const setup = [
-    'q.temporalScale = engine::gpu::TemporalScale::' + (native ? 'native' : 'percent67') + ';',
+    'q.temporalScale = level().detail;',
     'q.sceneSamples = ' + (four ? 4 : 1) + ';',
     'static const engine::gpu::ReflectionPlane paving[]{{.center = {0, 0, 0}, .normal = {0, 1, 0},',
     '                                                   .tangent = {1, 0, 0}, .halfExtent = {14, 14},',
@@ -35,8 +35,8 @@ edit('raster.hpp', source => {
     'q.reflectionPlanes = paving;',
     'q.reflectionTechnique = engine::gpu::ReflectionTechnique::' + (screen ? 'screen' : 'automatic') + ';',
   ];
-  return fogged.replace('80, 8, .01f, true}', '80, 8, .01f, true, {.enabled = true}}')
-    .replace('q.temporalScale = engine::gpu::TemporalScale::off;', setup.join('\n    '));
+  const row = '80, 8, .01f, true, {.enabled = true}, engine::gpu::TemporalScale::' + (native ? 'native' : 'percent67') + '}};';
+  return fogged.replace(/80, 8, \.01f[^;]*\}\};/, row).replace('q.temporalScale = level().detail;', setup.join('\n    '));
 });
 if (compose) {
   edit('CMakeLists.txt', source => source

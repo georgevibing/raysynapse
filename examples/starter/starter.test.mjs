@@ -480,7 +480,7 @@ test('an unsupported browser is told what to do before anything downloads', asyn
   assert(host.indexOf('await check(') < host.indexOf("import('./game.js')") && host.indexOf('await check(') < host.indexOf("download('game.data'"));
 });
 
-test('slow first seconds lower the quality and it never goes back up', () => {
+test('late frames lower the quality and it never goes back up', () => {
   // Frame times as a page would measure them: fast, slow, and a recording with a hidden tab.
   const play = (tune, times) => times.map((ms) => tune.frame(ms)).filter(Boolean);
   const steady = (ms, frames) => Array.from({ length: frames }, (_, i) => ms + (i % 3) - 1);
@@ -490,11 +490,17 @@ test('slow first seconds lower the quality and it never goes back up', () => {
   assert.deepEqual(play(slow, steady(40, 134)), [], 'The lower preset is measured in full before the next step');
   assert.deepEqual(play(slow, steady(40, 1)).map((step) => step.preset), ['low']);
   assert.deepEqual([play(slow, steady(40, 2000)).length, slow.done], [0, true], 'Low is the last step');
-  // A preset that holds ends the measuring, whatever comes later.
+  // A preset that has held survives a busy moment of two groups. Three in a row lower it.
   const settles = tuner('high');
-  assert.deepEqual(play(settles, [...steady(33, 135), ...steady(12, 135), ...steady(60, 2000)]).map((step) => step.preset), ['medium']);
-  // The middle frame decides, so a few long frames among fast ones change nothing.
-  assert.deepEqual(play(tuner('high'), Array.from({ length: 400 }, (_, i) => (i % 4 ? 8 : 60))), []);
+  assert.deepEqual(play(settles, [...steady(33, 135), ...steady(12, 135), ...steady(60, 180), ...steady(12, 90)]).map((step) => step.preset), ['medium']);
+  assert.deepEqual(play(settles, steady(60, 269)), []);
+  assert.deepEqual(play(settles, steady(60, 1)).map((step) => step.preset), ['low']);
+  // The middle frame is fast here, but one frame in four misses 60 a second. The second group says so.
+  const mixed = (every, frames) => Array.from({ length: frames }, (_, i) => (i % every ? 16.7 : 33.3));
+  assert.deepEqual(play(tuner('high'), mixed(4, 224)), []);
+  assert.deepEqual(play(tuner('high'), mixed(4, 225)).map((step) => [step.preset, step.median, Math.round(step.late * 100)]), [['medium', 16.7, 26]]);
+  // A long frame now and then changes nothing, however long the game runs.
+  assert.deepEqual(play(tuner('high'), mixed(30, 20000)), []);
   // A hidden tab or a restart of the renderer starts the count again.
   const paused = tuner('medium');
   assert.deepEqual(play(paused, [...steady(40, 130), 900, ...steady(40, 134)]), []);

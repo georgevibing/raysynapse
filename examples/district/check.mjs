@@ -17,6 +17,7 @@ assert(player && out, 'Usage: node check.mjs [--web] <player folder> <new folder
 mkdirSync(out);
 
 const WIDTH = 1280, HEIGHT = 720, LAP = 900, LAPS = 5, SETTLED = 2, COMPARE = 500;
+const POSED = [150, 215, 430, COMPARE];
 // The monitor as the HUD shows it in the corner, and the screen over the street at frame 150.
 const INSET = { x: WIDTH - 16 - 288, y: 48, w: 288, h: 162 };
 const SCREEN = { x: 520, y: 50, w: 240, h: 130 };
@@ -122,8 +123,9 @@ if (web) await open();
 try {
   // 1. Frames. Each run starts the level again and stops at the frame it saves. Fixed exposure,
   // so the comparisons see posing and views, not adaptation.
-  for (const frame of [89, 95, 150, 215, COMPARE]) await play(frame + 1, { options: 'manual', capture: `${frame}.png` });
-  for (const frame of [150, 215, COMPARE]) await play(frame + 1, { options: 'cpu,manual', capture: `${frame}-cpu.png` });
+  // High at 150 and 500, medium at 215 and low at 430.
+  for (const frame of [89, 95, ...POSED]) await play(frame + 1, { options: 'manual', capture: `${frame}.png` });
+  for (const frame of POSED) await play(frame + 1, { options: 'cpu,manual', capture: `${frame}-cpu.png` });
   await play(COMPARE + 1, { options: 'main,manual', capture: 'main.png' });
   await play(COMPARE + 1, { options: 'monitor,manual', capture: 'monitor.png' });
 
@@ -137,14 +139,14 @@ try {
   assert.deepEqual(alone, [0, 0], 'A view drawn with the other differs from the same view drawn alone');
   assert(differing('main.png', 'monitor.png', (x, y) => inside(INSET, x, y)) > 1000, 'The single views were not single');
   // Shadows and motion with GPU posing must match CPU posing, which sends finished vertices.
-  const posing = [150, 215, COMPARE].map((frame) => differing(`${frame}.png`, `${frame}-cpu.png`, (x, y) => !inside(STATUS, x, y), POSING_LEVELS));
-  assert(Math.max(...posing) <= POSING_PIXELS, `GPU and CPU posing differ in ${posing} pixels of three frames`);
+  const posing = POSED.map((frame) => differing(`${frame}.png`, `${frame}-cpu.png`, (x, y) => !inside(STATUS, x, y), POSING_LEVELS));
+  assert(Math.max(...posing) <= POSING_PIXELS, `GPU and CPU posing differ in ${posing} pixels of four frames`);
   console.log(`frames passed: clothes changed the robot by ${clothes.toFixed(0)} levels, each view alone matches, ` +
     `GPU and CPU posing differ in ${posing.join(', ')} pixels of ${WIDTH * HEIGHT}`);
 
-  // Both wet views report their actual technique at startup and when the main view changes size.
+  // Both wet views report their actual technique at startup and when the quality changes.
   const wet = find(await play(216, { options: 'manual,dusk,lamp,wet', capture: 'wet.png' }), 'district reflections').map(fields);
-  for (const [frame, views] of [[0, [['feed', 0], ['fine', 1]]], [202, [['feed', 0], ['fast', 2]]]])
+  for (const [frame, views] of [[0, [['feed', 0], ['high', 1]]], [202, [['feed', 0], ['medium', 1]]]])
     assert.deepEqual(wet.filter(v => v.frame === frame).map(v => [v.view, v.target]), views);
   for (const view of wet) {
     assert(['planar', 'screen'].includes(view.technique), JSON.stringify(view));
@@ -182,8 +184,8 @@ try {
   const count = (text) => events.filter((line) => line.includes(text)).length;
   assert(count('loaded block') > 40 && count('dropped block') > 10, 'Blocks did not stream');
   assert.equal(find(laps, 'district Block').length, 0, 'A block failed to load');
-  assert.deepEqual([count('changed clothes'), count('quality to fast'), count('quality to fine'), count('of the crowd left'),
-    count('of the crowd changed')], [3 * LAPS, LAPS, LAPS, LAPS, LAPS], 'The script did not play');
+  assert.deepEqual([count('changed clothes'), count('quality to medium'), count('quality to low'), count('quality to high'), count('of the crowd left'),
+    count('of the crowd changed')], [3 * LAPS, LAPS, LAPS, LAPS, LAPS, LAPS], 'The script did not play');
   // Frames over 33 ms. The first six frames are the start of the renderer, not a change in play.
   const slow = find(laps, 'district slow').filter((line) => fields(line).frame >= 6);
   for (const line of find(laps, 'district slow')) console.log(' ', line);

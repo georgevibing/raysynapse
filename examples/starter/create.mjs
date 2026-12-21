@@ -104,7 +104,8 @@ export function createProject(target, options = {}) {
   writeFileSync(join(folder, 'raysynapse.json'), JSON.stringify(settings, null, 2) + '\n');
   if (local) {
     // A relative path keeps working if both folders move together. This file is not committed.
-    const path = relative(folder, local);
+    // Resolve links first: macOS keeps its temporary folder behind one.
+    const path = relative(real(folder), real(local));
     writeFileSync(join(folder, 'raysynapse.local.json'), JSON.stringify({ renderer: (isAbsolute(path) ? local : path).replaceAll('\\', '/') }, null, 2) + '\n');
   }
   return { folder, ...settings, local };

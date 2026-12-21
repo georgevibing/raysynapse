@@ -1,12 +1,12 @@
 # District
 
-`fineLevel` and `fastLevel` in `main.cpp` select a full-size or two-thirds-size main view, pyramid bloom strength and indirect grid. The feed and both main views are allocated together. Enter or the quality box chooses between them. The pipeline reserves six shadow pages and fits three per active view at setup.
+`levels` in `main.cpp` holds one row for Low, Medium and High: the size of the main view, its indirect grid, pyramid bloom strength and how frames build up detail. Enter or the quality box chooses a row. Only the chosen row's images and history are in memory. The pipeline reserves six shadow pages and fits three per active view at setup.
 
 A small level that uses the features a game combines, all at once: city blocks that load and unload around you, a crowd of robots posed on the GPU, a change of clothes, a screen over the street that shows another camera, and a quality switch. It runs on Windows and in the browser from the same [main.cpp](main.cpp), and a script plays it the same way every time as a test.
 
 The window, keyboard and web page are the [starter](../starter/README.md)'s host. Everything about the level is in `main.cpp`. The blocks come from [blocks.mjs](blocks.mjs) and the robot is the starter's, with texture coordinates added by [dress.mjs](dress.mjs).
 
-For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT=manual,dusk,lamp` and walk to the screen. Repeat with `DISTRICT=manual,dusk,bounce`. In the browser use `?district=manual,dusk,bounce`. The lamp, its position and its radiance are the same in both runs. Look for an amber pool on the pavement and light on the first row of moving characters. The fast setting uses 2 × 2 samples on the lamp, fine uses 4 × 4. For the same test with reflections, compare `manual,dusk,lamp,wet` with `manual,dusk,bounce,wet`. The robots reflect in the street in both runs. Leave `fog` off with `bounce`. Use `lamp` if you need volumetric fog. Clear the variable or remove the query for the usual street.
+For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT=manual,dusk,lamp` and walk to the screen. Repeat with `DISTRICT=manual,dusk,bounce`. In the browser use `?district=manual,dusk,bounce`. The lamp, its position and its radiance are the same in both runs. Look for an amber pool on the pavement and light on the first row of moving characters. Low and Medium use 2 × 2 samples on the lamp, High uses 4 × 4. For the same test with reflections, compare `manual,dusk,lamp,wet` with `manual,dusk,bounce,wet`. The robots reflect in the street in both runs. Leave `fog` off with `bounce`. Use `lamp` if you need volumetric fog. Clear the variable or remove the query for the usual street.
 
 ## Play it
 
@@ -24,10 +24,10 @@ For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT
 | **Space** | Every robot changes clothes |
 | **1** | A crowd of 120 robots arrives, six a frame. Press again and it leaves |
 | **2** | Thirty of the crowd leave and thirty others take their places |
-| **Enter** | Switch between fine and fast quality |
+| **Enter** | Step through High, Medium and Low quality |
 | **`** | Fly the camera with WASD, Q, E and the mouse. Press it again to return |
 
-In the browser the **Quality** box at the top right does what Enter does. Low and medium are the fast setting and high is the fine one. On a touch screen a finger on the left half walks and turns, and a tap changes the clothes.
+In the browser the **Quality** box at the top right chooses the same three levels. On a touch screen a finger on the left half walks and turns, and a tap changes the clothes.
 
 The line under the title shows how many blocks are loaded, how many robots are posed and the quality in use. A block that cannot be read is named in yellow and the level plays on without it.
 
@@ -43,7 +43,7 @@ The line under the title shows how many blocks are loaded, how many robots are p
 | Wet streets | `DISTRICT=wet` (or `?district=wet`) sets asphalt roughness to 0.25 and turns on `Quality::screenReflections` at strength 1. Look for the robots and blocks in the street. Combine with `dusk,fog`. The asphalt can reflect a moving robot even after it leaves the image. The scripted walk prints the selected technique, plane index (−1 on the screen fallback) and local probe state for the feed and main views at startup and on quality changes. Off by default | [Reflections](../../docs/reflections.md) |
 | Corners | Off. `Effects::ambientOcclusion` with a 1 m radius darkens the sky light at the foot of each building, along the kerbs and under the crowd; the guide shows the three lines that turn it on. With temporal history a moving occluder leaves a trail, so District leaves it off | [Ambient occlusion](../../docs/ambient-occlusion.md#turn-it-on) |
 | Dusk and fog | `DISTRICT=dusk` (or `?district=dusk`) lowers an orange sun. `fog` adds `Effects::fog`: a haze of 0.006 /m and a street layer of 0.03 /m that thins by e every 6 m, in froxels of 8 pixels (`Quality::fogTile = 8`). Combine them as `dusk,fog`. Both are off by default. The sun cascades reach 90 m and the fog 96 m, so the last 6 m of fog are lit as if nothing shadowed them | [Volumetric fog](../../docs/fog.md) |
-| Quality | The main view exists at full size and at two thirds from the start. Enter draws the other one, without bloom when fast. Nothing is created when you switch | [Display targets](../../docs/display.md) |
+| Quality | Enter steps through the levels while you walk. The programs of every level are ready from the start. The new view and its history replace the old ones between two frames, so nothing goes black and a level the device cannot hold leaves the old one drawing | [Display targets](../../docs/display.md) |
 
 Each frame draws the monitor first and the main view second, then presents both. The robots are posed once and both views use that pose.
 
@@ -61,7 +61,7 @@ Each folder must be new. The browser check needs [Playwright](https://playwright
 
 - the robot looks the same after a change of clothes, or the monitor is blank or still,
 - the main view or the monitor differs by one pixel from the same view drawn alone in that frame,
-- the wet walk fails to report an active reflection technique for either view at startup or after the quality switch at frame 202. Look at `wet.png` for the street after the switch,
+- the wet walk fails to report an active reflection technique for either view at startup or after the change to Medium at frame 202. Look at `wet.png` for the street after the switch,
 - more than 8 pixels of a frame differ between robots posed on the GPU and on the CPU, which covers their shadows and their motion,
 - blocks stop loading or unloading, a block fails, or a step of the script does not happen,
 - a frame after the first six takes more than 33 ms without the level naming what happened in it,
@@ -106,6 +106,6 @@ On an RTX 4090 at 1280 by 720, with 127 robots of about 6,400 vertices each and 
 ## Limits
 
 - Only this computer and Chromium were run. Other graphics cards and browsers are not measured. [Devices and browsers](../../docs/devices.md) has the steps to check another one.
-- The quality switch changes the size of the main view and its bloom. The prepared switch of antialiasing and shadow map size, `Pipeline::selectRaster`, cannot be combined with render targets yet, so this level does not use it. See the [parked issue](../../docs/roadmap.md#parked-issues).
+- The quality switch changes the size of the main view, its bloom and how frames build up detail (`Pipeline::selectViews`). The prepared switch of antialiasing and shadow map size, `Pipeline::selectRaster`, cannot be combined with render targets yet, so this level does not use it. See the [parked issue](../../docs/roadmap.md#parked-issues).
 - All copies of one model wear the same clothes. Load the model twice for two groups.
 - The robots walk faster than their walking clip, so their feet slide.

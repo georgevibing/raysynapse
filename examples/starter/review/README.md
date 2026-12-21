@@ -47,3 +47,24 @@ STARTER_PLAYWRIGHT=<playwright folder> node examples/starter/review/wobble.mjs .
 ```
 
 Every robot pixel in the moving frame needs a colour the still robot has within 8 pixels. Expect `wobble keeps the robot closed`, with at most 20 gap pixels for the shipped shader. A control that pushes along the vertex normal must show more than 20, so the check can see the cracks it opens in the wheels. `gaps-shipped.png` and `gaps-torn.png` mark the gaps in red.
+
+## Measure the presets at the size a player gets
+
+[tiers.mjs](tiers.mjs) with `--play` opens a window as large as the screen and plays fixed routes at 60 steps a second: a walk, a fast turn and the busiest view. It needs a web build of the starter or District, and Playwright for Chromium.
+
+```sh
+./dev build --web                     # In a game folder. Writes out/web/player.
+node examples/starter/review/tiers.mjs ../my-game/out/web/player --play starter
+node examples/starter/review/tiers.mjs out/district-web/player --play district --quality medium --minutes 10 --json medium.json
+```
+
+Each row prints the middle and 95th percentile frame interval, the longest one, the share of frames over one and a half refreshes, CPU time and GPU time. Above the rows are the canvas and scene sizes, the technique in use, `rendering.imageBytes`, the time to the first frame and the download. The JSON adds the GPU time of every pass.
+
+- `--quality auto` plays like a person and reports what the page picks and when it steps down.
+- `--quality switch` changes the preset with the quality box while the player walks. It prints the longest frame of each change, the least lit share of any frame and the distance walked.
+- `--minutes 10` keeps playing and then measures again. Use it on a computer without a fan.
+- `--uncapped` lifts the display's limit in Chromium. A GPU with time to spare lowers its clock, so two settings compare fairly only this way.
+- `--browser Safari` opens the address in Safari and waits for its results. Safari gives no GPU times.
+- `--query "&district=wet"` adds to the address.
+
+Keep the window in front and other programs closed. A covered window stops drawing.

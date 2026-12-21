@@ -33,7 +33,7 @@ Leave `./dev` running while you work. [Saving a file changes the running game](#
 
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
 
-Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The defaults prepare both sun maps and a shared pool of depth pages at startup. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. A changed window size can still resize the view. High also [reflects](../../docs/reflections.md) the scene in glossy surfaces such as the robot’s visor. With fog or contact shade requested on any tier, the starter reserves a single large map and the finest requested fog grid. Disable the optional Enter switch with those features. Contact shade and reflections can share a level. Set `q.temporalScale` once in `quality()` to keep shared temporal sampling while switching levels.
+Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The programs of every level are ready at startup, and only the chosen level's history, reflection images and shadow pages are in memory. Medium uses three 512² regions, High uses four 1024² pages and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. The last picture stays until the new level draws, and a level the device cannot hold leaves the old one in use. A changed window size can still resize the view. With fog requested on any tier, the starter reserves the finest requested grid. High also [reflects](../../docs/reflections.md) the scene in glossy surfaces such as the robot’s visor. Disable the optional Enter switch with fog or contact shade. It also turns reflections off. Contact shade and reflections can share a level. `detail` and `history` in a row choose how that level [builds up detail](../../docs/lighting-motion.md).
 
 ### Check the combined effects
 
@@ -151,7 +151,7 @@ This was checked in Chromium from a subfolder of a plain local server, with `.wa
 
 A browser without WebGPU gets an explanation before anything large downloads. It names what to do in that browser. Add `"download": "https://…"` to `raysynapse.json` to show a link to your Windows build there.
 
-The page [starts with a quality that fits the device](../../docs/devices.md#what-the-page-does-on-any-device), lowers it when the first seconds are slow and lets the player choose in a box at the top right. On a touch screen a finger on the left half moves the character and a tap presses Space. It ran in Chromium, Edge and Firefox on one Windows computer, and touch was emulated. [Devices and browsers](../../docs/devices.md) has the list and the steps to check another device.
+The page [starts with a quality that fits the device](../../docs/devices.md#what-the-page-does-on-any-device), lowers it when frames keep coming late and lets the player choose in a box at the top right. On a touch screen a finger on the left half moves the character and a tap presses Space. It ran in Chromium, Edge and Firefox on one Windows computer, and touch was emulated. [Devices and browsers](../../docs/devices.md) has the list and the steps to check another device.
 
 ## The renderer is pinned
 

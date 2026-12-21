@@ -92,6 +92,7 @@ RS_OPTION(Pipeline, setTriangleOrder, false, "CPU-visible geometry")
 RS_OPTION(Pipeline, edit, false, "No live material maps")
 RS_OPTION(Pipeline, setMaterialMaps, q.materialMaps, "Reserve materialMaps")
 RS_OPTION(Pipeline, selectRaster, q.alternateRaster.has_value(), "Preallocate alternateRaster")
+RS_OPTION(Pipeline, selectViews, false, "Prepare temporalScale or screenReflections")
 
 RS_CONFLICT(Quality_temporalScale, Quality_tracing)
 RS_CONFLICT(Quality_resolve, Quality_field)

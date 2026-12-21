@@ -676,7 +676,7 @@ void Graph::blendWeights(const State& s, glm::vec2 at, std::span<float> out) con
         out[static_cast<std::size_t>(order[i + 1])] += t;
         return;
     }
-    // Barycentric weights inside a triangle. At a sample these are exactly one and zero.
+    // Barycentric weights inside a triangle.
     const auto barycentric = [&](const std::array<int, 3>& t, glm::dvec2 p, glm::dvec3& w) {
         glm::dvec2 a = s.samples[static_cast<std::size_t>(t[0])].at, b = s.samples[static_cast<std::size_t>(t[1])].at,
                    c = s.samples[static_cast<std::size_t>(t[2])].at;
@@ -687,6 +687,12 @@ void Graph::blendWeights(const State& s, glm::vec2 at, std::span<float> out) con
         double v = (d11 * d20 - d01 * d21) / denominator, u = (d00 * d21 - d01 * d20) / denominator;
         w = {1 - v - u, v, u};
     };
+    // Some compilers fuse the products above, which leaves a rounding error at a sample.
+    for (std::size_t i = 0; i < s.samples.size(); ++i)
+        if (s.samples[i].at == at) {
+            out[i] = 1;
+            return;
+        }
     glm::dvec2 p(at);
     constexpr double inside = -1e-9;
     for (const auto& t : s.triangles) {

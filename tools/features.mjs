@@ -27,7 +27,7 @@ const rows = [
   ['Shade pixels and update fields','fields','Experimental','Q.field Q.resolve E.resolve','Supply Slang for the primary view. Storage scales with field records and uploaded images.'],
   ['Draw hills from heights','terrain','Opt-in','','TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch.'],
   ['Blend terrain layers','terrain#layers','Opt-in','P.setTerrainLayers','Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection.'],
-  ['Switch prepared profiles','game-api','All, internal selection','Q.alternateRaster P.selectRaster','Allocate both profiles up front. Enter is opt-in. First use and window resizing may stall.'],
+  ['Switch prepared profiles','game-api','All, internal selection','Q.alternateRaster P.selectRaster P.selectViews','A second raster profile is allocated up front. selectViews swaps history and reflection images between frames and compiles nothing.'],
   ['Sample geometry four times','lighting-motion','Opt-in','Q.sceneSamples','Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes.'],
   ['Light from many lamps','many-lights','With scene data','P.setLights','Upload light lists. Finite range and per-view selection.'],
   ['Bake bounce and lamp shadows','baked-light','Opt-in','Q.bakedLight','Supply values per vertex or per draw. 12 bytes per vertex. Detail follows the mesh. Stage engine_stage_baked_light last.'],
@@ -70,7 +70,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false},{1024,.15f,true,3,512,40,0,.01f},{2048,.15f,true,4,1024,80,0,.01f,true}' ||
+  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,512,40,0,.01f},{2048,.15f,true,4,1024,80,0,.01f,true}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

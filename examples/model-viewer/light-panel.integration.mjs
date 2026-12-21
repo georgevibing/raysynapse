@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
@@ -60,7 +60,7 @@ function report(file, strict, expected) {
 }
 
 export async function checkPanels(parse) {
-  const dir = mkdtempSync(join(tmpdir(), 'rs-panel-'));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'rs-panel-')); // The importer refuses links, and macOS keeps /var behind one.
   try {
     const png = join(dir, 'sign.png');
     const control = new PNG({ width: 2, height: 2 });

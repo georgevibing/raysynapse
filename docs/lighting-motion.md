@@ -4,13 +4,13 @@ Keep fine edges steadier while the camera moves. An optional filter remembers fo
 
 ## Turn it on
 
-The starter uses temporal antialiasing while you walk. In `raster.hpp`, change `q.temporalScale = engine::gpu::TemporalScale::off;` to `q.temporalScale = engine::gpu::TemporalScale::percent67;` to try the experimental resolve on both players. Rebuild and select High. Restore `off` to return to the original image filter.
+The starter uses temporal antialiasing while you walk. Each level in `raster.hpp` also names its `detail` and `history`, the last two values of its row. End High with `false, {}, engine::gpu::TemporalScale::native, engine::gpu::TemporalHistory::automatic}` to rebuild detail on both players, or use `percent67` to draw a smaller scene. Rebuild and select High. Leave the two values out, or write `TemporalScale::off`, to return to the original image filter.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 
 ### Try it in a game
 
-Open the [starter yard](../examples/starter/README.md) and walk past the robot. Look at its outline when you turn and at the ground it uncovers. Try the same movement at each setting in [raster.hpp](../examples/starter/template/raster.hpp). Change only the last word of the assignment and rebuild with `./dev check --all --json` in the game folder.
+Open the [starter yard](../examples/starter/README.md) and walk past the robot. Look at its outline when you turn and at the ground it uncovers. Try the same movement at each setting in [raster.hpp](../examples/starter/template/raster.hpp). Change only the `TemporalScale` of the row and rebuild with `./dev check --all --json` in the game folder.
 
 | `TemporalScale` | Scene at 1920 × 1080 | What draws |
 | --- | --- | --- |

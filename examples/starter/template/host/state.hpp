@@ -299,7 +299,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += std::to_string(temporal.width);
     out += ",\"height\":";
     out += std::to_string(temporal.height);
-    out += "}";
+    out += "},\"imageBytes\":"; // Views, histories and shadow maps the renderer holds now.
+    out += std::to_string(game.renderer().rasterStorage().total());
     out += "},\"renderSize\":{\"width\":";
     out += std::to_string(width);
     out += ",\"height\":";

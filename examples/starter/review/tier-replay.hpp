@@ -52,9 +52,15 @@ inline void tierReplay(Game& game, unsigned frame, unsigned width, unsigned heig
 #endif
     const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     const auto bytes = p.rasterStorage();
-    static std::uint64_t initial = bytes.total();
-    if (bytes.total() != initial)
-        throw std::runtime_error("Tier switch changed resident image bytes");
+    // Each preset holds the same images every time, and no lower one pays for a higher one.
+    static std::uint64_t held[3]{};
+    auto& mine = held[unsigned(next)];
+    if (mine && bytes.total() != mine)
+        throw std::runtime_error("A preset holds other image bytes than on its first visit");
+    mine = bytes.total();
+    for (unsigned i = 1; i < 3; ++i)
+        if (held[i] && held[i - 1] > held[i])
+            throw std::runtime_error("A lower preset holds more image bytes than a higher one");
     std::printf("tier %u %u %u %u %u %.4f %.4f %llu %llu %llu %llu %llu\n",
                 frame, unsigned(next), unsigned(change), width, height, elapsed, gpu,
                 (unsigned long long)bytes.window, (unsigned long long)bytes.histories,

@@ -197,6 +197,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Pipeline::edit` | No live material maps | `Quality::materialMaps`, `Quality::computeBend` |
 | `Pipeline::setMaterialMaps` | Requires `Quality::materialMaps`. Reserve live material maps at construction | — |
 | `Pipeline::selectRaster` | Preallocate alternateRaster | — |
+| `Pipeline::selectViews` | Prepare temporalScale or screenReflections | — |
 <!-- /raster-options -->
 
 ## What can I add later?

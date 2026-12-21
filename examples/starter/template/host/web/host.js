@@ -18,7 +18,7 @@ const status = (window.game = { state: 'loading', frames: 0, error: '', quality:
 let runtime, device, limit = 8192;
 let held = 0, edges = 0, look = [0, 0], pointer = null;
 let floating = null; // A drag that began on the left half of the picture.
-let tune = null; // Lowers the quality when the first seconds are slow. Off once the player chooses.
+let tune = null; // Lowers the quality when frames come late. Off once the player chooses.
 let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
 // The cover lifts when the graphics card has drawn this many frames.
 const WARM = 3;
@@ -284,16 +284,17 @@ function frame(now) {
   if (status.state !== 'playing') return;
   if (preparing(now)) return (last = 0), void requestAnimationFrame(frame); // The last picture stays.
   const seconds = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
-  // Slow first seconds lower the quality once or twice, and the page says so. It never rises by itself.
+  // Late frames lower the quality once or twice, and the page says so. It never rises by itself.
   const lower = last && !document.hidden ? tune?.frame(now - last) : null;
   // game.frameMs is the middle frame time of the last 120 frames, for reports from other devices.
   if (last && recent.push(now - last) === 120) status.frameMs = Math.round(recent.sort((a, b) => a - b)[60] * 10) / 10, recent = [];
   if (lower) {
-    apply({ mode: 'auto', tier: lower.preset, reason: `Lowered because frames took ${Math.round(lower.median)} ms.` });
+    const why = lower.median > 25 ? `frames took ${Math.round(lower.median)} ms` : `${Math.round(lower.late * 100)}% of the frames came late`;
+    apply({ mode: 'auto', tier: lower.preset, reason: `Lowered because ${why}.` });
     stored(SLOW, lower.preset);
     if (status.state !== 'playing') return;
     requestAnimationFrame(frame);
-    say(`Quality lowered to ${lower.preset}, because frames took ${Math.round(lower.median)} ms. Change it at the top right.`);
+    say(`Quality lowered to ${lower.preset}, because ${why}. Change it at the top right.`);
     return;
   }
   last = now;

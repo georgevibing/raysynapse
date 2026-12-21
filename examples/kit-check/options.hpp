@@ -138,14 +138,71 @@ struct Check {
                 }
             }
         pairs.push_back({cascades, count, "cascades-prepared"});
+        for (const auto* name : {"views-switched", "views-alone", "views-off", "views-stock"})
+            pairs.push_back({reflections, cascades, name});
         pairs.push_back({count, count, "automatic-shadows"});
         pairs.push_back({count, count, "automatic-unshadowed"});
         for (auto mode : roomcheck::modes)
             pairs.push_back({diffuse, host, std::string("diffuse-mode-") + roomcheck::name(mode), count, mode});
     }
+    // Four frames that select other views, then four of the last one. "alone" and "stock" draw the
+    // same frames with a pipeline that never held anything else, so the pictures must match.
+    void selectViews(const Pair& pair, const gpu::Quality& q, unsigned k) {
+        using Scale = gpu::TemporalScale;
+        using History = gpu::TemporalHistory;
+        const bool off = pair.name == "views-off" || pair.name == "views-stock";
+        const gpu::ViewProfile last = off ? gpu::ViewProfile{} : gpu::ViewProfile{Scale::percent67, History::output, true};
+        const std::array others{gpu::ViewProfile{Scale::native, History::automatic, true}, gpu::ViewProfile{},
+                                gpu::ViewProfile{Scale::percent67, History::output}, gpu::ViewProfile{Scale::native, History::automatic}};
+        const bool switched = pair.name == "views-switched" || pair.name == "views-off";
+        if (k >= 4 && !switched) {
+            if (k == 4)
+                pipeline->reset();
+            return;
+        }
+        if (!switched)
+            return;
+        const auto next = k < 4 ? others[k] : last;
+        pipeline->selectViews(next);
+        if (pipeline->viewProfile() != next)
+            throw std::runtime_error("Wrong view profile after a switch");
+        if (k)
+            return;
+        // A pipeline refuses what it did not prepare and keeps drawing the old profile.
+        auto plain = q;
+        plain.temporalScale = Scale::off;
+        plain.screenReflections = false;
+        gpu::Pipeline other(room.scene, config, plain);
+        for (const auto& [wanted, field] : {std::pair{gpu::ViewProfile{Scale::native}, "Quality::temporalScale"},
+                                            std::pair{gpu::ViewProfile{.screenReflections = true}, "Quality::screenReflections"}}) {
+            try {
+                other.selectViews(wanted);
+                throw std::runtime_error("Unprepared views were accepted");
+            } catch (const std::invalid_argument& error) {
+                if (!std::string_view(error.what()).contains(field) || other.viewProfile() != gpu::ViewProfile{})
+                    throw;
+            }
+        }
+    }
+    // What the views hold is what the profile asked for, and nothing of the last one.
+    void requireViews(const Pair& pair, const render::ViewInput& view) const {
+        const auto& profile = pipeline->viewProfile();
+        const auto state = pipeline->temporalState();
+        const auto storage = pipeline->rasterStorage();
+        const auto pixels = std::uint64_t(view.width) * view.height;
+        const bool on = profile.temporalScale != gpu::TemporalScale::off;
+        const auto bytes = !on ? 0 : profile.temporalHistory == gpu::TemporalHistory::output ? 16 : 80;
+        const auto images = pixels * (20 * pipeline->rasterProfile().sceneSamples) +
+                            (profile.screenReflections ? gpu::detail::reflectionBytes(view.width, view.height) : 0);
+        if (state.historyBytes != pixels * bytes || storage.histories != pixels * (16 + bytes) || storage.window != images ||
+            (state.technique == gpu::TemporalTechnique::stock) == on || state.scale != profile.temporalScale)
+            throw std::runtime_error("Wrong view storage in " + pair.name + ": history " + std::to_string(state.historyBytes) +
+                                     ", histories " + std::to_string(storage.histories) + ", window " + std::to_string(storage.window));
+    }
     void draw(unsigned index) {
         pipeline.reset();
         const auto& pair = pairs.at(index);
+        const bool views = pair.name.starts_with("views-");
         if (pair.name.starts_with("automatic-")) {
             const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
             pipeline = std::make_unique<gpu::Pipeline>(shadowScene.scene, config, automatic);
@@ -177,6 +234,12 @@ struct Check {
         auto q = quality(pair);
         if (pair.off == cascades)
             q.sunCascades = 0, q.sunDistance = 0;
+        if (pair.name == "views-alone")
+            q.temporalScale = gpu::TemporalScale::percent67, q.temporalHistory = gpu::TemporalHistory::output;
+        else if (pair.name == "views-stock")
+            q.temporalScale = gpu::TemporalScale::off, q.screenReflections = false;
+        else if (views)
+            q.temporalScale = gpu::TemporalScale::native;
         auto& scene = room.scene;
         scene.nodes[room.postNode].visible = pair.has(reflections);
         auto& ball = scene.materials[scene.draws[room.ballNode].material];
@@ -245,6 +308,8 @@ struct Check {
             fx.indirect = 1;
         }
         for (unsigned k = 0; k < 8; ++k) {
+            if (views)
+                selectViews(pair, q, k);
             if (q.alternateRaster) {
                 if (k == 3) {
                     const auto previous = pipeline->rasterProfile();
@@ -282,6 +347,8 @@ struct Check {
                 view.cut = k == 4;
 #endif
             pipeline->draw(view, {}, fx);
+            if (views)
+                requireViews(pair, view);
 #ifdef KIT_CHECK_TEMPORAL_EFFECTS
             if (q.temporalScale != gpu::TemporalScale::off)
                 requireTemporal(*pipeline, view, pair.name, k == 0);
