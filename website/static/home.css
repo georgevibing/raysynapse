@@ -46,7 +46,7 @@
 .scene .actions{margin-top:18px}
 .selection{display:flex;gap:10px;margin-bottom:18px}
 .thumb{position:relative;border-radius:9px;overflow:hidden;opacity:.62;outline:1px solid var(--line);transition:opacity .25s ease,transform .16s var(--out)}
-.thumb img{width:98px;height:57px;object-fit:cover;transition:transform .7s var(--arrive)}
+.thumb img{width:98px;height:57px;object-fit:cover}
 .thumb[aria-pressed=true]{opacity:1;outline:2px solid var(--chalk)}
 .thumb:focus-visible{outline:2px solid var(--chalk);outline-offset:3px}
 .thumb:active{transform:scale(.95)}
@@ -138,8 +138,9 @@ main>section.strip{padding:0}
 .frames a{display:block;border-radius:16px;background:var(--deep);min-height:clamp(250px,31vw,500px);grid-column:span 7;isolation:isolate;transition:transform .16s var(--out)}
 .frames a:nth-child(2),.frames a:nth-child(3){grid-column:span 5}
 .frames a:active{transform:scale(.985)}
-.frames img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform 1.2s var(--arrive)}
-.frames span{position:absolute;inset:auto 0 0;padding:80px 24px 22px;background:linear-gradient(transparent,#000000f2);color:var(--mist);font-size:15.5px;line-height:1.45;transition:transform .5s var(--out)}
+.frames img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+/* The scrim reaches one pixel past the frame, so no line of the picture shows under it. */
+.frames span{position:absolute;inset:auto 0 -1px;padding:80px 24px 23px;background:linear-gradient(transparent,#000000f2);color:var(--mist);font-size:15.5px;line-height:1.45}
 .frames strong{display:block;color:var(--chalk);font-size:clamp(22px,1.95vw,30px);letter-spacing:-.026em;line-height:1.1;margin-bottom:4px}
 .frames em{font-style:normal;float:right;color:var(--chalk);font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 11px;margin-left:12px}
 .frames i{position:absolute;z-index:1;right:18px;top:18px;width:48px;height:48px;border-radius:50%;display:none;place-items:center;background:var(--go);color:#1d0d05;opacity:0;transform:scale(.9);transition:transform .45s var(--out),opacity .25s ease}
@@ -162,14 +163,11 @@ main>section.strip{padding:0}
 @media(hover:hover) and (pointer:fine){
   .top nav a:hover:after{transform:scaleX(1)}
   .thumb:hover{opacity:1}
-  .thumb:hover img{transform:scale(1.09)}
   :is(.link,.more,.also a):hover{color:var(--ember);animation:redraw .6s var(--out)}
   .draws dl:hover div:not(:hover) :is(dt,dd){opacity:.42}
   .draws dl div:hover:after{opacity:1}
   .draws dl div:hover dt{transform:translateX(10px)}
   .strip a:hover p{transform:translateX(8px);color:var(--ember)}
-  .frames a:hover img{transform:scale(1.055)}
-  .frames a:hover span{transform:translateY(-4px)}
   .frames i{display:grid}
   .frames a:is(:hover,:focus-visible) i{opacity:1;transform:none}
   .pair:hover .grip{transform:scale(1.08)}
