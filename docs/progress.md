@@ -137,6 +137,34 @@ The four-sample District CPU cost on Windows missed at native (+0.4493) and 67% 
 
 Repeat the noisy WebGPU pairs in reverse, normal and reverse order for 42 more sessions. Keep the original three measurements separate. The yard’s native increment was +0.0275, −0.0082 and −0.0482 ms. District at native with one sample and shared history added +0.1770, −0.0537 and +0.0316 ms GPU. Neither earlier large increase repeated. Shared history at 67% still took longer than native once in each set, by 0.1099 ms in the yard with one sample and 0.0013 ms in District with four. District’s shared native CPU deltas were +0.4, −0.1 and −0.2 ms. No deadline was missed in the repeat. Of the original 79,920 WebGPU timing frames, 1,620 had late texture or buffer creation. All were in District and matched stock on the same ticks.
 
+### Combine a mirrored floor with 67% history
+
+At `efc0b9d` use the 1920 × 1080 display, 1287 × 724 main scene, supersampled temporal history and a mirrored plane. The history reserves 165,888,000 bytes. Keep the same lamp crossing and add a sideways camera move. For each of the 41 fixed and 41 moving ticks compare the reflection with the directly drawn mirrored object. Run both the original Medium fixture and High. The two players reported the selected plane and supersampled history. Stationary coverage stayed off. Across 320 transitions the reflected matrix used the same jitter with X reversed for winding, matched Y and carried the preceding reflected projection. The two eyes have distinct previous matrices.
+
+| Mirror | Wholly outside, error ≤10% | Largest centre step ≤4 codes | Ball lag ≤8.278 px | Trail ≤863.816 px | Peak centroid error, fixed / moving |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Medium 644 × 362 | 0.7634% | 0.3125 | 1.724 | 202 | 1.826 / 2.400 px |
+| High 966 × 543 | 0.7634% | 0.3125 | 1.124 | 169 | 1.647 / 1.771 px |
+
+The bounds above use display pixels for the 1080p ball. Both players keep 65–65.5 green codes against 65.5 on ticks 22–40 after the lamp has left the view. The centre signal passes. On the right edge at ticks 19–26 the changing stair steps are easy to see. High reduces the displacement. Neither tier removes the shimmer.
+
+At the High game preset with a Medium mirror on District’s wet street and in Meridian, the 12 timing probes selected the expected techniques. The full-size camera replay measured jitter error below 0.00046 reflected pixel and motion error below 0.00055. The 186 cross-player pairs all meet 0.5%, at worst 1,435 of 2,073,600 pixels over two codes. An isolated antenna pixel still differs by 162 at tick 179. No clear second head or bright trail followed the cut. In District the amber reflection changes in broad bands. At tick 73 on row 966 the red channel drops from 100 at x = 1473 to 76 at x = 1474. Both controls are flat there. In 72 rows this boundary jumps at least eight codes while the temporal-only and screen-only controls change by less than three. This is a spatial edge. The reflected patch goes out of view before the entire direct lamp leaves the screen. Use the separate lamp crossing for the exit test.
+
+At tick 120 in Meridian the visible lit lens retains 95.473% / 95.472% of the reference signal, yet 67.21% / 67.19% of the visible mask differs by over two codes. At tick 169 a small warm fleck is visible near (900,395). The bright floor hides wheel contact at tick 168. At (960,1006) the combined and reflection-disabled colours are (244,167,99) and (244,168,104). Supersampling the receiver’s history does not give each reflected object an independent history.
+
+Time both features together against the same games with both off. At 1080p the combined limits are 3.80 ms added GPU and 0.40 ms added CPU. Use 60 warm and 360 measured ticks, three paired runs in alternating order. Discard the interrupted first attempt. A separate comparison of probe metadata initially failed on signed zero. Compare numeric zeros equally. The Windows CPU column is a separate marker-free submit run. The browser column includes internal waits.
+
+| Mirror tier and game | Added GPU ms, Windows / WebGPU | Added CPU ms, Windows / WebGPU |
+| --- | ---: | ---: |
+| Medium District | 0.5248 / 0.5117 | 0.0817 / 0.5000 |
+| Medium Meridian | 0.2627 / 0.2071 | 0.1010 / 0.1000 |
+| High District | 0.6554 / 0.6290 | 0.4594 / 0.4000 |
+| High Meridian | 0.6323 / 0.6221 | 0.0971 / 0.1000 |
+
+The Medium District browser CPU cost missed. At High all three District Windows CPU pairs missed (+0.4435, +0.5449, +0.4594 ms). With per-view waits the median was +0.8488. The browser median sits at the limit. Summing the three 360-tick intervals before division gives +247.5, +126.6 and +117.2 ms, or +0.455 ms per frame overall. The Windows Meridian CPU comparison ran again after a concurrent compile. Its earlier median was +0.1507 ms. The high mirror ran for all 360 District draws on both cameras. Meridian selected the screen path on the cut at tick 299.
+
+The explicit High mirror passes the 0.5% cross-player gate on all 186 frames, at worst 1,346 over two. The 372 reflection-disabled frames match between mirror tiers byte for byte. At tick 120 High retains 94.237% / 94.239% of visible transmission and 65.531% / 65.511% exceed two codes. The fleck persists at tick 169. The High mirror changes the District step at tick 73 to 130 against 78 at the same two pixels. A dark notch opens above the amber reflection on ticks 75–77. These failures leave the combined view experimental.
+
 ## Keep the lamp in the floor
 
 21 December 2026 · Rendering P4.1 and Adoption P1.2 · [Setup](reflections.md) · [Earlier screen and geometry trials](#reflect-a-lamp-beyond-the-screen) · [Mechanism](engineering/how-it-works.md#a-second-view-in-the-floor)
