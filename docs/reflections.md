@@ -6,7 +6,7 @@ A moving lamp can leave the screen and stay in a polished floor. Supply the floo
 
 **Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
-This first setup uses the screen alone. Try `.3f` for Paving in the yard. The legacy Ground in `host/world.hpp` appears only without a level. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
+This first setup uses the screen alone. Try `.3f` for Paving in the yard. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
 ### In your own loop
 
@@ -34,7 +34,7 @@ engine::gpu::Pipeline pipeline(scene, config, q);
 engine::gpu::Effects fx;
 fx.reflections = 1;
 fx.screenReflections.maxRoughness = .5f;
-fx.screenReflections.quality = engine::gpu::ReflectionQuality::medium;
+fx.screenReflections.quality = engine::gpu::ReflectionQuality::high;
 pipeline.draw(view, light, fx);
 auto active = pipeline.reflectionState();
 auto name = engine::gpu::reflectionName(active.technique);
@@ -57,7 +57,7 @@ Set the last five fields on `fx.screenReflections`.
 
 ### Ambient occlusion
 
-To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects environment reflections. A screen hit already carries the shade at its own surface. The mirrored camera reuses the shadows and lights without another contact-shade pass.
+To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects the fallback. Hits retain their own shading.
 
 For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_indirect_light(my_game)`, reserve `q.indirectSurfaces` and supply the panels. If you use the diffuse grid, stage that grid last.
 
@@ -73,11 +73,11 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080, including 
 
 ### Tiers
 
-**Shared screen trace.** Both players need a photometric raster pipeline. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
+**Shared screen trace.** Both players need a photometric raster pipeline. Use High with one scene sample. For [temporal reconstruction](lighting-motion.md), use native or 67% with automatic history. Try `medium` then `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
 
 **Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. When [temporal reconstruction](lighting-motion.md) is reserved, allow another 17.8 MiB for mirror history at 1080p and reduced levels at four samples. The cap is 128 MiB per view. WebGPU creates two pass handles per view. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
 
-[Measured additions](progress.md#follow-a-reflection-through-the-lens) at 1080p High on an RTX 4090, in milliseconds. Each column includes all reflection work for that path.
+[Last measured additions](progress.md#follow-a-reflection-through-the-lens) in milliseconds at 1080p High on an RTX 4090, before the [new rough filter](progress.md#compare-detail-and-reflections-in-play).
 
 | View | Screen GPU / CPU | Mirrored GPU / CPU |
 |---|---:|---:|
@@ -90,9 +90,10 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080, including 
 
 - **Moving sources.** Curved glossy surfaces and the screen fallback still lose moving objects that leave the screen. A plane needs matching flat geometry. A roughness map or a hidden draw can still cost a mirrored view.
 - **Off screen.** Set `q.environment` for the sky, `q.probeEnvironment` for a room bake of the same size, and `fx.probes` for the box. A miss shows the corrected room inside the box and the sky outside. A bake contains only the light captured at bake time.
-- **Glass.** The glass and the floor behind it reflect at their own depths. A moving lens can still flash. Screen-space transmission can shift a lit edge or miss objects hidden behind the pane. Even the same glass over a traced floor differs from traced refraction. That enhanced tier remains experimental and unavailable in a game. Parallel views of the glass use the room or sky. The mirrored camera sees glass as opaque. Stacked transmission is unavailable.
+- **Glass.** The glass and the floor behind it reflect at their own depths. The upper edge of a moving lens can still sparkle at native and 67%. Screen-space transmission can shift a lit edge or miss objects hidden behind the pane. Even the same glass over a traced floor differs from traced refraction. That enhanced tier remains experimental and unavailable in a game. Parallel views of the glass use the room or sky. The mirrored camera sees glass as opaque. Stacked transmission is unavailable.
 - **Thin objects.** The screen can hide a back face. The size estimate can still miss a long, narrow object. A stable mirror traces more accurately than a jittered view.
-- **Rough surfaces.** The screen trace can show diagonal grain. A mirrored view can show steps along a soft reflection as the object moves. With temporal reconstruction the mirror has its own history. At 67% watch the rim of a moving lamp for steps even at High. Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+- **Rough surfaces.** A screen trace can show diagonal grain. When `active.roughFallback` is true, broad reflections fade into the room probe or sky. This can soften or hide moving objects far from contact. A wheel can show a narrow stripe at contact. Look for steps on wet streets. Lower the plane’s `maxRoughness` to leave rougher materials to the screen trace.
+- **Motion.** Each mirrored camera keeps its own history with temporal reconstruction. Check the moving rim of a light at 67%. At 50% thin reflections lose contrast. Four samples without reconstruction use the raw mirrored samples and can show hard edges.
 
 Use [Meridian’s](progress.md#keep-the-lamp-in-the-floor) `glass` build to isolate transmission.
 

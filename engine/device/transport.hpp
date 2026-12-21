@@ -241,6 +241,27 @@ inline void checkThinLayout(const render::Scene& scene, size_t uploaded, const r
 // after the solids, with ordinary depth tests and their own motion output.
 // Keep the original shadow, light and reflection draw lists unchanged.
 struct ThinDraws {
+    bool solidFallback = false;
+
+    // The projected centre line must have two sides. A radial stream on
+    // a closed rod instead turns around its circumference. Keep the whole
+    // draw with its cap and occluders in the ordinary camera depth test.
+    static bool stripAxes(const render::Scene& scene, const render::Draw& draw) {
+        const auto src = render::detail::thinIndices(scene, draw);
+        for (size_t i = 0; i < src.size(); i += 3) {
+            const auto& a = scene.thin[src[i]];
+            if (!a.across.w)
+                continue;
+            for (size_t j = 1; j < 3; ++j) {
+                const auto& b = scene.thin[src[i + j]];
+                if (std::abs(glm::dot(glm::vec3(a.across), glm::vec3(b.across))) < .9999f ||
+                    (a.secondary.w && std::abs(glm::dot(glm::vec3(a.secondary), glm::vec3(b.secondary))) < .9999f))
+                    return false;
+            }
+        }
+        return true;
+    }
+
     std::vector<std::uint8_t> enabled;
     std::vector<unsigned> solids, features, remainders;
     std::vector<render::Draw> foreground, background;
@@ -315,7 +336,10 @@ struct ThinDraws {
                     (!quality.skinning && enabled.size() >= scene.deform.firstDraw))
                     throw std::invalid_argument("Scene::thin needs a rigid, opaque standard material on each enabled draw");
             }
-            enabled.push_back(use);
+            const bool solid = use && quality.sceneSamples == 1 && quality.temporalScale != TemporalScale::off &&
+                               !stripAxes(scene, draw);
+            solidFallback |= solid;
+            enabled.push_back(use && !solid);
         }
         solids.reserve(enabled.size());
         features.reserve(enabled.size());

@@ -100,6 +100,9 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         total+=w;
         float4 s=surfaceAt(p);
         if(s.w>0) {
+            // The plane forbids reuse of its own reflection, not a
+            // neighbour's foreground surface in front of it.
+            if(s.z==-2. && mv.z>0. && s.w>mv.w) continue;
             mixed=mixed || s.z<=0;
             spread=max(spread,length((s.xy-mv.xy)*size));
             if(front.w<=0 || s.w<front.w) front=s;
@@ -371,6 +374,18 @@ float3 integrate(inout Reconstruction r,float2 pixel) {
 #endif
     if(total>=1024u) counts=(counts+1u)>>1u;
     nextDetail[parent]=uint2(counts.x|(counts.y<<16u),counts.z|(counts.w<<16u));
+#ifndef FOUR_SAMPLES
+    // Do not feed the transition back into the per-surface means. A
+    // stationary pixel at reduced scale can go several phases without
+    // receiving a sample. Keep its last display colour in the meantime.
+    if(frame.reserved[3].w==-1. && total<4u) {
+        float4 prior=previous.Load(int3(int2(pixel),0));
+        if(prior.w>0.) {
+            r.weight=1.-float(total)*.25;
+            return lerp(prior.rgb*gain,sum/max(1.,float(total)),float(total)*.25);
+        }
+    }
+#endif
     if(total==0u) return r.color;
     r.weight=1.-float(observed)/float(total);
     return sum/float(total);

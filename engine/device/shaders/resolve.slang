@@ -482,6 +482,19 @@ Resolved psResolve(float4 position:SV_Position) {
             nextDetail[detailIndex(int2(position.xy),frame.reserved[2].zw)]=packDetail(sample.detail);
             [branch] if(frame.finishBloom.w>=12.) value=supersample(sample,position.xy);
             else value=sample.color;
+#ifndef FOUR_SAMPLES
+            // One unchanged frame precedes the stationary accumulator.
+            // Keep the last displayed sample until a new one lands here.
+            if(frame.finishBloom.w>=20. && frame.temporal.x>0.) {
+                float4 prior=previous.Load(int3(int2(position.xy),0));
+                if(prior.w>0.) {
+#ifdef LINEAR_OUTPUT
+                    prior.rgb*=abs(frame.temporal.w);
+#endif
+                    value=prior.rgb;
+                }
+            }
+#endif
         }
         storedDepth=sample.depth;
         historyWeight=sample.weight;

@@ -146,6 +146,9 @@ struct TemporalState {
     std::uint64_t historyBytes = 0; // Extra history pair for this view, excluding the stock colour buffers.
     bool receiverHistory = false;
     TemporalCoverage coverage = TemporalCoverage::none;
+    bool recovering = false; // Filling the footprint after an in-place cut.
+    bool splitCoverage = false; // Output-sized thin strips use two independently covered half pixels.
+    bool solidFallback = false; // Non-planar width axes kept with the opaque camera geometry.
     [[nodiscard]] constexpr TemporalIdentity identity() const noexcept {
         return coverage == TemporalCoverage::none ? TemporalIdentity::none : TemporalIdentity::packed;
     }
@@ -745,6 +748,7 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    bool stripWidths = false, solidWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
     std::vector<std::array<unsigned, 4>> thinRanges;
     FieldProgram fieldProgram{};
@@ -898,6 +902,10 @@ class Pipeline final {
             // Two different output sizes can round to the same scene viewport.
             input.cut |= history.size != glm::uvec2(w, h);
         }
+        // Continuous lighting keeps the earlier single weight. Splitting
+        // coverage during a light change can drop contrast on a dark strip.
+        output.temporal.splitCoverage = stripWidths && scale != TemporalScale::off &&
+                                        activeRaster.sceneSamples == 1 && !effects.continuousLighting;
         output.diffuseOffset = output.diffuseCells = 0;
         output.diffuseReuse = output.diffuseLimited = false;
         output.diffuseUpload = {};
@@ -940,8 +948,16 @@ class Pipeline final {
         const bool integrate = output.unchangedSurfaces && history.steady;
         if (surfaceHistory && scale != TemporalScale::off && input.jitter &&
             input.period == render::ViewInput{}.period) {
+            // A separate foreground no longer needs long jitter cycles
+            // during a pan. Match the regular camera cycle in motion while
+            // retaining the longer sequence for stationary observations.
+            // With radial widths alone all geometry still belongs to
+            // the main depth test, including the first cycle after a cut.
+            const bool solids = solidWidths && !stripWidths && activeRaster.sceneSamples == 1;
+            if ((output.temporal.splitCoverage || solids) && !input.sobol && !input.movingPeriod)
+                input.movingPeriod = input.period;
             input.period = 256;
-            input.sobol = true;
+            input.sobol |= !solids;
         } else if (scale != TemporalScale::off && activeRaster.sceneSamples == 4 && !input.sobol)
             input.jitterScale *= .25f;
         // The policy is caller code. Replacing targets or shadow options from it
@@ -988,9 +1004,14 @@ class Pipeline final {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 activeTemporal = packet.temporal;
+                activeTemporal.recovering = packet.view.recovering;
+                activeTemporal.solidFallback = solidWidths;
                 const auto technique = packet.mirror.index != UINT32_MAX ? ReflectionTechnique::planar
                                        : reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off;
-                activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index};
+                const bool filtered = activeRaster.sceneSamples == 1 || scale != TemporalScale::off;
+                activeReflection = {technique, reflecting && effects.probes.center.w > 0, target, packet.mirror.index,
+                                    technique == ReflectionTechnique::planar && filtered &&
+                                        packet.mirror.plane.maxRoughness > .25f};
                 if (activeTemporal.technique == TemporalTechnique::shared) {
                     reportTemporal(activeTemporal);
                     if (packet.accumulate && activeTemporal.technique == TemporalTechnique::supersampled)

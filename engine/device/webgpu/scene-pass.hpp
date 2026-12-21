@@ -80,6 +80,7 @@ struct Program {
     bool countLayers = false;
     bool emitterPass = false;
     bool thin = false;
+    bool splitCoverage = false;
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

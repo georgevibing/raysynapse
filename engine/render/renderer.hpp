@@ -93,7 +93,7 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
     const bool reset =
         fresh || in.cut || last.width != in.width || last.height != in.height ||
         last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
-        last.jitterScale != in.jitterScale || last.sobol != in.sobol ||
+        last.jitterScale != in.jitterScale || last.sobol != in.sobol || last.movingPeriod != in.movingPeriod ||
         prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
         prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
         glm::dot(prev.forward, c.forward) < cuts.directionCosine || lensCut ||
@@ -104,12 +104,22 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
         out.sample = 0;
     if (in.sampling != Sampling::single)
         ++out.sample;
+    // Keep the first sample identical to a cold view. After an in-place
+    // cut, cover the full footprint for one cycle before resuming the
+    // shorter moving pattern. Re-entering it does not reset history.
+    out.recovering = in.sampling == Sampling::temporal && in.jitter && in.sobol && in.movingPeriod &&
+                     (reset ? !fresh && in.cut : out.recovering && out.sample <= in.movingPeriod);
     const auto w = float(in.width), h = float(in.height);
     auto proj = c.projection();
     if (progressive || (in.sampling == Sampling::temporal && in.jitter)) {
-        const unsigned phase = (out.sample - 1) % in.period;
+        // Change only the next sample. The saved projection and jitter
+        // delta still refer to the sample actually used by the last view.
+        const bool moving = in.movingPeriod &&
+                            (reset || (!out.recovering && (prev.eye != c.eye || prev.forward != c.forward || lensMoved)));
+        const unsigned phase = (out.sample - 1) % (moving ? in.movingPeriod : in.period);
         const auto offset = progressive ? haltonJitter(out.sample)
-                                        : (in.sobol ? sobolJitter(phase) : haltonJitter(phase + 1)) * in.jitterScale;
+                            : in.sobol && !moving ? sobolJitter(phase) * in.jitterScale
+                                                  : haltonJitter(phase + 1) * in.jitterScale;
         if (parallel) {
             // Translation shifts every depth equally, matching the perspective image shift.
             proj[3][0] -= 2 * offset.x / w;

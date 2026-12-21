@@ -84,6 +84,11 @@ try {
     else assert(['planar', 'screen'].includes(rendering.reflectionTechnique));
     assert.equal(rendering.reflectionPlane, rendering.reflectionTechnique === 'planar' ? 0 : null);
     assert.equal(rendering.reflectionProbe, false);
+    assert.equal(rendering.roughFallback, rendering.reflectionTechnique === 'planar');
+    assert.equal(typeof rendering.recovering, 'boolean');
+    assert.equal(typeof rendering.solidFallback, 'boolean');
+    assert.equal(typeof rendering.splitCoverage, 'boolean');
+    if (four) assert.equal(rendering.splitCoverage, false);
     assert.equal(rendering.receiverHistory, false);
     assert.equal(rendering.temporalCoverage, 'none', 'moving skinned geometry keeps the motion filter');
     assert(['shared', 'supersampled'].includes(rendering.temporal), rendering.temporal);

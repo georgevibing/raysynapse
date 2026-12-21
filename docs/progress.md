@@ -2,6 +2,85 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Compare detail and reflections in play
+
+21 December 2026 · Owner decision · P1.4 and P4.1 · Experimental · Defaults unchanged
+
+**When the work can move on.** For these two gaps use High, one scene sample, native and 67%, with supersampled history where it fits. On each player match or beat each measurement from FSR 2.2.1 or FidelityFX SSSR on the same sequence. Independently retain the last matching result within one display code or 1% relative. Counts have the relative tolerance, including when a one-code change moves a pixel across a threshold. Check each component, including the worst camera, before rounding. Keep the 03 and 05 comparators as well as the pushed 06 build. The second test is independent, unlabelled review at 1920 × 1080 and 60 Hz. A defect visible at normal speed blocks. A paused-only difference stays in the record.
+
+The original limits below remain stretch targets. The 50% and four-sample paths are controls. Costs, WebGPU pass handles and the parallel camera without a visible floor remain [production checks](qualification.md). No production limit, default or version changed. The previous [equal-budget](#replay-a-thin-edge) and [glass-model](#follow-a-reflection-through-the-lens) decisions remain in the earlier results.
+
+**Controls.** Use the [kit-check](../examples/kit-check/README.md) temporal and reflection routes. Preserve camera, jitter, resolution, exposure, seed and tick, with one job on the RTX 4090 at a time. Compare both players with the same stock frames and the original vendor host where its camera matches. The 03 angle differs from the later walking and cut routes. Keep a second recording at that angle for the FSR comparison. Exclude the earlier unmatched angle and any differing streaming counters. The SSSR ball negative control failed. Keep its numerical trail in the comparison. With the new exit rule the 06 build missed eleven detail comparisons and five reflection comparisons on the recommended setting.
+
+### Foreground, pan and restart
+
+The earlier [recorded inputs](#replay-a-thin-edge) separate geometry from changes to the opaque history. The offline area estimate predicted better contrast with a regular pan sequence. The first implementation lost an axis-aligned emitter to cancellation in the unused quadratic branch. Still error stayed at 171 codes, native and 67% motion error reached 0.955 and 0.886, and 4,506 cross-player samples differed by over two codes. Bounding that tail got all three stills to 12. The two-band path raised turning-sun losses to 247 and 246 against 243 and 242. Keeping the original weight for continuous lighting restored both controls.
+
+The first short pan sequence started one phase late. Native top-edge error was 13 codes at tick 8. Starting with the regular camera offset gave 10. The early hold blended through the first four observations of each pixel after a clean observation. This keeps initial colour out of the running means. The first restart still disagreed by 12 codes on the exposure control and one code on a cut. Replaying a full-footprint cycle after an explicit restart removed both. Extending that rule to radial widths raised the yard lamp’s middle red value to 92 from 52. The final path keeps those rods on the regular sequence. A moving actor still prevents a view-wide hold. No new per-pixel static detector was needed for the moving chart comparison.
+
+A projecting strip and a closed cylinder need different coverage. The importer found the widths. A detached radial foreground flashed at the yard lamp and lost the District antenna. Applying area coverage to both still gave 51 → 187 → 112 in the yard and 208 → 167 → 207 on the antenna. Keeping each closed draw in the depth test gave 51 → 52 → 75 and 200 → 206 → 208. The final pan schedule changed the latter. The [mesh guide](meshes.md#keep-a-wire-visible) describes the fallback. The filter can still step where the opaque geometry is narrower than a scene sample. Orientation now comes from the local width axis. The first state review caught an all-zero stream changing the sampling sequence and a cut reporting recovery without jitter. The portable regression test initially reversed the projected Y sign in the assertion. With the expected direction corrected all 66 tests pass.
+
+### Reflection comparisons
+
+The first fixed-band gather took the rough post’s fixed and motion-aligned steps from 80 / 61.12 to 75 / 60.00 codes. At y740 the 25-code contour jumped 18 pixels, down from 22, with visible blocks remaining. The previous 49-pixel failure stays in the [original experiment](#keep-the-lamp-in-the-floor). Fading wide footprints at every roughness darkened even polished floors. In the lit return lens on Windows, 11,875 pixels above two codes against the matching glass reference became 14,785. Of 3,023 new crossings, 2,873 moved by one code. The fallback now starts only above a specular slope of 1/16. Contact uses the mirrored depth near the surface. The initial sharp-only contact check excluded the actual floor at roughness 0.23. The revised check follows the same unblurred contact across the glossy range.
+
+The 67% lamp trial sharpened mirror coverage and changed the second reconstruction to a tent. This cut the moving ball trail from 311 to 214 pixels but increased the tracked rim step from 131 to 160 codes. Interpolating the same footprint in square-root light instead gave 275 pixels and 140 codes. Both were withdrawn. The existing camera with its own history remains in use. The original 05 trail was 169 pixels. At 960 × 540 the first trial also took the 31-pixel trail to 37. SSSR measured 20. Falling back to a screen trace at a silhouette would lose the off-screen lamp.
+
+Restricting screen ray sharing to cones covering two full 2 × 2 intervals reduced cross-player variation on the curved material. Protecting a nearer foreground sample from a neighbouring mirror also helped the starter. The first paired build gave 1,210 / 1,095 / 1,375 pixels over two at 1080p against 1,421 / 1,262 / 2,076 in 06. It had 260 fleck crossings against 242. All 18 new crossings differed by just one code. The next build gave 1,241 / 1,120 / 1,367 and 240 fleck crossings, with the lit lens regression above. The starter changed from 5 to 1 then 3 at 67% against 4 in 05. Native four samples changed from 21 to 25 then 21 against 5 in 05. The earlier capture missing state fields remains excluded.
+
+### Final scores at the recommended settings
+
+Run the temporal chart with 142 sequences on each API. The unchanged scorer sees 7,116 images including 2,448 fixed controls. Before any shader change the offline half-row calculation predicted motion ratios of 0.10264–0.10265 and 0.12266, and a still error of 11. The table shows both players, with Windows first where the readings differ.
+
+| One sample | Native | 67% | Matched FSR 2.2.1, native / 67% | Original stretch |
+|---|---:|---:|---:|---:|
+| Motion error / single | 0.10278 / 0.10279 | 0.12278 | 0.34030 / 0.29278 | ≤0.70 |
+| Edge contrast | 97.845% | 97.652% | 81.610% / 55.355% | ≥90% |
+| Lost tile-frames | 17 | 28 | 2,623 / 10,244 | 0 |
+| Top edge | 10 | 13 | 13 / 52 | ≤3 codes |
+| Still vs 256 samples at tick 119 | 12 | 12 | 121 / 99 | ≤2 codes |
+| Largest step entering hold | 18 | 19 | 195 / 195 | No visible flash |
+| Wire pixel-frames over two between players | 0 | 0 | No paired host | ≤2 codes |
+
+All comparable FSR rows pass at these settings. At 50% the top edge reaches 15 codes against FSR’s 11. Half scale has 139 wire pixel-frames over two, peak four. Four samples have no such wire pixels, but the hold still steps by up to 108 codes there. The peak error against the still reference never increases in the six chart runs on either player. The test chart has planar strips. The actual game levels took another path.
+
+The asset controls identified 24 marked shaft vertices, the 72 corners of the antenna and 3,888 marked copper rail corners. In the 67% replay the yard, District and Meridian reported 24, 3,616 and 4,487 marked vertices in their respective full scenes. The separate rail route had 6,356. In the fixed motion tests these 1× draws reported `solidFallback` on both players, with `splitCoverage` off. A view can use both. Of 27,690 draw ticks including preparation, 8,298 were stock, 17,296 reported only the opaque fallback and 2,096 reported both. The latter were District with the wet street, through tick 141. These flags describe a camera. They cannot establish which individual pixels used a split strip. The isolated band calculation cannot establish its benefit in a game. The yard lamp and District beacon now match the earlier 05 samples. The yard pole at (307,242) gives 170 → 43 → 42 → 42 → 41 red instead of 172 → 43 → 42 → 42 → 41 in 06. Against half the reference contrast, 2 / 937 rail samples at native and 3 / 937 at 67% fall short, formerly zero. Both block the exit.
+
+| Reflection control | Pushed 06 | Final on both players | Original stretch |
+|---|---|---|---|
+| 8 cm post and block | 0 / 592 and 0 / 1,854 | Same | ≤0.5%, ≤5% |
+| Mirror tip and colour | 1 px, 0.15% | Same | ≤1 px, ≤3% |
+| Rough lobe rise, far / near, p99 noise | 0%, 42 / 13, 0.423 | 0%, 42 / 12, 0.340 | ≤10%, ≥1.5×, ≤1.5 codes |
+| Moving rough post, fixed / aligned, edge jump | 80 / 61.12 codes, 22 px | 59 / 43.07 codes, 11 px | ≤4 codes, no visible pattern |
+| Lamp off screen, step | 0.769%, 0.1875 | Same | ≤10%, ≤4 codes |
+| Tracked rim at 67%, High | 131.04 / 131.06 | Same | ≤4 codes |
+| Mirror poses over two codes, 1080p | 1,421 / 1,262 / 2,076 | 1,220 / 1,094 / 1,382 | ≤0.5% |
+| Mirror poses over two codes, 720p | 417 / 411 / 867 | 414 / 405 / 849 | ≤0.5% |
+| Worst of 403 paired frames | 4,374 / 2,073,600 | 4,033 / 2,073,600 | ≤0.5% |
+| Starter 67% and 4× native, over two | 5 / 21 | 2 / 18 of 921,600 | ≤0.5% |
+| Lit lens hull, mirror and return | 92.128–92.200% | 92.117–92.196% | ≥95% |
+| Lens patches over 16 codes | 242 | 254 | No flash |
+| District seams at 832 / 1088 / 1216 | 6 / 22 / 46 | 8 / 17 / 37 | ≤4 codes |
+| Ball lag / trail against SSSR’s 4.44 / 20 | 0.035 px / 31 pixels | Same | ≤4.64 px / 230 pixels |
+| High ball at 67%, lag / trail | 0.63 px / 311 pixels | Same | ≤8.28 px / 864 pixels |
+| Combined 67%, Meridian groove / District street, largest red step | 59 / 66 codes | 35 / 43 codes | No shimmer |
+| Combined 67%, worst over two codes in 558 pairs, Meridian / District | 1,462 / 60 pixels | 1,443 / 59 pixels | ≤0.5% |
+| District antenna, distant cyan pixels over 90 frames | 0 | 0 | No trail |
+
+The lit contact now darkens two to four rows below the tire in the amber pool. At (960,1006), tick 165, red moves from 246 to 239. Across a 32 × 8 region the peak change against off is 204 codes. A thin stripe is visible when stepped. The 16 matched lens masks improve on the count above two codes. The 12 new fleck crossings all change from 16 to 17 at tick 164. The local mean falls from 1.280 to 1.235 codes. The count still regresses by 4.96%. At the first District seam the extra two codes also exceed the allowance.
+
+### What the two reviews found
+
+Two independent agents saw the original and revised builds in separate reviews. They had unlabelled strips with the tile order shuffled for every clip. Each pass included 40 game clips at 1920 × 1080 per tile, 60 frames a second. The matching FSR angles use the Windows recordings alongside each player. SSSR is available on the controls only. Retain the 03 camera comparison inside the measured District region. Elsewhere a streaming counter differs. The reviewers timed playback and examined adjacent frames. Their in-play judgements are predictions from the images. Neither could watch a continuously refreshing display.
+
+The first review flagged a brief yard flash, blocks in the broad street reflection and a bright floor that hid the wheel contact. On the final build the street patch follows the wheel. The reviewer saw a lumpy corner when paused. The sparkling inset heads and the flicker under a fixed radial light were in the stock tiles. At 67% distant antennae still merge, stripes break up and the thin illuminated ring steps on turns. The ring also pulses near (1188,348) at local frames 65 and 80 after settling. Both native and 67% lose moving detail in the smaller city view.
+
+Opening the keys separated two lamp problems. The reviewer classified the weaker native glint as visible only on pause. On both players the right yard lamp at native, near (1805,114) on the 03 camera at tick 104, peaks at 83.79 mean green against 77.88 before and 107.71 in stock. At 67% the same patch stays between 52 and 53. With the camera stopped and actors moving, a different 67% lamp patch at (1612,118) reaches 91–94 for one frame at ticks 126, 153, 207 and 234. At those ticks it had stayed between 50 and 53 in 06. With the actor frozen, the 67% lamp also glints at tick 72 and the same four later ticks. Both recordings kept the closed draws on the ordinary depth path and reported no packed surface identity.
+
+On the moving lens a cyan and orange edge sparkles at (970,220), ticks 65–88, on both scales. In a 38 × 25 region from (952,209), mean absolute green change falls from 6.83 to 6.31 at native and from 8.54 to 8.21 at 67%. With reflections off it stays below 0.63. This visible sparkle is separate from the small warm fleck at tick 164. The scores above keep both gaps open even before visual judgement.
+
+The first integrated check found four missing fields in the starter’s state example and an overlength guide. Lint then rejected the same four keys in the CLI schema. The revised schema tests require each flag and the example matches all 17 rendering keys in six captures. The temporal and reflection captures produced no warnings or errors from D3D12 validation and zero WebGPU errors. Each player matched the original bytes in 2,448 detail images, 35 reflection controls and 19 game images with the techniques off. Separately, the strict reflection image test still reports 12 failures per player. Ten cover the two parallel cameras and their controls. Two cover the lamp on the forced screen-only path.
+
 ## Replay a thin edge
 
 21 December 2026 · Rendering P1.4 · Both raster players on an RTX 4090 · Experimental

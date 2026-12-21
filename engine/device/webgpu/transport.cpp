@@ -597,6 +597,7 @@ struct Pipeline::Impl final : MapScene {
             features.reversed = reverse;
             prepare([&](Camera& view) {
                 features.samples = view.samples;
+                features.splitCoverage = view.samples == 1 && quality.temporalScale != TemporalScale::off;
                 view.support = pipelines(features);
             });
         }
@@ -1429,7 +1430,9 @@ struct Pipeline::Impl final : MapScene {
             mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
-            uniforms.finishBloom.w += images.temporal.supersampled ? (packet.accumulate ? 28.f : 12.f) : 4.f;
+            const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
+            const float historyMode = packet.accumulate ? 28.f : entering ? 20.f : 12.f;
+            uniforms.finishBloom.w += images.temporal.supersampled ? historyMode : 4.f;
             if (packet.resetDetail)
                 uniforms.temporal.x = 0.f;
             uniforms.reserved[2].z = float(viewWidth);
@@ -1461,6 +1464,8 @@ struct Pipeline::Impl final : MapScene {
                 uniforms.reserved[0].x = 2;
             if (alternate)
                 uniforms.reserved[3].w = 1;
+            else if (widths && camera.samples == 1 && packet.temporal.scale != TemporalScale::off)
+                uniforms.reserved[3].w = packet.temporal.splitCoverage ? -1.f : -2.f;
             if (atmosphere.view)
                 detail::configureAtmosphere(uniforms, effects);
             const auto prefix = packet.diffuseOffset ? packet.diffuseOffset : packet.lightWords.size();
@@ -1841,6 +1846,8 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    solidWidths = impl_->thin.solidFallback;
+    stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
@@ -1923,6 +1930,7 @@ void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
         storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes;
 }
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
+    state.splitCoverage &= !impl_->thin.features.empty();
     state.historyBytes = impl_->lastHistoryBytes;
     if (impl_->lastSupersampled)
         state.technique = TemporalTechnique::supersampled;

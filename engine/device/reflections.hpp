@@ -52,6 +52,7 @@ struct ReflectionState {
     bool probe = false;
     unsigned target = UINT32_MAX;
     unsigned plane = UINT32_MAX; // Index in Quality::reflectionPlanes, or none.
+    bool roughFallback = false;  // Wide footprints fade to the local probe or sky.
 };
 
 namespace detail {

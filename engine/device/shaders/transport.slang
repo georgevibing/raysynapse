@@ -243,7 +243,7 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 float reflectConfidence(float value,Surface s,out bool current) {
     float magnitude=(value<0)==transmitting(s) ? abs(value) : 0.;
     current=magnitude>=2.;
-    return current ? magnitude-2. : magnitude;
+    return current ? min(1.,magnitude-2.) : magnitude;
 }
 // Split-sum weight of the base lobe without an environment table (Karis 2014).
 float3 reflectWeight(float3 f0,float rough,float nv) {
@@ -274,27 +274,38 @@ static const bool emitterPass = true;
 #ifdef THIN_FOOTPRINT
 // Project the full edge, including nonuniform object scale and perspective.
 // Move only clip XY, leaving the true depth test and lighting position alone.
-float2 footprintOffset(float4 clip,float4 across,out float coverage) {
-    coverage=1.;
+float2 footprintOffset(float4 clip,float4 across,float side,out float2 shape) {
+    shape=0.;
     if(clip.w<=0. || clip.w-across.w<=0.) return 0.;
     float2 span=(across.xy-clip.xy*(across.w/clip.w))/(clip.w-across.w);
     float2 size=frame.finishBloom.w>=4. ? frame.reserved[2].zw : frame.screen.xy;
-    float pixels=length(.5*size*span);
-    coverage=saturate(pixels);
-    return pixels>0. && pixels<1. ? span*(.5*clip.w*(1.-pixels)/pixels) : float2(0.);
+    float2 axis=float2(.5,-.5)*size*span;
+    float pixels=length(axis);
+    if(pixels<1.e-6) return 0.;
+    // In the single-sample output pass rasterize all pixel centres whose
+    // unit square could intersect this strip. Opposite vertices must have
+    // opposite distances, with the same orientation along the whole edge.
+    bool split=frame.finishBloom.w>=4. && frame.reserved[3].w==-1.;
+    float extra=split ? 1.414214 : max(0.,1.-pixels);
+    shape=float2(.5*side*(pixels+extra),pixels);
+    return span*(.5*clip.w*extra/pixels);
 }
-float widen(inout Varying o,Instance a,float4 axis,Input v) {
-    if(axis.w==0.) return 1.;
+float2 widen(inout Varying o,Instance a,float4 axis,Input v) {
+    if(axis.w==0.) return float2(0.,-1.);
     // Only the GPU copy of a single-joint part uses the tangent frame.
     // Packed motion provides its previous point, but only the current basis.
     if(axis.w<0.) {
         float3 t=v.tangent.xyz,b=cross(v.normal,t)*v.tangent.w;
         axis=float4(unit(t*axis.x+b*axis.y+v.normal*axis.z),-axis.w);
     }
+    // Choose the same orientation along the whole strip. Under
+    // perspective the larger projected component can change mid-edge.
+    float major=abs(axis.x)>abs(axis.y) ? axis.x : axis.y;
+    float side=sign(abs(major)>abs(axis.z) ? major : axis.z);
     float4 edge=float4(axis.xyz*axis.w,0.);
-    float coverage,unused;
-    o.clip.xy+=footprintOffset(o.clip,frame.vp.apply(a.world.apply(edge)),coverage);
-    o.previous.xy+=footprintOffset(o.previous,frame.previous.apply(a.previous.apply(edge)),unused);
+    float2 coverage,unused;
+    o.clip.xy+=footprintOffset(o.clip,frame.vp.apply(a.world.apply(edge)),side,coverage);
+    o.previous.xy+=footprintOffset(o.previous,frame.previous.apply(a.previous.apply(edge)),side,unused);
     return coverage;
 }
 #endif
@@ -333,12 +344,15 @@ Varying vsScene(Input v,uint id:SV_InstanceID) {
 #endif
 #ifdef THIN_FOOTPRINT
     Instance draw=instances[o.id];
-    float weight=widen(o,draw,across,v);
-    weight*=widen(o,draw,secondary,v);
+    float2 first=widen(o,draw,across,v);
+    float2 second=widen(o,draw,secondary,v);
+    float weight=saturate(first.y)*(second.y<0. ? 1. : saturate(second.y));
     // After reconstruction this pass writes to the unjittered output grid.
     if(frame.finishBloom.w>=4.) o.clip.xy-=float2(2,-2)*frame.jitter.xy*o.clip.w;
     o.color.a=weight;
     o.coveredTint.a=weight;
+    if(frame.finishBloom.w>=4. && frame.reserved[3].w==-1.)
+        o.coveredTint=float4(first,second);
     // The alpha output must carry geometric coverage through source-over.
     // No indexed draw can address vertex UINT32_MAX.
     o.leadingVertex=0xffffffffu;
@@ -408,6 +422,28 @@ struct Result {
     float4 hdr:SV_Target0;
     float4 motion:SV_Target1;
 };
+#ifdef SURFACE_SAMPLES
+// CDF of the projection of a uniform rectangle. Convolving two uniform
+// intervals gives a linear middle and quadratic tails, including at a
+// grazing angle where one interval disappears.
+float2 stripCDF(float2 x,float2 extent) {
+    float a=max(1.e-6,max(extent.x,extent.y));
+    float b=min(extent.x,extent.y);
+    float2 t=abs(x);
+    // Bound the unused quadratic before interpolation. At an axis-aligned
+    // edge b vanishes and an unbounded tail cancels the linear value.
+    float2 ramp=min(b,max(0.,.5*(a+b)-t));
+    float2 tail=ramp*ramp/max(1.e-9,2.*a*b);
+    tail=lerp(tail,.5-t/a,step(t,.5*(a-b)));
+    return .5+sign(x)*(.5-tail);
+}
+float2 stripArea(float2 shape,float2 gradient) {
+    if(shape.y<0.) return 1.;
+    float2 centre=shape.x+float2(-.25,.25)*gradient.y;
+    float2 extent=abs(gradient)*float2(1.,.5);
+    return saturate(stripCDF(centre+.5*shape.y,extent)-stripCDF(centre-.5*shape.y,extent));
+}
+#endif
 Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SAMPLE_CUTOUTS
                ,uint sampleID:SV_SampleIndex
@@ -415,6 +451,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 ) {
     float2 cameraPixel=i.clip.xy;
 #ifdef SURFACE_SAMPLES
+    float2 acrossX=ddx(i.coveredTint.xz),acrossY=ddy(i.coveredTint.xz);
     // Convert back to camera coordinates for lighting, fog and velocity.
     if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4.)
         cameraPixel=(cameraPixel/frame.reserved[2].zw+frame.jitter.xy)*frame.screen.xy;
@@ -556,6 +593,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     bool meter=frame.reserved[0].y==1;
     float3 extra=0;
     [branch] if(frame.reserved[0].x>0) {
+        float contact=0.;
+#ifdef REFLECT
+        if(frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s))
+            contact=saturate(reflectionImage.Load(int3(int2(cameraPixel),0)).a-4.);
+#endif
         // Interpolating world XYZ can move a sub-milliradian beam across
         // the pixel. Intersect the two pixel planes through the eye and
         // scale that ray by interpolated clip W (including camera jitter).
@@ -607,12 +649,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Uniform for the whole draw. Keep the unshadowed spot loop free
         // of per-light page lookups, retaining sun and built-in point pages.
         [branch] if(frame.reserved[0].x>1.)
-            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane,true);
+            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane,true,contact);
         else
 #endif
-            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane);
+            extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane,false,contact);
 #else
-        extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),unit(i.normal)*(front?1:-1));
+        extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),
+                          unit(i.normal)*(front?1:-1),false,contact);
 #endif
     }
     float3 exposedBounce=0;
@@ -876,9 +919,28 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Negative previous depth rejects on this frame and seeds a fresh opaque
     // surface for the next. Blending clears xyz to zero and never seeds one.
-    if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.))
+    if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.)
+#ifdef REFLECT
+       && !currentReflection
+#endif
+    )
         o.motion.xyz=float3(0.,0.,-1.);
 #ifdef SURFACE_SAMPLES
+    // A crossing shares the same two horizontal bands for every strip.
+    // The two attachment alphas accumulate their own covered area. Give
+    // both a small share of the other half so either can carry colour.
+    [branch] if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4. && frame.reserved[3].w==-1.) {
+        float2 area=stripArea(i.coveredTint.xy,float2(acrossX.x,acrossY.x))*
+                    stripArea(i.coveredTint.zw,float2(acrossX.y,acrossY.y));
+        if(area.x+area.y<1.e-5) discard;
+        area=lerp(area,area.yx,1./128.);
+        o.hdr.a=area.x;
+        o.motion.zw=float2(o.motion.w,area.y);
+    } else if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4. && frame.reserved[3].w==-2.) {
+        // With continuously varying light both bands carry the regular
+        // one-pixel support. Keep the same attachment layout.
+        o.motion.zw=float2(o.motion.w,o.hdr.a);
+    }
     // The main opaque draw is also the input pass for the temporal resolve.
     // Store a positive normal half in the otherwise unused coverage lane.
     // The provoking vertex works on both APIs, including indexed WebGPU.

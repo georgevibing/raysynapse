@@ -7,7 +7,7 @@ float4 localRecord(uint offset) {
 }
 
 float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 position,
-                         float3 narrowOffset,float3 eye,float3 geometricNormal,bool simple=false) {
+                         float3 narrowOffset,float3 eye,float3 geometricNormal,bool simple=false,float contact=0.) {
     uint offset=8u+16u*id;
     float4 point=localRecord(offset);
     // Only squared-chord spots use a reconstructed receiver.
@@ -40,6 +40,11 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
         if(weight<=0) return 0;
     }
     if(frame.reserved[0].y==1) return power.xyz*(weight*cosine);
+#ifdef REFLECT
+    // A mirror sees a blocker only in the specular direction. Do not
+    // extend that observation to lights on the other side of the object.
+    if(contact>0.) weight*=1.-contact*smoothstep(.5,.95,dot(direction,reflect(-view,s.n)));
+#endif
 #ifdef SHADOW_PAGES
 #ifdef SAMPLE_CUTOUTS
     // Opacity, cone and shadow must refer to the same covered site.
@@ -69,7 +74,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 
 float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narrowOffset,float3 eye,
                    float2 pixel,float viewDepth,float sampleDepth,float3 geometricNormal=float3(0),
-                   bool simple=false) {
+                   bool simple=false,float contact=0.) {
     uint count=lightSet[0];
     if(count==0u) return 0;
     uint stride=lightSet[1];
@@ -156,7 +161,7 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
         [loop] while(bits!=0u) {
             uint id=32u*word+uint(firstbitlow(bits));
             bits&=bits-1u;
-            sum+=localContribution(id,s,a,view,position,narrowOffset,eye,geometricNormal,simple);
+            sum+=localContribution(id,s,a,view,position,narrowOffset,eye,geometricNormal,simple,contact);
         }
     }
     return sum;

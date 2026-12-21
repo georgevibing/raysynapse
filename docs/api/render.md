@@ -92,6 +92,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `unsigned period = 32` — Temporal sequence length in frames.
 - `float jitterScale = 1` — Fraction of a pixel, (0, 1]. Temporal sampling only.
 - `bool sobol = false` — Stratified 256-phase temporal sequence instead of Halton.
+- `unsigned movingPeriod = 0` — Optional Halton cycle at restart and in motion.
 
 ### `engine::render::Vertex`
 - `glm::vec3 position`

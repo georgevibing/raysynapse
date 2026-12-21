@@ -182,6 +182,9 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
 
+    const BlendState bands{
+        .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero},
+        .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
     const BlendState addition{
         .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::One},
         .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::Zero}};
@@ -200,6 +203,8 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         }
         if ((transparent || program.thin) && i == 0)
             colors[i].blend = &blend;
+        if (program.splitCoverage && i == 1)
+            colors[i].blend = &bands;
         if (transparent && i == 1 && program.invalidateMotion)
             colors[i].blend = &invalidate;
         else if (transparent && i != 0)
@@ -251,7 +256,7 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
                       program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
-                      program.emitterPass, program.thin},
+                      program.emitterPass, program.thin, program.splitCoverage},
                      transparent, bothSides, lines);
     };
     ++*pending;

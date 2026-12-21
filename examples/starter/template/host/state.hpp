@@ -265,6 +265,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += reflection.plane == UINT32_MAX ? "null" : std::to_string(reflection.plane);
     out += ",\"reflectionProbe\":";
     out += reflection.probe ? "true" : "false";
+    out += ",\"roughFallback\":";
+    out += reflection.roughFallback ? "true" : "false";
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";
@@ -281,6 +283,12 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
                           temporal.coverage == Coverage::estimated ? "estimated" : "none");
     out += ",\"receiverHistory\":";
     out += temporal.receiverHistory ? "true" : "false";
+    out += ",\"splitCoverage\":";
+    out += temporal.splitCoverage ? "true" : "false";
+    out += ",\"solidFallback\":";
+    out += temporal.solidFallback ? "true" : "false";
+    out += ",\"recovering\":";
+    out += temporal.recovering ? "true" : "false";
     out += ",\"internalSize\":{\"width\":";
     out += std::to_string(temporal.width);
     out += ",\"height\":";

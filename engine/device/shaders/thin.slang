@@ -24,8 +24,15 @@ float4 psThin(float4 position:SV_Position):SV_Target {
         if(z>0. && (base.a<=0. || z<=base.a)) layer+=foreground.Load(p,k)*.25;
     }
 #else
-    float z=velocity.Load(int3(p,0)).w;
-    if(z>0. && (base.a<=0. || z<=base.a)) layer=foreground.Load(int3(p,0));
+    // Previous depth is unnecessary after reconstruction. Z now holds
+    // current depth and W the second band. Motion XY is unchanged.
+    float2 data=velocity.Load(int3(p,0)).zw;
+    if(data.x>0. && (base.a<=0. || data.x<=base.a)) {
+        layer=foreground.Load(int3(p,0));
+        float coverage=.5*(data.y+layer.a);
+        layer.rgb*=coverage/max(1.e-7,layer.a);
+        layer.a=coverage;
+    }
 #endif
     if(layer.a<=0.) discard;
     float3 value=base.rgb*(1.-layer.a)+layer.rgb/frame.reserved[1].w;

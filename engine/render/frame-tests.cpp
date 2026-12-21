@@ -252,6 +252,33 @@ void checkHistory() {
             occupied[cell] = true;
         }
     }
+    auto adaptive = stratified;
+    adaptive.movingPeriod = 2;
+    const auto start = a.prepare(adaptive).view;
+    check(start.reset && start.jitter == initial.jitter, "The motion cycle starts on the ordinary camera sample");
+    adaptive.camera.eye.x += .01f;
+    const auto pan = a.prepare(adaptive).view;
+    const auto stopped = a.prepare(adaptive).view;
+    const auto jitter = [&](glm::vec2 p) { return p / glm::vec2(-float(input.width), float(input.height)); };
+    check(!pan.reset && !stopped.reset && pan.sample == 2 && stopped.sample == 3 &&
+              glm::distance(glm::vec2(pan.jitter), jitter(haltonJitter(2))) < 1.e-6f &&
+              glm::distance(glm::vec2(stopped.jitter), jitter(sobolJitter(2))) < 1.e-6f &&
+              glm::vec2(stopped.jitter.z, stopped.jitter.w) == glm::vec2(stopped.jitter) - glm::vec2(pan.jitter),
+          "Pan and stop use the selected phases with the actual previous projection");
+    adaptive.cut = true;
+    const auto cut = a.prepare(adaptive).view;
+    adaptive.cut = false;
+    adaptive.camera.eye.x += .01f;
+    const auto recovery = a.prepare(adaptive).view;
+    adaptive.camera.eye.x += .01f;
+    const auto resume = a.prepare(adaptive).view;
+    check(cut.reset && cut.recovering && cut.jitter == start.jitter && !recovery.reset && recovery.recovering &&
+              glm::distance(glm::vec2(recovery.jitter), jitter(sobolJitter(1))) < 1.e-6f &&
+              !resume.reset && !resume.recovering && glm::vec2(resume.jitter) == glm::vec2(start.jitter),
+          "A cut rebuilds coverage for one cycle and resumes without another reset");
+    adaptive.cut = true;
+    adaptive.jitter = false;
+    check(!a.prepare(adaptive).view.recovering, "Disabling jitter disables phase recovery");
     auto quarter = input;
     quarter.jitterScale = .25f;
     const auto changed = a.prepare(quarter).view;

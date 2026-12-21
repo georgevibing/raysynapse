@@ -150,6 +150,22 @@ void mixedWidths() {
     gpu::detail::ThinDraws separate;
     require(separate.prepare(scene, quality) && separate.splitIndices(scene).empty(),
             "No extra index storage for pure thin and broad batches");
+    auto reconstructed = quality;
+    reconstructed.temporalScale = gpu::TemporalScale::native;
+    scene.thin[1].across.x = -1;
+    gpu::detail::ThinDraws strip;
+    require(strip.prepare(scene, reconstructed) && !strip.solidFallback && strip.enabled[0],
+            "Opposite strip edges use area coverage");
+    scene.thin[1].across = {0, 1, 0, .1f};
+    gpu::detail::ThinDraws rod;
+    require(rod.prepare(scene, reconstructed) && rod.solidFallback &&
+                rod.partition(visible, false, scene).size() == 3 && rod.features.empty(),
+            "Turning axes keep the closed rod and cap in the ordinary depth test");
+    scene.thin.assign(scene.thin.size(), {});
+    gpu::detail::ThinDraws empty;
+    require(empty.prepare(scene, reconstructed) && !empty.solidFallback &&
+                std::ranges::find(empty.enabled, 1) == empty.enabled.end(),
+            "An unmarked width stream leaves both coverage paths disabled");
 }
 
 void posedWidths() {

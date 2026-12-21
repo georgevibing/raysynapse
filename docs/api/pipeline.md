@@ -94,6 +94,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::uint64_t historyBytes = 0` — Extra history pair for this view, excluding the stock colour buffers.
 - `bool receiverHistory = false`
 - `TemporalCoverage coverage = TemporalCoverage::none`
+- `bool recovering = false` — Filling the footprint after an in-place cut.
+- `bool splitCoverage = false` — Output-sized thin strips use two independently covered half pixels.
+- `bool solidFallback = false` — Non-planar width axes kept with the opaque camera geometry.
 - `constexpr TemporalIdentity identity() const noexcept`
 
 ### `engine::gpu::Quality`

@@ -51,28 +51,39 @@ float2 levelUV(float2 target,uint2 size,uint level) {
     float2 cells=float2(max(uint2(1),size>>level));
     return target/(float(2u<<level)*cells);
 }
-float4 planarLevel(float2 target,uint2 size,uint level,float depth,float aperture,float radius) {
+// Gather contributions in fixed bands. A source contributes to the two
+// levels bracketing its own projected support. Moving past an empty
+// destination can no longer change the radius of every tap at once.
+float4 planarScatter(float2 target,uint2 size,uint levels,float depth,float aperture,float rough) {
     float4 light=0.;
-    float total=0.;
-    // A fixed disc, identical between frames. Each sample has its own
-    // distance from contact and therefore its own projected support.
-    [unroll] for(int k=0;k<4;k++) {
-        float2 offset=(float2(k&1,k>>1)-.5)*radius;
-        float2 uv=levelUV(target+offset,size,level);
-        float4 tap=mirrorColour.SampleLevel(reflectClamp,uv,float(level));
-        float2 moment=mirrorDepth.SampleLevel(reflectClamp,uv,float(level)).zw;
-        float local=mirrorRadius(aperture,depth,moment.x/max(moment.y,1e-6));
-        float weight=saturate((local+.5)/max(.5,radius));
-        light+=tap*weight;
-        total+=lerp(1.,weight,saturate(tap.a));
+    // Keep the full signal for narrow cones. Beyond a 1/16 slope
+    // ease into the fallback as the footprint doubles in width.
+    float broad=smoothstep(1./16.,1./8.,rough*rough);
+    uint last=min(levels-1,uint(ceil(log2(max(1.,aperture)))));
+    [loop] for(uint level=0;level<=last;level++) {
+        float stride=float(2u<<level);
+        [unroll] for(int k=0;k<4;k++) {
+            float2 offset=(float2(k&1,k>>1)-.5)*(.70710678*stride);
+            float2 uv=levelUV(target+offset,size,level);
+            float2 moment=mirrorDepth.SampleLevel(reflectClamp,uv,float(level)).zw;
+            float radius=mirrorRadius(aperture,depth,moment.x/max(moment.y,1.e-6));
+            float desired=clamp(log2(max(1.,radius))-.5,0.,float(last));
+            float weight=saturate(1.-abs(desired-float(level)));
+            // Beyond the support of the four taps hand the remaining
+            // solid angle to the prefiltered probe (or sky).
+            weight*=lerp(1.,min(1.,4./stride),broad);
+            light+=mirrorColour.SampleLevel(reflectClamp,uv,float(level))*(.25*weight);
+        }
     }
-    return light/max(1.e-5,total);
+    // Overlapping depth bands share the same area.
+    return light/max(1.,light.a);
 }
 #endif
 
 // Reflection fixes every point on the receiver, so screen UV with X
 // reversed addresses the virtual camera, even for an oblique plane.
-float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float covered) {
+float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float covered,out float contact) {
+    contact=0.;
     covered=0.;
     float3 delta=origin-reflection.center.xyz;
     float2 edge=float2(reflection.tangent.w,reflection.bitangent.w)
@@ -89,6 +100,10 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
     covered=smoothstep(0.,max(.001,depth/reflection.viewport.y),min(edge.x,edge.y))*
             smoothstep(.99,1.,alignment)*(1.-smoothstep(.85*reach,reach,depth));
     float4 hit=mirrorPoint(int2(target));
+    // A close opaque hit blocks light arriving along this same ray.
+    // Fade over the first few virtual pixels away from the contact.
+    if(hit.a>0. && depth>0.)
+        contact=1.-smoothstep(1.,4.,reflection.mirror.y*abs(hit.a-depth)/depth);
     float4 light=float4(hit.rgb,hit.a>0.?1.:0.);
 #ifndef RAW_MS_MIRROR
     // Temporal sampling consumes the virtual camera at fractional pixel
@@ -131,19 +146,8 @@ float4 planarHit(float3 origin,float3 n,float rough,float2 fragment,out float co
         mirrorColour.GetDimensions(0,w,h,levels);
         float aperture=.5*reflection.mirror.y*rough*rough;
         float radius=mirrorRadius(aperture,depth,hit.a);
-        uint2 size=uint2(w,h);
-        if(hit.a<=0.) {
-            uint gather=min(levels-1,uint(log2(max(1.,aperture))));
-            float2 uv=levelUV(target,size,gather);
-            float2 moment=mirrorDepth.SampleLevel(reflectClamp,uv,float(gather)).zw;
-            radius=mirrorRadius(aperture,depth,moment.x/max(moment.y,1e-6));
-        }
-        // A two-texel footprint bridges the unfiltered centre and mip 0.
-        float level=clamp(log2(max(1.,radius))-.5,0.,float(levels-1));
-        uint lo=uint(level), hi=min(lo+1,levels-1);
-        float4 a=planarLevel(target,size,lo,depth,aperture,radius);
-        float4 b=planarLevel(target,size,hi,depth,aperture,radius);
-        light=lerp(light,lerp(a,b,frac(level)),saturate(radius));
+        float4 scattered=planarScatter(target,uint2(w,h),levels,depth,aperture,rough);
+        light=lerp(light,scattered,hit.a>0. ? saturate(radius) : 1.);
 #endif
     }
     return float4(light.rgb*reflection.mirror.z/max(1e-5,light.a),light.a);
@@ -169,7 +173,7 @@ void reflectResetCS(uint3 id:SV_DispatchThreadID) {
 
 struct Receiver {
     float3 origin, n;
-    float rough, cover;
+    float rough, cover, contact;
     float4 planar;
     bool reverse, trace;
 };
@@ -177,7 +181,7 @@ struct Receiver {
 Receiver receiver(int2 p) {
     Receiver r;
     r.origin=r.n=0.;
-    r.cover=r.rough=0.;
+    r.cover=r.contact=r.rough=0.;
     r.planar=0.;
     r.reverse=r.trace=false;
     if(any(p>=int2(reflection.viewport.xy))) return r;
@@ -206,7 +210,7 @@ Receiver receiver(int2 p) {
         r.n=surfaceNormal(code);
         r.origin=surface.xyz+location.xyz;
         if(reflection.mirror.w>0.)
-            r.planar=planarHit(r.origin,r.n,r.rough,float2(p)+.5,r.cover);
+            r.planar=planarHit(r.origin,r.n,r.rough,float2(p)+.5,r.cover,r.contact);
         r.trace=r.cover<1. && reflection.limits.x>0.;
     }
     return r;
@@ -218,7 +222,11 @@ void storeReflection(uint2 p,Receiver r,float4 reflected) {
         float tail=(1.-r.cover)*reflected.a;
         reflected=float4((r.planar.rgb*weight+reflected.rgb*tail)/max(1e-8,weight+tail),weight+tail);
     }
-    if(r.cover>=1.) reflected.a+=2.;
+    if(r.cover>=1.) {
+        // Reserve [4,5] for a fully covered opaque contact. The
+        // transmitting layer keeps its own signed confidence.
+        reflected.a=!r.reverse && reflected.a>=1. && r.contact>0. ? 4.+r.contact : 2.+reflected.a;
+    }
     if(r.reverse) reflected.a=-reflected.a;
     result.Store(p,min(reflected,65000.));
 }
@@ -261,10 +269,11 @@ void reflectTraceCS(uint3 group:SV_GroupID,uint3 local:SV_GroupThreadID,uint lan
     // rough 2x2 quad shares one cone only on a continuous surface.
     uint key=0;
     // Estimate the half-cone footprint one High rough step away (32
-    // strides along the shorter screen axis). Sharing a narrower cone
-    // aliases the contact edge when the camera or the reflecting view shrinks.
+    // strides along the shorter screen axis). Require two full 2x2
+    // intervals in the radius. A narrower cone produces block edges on
+    // curved reflectors even when the quantized normals agree.
     float radius=.5*r.rough*r.rough*min(reflection.viewport.x,reflection.viewport.y)/32.;
-    if(r.trace && r.rough>=.2 && radius>=2.) {
+    if(r.trace && r.rough>=.2 && radius>=4.) {
         uint3 normal=uint3(round((r.n+1.)*31.));
         float distance=dot(r.origin-reflection.currentEye.xyz,reflection.currentForward.xyz);
         key=1u+normal.x+(normal.y<<6)+(normal.z<<12)+(uint(r.rough*16.)<<18)+

@@ -157,7 +157,7 @@ engine::render::validateThinFeatures(scene);
 | Inspect | Disable widths for motion or depth inspection. The foreground can cover a diagnostic colour and skips camera blur and local bloom. A switch to a host shader restores the complete original mesh. |
 | Exact widths | Resize `scene.thin` to match `scene.vertices`. In `across` set XYZ to the outward unit direction from the centre line and W to the full local width. Use `secondary` for the other lamp axis. Leave unused axes zero. |
 | Strip spanning ±1 cm along X | Give the edges `{-1,0,0,.02f}` and `{1,0,0,.02f}`. Enable the same axes on every triangle corner. See the [bars and lights](../examples/kit-check/temporal.hpp). |
-| Cost and fallback | Allow 32 bytes per vertex and a foreground pass with [reconstruction](lighting-motion.md). A mixed mesh also needs a second index buffer. Use opaque rigid strips. Rebuild after geometry edits. Steps remain possible. Leave `scene.thin` empty for ordinary rasterization. |
+| Cost and fallback | Allow 32 bytes per vertex and a foreground pass with [reconstruction](lighting-motion.md). A mixed mesh also needs a second index buffer. With one scene sample, `temporalState().solidFallback` tells you when a draw with turning width axes stays in the opaque pass. Put flat strips in separate draws to keep their coverage. Rebuild after geometry edits. Closed rods can still step. Leave `scene.thin` empty for ordinary rasterization. |
 
 ### Material map replacements
 

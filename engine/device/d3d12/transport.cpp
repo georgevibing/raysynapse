@@ -331,6 +331,12 @@ struct TransportStates {
                 auto& hdr = support.BlendState.RenderTarget[0];
                 hdr.SrcBlend = D3D12_BLEND_SRC_ALPHA;
                 hdr.DestBlend = hdr.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+                if (samples == 1 && quality.temporalScale != TemporalScale::off) {
+                    auto& velocity = support.BlendState.RenderTarget[1];
+                    velocity = hdr;
+                    velocity.SrcBlend = D3D12_BLEND_ONE;
+                    velocity.DestBlend = D3D12_BLEND_ZERO;
+                }
                 (*thin)[side] = build(ctx, support);
             }
             if (filter) {
@@ -1596,7 +1602,9 @@ struct Pipeline::Impl {
             mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
-            frame.finishBloom.w += detailPair.enhanced ? (packet.accumulate ? 28.f : 12.f) : 4.f;
+            const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
+            const float historyMode = packet.accumulate ? 28.f : entering ? 20.f : 12.f;
+            frame.finishBloom.w += detailPair.enhanced ? historyMode : 4.f;
             if (packet.resetDetail)
                 frame.temporal.x = 0.f;
             frame.reserved[2].z = float(viewWidth);
@@ -1613,6 +1621,8 @@ struct Pipeline::Impl {
             frame.reserved[0].x = 2;
         if (states.alternate)
             frame.reserved[3].w = 1;
+        else if (widths && raster->profile.sceneSamples == 1 && packet.temporal.scale != TemporalScale::off)
+            frame.reserved[3].w = packet.temporal.splitCoverage ? -1.f : -2.f;
         if (atmosphere)
             detail::configureAtmosphere(frame, effects);
         if (reverse)
@@ -2192,12 +2202,15 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    solidWidths = impl_->thin.solidFallback;
+    stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
     renderer.output().motion.configure(impl_->moving, scene.draws.size());
     if (tracing())
         renderer.output().masks.resize(scene.draws.size());
 }
 Pipeline::~Pipeline() = default;
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
+    state.splitCoverage &= !impl_->thin.features.empty();
     state.historyBytes = impl_->submittedBytes;
     if (impl_->submittedEnhanced)
         state.technique = TemporalTechnique::supersampled;

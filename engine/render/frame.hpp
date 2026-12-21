@@ -31,6 +31,7 @@ struct ViewInput {
     unsigned period = 32;                   // Temporal sequence length in frames.
     float jitterScale = 1;                   // Fraction of a pixel, (0, 1]. Temporal sampling only.
     bool sobol = false;                      // Stratified 256-phase temporal sequence instead of Halton.
+    unsigned movingPeriod = 0;               // Optional Halton cycle at restart and in motion.
 };
 
 struct CutPolicy {
@@ -44,6 +45,7 @@ struct FrameView {
     unsigned sample = 0;
     Sampling sampling = Sampling::single;
     bool reset = true;
+    bool recovering = false; // Stratified sampling while a restarted view rebuilds support.
 };
 
 struct ShadowView {
