@@ -1449,6 +1449,10 @@ int main(int argc, char** argv) try {
         indirectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--baked-cost") {
+        bakedcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--fog-cost") {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;

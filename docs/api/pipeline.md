@@ -138,6 +138,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
+- `bool bakedLight = false` — Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by the caller. 12 bytes a vertex.
 - `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
 - `TemporalHistory temporalHistory = TemporalHistory::automatic` — output limits storage, surface also integrates coverage on stationary views.
 - `const ResolveProgram* resolve = nullptr` — Stage with engine_stage_resolve.

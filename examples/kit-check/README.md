@@ -294,6 +294,14 @@ Contact, leaks, thin casters and the regression bound pass. The 0 limit is repor
 
 Both fog and occlusion report improvements and regressions against the record for each backend. Parked failures keep a nonzero exit. Browser captures carry `backend: "webgpu"` in the measurement JSON. Capture again before grading older untagged browser results, which otherwise use the Windows reference.
 
+## Baked static light
+
+`kit-check <new folder> --baked [--debug]` draws 28 shots of [baked static light](../../docs/baked-light.md) from [baked.hpp](baked.hpp). `node examples/kit-check/check.mjs --baked <folder>` compares them with known values through [baked.mjs](baked.mjs). In the browser use `--baked --web <player folder> <new folder>`.
+
+Each white patch on a wall carries a known bounce, sky share and lamp shares, from its vertices, its draw or both. The patches cover stock, metal, lobed and host materials, a host vertex program, a GPU pose and vertices past the end of the stream. The wall repeats with shadow pages, 4× samples, ambient occlusion, the fog programs, a thin mesh and the atmosphere. Lamp shots compare with the sum of single-lamp shots. Others check a mirrored floor, an environment, live edits, appended meshes and six refusals.
+
+Build with `-DKIT_CHECK_COST=ON` and run `kit-check --baked-cost` for the indicative D3D12 cost.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

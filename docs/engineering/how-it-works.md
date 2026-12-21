@@ -77,6 +77,43 @@ The parallel rule lives in [forward.slang](../../engine/device/shaders/forward.s
 - Walk away from a lit wall with fog on. It should approach the clear colour from `fogClear`.
 - Switch the camera to `orthoHeight > 0` over a flat glossy floor under the sun. The highlight should be uniform across the floor instead of a spot that follows the screen centre.
 
+## Baked static light
+
+Guide: [Baked static light](../baked-light.md).
+
+**Sources.** [Values](../../engine/render/baked.hpp) · [Shader](../../engine/device/shaders/baked.slang) · [Hardware check](../../examples/kit-check/baked.hpp) · [Grader](../../examples/kit-check/baked.mjs)
+
+The caller splits light in two. What the renderer can draw every frame stays live: the sun, the lamps, the sky colour. What needs many rays is stored: the bounce as radiance, and the open share of the sky and of up to four lamp channels as factors. Factors let a game dim a lamp or change the sky without a new bake. Unity's [Shadowmask mode](https://docs.unity3d.com/Manual/LightMode-Mixed-Shadowmask.html) and Unreal's [stationary lights](https://dev.epicgames.com/documentation/en-us/unreal-engine/stationary-light-mobility-in-unreal-engine) give lamps the same four channels. They keep them in lightmap textures. This version keeps them per vertex, so it needs no second UV set or atlas.
+
+### Storage
+
+| Where | Layout |
+|---|---|
+| Vertex, 12 bytes | Bounce as R9G9B9E5, four 8-bit lamp shares, sky as a float |
+| Draw | The same values in three words of the instance's normal matrix that no direction uses. Each is a whole number below 2²⁴, which a float holds exactly on every backend |
+| Light | The channel plus one in the last word of the 16-word record, zero before |
+
+The vertex stream binds beside the ordinary one and only the camera programs read it. Shadow, depth and velocity programs and their layouts are unchanged. Lobed materials already use the three instance words, so they keep their vertices' values alone.
+
+### Combining the two
+
+For a vertex `v` and a draw `d` the shader uses `sky = v.sky · d.sky`, `lamp = v.lamp · d.lamp` and `bounce = v.bounce + v.sky · d.bounce`. The last term keeps light from the street out of a cupboard. Ambient light, the environment and room probes scale by `sky`. The bounce multiplies the diffuse colour and the reflection weight, so bare metal is not black. Contact shade multiplies the result as it does the live ambient term.
+
+A light with a closed share returns from the light loop before it evaluates the material.
+
+### Off path
+
+`Quality::bakedLight` selects `baked-` camera programs from its own staging call. Without it every stock D3D12 program is byte-identical to the build before the feature. The pipeline then refuses a scene with values.
+
+### Cost
+
+RTX 4090, D3D12, 1920 × 1080, one sample, median of 480 frames in six alternating rounds. Run `kit-check --baked-cost` in a build with `-DKIT_CHECK_COST=ON`.
+
+| Camera pass, ms | Stock | Every lamp open | Every lamp closed |
+|---|---|---|---|
+| Ten meshes of 100,489 vertices, no lamps | 0.099 | 0.110 | 0.110 |
+| One wall under 32 lamps that all reach it | 0.513 | 0.613 | 0.354 |
+
 ## Baked room light
 
 Guide: [Light a room with local probes](../local-probes.md).

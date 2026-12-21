@@ -2,6 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Bake bounce and lamp shadows
+
+21 December 2026 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A game can supply the light it worked out ahead of time: bounce, the open share of the sky and the shadows of four lamp channels, per vertex and per draw. See [the guide](baked-light.md) and [how it works](engineering/how-it-works.md#baked-static-light). The renderer does not bake.
+
+| Check, base `6b7252b` | Result |
+|---|---|
+| [`kit-check --baked`](../examples/kit-check/README.md#baked-static-light), 146 readings against known values | All within 1 to 3.5% on both players |
+| Neutral values against a pipeline without the setting | At most one code |
+| Stock D3D12 programs before and after, 176 in `kit-check` | Byte-identical |
+| D3D12 debug layer through all 28 shots | 0 messages |
+| Six refusals | Each names the setting or the entry |
+| Camera pass, 1 M vertices | 0.099 → 0.110 ms |
+| Camera pass, 32 lamps over the whole view, shares open / closed | 0.513 → 0.613 / 0.354 ms |
+
+**Limits.** Shadow edges are as fine as the mesh. Lobed materials ignore the value of a draw. No other GPU has run it, and the browser has no timing.
+
 ## Reflect glossy surfaces at High
 
 21 December 2026 · P4.1 · Starter default · RTX 4090, Windows D3D12 and Chromium WebGPU

@@ -45,7 +45,7 @@ inline constexpr float maxBakedBounce = 65408;
     const float peak = std::max({bounce.x, bounce.y, bounce.z});
     if (peak < std::ldexp(1.f, -25)) // Rounds to zero in the smallest exponent.
         return out;
-    int exponent = std::max(-15, std::ilogb(peak)) + 1;
+    int exponent = std::max(-16, std::ilogb(peak)) + 1;
     if (std::lround(std::ldexp(peak, 9 - exponent)) == 512) // Rounded up to the next power of two.
         ++exponent;
     for (int i = 0; i < 3; ++i)

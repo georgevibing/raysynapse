@@ -46,6 +46,10 @@ The starter leaves `inline constexpr bool switchQuality = false;` in `raster.hpp
 
 For options that exclude `alternateRaster` or custom shaders, leave `switchQuality = false`. In `raster.hpp` replace `q.shaders = looks::shaders;` in `prepared` with `q.shaders.clear();`. Remove the `choose` calls for keys 2 and 3 from `main.cpp` and use plain surfaces. Keep `engine_stage_pipeline(game)` and `engine_stage_photometric(game)`. All tiers then share one raster profile. Restore the original lines to return to the starter. For a caller with a fixed configuration, omit `q.alternateRaster` and `q.shaders` at creation.
 
+### [Baked static light](baked-light.md)
+
+**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
+
 ### Baked probes
 
 **Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `engine_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.

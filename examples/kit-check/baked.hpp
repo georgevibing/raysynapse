@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <functional>
 #include <iomanip>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -549,4 +550,60 @@ struct Check {
         return out.str();
     }
 };
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU cost: kit-check --baked-cost in a build with -DKIT_CHECK_COST=ON. Ten meshes of
+// 100,489 vertices, small on screen, show the cost of the vertices. A wall that fills 1920 x 1080
+// under 32 lamps that all reach it shows the cost of the pixels, with every share open and closed.
+inline void cost(const std::filesystem::path& shaders) {
+    for (const bool wallCase : {false, true}) {
+        render::MeshBuilder b;
+        const auto material = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = .8f});
+        const auto shape = wallCase ? b.geometry(render::plane(20, 12, 64, 64)) : b.geometry(render::plane(1, 1, 316, 316));
+        for (int copy = 0; copy < (wallCase ? 1 : 10); ++copy)
+            (void)b.mesh(shape, material, glm::translate(glm::mat4(1), wallCase ? glm::vec3(0) : glm::vec3(float(copy % 5) - 2, float(copy / 5), 0)));
+        auto scene = b.finish();
+        std::vector<render::lights::Light> lamps;
+        for (int i = 0; wallCase && i < 32; ++i) {
+            render::lights::Light lamp;
+            lamp.position = {float(i % 8) - 3.5f, float(i / 8) - 1.5f, 3};
+            lamp.intensity = glm::vec3(1);
+            lamp.bakedLamp = i % 4;
+            lamps.push_back(lamp);
+        }
+        const char* names[] = {"stock", "open", "closed"};
+        std::vector<double> times[3];
+        for (int round = 0; round < 6; ++round)
+            for (int step = 0; step < 3; ++step) {
+                const int which = round % 2 ? 2 - step : step;
+                scene.baked.clear();
+                if (which)
+                    scene.baked.assign(scene.vertices.size(), render::bakeLight({.1f, .1f, .1f}, .5f, glm::vec4(which == 1 ? 1.f : 0.f)));
+                gpu::Quality quality{.photometric = true, .bakedLight = which != 0};
+                quality.benchmark = true;
+                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+                pipeline.setLights(lamps);
+                gpu::Lighting light;
+                light.radiance = glm::vec3(0);
+                gpu::Effects fx{.extent = 12, .indirect = 0, .reflections = 0, .samples = 1};
+                render::ViewInput view{.camera = {{0, 0, wallCase ? 6.f : 30.f}, {0, 0, -1}, .8f, 16.f / 9, .1f, 100},
+                                       .width = 1920, .height = 1080, .sampling = render::Sampling::temporal};
+                for (int frame = 0; frame < 120; ++frame) {
+                    view.time += 1.f / 60;
+                    pipeline.draw(view, light, fx);
+                    pipeline.benchmarkWait();
+                    if (frame >= 40)
+                        times[which].push_back(pipeline.benchmarkSample().sceneMs);
+                }
+            }
+        std::cout << (wallCase ? "32 lamps at 1920 x 1080" : "10 x 100,489 vertices") << ", camera pass, median and range of middle half, ms\n"
+                  << std::fixed << std::setprecision(3);
+        for (int which = 0; which < 3; ++which) {
+            auto& t = times[which];
+            std::ranges::sort(t);
+            std::cout << "  " << names[which] << "  " << t[t.size() / 2] << "  " << t[t.size() / 4] << " to " << t[t.size() * 3 / 4] << '\n';
+        }
+    }
+}
+#endif
 } // namespace bakedcheck

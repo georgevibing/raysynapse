@@ -29,7 +29,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `inline Environment engine::materials::decodeEnvironment(std::span<const std::byte> bytes, std::string_view sourceName = {}, EnvironmentInfo* info = nullptr)`
 - `inline Environment engine::materials::bakeEnvironment(uint32_t width, uint32_t height, std::span<const glm::vec3> linearLatLong, uint32_t tileSize = 128, uint32_t samples = 256)` — Offline operation. Linear scene radiance with +Y up, +X at (0.5,0.5), +Z at (0.75,0.5). Equirectangular texel centres are half a pixel in.
 
-### `engine::render::lights::Light` — Same world-space metres and origin as the view. Linear RGB on-axis candela. radius limits near-source irradiance. A zero range means no distance cut. outer == 0 selects a point. Spot half-angles are radians from the emission axis.
+### `engine::render::lights::Light` — A Light uses the same world-space metres and origin as the view. Linear RGB on-axis candela. radius limits near-source irradiance. A zero range means no distance cut. outer == 0 selects a point. Spot half-angles are radians from the emission axis. bakedLamp is the BakedLight::lamps channel, 0 to 3, that holds this light's shadows on a pipeline with Quality::bakedLight, or -1 for none.
 - `glm::vec3 position{}`
 - `float range{}`
 - `glm::vec3 intensity{}`
@@ -37,6 +37,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `glm::vec3 direction{0, 0, -1}`
 - `float outer{}`
 - `float inner{}`
+- `int bakedLamp = -1`
 
 ### `engine::render::lights::Options`
 - `Method method = Method::clustered`

@@ -153,6 +153,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `bool preserveOpaqueOrder = false` — Also keep submission order for individual draws.
 - `bool packedMotion = false` — Producer stores previous positions in the dynamic tail's COLOR.
 - `std::vector<ThinFeature> thin` — Empty, or one record per vertex. See thin.hpp.
+- `std::vector<BakedLight> baked` — Baked light in vertex order, drawn with Quality::bakedLight.
 - `void updateWorld()`
 - `void updateVisibility(std::vector<bool>& visible) const`
 

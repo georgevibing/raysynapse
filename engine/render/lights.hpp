@@ -12,9 +12,11 @@
 #include <vector>
 
 namespace engine::render::lights {
-// Same world-space metres and origin as the view. Linear RGB on-axis candela.
+// A Light uses the same world-space metres and origin as the view. Linear RGB on-axis candela.
 // radius limits near-source irradiance. A zero range means no distance cut.
 // outer == 0 selects a point. Spot half-angles are radians from the emission axis.
+// bakedLamp is the BakedLight::lamps channel, 0 to 3, that holds this light's shadows on a
+// pipeline with Quality::bakedLight, or -1 for none.
 struct Light {
     glm::vec3 position{};
     float range{};
@@ -22,8 +24,6 @@ struct Light {
     float radius = .01f;
     glm::vec3 direction{0, 0, -1};
     float outer{}, inner{};
-    // Channel of BakedLight::lamps, 0 to 3, that holds the shadows of this light. The renderer
-    // multiplies the light by that share on a pipeline with Quality::bakedLight. -1 for none.
     int bakedLamp = -1;
     bool operator==(const Light&) const = default;
 };

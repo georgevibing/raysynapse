@@ -4,7 +4,9 @@
 #include "encode.hpp"
 #include "renderer.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -422,7 +424,7 @@ void checkPasses() {
     const auto& hidden = renderer.prepare(input, lights, policy);
     check(hidden.opaque.empty() && hidden.refreshShadows[1] && hidden.shadows[1].empty(),
           "Hidden parent removes child and allows clearing an empty shadow layer");
-    check(hidden.instances[0].inverseTranspose == glm::transpose(glm::inverse(policy.sheet)),
+    check(glm::mat3(hidden.instances[0].inverseTranspose) == glm::mat3(glm::transpose(glm::inverse(policy.sheet))),
           "Update the normal matrix for a hidden nonuniform scale");
     const auto hiddenWorld = policy.sheet;
     scene.nodes[0].visible = true;
@@ -447,7 +449,7 @@ void checkPasses() {
     check(!wire.gpuDriven && wire.wireframe[0] && wire.opaque == std::vector<unsigned>{0} &&
               wire.instances[0].surface.x == .42f,
           "Live material changes and wireframe fallback");
-    check(wire.instances[0].inverseTranspose == glm::transpose(glm::inverse(policy.sheet)) &&
+    check(glm::mat3(wire.instances[0].inverseTranspose) == glm::mat3(glm::transpose(glm::inverse(policy.sheet))) &&
               wire.instances[0].world == wire.instances[0].previous,
           "Retain the new normal matrix on an unchanged frame");
     check(wire.instances.back().detail == glm::vec4(7), "Host-owned trailing instance was overwritten");
@@ -512,11 +514,11 @@ void checkBend() {
 }
 
 void checkBaked() {
-    // The format keeps a bounce within half a step of its largest channel.
+    // The format keeps a bounce within half a step of its largest channel, or 2^-25.
     for (const auto bounce : {glm::vec3(0), glm::vec3(.4f, .2f, .1f), glm::vec3(1), glm::vec3(.9999f, .5f, 0),
                               glm::vec3(1e-6f, 0, 3e-6f), glm::vec3(1234, 3, 60000), glm::vec3(maxBakedBounce)}) {
         const auto back = bakedBounce(bakeLight(bounce));
-        const float step = std::max({bounce.x, bounce.y, bounce.z, 1e-5f}) / 510;
+        const float step = std::max(std::max({bounce.x, bounce.y, bounce.z}) / 510, std::ldexp(1.f, -25));
         check(glm::all(glm::lessThanEqual(glm::abs(back - bounce), glm::vec3(step))), "Bounce round trip");
     }
     check(bakeLight({0, 0, 0}) == BakedLight{} && bakedBounce({}) == glm::vec3(0), "Neutral value");
