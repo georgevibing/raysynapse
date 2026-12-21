@@ -189,7 +189,9 @@ void transport() {
     };
     incompatible([](auto& q) { q.photometric = false; }, "photometric");
     incompatible([](auto& q) { q.tracing = gpu::Tracing::automatic; }, "Tracing");
-    incompatible([](auto& q) { q.shaders = {"custom"}; }, "shaders");
+    glossy.shaders = {"custom"};
+    glossy.lobes = true;
+    gpu::detail::validateQuality(glossy);
     incompatible([](auto& q) { q.alternateRaster = gpu::RasterProfile{}; }, "alternateRaster");
     incompatible([](auto& q) { q.separateCoverage = true; }, "separateCoverage");
     incompatible([](auto& q) { q.materialMaps = true; }, "materialMaps");
@@ -254,9 +256,47 @@ void transport() {
         gpu::detail::validateQuality(both);
         both.indirectSurfaces = false;
         both.lobes = true;
+        gpu::detail::validateQuality(both);
+        both.reflectionTechnique = gpu::ReflectionTechnique::screen;
+        gpu::detail::validateQuality(both);
+        both.reflectionTechnique = gpu::ReflectionTechnique::off;
         rejects([&] { gpu::detail::validateQuality(both); });
     }
     rejects([&] { gpu::lightView(light, {.samples = 0}); });
+    {
+        const auto solid = [](unsigned side, uint16_t level) {
+            materials::Environment atlas{4 * side, 3 * side, std::vector<uint16_t>(48 * side * side, level)};
+            for (size_t i = 3; i < atlas.rgba16f.size(); i += 4)
+                atlas.rgba16f[i] = 0x3c00;
+            return atlas;
+        };
+        const auto sky = solid(32, 0x3800), other = solid(64, 0x3400);
+        auto local = solid(32, 0x3400);
+        std::vector<uint16_t> scratch;
+        gpu::Quality q{.photometric = true, .environment = &sky};
+        const auto single = gpu::detail::environmentUpload(q, scratch);
+        require(single.pixels.data() == sky.rgba16f.data() && scratch.empty() && single.height == sky.height,
+                "The distant environment alone must not allocate a second atlas");
+        q.probeEnvironment = &local;
+        gpu::detail::validateQuality(q);
+        const auto pair = gpu::detail::environmentUpload(q, scratch);
+        require(pair.width == sky.width && pair.height == 2 * sky.height &&
+                    pair.pixels.size() == 2 * sky.rgba16f.size() &&
+                    std::ranges::equal(pair.pixels.first(sky.rgba16f.size()), sky.rgba16f) &&
+                    std::ranges::equal(pair.pixels.last(local.rgba16f.size()), local.rgba16f),
+                "Stack the distant atlas before the matching local bake, including all margins");
+        q.jointFiltering = q.screenReflections = true;
+        gpu::detail::validateQuality(q);
+        q.environment = nullptr;
+        rejects([&] { gpu::detail::validateQuality(q); });
+        q.environment = &other;
+        rejects([&] { gpu::detail::validateQuality(q); });
+        q.environment = &sky;
+        local.rgba16f.pop_back();
+        rejects([&] { gpu::detail::validateQuality(q); });
+        q.probeEnvironment = nullptr;
+        gpu::detail::validateQuality(q);
+    }
     rejects([&] { gpu::lightView(light, {.samples = 65}); });
     rejects([&] { gpu::lightView(light, {.feedback = 1}); });
     rejects([&] { gpu::lightView(light, {.extent = 0}); });
@@ -1566,11 +1606,12 @@ void lobes() {
     gpu::Quality skinned{.photometric = true, .lobes = true};
     skinned.skinning = reinterpret_cast<const render::Skinning*>(&skinned);
     validateQuality(skinned);
-    // Lobed surfaces have no reflection variant.
+    // Lobed surfaces consume the shared result.
     gpu::Quality reflecting{.photometric = true};
     reflecting.screenReflections = true;
     validateQuality(reflecting);
-    refused(reflecting, "Quality::screenReflections");
+    reflecting.lobes = true;
+    validateQuality(reflecting);
     // Ambient occlusion draws with lobes: lobed surfaces are not occluded (docs/ambient-occlusion.md).
     gpu::Quality occluded{.photometric = true, .lobes = true};
     occluded.ambientOcclusion = true;

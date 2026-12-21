@@ -243,13 +243,13 @@ The `-nofog` twins of the stability, pan, target and resize shots draw the same 
 
 ## Screen-space reflections
 
-`kit-check <new folder> --reflections [--debug]` draws 152 shots of [screen-space reflections](../../docs/reflections.md) from [reflect.hpp](reflect.hpp) and writes `reflections.json`. `node examples/kit-check/check.mjs --reflections <folder>` runs [reflect.mjs](reflect.mjs) on them. In the browser use `--reflections --web <player folder> <new folder>`; the run fails on any WebGPU error. Measured shots read `Effects::measurement` exposed radiance with single sampling. The limits were fixed before the first run and every check has a control that must fail.
+`kit-check <new folder> --reflections [--debug]` draws 205 shots of [screen-space reflections](../../docs/reflections.md) from [reflect.hpp](reflect.hpp) and writes `reflections.json`. `node examples/kit-check/check.mjs --reflections <folder>` runs [reflect.mjs](reflect.mjs) on them. In the browser use `--reflections --web <player folder> <new folder>`; the run fails on any WebGPU error. Measured shots read `Effects::measurement` exposed radiance with single sampling. The limits were fixed before the first run and every check has a control that must fail.
 
-- Mirror. An unlit post on a metal floor at roughness 0.05: the reflection's edges within 1 px of the post mirrored in the floor, row by row, at 1× and 4×, with an environment, in a grazing perspective view, in the frozen orthographic view (whose lower rows see no floor, [limits](../../docs/reflections.md#limits)), on the rows of that view where the floor is drawn, and in a steeper orthographic view added after the first run; its value the post times the split-sum weight within 3%; and never above the post times Schlick's Fresnel. Controls: the reference 2 px aside, half strength, 0.9 of Schlick. The edges are not met near the tip ([limits](../../docs/reflections.md#limits)).
+- Mirror. An unlit post on a metal floor at roughness 0.05: the reflection's edges within 1 px of the post mirrored in the floor, row by row, at 1× and 4×, with an environment, in a grazing perspective view, in the frozen orthographic view (whose lower rows see no floor, [limits](../../docs/reflections.md#limits)), on the rows of that view where the floor is drawn, and in a steeper orthographic view added after the first run; its value the post times the split-sum weight within 3%; and never above the post times Schlick's Fresnel. Controls: the reference 2 px aside, half strength, 0.9 of Schlick. The original shallow parallel view still misses rows behind the camera. See the [trial log](../../docs/progress.md#reflect-a-lamp-beyond-the-screen).
 - Rough. At roughness 0.4 the reflection's edge is 1.5 times wider far from contact than near it in a single frame; settled, the post's reflection has one maximum across its width (no rise after a fall above 10% of the peak); and over 30 temporal frames the per-pixel deviation's 99th percentile is at most 1.5 SDR codes. Controls: the mirror floor, two posts side by side, and a cut every frame.
 - Edge fade. Rays leaving the image at its sides fade with no step above 2 codes between neighbouring columns, and rays leaving through its top with none between neighbouring rows. Control: `edgeFade` 0.01.
 - Empty mirror. A mirror with nothing to reflect is within 1 code of the pass at strength 0. Control: the post above it.
-- Thin post. A thin post between a mirror wall and a far wall adds at most 0.5% red pixels outside its analytic reflection (not met with the default thickness; reported at 0.1 m). Control: thickness 100 m.
+- Thin post. A thin post between a mirror wall and a far wall adds at most 0.5% red pixels outside its analytic reflection at the default 0.3 m thickness. Control: thickness 100 m.
 - Thick block. A block 1 m deep beside the mirror wall still stops rays at the default thickness: at most 5% of its analytic reflection shows the wall behind it. Control: thickness 0.05 m.
 - Cut. Two frames after a cut no reflection of the old view remains, within 2 codes of a new pipeline. Control: no cut.
 - Rolling ball. Its reflection lags its mirror image by at most one frame of motion plus a pixel, and its trail outside the exact ball is at most 1.5 times the analytic ball's own under the temporal resolve plus one frame of motion across the ball. Controls: the image three frames ahead, and the roll at three times the speed.
@@ -257,6 +257,33 @@ The `-nofog` twins of the stability, pan, target and resize shots draw the same 
 - Render target. A target drawn after another in each batch matches the target drawn alone within 2 codes. Control: the other target.
 - Off. Strength 0 draws the same bytes as a pipeline without the pass. Control: strength 1.
 - Fog. The reflection's error against the true path through the fog is reported.
+- Combined draws. Check analytic colour on the mirror with cutout samples, joint filtering of a normal map, differential motion, compact and hard shadow pages and directional refinement. Disabling the box while retaining both atlases must restore the open sky.
+- Off-screen lamp. Track an 8 × 8 patch on the mirror for 41 poses as a lamp rises through the top edge. Its green signal must stay within 10% of the ray reference on every hidden pose. No adjacent step may exceed four display codes. The virtual image, empty floor and fixed final bake distinguish a missing light from a misplaced bake.
+- Room. A wall outside the camera must keep the reflected patch within two luminance codes above a dark ray reference. The sky through the open wall must be at least 32 codes brighter.
 - Refusals. Each refused combination throws naming both settings, and the next valid draw works.
 
+Set `KIT_CHECK_REFLECTION_REFERENCE` to a separate directory of ray-traced PNGs of the same size, camera, light and ticks (`crossing-0.png` through `crossing-40.png` and `room-dark.png`). The checker writes `crossing-results.json` with each aligned reading and the worst tick. Without the reference it reports the probe and edge checks and skips the two comparisons that require rays. Run `node --test examples/kit-check/reflect.test.mjs` to check the pass and fail controls.
+
 Build with `-DKIT_CHECK_COST=ON` and run `kit-check --reflections-cost` for the indicative D3D12 cost per tier.
+
+### AMD FidelityFX SSSR 1.5 reference on Windows
+
+Use a separate x64 Visual Studio developer prompt with Ninja and the usual kit dependencies. This comparison uses the original renderer and today's fixture. Extract the baseline camera and engine from the local Git history to keep later lighting changes out of the reference. If that commit is missing from a shallow clone, fetch the earlier history first.
+
+```bat
+mkdir out\sssr-base
+git archive -o out/sssr-base.tar 9a86bf2 engine
+tar -xf out/sssr-base.tar -C out/sssr-base
+cmake -S examples/kit-check -B out/sssr-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DKIT_CHECK_SSSR=ON -DRAYSYNAPSE_ROOT=out/sssr-base
+cmake --build out/sssr-win --target kit-check
+out\sssr-win\player\kit-check.exe out/sssr-reference --reflections --debug > out/sssr-reference.log 2> out/sssr-reference.err
+set KIT_CHECK_SSSR_CAPTURE=out/sssr-reference
+node --test examples/kit-check/sssr.test.mjs
+node examples/kit-check/check.mjs --reflections out/sssr-reference
+```
+
+The [optional build](sssr.cmake) downloads the [pinned SDK](../../NOTICES.md#optional-windows-test-dependency), runs its bundled shader tools and builds AMD's D3D12 backend, SSSR and denoiser. Keep the option off for games, normal tests and browser builds. On a download or hash failure, check the source archive against the notice. If a camera insertion fails, check the archived revision and use a new build folder.
+
+The [capture test](sssr.test.mjs) verifies dispatch counts from `sssr.tsv` for all 198 shots, including zero dispatches with reflections off. Expect an RTX 4090, 3,988 submissions to SSSR and an empty error log. The final command grades the images separately and returns nonzero on any missed limit or ineffective control. Set `KIT_CHECK_REFLECTION_REFERENCE` to the matched D3D12 ray capture folder to grade the moving lamp and dark wall against it.
+
+The [adapter](sssr.hpp) supplies exposed colour, device depth, signed world normals, perceptual roughness and previous-minus-current UV motion before display mapping. At four samples the nearest covered sample supplies the inputs to one trace per pixel. Each view has its own denoiser history. A cut recreates that context after the queue drains. AMD's sample defaults use one ray per quad with variance-guided tracing. Thickness controls scale the default 0.015 by the ratio of the requested thickness to 0.3 m. The SDK has a fixed edge fade and assumes perspective rays. Its environment is a cube converted from the prefiltered atlas without room-box correction. Keep those differences visible when interpreting the orthographic, edge and baked-probe controls.

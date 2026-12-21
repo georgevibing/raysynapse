@@ -129,6 +129,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `TemporalHistory temporalHistory = TemporalHistory::automatic` — output caps an opted-in view at output resolution.
 - `const ResolveProgram* resolve = nullptr` — Stage with engine_stage_resolve.
 - `FieldProgram field{}`
+- `ReflectionTechnique reflectionTechnique = ReflectionTechnique::automatic` — screen forces the shared path.
+- `const materials::Environment* probeEnvironment = nullptr` — Optional local specular bake for Effects::probes. Borrowed during construction.
 
 ### `engine::gpu::Finish` — Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output.
 - `static constexpr int shadedNormals = 6` — Inspect the mapped world normal in raster mode.
@@ -229,6 +231,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
+- `ReflectionState reflectionState() const noexcept`
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
 - `RasterProfile rasterProfile() const noexcept`

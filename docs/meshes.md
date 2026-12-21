@@ -99,7 +99,7 @@ Supply tightly packed mips in descending size, one or more levels. The alpha of 
 
 ### Glass, cloth and brushed metal
 
-**Glass, sheen and anisotropy follow the model** on Medium and High. No tier edit is needed in `raster.hpp`. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces to avoid the extra shading. Transmission casts a binary shadow at 0.5. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;` and `fx.disableLobes = false;`. Use `fx.disableLobes = true;` for a plain draw. Avoid reflections and supplied indirect surfaces in that Pipeline.
+**Glass, sheen and anisotropy follow the model** on Medium and High. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
 In code, set `Material::lobes` ([MaterialLobes](../engine/render/lobes.hpp)) and draw in a photometric raster Pipeline with `Quality::lobes = true`. Every field starts neutral, so a material that leaves it alone draws exactly as before.
 
@@ -152,7 +152,7 @@ glTF files carry lobes as `KHR_materials_transmission`, `_volume`, `_ior`, `_she
 - **Instance runs.** For adjacent copies of one geometry and material, try `scene.instanceRuns = true` before creating the renderer and device.
 - **Picking** tests every draw's bounds on the CPU. Use a spatial index for frequent queries in a large scene.
 - **Lobes keep a scene copy** of `8 × width × height × 4/3` bytes, about 10.7 bytes per pixel and 16 MiB at 1672 × 941, whether or not a surface is transmissive. Direct3D 12 shares one between views and WebGPU keeps one per view and display target. The copy runs only in frames that draw a transmissive surface. Sheen, specular and anisotropy cost no measurable time.
-- **Lobe maps** add up to six textures per material. On WebGPU the lobed pass uses three bind groups, up to 14 sampled textures and up to 5 storage buffers.
+- **Lobe maps** add up to six textures per material. On WebGPU the lobed pass uses three bind groups, up to 15 sampled textures and up to 5 storage buffers.
 - **First glass in a running game.** Saving the first lobed model into a running starter restarts its renderer once, as a shader save does.
 
 ## Limits
@@ -173,7 +173,7 @@ glTF files carry lobes as `KHR_materials_transmission`, `_volume`, `_ior`, `_she
 
 ![Shadow pages (left) and sun cascades (right), 3× crops at the kit-check yard camera, about 10 m away. Top: the removed partial shadow of two casters of strength 0.5. Bottom: the binary rule, a caster of strength 0.55 (left) casts a full shadow and one of 0.45 (right) none](lobe-shadows.png)
 
-- **Not with lobes:** ray tracing, the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, material maps, compute bends, indirect surfaces and screen-space reflections. See the [compatibility table](game-api.md#which-features-work-together).
+- **Incompatible settings.** Lobes require photometric raster without the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, live material maps or compute bends. [Supplied indirect light](indirect-light.md) can stay on. See the [compatibility table](game-api.md#which-features-work-together).
 - **Shader slots.** Lobes take one of the 16 host shader slots. A material with a host surface shader draws that shader without its lobes.
 - **Lobed surfaces skip [ambient occlusion](ambient-occlusion.md).** Stock surfaces beside them still darken in a crease.
 - **Lobe maps from files** draw on UV0 without a texture transform, except in the model viewer. The thickness map is not drawn.

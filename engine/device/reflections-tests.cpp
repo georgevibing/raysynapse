@@ -12,6 +12,14 @@
 namespace {
 using namespace engine::gpu;
 using engine::render::Perspective;
+static_assert(detail::reflectionBytes(1, 1) == 24);
+static_assert(detail::reflectionBytes(5, 3) == 5 * 3 * 8 + (3 * 2 + 1) * 16);
+static_assert(detail::reflectionBytes(1, 15) == 15 * 8 + (8 + 4 + 2 + 1) * 16);
+static_assert(detail::reflectionBytes(1920, 1080) == 27643200);
+// Four 1800 x 1080 4x views fit the target budget only without the reflection reservation.
+constexpr auto plain = std::uint64_t(1800) * 1080 * 100;
+static_assert(4 * plain < (768u << 20));
+static_assert(4 * (plain + detail::reflectionBytes(1800, 1080)) > (768u << 20));
 int failures = 0;
 void expect(bool ok, const std::string& what) {
     if (!ok) {
@@ -96,7 +104,7 @@ glm::vec2 pixelOf(const Perspective& camera, glm::vec3 p, glm::uvec2 size) {
 detail::ReflectionConstants constantsFor(const Perspective& camera, glm::uvec2 size, ScreenReflections r = {}) {
     detail::ReflectionSource source;
     source.store(camera, 1, size, false);
-    return detail::reflectionConstants(source, source.usable(false, size), 1, r, 0);
+    return detail::reflectionConstants(source, source.usable(false, size), 1, r, 0, {size, size});
 }
 
 detail::ReflectionHit march(const Perspective& camera, const Image& image, glm::vec3 origin, glm::vec3 direction,
@@ -243,9 +251,11 @@ int main() {
         expect(source.usable(false, size), "the next frame reads it");
         expect(!source.usable(true, size), "a host cut does not");
         expect(!source.usable(false, {size.x, size.y + 1}), "a new size does not");
-        auto c = detail::reflectionConstants(source, false, 1, {}, 0);
+        auto c = detail::reflectionConstants(source, false, 1, {}, 0, {size, size});
         expect(c.limits.x == 0, "an unusable source uploads zero strength");
-        c = detail::reflectionConstants(source, true, .7f, {}, 65);
+        const auto half = (size + 1u) / 2u;
+        c = detail::reflectionConstants(source, true, .7f, {}, 65, {half, size});
+        expect(c.viewport == glm::uvec4(half, size), "scaled reflection history uses the active scene rectangle");
         expect(c.limits.x == .7f && c.eye.w == 2 && c.forward.w == 1, "strength, 1 / gain and the dither frame");
         source.store(camera, 1, size, true);
         expect(!source.usable(false, size), "a measurement frame stores lux, not colour");

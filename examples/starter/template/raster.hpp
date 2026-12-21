@@ -32,14 +32,10 @@ struct Level {
     // it, set fogTile to 16 for Medium or 8 for High.
     unsigned fogTile = 0;
     float fogExtinction = 0;
-    // Screen-space reflections on glossy surfaces (roughness under 0.5), traced in the previous
-    // frame. They cost a half-size image pyramid and 0.14 ms on a mirror floor, 0.48 ms on a
-    // rough one, at 1672x941 on the RTX 4090 test machine (docs/reflections.md#cost). Off by
-    // default: objects thinner than the 0.3 m thickness still draw a little wider in their
-    // reflection, and the far tip of a mirror reflection can fall short by a few pixels
-    // (docs/reflections.md#limits). The yard's Paving has roughness .92, above maxRoughness.
+    // Reflections on glossy surfaces. The yard's Paving has roughness .92, above maxRoughness.
     // To see reflections, lower it to .3, set reflections to true for High and add
-    // engine_stage_reflections(game) to CMakeLists.txt. It can share the level with occlusion.
+    // engine_stage_reflections(game) to CMakeLists.txt. Glass and occlusion can stay on.
+    // Read rendering.reflectionTechnique after a scene draw. See docs/reflections.md for limits.
     bool reflections = false;
     // Darkens sky and bounce light in creases and under feet. Off by default: with history,
     // a moving occluder leaves a fading trail, and a moving character's contact shade lags a

@@ -142,6 +142,16 @@ try {
   console.log(`frames passed: clothes changed the robot by ${clothes.toFixed(0)} levels, each view alone matches, ` +
     `GPU and CPU posing differ in ${posing.join(', ')} pixels of ${WIDTH * HEIGHT}`);
 
+  // Both wet views report their actual technique at startup and when the main view changes size.
+  const wet = find(await play(216, { options: 'manual,dusk,lamp,wet', capture: 'wet.png' }), 'district reflections').map(fields);
+  for (const [frame, views] of [[0, [['feed', 0], ['fine', 1]]], [202, [['feed', 0], ['fast', 2]]]])
+    assert.deepEqual(wet.filter(v => v.frame === frame).map(v => [v.view, v.target]), views);
+  for (const view of wet) {
+    assert.equal(view.technique, 'screen', JSON.stringify(view));
+    assert.equal(view.probe, 0, 'This street has no local probe');
+  }
+  console.log('district wet views', wet);
+
   // 2. Automatic exposure through the passing cloud: frames 600 to 719 are 4 EV darker.
   const readings = find(await play(801, { capture: 'sun-adapted.png' }), 'district exposure').map(fields);
   for (const [frame, name] of [[604, 'cloud-falls'], [719, 'cloud-adapted'], [724, 'sun-returns']])

@@ -57,28 +57,6 @@ endfunction()
 
 function(engine_stage_indirect_light target)
     engine_stage_shaders(${target} engine-indirect-shaders)
-    set_property(TARGET ${target} PROPERTY ENGINE_INDIRECT_STAGED TRUE)
-    _engine_stage_reflected_cameras(${target})
-endfunction()
-
-function(_engine_stage_reflected_cameras target)
-    get_target_property(specular ${target} ENGINE_REFLECTIONS_STAGED)
-    if(NOT specular)
-        return()
-    endif()
-    get_target_property(diffuse ${target} ENGINE_INDIRECT_STAGED)
-    get_target_property(occlusion ${target} ENGINE_OCCLUSION_STAGED)
-    foreach(pair IN ITEMS indirect occlusion indirect-occlusion)
-        if((pair MATCHES "indirect" AND NOT diffuse) OR (pair MATCHES "occlusion" AND NOT occlusion))
-            continue()
-        endif()
-        set(group engine-reflected-${pair}-shaders)
-        get_target_property(staged ${target} "${group}_STAGED")
-        if(NOT staged)
-            engine_stage_shaders(${target} ${group})
-            set_property(TARGET ${target} PROPERTY "${group}_STAGED" TRUE)
-        endif()
-    endforeach()
 endfunction()
 
 # Forward hosts get the HUD with the stock profile. Pipeline hosts that call
@@ -164,8 +142,6 @@ endfunction()
 # See docs/reflections.md.
 function(engine_stage_reflections target)
     engine_stage_shaders(${target} engine-reflection-shaders)
-    set_property(TARGET ${target} PROPERTY ENGINE_REFLECTIONS_STAGED TRUE)
-    _engine_stage_reflected_cameras(${target})
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.
@@ -177,8 +153,6 @@ endfunction()
 # engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
 function(engine_stage_ambient_occlusion target)
     engine_stage_shaders(${target} engine-ambient-occlusion-shaders)
-    set_property(TARGET ${target} PROPERTY ENGINE_OCCLUSION_STAGED TRUE)
-    _engine_stage_reflected_cameras(${target})
 endfunction()
 
 function(engine_stage_joint_filtering target)

@@ -295,9 +295,14 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
                spareRaster->shadowResolution != activeRaster.shadowResolution);
     if (temporalScale != TemporalScale::off)
         chargeTemporal(out);
+    if (screenReflections)
+        out.window += detail::reflectionBytes(width, height);
     out.pages = std::uint64_t(pageCount) * reservedPageSize * reservedPageSize * 4;
-    for (const auto& target : targets)
+    for (const auto& target : targets) {
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
+        if (screenReflections)
+            out.targets += detail::reflectionBytes(target.width, target.height);
+    }
     return out;
 }
 
@@ -897,6 +902,9 @@ void validateQuality(const Quality& quality) {
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);
     if (quality.fogTile && (!quality.photometric || quality.tracing != Tracing::raster))
         throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
+    if (quality.reflectionTechnique != ReflectionTechnique::automatic &&
+        quality.reflectionTechnique != ReflectionTechnique::screen)
+        throw std::invalid_argument("Quality::reflectionTechnique must be automatic or screen");
     if (quality.screenReflections && (!quality.photometric || quality.tracing != Tracing::raster))
         throw std::invalid_argument("Quality::screenReflections requires Quality::photometric and Tracing::raster");
     if (quality.layerInspection && quality.tracing != Tracing::raster)
@@ -934,6 +942,16 @@ void validateQuality(const Quality& quality) {
             throw std::invalid_argument("Environment lighting requires the photometric pipeline");
         materials::validateEnvironment(*quality.environment);
     }
+    if (const auto* local = quality.probeEnvironment) {
+        const auto* sky = quality.environment;
+        if (!sky || sky->width != local->width || sky->height != local->height)
+            throw std::invalid_argument("Quality::probeEnvironment needs Quality::environment with the same width and height");
+        try {
+            materials::validateEnvironment(*local);
+        } catch (const std::invalid_argument&) {
+            throw std::invalid_argument("Invalid Quality::probeEnvironment. Supply a complete prefiltered atlas");
+        }
+    }
     if (!quality.shaders.empty()) {
         if (!quality.photometric || quality.tracing != Tracing::raster)
             throw std::invalid_argument("Quality::shaders requires Quality::photometric and Tracing::raster");
@@ -958,6 +976,21 @@ void validateQuality(const Quality& quality) {
     }
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
         throw std::invalid_argument("Light map resolution must be 32 to 8192");
+}
+EnvironmentUpload environmentUpload(const Quality& quality, std::vector<uint16_t>& storage) {
+    static constexpr std::array<uint16_t, 4> black{};
+    const auto* sky = quality.environment;
+    if (!sky)
+        return {1, 1, black};
+    const auto* local = quality.probeEnvironment;
+    if (!local)
+        return {sky->width, sky->height, sky->rgba16f};
+    // Stack complete 4 x 3 atlases vertically, retaining their seam margins.
+    storage.clear();
+    storage.reserve(sky->rgba16f.size() + local->rgba16f.size());
+    storage.insert(storage.end(), sky->rgba16f.begin(), sky->rgba16f.end());
+    storage.insert(storage.end(), local->rgba16f.begin(), local->rgba16f.end());
+    return {sky->width, sky->height * 2, storage};
 }
 void configureAtmosphere(Constants& frame, const Effects& effects) {
     frame.reserved[2].y = 1;

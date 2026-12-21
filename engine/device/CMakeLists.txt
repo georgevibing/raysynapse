@@ -259,14 +259,6 @@ endforeach()
 add_custom_target(engine-indirect-shaders DEPENDS ${indirectPrograms})
 set_property(TARGET engine-indirect-shaders PROPERTY FILES "${indirectPrograms}")
 
-# Only hosts that stage both features need these camera programs. No extra bindings.
-engine_shader(returnScene "${dir}" physical-reflect-indirect-scene-ps "${advanced}" psScene fragment
-              -DPHOTOMETRIC=1 -DREFLECT=1 -DINDIRECT_SURFACES=1)
-engine_shader(returnPages "${dir}" physical-reflect-indirect-center-pages-ps "${advanced}" psScene fragment
-              -DPHOTOMETRIC=1 -DREFLECT=1 -DINDIRECT_SURFACES=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
-add_custom_target(engine-reflected-indirect-shaders DEPENDS "${returnScene}" "${returnPages}")
-set_property(TARGET engine-reflected-indirect-shaders PROPERTY FILES "${returnScene};${returnPages}")
-
 # Material lobes: transmission, sheen, specular, ior and glTF anisotropy. Separate programs
 # for lobed materials only, plus the scene-colour mip chain. Staged by engine_stage_lobes.
 set(lobeOptions -DPHOTOMETRIC=1 -DLOBES=1)
@@ -290,33 +282,16 @@ if(EMSCRIPTEN)
 endif()
 add_custom_target(engine-lobe-shaders DEPENDS ${lobePrograms})
 set_property(TARGET engine-lobe-shaders PROPERTY FILES "${lobePrograms}")
-# Screen-space reflections: the scene programs that trace the previous frame and its pyramid.
-# Staged only by engine_stage_reflections. See docs/reflections.md.
+# One trace program per sample count, independent of the scene materials.
 set(pyramid "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reflect-pyramid.slang")
-engine_shader(reflectScene "${dir}" physical-reflect-scene-ps "${advanced}" psScene fragment
-              -DPHOTOMETRIC=1 -DREFLECT=1)
-engine_shader(reflectPages "${dir}" physical-reflect-center-pages-ps "${advanced}" psScene fragment
-              -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DREFLECT=1)
+set(trace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/reflect-trace.slang")
+engine_shader(reflectTrace "${dir}" reflect-trace "${trace}" reflectTraceCS compute)
+engine_shader(reflectFour "${dir}" reflect-trace-4 "${trace}" reflectTraceCS compute -DMULTISAMPLED=1)
 engine_shader(reflectFirst "${dir}" reflect-first "${pyramid}" reflectFirst compute)
 engine_shader(reflectReduce "${dir}" reflect-reduce "${pyramid}" reflectReduce compute)
-set(reflectPrograms "${reflectScene}" "${reflectPages}" "${reflectFirst}" "${reflectReduce}")
+set(reflectPrograms "${reflectTrace}" "${reflectFour}" "${reflectFirst}" "${reflectReduce}")
 add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
 set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
-
-# Camera programs only for targets staging both reflection and occlusion.
-foreach(prefix IN ITEMS "" "indirect-")
-    set(flags -DPHOTOMETRIC=1 -DREFLECT=1 -DOCCLUSION=1)
-    if(prefix)
-        list(APPEND flags -DINDIRECT_SURFACES=1)
-    endif()
-    set(name physical-reflect-${prefix}occlusion)
-    engine_shader(scene "${dir}" ${name}-scene-ps "${advanced}" psScene fragment ${flags})
-    engine_shader(pages "${dir}" ${name}-center-pages-ps "${advanced}" psScene fragment
-                  ${flags} -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
-    set(group engine-reflected-${prefix}occlusion-shaders)
-    add_custom_target(${group} DEPENDS "${scene}" "${pages}")
-    set_property(TARGET ${group} PROPERTY FILES "${scene};${pages}")
-endforeach()
 
 # Ambient occlusion: horizon and filter programs for one and four scene samples.
 # Staged only by engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
@@ -369,7 +344,7 @@ set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
                      engine-output-shaders engine-bloom-shaders engine-reflection-shaders
-                     engine-ambient-occlusion-shaders engine-reflected-occlusion-shaders)
+                     engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)

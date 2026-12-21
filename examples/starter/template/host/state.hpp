@@ -258,6 +258,11 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.ambientOcclusion ? "true" : "false";
     out += ",\"screenReflections\":";
     out += snap.screenReflections ? "true" : "false";
+    const auto reflection = game.renderer().reflectionState();
+    out += ",\"reflectionTechnique\":";
+    appendJsonString(out, engine::gpu::reflectionName(reflection.technique));
+    out += ",\"reflectionProbe\":";
+    out += reflection.probe ? "true" : "false";
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";

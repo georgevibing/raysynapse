@@ -1,8 +1,6 @@
 #pragma once
-// Screen-space reflections of the WebGPU Pipeline (Quality::screenReflections). Mirrors
-// d3d12/reflections.hpp. Exists only when reserved. Builds each view's pyramid of the previous
-// frame after the resolve and owns the constants the scene pass reads at group 0 bindings 14 to
-// 17. See shaders/reflections.slang, shaders/reflect-pyramid.slang and docs/reflections.md.
+// The WebGPU reflection pass reads surface data before shading and builds a pyramid
+// after the resolve. Only the result texture is visible to the scene pass.
 
 #include "../reflections.hpp"
 #include "scene-pass.hpp"
@@ -13,14 +11,18 @@
 
 namespace engine::webgpu {
 
-// One view's pyramid and the groups that build it, made with the view's histories.
+// New views, including replacements at the same size, start without a source.
 struct ReflectionImages {
-    wgpu::Texture pyramid;
-    wgpu::TextureView all;                // Every level, for the scene pass.
+    engine::gpu::detail::ReflectionSource source;
+    std::uint32_t frame = 0;
+    wgpu::Texture result;
+    wgpu::TextureView reflected;
+    std::array<wgpu::BindGroup, 2> trace;
+    wgpu::Texture pyramid, depthRange;
     std::array<wgpu::BindGroup, 2> first; // From history 0 or 1 into level 0.
     std::vector<wgpu::BindGroup> reduce;  // Level k - 1 into level k.
     std::array<unsigned, 2> size{};
-    // Scene group for each history texture and each AO field (or the empty binding).
+    // Opaque and glass groups for each AO field (or the empty binding).
     struct Binding {
         unsigned generation{};
         wgpu::Buffer field;
@@ -28,15 +30,20 @@ struct ReflectionImages {
     };
     std::array<std::array<Binding, 3>, 2> samples;
     void destroy() const {
+        if (result)
+            result.Destroy();
         if (pyramid)
             pyramid.Destroy();
+        if (depthRange)
+            depthRange.Destroy();
     }
 };
 
 class ReflectionPass {
   public:
     void create(const wgpu::Device& device, const wgpu::ShaderModule& firstModule,
-                const wgpu::ShaderModule& reduceModule, unsigned slots) {
+                const wgpu::ShaderModule& reduceModule, const wgpu::ShaderModule& traceModule,
+                unsigned samples) {
         using namespace wgpu;
         gpu = device;
         const auto compute = ShaderStage::Compute;
@@ -44,6 +51,10 @@ class ReflectionPass {
             BindGroupLayoutEntry{.binding = 0, .visibility = compute,
                                  .texture = {.sampleType = TextureSampleType::UnfilterableFloat}},
             BindGroupLayoutEntry{.binding = 1, .visibility = compute,
+                                 .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = HDR}},
+            BindGroupLayoutEntry{.binding = 2, .visibility = compute,
+                                 .texture = {.sampleType = TextureSampleType::UnfilterableFloat}},
+            BindGroupLayoutEntry{.binding = 3, .visibility = compute,
                                  .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = HDR}}};
         const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
         layout = gpu.CreateBindGroupLayout(&shape);
@@ -55,6 +66,25 @@ class ReflectionPass {
         const ComputePipelineDescriptor reduceDesc{.label = "Reflection pyramid", .layout = pipelineLayout,
                                                    .compute = {.module = reduceModule, .entryPoint = "reflectReduce"}};
         reduce = gpu.CreateComputePipeline(&reduceDesc);
+        const auto input = [&](unsigned slot) {
+            return BindGroupLayoutEntry{.binding = slot, .visibility = compute,
+                .texture = {.sampleType = TextureSampleType::UnfilterableFloat, .multisampled = samples > 1}};
+        };
+        const std::array traceEntries{
+            input(0), input(1),
+            BindGroupLayoutEntry{.binding = 2, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
+            BindGroupLayoutEntry{.binding = 3, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}},
+            BindGroupLayoutEntry{.binding = 4, .visibility = compute, .buffer = {.type = BufferBindingType::Uniform}},
+            BindGroupLayoutEntry{.binding = 5, .visibility = compute, .sampler = {.type = SamplerBindingType::Filtering}},
+            BindGroupLayoutEntry{.binding = 6, .visibility = compute,
+                                 .storageTexture = {.access = StorageTextureAccess::WriteOnly, .format = HDR}},
+            BindGroupLayoutEntry{.binding = 7, .visibility = compute, .texture = {.sampleType = TextureSampleType::Float}}};
+        const BindGroupLayoutDescriptor traceShape{.entryCount = traceEntries.size(), .entries = traceEntries.data()};
+        traceLayout = gpu.CreateBindGroupLayout(&traceShape);
+        const PipelineLayoutDescriptor traceGroups{.bindGroupLayoutCount = 1, .bindGroupLayouts = &traceLayout};
+        const ComputePipelineDescriptor traceDesc{.label = "Trace reflections", .layout = gpu.CreatePipelineLayout(&traceGroups),
+                                                  .compute = {.module = traceModule, .entryPoint = "reflectTraceCS"}};
+        trace = gpu.CreateComputePipeline(&traceDesc);
         const BufferDescriptor constants{.label = "Reflection constants",
                                          .usage = BufferUsage::Uniform | BufferUsage::CopyDst,
                                          .size = sizeof(engine::gpu::detail::ReflectionConstants)};
@@ -63,15 +93,6 @@ class ReflectionPass {
                                        .minFilter = FilterMode::Linear,
                                        .mipmapFilter = MipmapFilterMode::Linear};
         clamp = gpu.CreateSampler(&linear);
-        // A source before the first frame of a view, never read: strength is zero then.
-        const TextureDescriptor blank{.label = "Reflection placeholder",
-                                      .usage = TextureUsage::TextureBinding,
-                                      .dimension = TextureDimension::e2D,
-                                      .size = {1, 1, 1},
-                                      .format = HDR};
-        placeholder = gpu.CreateTexture(&blank).CreateView();
-        sources.resize(slots);
-        frames.resize(slots);
     }
     [[nodiscard]] bool ready() const { return bool(first); }
 
@@ -80,9 +101,9 @@ class ReflectionPass {
         return std::min<unsigned>(engine::gpu::detail::reflectionLevels, std::bit_width(std::max(w, h)));
     }
 
-    // A view's pyramid and groups. 2.7 bytes a view pixel. Replaces what images held.
-    ReflectionImages images(const wgpu::TextureView& history0, const wgpu::TextureView& history1, unsigned width,
-                            unsigned height) const {
+    // The result and the two half-size pyramids use about 13.3 bytes per output pixel.
+    ReflectionImages images(const wgpu::TextureView& surface, const wgpu::TextureView& position,
+                            const std::array<Image, 2>& history, unsigned width, unsigned height) const {
         using namespace wgpu;
         ReflectionImages r;
         const unsigned count = levels(width, height);
@@ -93,22 +114,54 @@ class ReflectionPass {
                                      .format = HDR,
                                      .mipLevelCount = count};
         r.pyramid = gpu.CreateTexture(&desc);
-        r.all = r.pyramid.CreateView();
+        const auto all = r.pyramid.CreateView();
+        auto ranges = desc;
+        ranges.label = "Reflection depth bounds";
+        r.depthRange = gpu.CreateTexture(&ranges);
+        const auto bounds = r.depthRange.CreateView();
         r.size = {width, height};
+        struct Level {
+            TextureView colour, depth;
+        };
         const auto level = [&](unsigned k) {
             const TextureViewDescriptor one{.baseMipLevel = k, .mipLevelCount = 1};
-            return r.pyramid.CreateView(&one);
+            return Level{r.pyramid.CreateView(&one), r.depthRange.CreateView(&one)};
         };
-        const auto pair = [&](const TextureView& source, const TextureView& target) {
-            const std::array entries{bind(0, source), bind(1, target)};
+        const auto pair = [&](const Level& source, const Level& target) {
+            const std::array entries{bind(0, source.colour), bind(1, target.colour),
+                                     bind(2, source.depth), bind(3, target.depth)};
             const BindGroupDescriptor group{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
             return gpu.CreateBindGroup(&group);
         };
         const auto base = level(0);
-        r.first = {pair(history0, base), pair(history1, base)};
+        const TextureDescriptor result{.label = "Reflection result", .usage = desc.usage,
+                                       .dimension = TextureDimension::e2D, .size = {width, height, 1}, .format = HDR};
+        r.result = gpu.CreateTexture(&result);
+        r.reflected = r.result.CreateView();
+        for (unsigned i = 0; i < 2; ++i) {
+            // The first pass reads colour and axial depth from the same history.
+            r.first[i] = pair({history[i].view, history[i].view}, base);
+            const std::array entries{bind(0, surface), bind(1, position), bind(2, history[1 - i].view), bind(3, all),
+                                     bind(4, uniform), bind(5, clamp), bind(6, r.reflected), bind(7, bounds)};
+            const BindGroupDescriptor group{.layout = traceLayout, .entryCount = entries.size(), .entries = entries.data()};
+            r.trace[i] = gpu.CreateBindGroup(&group);
+        }
         for (unsigned k = 1; k < count; ++k)
             r.reduce.push_back(pair(level(k - 1), level(k)));
         return r;
+    }
+
+    // A scaled scene only writes the active viewport in the output-sized attachments.
+    void reflect(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const ReflectionImages& r,
+                 const engine::gpu::detail::ReflectionConstants& values, unsigned write, unsigned width,
+                 unsigned height) const {
+        queue.WriteBuffer(uniform, 0, &values, sizeof(values));
+        const wgpu::ComputePassDescriptor desc{.label = "Trace reflections"};
+        auto pass = encoder.BeginComputePass(&desc);
+        pass.SetPipeline(trace);
+        pass.SetBindGroup(0, r.trace[write]);
+        pass.DispatchWorkgroups((width + 7) / 8, (height + 7) / 8, 1);
+        pass.End();
     }
 
     // After the resolve wrote history `written`.
@@ -126,25 +179,12 @@ class ReflectionPass {
         pass.End();
     }
 
-    engine::gpu::detail::ReflectionSource& source(unsigned slot) { return sources.at(slot); }
-    // Frames this view has drawn since its last host cut, which shifts the step dither. The frame
-    // after a cut dithers as a new view's first frame does.
-    std::uint32_t frame(unsigned slot, bool cut) {
-        if (cut)
-            frames.at(slot) = 0;
-        return frames.at(slot)++;
-    }
-
+  private:
     wgpu::Buffer uniform;
     wgpu::Sampler clamp;
-    wgpu::TextureView placeholder;
-
-  private:
     wgpu::Device gpu;
-    wgpu::BindGroupLayout layout;
-    wgpu::ComputePipeline first, reduce;
-    std::vector<engine::gpu::detail::ReflectionSource> sources;
-    std::vector<std::uint32_t> frames;
+    wgpu::BindGroupLayout layout, traceLayout;
+    wgpu::ComputePipeline first, reduce, trace;
 };
 
 } // namespace engine::webgpu

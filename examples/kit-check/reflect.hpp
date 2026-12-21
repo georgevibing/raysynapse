@@ -5,6 +5,7 @@
 #pragma once
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
+#include <engine/materials/probes.hpp>
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
 
@@ -81,7 +82,7 @@ constexpr float ballRadius = .3f, ballStep = .04f; // Metres per frame: 2.4 m/s 
 constexpr unsigned ballFrames = 40;
 
 struct Check {
-    enum Config { plain, env, msaa, fogged, off, configs };
+    enum Config { plain, env, msaa, fogged, off, room, lamp, cutout, integrated, motion, compact, hard, refine, configs };
     struct Shot {
         std::string name;
         Config config;
@@ -90,7 +91,7 @@ struct Check {
     render::Scene scene;
     unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
              thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0, block = 0,
-             blockMirrored = 0, twin = 0;
+             blockMirrored = 0, twin = 0, interior = 0, mapped = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -99,7 +100,37 @@ struct Check {
     std::vector<Shot> shots;
     std::ostringstream checks;
     std::vector<std::string> refusals;
-    materials::Environment sky;
+    materials::Environment sky, indoor, baked, distantSky;
+    materials::Probes roomLight, lampLight;
+    std::string crossing;
+    static constexpr glm::vec3 lampEnd{0, 3.25f, ballRadius};
+    static constexpr glm::vec3 wallColour{.0005f};
+    static constexpr glm::vec3 lampColour{.2f, 1, .3f};
+
+    // The existing rolling ball rises out of sight. A separate static bake puts it at its final stop.
+    static render::Perspective tilted(float degrees) {
+        auto camera = view();
+        const float angle = degrees * pi / 180;
+        camera.forward = {0, -std::sin(angle), -std::cos(angle)};
+        return camera;
+    }
+    void bake(bool withBall) {
+        const materials::ProbeVolume box{.lower = {-7, 0, 0}, .upper = {7, 4, 9}, .center = {0, 1.5f, 4.5f}};
+        const auto arriving = [=](glm::vec3 eye, glm::vec3 d) {
+            const auto v = lampEnd - eye;
+            const float t = glm::dot(v, d);
+            if (withBall && t > 0 && glm::dot(v, v) - t * t <= ballRadius * ballRadius)
+                return lampColour;
+            if (d.z < 0) {
+                const auto p = eye - eye.z / d.z * d;
+                if (std::abs(p.x) < 7 && p.y >= 0 && p.y < 4)
+                    return wallColour;
+            }
+            return glm::vec3(.3f);
+        };
+        (withBall ? baked : indoor) = materials::captureEnvironment(box.center, arriving, 256, 128, 64, 64);
+        (withBall ? lampLight : roomLight) = materials::bakeProbes(box, arriving);
+    }
 
     Check(std::filesystem::path shaderDirectory, bool debugLayer, std::string canvasId = {})
         : shaders(std::move(shaderDirectory)), debug(debugLayer), canvas(std::move(canvasId)) {
@@ -149,6 +180,17 @@ struct Check {
         const auto ballShape = b.geometry(render::sphere(ballRadius));
         ball = unsigned(b.mesh(ballShape, green, at({0, ballRadius, 1})).index());
         ballMirrored = unsigned(b.mesh(ballShape, green, at({0, -ballRadius, 1})).index());
+        interior = unsigned(b.mesh(b.geometry(render::plane(14, 4)), unlit("Interior", wallColour),
+                                   at({0, 2, 0})).index());
+#ifndef KIT_CHECK_SSSR
+        // A flat tangent-space map selects the mapped integral, even though
+        // its analytic reflected colour is the same as the plain mirror.
+        const auto normal = b.texture({"Flat normal", 1, 1, 1, render::Format::rgba8, {128, 128, 255, 255}});
+        const auto material = b.material({.name = "Mapped", .base = glm::vec4(floorBase, 1),
+                                          .roughness = .05f, .metallic = 1, .normalScale = .01f},
+                                         {.normal = normal});
+        mapped = unsigned(b.mesh(b.geometry(render::plane(40, 40)), material, flat).index());
+#endif
         scene = b.finish();
         // A uniform sky for the fallback: 0.3 in every direction.
         std::vector<glm::vec3> texels(64 * 32, glm::vec3(.3f));
@@ -168,11 +210,35 @@ struct Check {
         q.screenReflections = config != off;
         if (config == env)
             q.environment = &sky;
-        if (config == msaa)
+        if (config == room || config == lamp) {
+            auto& atlas = config == lamp ? baked : indoor;
+            if (atlas.rgba16f.empty())
+                bake(config == lamp);
+#ifdef KIT_CHECK_SSSR
+            q.environment = &atlas;
+#else
+            if (distantSky.rgba16f.empty())
+                distantSky = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.3f)}, 64, 64);
+            q.environment = &distantSky;
+            q.probeEnvironment = &atlas;
+#endif
+        }
+        if (config == msaa || config == cutout)
             q.sceneSamples = 4;
+        if (config == compact || config == hard || config == refine)
+            q.shadowPages = 4;
+        q.pageFilter = config == compact ? gpu::PageFilter::compact :
+                       config == hard ? gpu::PageFilter::hard : gpu::PageFilter::soft;
+        q.directionalRefinement = config == refine;
+        q.sampleCutouts = config == cutout;
+        q.jointFiltering = config == integrated;
+        q.differentialMotion = config == motion;
         if (config == fogged)
             q.fogTile = 8;
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
+#ifndef __EMSCRIPTEN__
+        std::cout << "reflection adapter " << pipeline->adapter() << std::endl;
+#endif
         current = config;
     }
     void show(std::initializer_list<unsigned> draws) {
@@ -252,7 +318,8 @@ struct Check {
         std::istringstream in(checks.str());
         for (bool first = true; std::getline(in, line); first = false)
             list += (first ? "" : ",") + line;
-        return s + R"(],"checks":[)" + list + "]}";
+        return s + R"(],"roomPx":)" + px(pixel(tilted(48), {0, -2.4f, 0})) + R"(,"crossing":[)" +
+               crossing + R"(],"checks":[)" + list + "]}";
     }
 };
 
@@ -739,6 +806,93 @@ inline void Check::makeShots() {
                num(gpu::detail::reflectionWeight(floorBase, .072f, nv).y) + "}");
     }
 
+    // A fixed camera sees the ball leave through the upper edge. Its floor image stays in view.
+    // These are consecutive ticks. Preserve the analytic centre independently of screen visibility.
+    const auto down = tilted(20);
+    for (unsigned tick = 0; tick <= 40; ++tick) {
+        const glm::vec3 centre{0, 1.65f + .04f * float(tick), lampEnd.z};
+        const auto point = pixel(down, {0, -centre.y, centre.z});
+        const float topAngle = 10 * pi / 180;
+        const bool outside = (centre.y - down.eye.y) * std::cos(topAngle) -
+                                 (down.eye.z - centre.z) * std::sin(topAngle) > ballRadius;
+        const auto name = "crossing-" + std::to_string(tick);
+        crossing += (tick ? "," : "") + std::string(R"({"shot":")") + name + R"(","px":)" + px(point) +
+                    R"(,"outside":)" + flag(outside) + "}";
+        add(name, plain, [=](Check& c) {
+            c.show({c.mirror, c.ball});
+            c.place(c.ball, centre);
+            auto v = single(down);
+            if (!tick)
+                c.settleView(v, effects());
+            else
+                c.pipeline->draw(v, dark(), effects());
+        });
+    }
+    add("crossing-empty", plain, [=](Check& c) {
+        c.show({c.mirror});
+        c.settleView(single(down), effects());
+    });
+    add("crossing-exact", plain, [=](Check& c) {
+        c.show({c.ballMirrored});
+        c.place(c.ballMirrored, {0, -lampEnd.y, lampEnd.z});
+        c.settleView(single(down), effects());
+        c.place(c.ballMirrored, {0, -ballRadius, 1});
+    });
+    add("crossing-baked", lamp, [=](Check& c) {
+        c.show({c.mirror, c.interior, c.ball});
+        c.place(c.ball, lampEnd);
+        auto fx = effects();
+        fx.probes = c.lampLight;
+        c.settleView(single(down), fx);
+        c.place(c.ball, {0, ballRadius, 1});
+    });
+    // Look down steeply enough that the wall itself is entirely above the view.
+    for (bool local : {false, true})
+        add(local ? "room-dark" : "room-open", local ? room : env, [=](Check& c) {
+            auto fx = effects();
+            if (local) {
+                c.show({c.mirror, c.interior});
+                fx.probes = c.roomLight;
+            } else {
+                c.show({c.mirror});
+            }
+            c.settleView(single(tilted(48)), fx);
+        });
+
+#ifndef KIT_CHECK_SSSR
+    // Runtime checks for formerly missing permutations. Force each program to create
+    // its actual shader resources and draw the original mirror.
+    for (auto [config, name] : std::array{std::pair{cutout, "cutouts"}, std::pair{integrated, "joint"},
+                                         std::pair{motion, "motion"}, std::pair{compact, "compact"},
+                                         std::pair{hard, "hard"}, std::pair{refine, "refined"}}) {
+        const auto label = std::string("combination-") + name;
+        add(label, config, [config](Check& c) {
+            c.show({config == integrated ? c.mapped : c.mirror, c.post});
+            auto fx = effects(true);
+            if (config == integrated)
+                fx.filterNormals = fx.jointFiltering = true;
+            c.settleView(single(view()), fx);
+            if (c.pipeline->reflectionState().technique != gpu::ReflectionTechnique::screen)
+                throw std::runtime_error("Missing reflection in combined pipeline");
+        });
+        record(R"({"kind":"value","check":")" + label + R"(","shot":")" + label + R"(","px":)" +
+               px(pixel(view(), floorPoint(view(), .5f * postHeight))) + R"(,"expected":)" +
+               num(postColour.y * gpu::detail::reflectionWeight(
+                                      floorBase, .072f, glm::normalize(view().eye - floorPoint(view(), .8f)).y).y) +
+               R"(,"tolerance":0.03,"control":false})");
+    }
+    // Same paired atlases with the local box disabled must expose the distant sky.
+    add("room-distant", room, [](Check& c) {
+        c.show({c.mirror});
+        c.settleView(single(tilted(48)), effects());
+        auto state = c.pipeline->reflectionState();
+        if (state.technique != gpu::ReflectionTechnique::screen || state.probe)
+            throw std::runtime_error("Expected the shared screen trace without the local box");
+    });
+    record(R"({"kind":"pixels","check":"room-distant","shot":"room-distant","other":"room-open","rows":[0,540],"maximum":2,"control":false})");
+    record(R"({"kind":"pixels","check":"room-distant","shot":"room-dark","other":"room-open","rows":[0,540],"maximum":2,"control":true})");
+#endif
+
     // Refused combinations and settings name what to change. A refused draw keeps the pipeline:
     // the next good frame draws.
     add("refusals", plain, [](Check& c) {
@@ -768,8 +922,7 @@ inline void Check::makeShots() {
         attempt([&] {
             gpu::Quality q{.photometric = true};
             q.screenReflections = true;
-            q.sceneSamples = 4;
-            q.sampleCutouts = true;
+            q.tracing = gpu::Tracing::required;
             gpu::Pipeline p(c.scene, cfg, q);
         });
         c.show({c.mirror, c.post});

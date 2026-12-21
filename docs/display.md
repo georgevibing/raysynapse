@@ -215,7 +215,8 @@ A host that never calls these functions keeps the original path and never loads 
 |---|---|
 | A set of Pipeline targets | Up to **768 MiB** |
 | A Pipeline target pixel | 40 bytes with one scene sample, 100 with four |
-| Three 1920 × 1080 Pipeline targets at four samples | About 593 MiB |
+| Three 1920 × 1080 Pipeline targets at four samples | About 593 MiB before reflections. With reflections the set exceeds the cap |
+| [Reflections](reflections.md) reserved at 1920 × 1080 | About 26.4 MiB more per view, even at zero strength. Use fewer targets or reduce their dimensions |
 | Forward Device targets at their limit | About 256 MiB of colour and depth |
 
 Old and new sets coexist during a replacement. The scene, shadow map and window images are extra. [`pipeline.targetStorage(index)`](frame-stats.md#read-target-storage) reports the images in use. Measure your scene on both backends before choosing sizes.

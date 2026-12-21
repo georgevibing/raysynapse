@@ -1,6 +1,10 @@
 # From the starter to Meridian
 
-Build a third-person trip through a mountain observatory. Keep your game outside the renderer tree. Set `BLENDER` to the Blender 5.1 executable if it is absent from PATH.
+Build a third-person trip through a mountain observatory. Light the lens, walk across the polished floor and watch the pennants move in the wind.
+
+## Use it
+
+Keep your game outside the renderer tree. Set `BLENDER` to the Blender 5.1 executable if it is absent from PATH.
 
 ```sh
 node examples/meridian/create.mjs ../meridian
@@ -9,7 +13,9 @@ cd ../meridian
 ./dev --web
 ```
 
-## Build it in steps
+For [floor reflections](reflections.md), add `mirror` to the first command. The lens still transmits light from the core. Use `return` for the same effects with contact shade and light from the surfaces supplied by the game. Select High for either choice.
+
+### Build it in steps
 
 1. Start with [a fresh game](../examples/starter/README.md). [The generator](../examples/meridian/create.mjs) keeps the starter's player hosts, robot, packer and build commands.
 2. Run [level.py](../examples/meridian/level.py) in Blender to export one GLB. Set `"level": "meridian.glb"` in `game.json`. Use [level cameras and lights](levels.md) to frame the doorway and let warm lamps pick out the columns.
@@ -20,14 +26,16 @@ cd ../meridian
 
 ## Cost
 
-At 1920 × 1080 High took 1.85 ms on Windows and 2.00 ms in Chromium through submission on the RTX 4090.
+Start with [the default glass build](progress.md#walk-through-meridian) and budget extra GPU time and memory for [floor reflections](reflections.md#cost) on High.
 
 ## Limits
 
-Glass and floor reflections need separate builds.
+On the shared reflection path, moving objects outside the view may disappear from the floor. The lens can look different from `glass` when it also reflects the room. The `return` build uses only the supplied surfaces to block indirect light.
 
-Example generation replaces files inside a marked destination. Keep your own edits separately. Use `glass` for the lens and `mirror` for the floor. If either shader set is absent, regenerate the example and rebuild. See [supported combinations](game-api.md#which-features-work-together).
+Moving characters can flicker in fixed views, and a paving seam can shimmer behind the antenna. Keep `glass` when the two players must match closely, since floor reflections can differ.
 
-Three measured checks on this example still fail and are [parked](roadmap.md#parked-issues). With characters moving, three of the five fixed views change by more than one code from frame to frame. The following camera's image differs from a single-sample image by more than two codes at a paving seam behind the antenna. The `mirror` floor differs between the Windows and browser players in 1.55% of pixels, against a limit of 0.5%. Keep environment reflections when both players must match.
+## When it fails
 
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md#walk-through-meridian)
+If a shader set is absent, run `node examples/meridian/create.mjs ../meridian mirror --reuse-level` from the renderer root and rebuild. The generator replaces files inside a marked destination. Keep your own edits separately. Use `glass` to restore the default. See [supported combinations](game-api.md#which-features-work-together).
+
+[Compiled example](../examples/meridian/main.cpp) · [How this was measured](progress.md#reflect-a-lamp-beyond-the-screen)

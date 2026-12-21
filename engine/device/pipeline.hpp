@@ -222,6 +222,10 @@ struct Quality {
     TemporalHistory temporalHistory = TemporalHistory::automatic; // output caps an opted-in view at output resolution.
     const ResolveProgram* resolve = nullptr; // Stage with engine_stage_resolve.
     FieldProgram field{};
+    ReflectionTechnique reflectionTechnique = ReflectionTechnique::automatic; // screen forces the shared path.
+    // Optional local specular bake for Effects::probes. Borrowed during construction.
+    // Supply the same dimensions as environment, which remains the distant sky.
+    const materials::Environment* probeEnvironment = nullptr;
 };
 
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -401,7 +405,8 @@ class MaterialMapVersion {
 };
 
 // Logical image payload for photometric raster, including idle prepared profiles.
-// Targets include their histories. No padding, output surface, scratch, geometry or uploads.
+// Window and target images include reflection reservations. Targets also include temporal
+// histories. Excludes padding, output surface, temporary scratch, geometry and uploads.
 struct RasterStorage {
     std::uint64_t window = 0, histories = 0, sun = 0, pages = 0, targets = 0;
     [[nodiscard]] std::uint64_t total() const noexcept { return window + histories + sun + pages + targets; }
@@ -447,6 +452,7 @@ class Pipeline final {
     void resize(unsigned width, unsigned height);
     // Last submitted view (window or target). Zero extent before the first successful draw.
     [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
+    [[nodiscard]] ReflectionState reflectionState() const noexcept { return activeReflection; }
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
@@ -787,6 +793,7 @@ class Pipeline final {
     void presentTargets(const Hud& hud, glm::vec4 clear);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool screenReflections = false; // Quality::screenReflections.
+    ReflectionState activeReflection{};
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -902,6 +909,10 @@ class Pipeline final {
                 prepareShadows(active.output(), lighting, effects, input.camera, target);
             if (submit(packet, lighting, effects, stats)) {
                 activeTemporal = packet.temporal;
+                const bool reflecting = screenReflections && effects.reflections > 0 &&
+                                        effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+                activeReflection = {reflecting ? ReflectionTechnique::screen : ReflectionTechnique::off,
+                                    reflecting && effects.probes.center.w > 0, target};
                 if (activeTemporal.technique == TemporalTechnique::shared)
                     reportTemporal(activeTemporal);
                 activeDiffuseLimited = packet.diffuseLimited;

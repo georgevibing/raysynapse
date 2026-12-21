@@ -16,7 +16,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Screen-space reflections](reflections.md)
 
-**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
+**Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
 ### [Indirect light](indirect-light.md)
 
@@ -24,7 +24,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Glass, cloth and metal](meshes.md)
 
-**Glass, sheen and anisotropy follow the model** on Medium and High. No tier edit is needed in `raster.hpp`. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces to avoid the extra shading. Transmission casts a binary shadow at 0.5. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;` and `fx.disableLobes = false;`. Use `fx.disableLobes = true;` for a plain draw. Avoid reflections and supplied indirect surfaces in that Pipeline.
+**Glass, sheen and anisotropy follow the model** on Medium and High. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
 ### [Moving a surface](shaders.md)
 

@@ -7,6 +7,9 @@
 [[vk::binding(0,0)]] Texture2D<float4> pyramidSource : register(t0);
 [[vk::binding(1,0)]] [format("rgba16f")] WTexture2D<float4> pyramidTarget : register(u0);
 
+[[vk::binding(2,0)]] Texture2D<float4> rangeSource : register(t1);
+[[vk::binding(3,0)]] [format("rgba16f")] WTexture2D<float4> rangeTarget : register(u1);
+
 float4 pyramidTap(int2 p,int2 size,bool first) {
     float4 t=pyramidSource.Load(int3(clamp(p,int2(0),size-1),0));
     if(!first) return t;
@@ -22,6 +25,17 @@ void pyramidStep(uint2 id,bool first) {
     float4 sum=pyramidTap(p,size,first)+pyramidTap(p+int2(1,0),size,first)+
                pyramidTap(p+int2(0,1),size,first)+pyramidTap(p+int2(1,1),size,first);
     pyramidTarget.Store(id,min(sum*.25,65000.));
+    // Exclude sky. The last cell absorbs any odd trailing row or column.
+    int2 end=min(size,p+2);
+    if(id.x+1==tw) end.x=size.x;
+    if(id.y+1==th) end.y=size.y;
+    float2 bounds=float2(65504,0);
+    for(int y=p.y;y<end.y;y++) for(int x=p.x;x<end.x;x++) {
+        float4 t=rangeSource.Load(int3(x,y,0));
+        float2 pair=first ? t.aa : t.rg;
+        if(pair.y>0) bounds=float2(min(pair.x,bounds.x),max(pair.y,bounds.y));
+    }
+    rangeTarget.Store(id,float4(bounds,0,0));
 }
 [shader("compute")]
 [numthreads(8,8,1)]

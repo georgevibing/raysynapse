@@ -68,10 +68,8 @@ struct Check {
             if (pair.name == "cascades-prepared")
                 q.alternateRaster = gpu::RasterProfile{4, 256};
         }
-        // The legacy panels refuse host surfaces. The same ball uses
-        // its stock material there. The terrain pair must exercise that refusal.
-        if (!q.indirectSurfaces || pair.has(terrain))
-            q.shaders = {"toon"};
+        // Supplied panels also light host materials. Exercise their shared path.
+        q.shaders = {"toon"};
         if (pair.has(terrain))
             q.shaders.push_back(gpu::terrainLayersShader);
         if (pair.has(vertex))

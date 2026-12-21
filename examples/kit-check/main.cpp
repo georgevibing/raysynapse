@@ -42,6 +42,12 @@
 #include "lobe-terrain.hpp"
 #include "lobes.hpp"
 
+#ifdef KIT_CHECK_SSSR
+namespace kit_sssr {
+unsigned dispatchCount = 0;
+}
+#endif
+
 namespace {
 using namespace engine;
 namespace fs = std::filesystem;
@@ -1432,6 +1438,10 @@ int main(int argc, char** argv) try {
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
     const bool reflections = std::ranges::find(args, "--reflections") != args.end();
+#ifdef KIT_CHECK_SSSR
+    if (!reflections)
+        throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
+#endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors ||
@@ -1492,11 +1502,28 @@ int main(int argc, char** argv) try {
     }
     if (reflections) {
         reflectcheck::Check check(root / "shaders", debug);
+#ifdef KIT_CHECK_SSSR
+        std::ofstream counts(out / "sssr.tsv");
+        counts << "shot\tdispatches\tadapter\n";
+#endif
         for (std::size_t i = 0; i < check.shots.size(); ++i) {
+#ifdef KIT_CHECK_SSSR
+            const auto prior = kit_sssr::dispatchCount;
+#endif
             check.draw(i);
             if (check.pipeline)
                 check.pipeline->capture(out / (check.shots[i].name + ".png"));
+#ifdef KIT_CHECK_SSSR
+            counts << check.shots[i].name << '\t' << kit_sssr::dispatchCount - prior << '\t'
+                   << check.pipeline->adapter() << std::endl;
+#endif
         }
+#ifdef KIT_CHECK_SSSR
+        if (!counts || !kit_sssr::dispatchCount)
+            throw std::runtime_error("Missing AMD SSSR dispatch evidence");
+        std::cout << "AMD FidelityFX SSSR 1.5 D3D12 dispatches " << kit_sssr::dispatchCount << ' '
+                  << check.pipeline->adapter() << '\n';
+#endif
         std::ofstream(out / "reflections.json") << check.describe();
         std::cout << "reflections " << check.shots.size() << " shots\n";
         return 0;

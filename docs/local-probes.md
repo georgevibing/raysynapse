@@ -6,6 +6,10 @@ Bake the light of one room into a box. Diffuse light then changes between eight 
 
 **Local probes are off** because a baked reflection stays put when a door moves. There is no tier entry. In `raster.hpp` give `quality` your baked atlas in place of `sky` with `q.environment = &light.atlas;` and in `frame` set `fx.probes = light.probes;` using the room data below. The same fields apply in a custom loop. Keep `engine_stage_photometric(game)`. Clear the probes with `fx.probes = {};` when you leave the room.
 
+### Keep the sky outside the room
+
+For a separate sky, use `q.environment = &sky;` and `q.probeEnvironment = &light.atlas;`. Give both bakes the same tile size, and set `fx.probes = light.probes;` on each room view. When [screen reflections](reflections.md) run, a miss shows the baked wall inside the box. Leave the volume or clear `fx.probes` and the distant sky returns. A lamp that moves after the bake stays at its baked position in the fallback.
+
 ### Bake a room
 
 Supply one function that returns the linear RGB light arriving at a position from a direction, in the same radiance units as your lights. It can trace your own geometry or evaluate a simple model. The calls are in [probes.hpp](../engine/materials/probes.hpp), and [Night Shift](../examples/game/probes.hpp) uses them.
@@ -76,6 +80,8 @@ Use the same capture position for both calls, or the reflections shift. Move the
 
 ## Cost
 
+The optional room atlas adds one more copy of the sky atlas's storage. Both share a texture binding. Bake and upload the pair before switching to the new pipeline.
+
 - **Startup.** `captureEnvironment` defaults to a 128 × 64 panorama, 32-pixel tiles and 64 samples per direction. `bakeProbes` calls your function 8 × `samples` times. Both run on the calling thread and give the same result each time on one build.
 - **Larger atlases.** Bake them offline and store the result of [`encodeEnvironment`](../engine/materials/environment.hpp).
 - **Storage.** Volume storage grows with the number of grid cells.
@@ -97,6 +103,7 @@ Both bakers and `Probes::validate()` throw `std::invalid_argument` naming the pa
 
 | Message contains | Fix |
 | --- | --- |
+| `probeEnvironment` | Supply a validated sky of the same dimensions, or leave the optional local atlas unset |
 | `radiance` | Return finite values from 0 to 65504. Check for division by zero in your function |
 | `extent`, `bounds` | Order the corners and keep coordinates within 100 km |
 | `center` | Move the capture position inside the box |

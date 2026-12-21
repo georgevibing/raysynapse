@@ -1,12 +1,12 @@
 # Screen-space reflections
 
-A wet street can reflect the robots walking over it. On D3D12 and WebGPU, glossy surfaces show objects visible in the previous frame. Where the image ends, the reflection fades back to the environment or a [room probe](local-probes.md).
+A glass lens can transmit the scene while the polished floor reflects it. On D3D12 and WebGPU, a glossy surface first sees the previous image. Off screen it can still show a baked lamp in a [room probe](local-probes.md). A moving lamp can disappear.
 
 ## Turn it on
 
-**Screen-space reflections are off** because thin objects widen and the far tip can fall short. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the visible floor's roughness below the `.5f` cutoff. The yard uses Paving. The legacy Ground in `host/world.hpp` appears only without a level. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Zero strength restores environment reflections. Remove the reservation on all tiers before enabling material lobes for glass.
+**Screen-space reflections are off** because they cost another surface draw and can lose moving objects outside the view. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, true}`. Add `engine_stage_reflections(game)` to CMakeLists.txt. Lower the floor's roughness below the `.5f` cutoff. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
-Try `.3f` for Paving. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the robot's reflection under its feet. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
+Try `.3f` for Paving in the yard. The legacy Ground in `host/world.hpp` appears only without a level. Leave `switchQuality = false`. Rebuild with `./dev check --all --json`, select High and look for the two lamp reflections on the paving. The wheel reflection can be faint. In [District](../examples/district/README.md), set the environment variable `DISTRICT=wet` before launch or add `?district=wet` to the browser address.
 
 ### In your own loop
 
@@ -32,6 +32,8 @@ fx.reflections = 1;
 fx.screenReflections.maxRoughness = .5f;
 fx.screenReflections.quality = engine::gpu::ReflectionQuality::medium;
 pipeline.draw(view, light, fx);
+auto active = pipeline.reflectionState();
+auto name = engine::gpu::reflectionName(active.technique);
 ```
 
 ### Settings
@@ -55,24 +57,32 @@ For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_
 
 ### Check it
 
-The [starter replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. Reflections still read the previous image at output size.
+The [starter replay](../examples/starter/README.md#check-the-combined-effects) combines reflections with glass, contact shade, fog and [temporal reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. On both players look for `rendering.screenReflections` and `rendering.ambientOcclusion` set to true. The scene draws at the requested scale. Reflections still read the previous image at output size.
 
 After a draw, `pipeline.temporalState().technique` tells you which history fits. The starter reports `rendering.temporal` as `supersampled` with the larger history or `shared` with output-sized history. Fine lines can look softer on the fallback. Reflections remain enabled in both cases.
 
 ## Cost
 
-Each window or render target reserves a set of smaller copies of the previous image, about 2.7 bytes per output pixel. Resizing recreates them. Changing strength or quality with the effect reserved keeps history and needs no allocation or compilation. A strength change can take a few frames to settle.
+Each window or render target reserves about 13.3 bytes per output pixel, or 26.4 MiB at 1920 × 1080. The pass reuses the camera attachments. Resizing recreates the view resources. Changing strength or march quality keeps the reservation.
 
 ### Tiers
 
-A large, rough floor costs more to draw than a small mirror. Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.screenReflections = false`.
+**Shared screen trace.** Both players need a photometric raster pipeline. At High, [Meridian exceeded the GPU budget and District exceeded the CPU budget](progress.md#cost-in-the-games). Start at `medium` and try `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.screenReflections = false`.
+
+**Enhanced geometry.** Inline rays need ray queries and an acceleration structure. Shared triangle traversal needs the visible scene and its off-camera blockers in memory. Neither is selectable. Both add preparation and traversal costs. Even on a ray-tracing adapter, `automatic` draws the shared screen trace. It loses moving objects outside the image. See the [cost comparison](progress.md#reflect-a-lamp-beyond-the-screen).
 
 ## Limits
 
-- **Only visible objects appear.** The previous image cannot supply hidden objects or objects outside the frame. Use the environment when you need close agreement between players.
-- **Only opaque stock materials reflect the scene.** [Surface shaders](shaders.md) keep their environment reflection. Their surfaces can appear in other reflections. Transparent objects can appear at the depth of the opaque surface behind them.
-- **Thin objects can widen.** Lower `thickness` for posts. Raise it if you see through a thick block. The far tip of a mirror reflection can still fall short or look jagged.
-- **Rough reflections can look grainy.** Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+- **Off screen.** Set `q.environment` for the sky, `q.probeEnvironment` for a room bake of the same size, and `fx.probes` for the box. A miss shows the corrected room inside the box and the sky outside. A bake contains only the light captured at bake time.
+- **Glass.** The front layer reflects at its own depth. The transmitted background can change brightness when the lamp is lit. A single result cannot represent every pane of stacked glass. Surface shaders can supply a normal and roughness too.
+- **Thin objects.** The screen can hide a back face. The size estimate can still miss a long, narrow object. A stable mirror traces more accurately than a jittered view.
+- **Rough surfaces can show diagonal grain.** Try `maxRoughness = .3f` to leave rougher surfaces to the environment.
+
+The [Meridian comparison](progress.md#reflect-a-lamp-beyond-the-screen) still exceeds the cross-player limit. Choose the `glass` build when matching the lens takes priority.
+
+### Read the result
+
+After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. The shared tier reports `screen`, even when a pixel falls back to the room or sky. Use `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;` to force this path. With the effect disabled the technique is `off`. A rejected request leaves the previous state intact. Prepare a replacement pipeline before releasing the old one.
 
 ### One frame late
 
@@ -84,7 +94,7 @@ A moving object's reflection follows one frame behind. A cut, resize or reset of
 
 ### Which features work together
 
-Use a photometric raster pipeline. Leave `atmosphere`, `alternateRaster`, `sampleCutouts`, `jointFiltering`, `differentialMotion`, `directionalRefinement` and `lobes` off. With shadow pages use the soft filter. See the [compatibility table](game-api.md#which-features-work-together).
+Use a photometric raster pipeline. Leave `atmosphere` and `alternateRaster` off. The atmosphere needs a separate camera layout. Switching raster profiles would invalidate the sample count of the prepared trace. See the [compatibility table](game-api.md#which-features-work-together).
 
 ## When it fails
 

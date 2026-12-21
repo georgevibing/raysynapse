@@ -35,6 +35,13 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
                     unsigned resolution, unsigned firstDraw);
 Constants fieldResolve(Constants frame, const FieldFrame& field, FieldProgram program, glm::vec3 ambient);
 void validateQuality(const Quality& quality);
+// For immediate upload after validateQuality. The texels borrow the sky or the
+// caller's temporary storage for a stacked sky and local probe.
+struct EnvironmentUpload {
+    unsigned width, height;
+    std::span<const uint16_t> pixels;
+};
+EnvironmentUpload environmentUpload(const Quality& quality, std::vector<uint16_t>& storage);
 void validateResolve(bool staged, const Effects& effects);
 Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient);
 

@@ -15,28 +15,30 @@ float2 envOctahedron(float3 d) {
         p=(1-abs(p.yx))*float2(p.x<0 ? -1 : 1,p.y<0 ? -1 : 1);
     return p*.5+.5;
 }
-float3 envTile(Texture2D<float4> atlas,SamplerState bilinear,float invSize,uint tile,float2 uv) {
+float3 envTile(Texture2D<float4> atlas,SamplerState bilinear,float invSize,uint tile,float2 uv,float rowScale) {
     // At an octahedron edge the footprint straddles the last sample and its
     // mirrored neighbour. A whole sample separates it from any different tile.
     float2 location=float2(tile%4,tile/4)+invSize+uv*(1-2*invSize);
-    return atlas.SampleLevel(bilinear,location*float2(.25,1./3),0).rgb;
+    return atlas.SampleLevel(bilinear,location*float2(.25,rowScale),0).rgb;
 }
-float3 envIntegral(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float nv,float rough) {
+float3 envIntegral(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float nv,float rough,float rowScale) {
     // These samples lie at the endpoints. Avoid the directional-map gutters.
     float2 uv=float2(sqrt(nv),rough);
     uv=(.5*invSize+uv*(1-3*invSize))/(1-2*invSize);
-    return envTile(atlas,bilinear,invSize,11,uv);
+    return envTile(atlas,bilinear,invSize,11,uv,rowScale);
 }
 
 // Receiver inside an optional local box. Zero weight keeps the atlas distant.
 struct EnvReceiver {
     float3 position;
     float weight;
+    float rowScale;
 };
 EnvReceiver envDistant() {
     EnvReceiver q;
     q.position=float3(0);
     q.weight=0;
+    q.rowScale=1./3;
     return q;
 }
 #ifdef TRANSPORT
@@ -82,14 +84,36 @@ float3 envVolume(float3 position,float3 n) {
 }
 #endif
 
-float3 envGloss(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float3 r,float rough,EnvReceiver q) {
-#ifdef TRANSPORT
-    [branch] if(q.weight>0) envParallax(q,r,rough);
-#endif
+float3 envLobe(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float3 r,float rough,
+               float rowScale,uint first) {
     float2 uv=envOctahedron(r);
     float level=rough*9;
     uint a=min(uint(level),8u);
-    return lerp(envTile(atlas,bilinear,invSize,a,uv),envTile(atlas,bilinear,invSize,a+1,uv),level-float(a));
+    return lerp(envTile(atlas,bilinear,invSize,first+a,uv,rowScale),
+                envTile(atlas,bilinear,invSize,first+a+1,uv,rowScale),
+                // The local atlas stores GGX kernels with slope width alpha = (tile/9)^2.
+                first==0 ? level-float(a) : (level*level-float(a*a))/float(2*a+1));
+}
+float3 envGloss(Texture2D<float4> atlas,SamplerState bilinear,float invSize,float3 r,float rough,EnvReceiver q) {
+#ifdef TRANSPORT
+    [branch] if(q.weight>0) {
+        [branch] if(q.rowScale<.25) {
+            // Correct the box lookup in full and fade the radiance. The sky
+            // remains at infinity and keeps the material's own roughness.
+            float blend=q.weight;
+            q.weight=1;
+            float3 localR=r;
+            float localRough=rough;
+            envParallax(q,localR,localRough);
+            float3 local=envLobe(atlas,bilinear,invSize,localR,localRough,q.rowScale,12);
+            [branch] if(blend>=1.) return local;
+            return lerp(envLobe(atlas,bilinear,invSize,r,rough,q.rowScale,0),local,blend);
+        }
+        // A single atlas with probes keeps the original direction fade.
+        envParallax(q,r,rough);
+    }
+#endif
+    return envLobe(atlas,bilinear,invSize,r,rough,q.rowScale,0);
 }
 float3 envReflected(Texture2D<float4> atlas,SamplerState bilinear,float invSize,
                     float3 n,float3 v,float rough,float bias,float4 brush,EnvReceiver q) {
@@ -141,16 +165,18 @@ void envWeights(float3 f0,float2 table,out float3 single,out float3 multiple) {
 float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface s,Instance a,float3 view,EnvReceiver q) {
     uint width,height;
     atlas.GetDimensions(width,height);
+    // Both layouts are four tiles across. A local bake adds three rows.
+    q.rowScale=height>width ? 1./6 : 1./3;
     float invSize=4./float(width);
     float3 n=s.n;
     float3 v=unit(view+n*max(0.,.001-dot(view,n)));
     float nv=saturate(dot(n,v)), rough=max(.072,s.rough);
     float3 pigment=saturate(s.base.rgb);
-    float3 diffuse=envTile(atlas,bilinear,invSize,10,envOctahedron(n));
+    float3 diffuse=envTile(atlas,bilinear,invSize,10,envOctahedron(n),q.rowScale);
 #ifdef TRANSPORT
     [branch] if(q.weight>0) diffuse=lerp(diffuse,envVolume(q.position,n),q.weight);
 #endif
-    float3 table=envIntegral(atlas,bilinear,invSize,nv,rough);
+    float3 table=envIntegral(atlas,bilinear,invSize,nv,rough,q.rowScale);
     float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
 #ifdef REFLECT
 #ifdef OCCLUSION
@@ -182,7 +208,7 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
 #endif
     [branch] if(a.detail.z>0) {
         float coatRough=max(.1432,rough*.76916);
-        float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough);
+        float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough,q.rowScale);
         float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0),q);
 #if defined(REFLECT) && defined(OCCLUSION)
         reflected*=reflectedVisibility;

@@ -61,14 +61,14 @@ node examples/meridian/replay.mjs ../meridian out/route-d3d windows
 node examples/meridian/replay.mjs ../meridian out/route-web web
 ```
 
-## What this does not show
+## Compare the lighting choices
 
-The stock renderer cannot combine every look in one frame. Pick a **separate build** from the repository root, for example `node examples/meridian/create.mjs ../meridian mirror --reuse-level`. Run the same check in the game and select High. Restore `glass` when finished.
+From the repository root, run `node examples/meridian/create.mjs ../meridian mirror --reuse-level` to add [reflections](../../docs/reflections.md) to the glass scene. Run the same check in the game, select High and light the lens. Watch the floor below the keepers and look through the lens as you walk past it. Check `rendering.reflectionTechnique` in the captured state. Replace `mirror` with another choice to compare the same level. Restore `glass` when finished.
 
-- `glass` is the pictured game. The floor shows specular highlights. It cannot mirror the room with the glass variant active. Direct lamps and environment light fill the interior. Contact can look light under a keeper.
-- `mirror` uses [screen reflections](../../docs/reflections.md) with an opaque lens. Thin parts can widen and off-screen parts disappear.
+- `glass` is the pictured game and the default. The floor shows specular highlights. Direct lamps and environment light fill the interior. Contact can look light under a keeper.
+- `mirror` adds floor reflections and keeps the lens, brushed brass, velvet and wind switch. The lens still transmits light from the core and can pick up bright reflections. On the shared path, moving objects outside the view can disappear from the floor.
 - `mist` adds [fog](../../docs/fog.md) and [occlusion](../../docs/ambient-occlusion.md). Look for soft beams while turning and late shade under the wheels.
-- `return` uses [indirect light](../../docs/indirect-light.md) and occlusion with a small supplied surface set. The bright rectangle follows the lamp. Only supplied surfaces block the return. The lens is opaque and wind is unavailable.
+- `return` adds [indirect light](../../docs/indirect-light.md) and occlusion to `mirror` with a small supplied surface set. The bright rectangle follows the lamp. Only supplied surfaces block the return. Press 2 to move the pennants.
 - `off` tests a single map with the optional effects and wind disabled. Basic lighting, the host, animation and terrain remain.
 
 The survey cameras use a single unjittered sample in `glass` and `off`. Thin ring edges step at this scale. The characters continue moving. Follow uses temporal sampling. There are no custom passes, particle simulation, water or vegetation. [Measurements and remaining gaps](../../docs/progress.md#walk-through-meridian).

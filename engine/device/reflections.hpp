@@ -6,6 +6,7 @@
 #include "../render/camera.hpp"
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -25,6 +26,22 @@ struct ScreenReflections {
     float edgeFade = .1f;     // Share of the image width near each edge over which hits fade. 0.01 to 0.5.
     ReflectionQuality quality = ReflectionQuality::medium;
     bool operator==(const ScreenReflections&) const = default;
+};
+
+// One request. The state belongs to the last successfully submitted window or target.
+enum class ReflectionTechnique : std::uint32_t { automatic, screen, off };
+[[nodiscard]] constexpr const char* reflectionName(ReflectionTechnique technique) noexcept {
+    switch (technique) {
+    case ReflectionTechnique::automatic: return "automatic";
+    case ReflectionTechnique::screen: return "screen";
+    case ReflectionTechnique::off: return "off";
+    }
+    return "unknown";
+}
+struct ReflectionState {
+    ReflectionTechnique technique = ReflectionTechnique::off;
+    bool probe = false;
+    unsigned target = UINT32_MAX;
 };
 
 namespace detail {
@@ -62,6 +79,25 @@ inline void validateReflections(float strength, const ScreenReflections& r) {
 // Levels of the half-size pyramid below the full-size previous frame. Level k covers 2^(k+1) pixels.
 inline constexpr unsigned reflectionLevels = 6;
 
+[[nodiscard]] constexpr unsigned reflectionMipCount(unsigned width, unsigned height) noexcept {
+    return std::min<unsigned>(reflectionLevels, std::bit_width((std::max(width, height) + 1) / 2));
+}
+
+// Logical storage for one reserved view, even on a frame with zero strength.
+// One RGBA16F result and two mip chains for colour and depth bounds.
+// Only the first reduction rounds up. Texture mip extents then truncate.
+[[nodiscard]] constexpr std::uint64_t reflectionBytes(unsigned width, unsigned height) noexcept {
+    const unsigned levels = reflectionMipCount(width, height);
+    auto bytes = std::uint64_t(width) * height * 8;
+    unsigned w = (width + 1) / 2, h = (height + 1) / 2;
+    for (unsigned i = 0; i < levels; ++i) {
+        bytes += std::uint64_t(w) * h * 2 * 8;
+        w = std::max(1u, w / 2);
+        h = std::max(1u, h / 2);
+    }
+    return bytes;
+}
+
 // The previous frame of one view: where its camera was and how it stored colour. The history it
 // describes is rewritten by every resolve. Reject a host cut, a new size, a measurement frame
 // or a profile switch. Shared reconstruction also rejects a reset of colour history.
@@ -85,18 +121,21 @@ struct ReflectionSource {
     }
 };
 
-// Constants of shaders/reflections.slang. 128 bytes, std140 compatible.
+// Constants of shaders/reflections.slang. 176 bytes, std140 compatible.
 struct ReflectionConstants {
     glm::mat4 source{1};   // World to the previous unjittered clip space.
     glm::vec4 eye{0};      // xyz previous eye in metres, w 1 / previous pre-exposure.
     glm::vec4 forward{0};  // xyz previous forward, w frame index for the step dither.
     glm::vec4 limits{0};   // x strength (0 = no source), y max distance m, z thickness m, w max roughness.
     glm::vec4 march{0};    // x steps, y refinements, z edge fade, w pyramid levels.
+    glm::vec4 currentEye{0};     // w 1 for an orthographic camera.
+    glm::vec4 currentForward{0};
+    glm::uvec4 viewport{0}; // xy active scene dimensions, zw output dimensions.
 };
-static_assert(sizeof(ReflectionConstants) == 128);
+static_assert(sizeof(ReflectionConstants) == 176);
 
 inline ReflectionConstants reflectionConstants(const ReflectionSource& source, bool usable, float strength,
-                                               const ScreenReflections& r, std::uint32_t frame) {
+                                               const ScreenReflections& r, std::uint32_t frame, glm::uvec4 viewport) {
     ReflectionConstants c;
     const auto tier = reflectionTier(r.quality);
     c.source = source.viewProjection;
@@ -104,6 +143,7 @@ inline ReflectionConstants reflectionConstants(const ReflectionSource& source, b
     c.forward = {source.forward, float(frame % 64)};
     c.limits = {usable ? strength : 0.f, r.maxDistance, r.thickness, r.maxRoughness};
     c.march = {float(tier.steps), float(tier.refinements), r.edgeFade, float(reflectionLevels)};
+    c.viewport = viewport;
     return c;
 }
 

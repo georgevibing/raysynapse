@@ -5,6 +5,7 @@
 // geometry, shaders, light map and environment stay shared.
 
 #include "overlay.hpp"
+#include "reflections.hpp"
 #include "slot.hpp"
 #include <stdexcept>
 #include <vector>
@@ -34,6 +35,7 @@ struct TargetView {
     UINT64 imageBytes = 0;
     TemporalPair temporal;
     std::array<Resource, IMAGES> images;
+    Resource reflection, depthRange;
     Resource pyramid; // Quality::screenReflections: the previous frame, halved. See reflections.hpp.
     Descriptors rtvs, dsv, heap;
     // Separate from the window path, so several views in one frame do not wait on each other.
@@ -67,19 +69,26 @@ inline D3D12_RESOURCE_DESC targetDesc(const RenderTarget& shape, UINT image, UIN
 
 // Uses the adapter's own allocation sizes. Call before creating anything.
 inline std::array<UINT64, maxTargets> checkTargetMemory(Context& context, std::span<const RenderTarget> list,
-                                                       UINT samples) {
+                                                       UINT samples, bool reflections) {
     std::array<UINT64, maxTargets> bytes{};
     UINT64 total = 0;
-    for (size_t t = 0; t < list.size(); ++t)
-        for (UINT i = 0; i < TargetView::IMAGES; ++i) {
-            const auto desc = targetDesc(list[t], i, samples);
+    for (size_t t = 0; t < list.size(); ++t) {
+        const auto charge = [&](const D3D12_RESOURCE_DESC& desc, UINT count) {
             const auto info = context.gpu->GetResourceAllocationInfo(0, 1, &desc);
-            if (info.SizeInBytes > targetMemoryLimit - total)
+            if (info.SizeInBytes > (targetMemoryLimit - total) / count)
                 throw std::length_error("Pipeline render targets exceed 768 MiB. Use fewer or smaller targets, "
                                         "or one scene sample");
-            total += info.SizeInBytes;
-            bytes[t] += info.SizeInBytes;
+            total += info.SizeInBytes * count;
+            bytes[t] += info.SizeInBytes * count;
+        };
+        for (UINT i = 0; i < TargetView::IMAGES; ++i)
+            charge(targetDesc(list[t], i, samples), 1);
+        if (reflections) {
+            const auto& view = list[t];
+            charge(ReflectionPass::fullDesc(view.width, view.height), 1);
+            charge(ReflectionPass::pyramidDesc(view.width, view.height), 2);
         }
+    }
     return bytes;
 }
 

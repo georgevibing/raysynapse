@@ -1,4 +1,7 @@
 #define TRANSPORT 1
+#if defined(PHOTOMETRIC) && !defined(RAY) && !defined(ATMOSPHERE)
+#define REFLECT 1
+#endif
 #include "mesh.slang"
 #ifdef ATMOSPHERE
 #include "atmosphere.slang"
@@ -61,7 +64,10 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #include "shadow-pages.slang"
 #endif
 #include "lights.slang"
-#ifdef INDIRECT_SURFACES
+#if (defined(MATERIAL) || defined(LOBES)) && !defined(DIFFUSE_GRID) && defined(REFLECT)
+#define MATERIAL_PATCHES 1
+#endif
+#if defined(INDIRECT_SURFACES) || defined(MATERIAL_PATCHES)
 #include "indirect.slang"
 #elif defined(DIFFUSE_GRID)
 #include "diffuse-grid.slang"
@@ -96,7 +102,7 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
     float2 size=frame.occlusion.zw;
     float depth=previous.w;
     float2 uv=projectUV(float4(previous.xyz,parallel?1.:depth));
-    [branch] if(frame.occlusion.y>0.) {
+    [branch] if(frame.occlusion.y==1. || frame.occlusion.y==3.) {
         uint at=uint(size.x)*uint(size.y);
         float4x4 project;
         [unroll] for(int r=0;r<4;++r)
@@ -154,9 +160,39 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
 #define VOLUME_FOG 1
 #include "fog.slang"
 #endif
-// Screen-space reflections (docs/reflections.md) in the REFLECT programs only.
-#if defined(REFLECT) && defined(VOLUME_FOG) && !defined(MATERIAL)
-#include "reflections.slang"
+#ifdef REFLECT
+// Pack octahedral directions at ten bits per axis and split the nine-bit
+// roughness and a layer bit over the two remaining half lanes. Use only finite, normal halves.
+float surfaceBits(uint value) {
+    return f16tof32(1024u+(value&16383u)+((value&16384u)<<1));
+}
+bool transmitting(Surface s) {
+#ifdef LOBES
+    if(s.lobe.transmission>0) return true;
+#endif
+    // Interpolation can round unit opacity a few ulps below one. It must not
+    // split a single opaque plane into different reuse neighbourhoods.
+    return s.base.a<1.-1e-5;
+}
+float2 encodeSurface(float3 n,float rough,bool layer) {
+    n/=max(1e-8,dot(abs(n),float3(1)));
+    float2 p=n.xy;
+    if(n.z<0) p=(1-abs(p.yx))*float2(p.x<0?-1:1,p.y<0?-1:1);
+    uint2 xy=uint2(round(p*511.+511.));
+    uint r=2u*uint(round(saturate(rough)*500.))+(layer?1u:0u);
+    return float2(surfaceBits(xy.x+((r&31u)<<10)),surfaceBits(xy.y+((r>>5)<<10)));
+}
+// A single screen-space result across all photometric raster materials.
+[[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
+// Split-sum weight of the base lobe without an environment table (Karis 2014).
+float3 reflectWeight(float3 f0,float rough,float nv) {
+    const float4 c0=float4(-1,-.0275,-.572,.022);
+    const float4 c1=float4(1,.0425,1.04,-.04);
+    float4 r=rough*c0+c1;
+    float a004=min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y;
+    float2 ab=float2(-1.04,1.04)*a004+r.zw;
+    return saturate(f0*ab.x+ab.y);
+}
 #endif
 
 // With standard [0,1] orthographic depth the affine Z row points forward
@@ -302,6 +338,19 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
+#ifdef REFLECT
+    // Capture the nearest layer, including the host normal and transmissive surfaces.
+    // Carry both halves of each position coordinate to the trace. An error along
+    // the receiver plane shifts the reflected edge even on a perfectly flat floor.
+    [branch] if(frame.occlusion.y<0.) {
+        Result surface;
+        float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
+        float2 packed=encodeSurface(s.n,s.rough,transmitting(s));
+        surface.hdr=float4(coarse,packed.x);
+        surface.motion=float4(i.position-coarse,packed.y);
+        return surface;
+    }
+#endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
     [branch] if(inspectingSurface()) {
@@ -321,8 +370,27 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef JOINT_FILTER
     float3 fill=0;
     bool useGrid=frame.reserved[1].z>0 && a.surface.z>0 && a.detail.w==0;
-    [branch] if(useGrid)
+    [branch] if(useGrid) {
+#ifdef REFLECT
+        // Every mapped tap evaluates the environment. Replace its base lobe there,
+        // or weight the resolved hit once if the scene has no environment.
+        float4 mappedHit=0;
+        [branch] if(frame.occlusion.y>=2. && frame.reserved[0].y!=1) {
+            mappedHit=reflectionImage.Load(int3(int2(i.clip.xy),0));
+            mappedHit.a=(mappedHit.a<0)==transmitting(s) ? abs(mappedHit.a) : 0.;
+            if(frame.reserved[0].w>0)
+                reflectSpecular=float4(mappedHit.rgb/frame.reserved[0].w,mappedHit.a);
+        }
+#endif
         integrateMapped(a,s,tint,i.normal,i.tangent,i.uv,du,dv,front,v,i.position,direct,fill);
+#ifdef REFLECT
+        if(mappedHit.a>0 && frame.reserved[0].w<=0) {
+            float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
+            float3 w=unit(v+s.n*max(0.,.001-dot(v,s.n)));
+            fill+=mappedHit.a*mappedHit.rgb*reflectWeight(f0,max(.072,s.rough),saturate(dot(s.n,w)))*s.ao;
+        }
+#endif
+    }
 #else
     // A broad specular lobe does not guarantee a smooth diffuse response
     // at the terminator. Integrate both over the same normal footprint.
@@ -453,7 +521,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef INDIRECT_SURFACES
         diffuse+=frame.bounce.x*patchLight(i.position,s.n);
 #else
-#ifdef DIFFUSE_GRID
+#ifdef MATERIAL_PATCHES
+        [branch] if(frame.bounce.w<0.)
+            diffuse+=frame.bounce.x*patchLight(i.position,s.n);
+        else {
+#elif defined(DIFFUSE_GRID)
         [branch] if(frame.bounce.w<0.)
             diffuse+=frame.bounce.x*diffuseGrid(i.id,i.position,s.n);
         else {
@@ -463,7 +535,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
         exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
 #endif
-#ifdef DIFFUSE_GRID
+#if defined(DIFFUSE_GRID) || defined(MATERIAL_PATCHES)
         }
 #endif
 #endif
@@ -492,13 +564,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef PHOTOMETRIC
 #ifdef JOINT_FILTER
     if(useGrid) light+=fill;
-    else
+    else {
 #endif
 #ifdef REFLECT
     // The previous frame along the mirror direction replaces the environment's base specular
     // lobe by its confidence, or adds to the analytic lobe without an environment.
     float4 traced=0;
-    [branch] if(a.detail.w==0 && !meter) traced=reflectTrace(i.position,s.n,v,s.rough,i.clip.xy);
+    [branch] if(frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
+        traced=reflectionImage.Load(int3(int2(i.clip.xy),0));
+        // A glass hit belongs to the front layer only. In particular the opaque
+        // copy behind that pane must never add the glass reflection a second time.
+        traced.a=(traced.a<0)==transmitting(s) ? abs(traced.a) : 0.;
+    }
     [branch] if(traced.a>0) {
         [branch] if(frame.reserved[0].w>0) reflectSpecular=float4(traced.rgb/frame.reserved[0].w,traced.a);
         else {
@@ -509,14 +586,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #endif
 #if defined(REFLECT) && defined(OCCLUSION_APPLY)
-    reflectedVisibility=occluded;
-#elif defined(OCCLUSION_APPLY)
-    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && frame.occlusion.x>0.)
+    if(traced.a>0.) reflectedVisibility=occluded;
+    #define APPLY_OCCLUSION (traced.a==0.)
+#else
+    #define APPLY_OCCLUSION true
+#endif
+#ifdef OCCLUSION_APPLY
+    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && frame.occlusion.x>0. && APPLY_OCCLUSION)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*occluded;
     else
 #endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position);
+#ifdef JOINT_FILTER
+    }
+#endif
     light+=extra;
 #endif
     if(a.detail.w>0) light=s.base.rgb+a.emissive.rgb;

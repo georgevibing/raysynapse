@@ -41,11 +41,14 @@ From the renderer root, make a scratch game with `./dev new ../my-game` and run 
 
 ```sh
 node examples/starter/review/tier.mjs ../my-game --compose
+node examples/starter/review/tier.mjs ../my-game --compose --native --four --screen
 ```
 
-The replay temporarily changes High to 67% with contact shade, reflections, fog and a glossy floor. It stages both effect groups and adds `OCCLUSION` to each host material. It runs `./dev check --all --json` with the normal comparison limits, checks that both players report the effects and the `shared` or `supersampled` technique, then restores the source files. Read each player’s `state` and `screenshot` paths in that report. A missing shader usually means a staging call was skipped. Check `CMakeLists.txt` and rebuild.
+The first replay temporarily changes High to 67% with contact shade, [reflections](../../docs/reflections.md), fog, glossy paving and glass crates. The second keeps those effects at native resolution with four scene samples and forces the shared reflection path. Each flag can also be used alone after `--compose`. Both runs stage the effects, add `OCCLUSION` to each host material and run `./dev check --all --json` with the normal comparison limits. The replay checks the state of both players and restores the source files.
 
-When a scene uses [material lobes](../../docs/meshes.md#glass-cloth-and-brushed-metal), the starter also keeps one large sun map. It reserves the copy even on Low. Low sets `Effects::disableLobes`, so switching to Medium can show glass and cloth immediately. The optional Enter switch always draws plain materials. Turn reflections off before loading a model with lobes. A first live import of such a model can still rebuild the renderer.
+Open each player’s `state` and `screenshot` paths in the report. Expect `rendering.reflectionTechnique` to name the active technique (`screen` when forced), `reflectionProbe` to be false in this yard and `temporal` to be `shared` or `supersampled`. A missing shader usually means a staging call was skipped. Check `CMakeLists.txt` and rebuild.
+
+When a scene uses [material lobes](../../docs/meshes.md#glass-cloth-and-brushed-metal), the starter also keeps one large sun map. It reserves the copy even on Low. Low sets `Effects::disableLobes`, so switching to Medium can show glass and cloth immediately. The optional Enter switch always draws plain materials. A first live import of such a model can still rebuild the renderer.
 
 `./dev check --all --json` compares players with an inclusive allowance of two 8-bit codes per channel and up to 0.5% of pixels outside it. Read `comparison.threshold` and `comparison.differingPixels` in the report. Chromium High has varied by one code even across launches of the same build. Keep raw hashes for repeatability checks. Investigate larger changes before accepting an image.
 

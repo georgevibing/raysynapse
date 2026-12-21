@@ -455,12 +455,14 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "receiverHistory", "fog", "textureFormats", "temporal", "internalSize"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionProbe", "receiverHistory", "fog", "textureFormats", "temporal", "internalSize"],
           "properties": {
             "cascades": { "type": "integer", "minimum": 0 },
             "autoExposure": { "type": "boolean" },
             "ambientOcclusion": { "type": "boolean" },
             "screenReflections": { "type": "boolean" },
+            "reflectionTechnique": { "enum": ["off", "screen"] },
+            "reflectionProbe": { "type": "boolean" },
             "receiverHistory": { "type": "boolean" },
             "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" },

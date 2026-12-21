@@ -27,14 +27,14 @@ settings.scene.sun={toward:[-.68,.51,.51],light:[5.5,3.8,2.4]};
 put('game.json', JSON.stringify(settings,null,2)+'\n');
 copyFileSync(join(base,'main.cpp'),join(game,'main.cpp'));
 copyFileSync(join(base,'silk.slang'),join(game,'shaders/silk.slang'));
-const mist=mode==='mist', mirror=mode==='mirror', returns=mode==='return', off=mode==='off';
-const flags=!returns && !off, glass=mode==='glass'||mist;
+const mist=mode==='mist', returns=mode==='return', off=mode==='off';
+const flags=!off, glass=!off, mirror=mode==='mirror'||returns, occlusion=mist||returns;
 put('looks.hpp','#pragma once\n#include <vector>\n#include <string>\nnamespace looks { inline const std::vector<std::string> shaders{'+(flags?'"silk"':'')+'}; }\n');
 let cmake=load('CMakeLists.txt').replace(/^engine_stage_material\(game .*\n/gm,'');
 cmake=cmake.replace('engine_stage_hud(game)',[
   'engine_stage_hud(game)',
-  flags && 'engine_stage_material(game NAME silk SOURCE shaders/silk.slang VERTEX'+(mist?' OCCLUSION':'')+')',
-  (mist||returns) && 'engine_stage_ambient_occlusion(game)',
+  flags && 'engine_stage_material(game NAME silk SOURCE shaders/silk.slang VERTEX'+(occlusion?' OCCLUSION':'')+')',
+  occlusion && 'engine_stage_ambient_occlusion(game)',
   mirror && 'engine_stage_reflections(game)',
   returns && 'engine_stage_indirect_light(game)'
 ].filter(Boolean).join('\n'));
@@ -47,8 +47,8 @@ put('host/hud.hpp',hud.slice(0,hud.indexOf('        constexpr std::array<std::u8
                     hud.slice(hud.indexOf('        for (const auto& line : lines)')));
 const table=off ? '{512,0,false}, {512,0,false}, {512,0,false}' :
     '{512,0,false}, {1024,.15f,true,3,512,48}, {2048,.15f,true,4,1024,94,'+
-    (mist?'16,.006f':'0,0')+','+mirror+','+(mist||returns?'{.enabled=true}':'{}')+'}';
-let raster=load('raster.hpp').replace('namespace raster {','namespace raster {\ninline constexpr bool temporalOnly = '+(mirror||mist||returns)+', flags = '+flags+', glass = '+glass+', returns = '+returns+';')
+    (mist?'16,.006f':'0,0')+','+mirror+','+(occlusion?'{.enabled=true}':'{}')+'}';
+let raster=load('raster.hpp').replace('namespace raster {','namespace raster {\ninline constexpr bool temporalOnly = '+(mirror||mist)+', flags = '+flags+', glass = '+glass+', returns = '+returns+';')
   .replace(/inline constexpr Level levels\[\]\{[^;]*;/,'inline constexpr Level levels[]{\n    '+table+'};')
   .replace('q.lobes = lobes;', 'q.lobes = lobes;\n    q.indirectSurfaces = returns;')
   .replace('const bool fixedShadowMap = q.lobes', 'const bool fixedShadowMap = returns || q.lobes')

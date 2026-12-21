@@ -58,8 +58,7 @@ constexpr Level fineLevel{1, 1, 1, 4, .06f}, fastLevel{2, 2, 3, 2, 0};
 //   manual   Fixed exposure instead of automatic, for pixel comparisons between runs.
 //   dusk     A low orange sun and a darker sky.
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
-//   wet      Wet streets (roughness 0.25) that reflect the robots and blocks in screen space,
-//            from the previous frame. See docs/reflections.md.
+//   wet      Wet streets (roughness 0.25) that reflect the robots and blocks. See docs/reflections.md.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -439,8 +438,7 @@ class District final : public host::Game {
         quality.pageSize = 1024;
         quality.indirectSurfaces = bounce;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
-        // Wet streets reserve screen-space reflections: four programs and a half-size image
-        // pyramid per view, built from the history after each frame. See docs/reflections.md.
+        // Prepare the same request for the feed and both main views. Each has its own history.
         quality.screenReflections = wet;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, quality);
         if (bounce)
@@ -652,10 +650,21 @@ class District final : public host::Game {
         }
         // The feed first, so the main view shows this frame's picture on the screen. Both views
         // use one pose of every character.
-        if (feed)
+        const auto reportReflections = [&](const char* target) {
+            if (scripted && wet && view.cut) {
+                const auto state = pipeline->reflectionState();
+                std::printf("district reflections frame=%u view=%s target=%u technique=%s probe=%u\n", tick, target,
+                            state.target, gpu::reflectionName(state.technique), unsigned(state.probe));
+            }
+        };
+        if (feed) {
             pipeline->renderTo(0, watch, light, effects, stage.policy());
-        if (main)
+            reportReflections("feed");
+        }
+        if (main) {
             pipeline->renderTo(shown, view, light, effects, stage.policy());
+            reportReflections(fast ? "fast" : "fine");
+        }
         pipeline->present(hud);
 
         const double work = lastWork = std::chrono::duration<double, std::milli>(Clock::now() - began).count();

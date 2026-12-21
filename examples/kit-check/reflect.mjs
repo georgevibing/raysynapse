@@ -300,9 +300,65 @@ function measure(dir, c) {
   throw Error(`Unknown check ${c.kind}`);
 }
 
+// The same eight-pixel square follows the virtual lamp even after the real one
+// leaves the camera. The analytical ball is an independent signal control.
+// For a decision about geometry, supply matched D3D12 ray captures as well.
+export function crossingChecks(dir, log, reference) {
+  const { crossing, roomPx, width, height } = log;
+  if (crossing.length !== 41 || crossing.some((c, i) => c.shot !== `crossing-${i}` || c.outside !== (i >= 22)))
+    throw Error('Expected the complete 41-tick lamp crossing, fully outside from tick 22');
+  W = width;
+  H = height;
+  const mean = (source, shot, [x, y], weights) => {
+    // Integer Rec. 709 coefficients keep an exactly two-code grey difference on the passing boundary.
+    const cx = Math.round(x), cy = Math.round(y);
+    if (!(cx >= 4 && cx <= W - 4 && cy >= 4 && cy <= H - 4)) throw Error(`Invalid ${shot} patch (${x},${y})`);
+    const img = image(source, shot);
+    let sum = 0;
+    for (let j = cy - 4; j < cy + 4; j++)
+      for (let i = cx - 4; i < cx + 4; i++)
+        for (let k = 0; k < 3; k++) sum += weights[k] * code(img, i, j, k);
+    return sum / (64 * (weights === luma ? 10000 : 1));
+  };
+  const green = [-.5, 1, -.5], luma = [2126, 7152, 722];
+  const end = crossing.at(-1).px;
+  const exact = mean(dir, 'crossing-exact', end, green);
+  const empty = mean(dir, 'crossing-empty', end, green);
+  const open = mean(dir, 'room-open', roomPx, luma);
+  const dark = mean(dir, 'room-dark', roomPx, luma);
+  const baked = mean(dir, 'crossing-baked', end, green);
+  const samples = crossing.map(({ shot, px, outside }) => ({
+    shot, px, outside, signal: mean(dir, shot, px, green),
+    reference: reference ? mean(reference, shot, px, green) : null,
+  }));
+  const outside = samples.filter(s => s.outside);
+  const steps = samples.slice(1).map((s, i) => Math.abs(s.signal - samples[i].signal));
+  const step = Math.max(...steps);
+  const min = Math.min(...outside.map(s => s.signal));
+  const room = reference ? mean(reference, 'room-dark', roomPx, luma) : null;
+  const error = reference ? Math.max(...outside.map(s => Math.abs(s.signal / s.reference - 1))) : null;
+  const controls = exact > 32 && Math.abs(empty) <= 2 && open >= 32;
+  if (reference && (room > 16 || open - room < 32 || outside.some(s => s.reference <= 32)))
+    throw Error('Inconclusive reference. Check the lit lamp, occluding wall and matched camera.');
+  const result = { exact, empty, open, dark, baked, min, step, worstTick: steps.indexOf(step) + 1,
+    room, error, controls, samples };
+  writeFileSync(join(dir, 'crossing-results.json'), JSON.stringify(result, null, 1));
+  const rows = [
+    { check: 'crossing-controls', pass: controls, text: `ball ${exact}, empty ${empty}, open ${open}` },
+    { check: 'crossing-step', pass: step <= 4, number: step, text: `${step} codes to tick ${result.worstTick} (limit 4)` },
+    { check: 'crossing-baked', pass: true, number: baked, text: `static lamp ${baked} codes`, report: true },
+  ];
+  if (reference) rows.push(
+    { check: 'crossing-outside', pass: outside.every(s => Math.abs(s.signal - s.reference) * 10 <= s.reference), number: error, text: `peak signal error ${100 * error}% (limit 10%)` },
+    { check: 'room-dark', pass: dark <= room + 2, number: dark - room, text: `${dark - room} codes over reference (limit 2)` },
+  );
+  else console.log(`Lamp minimum ${min}, wall brightness ${dark}. Set KIT_CHECK_REFLECTION_REFERENCE to compare rays.`);
+  return rows;
+}
+
 // Refused combinations and settings, in the order reflect.hpp tries them. Each names its settings.
 const REFUSALS = [['Quality::screenReflections', 'Quality::photometric'],
-  ['Quality::screenReflections', 'Quality::alternateRaster'], ['Quality::screenReflections', 'Quality::sampleCutouts'],
+  ['Quality::screenReflections', 'Quality::alternateRaster'], ['Quality::screenReflections', 'Tracing::raster'],
   ['Effects::reflections'], ['ScreenReflections::maxDistance']];
 
 export function check(dir) {
@@ -317,6 +373,13 @@ export function check(dir) {
     console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${r.text}${c.control ? (r.pass ? ' — control passed' : ' — fails as it must') : ''}`);
     results.push({ check: c.check, shot: c.shot, control: !!c.control, pass: r.pass, ok, number: r.number, text: r.text });
     if (!ok) failures.push(label);
+  }
+  if (log.crossing) {
+    for (const r of crossingChecks(dir, log, process.env.KIT_CHECK_REFLECTION_REFERENCE)) {
+      console.log(`${r.pass ? 'ok  ' : 'FAIL'} ${r.check}: ${r.text}`);
+      results.push({ ...r, control: false, ok: r.pass });
+      if (!r.pass) failures.push(r.check);
+    }
   }
   REFUSALS.forEach((names, i) => {
     const message = log.refusals[i] ?? '(none)';

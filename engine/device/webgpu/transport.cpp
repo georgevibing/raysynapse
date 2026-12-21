@@ -176,9 +176,11 @@ struct Pipeline::Impl final : MapScene {
     // binding 12: the pass's volume, or fogOff without the pass.
     webgpu::FogPass fog;
     wgpu::Buffer fogOff;
-    // Quality::screenReflections. Each view binds its own history and pyramid at 14 and 15.
+    // Surface pass and scene draw share instances but use different frame constants.
     webgpu::ReflectionPass reflect;
-    bool reflecting = false;
+    Image noReflection;
+    wgpu::Buffer surfaceFrame;
+    wgpu::BindGroup surfaceGroup;
     Output request;
     OutputState state{.format = "bgra8unorm sRGB"};
     bool hdrActive = false;
@@ -364,47 +366,32 @@ struct Pipeline::Impl final : MapScene {
     template <class... E> wgpu::BindGroupLayout skyLayout(unsigned slot, const E&... entries) const {
         return atmosphere.view ? layout({entries..., sampled(slot)}) : layout({entries...});
     }
-    // The photometric scene layout and its groups: the atmosphere atlas, or the fog volume, and
-    // with ambient occlusion the field (binding 13). With Quality::screenReflections (refused with
-    // the atmosphere) also the previous frame: sampled 14 and 15,
-    // uniform 16 and sampler 17.
+    // Photometric shaders without atmosphere always have one reflection input.
+    // The off path and the surface pass use an independent placeholder.
     template <class... E> wgpu::BindGroupLayout sceneSchema(const E&... entries) const {
-        if (noColourImage.view)
-            return occlusionLayout ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(18)})
-                                   : layout({entries..., storage(12, FRAGMENT), sampled(18)});
-        if (reflecting && occlusionLayout)
-            return layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), sampled(15),
-                           uniform(16, FRAGMENT), sampler(17)});
-        if (occlusionLayout)
-            return atmosphere.view ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
-                                   : layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT)});
-        if (reflecting)
-            return layout({entries..., storage(12, FRAGMENT), sampled(14), sampled(15), uniform(16, FRAGMENT),
-                           sampler(17)});
-        return atmosphere.view ? skyLayout(11, entries...) : layout({entries..., storage(12, FRAGMENT)});
+        if (atmosphere.view)
+            return occlusionLayout ? layout({entries..., sampled(11), storage(13, FRAGMENT)})
+                                   : layout({entries..., sampled(11)});
+        const auto schema = [&](const auto&... extra) {
+            return occlusionLayout ? layout({entries..., storage(12, FRAGMENT), storage(13, FRAGMENT), sampled(14), extra...})
+                                   : layout({entries..., storage(12, FRAGMENT), sampled(14), extra...});
+        };
+        return noColourImage.view ? schema(sampled(18)) : schema();
     }
     template <class... E>
     wgpu::BindGroup sceneGroup(const wgpu::BindGroupLayout& schema, const wgpu::Buffer& field,
-                               const wgpu::TextureView& copy, const wgpu::TextureView& pyramid,
-                               const wgpu::TextureView& previous, const E&... entries) const {
+                               const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
+                               const E&... entries) const {
+        if (atmosphere.view)
+            return field ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
+                         : group(schema, {entries..., bind(11, atmosphere.view)});
         const auto& volume = fog.ready() ? fog.volumeBuffer() : fogOff;
-        if (noColourImage.view) {
-            const auto background = bind(18, copy ? copy : noColourImage.view);
-            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), background})
-                         : group(schema, {entries..., bind(12, volume), background});
-        }
-        if (reflecting) {
-            const auto mips = bind(14, pyramid ? pyramid : reflect.placeholder);
-            const auto source = bind(15, previous ? previous : reflect.placeholder);
-            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), mips, source,
-                                          bind(16, reflect.uniform), bind(17, reflect.clamp)})
-                         : group(schema, {entries..., bind(12, volume), mips, source,
-                                          bind(16, reflect.uniform), bind(17, reflect.clamp)});
-        }
-        if (field)
-            return atmosphere.view ? group(schema, {entries..., bind(11, atmosphere.view), bind(13, field)})
-                                   : group(schema, {entries..., bind(12, volume), bind(13, field)});
-        return atmosphere.view ? skyGroup(schema, 11, entries...) : group(schema, {entries..., bind(12, volume)});
+        const auto result = bind(14, reflected ? reflected : noReflection.view);
+        const auto make = [&](const auto&... extra) {
+            return field ? group(schema, {entries..., bind(12, volume), bind(13, field), result, extra...})
+                         : group(schema, {entries..., bind(12, volume), result, extra...});
+        };
+        return noColourImage.view ? make(bind(18, copy ? copy : noColourImage.view)) : make();
     }
     template <class... E>
     wgpu::BindGroup skyGroup(const wgpu::BindGroupLayout& schema, unsigned slot, const E&... entries) const {
@@ -425,7 +412,7 @@ struct Pipeline::Impl final : MapScene {
             // Count the entire fragment layout, even where an individual shader does not
             // use every entry. Groups 0, 1 and 2 have 3, 3 and 4 textures before extensions.
             const unsigned pages = quality.shadowPages != 0;
-            const unsigned textures = 10 + pages + (quality.screenReflections ? 2 : 0) + unsigned(quality.lobes);
+            const unsigned textures = 10 + pages + 1 + unsigned(quality.lobes);
             // Instances, lighting, fog (12) and layer weights, then the page table and AO (13).
             const unsigned storageBuffers = 4 + pages + unsigned(quality.ambientOcclusion);
             wgpu::Limits limits;
@@ -485,10 +472,14 @@ struct Pipeline::Impl final : MapScene {
             atmosphere = uploadAtlas(quality.atmosphere);
         lightLayout = skyLayout(11, uniform(0, BOTH), storage(1, BOTH), sampler(2));
         lit = quality.photometric;
-        reflecting = quality.screenReflections; // Validated: photometric raster without atmosphere.
-        if (reflecting)
+        if (quality.photometric && !atmosphere.view)
+            noReflection = image({1, 1, 1}, HDR, wgpu::TextureUsage::TextureBinding);
+        if (quality.screenReflections) {
+            surfaceFrame = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
             reflect.create(gpu, shader(cfg.shaderDirectory, "reflect-first"), shader(cfg.shaderDirectory, "reflect-reduce"),
-                           webgpu::OutputPass::SLOTS);
+                           shader(cfg.shaderDirectory, camera.samples == 4 ? "reflect-trace-4" : "reflect-trace"),
+                           camera.samples);
+        }
         if (quality.photometric) {
             localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
             if (quality.diffuseGrid)
@@ -504,7 +495,9 @@ struct Pipeline::Impl final : MapScene {
             hasEnvironment = quality.environment != nullptr;
             if (quality.environment && quality.fogTile)
                 fogSky = detail::environmentMean(*quality.environment);
-            environment = uploadAtlas(quality.environment);
+            std::vector<uint16_t> stacked;
+            const auto atlas = detail::environmentUpload(quality, stacked);
+            environment = uploadAtlas(atlas.width, atlas.height, atlas.pixels);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
@@ -558,9 +551,7 @@ struct Pipeline::Impl final : MapScene {
                             : quality.directionalRefinement ? "pages-scene-vs"
                                                             : "scene-vs";
         const auto vs = load(vertex);
-        const auto ps = load(quality.differentialMotion ? "motion-scene-ps"
-                             : reflecting                ? "reflect-" + scenePass
-                                                         : scenePass, true);
+        const auto ps = load(quality.differentialMotion ? "motion-scene-ps" : scenePass, true);
         Program program{shaders, vs, ps, outputs, "vsScene", "psScene"};
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
@@ -760,17 +751,18 @@ struct Pipeline::Impl final : MapScene {
     // replaces the instance buffer.
     // A photometric scene group. With ambient occlusion it also reads one field.
     wgpu::BindGroup shadingGroup(const Sun& map, const wgpu::Buffer& field,
-                                  const wgpu::TextureView& copy = {}, const wgpu::TextureView& pyramid = {},
-                                  const wgpu::TextureView& previous = {}) const {
+                                  const wgpu::TextureView& copy = {}, const wgpu::TextureView& reflected = {},
+                                  const wgpu::Buffer& constants = {}) const {
+        const auto& cameraFrame = constants ? constants : frame;
         if (pageTable) {
             const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
-            return sceneGroup(sceneLayout, field, copy, pyramid, previous, bind(0, frame), bind(1, instances),
+            return sceneGroup(sceneLayout, field, copy, reflected, bind(0, cameraFrame), bind(1, instances),
                               bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                               bind(6, environment.view), bind(7, pageTable),
                               bind(8, pageDepth.texture.CreateView(&array)), bind(9, pageCompare),
                               bind(10, pageNearest));
         }
-        return sceneGroup(sceneLayout, field, copy, pyramid, previous, bind(0, frame), bind(1, instances),
+        return sceneGroup(sceneLayout, field, copy, reflected, bind(0, cameraFrame), bind(1, instances),
                           bind(2, wrap), bind(3, map.normals.view), bind(4, map.flux.view), bind(5, localData),
                           bind(6, environment.view));
     }
@@ -782,6 +774,8 @@ struct Pipeline::Impl final : MapScene {
                                               bind(3, sun.normals.view), bind(4, sun.flux.view)});
         } else {
             sun.shading = shadingGroup(sun, noOcclusion);
+            if (reflect.ready())
+                surfaceGroup = shadingGroup(sun, noOcclusion, {}, {}, surfaceFrame);
             if (spareSun)
                 spareSun->shading = shadingGroup(*spareSun, noOcclusion);
         }
@@ -923,6 +917,7 @@ struct Pipeline::Impl final : MapScene {
         if (!configure(w, h, camera.samples))
             return;
         camera.window.temporal.destroy();
+        camera.window.reflect.destroy();
         camera.window = {};
         camera.window = viewImages(camera, size, depth, makeHistory(size, history));
         const auto& images = camera.window;
@@ -1140,8 +1135,16 @@ struct Pipeline::Impl final : MapScene {
                                               : groupFor();
             }
         }
-        if (reflect.ready())
-            v.reflect = reflect.images(v.history[0].view, v.history[1].view, extent.width, extent.height);
+        if (reflect.ready()) {
+            v.reflect = reflect.images(v.hdr.view, v.motion.view, v.history, extent.width, extent.height);
+            // Prepare both camera draws with the resident scene. A larger fog or
+            // occlusion field or an instance-buffer replacement invalidates the cache.
+            const auto& result = v.reflect.reflected;
+            v.reflect.samples[0][2] = {sceneGeneration, noOcclusion, shadingGroup(sun, noOcclusion, {}, result)};
+            if (v.colour)
+                v.reflect.samples[1][2] = {sceneGeneration, noOcclusion,
+                                           shadingGroup(sun, noOcclusion, v.colour->image.view, result)};
+        }
         return v;
     }
 
@@ -1158,7 +1161,7 @@ struct Pipeline::Impl final : MapScene {
         detail::validateTargets(list, materials.size(), supported.maxTextureDimension2D);
         for (const auto& target : list)
             fog.validateExtent(target.width, target.height);
-        auto available = validateTargetMemory(list, camera.samples);
+        auto available = validateTargetMemory(list, camera.samples, reflect.ready());
         if (display.recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
         if (!list.empty() && bent)
@@ -1393,6 +1396,14 @@ struct Pipeline::Impl final : MapScene {
                 packet.effectCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool occluding = occlusion.ready() && occlusion.running();
+        const bool reflections = reflect.ready() && effects.reflections > 0 &&
+                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+        if (reflections) {
+            auto surface = uniforms;
+            surface.occlusion.y = -1.f;
+            queue.WriteBuffer(surfaceFrame, 0, &surface, sizeof(surface));
+            uniforms.occlusion.y += 2.f;
+        }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
         auto encoder = gpu.CreateCommandEncoder();
         unsigned fieldRead = field.read;
@@ -1477,28 +1488,56 @@ struct Pipeline::Impl final : MapScene {
                            {packet.temporal.width, packet.temporal.height}, in))
                 bindScene(); // The volume grew.
         }
-        // After the fog, whose growth makes the scene groups again. Every scene pass binds the
-        // same group 0, so blended surfaces after glass read the occlusion field too.
-        wgpu::BindGroup shading = !reflect.ready() && uniforms.occlusion.x > 0
-                                  ? occlusion.shading(outputSlot, sceneGeneration,
-                                                      [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); })
-                                  : sun.shading;
-        // Screen-space reflections read the history the previous frame of this view wrote.
-        const bool reflections = reflect.ready() && effects.reflections > 0;
-        if (reflect.ready()) {
-            const auto& source = reflect.source(outputSlot);
-            const bool usable = reflections && source.usable(packet.effectCut, {viewWidth, viewHeight});
-            auto c = detail::reflectionConstants(source, usable, effects.reflections, effects.screenReflections,
-                                                 reflect.frame(outputSlot, packet.effectCut));
+        // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
+        const bool ao = uniforms.occlusion.x > 0;
+        const unsigned readIndex = ao ? occlusion.readIndex() : 2;
+        const auto& readField = ao ? occlusion.readField(outputSlot) : noOcclusion;
+        const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected) {
+            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != readField.Get())
+                cache = {sceneGeneration, readField, shadingGroup(sun, readField, copy, reflected)};
+            return cache.group;
+        };
+        auto& reflection = images.reflect;
+        wgpu::BindGroup shading = sun.shading;
+        if (reflections) {
+            // Reuse the two camera attachments before their normal clear. Here even
+            // glass writes depth, so the trace starts at the front surface.
+            pass("Reflection surfaces", surfaceGroup, images.hdr.view, images.motion.view, images.depth.view,
+                 [&](auto& cmds) {
+                     if (packet.temporal.scale != TemporalScale::off)
+                         cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+                     const auto capture = [&](std::span<const unsigned> ids) {
+                         detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram,
+                             [&](auto run, int shader) {
+                                 if (shader >= 0)
+                                     layered(cmds, run, shader, [&](auto part) {
+                                         draw(cmds, part, camera.surfaces[size_t(shader)].opaque, nullptr, nullptr,
+                                              shader == lobeProgram);
+                                     });
+                                 else
+                                     detail::drawOpaque(run, packet.instances, camera.solids, masked,
+                                         [&](auto part, const Sides& states) { draw(cmds, part, states); },
+                                         effects.jointFiltering ? &integrated.value() : nullptr);
+                             });
+                     };
+                     capture(packet.opaque);
+                     capture(packet.transparent);
+                 }, {0, 0, 0, 0});
+            if (packet.effectCut)
+                reflection.frame = 0;
+            const bool usable = reflection.source.usable(packet.effectCut, {viewWidth, viewHeight});
+            auto c = detail::reflectionConstants(reflection.source, usable, effects.reflections, effects.screenReflections,
+                                                 reflection.frame++,
+                                                 {packet.temporal.width, packet.temporal.height,
+                                                  viewWidth, viewHeight});
             c.march.w = float(webgpu::ReflectionPass::levels(viewWidth, viewHeight));
-            queue.WriteBuffer(reflect.uniform, 0, &c, sizeof(c));
-            const bool ao = uniforms.occlusion.x > 0;
-            const auto& field = ao ? occlusion.readField(outputSlot) : noOcclusion;
-            auto& cache = images.reflect.samples[images.write][ao ? occlusion.readIndex() : 2];
-            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != field.Get())
-                cache = {sceneGeneration, field, shadingGroup(sun, field, {}, images.reflect.all,
-                                                               images.history[1 - images.write].view)};
-            shading = cache.group;
+            c.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
+            c.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
+            reflect.reflect(queue, encoder, reflection, c, images.write, packet.temporal.width, packet.temporal.height);
+            shading = cachedGroup(reflection.samples[0][readIndex], {}, reflection.reflected);
+        } else if (ao) {
+            shading = occlusion.shading(outputSlot, sceneGeneration,
+                                         [&](const wgpu::Buffer& field) { return shadingGroup(sun, field); });
         }
         const bool needColour = !effects.disableLobes && images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
@@ -1570,12 +1609,10 @@ struct Pipeline::Impl final : MapScene {
             if (packet.temporal.scale != TemporalScale::off)
                 cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
             // The copy is a scene input. Keep the same AO read field as the opaque pass.
-            const bool ao = uniforms.occlusion.x > 0;
-            auto& cache = images.colour->samples[ao ? occlusion.readIndex() : 2];
-            const auto& field = ao ? occlusion.readField(outputSlot) : noOcclusion;
-            if (!cache.group || cache.generation != sceneGeneration || cache.field.Get() != field.Get())
-                cache = {sceneGeneration, field, shadingGroup(sun, field, images.colour->image.view)};
-            cmds.SetBindGroup(0, cache.group);
+            const auto& copy = images.colour->image.view;
+            cmds.SetBindGroup(0, reflections
+                ? cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected)
+                : cachedGroup(images.colour->samples[readIndex], copy, {}));
             const auto index = size_t(lobeProgram);
             draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
                  opaqueStats, true);
@@ -1609,8 +1646,7 @@ struct Pipeline::Impl final : MapScene {
             if (reflections)
                 reflect.encode(encoder, images.reflect, images.write);
             const bool shaded = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
-            reflect.source(outputSlot).store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight},
-                                             !shaded || !reflections);
+            reflection.source.store(packet.camera, uniforms.reserved[1].x, {viewWidth, viewHeight}, !shaded || !reflections);
         }
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
@@ -1712,7 +1748,8 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& items = impl_->display.items;
     if (index >= items.size())
         return 0;
-    return webgpu::targetBytes(items[index].shape, impl_->camera.samples) + items[index].scene.temporal.bytes;
+    return webgpu::targetBytes(items[index].shape, impl_->camera.samples, impl_->reflect.ready()) +
+           items[index].scene.temporal.bytes;
 }
 void Pipeline::chargeTemporal(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
