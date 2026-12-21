@@ -55,13 +55,13 @@ The smaller viewport reduces scene shading. Shadow maps, resolve, display and HU
 
 Leave `q.temporalHistory` at `TemporalHistory::automatic` to let each player choose at creation and resize. Windows checks local video memory. WebGPU exposes storage limits and no free-memory counter. Both apply a 256 MiB window budget for this pair and check each target against the combined target budget. If the larger grid cannot fit, the player selects `shared`. To force the smaller tier, insert `q.temporalHistory = engine::gpu::TemporalHistory::output;` just before creating the Pipeline. Reduce the output size or target count if the smaller pair also exceeds the budget.
 
-A smaller scene can lower the cost of shading. The final filter still reads full-size history, so a lower setting can take longer. Check [both players in motion](progress.md#measure-temporal-detail) before choosing a scale.
+The final filter still reads full-size history. In [the game tests](progress.md#full-size-timing), both tiers sometimes took longer at 67% than at native in Chromium. On Windows the larger history raised CPU time in District. Check your busiest view on both players before choosing a scale.
 
 Create the Pipeline at load. Keep the loading screen up until the first frame completes.
 
 ## Limits
 
-The filter is experimental. The finer history helps with thin wires and lights, but a bright edge can still flash. The smaller history loses more detail. At half scale narrow slats can disappear and at either reduced scale a still view can look different from native. Using four scene samples with the stock filter can cause flashes at the border.
+The filter is experimental. Native keeps more of a moving jacket’s stripes and the grain of stone. At 67% watch the antenna and wheel in the yard for visible steps. The finer history helps with thin wires and lights, but a bright edge can still flash. The smaller history loses more detail. At half scale narrow slats can disappear and at either reduced scale a still view can look different from native. Using four scene samples with the stock filter can cause flashes at the border.
 
 Use photometric raster on Windows D3D12 or hardware WebGPU. The [starter check](../examples/starter/README.md#check-the-combined-effects) combines ambient occlusion, screen reflections and fog tiles with a scaled view. The atmosphere also accepts a scaled camera. Their usual mutual exclusions still apply. Keep tracing off. The tracing path lacks the scaled raster depth and motion inputs this filter needs. [Custom resolves and fields](fields.md) supply their own final pixel program. Use `TemporalScale::off` with any of these paths, even at native size. See [which features work together](game-api.md#which-features-work-together). Neither player needs a vendor runtime.
 

@@ -4,7 +4,7 @@
 
 ## Measure temporal detail
 
-20 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Predeclared budgets](engineering/temporal-quality.md) · [Earlier results](#shared-temporal-reconstruction)
+20–21 December 2026 · Rendering P1.4 and P4.1 · [Player guide](lighting-motion.md) · [Predeclared budgets](engineering/temporal-quality.md) · [Earlier results](#shared-temporal-reconstruction)
 
 Start from `e1c7dca`. The [test-only AMD FSR 2.2.1 adapter](../examples/kit-check/README.md#amd-fsr-221-reference-on-windows) at `e74fe4a` used the unchanged 320 × 180 chart and first-party grader. The Direct3D 12 RTX 4090 run dispatched 12 sequences and matched all 246 prior controls byte for byte. Our motion is previous minus current UV without jitter. Convert to active pixels, scale jitter to the active size and encode orthographic D32 as perspective device depth at the same axial distance. The chart retains its orthographic rasterization. The perspective model uses the nominal 0.8 radian field of view. No new convention in the renderer.
 
@@ -61,15 +61,50 @@ At 2560 × 1440 the larger pair needs 294,912,000 bytes. It exceeds the 256 MiB 
 
 Independent review of `119e377` found a new dotted trail below the antenna shadow in District and holes in the shadow by the yard wheel. A thin cast shadow could seed a persistent ridge. Its motion belongs to the caster, but the history follows the stationary receiver. Retain the current ridge observation and require a distinct supporting depth before carrying detail through a miss. This uses the existing surface match tolerance and leaves the filtering weights and the two earlier reveal and slat decisions alone.
 
-On both original players the yard at tick 140 changed red from 63 to 138 at (1024,751) at native and 62 to 132 at (1019,768) at 67%. District at 127 changed 110 to 61 at (755,953) and 110 to 65 at (753,956). Over ticks 60–149, measure positive red error in the yard rectangle [984,1028) × [750,775) and negative error in District [738,781) × [949,1003). Include centres whose 7 × 7 stock red range spans at most two codes. The peaks were 75 / 83 and 53 / 56 codes. The Windows correction returned all four peaks to one, as did the D3D12 reference. This local comparison isolates the regression. It cannot certify moving shadows elsewhere.
+On both original players the yard at tick 140 changed red from 63 to 138 at (1024,751) at native and 62 to 132 at (1019,768) at 67%. District at 127 changed 110 to 61 at (755,953) and 110 to 65 at (753,956). Over ticks 60–149, measure positive red error in the yard rectangle [984,1028) × [750,775) and negative error in District [738,781) × [949,1003). Include centres whose 7 × 7 stock red range spans at most two codes. The peaks were 75 / 83 and 53 / 56 codes. On `e70fb6c` both players returned all four peaks to one, as did the D3D12 reference. This local comparison isolates the regression. It cannot certify moving shadows elsewhere.
 
 Against the prior finer grid, eight chart readings improved and 56 worsened on D3D12, nine improved and 55 worsened on WebGPU. Native turning-sun contrast at one sample fell from 60.66% to 60.59%. Four-sample 67% lost counts rose from 9,258 by 25 on Windows and 24 in Chromium. No previously met limit or reference comparison changed to a miss. The one-sample pan figures above stayed unchanged. Retain the correction for the visible shadow failure with all original gates still in force.
+
+### The three games
+
+At 1920 × 1080 High with fixed exposure, both players recorded ticks 60–149 in Meridian, District and the starter yard. The corrected builds matched 1,260 archived lighting and sampling controls byte for byte. All 720 full-size wire images matched `119e377`. Both players repeated the 1440p fallback with 48 exact matches. Independent inspection used shuffled full-size frame pairs and samples from decoded 60 Hz clips.
+
+- Meridian keeps the orange ring and cyan arc separate. Native retains more stone grain. At 67% the antenna and helmet have visible steps. FSR native has slightly clearer stone, but its 67% image shows coloured flecks near the antenna.
+- In District, measure the 95th minus 5th percentile of Rec. 709 weighted display codes over 90 × 20 pixels at (905,790). At ticks 126 and 127 the jacket gives 83.67 → 82.81 on stock, 93.30 → 93.65 native and 75.62 → 75.83 at 67% on both APIs. FSR gives 97.01 → 97.07 at native and 78.75 → 77.83 at 67%. The output-sized fallback gives 77.46 → 77.26 at native and 58.79 → 59.22 at 67%. The highlight moves even when the contrast stays similar.
+- The yard wheel keeps a small moving glint. The shadow no longer shows those holes. At 67% steps remain on the small blue antenna tip and around the wheel.
+
+Comparing native and 67% on the two players at ticks 60, 82, 126, 127, 140, 141, 145 and 149 without indirect light, peak absolute channel differences reached 8 / 27 in Meridian, 12 / 20 in District and 35 / 37 in the yard. These are sampled peaks. Keep cross-player parity open. The forced output-sized replay also matched its 1,260 archived controls. All 76 final clips across both players and policies decoded to 90 frames at 1920 × 1080.
+
+The moving indirect-light comparison still fails the four-code contact test. At native / 67% with the larger history the Windows peaks on the fixed 8 × 8 tiles reached 10.11 / 10.00 in Meridian, 60.02 / 60.08 in District and 51.41 / 51.06 in the yard. The direct Meridian control steps by two, above the one-code stability allowance. Searching tiles with stable direct lighting still found 10.45 / 10.11 there. In the yard every one of the 89 adjacent pairs has a stable tile over four. The output-sized replay also misses all three games. Keep these separate from the corrected flat-ground shadows with indirect light off.
+
+### Allocations
+
+A second Release build intercepted C++ allocation on the game thread, separately for the whole draw and the renderer calls inside it. All 60 probes across both policies and players counted calls on every one of their 360 measured ticks. Existing code already allocates on stock. Neither tier increased the count or bytes on any tick. The only difference was one moving Meridian tick at 67%, down 13,164 bytes on Windows and 8,776 in Chromium. The absolute zero-allocation requirement still fails. These counts exclude direct malloc, other threads, browser and driver internals.
+
+### Full-size timing
+
+On `e70fb6c`, measure 1920 × 1080 High on the GeForce RTX 4090, driver 616.92 and Chromium 160.0.8195.19. Hold and move in Meridian and District, then move in the yard. Capture tick 60 separately on the timing path. For each of three repeats, warm 60 ticks and measure the next 360. Reverse the middle order. The 384 runs including controls and indirect lighting had zero GPU frames over 16.67 ms in 138,240 measured frames. This excludes capture and presentation pacing.
+
+Each entry gives the median / worst difference between paired run medians in ms and the number of pairs meeting the limit. Compare native GPU and both CPU columns with stock. Compare 67% GPU with native on the same tier. The native GPU cap is +0.50 ms for output history and +1.50 ms for twice-resolution history. The 67% GPU difference must be negative. Both CPU caps are +0.10 ms.
+
+| History | Player | Native GPU | 67% GPU | Native CPU | 67% CPU |
+|---|---|---:|---:|---:|---:|
+| Output | D3D12 | +0.0686 / +0.0906 · 15/15 | −0.2335 / −0.1382 · 15/15 | +0.0036 / +0.4382 · 12/15 | −0.0211 / +0.1787 · 14/15 |
+| Output | WebGPU | +0.0637 / +0.3617 · 15/15 | −0.2261 / +0.0699 · 13/15 | 0 / +0.3000 · 13/15 | 0 / +0.1000 · 13/15 |
+| Twice | D3D12 | +0.2463 / +0.2601 · 15/15 | −0.2324 / −0.1393 · 15/15 | +0.0211 / +0.3455 · 9/15 | −0.0101 / +0.2003 · 14/15 |
+| Twice | WebGPU | +0.2048 / +0.2732 · 15/15 | −0.2225 / +0.0240 · 13/15 | 0 / +0.0500 · 15/15 | 0 / +0.1000 · 15/15 |
+
+District missed the native CPU limit in all six Windows repeats with larger history. The counter includes synchronous target waits. On WebGPU, two smaller-history 67% CPU differences were 0.10000000000000009 ms. Both count as misses under the unchanged comparison but are indistinguishable from the limit at browser precision. At 67%, both tiers sometimes cost more GPU time than native in Chromium. The larger history missed in District on both routes, the smaller one in still District and the moving yard. GPU clock polls spaced 250–268 ms apart cannot identify the cause on an individual tick.
+
+Prepare history at load. Without indirect light the first Windows tick through submission took 10.96–58.26 ms across these tiers. Browser game creation through first GPU completion took 2.71–6.47 s. These intervals include game work and differ in scope. Under each policy, Chromium still created a buffer or texture in 81 of 5,400 measured native frames and as many at 67%. Separate timestamp resources are excluded. Both tiers missed the full cost requirements. With indirect light, only two to five of 15 pairs per tier, player and scale met the added median GPU limit of 0.60 ms still or 1.00 ms moving.
 
 ### Combined effects in the starter
 
 At `119e377` run the [combined check](../examples/starter/README.md#check-the-combined-effects) and [scaled options and exposure checks](../examples/kit-check/README.md). After 60 frames on each player the starter reported `supersampled` at 858 × 483 into 1280 × 720, four cascades, automatic exposure, ambient occlusion, screen reflections and fog tiles. Receiver history stayed off. Only 12 pixels of 921,600 differed by over two codes between players, worst nine at (680,520). The lamp poles still have steps.
 
 The 67% options check passed 30 allowed configurations, four expected refusals and five diffuse modes on each API. Removing occlusion from the pair changed 15,474 / 15,488 pixels. Removing reflections changed 36,942 on each. With both, 52 pixels differed by over two codes between APIs, peak 16 at (552,197). Reflections alone reached 22 codes at (547,453). The crease still shows speckles and a streak under the ball. The sky at one and four samples matched within one code, at EV100 1.376 and 1.374. The full exposure test agreed to 0.0001 EV. All 321 images per player without reconstruction matched the earlier composition run byte for byte. These comparisons establish activation. Offscreen reflections and motion quality remain open.
+
+Repeating on `e70fb6c` after the shadow correction kept all 321 unscaled captures and both atmosphere controls per player byte-identical. The starter now differs by over two codes in four pixels with a peak of three at (733,241). Removing occlusion or reflections changed 15,603 / 15,607 or 36,946 / 36,946 pixels respectively. The pair still peaks at 16 codes and now has 53 pixels above two. The worst crease peak across nine controls fell to 18. Inspecting the reflection at x420–515 and y408–437, dark spots over eight green codes below their four neighbours two pixels away fell from 67 to zero in the combined picture. This is a local observation made after inspection. Streaks below the ball and isolated flecks persist.
 
 ### P4.1 receiver withdrawal
 
@@ -85,7 +120,8 @@ At the ceiling panel (1290,201), frame 053, all nine current inputs and depths m
 | A · clamp channels independently with indirect light | 8 | 93 | 29 | 36 | 19 | 6 | 0 |
 | B · A without receiver reuse and rotation | 9 | 80 | 28 | 36 | 19 | 7 | 0 |
 | Integrated output-sized history | 9 | 80 | 28 | 36 | 19 | 7 | 0 |
-| Integrated twice-resolution history | 7 | 81 | 13 | 17 | 11 | 7 | 0 |
+| Integrated twice-resolution history before the shadow correction | 7 | 81 | 13 | 17 | 11 | 7 | 0 |
+| Twice-resolution history after the correction | 7 | 81 | 9 | 17 | 11 | 6 | 0 |
 
 Both variations failed. A still had a 143-code cross-player difference at frame 007, B had 139 at frame 016. Both kept the same 124 GI-off PNGs on each player. Withdraw the receiver cache and its 4,456,448 bytes, report `receiverHistory = false` and keep indirect light off by default. The image resolve itself can still change a contact. Use single sampling for the retained comparison.
 
@@ -99,7 +135,7 @@ On `569cadf` both players repeated the same shared diffuse route with each histo
 | Output-sized history and B | 1 | 15 | 25 | 36 | 19 | 3 |
 | Twice-resolution history | 2 | 14 | 4 | 4 | 5 | 4 |
 
-The finer history reduced the first still pair to 1/1/2/2/2/1. Both players now give RGB 51/67/51 at the reported panel point. Elsewhere the same techniques still diverge. The finer history peaks at 74 codes at (1284,248) on frame 055 and the output-sized one at 139 at (856,202) on frame 016. Of 97 front frames, three and nine respectively contain a panel difference above 50, down from 37. Reopen with matching coverage and surface identity through partial pixels. Do not retain the earlier moving-receiver gains at the expense of still holds.
+The finer history reduced the first still pair to 1/1/2/2/2/1. Repeating the four runs on `e70fb6c` after the moving-shadow correction gave 1/1/2/2/2/3. It reduced the worst full-route sphere and sill steps from 13 and 7 to 9 and 6. The unchanged-pose table above, all output-sized images and all 2,992 state files matched the preceding run. Static and negative controls passed again. The larger history now matches 99 of 748 earlier PNGs per player. At the ceiling on frame 073 a five-pixel sliver at (1408,145) has disappeared. The earlier single-sample control also lacks it. Both players now give RGB 51/67/51 at the reported panel point. Elsewhere the same techniques still diverge. The finer history peaks at 74 codes at (1284,248) on frame 055 and the output-sized one at 139 at (856,202) on frame 016. Of 97 front frames, three and nine respectively contain a panel difference above 50, down from 37. Reopen with matching coverage and surface identity through partial pixels. Do not retain the earlier moving-receiver gains at the expense of still holds.
 
 ## Programmable pixels and field passes
 
