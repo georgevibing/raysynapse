@@ -10,6 +10,8 @@
 
 **Outcome.** Stable detail is open on antennae and window gaps. Reflections close at these settings on the matched comparison. The corrected roll brings the original 13 of 14 comparisons to 14 of 14 against FidelityFX SSSR after narrowing the native path. The 28 matched chart checks against FSR 2.2.1 do not test the lost detail in the street. Four samples, 50%, the shallow view without a visible floor, allocation, pass count and timing still have their original limits.
 
+**Owner viewing.** On 21 December 2026 the owner watched the clips and accepted the picture. Stable detail closes at these settings. The antennae and window gaps below remain measured losses to FSR 2.2.1 and stay as stretch targets. No measurement, default or production limit changed.
+
 ### One attempt and the restored image
 
 **Same shot first.** Replayed the existing FSR 2.2.1 host for 300 ticks per stopped or walking camera. The first 120 District frames load the level, ahead of the comparison. The matched walking sequences agree with the 90 earlier reference frames per setting. The separate turn, gate route and lens do not have equivalent vendor cameras. For those use the older player or turn the feature off. A still camera on the animated lamp is a match at that lamp only. A difference in the number of bright pixels cannot distinguish a reflected light from a flash. The independent review compared the same surfaces on adjacent full-size images. It predicts what to watch at 60 Hz. It cannot certify human viewing.
