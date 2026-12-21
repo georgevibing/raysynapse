@@ -20,8 +20,8 @@
 | D3D12 debug layer through all switches | 0 messages |
 | [Reflection scenes](../examples/kit-check/README.md#screen-space-reflections), 194 graded rows per player | All equal to the previous build, with the same earlier misses |
 | [Feature pairs](../examples/kit-check/README.md#raster-options) | 33 allowed and 1 refused on each player |
-| High GPU median, D3D12 | 0.565 → 0.750 ms |
-| First switch to High, CPU | 6.4 → 13.9 ms |
+| High GPU median, D3D12, four alternating runs each on a quiet GPU | 0.519–0.560 → 0.751–0.755 ms |
+| First switch to High, CPU, same runs | 5.5–6.4 → 6.1–6.7 ms |
 | Window images | 41.47 → 69.24 MB on every tier |
 | Built browser player, uncompressed | 7.71 → 7.92 MB |
 
