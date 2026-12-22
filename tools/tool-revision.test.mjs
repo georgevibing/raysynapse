@@ -21,10 +21,10 @@ test('C++, Node and browser tool-revision constants agree and match package.json
   assert.match(verified, /^raysynapse \d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);
 });
 
-test('packs can be written without installed packages', () => {
+test('packs can be written and levels read without installed packages', () => {
   const folder = mkdtempSync(join(tmpdir(), 'pack-writers-'));
   try {
-    const writers = ['engine/assets/pack.mjs', 'engine/animation/pack.mjs'], seen = new Set();
+    const writers = ['engine/assets/pack.mjs', 'engine/animation/pack.mjs', 'engine/animation/level.mjs'], seen = new Set();
     const copy = (file) => {
       if (seen.has(file)) return;
       seen.add(file);
