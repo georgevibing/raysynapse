@@ -33,7 +33,8 @@ namespace engine::stage {
 inline constexpr std::string_view kLevelMagic = "LEVEL001";
 inline constexpr std::uint32_t kLevelVersion = 1;
 namespace LevelFeature {
-inline constexpr std::uint32_t knownMask = 0; // No optional capability needs a feature bit yet.
+inline constexpr std::uint32_t sharedTextures = 1u << 0; // The level holds the textures of its models, each once.
+inline constexpr std::uint32_t knownMask = sharedTextures;
 }
 namespace LevelExtensionFlag {
 inline constexpr std::uint32_t required = 1u << 0, knownMask = 1u << 0;
@@ -41,7 +42,8 @@ inline constexpr std::uint32_t required = 1u << 0, knownMask = 1u << 0;
 // What a level may hold. A larger value is refused as damage before anything is allocated.
 struct LevelLimits {
     static constexpr std::uint32_t name = 256, text = 4096, toolRevision = 128, models = 4096,
-                                   packBytes = 1u << 30, lights = 65536, cameras = 4096, nodes = 1u << 20,
+                                   packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20,
+                                   modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20,
                                    properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS,
                                    extensions = 64, extensionBytes = 64u << 20;
 };
@@ -104,7 +106,8 @@ struct LevelNode {
 
 struct LevelModel {
     std::string name;
-    std::vector<std::byte> pack; // A SCENE002 pack, as Stage::load takes it.
+    std::vector<std::byte> pack; // A SCENE002 pack. Load it with LevelFile::scene, which adds the textures.
+    std::vector<std::uint32_t> textures; // In LevelFile::textures, one for each texture of the pack, or empty.
 };
 
 struct LevelInfo {
@@ -115,10 +118,26 @@ struct LevelInfo {
 struct LevelFile {
     std::string name;
     std::vector<LevelModel> models;
+    std::vector<render::Texture> textures; // Each once, whatever number of models use it.
     std::vector<LevelLight> lights;
     std::vector<LevelCamera> cameras;
     std::vector<LevelNode> nodes;
     LevelInfo info;
+
+    // One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
+    [[nodiscard]] render::Scene scene(std::size_t model) const {
+        const auto& source = models.at(model);
+        auto out = assets::loadScene(source.pack, {.sourceName = source.name});
+        if (source.textures.empty())
+            return out;
+        if (out.textures.size() != source.textures.size())
+            throw std::runtime_error("The model " + source.name + " names " + std::to_string(source.textures.size()) +
+                                     " textures and its pack has " + std::to_string(out.textures.size()) +
+                                     ". Import the level again from its .glb");
+        for (std::size_t i = 0; i < out.textures.size(); ++i)
+            out.textures[i] = textures.at(source.textures[i]);
+        return out;
+    }
 
     // The first node with this name, or null.
     [[nodiscard]] const LevelNode* node(std::string_view nodeName) const noexcept {
@@ -169,6 +188,12 @@ class Reader {
         if (text.find('\0') != text.npos)
             fail(std::string(what) + " holds a NUL");
         return text;
+    }
+    void read(void* to, std::uint32_t n) {
+        need(n);
+        if (n)
+            std::memcpy(to, bytes.data() + at, n);
+        at += n;
     }
     std::vector<std::byte> blob(std::uint32_t n) {
         need(n);
@@ -256,6 +281,33 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
         if (!length)
             in.fail("the model " + model.name + " is empty");
         model.pack = in.blob(length);
+    }
+    if (out.info.requiredFeatures & LevelFeature::sharedTextures) {
+        const auto textures = in.count(L.textures, "texture");
+        in.need(std::uint64_t(textures) * 24);
+        out.textures.resize(textures);
+        for (auto& texture : out.textures) {
+            texture.name = in.string(L.text, "a texture name");
+            texture.width = in.scalar<std::uint32_t>();
+            texture.height = in.scalar<std::uint32_t>();
+            texture.levels = in.scalar<std::uint32_t>();
+            texture.format = render::Format(in.scalar<std::uint32_t>());
+            const auto length = in.count(L.textureBytes, "texture byte");
+            in.need(length);
+            texture.bytes.resize(length);
+            in.read(texture.bytes.data(), length);
+            try {
+                (void)render::map_detail::charge(texture); // Checks the size, the format and the mip bytes.
+            } catch (const std::invalid_argument&) {
+                in.fail("the texture " + texture.name + " has a size, format or byte count a texture cannot have");
+            }
+        }
+        for (auto& model : out.models) {
+            model.textures.resize(in.count(L.modelTextures, "model texture"));
+            for (auto& index : model.textures)
+                if ((index = in.scalar<std::uint32_t>()) >= textures)
+                    in.fail("the model " + model.name + " uses texture " + std::to_string(index) + ", which the level does not have");
+        }
     }
     const auto lights = in.count(L.lights, "light");
     in.need(std::uint64_t(lights) * 36);
@@ -495,7 +547,7 @@ class Level {
         try {
             for (std::uint32_t done = 0; next_ < file_.models.size() && done < models; ++next_, ++done) {
                 const auto& model = file_.models[next_];
-                models_.push_back(stage.load(model.pack, model.name));
+                models_.push_back(stage.load(file_.scene(next_), model.name));
                 for (std::size_t i = 0; i < file_.nodes.size(); ++i)
                     if (file_.nodes[i].model == std::int32_t(next_)) {
                         objects_[i] = stage.spawn(models_.back(), file_.nodes[i].world);

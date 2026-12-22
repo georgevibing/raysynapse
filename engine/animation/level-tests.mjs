@@ -322,6 +322,76 @@ test('acceptance 3: a required unknown extension, a skinned mesh, an invalid spo
   await refusal(missing, 'missing', /"Crate\.001" uses mesh 9, which the file does not have/);
 });
 
+// Meshes of one stone material: the image is in the file and on the stage once, whatever the count.
+async function stones(file, meshes, side = 64) {
+  const { PNG } = (await import('pngjs')).default;
+  const doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene('Stones'), next = random(7);
+  const image = (seed) => {
+    const png = new PNG({ width: side, height: side });
+    for (let i = 0; i < png.data.length; ++i) png.data[i] = i % 4 === 3 ? 255 : (next() * 255 + seed) & 255;
+    return new Uint8Array(PNG.sync.write(png));
+  };
+  const texture = (name, seed) => doc.createTexture(name).setImage(image(seed)).setMimeType('image/png');
+  const material = doc.createMaterial('Stone').setBaseColorTexture(texture('StoneColour', 1)).setNormalTexture(texture('StoneNormal', 2));
+  for (let i = 0; i < meshes; ++i) {
+    const at = (type, array) => doc.createAccessor().setType(type).setArray(new Float32Array(array)).setBuffer(buffer);
+    const shape = doc.createMesh(`Block${i}`).addPrimitive(doc.createPrimitive().setMaterial(material)
+      .setAttribute('POSITION', at('VEC3', [0, 0, 0, 1 + i, 0, 0, 0, 1, 0])).setAttribute('NORMAL', at('VEC3', [0, 0, 1, 0, 0, 1, 0, 0, 1]))
+      .setAttribute('TEXCOORD_0', at('VEC2', [0, 0, 1, 0, 0, 1])));
+    scene.addChild(doc.createNode(`Block${i}`).setMesh(shape));
+  }
+  await new NodeIO().write(file, doc);
+}
+
+test('textures that meshes share are stored once', async (t) => {
+  const dir = folder(t), sizes = [];
+  let full = 0;
+  for (const meshes of [1, 8]) {
+    const glb = join(dir, `${meshes}.glb`), out = join(dir, `${meshes}.level`);
+    await stones(glb, meshes);
+    const result = await importLevel(glb, out), level = decodeLevel(readFileSync(out), out);
+    sizes.push(result.bytes);
+    assert.deepEqual(result.textures.map((x) => x.name), ['StoneColour', 'StoneNormal']);
+    assert.deepEqual([level.requiredFeatures, level.textures.length, level.models.length], [1, 2, meshes]);
+    for (const model of level.models) assert.deepEqual(model.textures, [0, 1]);
+    full = result.textures.reduce((sum, x) => sum + x.bytes, 0);
+    assert.ok(result.bytes > full, 'The images are in the file at full size');
+    assert.match(levelReport('levels/x.glb', result).join('\n'), /2 textures, 0\.0 MiB/);
+    assert.deepEqual(writeLevel(level, { toolRevision: level.toolRevision }), readFileSync(out));
+    if (dumper) {
+      const dump = execFileSync(dumper, ['--dump', out], { encoding: 'utf8' });
+      assert.match(dump, new RegExp(`^models ${meshes}\r?$`, 'm'));
+      assert.match(dump, new RegExp(`^textureBytes ${full}\r?$`, 'm'), 'The stage holds each image once');
+    }
+  }
+  assert.ok(sizes[1] - sizes[0] < full / 2, `Seven more meshes add ${sizes[1] - sizes[0]} bytes, less than one copy of the ${full} bytes of images`);
+
+  const bytes = readFileSync(join(dir, '8.level')), level = decodeLevel(bytes);
+  assert.throws(() => decodeLevel(bytes.subarray(0, bytes.length - 4000), 'x.level'), LevelError);
+  const outside = structuredClone(level.models.map(({ name, textures }) => ({ name, textures })));
+  outside[3].textures[0] = 9;
+  assert.throws(() => writeLevel({ ...level, models: level.models.map((m, i) => ({ ...m, textures: outside[i].textures })) }), /uses a texture the level does not have/);
+  const square = { ...level, textures: level.textures.map((x, i) => (i ? x : { ...x, width: 65 })) };
+  assert.throws(() => decodeLevel(writeLevel(square), 'x.level'), /StoneColour has a size, format or byte count/);
+  if (dumper) {
+    writeFileSync(join(dir, 'bad.level'), writeLevel(square));
+    const run = () => execFileSync(dumper, ['--dump', join(dir, 'bad.level')], { encoding: 'utf8', stdio: 'pipe' });
+    assert.throws(run, (e) => /StoneColour has a size, format or byte count/.test(e.stderr));
+  }
+});
+
+test('a level takes the texture setting of models', async (t) => {
+  const { basisTestSkipReason } = await import('../assets/basis.mjs');
+  const skip = basisTestSkipReason('encoder');
+  if (skip) return t.skip(skip);
+  const dir = folder(t), glb = join(dir, 'a.glb'), out = join(dir, 'a.level');
+  await stones(glb, 2);
+  const fast = await importLevel(glb, out, { textures: 'fast' }), small = await importLevel(glb, out, { textures: 'compressed' });
+  assert.deepEqual(small.textures.map((x) => x.format), [10, 9], 'sRGB colour and linear normals, compressed');
+  assert.ok(small.textures[0].bytes < fast.textures[0].bytes / 3.5);
+  await assert.rejects(importLevel(glb, out, { textures: 'tiny' }), /tiny/);
+});
+
 test('the level file refuses newer versions, unknown features and damage by name, and round trips exactly', () => {
   const level = {
     name: 'Tiny', models: [{ name: 'M', pack: Buffer.from('SCENE002 not read here') }],

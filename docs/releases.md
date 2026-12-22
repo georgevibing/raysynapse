@@ -49,7 +49,7 @@ Every compiled asset written by RaySynapse identifies itself with a **magic sign
 | Material library (`.materials.json`) | `engine.materials.v2` | `engine.materials.v1` | `"format"`, `"version"`, `"requiredFeatures"` string array, `"toolRevision"`, optional per-material `"extensions"` | `node engine/materials/from-gltf.mjs <source.glb> <out.materials.json> <project> <scene>` |
 | Material snapshot | `engine.material-snapshot.v2` | `engine.material-snapshot.v1` | `"format"`, `"version"`, `"requiredFeatures"` string array, `"toolRevision"`, optional per-material `"extensions"` | Re-export snapshot with matching renderer or reload original pack |
 | Baked environment atlas | `RSE2` (v2) | `RSE1` (v1) | 4-byte magic, `uint32 version`, `uint32 requiredFeatures`, `uint32 headerFlags`, `width`, `height`, CRC-32, UTF-8 `toolRevision` | Rebake from source radiance with `engine::materials::bakeEnvironment` |
-| Level (`.level`) | `LEVEL001` (v1) | None (new in this release) | 8-byte magic, `uint32 version`, `uint32 requiredFeatures`, `uint32 headerFlags`, UTF-8 `toolRevision`, embedded `SCENE002` models, TLV `extensions` after the nodes | `node engine/animation/level.mjs <level.glb> <out.level>` (or `./dev build` in a game) |
+| Level (`.level`) | `LEVEL001` (v1) | None (new in this release) | 8-byte magic, `uint32 version`, `uint32 requiredFeatures`, `uint32 headerFlags`, UTF-8 `toolRevision`, embedded `SCENE002` models, their textures once when feature bit 0 (`sharedTextures`) is set, TLV `extensions` after the nodes | `node engine/animation/level.mjs <level.glb> <out.level>` (or `./dev build` in a game) |
 
 ### What stays stable within 0.x
 

@@ -3,12 +3,17 @@
 // share a mesh become placements of one model, which the game loads once and draws as copies.
 // Lights, cameras and the custom properties of every node are kept. The file is read by
 // engine/stage/level.hpp. Games and tools import through this file and print the same report.
-//   node engine/animation/level.mjs level.glb out/level.level
+//   node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed]
 //
 // The level file, little-endian. Strings are a uint32 byte length and UTF-8 bytes.
 //   char[8] "LEVEL001", uint32 version 1, uint32 requiredFeatures, uint32 headerFlags 0,
 //   string toolRevision, string name
 //   uint32 models     { string name, uint32 byteLength, byte pack[byteLength] }   SCENE002 packs
+//   with feature bit 0 (sharedTextures) only:
+//   uint32 textures   { string name, uint32 width, uint32 height, uint32 levels, uint32 format,
+//                       uint32 byteLength, byte mips[byteLength] }
+//                     then for each model uint32 count { uint32 texture }: the textures of its pack in
+//                     order. The pack holds one texel in the place of each.
 //   uint32 lights     { string name, uint32 type, float colour[3], float intensity, float range,
 //                       float innerCone, float outerCone }   type 0 directional, 1 point, 2 spot
 //   uint32 cameras    { string name, uint32 type, float yfov, float aspect, float znear, float zfar,
@@ -20,16 +25,18 @@
 //   uint32 extensions { char tag[4], uint32 version, uint32 flags, uint32 byteLength, payload }
 // Units are those of KHR_lights_punctual and glTF: metres, radians, lux for a directional light
 // and candela for point and spot lights. Matrices are column-major. -1 means none.
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { FORMAT, formatByteSize } from '../assets/textures.mjs';
 import { TOOL_REVISION } from '../assets/tool-revision.mjs';
 import { ImportError, NOTES, advise, foresee } from './model-report.mjs';
 
 export const LEVEL_MAGIC = 'LEVEL001';
 export const LEVEL_VERSION = 1;
-export const LEVEL_FEATURE = Object.freeze({ none: 0, knownMask: 0 });
+export const LEVEL_FEATURE = Object.freeze({ none: 0, sharedTextures: 1 << 0, knownMask: 1 << 0 });
 export const LEVEL_EXTENSION_FLAG = Object.freeze({ none: 0, required: 1 << 0, knownMask: 1 << 0 });
 export const LIGHT_TYPE = Object.freeze({ directional: 0, point: 1, spot: 2 });
 export const CAMERA_TYPE = Object.freeze({ perspective: 0, orthographic: 1 });
@@ -37,7 +44,7 @@ export const PROPERTY_TYPE = Object.freeze({ flag: 0, number: 1, text: 2, number
 // What the reader accepts. engine/stage/level.hpp holds the same numbers.
 export const LEVEL_LIMITS = Object.freeze({
   name: 256, text: 4096, toolRevision: 128, models: 4096, packBytes: 1 << 30, lights: 65536, cameras: 4096,
-  nodes: 1 << 20, properties: 256, numbers: 16, localLights: 4096, extensions: 64, extensionBytes: 64 << 20,
+  textures: 65536, textureBytes: 512 << 20, modelTextures: 4096, nodes: 1 << 20, properties: 256, numbers: 16, localLights: 4096, extensions: 64, extensionBytes: 64 << 20,
 });
 
 // A refusal that names what to fix. reason is one of: damaged, extension, skinned, spotCone,
@@ -93,7 +100,8 @@ class Writer {
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const f32 = (x) => Math.fround(x);
 
-// level: { name, models: [{ name, pack }], lights: [...], cameras: [...], nodes: [...], extensions: [] }
+// level: { name, models: [{ name, pack, textures }], textures: [...], lights: [...], cameras: [...], nodes: [...],
+//          extensions: [] }. Without textures every pack holds its own.
 export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatures = 0 } = {}) {
   const L = LEVEL_LIMITS, w = new Writer();
   const need = (ok, message) => {
@@ -101,7 +109,8 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
   };
   w.bytes(Buffer.from(LEVEL_MAGIC, 'ascii'));
   w.u32(LEVEL_VERSION);
-  w.u32(requiredFeatures);
+  const shared = level.textures ?? [];
+  w.u32(shared.length ? requiredFeatures | LEVEL_FEATURE.sharedTextures : requiredFeatures);
   w.u32(0);
   need(toolRevision.length >= 1, 'The tool revision is empty.');
   w.string(toolRevision, L.toolRevision, 'The tool revision');
@@ -113,6 +122,23 @@ export function writeLevel(level, { toolRevision = TOOL_REVISION, requiredFeatur
     need(model.pack.length > 0 && model.pack.length <= L.packBytes, `The model ${model.name} is empty or larger than 1 GiB.`);
     w.u32(model.pack.length);
     w.bytes(model.pack);
+  }
+  if (shared.length) {
+    need(shared.length <= L.textures, `A level holds at most ${L.textures} different textures.`);
+    w.u32(shared.length);
+    for (const t of shared) {
+      w.string(t.name, L.text, 'The texture name');
+      const bytes = t.mips.reduce((sum, mip) => sum + mip.byteLength, 0);
+      need(bytes <= L.textureBytes, `The texture ${t.name} is larger than 512 MiB.`);
+      for (const value of [t.width, t.height, t.mips.length, t.format, bytes]) w.u32(value);
+      for (const mip of t.mips) w.bytes(mip);
+    }
+    for (const model of level.models) {
+      const used = model.textures ?? [];
+      need(used.length <= L.modelTextures && used.every((i) => i >= 0 && i < shared.length), `The model ${model.name} uses a texture the level does not have.`);
+      w.u32(used.length);
+      for (const i of used) w.u32(i);
+    }
   }
   need(level.lights.length <= L.lights, `A level holds at most ${L.lights} lights.`);
   w.u32(level.lights.length);
@@ -220,6 +246,30 @@ export function decodeLevel(input, sourceName = 'level') {
     need(length);
     level.models.push({ name, pack: buf.subarray(p, p + length) });
     p += length;
+  }
+  if (requiredFeatures & LEVEL_FEATURE.sharedTextures) {
+    level.textures = [];
+    for (let i = 0, n = count(L.textures, 'texture'); i < n; ++i) {
+      const name = str(L.text, 'a texture name'), width = u32(), height = u32(), levels = u32(), format = u32();
+      const length = count(L.textureBytes, 'texture byte');
+      const known = Object.values(FORMAT).includes(format) && width >= 1 && height >= 1 && width <= 16384 && height <= 16384 &&
+        levels >= 1 && levels <= Math.floor(Math.log2(Math.max(width, height))) + 1 && (format < 3 || (width % 4 === 0 && height % 4 === 0));
+      if (!known || length !== formatByteSize(format, width, height, levels)) fail(`the texture ${name} has a size, format or byte count a texture cannot have`);
+      need(length);
+      const mips = [];
+      for (let k = 0; k < levels; ++k) {
+        const size = formatByteSize(format, Math.max(1, width >> k), Math.max(1, height >> k), 1);
+        mips.push(buf.subarray(p, p + size));
+        p += size;
+      }
+      level.textures.push({ name, width, height, format, mips });
+    }
+    for (const model of level.models)
+      model.textures = Array.from({ length: count(L.modelTextures, 'model texture') }, () => {
+        const i = u32();
+        if (i >= level.textures.length) fail(`the model ${model.name} uses texture ${i}, which the level does not have`);
+        return i;
+      });
   }
   const types = (table) => Object.fromEntries(Object.entries(table).map(([k, v]) => [v, k]));
   const lightTypes = types(LIGHT_TYPE), cameraTypes = types(CAMERA_TYPE), propertyTypes = types(PROPERTY_TYPE);
@@ -431,6 +481,15 @@ export async function importLevel(input, output, options = {}) {
 
   const work = mkdtempSync(join(tmpdir(), 'rs-level-'));
   const models = [];
+  // Every different texture once, whatever number of meshes use it. The packs keep one texel for each.
+  const textures = [], known = new Map(), textureCache = new Map();
+  const share = (texture) => {
+    const hash = createHash('sha256').update([texture.width, texture.height, texture.format].join());
+    for (const mip of texture.mips) hash.update(mip);
+    const key = hash.digest('hex');
+    if (!known.has(key)) known.set(key, textures.push(texture) - 1);
+    return known.get(key);
+  };
   try {
     for (const mesh of usedMeshes) {
       const k = meshes.indexOf(mesh);
@@ -454,13 +513,18 @@ export async function importLevel(input, output, options = {}) {
       const file = join(work, `${models.length}.glb`), pack = join(work, `${models.length}.pack`);
       writeFileSync(file, await io.writeBinary(copy));
       let result;
+      const used = [];
+      const storeTexture = (texture) => {
+        used.push(share(texture));
+        return { ...texture, width: 1, height: 1, format: FORMAT.rgba8, mips: [new Uint8Array(4)] };
+      };
       try {
-        result = await importModel(file, pack, modelOptions);
+        result = await importModel(file, pack, { ...modelOptions, textureCache, storeTexture });
       } catch (error) {
         const reason = String(error.message || error).split('\n')[0];
         throw new LevelError('mesh', `${shown}: the mesh "${name}" of ${users.slice(0, 3).join(', ')}${users.length > 3 ? ' and others' : ''} cannot be imported. ${reason}`, ...(error.steps ?? [advise(reason)]));
       }
-      models.push({ name, mesh, pack: readFileSync(pack), result, placements: 0, mirrored: 0, users });
+      models.push({ name, mesh, pack: readFileSync(pack), textures: used, result, placements: 0, mirrored: 0, users });
       for (const feature of result.leftOut ?? []) if (!leftOut.includes(feature)) leftOut.push(feature);
     }
   } finally {
@@ -513,13 +577,14 @@ export async function importLevel(input, output, options = {}) {
   if (suns.length > 1) notes.push(`It has ${suns.length} suns: ${suns.join(', ')}. The renderer draws one sun, so ${suns[0]} lights the level and the others are not shown.`);
   if (stillNodes.length) notes.push(`Animated objects stand where they are in the file: ${stillNodes.join(', ')}. Export moving things as models and animate them from your game.`);
 
-  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack }) => ({ name, pack })), lights, cameras, nodes };
+  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack, textures: used }) => ({ name, pack, textures: used })), textures, lights, cameras, nodes };
   const bytes = writeLevel(level);
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output + '.part', bytes);
   renameSync(output + '.part', output);
   return {
     bytes: bytes.length,
+    textures: textures.map((t) => ({ name: t.name, width: t.width, height: t.height, format: t.format, bytes: t.mips.reduce((sum, mip) => sum + mip.byteLength, 0) })),
     models: models.map((m) => ({ name: m.name, placements: m.placements, mirrored: m.mirrored, draws: m.result.draws, dropped: m.result.dropped ?? [], frozen: m.result.frozen })),
     lights: nodes.filter((n) => n.light >= 0).map((n) => ({ node: n.name, ...lights[n.light] })),
     cameras: nodes.filter((n) => n.camera >= 0).map((n) => ({ node: n.name, ...cameras[n.camera] })),
@@ -540,6 +605,10 @@ export function levelReport(name, result) {
     lines.push(`${name}: ${m.name}: ${m.placements} ${m.placements === 1 ? 'placement' : 'placements'}${m.mirrored ? ` (${m.mirrored} mirrored)` : ''}, ${m.draws} ${m.draws === 1 ? 'draw' : 'draws'} each`);
     for (const note of m.dropped) lines.push(`${name}: ${m.name}: ${note === 'shapes' ? 'Its shape keys were skipped. A level does not move them.' : NOTES[note] ?? note}`);
   }
+  if (result.textures?.length) {
+    const size = result.textures.reduce((sum, t) => sum + t.bytes, 0) / 2 ** 20;
+    lines.push(`${name}: ${result.textures.length} ${result.textures.length === 1 ? 'texture' : 'textures'}, ${size < 10 ? size.toFixed(1) : Math.round(size)} MiB`);
+  }
   for (const l of result.lights) {
     const unit = l.type === 'directional' ? 'lux' : 'cd';
     const shape = l.type === 'spot' ? `, cone ${degrees(l.inner)} to ${degrees(l.outer)}` : '';
@@ -555,6 +624,18 @@ export function levelReport(name, result) {
   return lines;
 }
 
+// The files and the texture setting of a command line, for this tool and the starter's.
+export function levelArguments(args) {
+  const files = [];
+  let textures = 'fast';
+  for (let i = 0; i < args.length; ++i) {
+    if (args[i] === '--textures') textures = args[++i];
+    else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else files.push(args[i]);
+  }
+  return { files, textures };
+}
+
 export function levelFailure(name, error) {
   if (error instanceof ImportError) return [`${name} was not imported. ${error.message}`, ...error.steps];
   const reason = String(error.message || error).split('\n')[0];
@@ -562,13 +643,13 @@ export function levelFailure(name, error) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [input, output, ...extra] = process.argv.slice(2);
+  const { files: [input, output, ...extra], textures } = levelArguments(process.argv.slice(2));
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level');
+    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed]');
     process.exit(2);
   }
   try {
-    const result = await importLevel(input, output);
+    const result = await importLevel(input, output, { textures });
     for (const line of levelReport(input, result)) console.log(line);
     console.log(`Wrote ${output}`);
   } catch (error) {

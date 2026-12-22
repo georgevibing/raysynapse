@@ -11,7 +11,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `enum class engine::stage::Skin { cpu, gpu }` — Where animated copies are posed. That needs the skinning shader (engine_stage_skinning in CMake) and Quality::skinning = stage.skinning() on the device.
 - `inline constexpr std::string_view engine::stage::kLevelMagic = "LEVEL001"` — The level file format. engine/animation/level.mjs writes it and describes every field.
 - `inline constexpr std::uint32_t engine::stage::kLevelVersion = 1`
-- `inline constexpr std::uint32_t engine::stage::LevelFeature::knownMask = 0` — No optional capability needs a feature bit yet.
+- `inline constexpr std::uint32_t engine::stage::LevelFeature::sharedTextures = 1u << 0` — The level holds the textures of its models, each once.
+- `inline constexpr std::uint32_t engine::stage::LevelFeature::knownMask = sharedTextures`
 - `inline constexpr std::uint32_t engine::stage::LevelExtensionFlag::required = 1u << 0, knownMask = 1u << 0`
 - `inline std::string engine::stage::level_detail::label(std::string_view source)`
 - `inline constexpr std::string_view engine::stage::level_detail::rebuild = "Import the level again from its .glb: node engine/animation/level.mjs <level.glb> <out.level>, or ./dev build in a game"`
@@ -142,7 +143,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `static constexpr std::uint32_t text = 4096`
 - `static constexpr std::uint32_t toolRevision = 128`
 - `static constexpr std::uint32_t models = 4096`
-- `static constexpr std::uint32_t packBytes = 1u << 30, lights = 65536, cameras = 4096, nodes = 1u << 20, properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS, extensions = 64, extensionBytes = 64u << 20`
+- `static constexpr std::uint32_t packBytes = 1u << 30, textures = 65536, textureBytes = 512u << 20, modelTextures = 4096, lights = 65536, cameras = 4096, nodes = 1u << 20, properties = 256, numbers = 16, localLights = render::lights::MAX_LIGHTS, extensions = 64, extensionBytes = 64u << 20`
 
 ### `engine::stage::LevelProperty` — A custom property of a node.
 - `enum class Type : std::uint32_t { flag, number, text, numbers }`
@@ -190,7 +191,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 
 ### `engine::stage::LevelModel`
 - `std::string name`
-- `std::vector<std::byte> pack` — A SCENE002 pack, as Stage::load takes it.
+- `std::vector<std::byte> pack` — A SCENE002 pack. Load it with LevelFile::scene, which adds the textures.
+- `std::vector<std::uint32_t> textures` — In LevelFile::textures, one for each texture of the pack, or empty.
 
 ### `engine::stage::LevelInfo`
 - `std::string magic`
@@ -203,10 +205,12 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 ### `engine::stage::LevelFile`
 - `std::string name`
 - `std::vector<LevelModel> models`
+- `std::vector<render::Texture> textures` — Each once, whatever number of models use it.
 - `std::vector<LevelLight> lights`
 - `std::vector<LevelCamera> cameras`
 - `std::vector<LevelNode> nodes`
 - `LevelInfo info`
+- `render::Scene scene(std::size_t model) const` — One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
 - `const LevelNode* node(std::string_view nodeName) const noexcept` — The first node with this name, or null.
 
 ### `engine::stage::level_detail::Reader`
@@ -216,6 +220,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `template <class T> T scalar()`
 - `std::uint32_t count(std::uint32_t limit, const char* what)`
 - `std::string string(std::uint32_t limit, const char* what)`
+- `void read(void* to, std::uint32_t n)`
 - `std::vector<std::byte> blob(std::uint32_t n)`
 - `glm::mat4 matrix()`
 - `void skip(std::uint32_t n)`

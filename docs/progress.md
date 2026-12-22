@@ -2,6 +2,32 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Store a level's shared images once
+
+22 December 2026 · Level importer and Stage · Windows 11, desktop CPU with 24 threads
+
+**Outcome.** A level whose meshes share materials imports faster, takes less disk space and less GPU memory. `--textures compressed` now works for levels, and the starter's packaged build compresses them as it does its models.
+
+**Cause.** The importer turned every mesh into a model of its own with its own copy of every image. A wall of 40 meshes with one stone material held that stone 40 times.
+
+**Change.** The file holds each different image once and a Stage gives equal images one texture. [How it works](engineering/how-it-works.md#levels-from-blender).
+
+**Method.** One generated level: 40 meshes, one material, a colour and a normal map of 1024 × 1024 noise. One import each, by the importer before and after.
+
+| | Before | After |
+|---|---|---|
+| Fast textures, file | 426.7 MiB | 10.7 MiB |
+| Fast textures, import | 8.9 s | 1.7 s |
+| Compressed textures, file | 106.7 MiB | 2.7 MiB |
+| Compressed textures, import | 776 s | 26 s |
+| Texture memory on the Stage, fast | 427 MiB | 10.7 MiB |
+
+The memory before is worked out from the size of the images. Noise compresses slowly, so real images import faster than this. The gain is the number of meshes that share an image.
+
+**Tests.** The importer and the C++ reader agree on a level of one mesh and of eight. A damaged list is refused by both with the name of the texture. A Stage holds, counts and sends an image once, keeps it until the last model leaves and leaves it alone when one model gets a new texture. The frozen level files still read the same.
+
+**Limits.** Images are shared when their bytes are equal. Two exports of one picture that differ by a pixel stay two.
+
 ## Skip hidden surfaces with your own shaders
 
 22 December 2026 · D3D12 camera pass · RTX 4090, Windows 11

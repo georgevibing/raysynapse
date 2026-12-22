@@ -329,7 +329,7 @@ int dump(const std::filesystem::path& path) {
     std::ostringstream out;
     out.precision(9);
     const auto stats = world.stats();
-    out << "models " << stats.models << "\nobjects " << stats.objects << '\n';
+    out << "models " << stats.models << "\nobjects " << stats.objects << "\ntextureBytes " << stats.textureBytes << '\n';
     for (std::size_t i = 0; i < level.nodes().size(); ++i) {
         const auto& node = level.nodes()[i];
         out << "node\t" << node.name << '\t' << node.parent << '\t' << node.model << '\t' << node.light << '\t' << node.camera << '\t';

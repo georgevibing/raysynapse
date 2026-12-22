@@ -13,7 +13,7 @@ A new starter project already has a level: `levels/yard.glb`, named by `"level":
 
 - **Units and axes.** Use metric units with a unit scale of 1, so 1 Blender unit is 1 metre. Leave **+Y Up** ticked on export. The player walks on the ground plane at height 0.
 - **Copies.** Duplicate with **Alt+D**. Linked duplicates share one mesh, which loads once and draws its copies together. **Shift+D** makes a separate mesh: another load and another draw.
-- **Materials.** Each extra material on a mesh adds a draw for all its copies.
+- **Materials.** Each extra material on a mesh adds a draw for all its copies. Meshes can share a material: its images are stored once.
 - **Transforms.** Moves, rotations, scale that differs per axis, parents and mirrored objects are kept. A mirrored linked duplicate stays a copy of the same model.
 - **Characters.** A level holds scenery. Export characters into `models/` and place them from your game. An animated object stands still where the file puts it.
 
@@ -85,7 +85,7 @@ bpy.ops.export_scene.gltf(filepath='levels/yard.glb', export_format='GLB', expor
 
 ### Check the report
 
-`./dev`, `./dev build` and `node engine/animation/level.mjs level.glb out.level` print what the level holds:
+`./dev`, `./dev build` and `node engine/animation/level.mjs level.glb out.level` print what the level holds, with one line for its textures if it has any:
 
 ```text
 levels/yard.glb imported as a level: 5 models, 21 placements, 6 lights, 2 cameras
@@ -113,12 +113,13 @@ for (const auto node : level.having("spawn")) { /* level.nodes()[node].position(
 level.clear(stage); // Removes the level's models and copies. Everything else on the stage stays.
 ```
 
-`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
 
 ## Cost
 
 - **Import.** Each mesh becomes one model, imported as a `models/` file would be. The starter's yard imports in about half a second.
-- **Memory.** The `Level` keeps the model packs so it can build again, about twice the packs.
+- **Textures.** Each different image is stored once in the file and once on the GPU, whatever number of meshes use it. `./dev package` compresses them as it does for models. With the tool add `--textures compressed`.
+- **Memory.** The `Level` keeps the model packs and textures so it can build again, about twice their size.
 - **Loading.** One `Stage::load` for each model and one spawn for each placement.
 - **Saving while the game runs.** The new level is built beside the old one, so the Stage's [budgets](stage.md#budgets) must hold both for a moment. The next build imports the changed level once more.
 - **Each frame.** One draw for each model and material while all its copies are on screen, a few more when culling splits the run or copies far away draw [fewer triangles](lod.md#models-on-a-stage). The point and spot lights cost a comparison while they do not change.

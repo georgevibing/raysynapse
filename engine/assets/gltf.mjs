@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { decodeJPEG, readGeometry, textureName } from './geometry.mjs';
 import { writePack } from './pack.mjs';
 import {
@@ -12,7 +13,9 @@ import {
 
 // Hooks operate on authored inputs. Additional images always follow material maps.
 export async function compileScene(input, output, options = {}) {
-  const { basisDirectory, extraTextures = [], prepareTextures, magic } = options;
+  // textureCache is a Map a caller shares between files, so an image they have in common is
+  // encoded once. storeTexture takes an encoded texture and returns the one the pack holds.
+  const { basisDirectory, extraTextures = [], prepareTextures, magic, textureCache, storeTexture = (map) => map } = options;
   const textureMode = validateTextureMode(options.textures ?? 'fast');
   const keepUncompressed = new Set(options.uncompressedTextures ?? []);
   const scene = await readGeometry(input, {
@@ -56,15 +59,17 @@ export async function compileScene(input, output, options = {}) {
     : scene.textures.map((source, i) => () => {
         const name = textureName(source, i);
         const effectiveMode = keepUncompressed.has(name) ? 'fast' : textureMode;
-        return {
-          name,
-          ...texture(basis, source, albedo.has(i), {
-            mode: effectiveMode,
-            basisEncoder,
-            legacyBc7,
-            originalMime: originalMimes[i],
-          }),
-        };
+        const encode = () => texture(basis, source, albedo.has(i), {
+          mode: effectiveMode,
+          basisEncoder,
+          legacyBc7,
+          originalMime: originalMimes[i],
+        });
+        if (!textureCache) return storeTexture({ name, ...encode() });
+        const key = [createHash('sha256').update(source.getImage()).digest('hex'), source.getMimeType(),
+          originalMimes[i], albedo.has(i), effectiveMode, legacyBc7].join();
+        if (!textureCache.has(key)) textureCache.set(key, encode());
+        return storeTexture({ name, ...textureCache.get(key) });
       });
   const counts = writePack(
     output,

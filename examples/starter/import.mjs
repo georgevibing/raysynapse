@@ -9,7 +9,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ImportError, failure, importModel, report } from '../../engine/animation/model.mjs';
-import { importLevel, levelFailure, levelReport } from '../../engine/animation/level.mjs';
+import { importLevel, levelArguments, levelFailure, levelReport } from '../../engine/animation/level.mjs';
 import { coded } from './errors.mjs';
 import { GAME_RULES } from './game-schema.mjs';
 
@@ -160,14 +160,15 @@ export async function importLevelForGame(input, output, options = {}) {
   }
 }
 
-async function levelMain([input, output, ...extra]) {
+async function levelMain(args) {
+  const { files: [input, output, ...extra], textures } = levelArguments(args);
   const name = 'levels/' + basename(input ?? '');
   if (!input || !output || extra.length) {
-    console.error('Usage: node import.mjs --level levels/yard.glb yard.level');
+    console.error('Usage: node import.mjs --level levels/yard.glb yard.level [--textures fast|compressed]');
     process.exit(2);
   }
   try {
-    for (const line of levelReport(name, await importLevelForGame(input, output))) console.log(line);
+    for (const line of levelReport(name, await importLevelForGame(input, output, { textures }))) console.log(line);
   } catch (error) {
     console.error('\n' + [`${name} was not imported. ${error.message}`, ...(error.steps ?? [])].join('\n') + '\n');
     console.error('RS_PROBLEM ' + JSON.stringify({ code: error.code ?? 'RS-LEVEL-INVALID', stage: 'import', file: resolve(input), message: error.message,

@@ -352,6 +352,8 @@ export async function importModel(input, output, options = {}) {
     textures: textureMode,
     ...(options.basisDirectory ? { basisDirectory: options.basisDirectory } : {}),
     ...(options.uncompressedTextures ? { uncompressedTextures: options.uncompressedTextures } : {}),
+    ...(options.textureCache ? { textureCache: options.textureCache } : {}),
+    ...(options.storeTexture ? { storeTexture: options.storeTexture } : {}),
   };
   await MeshoptDecoder.ready;
   mkdirSync(dirname(output), { recursive: true });

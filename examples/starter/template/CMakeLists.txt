@@ -170,7 +170,7 @@ foreach(level IN LISTS levels)
     file(SHA256 "${source}" digest)
     file(GENERATE OUTPUT "${stage}/${file}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}")
     add_custom_command(OUTPUT "${stage}/${file}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" --level "${source}" "${stage}/${file}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" --level "${source}" "${stage}/${file}" --textures "${GAME_TEXTURES}"
         DEPENDS "${source}" "${stage}/${file}.sha256" "${importer}" ${import_writers}
         COMMENT "Importing levels/${level}" VERBATIM)
     list(APPEND packs "${stage}/${file}")

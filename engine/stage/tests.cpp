@@ -69,7 +69,7 @@ Scene strip(unsigned quads, unsigned parts, unsigned side, float height) {
 struct Device {
     const Scene& scene;
     std::vector<std::uint8_t> vertices, indices, textures;
-    std::size_t edits = 0, uploaded = 0;
+    std::size_t edits = 0, uploaded = 0, images = 0;
     const render::Skinning* skinning = nullptr; // Poses the animated part itself, like Quality::skinning.
     explicit Device(const Scene& source)
         : scene(source), vertices(source.vertices.size(), 1), indices(source.indices.size(), 1),
@@ -101,6 +101,7 @@ struct Device {
             check(id < textures.size() && !seen[id], "Texture listed twice or outside the scene");
             seen[id] = textures[id] = 1;
             uploaded += scene.textures[id].bytes.size();
+            ++images;
         }
         for (auto id = appended; id < textures.size(); ++id)
             check(textures[id] != 0, "An appended texture was not listed");
@@ -283,6 +284,7 @@ void lobeMaps() {
     stage::Stage stage;
     const auto plank = stage.load(strip(2, 1, 4, 0), "plank");
     auto cloth = strip(1, 1, 4, 0);
+    cloth.textures[0].bytes.back() ^= 1; // Another image than the plank's, so it has its own place.
     cloth.materials[0].lobes.sheenColour = glm::vec3(1);
     cloth.materials[0].lobes.sheenColourMap = cloth.materials[0].albedo;
     const auto velvet = stage.load(std::move(cloth), "velvet");
@@ -833,6 +835,61 @@ void costumes(const std::vector<std::byte>& rig) {
     (void)view.frame();
 }
 
+// Models that bring the same image share one, until the last of them leaves.
+void sharedImages() {
+    stage::Budget budget;
+    budget.textureBytes = 200;
+    stage::Stage stage(budget);
+    View view(stage);
+    const auto painted = [](std::uint8_t last) {
+        auto mesh = strip(2, 1, 4, 0); // One 4 by 4 texture: 64 bytes.
+        mesh.textures[0].bytes.back() = last;
+        return mesh;
+    };
+    const auto& scene = stage.scene();
+    const auto one = stage.load(painted(7), "one");
+    (void)stage.spawn(one);
+    (void)view.frame();
+    const auto slots = scene.textures.size();
+    const auto sent = view.device.images;
+    const auto albedo = stage.material(one, "part0")->albedo;
+    // Three more fit a budget of 200 bytes only because they are the same image.
+    std::vector<stage::Model> more;
+    for (int i = 0; i < 3; ++i)
+        more.push_back(stage.load(painted(7), "same"));
+    (void)stage.spawn(more[0]);
+    (void)view.frame();
+    check(scene.textures.size() == slots && stage.stats().textureBytes == 64 && view.device.images == sent &&
+              stage.material(more[2], "part0")->albedo == albedo,
+          "The same image is held, counted and sent once");
+    const auto other = stage.load(painted(8), "other");
+    check(scene.textures.size() == slots + 1 && stage.stats().textureBytes == 128 &&
+              stage.material(other, "part0")->albedo != albedo,
+          "One different byte is another image");
+    auto twice = painted(9);
+    twice.textures.push_back(twice.textures[0]);
+    twice.materials[0].normal = 1;
+    const auto both = stage.load(std::move(twice), "both");
+    check(stage.stats().textureBytes == 192 && stage.material(both, "part0")->normal == stage.material(both, "part0")->albedo,
+          "One model with the same image twice holds it once");
+    try {
+        (void)stage.load(painted(10), "too much");
+        check(false, "A different image past the budget is refused");
+    } catch (const stage::Full&) {
+        check(stage.stats().textureBytes == 192, "A refused model changes nothing");
+    }
+    // A change of clothes on one model leaves the others alone.
+    check(stage.unload(other) && stage.unload(both), "Unload two");
+    check(stage.retexture(more[1], "part0", {"new", 1, 1, 1, render::Format::srgb8, {255, 0, 0, 255}}) &&
+              stage.material(one, "part0")->albedo == albedo && scene.textures[std::size_t(albedo)].width == 4,
+          "A new texture on one model leaves the shared image");
+    check(stage.unload(one) && stage.unload(more[0]) && stage.unload(more[1]), "Unload three of four");
+    check(stage.stats().textureBytes == 64 && scene.textures[std::size_t(albedo)].width == 4,
+          "The last model keeps the image");
+    check(stage.unload(more[2]) && stage.stats().textureBytes == 0 && scene.textures[std::size_t(albedo)].width == 1,
+          "The last unload gives it back");
+}
+
 // Room kept for models that come later means the animated copies never move for them.
 void reserved(const std::vector<std::byte>& rig, stage::Skin skin) {
     for (const bool ahead : {false, true}) {
@@ -1284,6 +1341,7 @@ int main(int argc, char** argv) {
         animated(rig);
         skinnedOnDevice(rig);
         costumes(rig);
+        sharedImages();
         reserved(rig, stage::Skin::cpu);
         reserved(rig, stage::Skin::gpu);
         churn(rig, stage::Skin::cpu);

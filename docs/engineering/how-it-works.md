@@ -622,6 +622,8 @@ Guide: [Build a level in Blender](../levels.md).
 
 **Import cost of the yard.** The yard (5 meshes, 13 KB) takes about half a second on a desktop, and its `.level` is 17 KB. The next build after a live save, for example after a shader edit, imports the changed level once more, about half a second for the yard. `./dev` imports it live outside the build, as it does for models.
 
+**Shared images.** Level tools give many meshes the same few materials. The importer encodes each different image once and the file holds one list of them, marked by feature bit 0. Every model names the images it uses, and its pack holds one texel in the place of each so the map numbers stay valid. An older player refuses such a file by name. A level without textures has no list and reads as before.
+
 **Building a level.** A copy of the model data stays with the level so it can build again, about twice the packs in memory. A level that cannot be built is refused, and the old one stays.
 
 **The report.** The import report lists the placements of every model. To see a refusal, export a file that cannot be used, for example one with a skinned character in it. The game keeps the last level and shows the reason with the object's name.
@@ -631,6 +633,8 @@ Guide: [Build a level in Blender](../levels.md).
 Guide: [Load, spawn and remove models while the game runs](../stage.md).
 
 **Static copies.** Copies of a static model share one mesh. The stage keeps them next to each other in the scene, so the renderer draws a run of copies in one call. A file that cannot be read throws and leaves the stage as it was.
+
+**Shared images.** A load compares each image with those on the stage: a hash first, then every byte. Equal images share one texture and count once against the budget. The stage counts their users and frees the texture with the last one. `retexture` gives a material a texture of its own, so it never changes another model.
 
 **Handles.** A model or object belongs to the stage that issued it. A different stage rejects it even if the slot matches or a new stage uses the old address.
 

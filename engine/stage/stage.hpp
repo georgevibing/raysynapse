@@ -20,6 +20,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -207,9 +208,9 @@ class Stage {
         bool alive = false;
         std::unique_ptr<std::string> name; // Heap-stable so modelName() views survive assets vector growth.
         std::vector<Part> parts;
-        Range vertices, indices, materials, textures; // Static models own vertices and indices.
-        Range flipped;                                // Reversed triangles, made for the first mirrored copy.
-        std::uint64_t textureBytes = 0;
+        Range vertices, indices, materials; // Static models own vertices and indices.
+        Range flipped;                      // Reversed triangles, made for the first mirrored copy.
+        std::vector<std::uint32_t> textures; // Scene indices, one for each texture of the model. Counted in shared_.
         std::uint32_t objects = 0;
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
         std::unique_ptr<animation::Rig> rig;
@@ -325,6 +326,41 @@ class Stage {
     // reports hardware BC/ASTC compression, so fallback devices never under-charge budgets.
     render::CompressionSupport textureSupport_{};
 
+    // Images of loaded models. Models that bring the same image share one, so scenery made of a few
+    // materials holds each map once.
+    struct SharedImage {
+        std::uint64_t hash, bytes;   // Of the content, and resolved GPU bytes.
+        std::uint32_t texture, uses; // Scene index, and how many model textures point there.
+    };
+    std::vector<SharedImage> shared_;
+
+    static bool sameImage(const render::Texture& a, const render::Texture& b) noexcept {
+        return a.width == b.width && a.height == b.height && a.levels == b.levels && a.format == b.format && a.bytes == b.bytes;
+    }
+    static std::uint64_t imageHash(const render::Texture& t) noexcept {
+        std::uint64_t h = 0xcbf29ce484222325ull ^ t.bytes.size();
+        const auto mix = [&](std::uint64_t word) {
+            h = (h ^ word) * 0x9e3779b97f4a7c15ull;
+            h ^= h >> 32;
+        };
+        mix(std::uint64_t(t.width) << 32 | t.height);
+        mix(std::uint64_t(t.levels) << 32 | std::uint32_t(t.format));
+        std::size_t at = 0;
+        for (std::uint64_t word; at + sizeof(word) <= t.bytes.size(); at += sizeof(word)) {
+            std::memcpy(&word, t.bytes.data() + at, sizeof(word));
+            mix(word);
+        }
+        for (; at < t.bytes.size(); ++at)
+            mix(t.bytes[at]);
+        return h;
+    }
+    [[nodiscard]] SharedImage* sharedImage(const render::Texture& t, std::uint64_t hash) noexcept {
+        for (auto& image : shared_)
+            if (image.hash == hash && sameImage(scene_.textures[image.texture], t))
+                return &image;
+        return nullptr;
+    }
+
     [[nodiscard]] std::uint64_t gpuTextureBytes(const render::Texture& t) const noexcept {
         if (!t.width || !t.height || !t.levels || !render::isKnownFormat(t.format))
             return t.bytes.size();
@@ -334,19 +370,12 @@ class Stage {
 
     void recountTextures() noexcept {
         usedTextures = 0;
-        for (auto& asset : assets) {
-            if (!asset.alive)
-                continue;
-            std::uint64_t total = 0;
-            for (std::uint32_t i = asset.textures.first; i < asset.textures.first + asset.textures.count; ++i)
-                total += gpuTextureBytes(scene_.textures[i]);
-            for (auto& paint : asset.repaints) {
-                paint.bytes = gpuTextureBytes(scene_.textures[paint.texture]);
-                total += paint.bytes;
-            }
-            asset.textureBytes = total;
-            usedTextures += total;
-        }
+        for (auto& image : shared_)
+            usedTextures += image.bytes = gpuTextureBytes(scene_.textures[image.texture]);
+        for (auto& asset : assets)
+            if (asset.alive)
+                for (auto& paint : asset.repaints)
+                    usedTextures += paint.bytes = gpuTextureBytes(scene_.textures[paint.texture]);
     }
 
     friend class Policy;
@@ -812,9 +841,17 @@ class Stage {
             source.updateWorld();
         if (source.draws.empty() || source.materials.empty())
             throw std::runtime_error("The model has nothing to draw");
+        // An image another model already brought, or the same one twice in this model, counts once.
+        std::vector<std::uint64_t> hashes;
         std::uint64_t images = 0;
-        for (const auto& t : source.textures)
-            images += gpuTextureBytes(t);
+        for (std::size_t i = 0; i < source.textures.size(); ++i) {
+            hashes.push_back(imageHash(source.textures[i]));
+            bool fresh = !sharedImage(source.textures[i], hashes[i]);
+            for (std::size_t k = 0; k < i && fresh; ++k)
+                fresh = hashes[k] != hashes[i] || !sameImage(source.textures[k], source.textures[i]);
+            if (fresh)
+                images += gpuTextureBytes(source.textures[i]);
+        }
         const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
         std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
         // Simpler versions are worth their memory but not a refusal.
@@ -831,24 +868,29 @@ class Stage {
         // Nothing below fails except for memory.
         next.materials = {takeEnd(materialSlots, scene_.materials, std::uint32_t(source.materials.size()), {}),
                           std::uint32_t(source.materials.size())};
-        next.textures.count = std::uint32_t(source.textures.size());
-        if (next.textures.count)
-            next.textures.first = takeEnd(textureSlots, scene_.textures, next.textures.count, blank());
-        for (std::uint32_t i = 0; i < next.textures.count; ++i) {
-            scene_.textures[next.textures.first + i] = std::move(source.textures[i]);
-            editTextures.push_back(next.textures.first + i);
+        next.textures.reserve(source.textures.size());
+        for (std::size_t i = 0; i < source.textures.size(); ++i) {
+            auto* image = sharedImage(source.textures[i], hashes[i]);
+            if (!image) {
+                const auto bytes = gpuTextureBytes(source.textures[i]);
+                const auto slot = takeEnd(textureSlots, scene_.textures, 1, blank());
+                scene_.textures[slot] = std::move(source.textures[i]);
+                editTextures.push_back(slot);
+                image = &shared_.emplace_back(SharedImage{hashes[i], bytes, slot, 0});
+            }
+            ++image->uses;
+            next.textures.push_back(image->texture);
         }
         for (std::uint32_t i = 0; i < next.materials.count; ++i) {
             auto material = std::move(source.materials[i]);
             for (auto* map : {&material.albedo, &material.normal, &material.orm})
                 if (*map >= 0)
-                    *map += int(next.textures.first);
+                    *map = int(next.textures[std::size_t(*map)]);
             for (auto* map : material.lobes.mapSlots())
                 if (*map >= 0)
-                    *map += int(next.textures.first);
+                    *map = int(next.textures[std::size_t(*map)]);
             scene_.materials[next.materials.first + i] = std::move(material);
         }
-        next.textureBytes = images;
         std::uint32_t firstIndex = 0;
         if (animated) {
             next.triangles = std::move(source.indices);
@@ -923,11 +965,18 @@ class Stage {
                     clearDraws(chunk);
                     fixedDraws.give(chunk);
                 }
-        for (auto i = asset->textures.first; i < asset->textures.first + asset->textures.count; ++i) {
-            scene_.textures[i] = blank(); // Devices drop the image when they see the small one.
-            editTextures.push_back(i);
+        for (const auto slot : asset->textures) {
+            const auto image = std::ranges::find(shared_, slot, &SharedImage::texture);
+            if (--image->uses)
+                continue; // Another model still shows it.
+            usedTextures -= image->bytes;
+            shared_.erase(image);
+            scene_.textures[slot] = blank(); // Devices drop the image when they see the small one.
+            editTextures.push_back(slot);
+            textureSlots.give({slot, 1});
         }
         for (const auto& paint : asset->repaints) {
+            usedTextures -= paint.bytes;
             scene_.textures[paint.texture] = blank();
             editTextures.push_back(paint.texture);
             textureSlots.give({paint.texture, 1});
@@ -938,10 +987,8 @@ class Stage {
         triangles.give(asset->indices);
         triangles.give(asset->flipped);
         materialSlots.give(asset->materials);
-        textureSlots.give(asset->textures);
         usedVertices -= std::uint64_t(asset->vertices.count) * sizeof(render::Vertex);
         usedIndices -= std::uint64_t(asset->indices.count + asset->flipped.count) * sizeof(std::uint32_t);
-        usedTextures -= asset->textureBytes;
         usedMaterials -= asset->materials.count;
         const auto version = asset->version + 1;
         *asset = Asset{};
@@ -1321,7 +1368,6 @@ class Stage {
         scene_.textures[texture] = std::move(image);
         editTextures.push_back(texture);
         usedTextures += bytes - before;
-        asset->textureBytes += bytes - before;
         // Devices look at the draws again, for shadows cut out by the new image.
         for (std::size_t part = 0; part < asset->parts.size(); ++part) {
             if (asset->parts[part].material != index)

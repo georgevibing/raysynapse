@@ -14,6 +14,7 @@ Rebuild the player, its shaders and its compiled models together. These defaults
 - **Distant models on a Stage draw simpler versions** once you import them again. The error stays within half a pixel. Call `stage.detail(0)` to draw every triangle.
 - **Soft shadows on fitted sun cascades have a wider edge.** Choose `PageFilter::compact` or `PageFilter::hard` for the earlier one.
 - **Auto quality aims at 60 frames a second** and keeps watching during play. It used to accept a steady 40.
+- **Import levels again and ship them with the new player.** An older player refuses the new files. If your code loads a level's models itself, call `file.scene(i)` in place of `Stage::load(model.pack)`.
 - **`DiffuseLight` and `DiffuseTechnique` have a new last value, `probes`.** Add it to any `switch` over them.
 
 ### Added
@@ -25,6 +26,7 @@ Rebuild the player, its shaders and its compiled models together. These defaults
 - [Keep characters on the ground in shade](docs/body-shade.md) with soft shade from capsules around their bodies.
 - [Traced contact shadows](docs/ambient-occlusion.md) under small things in probe light.
 - [Sharpen the finished picture](docs/finish.md#sharpen-the-picture) with `Finish::sharpen`.
+- [Compressed textures in levels](docs/levels.md) with `--textures compressed`. The starter's package uses them.
 - [Simpler versions of distant models](docs/lod.md#models-on-a-stage), made at import and picked for each object by the Stage.
 - [Share one library of clips](docs/playback.md#one-library-of-clips-for-many-characters) between characters with the same skeleton.
 - [Shade pixels and update fields](docs/fields.md) with your own Slang programs. Experimental.
@@ -41,6 +43,7 @@ Rebuild the player, its shaders and its compiled models together. These defaults
 
 - **Direct3D 12 draws the front surface only.** Hidden parts of a surface are skipped before their light is worked out. This includes [your own surface shaders](docs/shaders.md#cost) when they cut holes with `s.alpha` and not with `discard`.
 - **The browser draws the front surface only** on Apple and NVIDIA GPUs, reads fitted sun shadows with less work and runs shader loops without a hidden countdown. [Measurements](docs/progress.md).
+- A level file holds each image once, and a Stage gives equal images one texture. Import is faster and takes less disk space and GPU memory.
 - Programs leave out light and shadow code that a frame does not use. Sun cascades leave out casters nobody can see. The GPU poses only the characters on screen.
 - The chosen quality level alone keeps its images and history in memory. A quality choice made inside the game is kept on Windows.
 

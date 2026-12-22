@@ -144,7 +144,7 @@ A stage has upper bounds, so a bug that spawns for ever stops with a clear messa
 |---|---|---|
 | `vertexBytes` | 256 MiB | 64 bytes a vertex. Every animated copy has its own |
 | `indexBytes` | 128 MiB | 4 bytes an index, with the simpler versions of each static model where they fit |
-| `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included |
+| `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included. An image that several models bring counts once |
 | `draws` | 65,536 | One for each material of each copy |
 | `materials` | 4,096 | Across loaded models |
 | `gpuVertices` | `Skinning::MAX_VERTICES` | Growth of the GPU animation range including holes |
@@ -195,7 +195,7 @@ if (loads.poll() == assets::LoadStatus::ready)
 - **One sync per batch.** Many blocks in one frame make that frame many times longer than one block a frame.
 - **GPU posing.** Each joint needs 48 bytes, or 96 with packed motion. For a crowd it takes a fraction of the CPU's frame time but reserves GPU memory. Edits can grow its buffers. Check the storage report's `skinning` count apart from scene bytes.
 - **Mirrored copies.** The first mirrored copy of a static model adds one reversed set of indices to `indexBytes`, shared by all mirrored copies.
-- **Textures.** A retextured material keeps its own texture until the model is unloaded.
+- **Textures.** Models that bring the same image share one, until the last of them is unloaded. A retextured material keeps its own texture until the model is unloaded.
 - **`objects()`** allocates only when called.
 
 The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the measured frame times.
