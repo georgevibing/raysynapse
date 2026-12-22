@@ -6,9 +6,20 @@
 
 **Presets · on by default**
 
+**Body shade · fits at neither Medium nor High in District.** Medium misses narrowly. See part 9, added after `f5e0672`.
+
 ## 2. Ready for shadows
 
-**yes, but make the soft filter cheaper first.** The starter has 6.6 ms left at Medium on the walk and 3.9 ms in its busiest view. **District has almost nothing left at Medium (0.1 ms on the walk), and High has nothing left on this machine.**
+**yes.** The soft filter is cheaper since `f5e0672`. Time left below 16.7 ms there, on the same cautious reading, walk / turn / busiest view:
+
+| At `f5e0672` | Medium | High |
+|---|---|---|
+| Starter | 7.2 / 9.3 / 3.5 | −3.2 / 1.7 / −12.9 |
+| District | 0.9 / 2.7 / −7.4 | −10.9 / −8.9 / −20.2 |
+
+**District still has only about 1 ms on the walk at Medium, or 2 ms as measured at 60 Hz.** Part 9 has the details. The rest of this part is the state at `620231d`, before `77dc1a3` widened the soft edge.
+
+**At `620231d`.** The starter has 6.6 ms left at Medium on the walk and 3.9 ms in its busiest view. **District has almost nothing left at Medium (0.1 ms on the walk), and High has nothing left on this machine.**
 
 GPU time left below 16.7 ms on the final presets, warm. **This is the cautious reading.** It comes from runs without the display's limit, where the same work takes about a quarter longer than in a loaded frame at 60 Hz. District's walk at Medium takes 14.3 to 14.5 ms at 60 Hz, so about 2 ms are left there in play. Plan with the numbers in the table:
 
@@ -134,9 +145,9 @@ What is left below 16.7 ms is in part 2.
 
 **Three flaws to start from.** All on the stock presets, in ordinary play.
 
-1. **Nothing holds an object to the ground in shade.** District at Medium, first street, about 1.5 seconds into the walk: the robot rolls into a building's shadow and its wheels leave no mark, so it seems to float.
+1. **Nothing holds an object to the ground in shade.** District at Medium, first street, about 1.5 seconds into the walk: the robot rolls into a building's shadow and its wheels leave no mark, so it seems to float. Body shade fixes the look but not within the budget, see part 9.
 2. **Teeth on the robot's body.** The yard at High: the shadow under the chin, under the belt and beside the arm ends in a saw edge that crawls while the robot turns.
-3. **A ragged shadow on the ground.** District at Medium: the edge of the robot's own shadow shows spikes the size of a map texel, and the building shadows beside it end in fine steps. The yard at Medium shows it too.
+3. **A ragged shadow on the ground.** District at Medium: the edge of the robot's own shadow shows spikes the size of a map texel, and the building shadows beside it end in fine steps. The yard at Medium shows it too. `77dc1a3` has worked on this since.
 
 No step between two regions was visible on these routes.
 
@@ -165,10 +176,11 @@ Real touch on a phone or tablet is still open.
 
 ## 8. Commits on `main`
 
-Mine, newest first. CI and Pages are green on `620231d`, with the Windows build, the new game on Windows and the SDK install job. The parked Linux job without a GPU is skipped by design. After that the public [starter](https://raysynapse.com/starter/) and [District](https://raysynapse.com/district/) drew the new presets in Chromium with no error.
+Mine, newest first. CI and Pages are green on `953242d` and `620231d`, with the Windows build, the new game on Windows and the SDK install job. The parked Linux job without a GPU is skipped by design. After that the public [starter](https://raysynapse.com/starter/) and [District](https://raysynapse.com/district/) drew the new presets in Chromium with no error.
 
 | Commit | What |
 |---|---|
+| `953242d` | The measurements of part 9, only `docs/progress.md` |
 | `620231d` | **The defaults. Revert this one** |
 | `18cb67a` | Takes back `4222736`, so that one revert is enough |
 | `927433f` | The sun's width fix. Keep it |
@@ -181,3 +193,42 @@ Mine, newest first. CI and Pages are green on `620231d`, with the Windows build,
 To restore the old presets: `git revert 620231d`. I built and ran that state in Chromium: both games draw the old filter at every preset, and the guide and boundary tests pass. If the API has changed since, `docs/api/index.md` will conflict. Take either side and run `node tools/digest.mjs`.
 
 No tag, release or version was touched.
+
+## 9. The cheaper soft filter and body shade, at `f5e0672`
+
+Measured on 22 December 2026 on the same machine and browser. No engine code or preset was changed. The same numbers are in the [test log](https://raysynapse.com/docs/progress/#time-the-cheaper-shadow-edge-and-body-shade-on-a-macbook-air), commit `953242d`. CI and Pages are green on it, with the Windows build and the SDK install job.
+
+**Soft filter, `73db69e` against `f5e0672`.** Warm, no display limit, scaled by the resolve pass. GPU ms saved, walk / turn / busiest view:
+
+| | Medium | High |
+|---|---|---|
+| Starter | 0.8 / 0.7 / 1.4 | 1.6 / 1.3 / 2.8 |
+| District | 2.5 / 2.4 / 2.6 | 4.5 / 3.7 / 4.3 |
+| District without scaling | 2.0 / 1.6 / 1.9 | 3.1 / 2.4 / 3.6 |
+
+- **District's saving is a range.** Its resolve pass itself took 1 to 5% longer in the `f5e0672` runs, which flatters the scaled row. The starter agrees both ways within 0.15 ms.
+- **It is the filter.** `f5e0672` with the old filter put back costs the same as `73db69e` within the noise.
+- **`77dc1a3` had made the edge dearer** after the presets were measured, by 1.6 / 1.1 / 1.5 ms in District and 0.5 / 0.4 / 0.8 in the starter at Medium. After both changes `f5e0672` is 1.3 / 1.3 / 1.0 and 0.2 / 0.2 / 0.7 ms faster than `620231d`.
+
+**Body shade in District.** GPU ms added by `?district=shade`:
+
+| | Walk | Turn | Walk, 120 robots | Turn, 120 robots |
+|---|---|---|---|---|
+| Medium | 1.9 | 1.6 | 8.1 | 10.1 |
+| High | 2.7 | 2.0 | 9.8 | 11.0 |
+
+| Walk at 60 Hz | Without | With |
+|---|---|---|
+| Medium, late frames, hot, no GPU timers | 0.0–0.8% | 5.8% on average in the last ten laps of ten minutes, seven of them over 5% |
+| Medium, GPU time | 14.6–14.7 ms | 16.7–16.8 ms |
+| High, late frames | 61–62% | 77–79% |
+
+**Verdict: neither.** At Medium it holds 60 on a cooler machine, 0.9 to 4.3% late in the first four minutes, and slips over the 5% limit as the machine heats up. High misses 60 without it. With the crowd Medium misses either way, 66% late without it and 89% with it.
+
+**The wheels look grounded.** First street, 1.5 seconds into the walk: [without](stills/district-medium-street-without-body-shade.png), [with](stills/district-medium-street-with-body-shade.png), [the wheels side by side](stills/district-medium-wheels-without-and-with-body-shade.png). They stand in one soft dark patch, darkest between them. I looked at four frames from 1.4 to 1.8 seconds. No person has watched it at normal speed.
+
+**What to know before using these numbers**
+
+- "Medium holds 60" in part 4 stands for ordinary play at `f5e0672`: 0.1% late on the walk after ten minutes on Auto. It does not stand for a player who sets Medium by hand and keeps calling the crowd. After several such minutes the walk between crowds had 10% late frames without body shade and 24.5% with it.
+- With body shade, Auto went on from Medium to Low after 9 seconds in one ten-minute run. In four runs of 20 seconds it stayed at Medium.
+- Not timed: body shade with `lamps` at 0 or fewer capsules, Safari, and the starter with body shade.

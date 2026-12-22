@@ -1,0 +1,52 @@
+{
+ "lateFramesPercentPerWalkLap": [
+  {
+   "minutes": 0.3,
+   "late": 0.6
+  },
+  {
+   "minutes": 0.5,
+   "late": 0.1
+  },
+  {
+   "minutes": 0.8,
+   "late": 0
+  },
+  {
+   "minutes": 1,
+   "late": 0
+  },
+  {
+   "minutes": 1.3,
+   "late": 0.1
+  },
+  {
+   "minutes": 1.5,
+   "late": 0.2
+  },
+  {
+   "minutes": 1.8,
+   "late": 0
+  },
+  {
+   "minutes": 2,
+   "late": 0.1
+  },
+  {
+   "minutes": 2.3,
+   "late": 0
+  },
+  {
+   "minutes": 2.5,
+   "late": 0.8
+  },
+  {
+   "minutes": 2.8,
+   "late": 0.1
+  },
+  {
+   "minutes": 3,
+   "late": 0.1
+  }
+ ]
+}

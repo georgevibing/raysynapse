@@ -14,5 +14,7 @@ Written by `examples/starter/review/tiers.mjs --json`. Times in ms, `late` is th
 | safari | Safari 26.6 in a window half the screen wide. `webkit` is Playwright's WebKit |
 | district-medium | **The final Medium in District.** `w-` straight after ten warm minutes: `native` is final, `fixed` is 67%, `base` is `74451af`. `c-` cold, `u0` to `u5` without the display's limit. `u0-final-district` to `u3-fixed-district` compare the sun width before and after its fix |
 | shadow-district-medium | Shadow costs of the final Medium in District. In `shadow`, District at Medium is the dropped 67% version. High there still holds |
+| soft-filter | `s` starter and `d` District, no display limit: `old` is `73db69e`, `new` is `f5e0672`, `mixed` is `f5e0672` with the old filter. `x` District and `y` starter at Medium: `base` is `620231d` |
+| body-shade | All at `f5e0672` in District. `d` no display limit, compare with the `new` runs in `soft-filter`. `c` 60 Hz with GPU timers, `n` without them. `w` the walk alone for ten minutes, `-laps` has late frames for each lap. `t` ten minutes with the crowd in every lap. `a` and `b` ten minutes on Auto and the runs after it. `e` short runs on Auto |
 
 District at Medium in `warm`, `uncapped` and `merged` is the dropped 67% version. `safari/district-warm-final.json` and `safari/district-medium-final.json` are the final one.
