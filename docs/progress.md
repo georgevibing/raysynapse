@@ -24,7 +24,7 @@
 | Preset | Starter | District, main view |
 |---|---|---|
 | Low | As before | As before, two thirds of each side and a plain enlargement |
-| Medium | `Scale::native`, `History::output` | 67% of each side rebuilt to full size, `output`. Before: two thirds with a plain enlargement |
+| Medium | `Scale::native`, `History::output` | `native`, `output`. Before: two thirds with a plain enlargement |
 | High | `Scale::native`, `History::automatic`, reflections on glossy surfaces | `native`, `automatic`. Reflections stay with `?district=wet` |
 
 **Speed.** `tiers.mjs --play`, a walk, a fast turn and the busiest view of 300 to 360 frames each, in a window that fills the screen. Straight after ten minutes of Auto in the same game. Each cell is median ms, frames over 25 ms and median GPU ms. The GPU lowers its clock when it has time to spare, so GPU times below 13 ms in this table are not costs.
@@ -40,11 +40,11 @@
 | District Low | Before | 16.7 / 0.0% / 13.0 | 16.7 / 0.0% / 12.3 | 16.7 / 0.2% / 13.3 |
 | District Low | Now | 16.7 / 0.0% / 12.4 | 16.7 / 0.0% / 10.7 | 16.7 / 0.1% / 12.4 |
 | District Medium | Before | 16.7 / 0.0% / 13.1 | 16.7 / 0.0% / 13.0 | 16.7 / 16.4% / 15.5 |
-| District Medium | Now | 16.7 / 0.0% / 12.8 | 16.7 / 0.0% / 13.0 | 16.7 / 10.3% / 15.0 |
+| District Medium | Now | 16.7 / 2.6% / 14.5 | 16.7 / 0.0% / 14.1 | 33.3 / 66.6% / 25.0 |
 | District High | Before | 16.9 / 42.3% / 21.7 | 16.7 / 31.2% / 20.8 | 33.3 / 97.8% / 32.2 |
 | District High | Now | 17.3 / 47.9% / 23.3 | 16.7 / 39.3% / 22.6 | 33.3 / 98.8% / 33.2 |
 
-**What it costs.** The same routes without the display's limit, which keeps the GPU clock up. Median GPU ms for walk / turn / busy.
+**What it costs.** The same routes without the display's limit, so that spare time does not lower the clock. Use these numbers to compare two rows. As absolute costs they read high: in the heavy views the resolve pass takes about 3.6 ms at 60 Hz and 4.5 ms here for the same work at High. Median GPU ms for walk / turn / busy.
 
 | | Before | Now |
 |---|---|---|
@@ -52,7 +52,7 @@
 | Starter High | 12.4 / 9.4 / 18.1 | 20.7 / 15.7 / 30.9 |
 | Starter High, no reflections | 12.4 / 9.4 / 18.1 | 16.7 / 12.7 / 21.6 |
 | Starter High, reflections and the old filter | | 17.3 / 11.9 / 25.9 |
-| District Medium | 8.6 / 8.0 / 19.1 | 9.7 / 9.5 / 19.5 |
+| District Medium | 8.6 / 8.0 / 19.1 | 16.6 / 15.0 / 24.7 |
 | District High | 26.7 / 25.1 / 38.4 | 29.2 / 27.3 / 39.4 |
 
 The rebuild takes about 2.5 ms at 2027 × 1023 and 4.5 ms at 2702 × 1364. Reflections at High cost 3.0 to 4.0 ms on the walk and turn and 7 to 9 ms in the busy view.
@@ -68,20 +68,20 @@ The rebuild takes about 2.5 ms at 2027 × 1023 and 4.5 ms at 2702 × 1364. Refle
 
 The download grew from 1.26 to 1.30 MB packed for the starter with the [reflections](#reflect-glossy-surfaces-at-high). The rebuild itself added no file. District stays at 1.11 MB. The first frame comes after 0.8 to 0.9 seconds, as before.
 
-**Auto.** The old rule accepted 40 frames a second and looked once. On this machine it held High in District, where 74% of the frames of the walk were late after ten minutes. It now aims at 60: more than 5% of 90 frames over 25 ms is a miss. A slow median steps down at once, two misses in a row otherwise, and three once a preset has held. It keeps watching. Over ten minutes it went from High to Medium after 18 seconds in the starter and 5 in District, and stayed there. With District’s crowd of 120 robots it went on to Low after 30 seconds, because Medium has 10% late frames there against 16% before. With eight copies in the yard it stays at Medium.
+**Auto.** The old rule accepted 40 frames a second and looked once. On this machine it held High in District, where 74% of the frames of the walk were late after ten minutes. It now aims at 60: more than 5% of 90 frames over 25 ms is a miss. A slow median steps down at once, two misses in a row otherwise, and three once a preset has held. It keeps watching. Over ten minutes it went from High to Medium after 18 seconds in the starter and 5 in District, and stayed there. With District’s crowd of 120 robots it went on to Low after 10 seconds, because Medium has 67% late frames there against 16% before. Low holds 60. With eight copies in the yard it stays at Medium.
 
-**Change of quality in play.** `--quality switch` changes the preset six times during a walk, then repeats it and reads every frame back. No frame was black or lost its picture and the walk went on. Longest of the five frames after each change, in ms:
+**Change of quality in play.** `--quality switch` changes the preset six times during a walk, then repeats it and reads every frame back. No frame was black or lost its picture. The starter's player walked on. District gives no position to check. Longest of the five frames after each change, in ms:
 
 | Change | Starter | District |
 |---|---:|---:|
-| Low to Medium, first | 17.1 | 17.4 |
+| Low to Medium, first | 17.1 | 17.1 |
 | Medium to High, first | 17.5 | 17.6 |
-| High to Low, first | 33.8 | 51.0 |
-| Low to High, later | 17.6 | 17.7 |
-| High to Medium, later | 32.9 | 34.2 |
-| Medium to Low, later | 17.2 | 17.7 |
+| High to Low, first | 33.8 | 34.2 |
+| Low to High, later | 17.6 | 16.7 |
+| High to Medium, later | 32.9 | 33.8 |
+| Medium to Low, later | 17.2 | 17.3 |
 
-Only a change away from High shows a longer frame. High's own frames reach 34 ms in the starter and 51 ms in District on the same walk.
+Only a change away from High shows a longer frame. High's own frames reach 34 ms in both games on the same walk.
 
 **Fallback.** High asks for the larger history. At 2027 × 1023 the state reports `supersampled`, at 2702 × 1364 `shared` and at 8107 × 4092 `stock`, each with a complete picture. A preset the renderer refuses leaves the old one in use and names the reason.
 
@@ -93,14 +93,17 @@ Only a change away from High shows a longer frame. High's own frames reach 34 ms
 | Yard, 67% | 0.479 / 0.377 / 5,776 | 0.736 / 0.184 / 2,444 | 0.649 / 0.402 / 3,627 |
 | Yard, native with the smaller history, **chosen** | 0.397 / 0.263 / 3,341 | 0.672 / 0.150 / 1,684 | 0.604 / 0.324 / 2,102 |
 | District, before | 3.335 / 3.092 / 46,452 | 2.966 / 0.849 / 10,611 | 2.956 / 3.150 / 44,540 |
-| District, 67%, **chosen** | 3.360 / 3.158 / 48,182 | 2.998 / 0.779 / 8,009 | 3.350 / 3.733 / 61,924 |
+| District, 67% | 3.360 / 3.158 / 48,170 | 2.998 / 0.779 / 8,011 | 3.349 / 3.732 / 61,924 |
+| District, native with the smaller history, **chosen** | 2.733 / 2.320 / 26,647 | 2.400 / 0.657 / 6,335 | 2.759 / 2.776 / 38,065 |
 | District, two thirds rebuilt at that size | 3.620 / 3.454 / 56,043 | 3.217 / 0.805 / 7,601 | 3.636 / 4.206 / 74,771 |
 
-In District a turn of 15° a second is level at 3.137 before and 3.171 now, and the windows are visibly sharper at every speed. **A fast turn scores worse than before**, by 13% in mean error and 39% in jumping pixels. The old picture blurs the windows, which probably hides errors as well. The choice rests on looking at the clips, not on the score. In the yard, native has fewer jumping pixels on every row and a mean error 4 to 6% higher on the walk and the turn.
+In District native wins every row. On the walk its edges keep 75% of the reference's contrast against 63% before, on the fast turn 75% against 71%, and at rest 86% against 74%. The yard is a trade. Native has 19 to 51% fewer jumping pixels, a mean error 4 to 6% higher on the walk and the turn, and edges a little softer than before, 89 to 91% against 93 to 95%.
 
-**Tried and dropped.** 67% at Medium in the yard: 3 ms cheaper than native on the walk, and a worse picture than the old Medium on the walk and the turn. In District, a view of two thirds rebuilt at its own size and then enlarged: worse on every moving row. One reservation for all presets: up to 166 MB a view on Low and Medium for a history they never use.
+**Tried and dropped.** 67% at Medium in the yard: 3 ms cheaper than native on the walk, and a worse picture than the old Medium on the walk and the turn. In District, 67% rebuilt to the full size: 6 ms cheaper than native on the walk, and no better than the old Medium on the walk and 13% worse in mean error on the fast turn. Two thirds rebuilt at its own size and then enlarged is worse still. One reservation for all presets: up to 166 MB a view on Low and Medium for a history they never use.
 
-**District's own check.** GPU and CPU posing differ by at most 5 codes in 11 pixels at Medium, in five places, the same on every run. One scene pixel covers 2.25 pixels there, so that frame's limit is 18 in place of 8. The other frames keep 8 and reach 3.
+**A fault found and fixed.** The width of the sun in the shadow pages is `Effects::penumbra` over the side of the single sun map, even when nothing reads that map. `06150ab` made the unread map smaller to save memory, 2048² to 512², and so made the sun four times wider at Medium and High in the starter and everywhere in District. Far shadow edges in District got softer. The yard hides it, because the filter never goes below one texel. Both games now scale `penumbra` with the map. District at Low is byte-identical to `74451af` again over 40 frames. GPU times with and without the fix agree within 2%.
+
+**District's own check** passes at its old limits. GPU and CPU posing differ in 3, 5, 3 and 3 pixels, with a limit of 8.
 
 ### What the shadows cost before the next stage
 
@@ -109,8 +112,8 @@ Warm, in the same builds, without the display's limit. The clock of this GPU mov
 | Sun shadows on against off | Medium | High | Depth passes in that |
 |---|---|---|---|
 | Starter, three 512² and four 1024² regions | 3.2 / 2.4 / 4.3 | 5.9 / 4.1 / 7.6 | 0.04 to 0.25 |
-| District, three 1024² regions a view | 4.6 / 3.9 / 8.4 | 14.9 / 13.0 / 19.8 | 0.3 to 0.4, 3.8 with the crowd |
-| Share of the frame, starter and District | 32–34% and 42–48% | 26–29% and 50–52% | |
+| District, three 1024² regions a view | 8.8 / 8.1 / 13.5 | 14.9 / 13.0 / 19.8 | 0.3 to 0.4, 3.8 with the crowd |
+| Share of the frame, starter and District | 32–34% and 52–53% | 26–29% and 50–52% | |
 | Pages in memory, starter | 3.1 MB | 16.8 MB | |
 
 Without shadows the renderer draws its single sun map again. That pass is taken out of these numbers.
@@ -121,29 +124,29 @@ Without shadows the renderer draws its single sun map again. That pass is taken 
 |---|---|---|---|
 | Shadow of the yard's gate spotlight, one page | 0.0 / 0.2 / 0.3 | 0.1 / 0.0 / 0.6 | 1.0 and 4.2 MB |
 | The same with one point lamp, seven pages | 1.3 / 0.4 / 0.5 | 1.9 / 0.1 / 0.5 | 7.3 and 29.4 MB |
-| District, a spotlight over the player, no shadow | 3.5 / 1.0 / 5.0 | 10.0 / 4.9 / 14.0 | |
-| Its shadow, on top | 0.7 / 0.7 / 2.5 | 3.0 / 2.4 / 4.3 | 8.4 MB |
+| District, a spotlight over the player, no shadow | 6.3 / 3.5 / 9.2 | 10.0 / 4.9 / 14.0 | |
+| Its shadow, on top | 1.2 / 1.4 / 3.4 | 3.0 / 2.4 / 4.3 | 8.4 MB |
 
 **Contact shade.** Neither game has a contact shadow. [Ambient occlusion](ambient-occlusion.md) is the nearest thing. At its medium quality it adds 14 / 10 / 18 ms at Medium and 27 / 22 / 22 ms at High here. It stays off.
 
 **Bloom and glass.** The bloom pyramid takes 0.1 to 0.2 ms at Medium and 0.3 to 0.45 ms at High. The scene copy for glass takes 0.3 and 0.5 ms, and the crates drawn as glass another 0.4 to 1.0 and 0.5 to 1.5 ms. These answer the earlier checks that waited for this machine.
 
-**What is left below 16.7 ms.** At the full clock, walk / turn / busiest view:
+**What is left below 16.7 ms.** The cautious reading, from the runs without the display's limit. In play the GPU can run about a quarter faster than that under load. District's walk at Medium takes 14.3 to 14.5 ms at 60 Hz, so about 2 ms are left there. A negative cell matches a view that has more than 5% late frames in the table above. Walk / turn / busiest view:
 
 | | Medium | High |
 |---|---|---|
 | Starter | 6.6 / 9.1 / 3.9 | −3.8 / 1.3 / −12.3 |
-| District | 6.5 / 7.5 / −0.9 | −12.0 / −9.2 / −21.1 |
+| District | 0.1 / 1.4 / −9.2 | −12.0 / −9.2 / −21.1 |
 
 **Three flaws to start from.** All on the stock presets, in ordinary play.
 
 1. **Nothing holds an object to the ground in shade.** District at Medium, first street, about 1.5 seconds into the walk: the robot rolls into a building's shadow and its wheels leave no mark, so it seems to float.
 2. **Teeth on the robot's body.** The yard at High: the shadow under the chin, under the belt and beside the arm ends in a saw edge that crawls while the robot turns.
-3. **A ragged shadow on the ground.** District at Medium: the edge of the robot's own shadow shows spikes the size of a map texel, beside building shadows with a soft edge. The yard at Medium shows it too.
+3. **A ragged shadow on the ground.** District at Medium: the edge of the robot's own shadow shows spikes the size of a map texel, and the building shadows beside it end in fine steps. The yard at Medium shows it too.
 
 No step between two regions was visible on these routes.
 
-**Limits.** One computer, with a few other apps idle in the background. Google Chrome is not installed, so the Chromium of Playwright stands in for it. **Safari 26.6** opened both games in a window half as wide as the screen, 735 points, so its sizes are smaller than the ones above and it gives no GPU times. Low, Medium and High hold 17 ms with no late frame in the starter, with reflections and the larger history at High. District holds it at Low and Medium. At High its busiest view takes 28 ms with 89% late frames. On Auto the starter stayed at High for a short run. District started at High and went to Medium after 320 seconds, when the machine was warm, and held 17 ms to the end of ten minutes. A Safari window that fills the screen was not measured. High's larger history was drawn and checked here at Medium's size only, because it does not fit at High's.
+**Limits.** One computer, with a few other apps idle in the background. Google Chrome is not installed, so the Chromium of Playwright stands in for it. **Safari 26.6** opened both games in a window half as wide as the screen, 735 points, so its sizes are smaller than the ones above and it gives no GPU times. Low, Medium and High hold 17 ms with no late frame in the starter, with reflections and the larger history at High. District holds it at Low and Medium. At High its busiest view takes 28 ms with 89% late frames. On Auto the starter stayed at High for a short run. District went from High to Medium after 115 seconds and held 17 ms to the end of ten minutes. A Safari window that fills the screen was not measured. High's larger history was drawn and checked here at Medium's size only, because it does not fit at High's.
 
 **Next check.** Run both games and the tier replay on D3D12.
 

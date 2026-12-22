@@ -642,6 +642,9 @@ class District final : public host::Game {
         effects.center = position;
         effects.extent = 40;
         effects.bias = .01f;
+        // The sun's width in the pages is penumbra over the side of the one sun map. Keep the width
+        // that a 2048 map gives when the map is smaller.
+        effects.penumbra *= float(pipeline->rasterProfile().shadowResolution) / 2048.f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         if (bounce) {
             effects.indirect = 1;
