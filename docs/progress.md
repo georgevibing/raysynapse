@@ -64,6 +64,24 @@ The larger history beats the reference in all eight rows. The smaller history im
 
 **Limits.** Blended draws and the atmosphere have no motion to compare, so an outline against them still steps. A native view with mirror planes and no widths or lobes draws stock and steps too. The street was reviewed in recorded D3D12 walks. No person has watched the outlines beside FSR, at real speed or in a browser.
 
+## Remove a stray dark pixel beside a soft shadow
+
+22 December 2026 · Roadmap row 4 · Soft page filter with fitted cascades, so Medium and High · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** The one terrain pixel that `kit-check --lobes` reported 4 codes too dark is gone, and the limit of 2 did not move. [`77dc1a3`](#smooth-the-edge-of-a-characters-shadow) caused it. That change was pushed without running `--lobes`, so the miss was first taken for an old one.
+
+**Cause.** The wider edge took over as soon as the blocker was far enough away, however little of it the filter saw. At the tip of a shadow one blocked sample of 36 was enough, and one pixel of its row turned dark alone. The wider edge now also needs coverage. A straight edge up to 1.5 texels away has all it needs.
+
+| Check | Before | Now |
+|---|---|---|
+| `--lobes`, D3D12, worst terrain pixel with cascades, limit 2 | 4 codes. **Not met** | 1 |
+| `--lobes`, WebGPU | Not run | 1. Pass |
+| `--receiver`, D3D12, specks in the soft cascade scene | 6 | 6 |
+| Whole kit check in Chromium | Pass | Pass, with the same edge widths |
+| Starter, 79 frames at Medium and 79 at High, pixels over 2 codes, median / most in one frame | | 2 / 94 of 921,600, none visible |
+
+**Limits.** The added cost was not timed. It is one product per filtered receiver. The starter frames also contain the other changes merged since `f5e0672`.
+
 ## Let baked light on a moving object come from one side
 
 22 December 2026 · rendering P1.4, P2.4 · `Quality::bakedLight`, `DrawStyle::bakedLean` · RTX 4090, Windows D3D12 and Chromium WebGPU
