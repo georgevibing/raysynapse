@@ -141,6 +141,7 @@ struct Pipeline::Impl final : MapScene {
         Prepared post, postLinear; // postLinear feeds the output pass.
         Sides solids, blends, support;
         std::optional<Sides> depth;                // Depth alone of solids without an alpha cutoff.
+        std::optional<Sides> holes;                // The same for cut-outs, through their alpha test.
         std::optional<Sides> bare;                 // solids for a frame without bodies.
         std::array<std::optional<Sides>, 2> front; // Shades them after that: without bodies, then with.
         std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
@@ -625,6 +626,20 @@ struct Pipeline::Impl final : MapScene {
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
             const auto depthPixel = gpu.CreateShaderModule(&desc);
+            // The alpha test of readSurface in mesh.slang, on the scene program's bindings and
+            // interpolants. Multiply in the same order, so that both cut exactly the same pixels.
+            wgpu::ShaderSourceWGSL holes;
+            holes.code = R"(
+struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<f32>, surface: vec4<f32>, detail: vec4<f32> }
+@group(0) @binding(1) var<storage, read> draws: array<Draw>;
+@group(0) @binding(2) var wrap: sampler;
+@group(1) @binding(0) var albedo: texture_2d<f32>;
+@fragment fn psDepth(@location(2) uv: vec2<f32>, @location(4) color: vec4<f32>, @interpolate(flat) @location(5) id: u32) {
+    let base = textureSample(albedo, wrap, uv) * color * draws[id].base;
+    if (base.a < draws[id].surface.w) { discard; }
+})";
+            const wgpu::ShaderModuleDescriptor holesDesc{.nextInChain = &holes, .label = "depth-first cut-outs"};
+            const auto holesPixel = gpu.CreateShaderModule(&holesDesc);
             prepare([&](Camera& view) {
                 Program first{shaders, vs, depthPixel, outputs, "vsScene", "psDepth"};
                 first.bakedLight = bakedLight;
@@ -632,6 +647,14 @@ struct Pipeline::Impl final : MapScene {
                 first.reversed = reverse;
                 first.depthFirst = true;
                 view.depth = pipelines(first);
+                Program holed{shaders, vs, holesPixel, outputs, "vsScene", "psDepth"};
+                holed.bakedLight = first.bakedLight;
+                holed.samples = first.samples;
+                holed.reversed = first.reversed;
+                holed.depthFirst = true;
+                // With 4x samples the tint at an edge depends on coverage. Those draw once.
+                if (view.samples == 1)
+                    view.holes = pipelines(holed);
                 auto after = program;
                 after.samples = view.samples;
                 after.afterDepth = true;
@@ -1913,8 +1936,8 @@ struct Pipeline::Impl final : MapScene {
                      detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                          if (shader >= 0) // May cut holes. The depth in front of it still hides it.
                              return;
-                         const Sides *skip = nullptr, *first = &*camera.depth;
-                         detail::drawOpaque(run, packet.instances, skip, std::optional<const Sides*>{},
+                         const Sides *cut = camera.holes && !cutouts ? &*camera.holes : nullptr, *first = &*camera.depth;
+                         detail::drawOpaque(run, packet.instances, cut, std::optional<const Sides*>{},
                                             [&](auto ids, const Sides* states) {
                                                 if (states)
                                                     draw(cmds, ids, *states);
@@ -1936,7 +1959,7 @@ struct Pipeline::Impl final : MapScene {
                          return;
                      }
                      detail::drawOpaque(
-                         run, packet.instances, solid, cutouts,
+                         run, packet.instances, depthFirst && camera.holes && !cutouts ? *camera.front[bodies] : solid, cutouts,
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr,
                          depthFirst ? &*camera.front[bodies] : nullptr);

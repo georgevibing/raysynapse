@@ -381,7 +381,7 @@ Guide: [Give a mesh a material](../meshes.md). See also the [implementation note
 
 A tile-based GPU, such as the one in an Apple computer, can find the front surface of each pixel first and shade only that one. A `discard` anywhere in the pixel program turns this off, even in a branch that is never taken, and every hidden surface is shaded. The camera program has several.
 
-On an Apple GPU the WebGPU Pipeline therefore draws the opaque surfaces that use the stock program and have no alpha cutoff twice. The first draw writes their depth alone. The second shades with the usual program, tests against that depth and writes none. Cut-outs, host surface shaders, lobes and thin features draw once and are hidden by the depth in front of them. `FrameStats` does not count the first draw. Other GPUs draw once, because a second pass over the triangles may cost them more than it saves. That is not measured.
+On an Apple GPU the WebGPU Pipeline therefore draws the opaque surfaces that use the stock program twice. The first draw writes their depth alone. The second shades with the usual program, tests against that depth and writes none. A surface with an alpha cutoff runs the same alpha test in the first draw, so overlapping leaves shade only the front one. With 4× samples, or with `Quality::sampleCutouts`, cut-outs draw once, because their edges then depend on coverage. Host surface shaders, lobes and thin features draw once and are hidden by the depth in front of them. `FrameStats` does not count the first draw. Other GPUs draw once, because a second pass over the triangles may cost them more than it saves. That is not measured.
 
 **Why not a program without `discard`.** It is faster still, but it changes the picture. The shadow lookup takes the direction of a triangle from the difference between neighbouring pixels. Without a `discard` those differences change at triangle edges when the scene has one sample, and kit-check's `--receiver` counts more dark specks: 126 instead of 5 with soft cascades. A WebGPU pipeline constant does not remove a `discard` either.
 
@@ -389,7 +389,7 @@ On an Apple GPU the WebGPU Pipeline therefore draws the opaque surfaces that use
 
 **Shadow pages.** A stock caster without an alpha cutoff has no pixel stage.
 
-Direct3D 12 draws as before. [Measurements](../progress.md#shade-only-the-front-surface-in-the-browser).
+Direct3D 12 draws as before. Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser) and [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser).
 
 ## Your own shaders
 

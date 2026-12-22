@@ -2,6 +2,27 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade only the front leaf in the browser
+
+22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Plants and other cut-outs that overlap cost less in the browser on an Apple GPU, with the same picture. A frame of a test view full of plants went from 25.8 to 23.1 ms. Three views of the same scene with fewer plants stayed within 2%. No call, setting or preset changes.
+
+**Change.** Surfaces with an alpha cutoff now write their depth first, as [solid ones](#shade-only-the-front-surface-in-the-browser) do. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, two rounds. The starter and District hold few cut-outs and do not change:
+
+| Median GPU ms, two runs, Medium | Before | After |
+|---|---|---|
+| Starter | 9.66, 9.64 | 9.58, 9.64 |
+| District | 10.23, 10.10 | 10.11, 9.82 |
+
+Both prepare two more pipelines at the start: 54 → 56 and 24 → 26.
+
+**Pictures.** Every [kit check](../examples/kit-check/README.md) mode gave the same verdicts as before. Of 10,874 frames, 9,654 are identical. The other 1,220 show light probes, which also differ between two runs of one build.
+
+**Limits.** Only on Apple GPUs. With 4× samples cut-outs draw once, as before.
+
 ## Leave out shadow casters nobody can see
 
 22 December 2026 · Fitted sun cascades, shared CPU code · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal · Direct3D 12 not run
