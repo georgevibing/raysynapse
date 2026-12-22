@@ -1,0 +1,191 @@
+[
+ {
+  "name": "district high",
+  "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+  "window": [
+   1470,
+   742
+  ],
+  "screen": [
+   1470,
+   956
+  ],
+  "ratio": 2,
+  "refresh": 16.7,
+  "firstFrame": 875.4,
+  "cold": {
+   "walk": {
+    "frames": 894,
+    "median": 16.7,
+    "p95": 33.6,
+    "longest": 34.3,
+    "late": 0.371,
+    "cpu": 1.7,
+    "gpu": 21.197,
+    "gpu95": 25.057,
+    "passes": {
+     "Compute": 0.372,
+     "Shadow page": 0.315,
+     "Reflective shadow map": 0.989,
+     "Opaque and transparent": 17.312,
+     "Temporal resolve": 1.378,
+     "Bloom pyramid": 0.217,
+     "Output": 0.382,
+     "HUD": 0.143
+    }
+   },
+   "turn": {
+    "frames": 234,
+    "median": 16.7,
+    "p95": 33.4,
+    "longest": 34.4,
+    "late": 0.274,
+    "cpu": 0.3,
+    "gpu": 20.658,
+    "gpu95": 23.779,
+    "passes": {
+     "Compute": 0.307,
+     "Shadow page": 0.254,
+     "Reflective shadow map": 0.995,
+     "Opaque and transparent": 16.95,
+     "Temporal resolve": 1.335,
+     "Bloom pyramid": 0.227,
+     "Output": 0.399,
+     "HUD": 0.149
+    }
+   },
+   "busy": {
+    "frames": 894,
+    "median": 33.3,
+    "p95": 50,
+    "longest": 50.6,
+    "late": 0.97,
+    "cpu": 1.9,
+    "gpu": 31.993,
+    "gpu95": 36.515,
+    "passes": {
+     "Compute": 1.638,
+     "Shadow page": 2.825,
+     "Reflective shadow map": 2.815,
+     "Opaque and transparent": 22.348,
+     "Temporal resolve": 1.493,
+     "Bloom pyramid": 0.234,
+     "Output": 0.403,
+     "HUD": 0.15
+    }
+   }
+  },
+  "minutes": 10,
+  "warm": {
+   "walk": {
+    "frames": 894,
+    "median": 33.3,
+    "p95": 33.4,
+    "longest": 50.1,
+    "late": 0.743,
+    "cpu": 0.8,
+    "gpu": 26.895,
+    "gpu95": 34.095,
+    "passes": {
+     "Compute": 1.646,
+     "Shadow page": 0.328,
+     "Reflective shadow map": 1.136,
+     "Opaque and transparent": 21.234,
+     "Temporal resolve": 1.619,
+     "Bloom pyramid": 0.223,
+     "Output": 0.443,
+     "HUD": 0.173
+    }
+   },
+   "turn": {
+    "frames": 234,
+    "median": 33.3,
+    "p95": 33.9,
+    "longest": 50,
+    "late": 0.697,
+    "cpu": 0.9,
+    "gpu": 26.447,
+    "gpu95": 34.289,
+    "passes": {
+     "Compute": 1.658,
+     "Shadow page": 0.39,
+     "Reflective shadow map": 1.12,
+     "Opaque and transparent": 20.774,
+     "Temporal resolve": 1.527,
+     "Bloom pyramid": 0.232,
+     "Output": 0.433,
+     "HUD": 0.171
+    }
+   },
+   "busy": {
+    "frames": 894,
+    "median": 33.4,
+    "p95": 50.1,
+    "longest": 66.7,
+    "late": 0.99,
+    "cpu": 1.7,
+    "gpu": 33.576,
+    "gpu95": 40.666,
+    "passes": {
+     "Compute": 1.699,
+     "Shadow page": 2.825,
+     "Reflective shadow map": 2.939,
+     "Opaque and transparent": 23.879,
+     "Temporal resolve": 1.617,
+     "Bloom pyramid": 0.236,
+     "Output": 0.44,
+     "HUD": 0.172
+    }
+   }
+  },
+  "canvas": {
+   "width": 2702,
+   "height": 1364
+  },
+  "quality": "high",
+  "rendering": {
+   "cascades": 0,
+   "autoExposure": false,
+   "ambientOcclusion": false,
+   "screenReflections": false,
+   "reflectionTechnique": "off",
+   "reflectionPlane": null,
+   "reflectionProbe": false,
+   "roughFallback": false,
+   "movingMirror": false,
+   "glassFallback": false,
+   "fog": false,
+   "textureFormats": "rgba8, srgb8",
+   "temporal": "stock",
+   "temporalCoverage": "none",
+   "receiverHistory": false,
+   "splitCoverage": false,
+   "solidFallback": false,
+   "radialCoverage": false,
+   "recovering": false,
+   "internalSize": {
+    "width": 2702,
+    "height": 1364
+   },
+   "imageBytes": 459820392
+  },
+  "stats": {
+   "draws": 0,
+   "triangles": 0,
+   "opaqueCalls": 0,
+   "opaqueTriangles": 0,
+   "transparentCalls": 0,
+   "transparentTriangles": 0,
+   "instances": 0
+  },
+  "adapter": {
+   "vendor": "apple",
+   "architecture": "metal-3",
+   "description": ""
+  },
+  "download": {
+   "bytes": 11397616,
+   "packed": 1107932
+  }
+ }
+]

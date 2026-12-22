@@ -1,0 +1,81 @@
+[
+ {
+  "name": "district auto",
+  "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+  "window": [
+   1470,
+   742
+  ],
+  "screen": [
+   1470,
+   956
+  ],
+  "ratio": 2,
+  "firstFrame": 256.7,
+  "started": {
+   "mode": "auto",
+   "tier": "high",
+   "width": 2702,
+   "height": 1364,
+   "auto": "high",
+   "reason": "adapter reports large texture and buffer limits."
+  },
+  "steps": [
+   {
+    "tier": "medium",
+    "seconds": 5.016,
+    "reason": "Lowered because frames took 33 ms."
+   },
+   {
+    "tier": "low",
+    "seconds": 30.561,
+    "reason": "Lowered because 6% of the frames came late."
+   }
+  ],
+  "resolution": {
+   "mode": "auto",
+   "tier": "low",
+   "width": 1351,
+   "height": 682,
+   "auto": "high",
+   "reason": "Lowered because 6% of the frames came late."
+  },
+  "hint": "Quality lowered to low, because 6% of the frames came late. Change it at the top right.",
+  "frameMs": 16.7,
+  "adapter": {
+   "vendor": "apple",
+   "architecture": "metal-3",
+   "description": ""
+  },
+  "rendering": {
+   "cascades": 0,
+   "autoExposure": false,
+   "ambientOcclusion": false,
+   "screenReflections": false,
+   "reflectionTechnique": "off",
+   "reflectionPlane": null,
+   "reflectionProbe": false,
+   "roughFallback": false,
+   "movingMirror": false,
+   "glassFallback": false,
+   "fog": false,
+   "textureFormats": "rgba8, srgb8",
+   "temporal": "stock",
+   "temporalCoverage": "none",
+   "receiverHistory": false,
+   "splitCoverage": false,
+   "solidFallback": false,
+   "radialCoverage": false,
+   "recovering": false,
+   "internalSize": {
+    "width": 900,
+    "height": 454
+   },
+   "imageBytes": 85106456
+  },
+  "download": {
+   "bytes": 11406243,
+   "packed": 1110611
+  }
+ }
+]

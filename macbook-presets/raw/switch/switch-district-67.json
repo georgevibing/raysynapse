@@ -1,0 +1,86 @@
+[
+ {
+  "name": "district switch",
+  "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+  "window": [
+   1470,
+   742
+  ],
+  "screen": [
+   1470,
+   956
+  ],
+  "ratio": 2,
+  "switches": [
+   {
+    "from": "low",
+    "to": "medium",
+    "in": "medium",
+    "longest": 17.4,
+    "before": 17.6,
+    "after": 17.7,
+    "moved": null,
+    "lit": 1
+   },
+   {
+    "from": "medium",
+    "to": "high",
+    "in": "high",
+    "longest": 17.6,
+    "before": 17.7,
+    "after": 50,
+    "moved": null,
+    "lit": 1
+   },
+   {
+    "from": "high",
+    "to": "low",
+    "in": "low",
+    "longest": 51,
+    "before": 34.3,
+    "after": 17.7,
+    "moved": null,
+    "lit": 1
+   },
+   {
+    "from": "low",
+    "to": "high",
+    "in": "high",
+    "longest": 17.7,
+    "before": 17.5,
+    "after": 50.9,
+    "moved": null,
+    "lit": 1
+   },
+   {
+    "from": "high",
+    "to": "medium",
+    "in": "medium",
+    "longest": 34.2,
+    "before": 49.3,
+    "after": 17.7,
+    "moved": null,
+    "lit": 1
+   },
+   {
+    "from": "medium",
+    "to": "low",
+    "in": "low",
+    "longest": 17.7,
+    "before": 17.5,
+    "after": 17.6,
+    "moved": null,
+    "lit": 1
+   }
+  ],
+  "adapter": {
+   "vendor": "apple",
+   "architecture": "metal-3",
+   "description": ""
+  },
+  "download": {
+   "bytes": 11406243,
+   "packed": 1110611
+  }
+ }
+]
