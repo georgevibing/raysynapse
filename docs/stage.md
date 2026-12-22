@@ -84,6 +84,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `opacity(object, value)` | 1 is solid and 0 is hidden. Between them the copy is blended and casts no shadow |
 | `show(object, visible)` | Hides or shows it and keeps everything else |
 | `show(object, part, visible)` | Hides or shows one of the model's draws, in load order. False for a stale handle or a part past the end |
+| `detail(pixels)` | How far a simpler version may move the surface of a [distant model](lod.md#models-on-a-stage) on screen. 0.5 by default. 0 draws every triangle |
 | `reshape(model, first, vertices)` | Rewrites vertices of a static model in place, from vertex `first`, and refits the bounds of the parts they touch. Every copy changes. Throws for an animated model, a range past the end or a vertex that is not finite. [Terrain](terrain.md) uses it |
 | `play(object, clip, loop, fadeSeconds)` | Starts a clip on an animated copy |
 | `shareClips(model, library, travelScale)` | Lets a model play the clips of another one [with the same skeleton](playback.md#one-library-of-clips-for-many-characters) |
@@ -142,7 +143,7 @@ A stage has upper bounds, so a bug that spawns for ever stops with a clear messa
 | `Budget` member | Default | Counts |
 |---|---|---|
 | `vertexBytes` | 256 MiB | 64 bytes a vertex. Every animated copy has its own |
-| `indexBytes` | 128 MiB | 4 bytes an index |
+| `indexBytes` | 128 MiB | 4 bytes an index, with the simpler versions of each static model where they fit |
 | `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included |
 | `draws` | 65,536 | One for each material of each copy |
 | `materials` | 4,096 | Across loaded models |

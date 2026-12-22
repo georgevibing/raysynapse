@@ -512,8 +512,29 @@ function parseAndValidateScene001(bytes) {
   }
 
   if (magic === 'SCENE002') {
+    // Simpler versions of the draws (engine/assets/levels.mjs) are the only section these models may have.
     const extCount = u32();
-    assert.equal(extCount, 0);
+    assert(extCount <= 1);
+    if (extCount) {
+      assert.equal(Buffer.from(bytes.subarray(pos, pos + 4)).toString('latin1'), 'LODS');
+      pos += 4;
+      assert.deepEqual([u32(), u32()], [1, 0], 'Version 1, optional');
+      const end = u32() + pos, count = u32(), floats = new DataView(bytes.buffer, bytes.byteOffset);
+      const levels = Array.from({ length: count }, () => {
+        const level = { draw: u32(), first: u32(), count: u32(), error: floats.getFloat32(pos, true) };
+        pos += 4;
+        return level;
+      });
+      const simpler = Array.from({ length: u32() }, u32);
+      assert.equal(pos, end, 'The section ends with its indices');
+      for (const [i, level] of levels.entries()) {
+        const draw = draws[level.draw], before = levels[i - 1]?.draw === level.draw ? levels[i - 1] : { count: draw.count, error: 0 };
+        const own = new Set(indices.subarray(draw.first, draw.first + draw.count));
+        assert(level.count % 3 === 0 && level.count > 0 && level.count < before.count && level.error >= before.error);
+        assert(level.first + level.count <= simpler.length);
+        assert(simpler.slice(level.first, level.first + level.count).every((v) => own.has(v)), 'A vertex of another draw');
+      }
+    }
   }
   assert.equal(pos, bytes.byteLength, 'Unexpected trailing bytes in SCENE001 pack');
   return { nodes, draws, materials, vertices, indices, textures };

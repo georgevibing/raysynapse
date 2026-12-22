@@ -9,6 +9,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `inline glm::vec2 engine::render::haltonJitter(unsigned sample)` — One-based Halton sample in pixel units, centred on the pixel.
 - `inline glm::vec2 engine::render::sobolJitter(unsigned phase)` — Zero-based, digitally shifted two-dimensional Sobol sequence.
 - `enum class engine::render::Sampling { single, temporal, progressive }`
+- `inline void engine::render::checkLevels(const Scene& scene)` — Simpler versions of draws: ordered, inside their arrays and over the scene's vertices.
 - `enum class engine::render::Format : std::uint32_t { rgba8 = 0, srgb8 = 1, rgba16f = 2, bc7 = 3, bc7srgb = 4, astc4x4 = 5, astc4x4srgb = 6, etc2 = 7, etc2srgb = 8, uastc = 9, uastcsrgb = 10 }` — Values 5..10 are 4x4 16-byte block formats.
 - `constexpr bool engine::render::isKnownFormat(Format format) noexcept`
 - `constexpr bool engine::render::isSrgbFormat(Format format) noexcept`
@@ -120,6 +121,12 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `glm::vec3 minimum` — local bounds
 - `glm::vec3 maximum`
 
+### `engine::render::DrawLevel` — A simpler version of a draw's triangles over the same vertices.
+- `std::uint32_t draw`
+- `std::uint32_t firstIndex` — firstIndex addresses Scene::levelIndices.
+- `std::uint32_t indexCount`
+- `float error`
+
 ### `engine::render::Texture`
 - `std::string name`
 - `std::uint32_t width`
@@ -154,6 +161,8 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `bool packedMotion = false` — Producer stores previous positions in the dynamic tail's COLOR.
 - `std::vector<ThinFeature> thin` — Empty, or one record per vertex. See thin.hpp.
 - `std::vector<BakedLight> baked` — Baked light in vertex order, drawn with Quality::bakedLight.
+- `std::vector<DrawLevel> levels` — Optional simpler versions of static draws, ordered by draw and then from fine to coarse.
+- `std::vector<std::uint32_t> levelIndices`
 - `void updateWorld()`
 - `void updateVisibility(std::vector<bool>& visible) const`
 

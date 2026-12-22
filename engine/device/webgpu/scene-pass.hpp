@@ -237,6 +237,8 @@ class ScenePass {
     void draw(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
               const Prepared* wire = nullptr, gpu::FrameStats::Pass* stats = nullptr, bool lobed = false,
               std::span<const render::Draw> ranges = {}, const wgpu::Buffer* split = nullptr) const;
+    // FramePacket::ranges of the frame being drawn. Empty for the scene's own triangles.
+    std::span<const render::Draw> chosen;
     wgpu::Limits limits; // The device's.
 
   private:

@@ -88,6 +88,39 @@ std::vector<std::byte> lobePayload(float transmission = 1.f, int32_t transmissio
     return out;
 }
 
+// The LODS chunk (version 1): simpler triangles for the first draw. Read, skipped as another version,
+// and refused by name when it is damaged.
+void testLevelChunk(const std::vector<std::byte>& bytes) {
+    const auto plain = loadScene(bytes, {.sourceName = "far.pack"});
+    const auto vertex = plain.indices.front();
+    const auto payload = [&](uint32_t draw, uint32_t count, float error, uint32_t index) {
+        std::vector<std::byte> out;
+        appendU32(out, 1u);
+        for (const uint32_t value : {draw, 0u, count, std::bit_cast<uint32_t>(error), 3u, vertex, vertex, index})
+            appendU32(out, value);
+        return out;
+    };
+    const auto good = payload(0, 3, .25f, vertex);
+    const auto scene = loadScene(withExtension(bytes, "LODS", 1u, 0, good), {.sourceName = "far.pack"});
+    check(scene.levels.size() == 1 && scene.levels[0].draw == 0 && scene.levels[0].indexCount == 3 &&
+              scene.levels[0].error == .25f && scene.levelIndices.size() == 3 && scene.indices == plain.indices,
+          "LODS v1 did not load beside the scene's own triangles");
+    check(loadScene(withExtension(bytes, "LODS", 2u, 0, good), {.sourceName = "far.pack"}).levels.empty(),
+          "Another version of LODS is optional");
+    const auto refused = [&](std::span<const std::byte> chunk, std::string_view reason) {
+        const auto error = expectFailure([&] { (void)loadScene(withExtension(bytes, "LODS", 1u, 0, chunk), {.sourceName = "far.pack"}); },
+                                        "LODS");
+        for (const auto needle : {std::string_view("far.pack"), std::string_view("'LODS' v1"), reason})
+            checkContains(error, needle, "LODS");
+    };
+    refused(std::span(good).first(4), "shorter than its counts");
+    refused(std::span(good).first(good.size() - 4), "length does not match");
+    refused(payload(1u << 20, 3, .25f, vertex), "Invalid simpler version");
+    refused(payload(0, 6, .25f, vertex), "Invalid simpler version");
+    refused(payload(0, 3, -1.f, vertex), "Invalid simpler version");
+    refused(payload(0, 3, .25f, UINT32_MAX), "missing vertex");
+}
+
 // The LOBE chunk (version 1): loads into Material::lobes; read as an unknown tag (a reader
 // without lobes) or with a newer version it is skipped, counted and the base material drawn;
 // damaged chunks are refused naming the file, the chunk, its version and the rebuild command.
@@ -390,6 +423,7 @@ int main(int argc, char** argv) try {
     const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
     fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
     testLobeChunk(bytes);
+    testLevelChunk(bytes);
     fuzzScenePack(withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, lobePayload()));
     return 0;
 } catch (const std::exception& e) {

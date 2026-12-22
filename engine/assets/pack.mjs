@@ -5,6 +5,7 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'n
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
 import { lobeSection } from './lobes.mjs';
+import { levelSection } from './levels.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { TOOL_REVISION };
@@ -210,7 +211,9 @@ function emit(
     // Material lobes travel as the optional LOBE chunk (engine/assets/lobes.mjs).
     const lobes = lobeSection(materials);
     assert(!lobes || !extensions.some((ext) => ext.tag === 'LOBE'), 'The LOBE extension is written from materials');
-    const chunks = lobes ? [lobes, ...extensions] : extensions;
+    const levels = levelSection(draws);
+    assert(!levels || !extensions.some((ext) => ext.tag === levels.tag), 'The LODS extension is written from draws');
+    const chunks = [lobes, levels, ...extensions].filter(Boolean);
     assert(chunks.length <= 64, 'Invalid extensions list');
     uints(chunks.length);
     for (const ext of chunks) {

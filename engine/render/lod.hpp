@@ -1,5 +1,6 @@
 #pragma once
 
+#include "error-scale.hpp"
 #include "mesh.hpp"
 #include "renderer.hpp"
 
@@ -998,40 +999,18 @@ class LodView {
         const auto groups = set.groups();
         chosen.resize(groups.size(), lod_detail::unset);
         projected.resize(groups.size(), 0);
-        const glm::dmat4 m(viewProjection);
-        const auto row = [&](int i) { return glm::dvec3(m[0][i], m[1][i], m[2][i]); };
-        const double scale =
-            (std::max)(glm::length(row(0)) * viewport.x, glm::length(row(1)) * viewport.y) * .5;
-        const glm::dvec4 depthRow(row(3), m[3][3]);
-        const double depthSpread = glm::length(row(3));
+        const ErrorScale scale(viewProjection, viewport);
         const double limit = options.pixelError,
                      coarsen = limit * (1 - static_cast<double>(options.hysteresis));
         LodStats s;
         s.groups = static_cast<std::uint32_t>(groups.size());
         for (std::uint32_t i = 0; i < groups.size(); ++i) {
             const auto& g = groups[i];
-            const glm::dmat4 placed(world(i));
+            const glm::mat4 placed(world(i));
             for (int c = 0; c < 4; ++c)
                 check(mesh_detail::finite(placed[c]), "Non-finite LOD world transform");
-            const auto center = glm::dvec3(placed * glm::dvec4(glm::dvec3(g.center), 1));
-            // Gershgorin bound on the largest stretch. Exact for rotation and
-            // axis scale, conservative when a parent introduces shear.
-            const glm::dmat3 axes(placed);
-            const auto gram = glm::transpose(axes) * axes;
-            double stretch = 0;
-            for (int c = 0; c < 3; ++c)
-                stretch =
-                    (std::max)(stretch, std::abs(gram[c].x) + std::abs(gram[c].y) + std::abs(gram[c].z));
-            stretch = std::sqrt(stretch);
-            const double w = glm::dot(depthRow, glm::dvec4(center, 1)),
-                         spread = depthSpread * g.radius * stretch;
-            // Use the nearest clip depth of the bounding sphere. A sphere that
-            // crosses the eye plane has no finite bound and takes the finest level.
-            const double depth = w - spread > 0 ? w - spread : w + spread < 0 ? -(w + spread) : 0;
-            const auto pixels = [&](std::uint32_t l) {
-                const double e = static_cast<double>(g.error[l]) * stretch * scale;
-                return e <= 0 ? 0.0 : depth > 0 ? e / depth : std::numeric_limits<double>::infinity();
-            };
+            const double unit = scale.pixels(placed, g.center, g.radius);
+            const auto pixels = [&](std::uint32_t l) { return g.error[l] > 0 ? g.error[l] * unit : 0.0; };
             const auto last = g.levels - 1;
             const auto lo = (std::min)(options.minLevel, last), hi = (std::min)(options.maxLevel, last);
             auto target = lo;

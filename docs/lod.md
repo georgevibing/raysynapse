@@ -1,10 +1,23 @@
 # Draw distant meshes with fewer triangles
 
-Generate simpler versions of your own mesh once while loading. Each camera then picks the level whose error on screen stays within a pixel budget, so near objects keep their full detail and far ones cost fewer triangles.
+Near objects keep every triangle and far ones draw a simpler version that looks the same on screen. Static models on a [stage](stage.md) and in a [level](levels.md) do this by themselves. For a renderer of your own, generate the versions once while loading and let each camera pick.
 
 ## Use it
 
-The [LOD header](../engine/render/lod.hpp) is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
+### Models on a stage
+
+There is nothing to turn on. The importer adds up to six simpler versions to a static model, each with at most half the triangles of the one before. The stage draws the simplest one that moves the surface by at most half a pixel. The camera and the shadows use the same version. Import a model again if an older version of RaySynapse made its file.
+
+```cpp
+stage.detail(1);  // Allow one pixel. Fewer triangles for a slower device.
+stage.detail(0);  // Always draw every triangle.
+```
+
+`stage.stats().simplified` counts the parts the last frame drew with fewer triangles.
+
+### Your own mesh
+
+Without a stage, use the [LOD header](../engine/render/lod.hpp). It is opt-in C++23 and needs only GLM. Start with [a mesh and material](meshes.md).
 
 ### Select a level for a camera
 
@@ -98,6 +111,7 @@ A named policy is held by reference and must outlive the call. A temporary is mo
 
 ## Cost
 
+- **On a stage.** The versions share the model's vertices. Their indices take about as much memory as the model's own. A stage without room for them in `Budget::indexBytes` loads the model without them.
 - **Memory.** Extra mesh levels cost storage. In exchange distant objects draw less geometry.
 - **Draws.** Every placement adds one draw per level and section toward the 65,536 draw limit.
 - **CPU.** Hidden levels still cost CPU work per frame. Create the chain while loading, not during play.
@@ -106,6 +120,8 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 ## Limits
 
+- **A stage simplifies static models from a file.** Animated models, wireframes, meshes made in code and models changed with `Stage::reshape` draw every triangle. So do bounce light and ray tracing.
+- **Meshes under 128 triangles** and blended surfaces have no simpler version from the importer.
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
 - **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. So do scans whose faces were never joined. Join them in your modelling tool first. Pole fans and points where several seams meet also stay fixed.
 - **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. Shadows use the level chosen by the camera.
@@ -116,6 +132,8 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 ## When it fails
 
+- **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again.
+- **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.25.
 - **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
 - **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.
 

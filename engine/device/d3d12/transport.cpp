@@ -1991,6 +1991,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(states.reflectTable + 1, active.gpu(RESERVED));
         }
         geometry.bind(list);
+        geometry.chosen = packet.ranges;
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
                                   FrameStats::Pass* counts = nullptr) {
             geometry.draw(list, maps, ids, DRAW, MATERIAL,
@@ -2196,7 +2197,8 @@ struct Pipeline::Impl {
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const bool whole = stock && !inspect && !effects.jointFiltering &&
-                           detail::depthPays(opaqueDraws, scene.draws, packet.temporal.width, packet.temporal.height);
+                           detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
+                                             packet.temporal.width, packet.temporal.height);
         const bool cutFirst = stock && states.cutDepth && !inspect;
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;

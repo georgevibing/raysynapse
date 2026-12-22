@@ -789,7 +789,7 @@ class Pipeline final {
             if (restart || switched)
                 invalidateMotion(id);
             if (!casters.empty())
-                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic};
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.

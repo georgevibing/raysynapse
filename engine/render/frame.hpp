@@ -62,5 +62,7 @@ template <size_t Layers = 0> struct FramePacket {
     std::array<bool, Layers> refreshShadows{};
     std::array<std::vector<unsigned>, Layers> shadows;
     std::vector<unsigned> opaque, transparent;
+    // Scene::draws with the triangles DrawStyle chose for this frame. Empty when every draw keeps its own.
+    std::vector<Draw> ranges;
 };
 } // namespace engine::render

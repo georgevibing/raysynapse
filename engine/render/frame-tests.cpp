@@ -99,6 +99,57 @@ void checkStaticDraws() {
     check(!unchanged(), "A restarted camera cannot keep a stationary history");
 }
 
+// A policy names other triangles for one draw. The scene stays as it is.
+void checkRanges() {
+    struct Frame : FramePacket<1> {
+        bool unchangedSurfaces = false;
+    };
+    struct Style : ScenePolicy {
+        std::uint32_t first = 0, count = 0;
+        void configure(unsigned id, const Material&, DrawStyle& style) const {
+            if (id == 1) {
+                style.firstIndex = first;
+                style.indexCount = count;
+            }
+        }
+    } style;
+    auto scene = studio();
+    const auto before = scene.draws;
+    for (const auto i : {0u, 1u, 2u})
+        scene.indices.push_back(scene.indices[i]);
+    const auto simpler = std::uint32_t(scene.indices.size() - 3);
+    Renderer<1, Frame> renderer(scene);
+    auto input = view();
+    const auto unchanged = [&] {
+        renderer.output().unchangedSurfaces = true;
+        return renderer.prepare(input, {}, style).unchangedSurfaces;
+    };
+    check(!unchanged() && unchanged() && renderer.output().ranges.empty(), "Without a choice there are no ranges");
+    style.count = 3;
+    check(!unchanged() && unchanged() && renderer.output().ranges[1].indexCount == 3,
+          "A choice that starts at the first index invalidates a hold");
+    style.first = simpler;
+    check(!unchanged() && unchanged(), "Another choice invalidates a hold");
+    const auto& packet = renderer.output();
+    check(packet.ranges.size() == before.size() && packet.ranges[1].firstIndex == simpler &&
+              packet.ranges[0].firstIndex == before[0].firstIndex && packet.ranges[0].indexCount == before[0].indexCount &&
+              packet.ranges[1].material == before[1].material,
+          "The other draws keep their triangles");
+    for (std::size_t i = 0; i < before.size(); ++i)
+        check(scene.draws[i].firstIndex == before[i].firstIndex && scene.draws[i].indexCount == before[i].indexCount,
+              "The scene was changed");
+    input.gpuDriven = true;
+    check(!unchanged() && renderer.output().ranges.empty(), "Commands made on the GPU draw every triangle");
+    input.gpuDriven = false;
+    for (const auto& [first, count] : {std::pair{simpler, 2u}, std::pair{simpler, 6u}, std::pair{UINT32_MAX, 3u}}) {
+        style.first = first;
+        style.count = count;
+        rejects([&] { (void)renderer.prepare(input, {}, style); }, "Triangles outside the scene accepted");
+    }
+    style.count = 0;
+    check(!unchanged() && renderer.output().ranges.empty(), "A refused choice leaves the renderer usable");
+}
+
 void checkAssembly() {
     auto host = studio();
     host.nodes[0].visible = false;
@@ -658,6 +709,7 @@ void checkInputs() {
 
 int main() try {
     checkStaticDraws();
+    checkRanges();
     checkAssembly();
     checkAssemblyErrors();
     checkHistory();

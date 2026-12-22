@@ -121,7 +121,7 @@ level.clear(stage); // Removes the level's models and copies. Everything else on
 - **Memory.** The `Level` keeps the model packs so it can build again, about twice the packs.
 - **Loading.** One `Stage::load` for each model and one spawn for each placement.
 - **Saving while the game runs.** The new level is built beside the old one, so the Stage's [budgets](stage.md#budgets) must hold both for a moment. The next build imports the changed level once more.
-- **Each frame.** One draw for each model and material while all its copies are on screen, a few more when culling splits the run. The point and spot lights cost a comparison while they do not change.
+- **Each frame.** One draw for each model and material while all its copies are on screen, a few more when culling splits the run or copies far away draw [fewer triangles](lod.md#models-on-a-stage). The point and spot lights cost a comparison while they do not change.
 
 ## Limits
 

@@ -12,6 +12,7 @@
 #include "../animation/limbs.hpp"
 #include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
+#include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/renderer.hpp"
 
@@ -102,6 +103,7 @@ struct Stats {
     std::uint64_t vertexBytes = 0, indexBytes = 0, textureBytes = 0; // In use by loaded models.
     std::uint64_t sceneBytes = 0;                                    // Vertex and index bytes the scene holds.
     std::uint32_t moves = 0; // Times animated storage moved up to make room for other models.
+    std::uint32_t simplified = 0; // Parts the last frame drew with fewer triangles. See Stage::detail().
 };
 
 // Read-only snapshot of one live object on a stage. Borrowed string_views (modelName,
@@ -125,7 +127,7 @@ class Stage;
 // Pass stage.policy() to the device's draw call. It places and colours every copy.
 class Policy {
   public:
-    void begin(const render::FrameView&, const render::Frustum&) const {}
+    inline void begin(const render::FrameView& frame, const render::Frustum&) const;
     inline const glm::mat4& world(const render::Scene&, unsigned id) const;
     inline void configure(unsigned id, const render::Material&, render::DrawStyle& style) const;
     inline std::uint64_t history(const render::Scene& scene, unsigned id) const;
@@ -133,6 +135,7 @@ class Policy {
   private:
     friend class Stage;
     explicit Policy(const Stage& owner) : stage(&owner) {}
+    mutable render::ErrorScale scale; // Of the frame being prepared.
     const Stage* stage;
 };
 
@@ -192,6 +195,12 @@ class Stage {
         // The same for mirrored copies, which draw the model's triangles in the opposite order.
         std::vector<Range> flippedChunks;
         std::vector<std::uint32_t> flippedSpare;
+        // Simpler versions from fine to coarse, as scene indices.
+        struct Level {
+            std::uint32_t firstIndex, indexCount;
+            float error; // In the part's own units.
+        };
+        std::vector<Level> simpler;
     };
     struct Asset {
         std::uint32_t version = 0;
@@ -271,6 +280,40 @@ class Stage {
     std::vector<Shown> shown;
     std::vector<std::uint64_t> stamps;
     std::uint64_t stamp = 0;
+    // The static part a scene draw belongs to, and the simpler version it drew last.
+    struct Source {
+        std::uint32_t model = none, part = 0;
+        bool mirrored = false;
+    };
+    std::vector<Source> sources;
+    mutable std::vector<std::uint8_t> drawn;
+    mutable std::uint32_t simplified = 0;
+    float detailError = .5f;
+
+    // The simpler version a draw can use while its error stays below detailError pixels, or null.
+    const Part::Level* simpler(std::uint32_t id, const render::ErrorScale& scale) const {
+        const auto& source = sources[id];
+        if (source.model == none || detailError <= 0)
+            return nullptr;
+        const auto& part = assets[source.model].parts[source.part];
+        if (part.simpler.empty())
+            return nullptr;
+        const double unit = scale.pixels(worlds[id], .5f * (part.minimum + part.maximum),
+                                         .5f * glm::length(part.maximum - part.minimum));
+        const auto fits = [&](std::size_t level, double limit) {
+            const double error = part.simpler[level].error;
+            return error <= 0 || error * unit <= limit;
+        };
+        std::size_t best = 0;
+        while (best < part.simpler.size() && fits(best, detailError))
+            ++best;
+        // Refine at once. Coarsen a little later, so a small move back and forth changes nothing.
+        std::size_t level = std::min<std::size_t>(drawn[id], best);
+        while (level < best && fits(level, .75 * detailError))
+            ++level;
+        drawn[id] = std::uint8_t(level);
+        return level ? &part.simpler[level - 1] : nullptr;
+    }
     // What devices have not been told yet.
     std::vector<Range> editVertices, editIndices, editDraws;
     std::vector<std::uint32_t> editTextures;
@@ -358,11 +401,14 @@ class Stage {
         worlds.resize(count, glm::mat4(1));
         shown.resize(count);
         stamps.resize(count);
+        sources.resize(count);
+        drawn.resize(count);
         grown = true;
     }
     void clearDraws(Range r) {
         for (auto id = r.first; id < r.first + r.count; ++id) {
             scene_.draws[id] = scene_.draws.front();
+            sources[id] = {};
             shownDraws -= shown[id].on;
             shown[id] = {};
         }
@@ -525,6 +571,8 @@ class Stage {
             const auto firstIndex = mirrored ? part.firstIndex - asset.indices.first + asset.flipped.first : part.firstIndex;
             for (auto id = chunk.first + count; id-- > chunk.first;) {
                 scene_.draws[id] = {0, part.material, firstIndex, part.indexCount, part.minimum, part.maximum};
+                sources[id] = {std::uint32_t(&asset - assets.data()), std::uint32_t(&part - asset.parts.data()), mirrored};
+                drawn[id] = 0;
                 spare.push_back(id);
             }
             chunks.push_back(chunk);
@@ -671,6 +719,14 @@ class Stage {
     [[nodiscard]] render::Scene& scene() noexcept { return scene_; }
     [[nodiscard]] const render::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] Policy policy() const noexcept { return Policy(*this); }
+    // Far away, draw the simpler versions the importer made of a static model. The surface moves by
+    // at most `pixels` on screen, half a pixel by default. Zero always draws every triangle.
+    void detail(float pixels) {
+        if (!std::isfinite(pixels) || pixels < 0)
+            throw std::invalid_argument("Stage::detail takes a finite error of zero pixels or more");
+        detailError = pixels;
+    }
+    [[nodiscard]] float detail() const noexcept { return detailError; }
     // With Skin::gpu, give this to Quality::skinning of every device that draws the scene.
     // Null with Skin::cpu.
     [[nodiscard]] const render::Skinning* skinning() const noexcept { return gpu_ ? &*gpu_ : nullptr; }
@@ -731,6 +787,7 @@ class Stage {
         if (mesh.deform.firstDraw != UINT32_MAX || mesh.deform.firstVertex != UINT32_MAX)
             throw std::invalid_argument("Load an animated model from its rigged pack");
         render::checkTopology(mesh);
+        render::checkLevels(mesh);
         for (const auto index : mesh.indices)
             if (index >= mesh.vertices.size())
                 throw std::invalid_argument("The mesh has an index outside its vertices");
@@ -759,7 +816,13 @@ class Stage {
         for (const auto& t : source.textures)
             images += gpuTextureBytes(t);
         const std::uint64_t vertexBytes = animated ? 0 : source.vertices.size() * sizeof(render::Vertex);
-        const std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
+        std::uint64_t indexBytes = animated ? 0 : source.indices.size() * sizeof(std::uint32_t);
+        // Simpler versions are worth their memory but not a refusal.
+        const std::uint64_t levelBytes = source.levelIndices.size() * sizeof(std::uint32_t);
+        const bool levels = !animated && levelBytes && usedIndices + indexBytes + levelBytes <= budget_.indexBytes &&
+                            source.indices.size() + source.levelIndices.size() <= UINT32_MAX;
+        if (levels)
+            indexBytes += levelBytes;
         fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
         fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
         fits("textureBytes", "texture", budget_.textureBytes, usedTextures, images, "MiB");
@@ -796,6 +859,8 @@ class Stage {
             next.vertices = {takeFixedVertices(std::uint32_t(source.vertices.size())),
                              std::uint32_t(source.vertices.size())};
             std::ranges::copy(source.vertices, scene_.vertices.begin() + next.vertices.first);
+            if (levels)
+                source.indices.insert(source.indices.end(), source.levelIndices.begin(), source.levelIndices.end());
             next.indices.count = std::uint32_t(source.indices.size());
             next.indices.first = firstIndex = takeEnd(triangles, scene_.indices, next.indices.count, 0u);
             for (std::uint32_t i = 0; i < next.indices.count; ++i)
@@ -816,6 +881,12 @@ class Stage {
                 part.placed = part.rest != glm::mat4(1);
             }
             next.parts.push_back(std::move(part));
+        }
+        if (levels) {
+            const auto first = firstIndex + std::uint32_t(source.indices.size() - source.levelIndices.size());
+            for (const auto& level : source.levels)
+                if (auto& simpler = next.parts[level.draw].simpler; simpler.size() < UINT8_MAX)
+                    simpler.push_back({first + level.firstIndex, level.indexCount, level.error});
         }
         usedVertices += vertexBytes;
         usedIndices += indexBytes;
@@ -1169,6 +1240,7 @@ class Stage {
         std::ranges::copy(vertices, scene_.vertices.begin() + begin);
         editVertices.push_back({begin, std::uint32_t(vertices.size())});
         for (auto& part : asset->parts) {
+            part.simpler.clear(); // Their error was measured on the old shape.
             const auto indices = std::span(scene_.indices).subspan(part.firstIndex, part.indexCount);
             if (part.low == UINT32_MAX)
                 for (const auto i : indices) {
@@ -1506,7 +1578,8 @@ class Stage {
                 usedIndices,
                 usedTextures,
                 scene_.vertices.size() * sizeof(render::Vertex) + scene_.indices.size() * sizeof(std::uint32_t),
-                moves};
+                moves,
+                simplified};
     }
 };
 
@@ -1526,6 +1599,17 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         style.blend = true;
         style.castsShadow = false;
     }
+    if (const auto* level = stage->simpler(id, scale)) {
+        const auto& source = stage->sources[id];
+        const auto& asset = stage->assets[source.model];
+        style.firstIndex = source.mirrored ? level->firstIndex - asset.indices.first + asset.flipped.first : level->firstIndex;
+        style.indexCount = level->indexCount;
+        ++stage->simplified;
+    }
+}
+inline void Policy::begin(const render::FrameView& frame, const render::Frustum&) const {
+    scale = render::ErrorScale(frame.viewProjection, glm::vec2(frame.screen));
+    stage->simplified = 0;
 }
 inline std::uint64_t Policy::history(const render::Scene& scene, unsigned id) const {
     if (&scene != &stage->scene_)

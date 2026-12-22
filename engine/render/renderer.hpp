@@ -50,6 +50,9 @@ struct DrawStyle {
     float cutoffScale = 1;
     // Starts as Material::parameters. Read only by a host shader.
     glm::vec4 parameters{0};
+    // Draw these triangles of the scene in place of the draw's own, such as a simpler version. They must
+    // stay inside its bounds. Zero indexCount keeps its own, and so do wireframes, bounce light and rays.
+    std::uint32_t firstIndex = 0, indexCount = 0;
     // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
     // see the sky. A material with active lobes keeps its vertices' values alone.
@@ -175,6 +178,7 @@ class Renderer {
     // 2: lobes). The other bits retain visibility and shadow participation
     // for packets that need to detect a change at a stationary camera.
     std::vector<std::uint8_t> hosted;
+    std::vector<glm::uvec2> chosen; // First index and count of the triangles last drawn, zero for the draw's own.
     std::vector<unsigned> reborn;      // Appended or reused draws that start without motion.
     Packet packet{};
     ViewInput previous{};
@@ -189,7 +193,7 @@ class Renderer {
   public:
     explicit Renderer(const Scene& source, size_t extraInstances = 0, CutPolicy policy = {})
         : scene(source), depths(source.draws.size()), visible(source.nodes.size()),
-          stamps(source.draws.size()), hosted(source.draws.size()), cuts(policy) {
+          stamps(source.draws.size()), hosted(source.draws.size()), chosen(source.draws.size()), cuts(policy) {
         const auto count = scene.draws.size();
         if (count > UINT32_MAX || extraInstances > UINT32_MAX - count)
             throw std::invalid_argument("Too many render instances");
@@ -217,6 +221,7 @@ class Renderer {
         visible.resize(scene.nodes.size());
         stamps.resize(count);
         hosted.resize(count);
+        chosen.resize(count);
         packet.wireframe.resize(scene.materials.size());
         packet.instances.resize(count);
         packet.opaque.reserve(count);
@@ -293,6 +298,7 @@ class Renderer {
         const bool ordered = packet.gpuDriven || scene.instanceRuns || scene.preserveOpaqueOrder;
         if constexpr (requires { packet.retainBounds(queue, ordered); })
             packet.retainBounds(queue, ordered);
+        packet.ranges.clear();
         for (unsigned id = 0; id < scene.draws.size(); ++id) {
             const auto& d = scene.draws[id];
             const auto& m = scene.materials[d.material];
@@ -342,6 +348,24 @@ class Renderer {
             style.parameters = m.parameters;
             style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
+            if (m.wireframe || packet.gpuDriven)
+                style.indexCount = 0;
+            if (style.indexCount) {
+                if (style.indexCount % 3 || style.firstIndex > scene.indices.size() ||
+                    style.indexCount > scene.indices.size() - style.firstIndex)
+                    throw std::invalid_argument("DrawStyle triangles lie outside the scene");
+                if (packet.ranges.empty())
+                    packet.ranges.assign(scene.draws.begin(), scene.draws.end());
+                packet.ranges[id].firstIndex = style.firstIndex;
+                packet.ranges[id].indexCount = style.indexCount;
+            } else {
+                style.firstIndex = 0;
+            }
+            if constexpr (requires { packet.unchangedSurfaces; }) {
+                if (chosen[id] != glm::uvec2(style.firstIndex, style.indexCount))
+                    packet.unchangedSurfaces = false;
+            }
+            chosen[id] = {style.firstIndex, style.indexCount};
             const auto baked = detail::packBaked(style.baked, style.bakedLean);
             const bool enabled = visible[d.node] && style.visible;
             const auto emission = glm::vec4(style.emissive, m.reflection);

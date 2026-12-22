@@ -142,6 +142,9 @@ struct Geometry {
         list.IASetIndexBuffer(&ibv);
     }
 
+    // FramePacket::ranges of the frame being drawn. Empty for the scene's own triangles.
+    std::span<const render::Draw> chosen;
+
     // One policy selection per consecutive material run. The root constant
     // remains the original scene ID, even when the pass was culled and sorted.
     template <class Select>
@@ -150,7 +153,7 @@ struct Geometry {
               std::span<const render::Draw> ranges = {}) const {
         ID3D12PipelineState* previous = nullptr;
         FrameStats::encode(
-            ranges.empty() ? std::span<const render::Draw>(draws) : ranges, ids, instanceRuns, stats,
+            !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
             [&](unsigned id, unsigned material) {
                 const Binding binding = select(id, material, twoSided.at(material) ? 1u : 0u);
                 if (previous != binding.state) {

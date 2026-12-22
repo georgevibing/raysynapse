@@ -62,6 +62,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::uint64_t textureBytes = 0`
 - `std::uint64_t sceneBytes = 0` — Vertex and index bytes the scene holds.
 - `std::uint32_t moves = 0` — Times animated storage moved up to make room for other models.
+- `std::uint32_t simplified = 0` — Parts the last frame drew with fewer triangles. See Stage::detail().
 
 ### `engine::stage::ObjectInfo` — Read-only snapshot of one live object on a stage. Borrowed string_views (modelName, clipName) remain valid across other load(), spawn(), move() and remove() calls until the owning model is unloaded or the stage is destroyed.
 - `Object object{}`
@@ -76,7 +77,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `double clipTime = 0`
 
 ### `engine::stage::Policy` — Pass stage.policy() to the device's draw call.
-- `void begin(const render::FrameView&, const render::Frustum&) const`
+- `inline void begin(const render::FrameView& frame, const render::Frustum&) const`
 - `inline const glm::mat4& world(const render::Scene&, unsigned id) const`
 - `inline void configure(unsigned id, const render::Material&, render::DrawStyle& style) const`
 - `inline std::uint64_t history(const render::Scene& scene, unsigned id) const`
@@ -86,6 +87,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `render::Scene& scene() noexcept` — Create devices from this scene.
 - `const render::Scene& scene() const noexcept`
 - `Policy policy() const noexcept`
+- `void detail(float pixels)` — Far away, draw the simpler versions the importer made of a static model. The surface moves by at most `pixels` on screen, half a pixel by default. Zero always draws every triangle.
+- `float detail() const noexcept`
 - `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene. Null with Skin::cpu.
 - `const Budget& budget() const noexcept`
 - `void budget(const Budget& next) noexcept`

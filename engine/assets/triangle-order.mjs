@@ -13,6 +13,11 @@ export function transformed(indices, size = 24) {
 // their numbers and each triangle its winding. Returns the input when it is as good already.
 export async function orderTriangles(indices) {
   await MeshoptEncoder.ready;
+  return reorder(indices);
+}
+
+// The same without waiting, once MeshoptEncoder.ready has settled.
+export function reorder(indices) {
   if (indices.length < 6) return indices;
   const packed = Uint32Array.from(indices);
   const [remap] = MeshoptEncoder.reorderMesh(packed, true, false);

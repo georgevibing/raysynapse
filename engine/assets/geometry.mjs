@@ -15,6 +15,7 @@ import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
 import { gltfLobes, LOBE_MAPS } from './lobes.mjs';
+import { simplerLevels, simplifierReady } from './simpler.mjs';
 import { orderMeshes } from './triangle-order.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
@@ -329,6 +330,7 @@ export async function readGeometry(
     : [];
   await doc.transform(corners, ...frames, weld());
   await orderMeshes(primitives);
+  await simplifierReady;
   const materials = root.listMaterials();
   const textures = root.listTextures();
   const nodes = [],
@@ -359,6 +361,8 @@ export async function readGeometry(
       count: index.length,
       min: position.getMin([]),
       max: position.getMax([]),
+      // A blended surface draws its triangles over each other in the order of its file.
+      levels: primitive.getMaterial()?.getAlphaMode() === 'BLEND' ? [] : simplerLevels(vertex, index, vertexCount),
     };
     vertices.push(vertex);
     indices.push(index);

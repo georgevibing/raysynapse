@@ -833,6 +833,12 @@ Guide: [Draw distant meshes with fewer triangles](../lod.md).
 
 **Measuring the error.** After each level, the code measures the distance from every original position to nearby simplified faces. When at most one position in fifty strays past the limit, it restores the previous level, holds the faces around those positions still and tries again, so a few thin parts do not stop the rest of a mesh. When more stray, or holding them blocks the level, it retries up to twice with a tighter cost limit before giving up. The [tests](../../engine/render/lod-tests.cpp) compare that error with an exhaustive search and cross the level boundaries in both directions.
 
+**Models on a stage.** The importer simplifies each static mesh with [meshoptimizer](https://github.com/zeux/meshoptimizer), over the same vertices, and measures each version from the one before. Changes of normal, UV and colour count as distance, so creases and seams last longer. The versions travel in an optional `LODS` chunk of the model file, which older readers skip.
+
+Each frame the stage's policy turns the error into pixels at the nearest point of the copy's bounding sphere and names a triangle range in `DrawStyle`. `Renderer` collects these ranges in `FramePacket::ranges`, and only the raster passes read them. The scene keeps its draws, so probes and ray tracing never see a version change. A caster that changes version redraws its cached shadow. A copy refines at once and coarsens when the error falls a quarter below the limit, so a small movement does not switch back and forth.
+
+[Measurements](../progress.md#draw-simpler-versions-of-distant-models).
+
 ## Culling
 
 Guide: [Cull forward draws on the GPU](../culling.md).

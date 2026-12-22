@@ -718,7 +718,7 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     pass.SetIndexBuffer(split && *split ? *split : indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
     gpu::FrameStats::encode(
-        ranges.empty() ? std::span<const render::Draw>(draws) : ranges, ids, instanceRuns, stats,
+        !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
         [&](unsigned, unsigned material) {
             const auto& m = materials.at(material);
             const bool lines = wire && !wireframe.empty() && wireframe[material];

@@ -209,6 +209,10 @@ void invalidation() {
     changed();
     f.scene.draws[1].firstIndex += 3;
     changed();
+    f.states[1].indexCount = 3; // A simpler version that starts at the scene's first index.
+    changed();
+    f.states[1].firstIndex = 3;
+    changed();
     f.states[1].castsShadow = false;
     require(f.build().updates > 0, "Removed blocker stayed in atlas");
     for (const auto& page : f.set.updates())

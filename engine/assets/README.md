@@ -175,6 +175,17 @@ Material lobes ([glass, cloth and brushed metal](../../docs/meshes.md#glass-clot
 
 Version 1 is the first released layout; the branch-only trailers before it never shipped and are not read. The reader requires the exact length, material indices without repeats, map indices below the texture count and factors inside `render::lobes::validate`. A damaged chunk is refused naming the file, `'LOBE' v1`, the problem and the rebuild command. A second `LOBE` v1 chunk is refused. A `LOBE` chunk of another version is optional data this reader cannot draw: it is skipped, counted in `PackInfo::skippedOptionalExtensions` and the base material drawn, unless it is marked required, which is refused by name. A writer that changes the layout so that the base material would be wrong sets the `required` flag.
 
+### Simpler versions: the LODS chunk
+
+[Simpler versions of static meshes](../../docs/lod.md#models-on-a-stage) are one optional chunk, written by `writePack` from `draws[i].levels` (see [levels.mjs](levels.mjs) `levelSection`) and absent when no draw has one. The importer makes the versions with [simpler.mjs](simpler.mjs). They use the vertices of the scene, and the scene's own indices stay complete.
+
+| Field | Value |
+|---|---|
+| Header | `tag = "LODS"`, `version = 1`, `flags = 0` (optional), `byteLength = 8 + 16 × versions + 4 × indices` |
+| Payload | `uint32` version count, then per version: `uint32` draw, `uint32` first index and `uint32` index count into the list below, `float32` error in mesh units. Then `uint32` index count and that many `uint32` vertices |
+
+The versions of a draw follow each other from fine to coarse, and their error never falls. Draws of one mesh may name the same indices. The reader loads them into `Scene::levels` and `Scene::levelIndices` and refuses a damaged chunk as it does `LOBE`. The writer stops at 64 MiB and leaves the rest of the draws without simpler versions.
+
 `engine::assets::loadScene` reads both `SCENE002` (v2) and the previous `SCENE001` (v1) format (which omits the v2 header fields and trailing extension table). Feature bits in `requiredFeatures` are `SceneFeature::uastcTextures` (`1 << 0` for `Format` 9–10) and `SceneFeature::mobileBlockTextures` (`1 << 1` for `Format` 5–8). Nonzero `headerFlags`, unknown extension flag bits (`flags & ~ExtensionFlag::knownMask`), `chunkVersion == 0`, newer versions (`SCENE003+`), unknown `requiredFeatures` bits or unknown required extension chunks throw `std::runtime_error` naming the file (`ReadOptions::sourceName` or the path passed to `loadScene`), format version, unknown feature or tag, reader version (`v1..v2`) and rebuild command. Optional trailing extension chunks (`flags == ExtensionFlag::none`) are validated and skipped safely by older v2 readers (`PackInfo::skippedOptionalExtensions`). Damaged files loaded by path (or with `ReadOptions::sourceName`) also prefix the error with the file name. Pass `PackInfo*` in `ReadOptions::info` to inspect the decoded header metadata. See [Compiled asset format stability](../../docs/releases.md#compiled-asset-format-stability-0x).
 
 | Input | Record |
@@ -185,6 +196,6 @@ Version 1 is the first released layout; the branch-only trailers before it never
 | `vertices` | Array of `Float32Array` chunks. Each vertex is position XYZ, normal XYZ, UV, tangent XYZW with handedness, colour RGBA. |
 | `indices` | Array of `Uint32Array` triangle chunks. Draws may reuse ranges. |
 | `textures` | Optional array of records or zero-argument functions returning them. Each record supplies name, width, height, format and `mips` as typed arrays in descending size. Format IDs: 0 `rgba8`, 1 `srgb8`, 2 `rgba16f`, 3 `bc7`, 4 `bc7srgb`, 5 `astc4x4`, 6 `astc4x4srgb`, 7 `etc2`, 8 `etc2srgb`, 9 `uastc`, 10 `uastcsrgb`. Unknown format IDs are rejected with a message naming `unknown(N)`. |
-| `extensions` | Optional array of `{ tag, version?, bytes, required? }` trailing TLV chunks in `SCENE002` (`version` defaults to `1`; omitted when writing legacy `version: 1`). A new section is always a chunk, never a trailer. `LOBE` is written from `materials[i].lobes` and refused here. |
+| `extensions` | Optional array of `{ tag, version?, bytes, required? }` trailing TLV chunks in `SCENE002` (`version` defaults to `1`; omitted when writing legacy `version: 1`). A new section is always a chunk, never a trailer. `LOBE` is written from `materials[i].lobes` and `LODS` from `draws[i].levels`. |
 
 The reader rejects malformed signatures, newer versions, unknown required features or extensions, counts, hierarchy, transforms, positions, draw and material references, index ranges, image sizes, truncated input and trailing data with `std::runtime_error` without crashing or reading out of bounds. It loads resident buffers and assumes trusted offline assets. The author must supply accurate local bounds, useful normals and tangents, and valid texels. There is no streaming or payload checksum.

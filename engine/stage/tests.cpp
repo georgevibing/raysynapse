@@ -1165,6 +1165,109 @@ void mirrored(const std::vector<std::byte>& rig) {
         check(facing(actors, id) * pose > 0, "An actor moved through the mirror faces out");
 }
 
+// A distant copy draws the simpler triangles a model came with. The scene, its bounds and the copy
+// next to the eye stay as they are.
+void distant() {
+    const auto model = [] {
+        auto mesh = strip(1, 1, 0, 0);
+        const auto whole = mesh.draws[0];
+        // Two versions of three indices each, one centimetre and one decimetre off.
+        const auto* first = mesh.indices.data() + whole.firstIndex;
+        mesh.levelIndices = {first[0], first[1], first[2], first[0], first[1], first[2]};
+        mesh.levels = {{0, 0, 3, .01f}, {0, 3, 3, .1f}};
+        return mesh;
+    };
+    stage::Stage stage;
+    const auto plank = stage.load(model(), "plank");
+    const auto bytes = (strip(1, 1, 0, 0).indices.size() + 6) * sizeof(std::uint32_t);
+    check(stage.stats().indexBytes == bytes, "Simpler versions count as indices");
+    const auto near = stage.spawn(plank, at(0, 0, -3)), middle = stage.spawn(plank, at(0, 0, -40)),
+               far = stage.spawn(plank, at(0, 0, -400));
+    (void)near, (void)middle;
+    render::Renderer<1> renderer(stage.scene());
+    render::Perspective camera{{0, 0, 5}, {0, 0, -1}, glm::half_pi<float>(), 1, .1f, 5000};
+    const auto frame = [&]() -> const render::FramePacket<1>& {
+        return renderer.prepare({camera, 100, 100}, {}, stage.policy());
+    };
+    const auto idAt = [&](float z) {
+        const auto& packet = renderer.output();
+        for (unsigned id = 0; id < packet.instances.size(); ++id)
+            if (packet.instances[id].world[3].z == z)
+                return id;
+        throw std::runtime_error("No copy there");
+    };
+    const auto scene = stage.scene().draws;
+    // 50 pixels a metre at one metre: 1 cm is half a pixel one metre away, 10 cm at ten metres.
+    const auto* packet = &frame();
+    const auto first = [&](float z) { return packet->ranges.empty() ? stage.scene().draws[idAt(z)].firstIndex
+                                                                    : packet->ranges[idAt(z)].firstIndex; };
+    const auto whole = scene[idAt(-3)].firstIndex, fine = whole + std::uint32_t(bytes / 4) - 6;
+    check(first(-3) == fine && first(-40) == fine + 3 && first(-400) == fine + 3 && stage.stats().simplified == 3,
+          "Each copy draws the simplest version within half a pixel");
+    check(packet->ranges[idAt(-3)].indexCount == 3 && packet->ranges.size() == scene.size(), "With its own count");
+    for (std::size_t i = 0; i < scene.size(); ++i)
+        check(stage.scene().draws[i].firstIndex == scene[i].firstIndex &&
+                  stage.scene().draws[i].indexCount == scene[i].indexCount,
+              "The scene keeps every triangle, for bounce light and rays");
+    camera.eye.z = -2.9f;
+    packet = &frame();
+    check(first(-3) == whole, "Close by, a copy draws all its triangles at once");
+    // Coarsening waits until the error is a quarter smaller. Eleven metres is not enough for 10 cm.
+    camera.eye.z = -30;
+    packet = &frame();
+    check(first(-40) == fine, "Ten metres away the coarse version is just too rough");
+    camera.eye.z = -28;
+    packet = &frame();
+    check(first(-40) == fine, "A small step back changes nothing");
+    camera.eye.z = -20;
+    packet = &frame();
+    check(first(-40) == fine + 3, "A larger one does");
+    // A mirrored copy draws the same version of its reversed triangles.
+    check(stage.move(far, glm::scale(at(0, 0, -300), glm::vec3(-1, 1, 1))), "Mirrored");
+    render::Renderer<1> second(stage.scene());
+    const auto& mirrored = second.prepare({camera, 100, 100}, {}, stage.policy());
+    for (unsigned id = 0; id < mirrored.instances.size(); ++id)
+        if (mirrored.instances[id].world[3].z == -300) {
+            const auto from = mirrored.ranges[id].firstIndex, normal = fine + 3;
+            const auto& indices = stage.scene().indices;
+            check(from != normal && indices[from] == indices[normal] && indices[from + 1] == indices[normal + 2] &&
+                      indices[from + 2] == indices[normal + 1],
+                  "The mirrored version winds the other way");
+        }
+    stage.detail(0);
+    check(second.prepare({camera, 100, 100}, {}, stage.policy()).ranges.empty() && stage.stats().simplified == 0,
+          "Zero draws every triangle");
+    stage.detail(.5f);
+    bool refused = false;
+    try {
+        stage.detail(-1);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    check(refused && stage.detail() == .5f, "A negative error is refused");
+    const auto vertices = stage.scene().vertices;
+    check(stage.reshape(plank, 0, std::span(vertices).subspan(stage.scene().indices[whole], 1)) &&
+              second.prepare({camera, 100, 100}, {}, stage.policy()).ranges.empty(),
+          "A reshaped model draws every triangle");
+    // Without room for them a model still loads, in full.
+    stage::Stage tight(stage::Budget{.indexBytes = bytes - 4});
+    (void)tight.load(model(), "plank");
+    check(tight.stats().indexBytes == bytes - 24, "A tight budget leaves the simpler versions out");
+    // Damaged versions are refused by name.
+    for (const auto& damage : {+[](render::Scene& s) { s.levels[1].draw = 9; }, +[](render::Scene& s) { s.levels[1].firstIndex = 4; },
+                               +[](render::Scene& s) { s.levels[1].error = .001f; }, +[](render::Scene& s) { s.levelIndices[2] = 1u << 20; }}) {
+        auto broken = model();
+        damage(broken);
+        refused = false;
+        try {
+            (void)stage.load(std::move(broken));
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        check(refused, "A damaged simpler version is refused");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         check(argc == 2, "Pass the rig fixture");
@@ -1189,6 +1292,7 @@ int main(int argc, char** argv) {
         graphDriven(rig, stage::Skin::gpu);
         inspectObjects(rig);
         mirrored(rig);
+        distant();
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

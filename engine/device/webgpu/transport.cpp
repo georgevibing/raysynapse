@@ -1622,6 +1622,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             checkDisplay();
         // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
+        chosen = packet.ranges;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
         const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid || detail::sharpens(effects.finish));
         const unsigned outputSlot = target ? 1 + packet.target : 0;

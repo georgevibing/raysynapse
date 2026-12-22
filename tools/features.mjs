@@ -55,6 +55,7 @@ const rows = [
   ['Inspect lighting','frame-stats','Experimental','Q.benchmark Q.layerInspection E.measurement E.channel E.exposedPeak','Diagnostics and readbacks affect timing. Disable for play.'],
   ['Tune sampling','game-api','Opt-in','E.samples E.filterNormals E.continuousLighting','Cost depends on shading, samples and the active path. Measure with the same view.'],
   ['Load a Blender level','levels','Starter yard','','Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use.'],
+  ['Draw distant models with fewer triangles','lod','All','','Static models from a file on a stage. Stage::detail sets the error, half a pixel by default. Indices take about twice the memory.'],
   ['Compress maps','import-support','Packages','','UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps.'],
   ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
   ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],

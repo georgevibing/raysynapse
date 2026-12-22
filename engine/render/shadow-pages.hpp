@@ -145,6 +145,8 @@ struct State {
     float padding = 0;
     bool dynamic = false;
     uint64_t revision{}; // Bump when replacing geometry, alpha texels or any map a host shader cuts with.
+    // DrawStyle::firstIndex and indexCount. A caster that draws other triangles redraws its shadow.
+    uint32_t firstIndex = 0, indexCount = 0;
 };
 
 struct Stats {
@@ -226,6 +228,7 @@ struct Stamp {
     int shader;
     glm::vec4 parameters, base, emissive, surface, detail;
     int normal, orm;
+    uint32_t chosenIndex, chosenCount;
     bool operator==(const Stamp&) const = default;
 };
 struct Object {
@@ -501,7 +504,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                                   d.indexCount, m.albedo,    m.doubleSided,  state.revision,
                                   m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
                                   host(inst.emissive), host(inst.surface), host(inst.detail),
-                                  m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0};
+                                  m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0, state.firstIndex,
+                                  state.indexCount};
         auto& object = objects[i];
         const bool receiver = state.visible && (dynamic || camera.intersects(box));
         const bool caster = state.visible && state.castsShadow;

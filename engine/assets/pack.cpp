@@ -141,6 +141,20 @@ Texture readTexture(Reader& file) {
 // The LOBE chunk, version 1 (engine/assets/lobes.mjs lobeSection): a record count, then per
 // material with lobes its index, 17 floats (attenuationDistance 0 means infinite) and six int32
 // texture indices, -1 for none. Reads exactly byteLength bytes.
+// Simpler versions of the draws. engine/assets/levels.mjs writes them.
+void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
+    static_assert(sizeof(render::DrawLevel) == 16);
+    require(byteLength >= 8, "the chunk is shorter than its counts");
+    const auto levels = file.scalar<uint32_t>();
+    require(levels >= 1 && uint64_t(levels) * 16 <= byteLength - 8, "invalid level count");
+    file.array(scene.levels, levels);
+    const auto indices = file.scalar<uint32_t>();
+    require(uint64_t(byteLength) == 8 + uint64_t(levels) * 16 + uint64_t(indices) * 4,
+            "the chunk length does not match its counts");
+    file.array(scene.levelIndices, indices);
+    render::checkLevels(scene);
+}
+
 void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials, uint32_t textures) {
     constexpr uint32_t record = 4 + 17 * 4 + 6 * 4;
     require(byteLength >= 4, "the chunk is shorter than its record count");
@@ -185,8 +199,8 @@ void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>&
 // refuses a required one by name. A LOBE chunk of another version is optional data this reader
 // cannot draw: it is skipped and counted, and the materials keep their base surface.
 uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
-                        std::vector<render::Material>& materials, uint32_t textures) {
-    bool lobes = false;
+                        render::Scene& scene, uint32_t textures) {
+    bool lobes = false, levels = false;
     const uint32_t extCount = file.count(64, 0);
     file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
@@ -216,14 +230,18 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
                                      " is longer than the file (Truncated asset pack). " + std::string(rebuild));
-        if (tagStr == "LOBE" && chunkVersion == 1) {
+        if ((tagStr == "LOBE" || tagStr == "LODS") && chunkVersion == 1) {
             const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
-                                      " extension 'LOBE' v1: ";
-            if (lobes)
+                                      " extension '" + tagStr + "' v1: ";
+            auto& read = tagStr == "LOBE" ? lobes : levels;
+            if (read)
                 throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
-            lobes = true;
+            read = true;
             try {
-                readLobes(file, byteLength, materials, textures);
+                if (tagStr == "LOBE")
+                    readLobes(file, byteLength, scene.materials, textures);
+                else
+                    readLevels(file, byteLength, scene);
             } catch (const Cancelled&) {
                 throw;
             } catch (const std::runtime_error& error) {
@@ -403,7 +421,7 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
         scene.textures.push_back(readTexture(file));
     if (version >= 2)
         info.skippedOptionalExtensions =
-            readExtensions(file, options.sourceName, version, rebuild, scene.materials, textures);
+            readExtensions(file, options.sourceName, version, rebuild, scene, textures);
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);

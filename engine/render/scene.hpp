@@ -4,6 +4,7 @@
 #include "material.hpp"
 #include "texture-format.hpp"
 #include <array>
+#include <cmath>
 #include <span>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,12 @@ struct Node {
 struct Draw {
     std::uint32_t node, material, firstIndex, indexCount; // indices address global vertex array
     glm::vec3 minimum, maximum;                           // local bounds
+};
+// A simpler version of a draw's triangles over the same vertices. `error` bounds how far its surface
+// strays from the original, in the draw's local units.
+struct DrawLevel {
+    std::uint32_t draw, firstIndex, indexCount; // firstIndex addresses Scene::levelIndices.
+    float error;
 };
 struct Texture {
     std::string name;
@@ -124,6 +131,10 @@ struct Scene {
     // Baked light in vertex order, drawn with Quality::bakedLight. Vertices past its end are
     // neutral: no bounce, all of the sky and every lamp. See baked.hpp.
     std::vector<BakedLight> baked;
+    // Optional simpler versions of static draws, ordered by draw and then from fine to coarse. The
+    // importer makes them. stage::Stage draws them at a distance and everything else ignores them.
+    std::vector<DrawLevel> levels;
+    std::vector<std::uint32_t> levelIndices;
 
     void updateWorld() {
         for (auto& n : nodes)
@@ -171,5 +182,20 @@ inline void checkPoser(const Scene& scene, const void* setup) {
         throw std::invalid_argument(
             "The animated part of this scene is posed on the GPU. Create the pipeline with Quality::skinning set to "
             "its skinning setup, for example stage.skinning(), or pose it on the CPU");
+}
+// Simpler versions of draws: ordered, inside their arrays and over the scene's vertices.
+inline void checkLevels(const Scene& scene) {
+    for (std::size_t i = 0; i < scene.levels.size(); ++i) {
+        const auto& level = scene.levels[i];
+        const bool follows = i && scene.levels[i - 1].draw == level.draw;
+        if (level.draw >= scene.draws.size() || (i && scene.levels[i - 1].draw > level.draw) || !level.indexCount ||
+            level.indexCount % 3 || level.firstIndex > scene.levelIndices.size() ||
+            level.indexCount > scene.levelIndices.size() - level.firstIndex || !std::isfinite(level.error) ||
+            level.error < (follows ? scene.levels[i - 1].error : 0.f))
+            throw std::runtime_error("Invalid simpler version of a draw");
+    }
+    for (const auto index : scene.levelIndices)
+        if (index >= scene.vertices.size())
+            throw std::runtime_error("A simpler version of a draw uses a missing vertex");
 }
 } // namespace engine::render

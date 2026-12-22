@@ -121,6 +121,9 @@ set(import_writers)
 if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
     foreach(_writer IN ITEMS
         "${engine}/engine/assets/pack.mjs"
+        "${engine}/engine/assets/geometry.mjs"
+        "${engine}/engine/assets/levels.mjs"
+        "${engine}/engine/assets/simpler.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"
         "${engine}/engine/animation/model.mjs"
