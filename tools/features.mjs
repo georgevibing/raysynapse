@@ -12,7 +12,7 @@ const rows = [
   // Linked task, guide, startup or opt-in, controls, limit and indicative cost.
   ['Light with physical materials','meshes','All','Q.photometric Q.environment E.environmentScale','Supply the environment for the life of the Pipeline. Its maps cost texture memory.'],
   ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
-  ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','3 or 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
+  ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
@@ -71,7 +71,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,512,40,0,.01f,false,{},Scale::native,History::output},' +
+  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output},' +
     '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');

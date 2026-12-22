@@ -58,7 +58,7 @@ using History = engine::gpu::TemporalHistory;
 // after .01f in the last row to turn its reflections off.
 inline constexpr Level levels[]{
     {512, 0, false, 0, 128},
-    {1024, .15f, true, 3, 512, 40, 0, .01f, false, {}, Scale::native, History::output},
+    {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output},
     {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic}};
 inline const Level& level() {
     return levels[unsigned(host::preset)];
