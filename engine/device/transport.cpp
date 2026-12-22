@@ -628,10 +628,14 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
                 fallback.lights.push_back(i);
     }
     const auto& selected = automaticPages || !active ? fallback : shadowOptions;
+    // A planar mirror shades points outside the view, and fog reads the sun in the air.
+    const auto readers = packet.mirror.index != UINT32_MAX ? render::shadows::Readers::anywhere
+                         : effects.fog.enabled()           ? render::shadows::Readers::view
+                                                           : render::shadows::Readers::surfaces;
     shadowSet->build(pageCount, pageSize, selected, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view, &camera,
-                     target == UINT32_MAX ? 0u : target + 1);
+                     target == UINT32_MAX ? 0u : target + 1, readers);
     packet.shadowWords = shadowSet->words();
     packet.changes = shadowSet->updates();
 }

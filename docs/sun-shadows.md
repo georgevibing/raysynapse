@@ -47,9 +47,11 @@ A page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024. T
 A cascade is drawn again only when its position, its size or its casters change:
 
 - **Still camera, still casters.** None.
-- **An animated caster.** Every cascade its bounds reach. A character beside the player redraws all of them each frame. One 100 m away redraws only the last.
+- **An animated caster.** The cascades that show its shadow. A character beside the player redraws the nearest one or two each frame. One 100 m away redraws only the last.
 - **Turning or walking.** Usually all of them.
 - **Several views.** With `cascades` pages for each view, a still view keeps its cascades while another moves. With fewer, the views take turns and redraw every frame.
+
+A cascade that is redrawn often [leaves out casters](engineering/how-it-works.md#casters-nobody-needs) whose shadow you cannot see: those with their shadow outside the view, and those a finer cascade already covers. The picture stays the same and there is nothing to set. A cascade that has rested draws every caster once. So does every cascade of a view that shows a [planar mirror](reflections.md). With fog fewer casters are left out, because fog shows shadows in the air.
 
 `shadowStats()` counts the updates. The depth passes are cheap. Most of the time goes to the soft edge while the scene is shaded: [on a MacBook Air](progress.md#what-the-shadows-cost-before-the-next-stage) a quarter to half of the frame. The [compact filter](#change-the-edge-filter) saves most of that in the starter. Measure your own scene on your devices.
 

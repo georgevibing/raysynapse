@@ -11,7 +11,7 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 **When a cascade is redrawn.**
 
 - **A still camera with still casters** draws none.
-- **An animated caster** (skinned, or marked dynamic) redraws every cascade its bounds reach, padded by its own size. Each coarser cascade also covers the ground near the camera, so a character beside the player redraws all of them every frame and one 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box. This relies on the draw bounds following the deformed mesh: update them from `Skinning::bounds` after posing, as the [skinning bounds contract](../skinning.md#behavior-and-compatibility) says (Stage does this for you). A host that moves vertices without updating the bounds loses the shadow in cascades the stale box does not reach. Where bounds cannot follow, pad them with `DrawStyle::padding` (or `shadows::State::padding`) by the furthest a vertex can move.
+- **An animated caster** (skinned, or marked dynamic) redraws every cascade that holds it and that its bounds reach, padded by its own size. A coarser cascade also covers the ground near the camera, but nobody reads it there, so after a few frames it [leaves a nearby character out](#casters-nobody-needs) and keeps its page. One 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box. This relies on the draw bounds following the deformed mesh: update them from `Skinning::bounds` after posing, as the [skinning bounds contract](../skinning.md#behavior-and-compatibility) says (Stage does this for you). A host that moves vertices without updating the bounds loses the shadow in cascades the stale box does not reach. Where bounds cannot follow, pad them with `DrawStyle::padding` (or `shadows::State::padding`) by the furthest a vertex can move.
 - **Turning or walking** usually redraws all of them.
 - **Each view keeps its own.** With `cascades` pages per view, a still second view keeps its cascades while another view moves. With fewer, the views take turns and redraw every frame.
 
@@ -28,6 +28,23 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 Surface shaders that cut out or dissolve change the shadow in every cascade. GPU and CPU skinning, `Pipeline::edit`, Stage spawns and removes, render targets, four samples and spot and point pages in the same pool all work with it. [Kit check](../../examples/kit-check/README.md) and [Stage check](../../examples/stage-check/README.md) test each on both backends.
 
 `setSunCascades` keeps the rest of the current `shadows::Options`. It is the same as `setShadowPages(shadows::Options::sun(3, 80))` when there are no shadowed lights. A fitted cascade is one whole page unless you set `directionalDivisions`. `Effects::center` and `extent` keep placing only the sun map that feeds the bounce light. While cascades hold the sun and no bounce reads that map, it is not drawn.
+
+### Casters nobody needs
+
+A fitted cascade covers more than the camera sees: a sphere around its slice, and the whole column toward the sun. `shadows::Set::build` takes `Readers`, which says who looks the sun up before the next build. With `Readers::surfaces` or `Readers::view` a cascade leaves a caster out in two cases:
+
+- **A finer cascade is read instead.** A point takes the first cascade that holds it and blends with the next only in the outer 15% of the half width. A caster that lies wholly inside the inner 85% of a finer cascade, in the sun's plane, shades only points that never read the coarser one.
+- **Its shadow misses the view.** The caster's box slides away from the sun. If it never meets the camera's view out to `sunDistance`, no visible point is behind it. For surfaces the view also ends at the lowest visible draw. Fog reads the air below that as well, so `Readers::view` leaves this limit out.
+
+Do not end the view at the cascade's own split. Cascades are chosen by which map holds the point, so a fine map also serves points beyond its slice.
+
+Both tests grow the box by eight texels of the cascade, twice the reach of the filter, and animated boxes by their own size.
+
+**The cache decides when.** What is needed changes with every turn of the camera, even while a cascade stays on the same texels. So a page is drawn whole the first time and after a rest. Only a page that was already redrawn within its last four uses leaves casters out, with a view 20% wider and twice the margin. A page remembers which casters it holds. If a missing one is needed while the page is otherwise current, it is drawn whole again. An edit to a caster that a page does not hold leaves that page alone.
+
+The pipeline picks the readers: `anywhere` while a planar mirror is drawn, because its virtual eye shades points outside the view, `view` with volumetric fog and `surfaces` otherwise. The default of `build` is `anywhere`, which draws every caster. `Stats::skipped` counts what was left out.
+
+`engine-shadow-pages-tests` compares the pages with whole ones at random points along a moving camera, using the shader's choice of cascade.
 
 **The overhead sun.** The light's axes come from the sun direction. When the sun passes within about 2.6° of straight up the axes turn by 90° and every cascade is drawn again once. Any continuous choice of axes has such a point somewhere.
 

@@ -1,6 +1,8 @@
 #include "shadow-pages.hpp"
 #include <chrono>
 #include <iostream>
+#include <map>
+#include <random>
 #include <string_view>
 
 namespace {
@@ -653,6 +655,8 @@ struct Fitted {
     Perspective camera{{3, 1.7f, 5}, glm::normalize(vec3(.2f, -.08f, -1)), .9f, 16.f / 9, .1f, 400};
     FrameView view;
     Set set;
+    Readers readers = Readers::anywhere;
+    uint32_t viewId = 0;
 
     unsigned add(vec3 lo, vec3 hi) {
         auto id = uint32_t(instances.size());
@@ -670,7 +674,7 @@ struct Fitted {
     }
     std::span<const uint32_t> build() {
         view.viewProjection = camera.projection() * camera.view();
-        set.build(count, size, options, scene, instances, states, {}, sun, {}, {}, 1, view, &camera);
+        set.build(count, size, options, scene, instances, states, {}, sun, {}, {}, 1, view, &camera, viewId, readers);
         return set.words();
     }
     glm::mat4 face(uint32_t i) {
@@ -1021,6 +1025,183 @@ void fittedCost() {
                 ("(c, d) An animated caster redrew cascades it cannot reach" + counts).c_str());
     }
 }
+
+// What each page of the pool holds after every update so far.
+struct Atlas {
+    std::map<uint32_t, std::vector<unsigned>> pages;
+    void take(const Fitted& f) {
+        for (const auto& update : f.set.updates())
+            pages[update.slot] = update.draws;
+    }
+    bool holds(Fitted& f, uint32_t cascade, unsigned id) {
+        const auto table = f.set.words();
+        const auto slot = table[table[4] + detail::SOURCE + cascade * table[7] + 16];
+        require(slot != 0, "A cascade has no page");
+        const auto& draws = pages.at(slot - 1);
+        return std::ranges::find(draws, id) != draws.end();
+    }
+};
+
+// Readers::surfaces and Readers::view leave a caster out only where no point they read could
+// show its shadow. Checked against the shader's choice of cascade at random points, with the
+// pages as the pool holds them while the camera moves, stops, creeps and jumps.
+void fittedReaders() {
+    std::mt19937 random(7);
+    const auto any = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); };
+    uint64_t looked = 0, shaded = 0, drawn = 0, whole = 0;
+    for (const auto readers : {Readers::surfaces, Readers::view})
+        for (int trial = 0; trial < 8; ++trial) {
+            Fitted f;
+            f.readers = readers;
+            f.options.cascades = trial % 4 + 1;
+            f.options.sunDistance = trial % 2 ? 60.f : 150.f;
+            f.size = trial % 3 ? 1024 : 256;
+            if (trial == 5)
+                f.camera.orthoHeight = 40;
+            // Every third trial looks down from a height, where the ground limits what counts.
+            const float pitch = trial % 3 ? .12f : .9f;
+            if (trial % 3 == 0)
+                f.camera.eye.y = 14;
+            f.sun = glm::normalize(vec3(any(-1, 1), any(.15f, 1), any(-1, 1)));
+            std::vector<unsigned> movers;
+            for (int i = 0; i < 220; ++i) {
+                // Small ones as well, high and low. A large box hides a limit that is a little wrong.
+                const bool small = i % 2 != 0;
+                const vec3 at(any(-90, 90), i % 9 && !small ? 0.f : any(0, 25), any(-90, 90));
+                const vec3 half = vec3(any(.1f, 2), any(.1f, 5), any(.1f, 2)) * (small ? .1f : 1.f);
+                const auto id = f.add(at - vec3(half.x, 0, half.z), at + vec3(half.x, 2 * half.y, half.z));
+                f.states[id].castsShadow = i % 17 != 0;
+                if (i % 20 == 0) {
+                    f.states[id].dynamic = i % 40 == 0;
+                    movers.push_back(id);
+                }
+            }
+            Fitted all = f;
+            all.readers = Readers::anywhere;
+            Atlas atlas, complete;
+            float yaw = any(0, 6);
+            for (int step = 0; step < 90; ++step) {
+                // Turn, stand still, creep by less than a texel, walk, jump.
+                const int act = step / 15;
+                yaw += act == 0 ? .03f : act == 2 ? .0004f : act == 4 && step % 5 == 0 ? 1.3f : 0.f;
+                f.camera.forward = glm::normalize(vec3(std::sin(yaw), any(-.001f, .001f) * float(act == 0) - pitch, -std::cos(yaw)));
+                if (act == 3)
+                    f.camera.eye += f.camera.forward * vec3(.12f, 0, .12f);
+                if (act != 1 || step % 2)
+                    for (const auto id : movers)
+                        f.instances[id].world[3] += glm::vec4(any(-.2f, .2f), 0, any(-.2f, .2f), 0);
+                if (step == 70)
+                    f.states[movers[0]].castsShadow = !f.states[movers[0]].castsShadow;
+                all.camera = f.camera;
+                all.instances = f.instances;
+                all.states = f.states;
+                f.build();
+                all.build();
+                atlas.take(f), complete.take(all);
+                require(std::ranges::equal(f.set.words(), all.set.words()), "Leaving casters out moved a cascade");
+                drawn += f.set.stats().draws;
+                whole += all.set.stats().draws;
+                const auto faces = f.set.words()[f.set.words()[4] + 1];
+                const auto ground = [&](vec3 p) { return readers == Readers::view || p.y >= -.1f; };
+                const auto side = glm::normalize(glm::cross(f.camera.forward, f.camera.up)), up = glm::cross(side, f.camera.forward);
+                const auto lens = f.camera.halfExtent();
+                for (int sample = 0; sample < 240; ++sample) {
+                    // Half of the points lie on the ground or on a box, where the surfaces are.
+                    const float depth = f.camera.nearClip + (f.options.sunDistance - f.camera.nearClip) * std::pow(any(0, 1), 2.f);
+                    const float scale = f.camera.orthographic() ? 1 : depth;
+                    // A third of them at the edge of the picture, where a view that is too narrow shows.
+                    glm::vec2 at(any(-1, 1), any(-1, 1));
+                    if (sample % 3 == 0)
+                        at[sample % 2] = std::copysign(1.f, at[sample % 2]);
+                    vec3 p = f.camera.eye + f.camera.forward * depth + side * (at.x * lens.x * scale) + up * (at.y * lens.y * scale);
+                    if (sample % 2 && p.y < 0 && !f.camera.orthographic())
+                        p = f.camera.eye + (p - f.camera.eye) * (f.camera.eye.y / (f.camera.eye.y - p.y));
+                    if (!ground(p))
+                        continue;
+                    const auto chosen = pick(f, p, faces);
+                    if (chosen.index < 0)
+                        continue;
+                    for (int i = chosen.index; i <= chosen.index + int(chosen.blend > 0); ++i) {
+                        // The filter reads up to GUARD texels to each side of the ray to the sun.
+                        const float width = 2 / glm::length(vec3(glm::transpose(f.face(uint32_t(i)))[0]));
+                        const float reach = std::sqrt(2.f) * float(GUARD) * width / float(f.size - 2 * GUARD);
+                        for (unsigned id = 0; id < f.instances.size(); ++id) {
+                            if (!f.states[id].castsShadow)
+                                continue;
+                            const auto& d = f.scene.draws[id];
+                            const vec3 at = p - vec3(f.instances[id].world[3]);
+                            const vec3 one = (d.minimum - reach - at) / f.sun, two = (d.maximum + reach - at) / f.sun;
+                            const vec3 enter = glm::min(one, two), leave = glm::max(one, two);
+                            ++looked;
+                            if (std::max({enter.x, enter.y, enter.z, 0.f}) > std::min({leave.x, leave.y, leave.z}))
+                                continue;
+                            ++shaded;
+                            // Beyond the edge of the map a whole page has no caster either.
+                            require(atlas.holds(f, uint32_t(i), id) || !complete.holds(all, uint32_t(i), id),
+                                    "A cascade lost a caster whose shadow is in view");
+                        }
+                    }
+                }
+            }
+        }
+    require(shaded > 10000, "The reader test met too few shadows");
+    require(drawn < whole * 3 / 4, "Readers::surfaces and Readers::view hardly leave anything out");
+    std::cout << shaded << " shadows of " << looked << " lookups kept, " << drawn << " casters drawn instead of " << whole << '\n';
+}
+
+void fittedReaderCache() {
+    const auto still = Perspective{{0, 1.7f, 0}, glm::normalize(vec3(0, -.15f, -1)), .9f, 16.f / 9, .1f, 400};
+    // (a) A still view fills its pages once, with every caster, and draws nothing more.
+    {
+        auto f = reachScene(), all = reachScene();
+        f.camera = all.camera = still;
+        f.readers = Readers::surfaces;
+        f.build(), all.build();
+        require(f.set.stats().draws == all.set.stats().draws && !f.set.stats().skipped, "(a) A first page must be whole");
+        f.build();
+        require(!f.set.stats().updates, "(a) A still view redrew its cascades");
+    }
+    // (b) A character beside the player leaves the far cascades alone after a few frames.
+    {
+        auto f = reachScene();
+        f.camera = still;
+        f.readers = Readers::surfaces;
+        const auto actor = f.add({-.3f, 0, -3.3f}, {.3f, 1.8f, -2.7f});
+        f.states[actor].dynamic = true;
+        for (int i = 0; i < 6; ++i)
+            f.build();
+        require(f.set.stats().updates > 0 && f.set.stats().updates < 4, "(b) A character still redraws every cascade");
+        // A pipeline that starts to read the pages elsewhere gets whole pages at once.
+        f.readers = Readers::anywhere;
+        f.build();
+        Atlas atlas;
+        atlas.take(f);
+        for (uint32_t i = 0; i < 4; ++i)
+            if (atlas.pages.size() == 4)
+                require(atlas.holds(f, i, actor), "(b) A page for all readers lacks a caster");
+        require(atlas.pages.size() == 4, "(b) A page was kept without all its casters");
+    }
+    // (c) Two views never share a page, whichever casters each one needs.
+    {
+        auto f = reachScene();
+        f.readers = Readers::surfaces;
+        f.count = 8;
+        auto other = still;
+        other.forward = glm::normalize(vec3(0, -.15f, 1));
+        std::map<uint32_t, uint32_t> owners;
+        for (int i = 0; i < 24; ++i) {
+            f.viewId = uint32_t(i & 1);
+            f.camera = i & 1 ? other : still;
+            f.camera.eye.x += .1f * float(i / 2);
+            f.build();
+            for (const auto& update : f.set.updates()) {
+                const auto [at, fresh] = owners.try_emplace(update.slot, f.viewId);
+                require(fresh || at->second == f.viewId, "(c) A view drew into a page of another");
+            }
+        }
+        require(f.set.stats().skipped > 0, "(c) Views that take turns leave nothing out");
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -1049,6 +1230,8 @@ int main(int argc, char** argv) try {
     fittedErrors();
     fittedSeams();
     fittedCost();
+    fittedReaders();
+    fittedReaderCache();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

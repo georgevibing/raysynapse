@@ -2,6 +2,42 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Leave out shadow casters nobody can see
+
+22 December 2026 · Fitted sun cascades, shared CPU code · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal · Direct3D 12 not run
+
+**Outcome.** A sun cascade that is redrawn often draws only the casters whose shadow a visible point can read. The picture stays the same. A character beside the player redraws one cascade of three each frame, not all three. No setting changes. The time saved depends on the triangles in the shadow passes: the starter and District, where those passes take about 0.2 ms, do not get measurably faster.
+
+**Change.** `shadows::Set::build` takes `Readers`, and the pipeline sets it for each view. [How it works](engineering/how-it-works.md#casters-nobody-needs).
+
+**Scheduler, 3 cascades out to 90 m, boxes spread over 180 × 180 m.** Median CPU time of 200 builds, native. Before → after.
+
+| Draws | Action | Casters drawn a frame | Cascades redrawn | CPU, µs |
+|---|---|---|---|---|
+| 500 | Camera turns | 400 → 186 | 3 → 3 | 29 → 35 |
+| 500 | One caster moves 4 m away | 510 → 15 | 3 → 1 | 25 → 26 |
+| 2,000 | Camera turns | 1,577 → 738 | 3 → 3 | 132 → 157 |
+| 2,000 | One caster moves 4 m away | 1,966 → 41 | 3 → 1 | 122 → 123 |
+| 8,000 | Camera turns | 6,318 → 2,894 | 3 → 3 | 672 → 810 |
+| 8,000 | One caster moves 4 m away | 7,926 → 178 | 3 → 1 | 637 → 610 |
+
+**Whole frames.** Two builds taking turns at 1920 × 1080 with no display limit, two runs of each, 3 seconds after 4 warm ones, from the opening view. Median GPU ms of each run.
+
+| GPU ms | Before | After |
+|---|---|---|
+| Starter, Medium | 9.76, 9.55 | 9.59, 9.71 |
+| Starter, High | 13.67, 13.53 | 13.56, 13.39 |
+| District, Medium | 9.85, 9.88 | 10.46, 9.72 |
+| District, High | 13.22, 12.79 | 12.63, 12.65 |
+
+**Pictures.** Every [kit check](../examples/kit-check/README.md) mode gave the same verdicts on both builds. Of 10,874 frames, 9,654 are identical. The other 1,220 show light probes, and the same 1,220 differ between two runs of the old build.
+
+**Tests.** `engine-shadow-pages-tests` follows a camera that turns, stands, creeps, walks and jumps, and looks up random visible points as the shader does. In about 295,000 shadows no caster was missing that a whole page holds. Ten deliberate mistakes in the rule each failed the tests. One of them, a ground limit set too high, had to be 5 m off: at 2 m the safety margin still covers it.
+
+**Tried first.** Ending the view at each cascade's own split lost shadows: a fine cascade also serves points beyond its slice.
+
+**Limits.** Views that share too small a page pool take turns and always draw every caster. So does a view with a planar mirror.
+
 ## Time indirect light on a MacBook Air
 
 22 December 2026 · Roadmap row 1 · rendering P4.1 · Measurements and one District switch, no engine or preset change · Engine `d157262` · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Playwright’s Chromium, WebGPU over Metal

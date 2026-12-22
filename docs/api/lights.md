@@ -14,11 +14,13 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `constexpr uint32_t engine::render::shadows::MAX_FITTED = 4` — Camera-fitted sun cascades. Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
 - `constexpr float engine::render::shadows::FADE = .1f`
 - `constexpr float engine::render::shadows::TEXEL_BIAS = .5f`
+- `constexpr float engine::render::shadows::OWN = .85f` — A point is shaded by the first cascade that holds it.
 - `constexpr uint64_t engine::render::shadows::residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
 - `inline std::array<float, MAX_FITTED> engine::render::shadows::sunSplits(uint32_t count, float nearClip, float distance, float blend)` — View depths in metres where fitted cascades 0..count-1 end.
 - `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
 - `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
+- `enum class engine::render::shadows::Readers { anywhere, view, surfaces }` — Who reads the fitted sun cascades of one view.
 - `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
 - `inline constexpr uint32_t engine::materials::kMinEnvironmentVersion = 1`
 - `inline constexpr uint32_t engine::materials::kMaxEnvironmentVersion = 2`
@@ -87,6 +89,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `uint32_t fallbacks{}`
 - `uint32_t draws{}`
 - `uint32_t bytes{}`
+- `uint32_t skipped{}` — Casters left out of redrawn sun cascades because no reader could see their shadow.
 
 ### `engine::materials::EnvironmentInfo`
 - `std::string magic`

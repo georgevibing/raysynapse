@@ -16,6 +16,9 @@ constexpr uint32_t capacity(uint32_t size) {
 // Depth tolerance of fitted cascades in their own root texels, on top of Options::bias.
 constexpr uint32_t MAX_FITTED = 4;
 constexpr float FADE = .1f, TEXEL_BIAS = .5f;
+// A point is shaded by the first cascade that holds it. Past this share of the half width it
+// blends with the next one. Matches pageVisibility in shadow-pages.slang.
+constexpr float OWN = .85f;
 
 // One array, one live table, a staging table per frame and one 256-byte
 // draw constant per layer per frame. Excludes SDK allocator alignment.
@@ -147,6 +150,15 @@ struct State {
 struct Stats {
     uint32_t pages{}, requests{}, hits{}, updates{}, evictions{}, invalidations{}, fallbacks{}, draws{},
         bytes{};
+    uint32_t skipped{}; // Casters left out of redrawn sun cascades because no reader could see their shadow.
+};
+
+// Who reads the fitted sun cascades of one view. A narrower answer lets a cascade that is
+// redrawn often leave out casters whose shadow nobody can see. The picture stays the same.
+enum class Readers {
+    anywhere, // Any point, in the view or not. Draws every caster in the cascade.
+    view,     // Points the camera can see out to sunDistance, on surfaces or in the air (fog).
+    surfaces, // Only the visible draws of the scene that the camera can see.
 };
 
 struct Update {
@@ -234,8 +246,68 @@ inline bool reaches(const Frustum& page, const Bounds& bounds, bool dynamic, boo
     const float grow = std::max(bounds.half.x, std::max(bounds.half.y, bounds.half.z));
     return page.intersects({bounds.center, bounds.half + grow});
 }
+inline Bounds padded(const Object& object) {
+    if (!object.dynamic)
+        return object.bounds;
+    const auto& h = object.bounds.half;
+    return {object.bounds.center, h + std::max(h.x, std::max(h.y, h.z))};
+}
+
+// The part of the world where a shadow can be seen, as half spaces that all hold inside it.
+struct Sight {
+    std::array<glm::vec4, 7> planes{}; // Unit normals pointing in.
+    uint32_t count{};
+    glm::vec3 toSun{};
+
+    void add(glm::vec3 normal, glm::vec3 point) {
+        normal = glm::normalize(normal);
+        planes[count++] = glm::vec4(normal, -glm::dot(normal, point));
+    }
+    // Slide the box away from the sun. True if it may enter the region on the way.
+    [[nodiscard]] bool reached(const Bounds& box, float margin) const {
+        float enter = 0, leave = std::numeric_limits<float>::infinity();
+        for (uint32_t i = 0; i < count; ++i) {
+            const glm::vec3 n(planes[i]);
+            const float inside = glm::dot(n, box.center) + planes[i].w + glm::dot(glm::abs(n), box.half) + margin;
+            const float gain = -glm::dot(n, toSun);
+            if (inside < 0) {
+                if (gain <= 0)
+                    return false;
+                enter = std::max(enter, -inside / gain);
+            } else if (gain < 0)
+                leave = std::min(leave, inside / -gain);
+        }
+        return enter <= leave;
+    }
+};
+// Decides which casters a fitted cascade needs. `keep` is a little wider than `need`, so a
+// page drawn with the first stays complete while the camera moves slowly.
+struct Selection {
+    bool active = false;
+    Sight need, keep;
+    std::array<glm::vec4, MAX_FITTED> right{}, up{}; // Clip x and y of each cascade.
+    std::array<float, MAX_FITTED> radius{}, margin{}; // Half width and filter reach in metres.
+
+    [[nodiscard]] bool wants(uint32_t cascade, const Object& object, bool wide) const {
+        if (!active)
+            return true;
+        const auto box = padded(object);
+        const float reach = margin[cascade] * (wide ? 2.f : 1.f), own = OWN - (wide ? .05f : 0.f);
+        // Every point this caster can shade reads a finer cascade alone.
+        for (uint32_t i = 0; i < cascade; ++i) {
+            const auto edge = [&](const glm::vec4& row) {
+                return std::abs(glm::dot(row, glm::vec4(box.center, 1))) +
+                       glm::dot(glm::abs(glm::vec3(row)), box.half) + reach / radius[i];
+            };
+            if (edge(right[i]) < own && edge(up[i]) < own)
+                return false;
+        }
+        return (wide ? keep : need).reached(box, reach);
+    }
+};
 struct Change {
     Bounds bounds;
+    uint32_t id;
     bool dynamic, receiver, caster, added;
     bool touches(const Frustum& page, bool padded = false) const { return reaches(page, bounds, dynamic, padded); }
 };
@@ -248,6 +320,13 @@ struct Slot {
     uint64_t key{};
     glm::mat4 matrix{1};
     uint64_t used{}; // When a build last asked for this page.
+    // One bit for each caster in a page drawn without the ones nobody needs. Empty: it has them all.
+    std::vector<uint64_t> drawn{};
+    uint32_t history{}; // Newest use in bit 0. Set where the page was redrawn.
+
+    [[nodiscard]] bool holds(uint32_t id) const {
+        return drawn.empty() || (id / 64 < drawn.size() && (drawn[id / 64] >> (id % 64) & 1));
+    }
 };
 struct Page {
     uint64_t key;
@@ -265,6 +344,7 @@ class Set {
     std::vector<detail::Page> pending;
     std::vector<detail::Change> edits;
     std::vector<detail::Demand> demand;
+    detail::Selection selection{};
     unsigned nextFace{};
     uint64_t clock{};
     Stats info{};
@@ -276,6 +356,8 @@ class Set {
     void source(uint32_t id, uint32_t kind, std::span<const detail::Projection> faces, bool all, float radius,
                 const Options& options, uint32_t localDivisions = 0, uint64_t view = 0);
     void refineSun(uint32_t cascades, std::span<const State> states);
+    void select(const Perspective& camera, glm::vec3 toSun, float distance, Readers readers,
+                std::span<const detail::Projection> faces);
     void schedule(bool cache, bool all, bool keep);
 
   public:
@@ -299,10 +381,13 @@ class Set {
     // With Options::sunDistance the camera is required. It is the unjittered lens of view.
     // Each `viewId` keeps its own fitted cascades in the pool, so views that take turns
     // reuse their pages while their cameras and casters hold still.
+    // `readers` says who looks the sun up in this view's fitted cascades before the next build.
+    // The default is always safe. See Readers.
     void build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
                std::span<const Instance> instances, std::span<const State> states,
                std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point, glm::vec3 focus,
-               float extent, const FrameView& view, const Perspective* camera = nullptr, uint32_t viewId = 0);
+               float extent, const FrameView& view, const Perspective* camera = nullptr, uint32_t viewId = 0,
+               Readers readers = Readers::anywhere);
 };
 namespace detail {
 inline bool finite(glm::vec3 v) {
@@ -426,10 +511,10 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
             const bool updateReceiver = resized || object.receiver != receiver;
             const bool updateCaster = resized || dynamic || object.caster != caster || stamp != object.stamp;
             if ((updateReceiver && object.receiver) || (updateCaster && object.caster))
-                edits.push_back({object.bounds, object.dynamic, updateReceiver && object.receiver,
+                edits.push_back({object.bounds, uint32_t(i), object.dynamic, updateReceiver && object.receiver,
                                  updateCaster && object.caster, false});
             if ((updateReceiver && receiver) || (updateCaster && caster))
-                edits.push_back({box, dynamic, updateReceiver && receiver, updateCaster && caster, true});
+                edits.push_back({box, uint32_t(i), dynamic, updateReceiver && receiver, updateCaster && caster, true});
         }
         object = {stamp, box, receiver, caster, dynamic};
     }
@@ -554,6 +639,53 @@ inline void Set::refineSun(uint32_t cascades, std::span<const State> states) {
     }
 }
 
+// Everything a visible shadow can fall on, and the finer cascades that take over from a coarser
+// one. Two margins: the filter reads up to GUARD texels away, doubled here, and the camera's
+// jitter moves a sample by less than a pixel.
+inline void Set::select(const Perspective& camera, glm::vec3 toSun, float distance, Readers readers,
+                        std::span<const detail::Projection> faces) {
+    using namespace detail;
+    selection = {};
+    if (readers == Readers::anywhere)
+        return;
+    selection.active = true;
+    for (uint32_t i = 0; i < faces.size(); ++i) {
+        const auto rows = glm::transpose(faces[i].matrix);
+        selection.right[i] = rows[0];
+        selection.up[i] = rows[1];
+        selection.radius[i] = .5f * faces[i].width;
+        selection.margin[i] = 2 * GUARD * faces[i].width / float(size - 2 * GUARD);
+    }
+    float floor = std::numeric_limits<float>::infinity();
+    if (readers == Readers::surfaces)
+        for (const auto& object : objects)
+            if (object.receiver) {
+                const auto box = padded(object);
+                floor = std::min(floor, box.center.y - box.half.y);
+            }
+    const auto side = glm::normalize(glm::cross(camera.forward, camera.up)), up = glm::cross(side, camera.forward);
+    const auto half = camera.halfExtent();
+    for (const bool wide : {false, true}) {
+        auto& sight = wide ? selection.keep : selection.need;
+        sight.toSun = toSun;
+        const auto grown = half * (wide ? 1.2f : 1.02f);
+        for (const float sign : {-1.f, 1.f}) {
+            if (camera.orthographic()) {
+                sight.add(side * -sign, camera.eye + side * (sign * grown.x));
+                sight.add(up * -sign, camera.eye + up * (sign * grown.y));
+            } else {
+                sight.add(camera.forward * grown.x - side * sign, camera.eye);
+                sight.add(camera.forward * grown.y - up * sign, camera.eye);
+            }
+        }
+        sight.add(camera.forward, camera.eye);
+        sight.add(-camera.forward, camera.eye + camera.forward * (distance * (wide ? 1.05f : 1.01f)));
+        // Nothing below the lowest visible surface shows a shadow.
+        if (std::isfinite(floor))
+            sight.add({0, 1, 0}, {0, floor - (wide ? .02f * distance : 0.f), 0});
+    }
+}
+
 inline void Set::schedule(bool cache, bool all, bool keep) {
     info.requests = uint32_t(pending.size());
     if (all && pending.size() > slots.size())
@@ -589,7 +721,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
             if (keep) {
                 const Frustum volume(slots[slot].matrix);
                 if (std::none_of(edits.begin(), edits.end(), [&](const detail::Change& edit) {
-                        return edit.caster && edit.touches(volume, true);
+                        return edit.caster && slots[slot].holds(edit.id) && edit.touches(volume, true);
                     }))
                     continue;
             }
@@ -622,21 +754,46 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         table[page.address] = index + 1;
         const Frustum volume(page.matrix);
         const bool padded = (page.key >> 48) != 0; // A fitted sun cascade.
-        if (cache && slot.key && slot.matrix == page.matrix &&
-            std::none_of(edits.begin(), edits.end(),
-                         [&](const detail::Change& edit) { return edit.caster && edit.touches(volume, padded); })) {
+        const auto cascade = uint32_t(page.key >> 24) & 0xff;
+        const auto inside = [&](const detail::Object& object) {
+            return object.caster && detail::reaches(volume, object.bounds, object.dynamic, padded);
+        };
+        const bool resident = slot.key == page.key;
+        const bool current = cache && resident && slot.matrix == page.matrix &&
+                             std::none_of(edits.begin(), edits.end(), [&](const detail::Change& edit) {
+                                 return edit.caster && slot.holds(edit.id) && edit.touches(volume, padded);
+                             });
+        // A caster that was left out may be needed now that the camera or the caster has moved.
+        bool complete = true;
+        if (current && !slot.drawn.empty())
+            for (uint32_t id = 0; id < objects.size() && complete; ++id)
+                complete = slot.holds(id) || !inside(objects[id]) || !selection.wants(cascade, objects[id], false);
+        if (current && complete) {
+            slot.history <<= 1;
             ++info.hits;
             continue;
         }
         if (slot.key)
             ++info.invalidations;
+        // Leave casters out only of a page that keeps being redrawn. A page drawn now and then
+        // gets all of them, so that a slow camera can go on using it.
+        const bool partial = padded && !all && selection.active && resident && !current && (slot.history & 15);
+        slot.history = current ? 0 : resident ? slot.history << 1 | 1 : 1;
         slot.key = page.key;
         slot.matrix = page.matrix;
+        slot.drawn.assign(partial ? objects.size() / 64 + 1 : 0, 0);
         auto& draws = changes.emplace_back(Update{index, page.matrix, {}}).draws;
         for (unsigned id = 0; id < objects.size(); ++id) {
-            const auto& obj = objects[id];
-            if (obj.caster && detail::reaches(volume, obj.bounds, obj.dynamic, padded))
-                draws.push_back(id);
+            if (!inside(objects[id]))
+                continue;
+            if (partial) {
+                if (!selection.wants(cascade, objects[id], true)) {
+                    ++info.skipped;
+                    continue;
+                }
+                slot.drawn[id / 64] |= uint64_t(1) << (id % 64);
+            }
+            draws.push_back(id);
         }
         info.draws += uint32_t(draws.size());
     }
@@ -648,7 +805,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
                        std::span<const Instance> instances, std::span<const State> states,
                        std::span<const lights::Light> sources, glm::vec3 toSun, glm::vec3 point,
                        glm::vec3 focus, float extent, const FrameView& view, const Perspective* camera,
-                       uint32_t viewId) try {
+                       uint32_t viewId, Readers readers) try {
     using namespace detail;
     validate(count, pageSize, options);
     lights::validate(sources);
@@ -677,6 +834,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
     info = {};
     pending.clear();
     changes.clear();
+    selection = {};
     table.assign(HEADER + sources.size(), 0);
     table[0] = size;
     table[1] = divisions;
@@ -742,6 +900,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
                 projections[i] = fitted(slice.center, toSun, radius, above, below, table[3]);
                 from = ends[i];
             }
+            select(*camera, toSun, options.sunDistance, readers, {projections.data(), faces});
         } else {
             float radius = extent;
             for (const auto& obj : objects)
