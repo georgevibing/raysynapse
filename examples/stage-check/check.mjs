@@ -18,7 +18,8 @@ const MODES = ['sun', 'pages', 'sun-gpu', 'pages-gpu', 'cascades', 'cascades-gpu
 // Pixels that may differ between a frame posed on the GPU and the same frame posed on the CPU.
 const SKIN_PIXELS = 0;
 const PHASES = ['empty', ...Array.from({ length: STEPS }, (_, i) => `step${i}`), 'grown-feed', 'grown', 'grown-alt',
-  'cleared', 'again', 'fresh', 'fresh-feed', 'fresh-alt', 'history-edit', 'history-plain', 'plain-grown', 'plain-fresh'];
+  'cleared', 'again', 'fresh', 'fresh-feed', 'fresh-alt', 'history-edit', 'history-plain',
+  'some-hidden', 'shown-again', 'shown-settled', 'plain-grown', 'plain-fresh'];
 
 async function capture(player, out) {
   mkdirSync(out);
@@ -95,6 +96,8 @@ function check(dir) {
     same('cleared', 'empty'); // Nothing stays behind, in the view or in a shadow.
     same('again', 'fresh'); // Freed room is used again without a trace of what was there.
     same('history-edit', 'history-plain'); // An edit keeps the frames gathered before it.
+    same('shown-settled', 'fresh'); // Copies hidden for a while come back as they were.
+    assert(differ('some-hidden', 'fresh') > 500, `${mode}: hidden copies are still there`);
     same('plain-grown', 'plain-fresh'); // The same holds for a scene edited by hand, without the stage.
     assert(differ('plain-grown', 'empty') > 20000, `${mode}: the scene edited by hand is not shown`);
     assert(differ('grown', 'empty') > 100000, `${mode}: the grown scene is not shown`);
@@ -104,8 +107,12 @@ function check(dir) {
     if (mode.endsWith('-gpu')) {
       // Skeletons posed on the GPU draw the picture that vertices posed on the CPU draw.
       const cpu = read(mode.slice(0, -4));
-      for (const name of ['step4', 'step7', 'grown', 'grown-feed', 'grown-alt', 'again', 'history-edit'])
+      for (const name of ['step4', 'step7', 'grown', 'grown-feed', 'grown-alt', 'again', 'history-edit', 'some-hidden',
+        'shown-settled'])
         assert(count(image[name], cpu[name]) <= SKIN_PIXELS, `${mode}: ${name} differs from the CPU pose`);
+      // Motion adds up over several frames here, so the last bit of a colour may round differently.
+      assert(image['shown-again'].every((value, at) => Math.abs(value - cpu['shown-again'][at]) <= 1),
+        `${mode}: shown-again differs from the CPU pose`);
     }
     console.log(`${mode}: grown, cleared, refilled and history frames passed`);
   }

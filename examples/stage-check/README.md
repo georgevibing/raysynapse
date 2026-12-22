@@ -21,7 +21,8 @@ Everything runs six times: with the sun map, with shadow pages and with shadow p
 - After everything is removed the frame matches the empty stage, shadows included. Filling it again matches the first time.
 - Temporal history gathered before an edit is still used after it.
 - A scene edited by hand, without the stage, matches the same scene uploaded at once. An empty edit sends nothing and an edit outside the scene is refused.
-- Frames posed on the GPU match the same frames posed on the CPU, pixel for pixel.
+- With every other animated copy hidden, the rest move on. Copies shown again match a stage that never hid them.
+- Frames posed on the GPU match the same frames posed on the CPU, pixel for pixel. One moving frame with temporal history may differ by one colour step.
 
 ## Signal Crossing
 

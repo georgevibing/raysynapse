@@ -468,6 +468,8 @@ class Stage {
         if (thing.pose)
             for (auto id = thing.pose->draws.first; id < thing.pose->draws.first + thing.pose->draws.count; ++id)
                 show(id, thing);
+        if (thing.pose && gpu_) // The device poses only copies that can be seen.
+            (void)gpu_->show(thing.pose->actor, thing.look.visible && thing.look.opacity > 0);
     }
     void place(const Thing& thing, bool restart) {
         const auto& asset = assets[thing.model];

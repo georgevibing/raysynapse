@@ -87,7 +87,6 @@ class SkinPass {
             synced = false;
         // A cut on one camera must not erase the other cameras' shared pose.
         const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
-        job.reserved = plan.readPosed;
         if (!plan.dispatch)
             return false;
         recorded = true;
@@ -107,16 +106,23 @@ class SkinPass {
         }
         list.SetComputeRootSignature(root.Get());
         list.SetPipelineState(pipeline.Get());
-        list.SetComputeRoot32BitConstants(0, sizeof(job) / 4, &job, 0);
         list.SetComputeRootShaderResourceView(1, source->GetGPUVirtualAddress());
         list.SetComputeRootShaderResourceView(2, influences->GetGPUVirtualAddress());
         list.SetComputeRootShaderResourceView(3, palette.GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(4, scratch->GetGPUVirtualAddress());
         // Scratch decays to COMMON between submissions and is promoted to UAV.
-        list.Dispatch((job.count + 127u) / 128u, 1, 1);
+        job.motion |= plan.readPosed ? 2u : 0u;
+        for (const auto& run : plan.runs) {
+            job.first = run.first, job.count = run.count;
+            list.SetComputeRoot32BitConstants(0, sizeof(job) / 4, &job, 0);
+            list.Dispatch((run.count + 127u) / 128u, 1, 1);
+        }
         transition(list, *scratch.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_COPY_SOURCE);
-        list.CopyBufferRegion(&destination, offset, scratch.Get(), 0, bytes);
+        constexpr auto stride = UINT64(sizeof(render::Vertex));
+        for (const auto& run : plan.runs)
+            list.CopyBufferRegion(&destination, offset + run.first * stride, scratch.Get(), run.first * stride,
+                                  run.count * stride);
         return true;
     }
     // Call beside SkinUpload::committed() after a successful submission.

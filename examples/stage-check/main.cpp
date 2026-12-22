@@ -43,9 +43,10 @@ constexpr int steps = 10;
 constexpr std::array phases{"empty",      "step0",     "step1",   "step2", "step3", "step4",
                             "step5",      "step6",     "step7",   "step8", "step9", "grown-feed",
                             "grown",      "grown-alt", "cleared", "again", "fresh", "fresh-feed",
-                            "fresh-alt",  "history-edit", "history-plain", "plain-grown", "plain-fresh"};
+                            "fresh-alt",  "history-edit", "history-plain", "some-hidden", "shown-again",
+                            "shown-settled", "plain-grown", "plain-fresh"};
 enum Phase { empty, firstStep, grownFeed = firstStep + steps, grown, grownAlt, cleared, again, fresh, freshFeed,
-             freshAlt, historyEdit, historyPlain, plainGrown, plainFresh };
+             freshAlt, historyEdit, historyPlain, someHidden, shownAgain, shownSettled, plainGrown, plainFresh };
 constexpr gpu::RasterProfile alternate{1, 512};
 
 std::vector<std::byte> read(const fs::path& path) {
@@ -254,6 +255,11 @@ struct Check {
             (void)stage->unload(entry.second);
         models.clear();
         live.clear();
+    }
+    void reveal(bool visible) {
+        for (int n = 0; const auto& item : live)
+            if (item.kind < 0 && n++ % 2 == 0)
+                (void)stage->show(item.object, visible);
     }
     // Every animated copy in one known pose, so two stages with different pasts agree.
     void settle() {
@@ -478,6 +484,25 @@ struct Check {
             for (int i = 0; i < 9; ++i)
                 draw(Route::window, true);
             return;
+        case someHidden:
+            // Every other animated copy is hidden while the rest move on. On the GPU the hidden
+            // ones are not posed, so the device works on several separate parts of the tail.
+            reveal(false);
+            for (int i = 0; i < 12; ++i) {
+                stage->update(1 / 60.f);
+                draw(Route::window, true);
+            }
+            return draw();
+        case shownAgain:
+            reveal(true);
+            for (int i = 0; i < 3; ++i) {
+                stage->update(1 / 60.f);
+                draw(Route::window, true);
+            }
+            return;
+        case shownSettled:
+            settle();
+            return draw();
         case plainGrown:
             return drawPlain(false);
         default:
