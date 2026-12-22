@@ -75,26 +75,15 @@ All shots with shadow pages now match the same shots without them exactly. The o
 
 22 December 2026 · Model import and Stage, measured in the browser · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
 
-**Outcome.** A scene with many detailed models draws up to 48% faster, and nobody has to prepare anything. Import a model again to get its simpler versions. [How to change it](lod.md#models-on-a-stage).
+**Outcome.** Detailed models that are far away draw with fewer triangles, and nobody has to prepare anything. Import a model again to get its simpler versions. [How to change it](lod.md#models-on-a-stage).
 
 **Change.** The importer stores up to six simpler versions of each static mesh. The Stage draws the simplest one that moves the surface by at most half a pixel. [How it works](engineering/how-it-works.md#level-of-detail).
 
-**Method.** One build with the choice off and on, taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Four views of a test scene of scanned models and plants, median ms:
+**Tests.** Stage and importer tests check which version is drawn at which distance, that a model does not flicker between two of them, and that shadows follow the choice.
 
-| View | Frame, all triangles | Frame, simpler | GPU, all triangles | GPU, simpler |
-|---|---|---|---|---|
-| Street | 18.1 | 9.5 | 21.0 | 11.0 |
-| Plants close by | 19.4 | 15.9 | 19.6 | 19.6 |
-| Hall | 18.6 | 14.1 | 17.3 | 11.8 |
-| From above | 25.6 | 14.7 | 25.9 | 13.8 |
+**Regression.** Every [kit check](../examples/kit-check/README.md) mode gives the verdicts it gave before. All 7,571 frames outside the light probes are identical, and the probes differ by as much as between earlier builds. None of these scenes has a static model with enough triangles to simplify, and neither do the starter and District, so this shows only that other scenes stay the same.
 
-The camera draws 1.1 to 2.1 million triangles in place of 2.9 to 11.3 million. At a quarter of a pixel the frames take 10.9, 17.7, 14.1 and 16.9 ms. The model file grows by 2%.
-
-**Pictures.** Six places, still and moving: the mean difference is 0.01 to 0.26 of 255 and 0.02 to 0.64% of the pixels differ by more than 8, most of them in distant plants. In 27 steps between moving frames the picture changes from one frame to the next by as much as with all triangles. No block of 16 × 16 pixels jumps by more than 6.9 of 255 beyond that.
-
-**Regression.** Every [kit check](../examples/kit-check/README.md) mode gives the verdicts it gave before. All 7,571 frames outside the light probes are identical, and the probes differ by as much as between earlier builds. None of these scenes has a static model with enough triangles to simplify, and neither do the starter and District, so this shows only that other scenes stay the same. The pictures above come from the test scene.
-
-**Limits.** Plants close to the camera gain little, because their cost is in pixels. Animated models keep every triangle. Measured on one Apple GPU. The Direct3D 12 path is written and not run.
+**Limits.** Plants close to the camera gain little, because their cost is in pixels. Animated models keep every triangle. No public example shows the gain yet, so there is no time to give here. Pictures on Direct3D 12 are not checked.
 
 ## Leave out of the camera program what a frame does not use
 
@@ -156,7 +145,7 @@ They prepare fewer pipelines at the start: 56 → 48 and 26 → 24. The web buil
 
 22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
 
-**Outcome.** Plants and other cut-outs that overlap cost less in the browser on an Apple GPU, with the same picture. A frame of a test view full of plants went from 25.8 to 23.1 ms. Three views of the same scene with fewer plants stayed within 2%. No call, setting or preset changes.
+**Outcome.** Plants and other cut-outs that overlap cost less in the browser on an Apple GPU, with the same picture. The starter and District hold few cut-outs and stay as fast as they were. No call, setting or preset changes.
 
 **Change.** Surfaces with an alpha cutoff now write their depth first, as [solid ones](#shade-only-the-front-surface-in-the-browser) do. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
 
