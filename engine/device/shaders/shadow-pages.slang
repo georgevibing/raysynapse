@@ -97,7 +97,7 @@ Transform pageMatrix(uint face) {
 // Contact-hardening filter. Nine gathers provide the blocker search and
 // filter samples together. Bilinear weights reproduce the hard path at
 // contact. A continuous disk footprint is bounded by the four-texel guard.
-float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread) {
+float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,float texels) {
     float2 pixel=at-.5;
     float2 f=frac(pixel);
     uint2 base=uint2(floor(pixel))-2u;
@@ -125,17 +125,21 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread) {
     if(!any(anyLit>0.)) return 0.;
     float4 centre=step(gaps[4],0.);
     float hard=lerp(lerp(centre.w,centre.z,f.x),lerp(centre.x,centre.y,f.x),f.y);
-    float radius=min(2.5,spread*sum/blocked);
-    if(radius<=.25) return hard;
+    float gap=sum/blocked,radius=min(2.5,spread*gap);
+    // Once a cascade's shadow has left its caster, a cone hides the texel steps. It needs a
+    // narrower edge than a disk. At contact the hard edge keeps small casters grounded.
+    float away=smoothstep(2.,6.,texels*gap);
+    if(radius<=.25&&away<=0.) return hard;
+    float outer=lerp(radius+.5,max(radius+.5,1.6),away),ramp=lerp(1.,clamp(3.5-radius,1.,2.),away);
     float lit=0.,area=0.;
     [unroll] for(uint j=0;j<3;++j) [unroll] for(uint i=0;i<3;++i) {
         float4 x=float4(0,1,1,0)+float(i*2u)-2.-f.x;
         float4 y=float4(1,1,0,0)+float(j*2u)-2.-f.y;
-        float4 w=saturate(radius+.5-sqrt(x*x+y*y));
+        float4 w=saturate((outer-sqrt(x*x+y*y))/ramp);
         lit+=dot(w,step(gaps[j*3+i],0.));
         area+=dot(w,float4(1));
     }
-    return lerp(hard,lit/max(area,1.e-6),smoothstep(.25,.95,radius));
+    return lerp(hard,lit/max(area,1.e-6),max(away,smoothstep(.25,.95,radius)));
 }
 #elif PAGE_FILTER==1
 // Four gathers estimate the blocker distance, the bilinear edge at contact and
@@ -166,11 +170,11 @@ float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread)
 #endif
 // The page index is one-based. Neighbouring projections render a common
 // four-texel guard band so the hardware comparison never clamps at a seam.
-float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float tolerance,float spread) {
+float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float tolerance,float spread,float texels) {
     float2 at=coord*float(shadowTable[3])+4.;
     uint layer=slot-1u;
 #if PAGE_FILTER==0
-    if(spread>0.) return pageSoft(at,layer,refDepth,slope,spread);
+    if(spread>0.) return pageSoft(at,layer,refDepth,slope,spread,texels);
 #elif PAGE_FILTER==1
     if(spread>0.) return pageCompact(at,layer,refDepth,slope,spread);
 #endif
@@ -232,15 +236,18 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     // For perspective depth the reversed-depth delta divided by receiver
     // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
     // source convert depth back to metres and apply its angular radius.
-    float spread=0.;
+    float spread=0.,texels=0.;
 #if PAGE_FILTER!=2
     if(frame.filterData.w>0.) {
         float emitter=asfloat(shadowTable[face+18]);
         float world=emitter<0.?frame.filterData.w/(frame.filterData.x*derivative):emitter/depth;
         spread=world*float(shadowTable[3])/(clip.w*width);
     }
-    // A fitted cascade filters at least one texel, so its steps do not show as stairs.
-    if(texelBias>0.) spread=max(spread,1.);
+    if(texelBias>0.) {
+        spread=max(spread,1.); // Keeps a point sun on the filtered path.
+        // Turns a blocker's depth gap on a fitted cascade into texels, so its steps can be hidden.
+        texels=float(shadowTable[3])/(derivative*width);
+    }
 #endif
     uint n=shadowTable[face+19];
     float weight=0.,fine=0.;
@@ -255,7 +262,7 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
         uint slot=detail?child:shadowTable[face+16];
         float2 coord=detail?at-float2(cell):uv;
         float value=pageRead(slot,coord,refDepth,detail?slope/float(n):slope,
-                             tolerance*.25,detail?spread*float(n):spread);
+                             tolerance*.25,detail?spread*float(n):spread,detail?texels*float(n):texels);
         if(!detail) return lerp(value,fine,weight);
         weight=pageEdge(face,n,int2(cell),coord);
         if(weight>=1.) return value;

@@ -58,7 +58,7 @@ A cascade is drawn again only when its position, its size or its casters change:
 - **Raster pipelines only.** DXR traces the sun itself.
 - **Low draws one sun map** in a box around `Effects::center`, `Effects::extent` metres wide. So does a pipeline without pages. Shadows end at the edge of that box.
 - **A slight leak and a few specks remain**, mostly on curved terrain under a low sun, which can also leave a dashed pattern on a kerb. Give thin blockers a thickness and check contact in a grazing view.
-- **Far edges show steps** of one texel when a page is coarse for its distance.
+- **Edges show steps** of one texel where a caster touches the surface it shades, such as a belt on a body, and faintly under a low sun or on a page that is coarse for its distance.
 - **The sun's width follows the single map.** Soft edges use `Effects::penumbra` divided by the pipeline's `shadowResolution`, even when only the pages are read. If you make that map smaller, scale `penumbra` by the same factor or far shadows get softer. The starter does this in `raster::frame`.
 - **The cascades fit the camera, not the content.** A camera whose far plane is closer than `sunDistance` uses the far plane.
 - **An orthographic view gets one cascade** whatever `cascades` says, because it is as wide at every depth. The other pages stay free.

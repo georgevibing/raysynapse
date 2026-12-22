@@ -21,6 +21,30 @@
 
 **Limits.** No Mac or other GPU has run it. The browser has no timing. Hair whose normals point inwards gets too dark. The District walk was compared at two frames, not watched at normal speed by another person.
 
+## Smooth the edge of a character's shadow
+
+22 December 2026 · Roadmap row 4 · Soft page filter with fitted cascades, so Medium and High · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** The robot's shadow on the ground no longer ends in spikes the size of a map texel. This is the third of the [three flaws](#what-the-shadows-cost-before-the-next-stage) found on the MacBook Air. District keeps faint steps under its low sun. The second flaw, teeth on the robot's own body, is not fixed.
+
+**Cause.** The filter was meant to be at least one texel wide on a cascade. The code raised `spread`, which is then multiplied by the depth between caster and receiver. Near a character that depth is small, so the edge fell back to one bilinear step.
+
+| Check, base `620231d` | Result |
+|---|---|
+| 2 m post edge, 10 to 90%, limit 4 cm | 3.0 and 3.2 cm, was 1.5 to 1.6 cm |
+| Specks on curved ground, soft filter at 1×, 88 views | 11 → 6. At 4× 154, as before |
+| Contact under a 5 cm cube, thin wall and post | Pass, no lit pixel |
+| Steps between cascades | At most 0.87 codes |
+| Starter Low, 20 sampled frames | Byte-identical |
+| GPU median, High / Medium, best of three alternating runs | 0.908 / 0.538 → 0.902 / 0.535 ms |
+| D3D12 debug layer: kit check, starter replay, District at Medium and High | 0 messages |
+| Whole kit check in Chromium | Pass, with the same edge widths and specks as Windows |
+
+**Tried and dropped.** A disk of two texels removed the teeth on the body too, but the post's edge grew to 5.6 cm. A cone of 2.0 texels at contact gave 4.1 cm. At 1.8 it passed that limit and had 0 specks, but the shadow of a 5 cm cube became fainter than half and a wall leaked. So the cone starts only after a gap. The compact filter is unchanged, because the same cone put light inside the cube's shadow there.
+
+**Next check.** Make the soft edge cheaper. On the MacBook Air it is most of what shadows cost.
+
+
 ## Share one library of clips between characters
 
 22 December 2026 · P2.4 · Animation module and Stage
@@ -167,7 +191,7 @@ No step between two regions was visible on these routes.
 
 **Limits.** One computer, with a few other apps idle in the background. Google Chrome is not installed, so the Chromium of Playwright stands in for it. **Safari 26.6** opened both games in a window half as wide as the screen, 735 points, so its sizes are smaller than the ones above and it gives no GPU times. Low, Medium and High hold 17 ms with no late frame in the starter, with reflections and the larger history at High. District holds it at Low and Medium. At High its busiest view takes 28 ms with 89% late frames. On Auto the starter stayed at High for a short run. District went from High to Medium after 115 seconds and held 17 ms to the end of ten minutes. A Safari window that fills the screen was not measured. High's larger history was drawn and checked here at Medium's size only, because it does not fit at High's.
 
-**Next check.** Run both games and the tier replay on D3D12.
+**Next check.** Done on 22 December 2026 on an RTX 4090. The tier replay and District at Medium and High draw on D3D12 with 0 debug messages. The starter passes `./dev check --all` on both players.
 
 ## Keep reducing a mesh with a few difficult places
 
