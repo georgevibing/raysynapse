@@ -20,9 +20,12 @@
 #include "record/input.hpp"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <iomanip>
+#include <iostream>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -59,9 +62,13 @@ constexpr auto scaleFor(Mode m) {
 //  cold: a new pipeline draws one frame of an event run, at the frame given by `at`.
 //  reference: the separate one-sample pipeline, `samples` times larger (8 or 16).
 //  still: 120 frames with a fixed lens. trail: one moving 16 px square over the dark card.
-enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail };
+//  slide: a turned card moves past the wall while the lens pans, so its outline and the wall
+//  behind move apart by about a pixel a frame, as a person or a post does on a walk.
+//  skyline, mirror: the same card before open sky, and before a wall that mirrors the sky.
+enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail, slide, skyline, mirror };
+constexpr bool slides(Event e) { return e == slide || e == skyline || e == mirror; }
 constexpr std::array eventNames{"pan", "occluder", "light", "exposure", "automatic", "resize", "cut", "walk", "cold",
-                                "reference", "still", "trail"};
+                                "reference", "still", "trail", "slide", "skyline", "mirror"};
 // window: Pipeline::draw. target: Pipeline::renderTo target 0, shown by the HUD.
 // targets: the same, while target 1 draws the pan backwards with its own history.
 enum Route { window, target, targets };
@@ -80,6 +87,7 @@ struct Step {
 };
 constexpr int eventFrame = 20; // When exposure, automatic, resize and cut happen.
 constexpr int eventFrames = 40;
+constexpr std::array slideFrames{9, 14, 20, 27, 33, 39}; // Compared with a 16 x 16 reference.
 
 inline std::vector<Step> makeSteps() {
     std::vector<Step> steps;
@@ -93,7 +101,7 @@ inline std::vector<Step> makeSteps() {
     };
     for (unsigned samples : {1u, 4u}) {
         for (Mode m : {single, stock, nativeScale, scale67, scale50})
-            for (Event e : {pans, occluder, light, exposure, automatic, resize, cut})
+            for (Event e : {pans, occluder, light, exposure, automatic, resize, cut, slide})
                 add(e, m, samples);
         for (Mode m : {guarded, centred})
             add(pans, m, samples);
@@ -115,11 +123,20 @@ inline std::vector<Step> makeSteps() {
     }
     for (Mode m : {stock, nativeScale, scale67, scale50})
         add(walk, m, 1);
+    for (Mode m : {single, stock, nativeScale, scale67, scale50})
+        add(skyline, m, 1);
+    // A mirrored view at native size draws the stock resolve (Quality::temporalScale).
+    for (Mode m : {single, stock, scale67, scale50})
+        add(mirror, m, 1);
     // References: the still scene, and the turning sun at four frames.
     for (unsigned scale : {8u, 16u})
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
     for (int at : {10, 20, 30, 39})
         steps.push_back({"reference-light-" + std::to_string(at), reference, single, 16, window, 1, light, at});
+    for (Event e : {slide, skyline, mirror})
+        for (int at : slideFrames)
+            steps.push_back({std::string("reference-") + eventNames[e] + "-" + std::to_string(at), reference, single, 16,
+                             window, 1, e, at});
 #ifdef KIT_CHECK_RECORD_INPUTS
     if (kit_record::pilot()) {
         std::erase_if(steps, [](const Step& step) {
@@ -163,7 +180,7 @@ struct Check {
 #ifdef KIT_CHECK_THIN_GEOMETRY
     std::vector<render::ThinFeature> widths;
 #endif
-    int occluderNode = -1;
+    int occluderNode = -1, slideNode = -1, mirrorNode = -1;
     std::size_t lampNode{};
     glm::mat4 lampHome{1};
     unsigned internalWidth{}, internalHeight{};
@@ -174,6 +191,8 @@ struct Check {
     std::unique_ptr<gpu::Pipeline> pipeline;
     unsigned current = 0; // samples * 4 + route + 1 of the pipeline, or 100 + scale for a reference.
     gpu::Hud hud;
+    gpu::ReflectionPlane wall{.center = {0, 0, 0}, .normal = {0, 0, 1}, .tangent = {1, 0, 0}, .halfExtent = {3, 1.5f},
+                              .maxRoughness = .5f};
     std::string readings; // Exposure readings of the latest run, as JSON.
     std::array<float, eventFrames> metered{}; // Gain of the matching automatic single-sample sequence.
 
@@ -209,6 +228,9 @@ struct Check {
             lampNode = b.mesh(b.geometry(render::plane(side * pixel, side * pixel)), lamp, lampHome).index();
         }
         occluderNode = int(b.mesh(b.geometry(render::box(60 * pixel, 3, .01f)), cover, put(-400, 0, 1)).index());
+        slideNode = int(b.mesh(b.geometry(render::plane(70 * pixel, 30 * pixel)), cover, put(-400, 0, 1)).index());
+        const auto polished = b.material({.name = "Mirror", .base = {.8f, .8f, .8f, 1}, .roughness = .05f, .metallic = 1});
+        mirrorNode = int(b.mesh(b.geometry(render::plane(6, 3)), polished, put(0, 0, 0)).index());
         scene = b.finish();
 #ifdef KIT_CHECK_THIN_GEOMETRY
         scene.thin.resize(scene.vertices.size());
@@ -270,6 +292,17 @@ struct Check {
         auto& cover = scene.nodes[std::size_t(occluderNode)];
         const float x = e == occluder ? -190.f + 8.f * float(i) : -400.f;
         cover.local = cover.world = glm::translate(glm::mat4(1), {x * pixel, 0, 1});
+        // On the view the card moves 0.9 px right and 0.35 px up a frame, the wall 0.375 px left.
+        auto& card = scene.nodes[std::size_t(slideNode)];
+        const float t = float(i);
+        card.local = card.world = slides(e)
+            ? glm::rotate(glm::translate(glm::mat4(1), {(12 + (.9f + pan) * t) * pixel, (-8 + .35f * t) * pixel, 1}), .35f, {0, 0, 1})
+            : glm::translate(glm::mat4(1), {-400 * pixel, 0, 1});
+        // The card stands alone before the sky or the mirror.
+        for (std::size_t n = 0; n < scene.nodes.size(); ++n)
+            scene.nodes[n].visible = int(n) == mirrorNode ? e == mirror : int(n) == slideNode || (e != skyline && e != mirror);
+        if (e == skyline || e == mirror)
+            light.clear = {.35f, .35f, .35f, 1};
         // Move only the fourth lamp. The fixed lens sees its left edge at x=176+4i
         // and its top at y=154. The clear comparison strip contains no other lamps.
         auto& lamp = scene.nodes[lampNode];
@@ -282,6 +315,8 @@ struct Check {
         effects.shadows = e == walk;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
+        if (e == mirror)
+            effects.reflections = 1;
         if (e == automatic) {
             // Pinned automatic exposure at a gain of 1, then of 2 from frame 20, adapting at once.
             const float ev = i >= eventFrame ? -1.2631f : -.2631f;
@@ -364,7 +399,10 @@ struct Check {
 #endif
         if (step.event == reference) {
             const unsigned w = (width + margin) * step.samples, h = height * step.samples;
-            use(100 + step.samples, config(w, h), {.photometric = true});
+            gpu::Quality still{.photometric = true};
+            if (step.of == mirror)
+                still.screenReflections = true, still.reflectionPlanes = {&wall, 1};
+            use((step.of == mirror ? 200 : 100) + step.samples, config(w, h), still);
             gpu::Lighting light;
             gpu::Effects effects;
             state(step.of, step.at, light, effects);
@@ -383,6 +421,8 @@ struct Check {
         gpu::Quality quality{.photometric = true, .outputPass = true};
         quality.sceneSamples = step.samples;
         quality.temporalScale = scaleFor(step.mode);
+        if (e == mirror)
+            quality.screenReflections = true, quality.reflectionPlanes = {&wall, 1};
 #ifdef KIT_CHECK_OUTPUT_HISTORY
         quality.temporalHistory = gpu::TemporalHistory::output;
 #elif !defined(KIT_CHECK_FSR2) && (!defined(KIT_CHECK_RECORD_INPUTS) || defined(KIT_CHECK_RECORD_FOREGROUND))
@@ -523,4 +563,60 @@ struct Check {
         return result;
     }
 };
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU cost: kit-check --temporal-cost in a build with -DKIT_CHECK_COST=ON. The camera
+// walks sideways past a wall at 1920 x 1080. The second view hangs 2,304 turned cards before it,
+// so about a fifth of the pixels are next to an outline that moves against what is behind it.
+inline void cost(const std::filesystem::path& shaders) {
+    struct Row {
+        const char* name;
+        gpu::TemporalScale scale;
+        gpu::TemporalHistory history;
+    };
+    constexpr std::array rows{Row{"stock", gpu::TemporalScale::off, gpu::TemporalHistory::automatic},
+                              Row{"native shared", gpu::TemporalScale::native, gpu::TemporalHistory::output},
+                              Row{"native supersampled", gpu::TemporalScale::native, gpu::TemporalHistory::automatic},
+                              Row{"67% supersampled", gpu::TemporalScale::percent67, gpu::TemporalHistory::automatic}};
+    for (const bool cards : {false, true}) {
+        render::MeshBuilder b;
+        const auto dark = b.material({.name = "Wall", .base = {.2f, .2f, .2f, 1}, .roughness = .9f});
+        const auto light = b.material({.name = "Card", .base = {.8f, .8f, .8f, 1}, .roughness = .9f});
+        (void)b.mesh(b.geometry(render::plane(80, 60)), dark, glm::translate(glm::mat4(1), glm::vec3(0, 0, -20)));
+        const auto card = b.geometry(render::plane(.09f, .09f));
+        for (int i = 0; cards && i < 64 * 36; ++i)
+            (void)b.mesh(card, light, glm::rotate(glm::translate(glm::mat4(1), glm::vec3((i % 64 - 31.5f) * .19f, (i / 64 - 17.5f) * .19f, 0)), .35f, glm::vec3(0, 0, 1)));
+        auto scene = b.finish();
+        std::array<std::vector<double>, rows.size()> times;
+        for (int round = 0; round < 6; ++round)
+            for (std::size_t step = 0; step < rows.size(); ++step) {
+                const auto which = round % 2 ? rows.size() - 1 - step : step;
+                gpu::Quality quality{.photometric = true};
+                quality.benchmark = true;
+                quality.temporalScale = rows[which].scale;
+                quality.temporalHistory = rows[which].history;
+                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+                gpu::Lighting lighting;
+                gpu::Effects fx{.extent = 12, .indirect = 0, .reflections = 0, .samples = 1};
+                render::ViewInput view{.camera = {{0, 0, 8}, {0, 0, -1}, .8f, 16.f / 9, .1f, 100},
+                                       .width = 1920, .height = 1080, .sampling = render::Sampling::temporal};
+                for (int frame = 0; frame < 120; ++frame) {
+                    view.time += 1.f / 60;
+                    view.camera.eye.x = -.6f + .01f * float(frame);
+                    pipeline.draw(view, lighting, fx);
+                    pipeline.benchmarkWait();
+                    if (frame >= 40)
+                        times[which].push_back(pipeline.benchmarkSample().resolveMs);
+                }
+            }
+        std::cout << (cards ? "2,304 cards before a wall" : "a wall") << ", resolve, median and range of middle half, ms\n"
+                  << std::fixed << std::setprecision(3);
+        for (std::size_t which = 0; which < rows.size(); ++which) {
+            auto& t = times[which];
+            std::ranges::sort(t);
+            std::cout << "  " << rows[which].name << "  " << t[t.size() / 2] << "  " << t[t.size() / 4] << " to " << t[t.size() * 3 / 4] << '\n';
+        }
+    }
+}
+#endif
 } // namespace temporalcheck

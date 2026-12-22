@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { W, H, brightTrail, peakDifference, flash, panMetrics, panMisses } from '../examples/kit-check/temporal.mjs';
+import { W, H, SLIDE, brightTrail, outline, slideMetrics, peakDifference, flash, panMetrics, panMisses } from '../examples/kit-check/temporal.mjs';
 
 const image = () => ({ width: W, height: H, data: new Uint8Array(W * H * 4) });
 const at = (x, y) => 4 * (y * W + x);
@@ -52,4 +52,25 @@ test('the pan uses differences against each chosen reference and rejects disappe
   assert.equal(lost.rms, 16 / Math.sqrt(W * H));
   assert.deepEqual(panMisses({ ...exact, ratio: .7, contrast: .9 }), []);
   assert.equal(panMisses({ ...lost, ratio: 1 }).length, 3);
+});
+
+test('a moving outline is graded where it is, and what it leaves behind separately', () => {
+  // The card is 70 x 30 px around a centre that moves right and up.
+  assert.ok(Math.abs(outline(0, W / 2 + 11.5, H / 2 + 7.5) + 15) < 1e-9);
+  assert.ok(outline(39, W / 2 + 12 + 35, H / 2 + 8 - 14) < -14);
+  for (const at of SLIDE) {
+    const ref = new Float32Array(W * H).map((_, i) => outline(at, i % W, i / W | 0) < 0 ? 200 : 40);
+    const exact = slideMetrics(ref, ref, at);
+    assert.deepEqual([exact.sum, exact.behind], [0, 0]);
+    assert.ok(exact.n > 300);
+    // One stale pixel 10 px off the card is a ghost and leaves the outline alone.
+    const ghost = ref.slice();
+    const near = ref.findIndex((_, i) => Math.abs(outline(at, i % W, i / W | 0) - 10) < .5);
+    ghost[near] = 90;
+    assert.deepEqual(slideMetrics(ghost, ref, at), { sum: 0, n: exact.n, behind: 50 });
+    // An outline one pixel off is an error of the outline alone.
+    const steps = ref.map((v, i) => outline(at, i % W, i / W | 0) < 1 ? 200 : v);
+    const off = slideMetrics(steps, ref, at);
+    assert.ok(off.sum > 0 && off.behind === 0);
+  }
 });

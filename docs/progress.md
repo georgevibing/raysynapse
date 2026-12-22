@@ -2,6 +2,49 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep a moving outline smooth
+
+22 December 2026 · rendering P1.4 · `TemporalScale` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** The edge of a person walking past a wall, the sky or a wet floor no longer steps from frame to frame. It follows the nearer surface from both sides. Found in a street with 40 walkers, where every silhouette crawled at 67% while the walls behind were smooth.
+
+**Test.** `kit-check --temporal` has three new runs. A turned card slides past a wall, open sky and a mirroring wall while the lens pans, on a 320 × 180 chart. The table gives the error within one pixel of the outline against 16 × 16 samples, as a share of the error of one sample for each pixel. Lower is better. The limit for one sample with the larger history is what [FSR 2.2.1](#measure-temporal-detail) leaves on the same frames.
+
+| One sample, D3D12 | Before | Now | FSR 2.2.1 | Smaller history before | Now |
+|---|---|---|---|---|---|
+| Wall, native | 0.652 | 0.594 | 0.684 | 0.638 | 0.614 |
+| Wall, 67% | 0.979 | 0.776 | 0.815 | 0.954 | 0.862 |
+| Wall, 50% | 1.137 | 0.900 | 0.925 | 1.187 | 1.033 |
+| Sky, native | 0.727 | 0.567 | 0.676 | 0.696 | 0.607 |
+| Sky, 67% | 1.020 | 0.761 | 0.814 | 0.984 | 0.860 |
+| Sky, 50% | 1.210 | 0.895 | 0.938 | 1.207 | 1.032 |
+| Mirror, 67% | 0.967 | 0.833 | 0.849 | 0.965 | 0.860 |
+| Mirror, 50% | 1.182 | 0.907 | 0.934 | 1.164 | 1.009 |
+
+The larger history beats the reference in all eight rows. The smaller history improves in all eight and stays behind the reference at 67% and 50%. At four samples the wall error fell from 1.977, 2.847 and 3.327 to 1.581, 2.242 and 2.747 of four-sample single sampling, which is still worse than no history. Stock is unchanged at 1.353, 1.394 and 1.266. Nothing over two codes stays behind the card.
+
+| Check | D3D12 | WebGPU |
+|---|---|---|
+| Outline limits at one sample | Pass | Pass, same values to 0.001 |
+| Frozen thin-detail limits missed, larger history | 233 before, 232 now | 232 now |
+| Frozen thin-detail limits missed, smaller history | 233 before, 228 now | Not run |
+| Base, fog, lobes and reflection suites against the build before | Identical pictures | Pass, or the same parked checks and the `--lobes` miss fixed in `c79e3c7`. Run together with the change that follows |
+
+**Cost.** `kit-check --temporal-cost` on D3D12, the resolve at 1080p in milliseconds. WebGPU was not timed.
+
+| View | Path | Before | Now |
+|---|---|---|---|
+| One wall | Smaller history | 0.095 | 0.121 |
+| One wall | Larger history, native | 0.213 | 0.270 |
+| One wall | Larger history, 67% | 0.208 | 0.268 |
+| 2,304 cards | Smaller history | 0.096 | 0.127 |
+| 2,304 cards | Larger history, native | 0.215 | 0.279 |
+| 2,304 cards | Larger history, 67% | 0.205 | 0.275 |
+
+**Tried and dropped.** Following the front motion with a linear read on the smaller history blurred the outline to 0.936 at native. Its memory at 100%, 75% and 55% gave 0.784, 0.646 and 0.614 there, and 60% kept more of the still. Accepting any depth between the nearest and farthest sample at four samples added error, so that rule is off there. A cubic with 16 reads cost too much and became five filtered ones.
+
+**Limits.** Blended draws and the atmosphere have no motion to compare, so an outline against them still steps. A native view with mirror planes and no widths or lobes draws stock and steps too. The street was reviewed in recorded D3D12 walks. No person has watched the outlines beside FSR, at real speed or in a browser.
+
 ## Let baked light on a moving object come from one side
 
 22 December 2026 · rendering P1.4, P2.4 · `Quality::bakedLight`, `DrawStyle::bakedLean` · RTX 4090, Windows D3D12 and Chromium WebGPU

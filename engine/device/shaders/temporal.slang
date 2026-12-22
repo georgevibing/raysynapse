@@ -6,8 +6,9 @@
 [[vk::binding(6,0)]] StructuredBuffer<uint2> priorDetail : register(t5);
 [[vk::binding(7,0)]] RWStructuredBuffer<uint2> nextDetail : register(u2);
 
+// The last lane may be a negative depth: colour the rear surface borrowed.
 uint2 packDetail(float4 v) {
-    v=clamp(v,0.,65000.);
+    v=clamp(v,float4(0.,0.,0.,-65000.),65000.);
     return uint2(f32tof16(v.x)|(f32tof16(v.y)<<16u),f32tof16(v.z)|(f32tof16(v.w)<<16u));
 }
 float4 unpackDetail(uint2 v) {
@@ -15,6 +16,13 @@ float4 unpackDetail(uint2 v) {
 }
 uint detailIndex(int2 p,float2 size) { return uint(p.y)*uint(size.x)+uint(p.x); }
 
+float sceneAlpha(int2 p) {
+#ifdef FOUR_SAMPLES
+    return max(max(sceneColor.Load(p,0).a,sceneColor.Load(p,1).a),max(sceneColor.Load(p,2).a,sceneColor.Load(p,3).a));
+#else
+    return sceneColor.Load(int3(p,0)).a;
+#endif
+}
 float4 surfaceAt(int2 p) {
 #ifdef FOUR_SAMPLES
     float4 nearest=motion.Load(p,0);
@@ -43,6 +51,10 @@ bool ridge(float a,float b,float c) {
     return (a-b)*(c-b)>0 && gap>max(abs(a-c),.1*max(a,max(b,c)));
 }
 
+static const float BORROWED=32.; // In the first lane, above any count of remaining frames.
+// Is one depth in front of another by more than a surface moves in a frame?
+bool before(float a,float b) { return b-a>max(.005,.015*a); }
+
 struct Reconstruction {
     float3 color;
     float depth;
@@ -51,6 +63,9 @@ struct Reconstruction {
     float2 travel;
     float3 lo,hi;
     float2 anchor; // Previous and current depth of the supporting surface.
+    float2 outline; // The same of the nearer surface at an outline that moves apart, or zero.
+    float nearest; // Its previous depth at an outline that moves with what is behind, or zero.
+    bool open; // The outline stands before sky.
 #ifdef ATMOSPHERE
     float sky;
 #endif
@@ -74,6 +89,10 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float backNow=mv.w;
     float spread=0;
     bool mixed=false;
+    // Sky has no motion. A mirrored floor refuses its own, for its picture moves
+    // on its own. Neither can keep an outline that something else draws on it.
+    uint seen=0;
+    float mirrored=0;
     // The spatial reconstruction, clipping statistics and correspondence
     // test all use the same neighbourhood. Give the closest sample most weight.
     [unroll] for(int i=0;i<9;++i) {
@@ -102,8 +121,10 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         if(s.w>0) {
             // The plane forbids reuse of its own reflection, not a
             // neighbour's foreground surface in front of it.
-            if(s.z==-2. && mv.z>0. && s.w>mv.w) continue;
+            mirrored=max(mirrored,s.z==-2. ? s.w : 0.);
+            if(s.z==-2. && mv.z>0. && !before(s.w,mv.w)) continue;
             mixed=mixed || s.z<=0;
+            seen|=s.z<=0 && s.z!=-2. ? 2u : 0u;
             spread=max(spread,length((s.xy-mv.xy)*size));
             if(front.w<=0 || s.w<front.w) front=s;
             if(s.z>backDepth) {
@@ -111,7 +132,12 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
                 backNow=s.w;
             }
         }
+#ifndef ATMOSPHERE
+        // The analytic sky joins after the history, so its share of a pixel is not kept.
+        else seen|=sceneAlpha(p)>0. ? 2u : 1u;
+#endif
     }
+    bool open=(seen&1u)!=0u,veiled=(seen&2u)!=0u;
     float3 spatial=filtered/max(1e-5,total);
     float y=yCoCg(centre).x;
     bool vertical=ridge(sides.x,y,sides.w);
@@ -133,9 +159,23 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     bool separate=backNow-mv.w>=max(.005,.015*mv.w);
     result.detail=float4(hit && separate ? 8. : 0.,hit ? 1. : 0.,surround,hit ? backNow : 0.);
     result.weight=0.;
-    // Mixed surfaces may share camera motion. Never transport a foreground
-    // velocity onto a differently moving background or across a respawn.
-    float2 travel=coherent ? front.xy : mv.xy;
+    // An outline with something behind it that moves apart, as in any walk.
+    // The samples of one output pixel land on both sides of it in turn. Follow
+    // the nearer surface from either side, so the outline keeps its coverage.
+    // Blended and replaced samples have no motion to follow.
+    bool stands=front.z>0. && !veiled && (open || before(front.w,mirrored));
+    bool contour=valid && !mixed ? !coherent || stands : !valid && stands;
+    float2 travel=contour || !mixed ? front.xy : mv.xy;
+    // Depths apart that move together: an outline at rest, or a floor seen at a low angle.
+    // Four samples smooth those within the frame.
+#ifdef FOUR_SAMPLES
+    bool stair=false;
+#else
+    bool stair=coherent && valid && !contour && before(front.w,backNow);
+#endif
+    // What the rear surface takes along the outline comes from elsewhere on it.
+    // Mark it, so that surface does not keep the colour once it is uncovered.
+    if(contour && (mv.w<=0. || before(front.w,mv.w))) result.detail.x=BORROWED;
     result.travel=travel;
     result.lo=lo;
     result.hi=hi;
@@ -143,20 +183,32 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // resolution. A ridge need not be visible in either texel. Follow
     // the same rear plane for the fine grid only while all motion agrees.
     result.anchor=coherent && valid ? float2(backDepth,backNow) : float2(0.);
+    result.outline=contour ? front.zw : float2(0.);
+    result.nearest=stair ? front.z : 0.;
+    result.open=open;
     if(frame.finishBloom.w>=28.) return result;
     float2 oldUV=uv+travel;
-    if(!valid || frame.temporal.x<=0 || any(oldUV<0) || any(oldUV>=1)) return result;
+    if(!(valid || contour) || frame.temporal.x<=0 || any(oldUV<0) || any(oldUV>=1)) return result;
 
     float2 at=oldUV*size-.5;
     int2 start=int2(floor(at));
     float2 phase=frac(at);
-    float3 sum=0;
+    float3 sum=0,least=1e10,most=0;
     float support=0,locked=0;
     float3 carried=0;
     float exposureRatio=1.;
 #ifdef LINEAR_OUTPUT
     exposureRatio=abs(frame.temporal.w);
 #endif
+    // Either side of an outline may have filled this pixel. Only what stood in
+    // front of both has left. Elsewhere the depth has to match, over the whole
+    // step where one surface spans more than the tolerance.
+    bool step=contour || stair;
+    float nearest=step ? front.z : mv.z,farthest=contour ? 1e10 : stair ? backDepth : mv.z;
+    nearest-=max(.005,.015*nearest);
+    farthest+=max(.005,.015*farthest);
+    float foreign=contour ? 1e10 : BORROWED;
+    float rear=contour ? 0. : result.anchor.x;
     [unroll] for(int k=0;k<4;++k) {
         int2 d=int2(k%2,k/2);
         int2 p=clamp(start+d,0,int2(size)-1);
@@ -165,16 +217,17 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         float w=kernel.x*kernel.y;
         float distance=tap.w;
         float4 prior=unpackDetail(priorDetail[detailIndex(p,size)]);
-        float tolerance=max(.005,.015*mv.z);
-        bool match=abs(distance-mv.z)<tolerance;
+        bool match=distance>nearest && distance<farthest;
         // A stripe newly revealed on a wall cannot admit a departed
         // occluder. Require a matching front or back surface in this frame.
         bool nearFront=abs(distance-front.z)<max(.005,.015*front.z);
         bool nearBack=abs(distance-backDepth)<max(.005,.015*backDepth);
         bool observed=prior.y>0. && prior.w>0.;
         bool bridge=coherent && ((thin && nearBack) || (observed && nearFront));
-        if(distance>0 && (match || bridge)) {
+        if(distance>0 ? (match || bridge) && prior.x<foreign : contour && open) {
             sum+=tap.rgb*w;
+            least=min(least,tap.rgb);
+            most=max(most,tap.rgb);
             support+=w;
             if(coherent && observed) locked+=w;
         }
@@ -183,7 +236,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         // surrounding surface must still match in depth, motion and light.
         float anchor=observed ? prior.w : distance;
         float light=prior.z*exposureRatio;
-        if(result.anchor.x>0. && prior.x>1. && abs(anchor-result.anchor.x)<max(.005,.015*result.anchor.x)
+        if(rear>0. && prior.x>1. && prior.x<BORROWED && abs(anchor-rear)<max(.005,.015*rear)
            && abs(light-surround)<max(.001,.05*surround))
             carried+=float3(prior.x-1.,prior.y,1.)*w;
     }
@@ -193,6 +246,20 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         result.detail.y=lerp(prior.y,hit ? 1. : 0.,.125);
     }
     if(support<.001) return result;
+    // Without the finer grid an outline would blur a little with every linear
+    // read. Read it with a cubic, held to the range of the four nearest samples.
+    // Five filtered samples leave out the corners, which hardly count.
+    [branch] if(frame.finishBloom.w<12. && step && support>.99999) {
+        float4 wx=catmullWeights(phase.x),wy=catmullWeights(phase.y);
+        float2 inner=float2(wx.y+wx.z,wy.y+wy.z),first=float2(start)+.5;
+        float2 middle=(first+float2(wx.z,wy.z)/inner)/size,low=(first-1.)/size,high=(first+2.)/size;
+        float4 cubic=float4(previous.SampleLevel(linearClamp,middle,0).rgb,1.)*(inner.x*inner.y);
+        cubic+=float4(previous.SampleLevel(linearClamp,float2(middle.x,low.y),0).rgb,1.)*(inner.x*wy.x);
+        cubic+=float4(previous.SampleLevel(linearClamp,float2(low.x,middle.y),0).rgb,1.)*(wx.x*inner.y);
+        cubic+=float4(previous.SampleLevel(linearClamp,float2(high.x,middle.y),0).rgb,1.)*(wx.w*inner.y);
+        cubic+=float4(previous.SampleLevel(linearClamp,float2(middle.x,high.y),0).rgb,1.)*(inner.x*wy.w);
+        sum=clamp(cubic.rgb/cubic.a,least,most)*support;
+    }
     float3 old=sum/support;
 #ifdef LINEAR_OUTPUT
     old*=abs(frame.temporal.w);
@@ -218,8 +285,12 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // subpixel jitter. Current samples closest to the output centre earn
     // higher weight when upscaling.
     float disagreement=abs(history.x-y)/max(.001,max(y,history.x));
-    float reactive=saturate(disagreement*max(1.-1./limit,saturate(spread)*(1.-lockWeight)));
+    // Both sides of an outline disagree in every other frame. That is no reveal.
+    float apart=contour || stair ? 0. : saturate(spread)*(1.-lockWeight);
+    float reactive=saturate(disagreement*max(1.-1./limit,apart));
     float trust=frame.temporal.x*min(1.,2.*support)*(1.-reactive);
+    // There a long memory blurs an outline more than it smooths it.
+    if(frame.finishBloom.w<12. && contour) trust*=.6;
     float area=(frame.screen.x*frame.screen.y)/(size.x*size.y);
     float current=lerp(max(.05,1.-4.*dot(offset,offset)),1.,area);
     result.weight=trust/max(.001,trust+(1.-trust)*current);
@@ -244,11 +315,19 @@ float3 supersample(Reconstruction r,float2 pixel) {
     float2 delta=r.travel*fine;
     int2 base=int2(floor(delta));
     float2 fraction=frac(delta);
-    bool reusable=frame.temporal.x>0. && r.anchor.x>0.;
+    bool reusable=frame.temporal.x>0. && (r.anchor.x>0. || r.outline.x>0.);
     [unroll] for(int i=0;i<4;++i) {
         int2 sub=int2(pixel)*2+int2(i%2,i/2);
         float2 uv=(float2(sub)+.5)/fine;
+        float2 pos=(uv+frame.jitter.xy)*frame.screen.xy;
+        int2 point=clamp(int2(floor(pos)),0,int2(frame.screen.xy)-1);
         float3 value=r.color;
+        // At an outline each position remembers which of the two surfaces it saw.
+        float seen=r.anchor.y;
+        [branch] if(r.outline.x>0.) {
+            seen=max(0.,surfaceAt(point).w);
+            if(before(r.outline.y,seen)) seen=-seen;
+        }
         if(reusable && all(uv+r.travel>=0.) && all(uv+r.travel<1.)) {
             float3 history=0.;
             float support=0.;
@@ -257,14 +336,15 @@ float3 supersample(Reconstruction r,float2 pixel) {
                 int2 p=clamp(sub+base+step,0,int2(fine)-1);
                 float4 tap=unpackDetail(priorDetail[first+detailIndex(p,fine)]);
                 float2 w=1.-abs(float2(step)-fraction);
-                if(tap.w>0. && abs(tap.w-r.anchor.x)<max(.005,.015*r.anchor.x)) {
+                bool kept=tap.w>0. && abs(tap.w-r.anchor.x)<max(.005,.015*r.anchor.x);
+                if(r.nearest>0.) kept=tap.w>0. && !before(tap.w,r.nearest) && !before(r.anchor.x,tap.w);
+                if(r.outline.x>0.) kept=tap.w!=0. ? !before(abs(tap.w),r.outline.x) : r.open;
+                if(kept) {
                     history+=tap.rgb*(w.x*w.y);
                     support+=w.x*w.y;
                 }
             }
             if(support>.5) {
-                float2 pos=(uv+frame.jitter.xy)*frame.screen.xy;
-                int2 point=clamp(int2(floor(pos)),0,int2(frame.screen.xy)-1);
                 float2 error=pos-(float2(point)+.5);
                 float3 old=yCoCg(history*(gain/support));
                 // No permission to retain disappeared detail without a
@@ -276,12 +356,16 @@ float3 supersample(Reconstruction r,float2 pixel) {
                 // information than one near its corner. Normalise the
                 // parabolic footprint (mean pi/8 on a unit square).
                 float observation=saturate(1.-4.*dot(error,error))*2.546479;
+#ifdef FOUR_SAMPLES
+                // One frame already holds four samples of the outline.
+                if(r.outline.x>0.) observation*=4.;
+#endif
                 float trust=frame.temporal.x*support;
                 float fresh=(1.-trust)*observation;
                 value=lerp(safe,bloomPixel(point),fresh/max(1e-5,trust+fresh));
             }
         }
-        nextDetail[first+detailIndex(sub,fine)]=packDetail(float4(value,r.anchor.y));
+        nextDetail[first+detailIndex(sub,fine)]=packDetail(float4(value,seen));
         sum+=value;
     }
     return sum*.25;

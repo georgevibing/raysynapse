@@ -28,6 +28,11 @@
 // cut every frame measures 100% (docs/progress.md, "Keep thin detail in motion").
 // Edge flash at four samples: the largest frame-to-frame swing on the dark card's top edge and on
 // the view's bottom border, which the card's lower edge meets. The stock path is the control.
+// Outlines in motion: a turned card slides past the wall while the lens pans. The error is the RMS
+// against the reference over the pixels within one pixel of its outline, at six frames. Nothing may
+// stay behind it: uniform pixels 4 to 16 px off the outline are within two codes. The limits are the
+// share of the single-sample error that AMD FSR 2.2.1 leaves on the same frames, rounded up. They
+// hold for one scene sample and the larger history. Edge steps without history are about 1.35.
 // Candidate limits for the card, upscaling and bright trails are in docs/engineering/temporal-plan.md.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -161,6 +166,34 @@ export function brightTrail(shots, clean) {
   return { peak, count, at };
 }
 
+const OUTLINE = {
+  slide: { native: 0.685, scale67: 0.816, scale50: 0.926 },
+  skyline: { native: 0.677, scale67: 0.815, scale50: 0.939 },
+  mirror: { scale67: 0.85, scale50: 0.935 },
+};
+// The card of the slide run, in pixels of the view: its distance to the outline, negative inside.
+export const SLIDE = [9, 14, 20, 27, 33, 39];
+export function outline(i, x, y) {
+  const cx = W / 2 + 12 + 0.9 * i, cy = H / 2 + 8 - 0.35 * i, c = Math.cos(0.35), s = Math.sin(0.35);
+  const dx = x + 0.5 - cx, dy = -(y + 0.5 - cy);
+  const ox = Math.abs(c * dx + s * dy) - 35, oy = Math.abs(c * dy - s * dx) - 15;
+  return ox > 0 && oy > 0 ? Math.hypot(ox, oy) : Math.max(ox, oy);
+}
+export function slideMetrics(image, ref, i) {
+  let sum = 0, n = 0, behind = 0;
+  for (let y = 2; y < H - 2; ++y)
+    for (let x = 2; x < W - 2; ++x) {
+      const d = outline(i, x, y), error = Math.abs(image[y * W + x] - ref[y * W + x]);
+      if (Math.abs(d) < 1) { sum += error * error; ++n; }
+      if (Math.abs(d) < 4 || Math.abs(d) > 16) continue;
+      let flat = true;
+      for (let k = 0; k < 25 && flat; ++k)
+        flat = Math.abs(ref[(y + (k / 5 | 0) - 2) * W + x + k % 5 - 2] - ref[y * W + x]) <= 1;
+      if (flat) behind = Math.max(behind, error);
+    }
+  return { sum, n, behind };
+}
+
 export function checkTemporal(dir, { strict = true } = {}) {
   const { steps } = JSON.parse(readFileSync(join(dir, 'temporal.json'), 'utf8'));
   const results = [], failures = [], table = {};
@@ -241,6 +274,24 @@ export function checkTemporal(dir, { strict = true } = {}) {
     table[step.name] = t;
     results.push(`${step.name}: ${t.peak} codes over ${t.count} pixel-frames after three frames, worst [frame,x,y,channel] ${JSON.stringify(t.at)}`);
     if (t.peak > 2) gate(`${step.name}: bright trail ${t.peak} exceeds 2 codes`);
+  }
+  // Outlines that move over what is behind them.
+  const slides = new Map();
+  for (const step of steps.filter(s => ['slide', 'skyline', 'mirror'].includes(s.event))) {
+    let sum = 0, n = 0, behind = 0;
+    for (const at of SLIDE) {
+      const key = `reference-${step.event}-${at}-0`;
+      if (!slides.has(key)) slides.set(key, referenceAt(png(dir, key), 16, 0));
+      const m = slideMetrics(red(png(dir, `${step.name}-${at}`)), slides.get(key), at);
+      sum += m.sum; n += m.n; behind = Math.max(behind, m.behind);
+    }
+    const t = table[step.name] = { edge: Math.sqrt(sum / n), behind };
+    t.ratio = t.edge / (table[`${step.event}-single-${step.samples}x`]?.edge ?? t.edge);
+    results.push(`${step.name}: outline ${t.edge.toFixed(2)} codes RMS from the reference over ${n} pixels, ` +
+      `${t.ratio.toFixed(3)} of single sampling; ${behind.toFixed(0)} codes near it`);
+    const limit = step.samples === 1 && ['supersampled', 'reference'].includes(step.technique) && OUTLINE[step.event][step.mode];
+    if (limit && t.ratio > limit) fail(`${step.name}: outline error ${t.ratio.toFixed(3)} of single sampling, above ${limit}`);
+    if (limit && behind > 2) fail(`${step.name}: ${behind.toFixed(0)} codes left near a moving outline`);
   }
   // Events: lines through the occluder, the turning sun, exposure, resize and cut.
   const light = new Map([10, 20, 30, 39].map((at) => [at, referenceAt(png(dir, `reference-light-${at}-0`), 16, shiftOf('light', at))]));

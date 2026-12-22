@@ -41,7 +41,7 @@ function(kit_check_fsr)
     kit_fsr_insert("reverse = quality.reversedDepth;" [=[
         reverse = quality.reversedDepth;
         readableDepth = quality.temporalScale != TemporalScale::off && quality.sceneSamples == 1;]=])
-    kit_fsr_insert("list.SetGraphicsRootConstantBufferView(0, resolveBase);" [=[
+    kit_fsr_insert("list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));" [=[
         auto displayConstants = resolveBase;
         if (packet.temporal.scale != TemporalScale::off && raster->profile.sceneSamples == 1) {
             auto& depth = offscreen ? offscreen->images[TargetView::DEPTH] : raster->window.depth;
@@ -51,7 +51,8 @@ function(kit_check_fsr)
             list.SetDescriptorHeaps(1, heaps);
             list.SetPipelineState(linear ? states.resolveLinear.Get() : states.resolve.Get());
         }
-        list.SetGraphicsRootConstantBufferView(0, displayConstants);]=])
+        list.SetGraphicsRootConstantBufferView(0, displayConstants);
+        list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * historyWrite));]=])
     file(CONFIGURE OUTPUT "${generated}/transport.cpp" CONTENT "${code}" @ONLY)
     set_source_files_properties("${source}" TARGET_DIRECTORY engine-device PROPERTIES HEADER_FILE_ONLY TRUE)
     find_program(KIT_FSR_FXC fxc REQUIRED)

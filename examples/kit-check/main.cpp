@@ -1416,9 +1416,10 @@ int temporalMain(const fs::path& root, const fs::path& out, bool debug) {
         if (step.samples != 1 || step.route != window)
             return true;
         if (step.mode == single || step.mode == temporalcheck::stock)
-            return step.event != pans;
+            return step.event != pans && !slides(step.event);
         return scaleFor(step.mode) == gpu::TemporalScale::off ||
-               (step.event != pans && step.event != occluder && step.event != still && step.event != trail);
+               (step.event != pans && step.event != occluder && step.event != still && step.event != trail &&
+                !slides(step.event));
     });
 #endif
     for (std::size_t s = 0; s < steps.size(); ++s) {
@@ -1487,6 +1488,10 @@ int main(int argc, char** argv) try {
     }
     if (argc == 2 && std::string_view(argv[1]) == "--baked-cost") {
         bakedcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--temporal-cost") {
+        temporalcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--shade-cost") {

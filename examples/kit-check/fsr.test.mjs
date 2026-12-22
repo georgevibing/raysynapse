@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 const sizes = { native: [320, 180], scale67: [215, 121], scale50: [160, 90] };
-const frames = { pan: 120, occluder: 40, still: 120, trail: 40 };
+const frames = { pan: 120, occluder: 40, still: 120, trail: 40, slide: 40, skyline: 40, mirror: 40 };
 const mark = 'AMD FSR 2.2.1 DX12';
 
 function verify(steps, log) {
@@ -14,6 +14,7 @@ function verify(steps, log) {
   assert.equal(rows.size, steps.length, 'Duplicate sequence');
   for (const [mode, size] of Object.entries(sizes)) {
     for (const [event, count] of Object.entries(frames)) {
+      if (event === 'mirror' && mode === 'native') continue; // Draws the stock resolve.
       const name = [event, mode, '1x'].join('-');
       const step = rows.get(name);
       assert.equal(step?.reference, mark, name);
@@ -22,11 +23,14 @@ function verify(steps, log) {
       assert.deepEqual(step.internal, size, name);
     }
   }
-  for (const control of ['pan-single-1x', 'pan-stock-1x', 'reference-still-8', 'reference-still-16',
-    ...[10, 20, 30, 39].map(tick => 'reference-light-' + tick)]) {
+  const outlines = ['slide', 'skyline', 'mirror'];
+  for (const control of ['reference-still-8', 'reference-still-16',
+    ...['pan', ...outlines].flatMap(event => [event + '-single-1x', event + '-stock-1x']),
+    ...[10, 20, 30, 39].map(tick => 'reference-light-' + tick),
+    ...outlines.flatMap(event => [9, 14, 20, 27, 33, 39].map(tick => 'reference-' + event + '-' + tick))]) {
     assert(rows.has(control) && !rows.get(control).reference, control);
   }
-  assert.equal(rows.size, 20);
+  assert.equal(rows.size, 52);
   const expected = steps.filter(s => s.reference).map(s => s.internal.join('x'));
   const dispatches = [...log.matchAll(/FSR 2\.2\.1 DX12 dispatched view=0 (\d+x\d+) -> 320x180 jitter=\S+ ortho=1/g)];
   assert.deepEqual(dispatches.map(m => m[1]), expected, 'Missing or mismatched first dispatch');
