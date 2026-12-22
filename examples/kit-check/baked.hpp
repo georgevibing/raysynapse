@@ -55,9 +55,12 @@ inline render::Perspective low() {
 
 struct Policy : render::ScenePolicy {
     const std::vector<render::BakedLight>* styles = nullptr;
+    const std::vector<render::BakedLean>* leans = nullptr;
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         if (styles && id < styles->size())
             style.baked = (*styles)[id];
+        if (leans)
+            style.bakedLean = (*leans)[id];
     }
 };
 
@@ -87,6 +90,7 @@ struct Check {
     std::array<unsigned, patchCount> draws{};
     unsigned floorDraw = 0;
     std::vector<render::BakedLight> styles, stream;
+    std::vector<render::BakedLean> leans;
     std::vector<render::Vertex> bar;
     std::vector<render::SkinWeights> weights;
     std::optional<render::Skinning> skinning;
@@ -139,6 +143,21 @@ struct Check {
         }
     }
 
+    // Which side the light of style() comes from. Every patch faces +z unless a shot turns it.
+    static render::BakedLean lean(unsigned patch) {
+        switch (patch) {
+        case neutral: return {.sky = {0, 0, -1}};
+        case styled: return {.bounce = {0, 0, 1}, .sky = {0, 0, .6f}};
+        case both: return {.bounce = {0, 0, -.6f}, .sky = {.9f, 0, 0}};
+        case host:
+        case swayed: return {.bounce = {0, 0, .9f}, .sky = {0, .9f, -.6f}};
+        case lobed: return {.bounce = {0, 0, 1.5f}, .sky = {0, 0, 1.5f}}; // Ignored like its style.
+        case moved: return {.bounce = {0, 0, 1.2f}, .sky = {.9f, 0, 0}};
+        case skinned: return {.bounce = {0, .9f, -.3f}, .sky = {0, 0, -1.5f}};
+        default: return {};
+        }
+    }
+
     Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
         : shaders(directory), debug(debugLayer), canvas(std::move(selector)) {
         const auto at = [](glm::vec3 p) { return glm::translate(glm::mat4(1), p); };
@@ -186,6 +205,9 @@ struct Check {
         styles.resize(scene.draws.size());
         for (unsigned i = 0; i < patchCount; ++i)
             styles[draws[i]] = style(i);
+        leans.resize(scene.draws.size());
+        for (unsigned i = 0; i < patchCount; ++i)
+            leans[draws[i]] = lean(i);
         weights.assign(bar.size(), {});
         for (auto& w : weights)
             w.weights[0] = 1;
@@ -259,6 +281,7 @@ struct Check {
         glm::vec3 fill = ambient;
         std::vector<render::lights::Light> lights;
         bool styled = true;  // Pass DrawStyle::baked.
+        bool leaning = false; // Pass DrawStyle::bakedLean too.
         bool mirror = false; // Show the glossy floor from a low camera.
         int channel = 1;
     };
@@ -285,6 +308,7 @@ struct Check {
                                .sampling = render::Sampling::single, .jitter = false, .cut = !f.mirror};
         Policy policy;
         policy.styles = f.styled ? &styles : nullptr;
+        policy.leans = f.leaning ? &leans : nullptr;
         // A reflection continues from the frame before it.
         for (int i = 0; i < (f.mirror ? 4 : 1); ++i)
             pipeline->draw(view, light, fx, policy);
@@ -366,6 +390,7 @@ struct Check {
         wall("fog-program", foggy);
         wall("thin", thin);
         wall("atmosphere", sky, false);
+        makeLean();
         makeMirror();
         makeDistant();
         makeEdits();
@@ -392,6 +417,41 @@ struct Check {
         sum(lobed, glm::vec4(128 / 255.f));
         sum(moved, {0, 0, 0, 1});
         sum(skinned, {1, 0, 0, 0});
+    }
+    // The light of a draw leans to one side: brighter where a surface faces it, darker behind.
+    void makeLean() {
+        const float a = ambient.y * albedo;
+        const auto expect = [&](const std::string& shot, unsigned patch, float skyShare, float bounced, const char* note,
+                                const std::string& of = {}) {
+            const float low = a * skyShare + bounced * albedo, high = a * skyShare + bounced * albedo * 1.05f;
+            const float scale = of.empty() ? 1 : a;
+            read(shot, patch, low > 0 ? .5f * (low + high) / scale : 0,
+                 low > 0 ? .5f * (high - low) / low + .02f : .002f, note, of);
+        };
+        for (const auto& [name, setup] : {std::pair{"lean", stock}, std::pair{"lean-pages", pages}, std::pair{"lean-msaa", four}}) {
+            shots.push_back({name, [this, setup] { render({.setup = setup, .leaning = true}); }});
+            expect(name, neutral, 0, 0, "sky from behind");
+            expect(name, half, .5f, 0, "no lean of its own");
+            expect(name, styled, .5f * 1.6f, 0, "sky from the front");
+            expect(name, both, .25f, .2f + .4f * .5f * .4f, "bounce from behind, sky from the side");
+            expect(name, host, .25f * .4f, .1f + .2f * .5f * 1.9f, "host shader");
+            expect(name, swayed, .25f * .4f, .1f + .2f * .5f * 1.9f, "host vertex shader", "open");
+            expect(name, lobed, .5f, .1f, "lobes keep their vertices' values");
+            expect(name, moved, .25f, .1f * 2.2f, "bounce from the front");
+            expect(name, skinned, 0, .3f * .7f, "sky clamped at zero on a skinned patch");
+        }
+        // The lean is a direction in the world. Turn the patch 45 degrees to the right under it.
+        shots.push_back({"lean-turned", [this] {
+            auto& node = scene.nodes[scene.draws[draws[moved]].node];
+            const auto kept = node.local;
+            node.local = glm::rotate(kept, glm::quarter_pi<float>(), {0, 1, 0});
+            scene.updateWorld();
+            render({.leaning = true});
+            node.local = kept;
+            scene.updateWorld();
+        }});
+        const float across = glm::one_over_root_two<float>();
+        expect("lean-turned", moved, .25f * (1 + .9f * across), .1f * (1 + 1.2f * across), "turned towards the sky's side");
     }
     // The planar mirror draws the wall a second time through the camera programs.
     void makeMirror() {
@@ -555,6 +615,7 @@ struct Check {
 // Indicative GPU cost: kit-check --baked-cost in a build with -DKIT_CHECK_COST=ON. Ten meshes of
 // 100,489 vertices, small on screen, show the cost of the vertices. A wall that fills 1920 x 1080
 // under 32 lamps that all reach it shows the cost of the pixels, with every share open and closed.
+// The last two rows give the open value per draw, without and with the sides it comes from.
 inline void cost(const std::filesystem::path& shaders) {
     for (const bool wallCase : {false, true}) {
         render::MeshBuilder b;
@@ -571,13 +632,13 @@ inline void cost(const std::filesystem::path& shaders) {
             lamp.bakedLamp = i % 4;
             lamps.push_back(lamp);
         }
-        const char* names[] = {"stock", "open", "closed"};
-        std::vector<double> times[3];
+        const char* names[] = {"stock", "open", "closed", "per draw", "leaning"};
+        std::vector<double> times[5];
         for (int round = 0; round < 6; ++round)
-            for (int step = 0; step < 3; ++step) {
-                const int which = round % 2 ? 2 - step : step;
+            for (int step = 0; step < 5; ++step) {
+                const int which = round % 2 ? 4 - step : step;
                 scene.baked.clear();
-                if (which)
+                if (which == 1 || which == 2)
                     scene.baked.assign(scene.vertices.size(), render::bakeLight({.1f, .1f, .1f}, .5f, glm::vec4(which == 1 ? 1.f : 0.f)));
                 gpu::Quality quality{.photometric = true, .bakedLight = which != 0};
                 quality.benchmark = true;
@@ -588,9 +649,14 @@ inline void cost(const std::filesystem::path& shaders) {
                 gpu::Effects fx{.extent = 12, .indirect = 0, .reflections = 0, .samples = 1};
                 render::ViewInput view{.camera = {{0, 0, wallCase ? 6.f : 30.f}, {0, 0, -1}, .8f, 16.f / 9, .1f, 100},
                                        .width = 1920, .height = 1080, .sampling = render::Sampling::temporal};
+                const std::vector<render::BakedLight> styles(scene.draws.size(), render::bakeLight({.1f, .1f, .1f}, .5f, glm::vec4(1)));
+                const std::vector<render::BakedLean> leans(scene.draws.size(), {.bounce = {.8f, 0, .8f}, .sky = {0, 1, .5f}});
+                Policy policy;
+                policy.styles = which > 2 ? &styles : nullptr;
+                policy.leans = which > 3 ? &leans : nullptr;
                 for (int frame = 0; frame < 120; ++frame) {
                     view.time += 1.f / 60;
-                    pipeline.draw(view, light, fx);
+                    pipeline.draw(view, light, fx, policy);
                     pipeline.benchmarkWait();
                     if (frame >= 40)
                         times[which].push_back(pipeline.benchmarkSample().sceneMs);
@@ -598,7 +664,7 @@ inline void cost(const std::filesystem::path& shaders) {
             }
         std::cout << (wallCase ? "32 lamps at 1920 x 1080" : "10 x 100,489 vertices") << ", camera pass, median and range of middle half, ms\n"
                   << std::fixed << std::setprecision(3);
-        for (int which = 0; which < 3; ++which) {
+        for (int which = 0; which < 5; ++which) {
             auto& t = times[which];
             std::ranges::sort(t);
             std::cout << "  " << names[which] << "  " << t[t.size() / 2] << "  " << t[t.size() / 4] << " to " << t[t.size() * 3 / 4] << '\n';

@@ -532,12 +532,68 @@ void checkBaked() {
     rejects([&] { (void)bakeLight({0, 0, 0}, nan); }, "Sky NaN");
     rejects([&] { (void)bakeLight({0, 0, 0}, 1, {0, 0, 2, 0}); }, "Lamp share above one");
 
-    // A draw carries its value as whole numbers a float holds exactly.
+    // Six readings give the mean and the side the light comes from.
+    std::array<glm::vec3, 6> around;
+    std::array<float, 6> above{.5f, .3f, .8f, 0, .4f, .4f};
+    around.fill(glm::vec3(.2f));
+    around[0] = glm::vec3(.4f), around[1] = glm::vec3(0);
+    const auto sides = bakeSides(around, above, {1, 0, 1, 0});
+    check(glm::all(glm::lessThan(glm::abs(bakedBounce(sides.light) - .2f), glm::vec3(.001f))) && std::abs(sides.light.sky - .4f) < 1e-6f &&
+              sides.light.lamps == std::array<std::uint8_t, 4>{255, 0, 255, 0},
+          "Mean of six sides");
+    check(glm::length(sides.lean.bounce - glm::vec3(1, 0, 0)) < 1e-5f && glm::length(sides.lean.sky - glm::vec3(.25f, 1, 0)) < 1e-5f,
+          "Lean of six sides");
+    above.fill(0);
+    above[2] = 1;
+    check(bakeSides(around, above).lean.sky == glm::vec3(0, maxBakedLean, 0), "Lean limit");
+    around.fill(glm::vec3(0));
+    above.fill(0);
+    check(bakeSides(around, above).lean == BakedLean{} && bakeSides(around, above).light.sky == 0, "Darkness has no side");
+    above[3] = 1.5f;
+    rejects([&] { (void)bakeSides(around, above); }, "Side above one");
+
+    // A draw carries its value in the bits of three ordinary floats, read back as baked.slang does.
+    const auto bits = [](float f) {
+        const auto v = std::bit_cast<std::uint32_t>(f);
+        check(std::isnormal(f), "A word that every shader keeps");
+        return (v & 0x7fffffu) | (((v >> 23) & 255u) - 1u) << 23 | (v >> 31) << 30;
+    };
+    for (const std::uint32_t word : {0u, 1u, 0x7fffffu, 0x800000u, 0x3fffffffu, 0x40000000u, 0x7fffffffu, 0x2aaaaaaau})
+        check(bits(detail::bakedWord(word)) == word, "31 bits in a float");
+    const auto unpacked = [&](const BakedLight& light, const BakedLean& lean) {
+        const auto w = detail::packBaked(light, lean);
+        const auto x = bits(w.x), y = bits(w.y), z = bits(w.z);
+        const auto side = [](std::uint32_t v) {
+            return glm::vec3(float(v & 63u) - 31, float(v >> 6 & 63u) - 31, float(v >> 12 & 63u) - 31) * (maxBakedLean / 31);
+        };
+        struct {
+            glm::vec3 bounce;
+            float sky;
+            glm::vec4 lamps;
+            glm::vec3 toBounce, toSky;
+        } out{glm::vec3(x & 127u, x >> 7 & 127u, x >> 14 & 127u) * std::ldexp(1.f, int(x >> 21 & 31u) - 22), float(y & 127u) / 127,
+              glm::vec4(y >> 7 & 63u, y >> 13 & 63u, y >> 19 & 63u, y >> 25 & 63u) / 63.f, side(z >> 18 | x >> 26 << 13), side(z & 0x3ffffu)};
+        return out;
+    };
+    const auto plain = unpacked({}, {});
+    check(plain.bounce == glm::vec3(0) && plain.sky == 1 && plain.lamps == glm::vec4(1) && plain.toBounce == glm::vec3(0) &&
+              plain.toSky == glm::vec3(0),
+          "A neutral draw changes nothing");
+    for (const auto bounce : {glm::vec3(.4f, .2f, .1f), glm::vec3(1), glm::vec3(.999f, .5f, 0), glm::vec3(.4985f, .1f, 0), glm::vec3(1234, 3, 60000),
+                              glm::vec3(maxBakedBounce)}) {
+        const BakedLean lean{{-1.5f, .3f, 0}, {.02f, 1.5f, -.7f}};
+        const auto back = unpacked(bakeLight(bounce, .37f, {0, 1, .5f, .25f}), lean);
+        const float largest = std::max({bounce.x, bounce.y, bounce.z});
+        check(glm::all(glm::lessThanEqual(glm::abs(back.bounce - bounce), glm::vec3(largest * .0095f))), "Bounce of a draw");
+        check(std::abs(back.sky - .37f) < .004f && glm::all(glm::lessThan(glm::abs(back.lamps - glm::vec4(0, 1, .5f, .25f)), glm::vec4(.0085f))) &&
+                  back.lamps.x == 0 && back.lamps.y == 1,
+              "Shares of a draw");
+        check(glm::all(glm::lessThan(glm::abs(back.toBounce - lean.bounce), glm::vec3(.0245f))) &&
+                  glm::all(glm::lessThan(glm::abs(back.toSky - lean.sky), glm::vec3(.0245f))),
+              "Lean of a draw");
+    }
+    check(unpacked({}, {{9, -9, nan}, {}}).toBounce == glm::vec3(maxBakedLean, -maxBakedLean, 0), "Lean clamped");
     const auto words = detail::packBaked(value);
-    const auto x = std::uint32_t(words.x), y = std::uint32_t(words.y), z = std::uint32_t(words.z);
-    check((x | y << 24) == value.bounce && ((y >> 8) & 255) == 128 && y >> 16 == value.lamps[0] &&
-              (z & 255) == value.lamps[1] && ((z >> 8) & 255) == value.lamps[2] && z >> 16 == value.lamps[3],
-          "Draw value layout");
     struct Policy : ScenePolicy {
         BakedLight baked;
         void configure(unsigned id, const Material&, DrawStyle& style) const {

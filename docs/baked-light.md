@@ -50,16 +50,22 @@ Four channels do not limit you to four lamps. Lamps whose ranges never meet can 
 
 ### Light what moves
 
-Characters, doors and repeated copies take one value for the whole draw. Look it up where the object stands, from a grid of points your tool baked, and set it in your policy.
+Characters, doors and repeated copies take one value for the whole draw. Look it up where the object stands, from a grid of points your tool baked, and set it in your policy. The value also says which side the light comes from, so a head under an open sky is bright on top and a face turns warm towards a shop window.
 
 ```cpp
 struct Policy : engine::render::ScenePolicy {
+    std::vector<engine::render::BakedSides> places; // One per draw. Fill it before you draw.
     void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
-        style.baked = placeLight(id); // Your lookup. Returns engine::render::BakedLight.
+        style.baked = places[id].light;
+        style.bakedLean = places[id].lean; // Leave it out to light every side alike.
     }
 };
-pipeline.draw(view, light, fx, Policy{});
+// At each point your tool measures a small white surface that faces +x, -x, +y, -y, +z and -z.
+policy.places[id] = engine::render::bakeSides(bounce, sky, lamps); // std::array of six, six, and vec4
+pipeline.draw(view, light, fx, policy);
 ```
+
+Blend the six readings of the nearest points as the object moves, then call `bakeSides`. The directions are world axes and stay put when the object turns.
 
 The draw's sky and lamp shares multiply those of its vertices. Its bounce adds to theirs where the vertex sees the sky. A copied model can therefore keep the shade under its own shelves and still follow the street around it.
 
@@ -69,13 +75,14 @@ Rewrite `Scene::baked` for the vertices you list in `render::SceneEdit::vertices
 
 ## Cost
 
-The stream takes 12 bytes per vertex on the card. Each camera program also gets one more variant to download or package. A marked lamp costs nothing on a pixel where its share is 0, so a closed room can draw faster than without the bake. Moving objects add no memory. The [measured times](engineering/how-it-works.md#baked-static-light) are in the engineering record.
+The stream takes 12 bytes per vertex on the card. Each camera program also gets one more variant to download or package. A marked lamp costs nothing on a pixel where its share is 0, so a closed room can draw faster than without the bake. Moving objects and the side their light comes from add no memory. The [measured times](engineering/how-it-works.md#baked-static-light) are in the engineering record.
 
 ## Limits
 
 - **Detail follows the mesh.** A shadow edge is as sharp as the vertices are close. Cut a large wall or floor about once a metre, or finer where a shadow must read.
 - **It does not follow changes.** A door that opens or a wall that falls keeps the old light until you edit it. Use [indirect light](indirect-light.md) for a small scene that changes and [room probes](local-probes.md) for sharp reflections of a room.
-- **Glass, cloth and brushed metal** with [active lobes](meshes.md#glass-cloth-and-brushed-metal) use their vertices' values and ignore `DrawStyle::baked`.
+- **One value lights the whole object.** A long vehicle half in a tunnel is lit alike at both ends. Split it into draws. The light leans to one side and cannot hold two bright sides with a dark front.
+- **Glass, cloth and brushed metal** with [active lobes](meshes.md#glass-cloth-and-brushed-metal) use their vertices' values and ignore `DrawStyle::baked` and `bakedLean`.
 - **Fog and shadow maps** do not read the bake. A lamp's fog still passes through walls that its baked shadow respects.
 - **It works the same on Windows and in the browser.** There is no fallback to choose. Without the setting, the same scene draws with the full sky and unshadowed lamps, so check `Quality::bakedLight` before you judge a picture.
 
@@ -85,5 +92,6 @@ The stream takes 12 bytes per vertex on the card. Each camera program also gets 
 - **`Missing shader baked-...`.** Call `engine_stage_baked_light(game)` last, then rebuild and relink the player.
 - **`Quality::bakedLight` is refused with another setting.** Turn off `diffuseGrid`, `indirectSurfaces`, `sampleCutouts`, `jointFiltering`, `differentialMotion` and `directionalRefinement`, and use `Tracing::raster`. See the [compatibility table](game-api.md#which-features-work-together).
 - **`Baked bounce must lie in ...`** or a sky share is refused. The message names the value or the entry. Correct your tool's output and create the pipeline again. A refused edit keeps the last good frame.
+- **`Baked sky share must lie in [0, 1]` from `bakeSides`.** Divide each reading by what the same surface gets from the whole sky, and clamp the noise above 1.
 - **Rooms look too bright.** Direct light is in `bounce`, or the sky share was left at 1.
 - **Light leaks along a wall.** Its vertices sit inside the neighbouring wall. Move the sample points a centimetre along the normal in your tool.

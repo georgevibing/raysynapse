@@ -225,9 +225,9 @@ struct GroundCheck {
         auto* active = ridged ? (flags & flatRidgeFlag ? nearScene.get() : ridgeScene.get())
                        : flags & terrainFirst ? nearScene.get()
                                               : farScene.get();
-        for (auto* t : {nearScene.get(), farScene.get(), ridgeScene.get()})
-            for (std::uint32_t s = 0; s < 4; ++s)
-                scene.nodes[t->firstNode() + s].visible = false;
+        // The three grounds are the last nodes of the scene.
+        for (std::size_t n = nearScene->firstNode(); n < scene.nodes.size(); ++n)
+            scene.nodes[n].visible = false;
         (void)active->update(view.camera, H);
         (void)active->sync(*pipeline);
         record(flags, *active, view);
@@ -251,7 +251,7 @@ struct GroundCheck {
     void record(unsigned flags, const render::TerrainScene& t, const render::ViewInput& view) {
         const glm::vec3 eye = view.camera.eye, forward = view.camera.forward;
         float terrain = -1;
-        for (std::uint32_t s = 0; s < 4; ++s)
+        for (std::uint32_t s = 0; s < nearGround.slots(); ++s) // The same for every ground.
             if (scene.nodes[t.firstNode() + s].visible) {
                 const auto& d = scene.draws[t.firstDraw() + s];
                 terrain = glm::dot((d.minimum + d.maximum) * .5f - eye, forward);

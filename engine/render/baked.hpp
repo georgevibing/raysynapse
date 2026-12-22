@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -59,14 +60,76 @@ inline constexpr float maxBakedBounce = 65408;
     return glm::vec3(light.bounce & 511u, (light.bounce >> 9) & 511u, (light.bounce >> 18) & 511u) * scale;
 }
 
+// Which side the light of one draw comes from, in world space. A surface with the unit normal
+// n receives BakedLight::bounce times 1 + dot(bounce, n), and the share BakedLight::sky times
+// 1 + dot(sky, n), never below 0. Zero lights every side alike. Each component is kept within
+// -1.5 and 1.5 in steps of about 0.05.
+struct BakedLean {
+    glm::vec3 bounce{0}, sky{0};
+    bool operator==(const BakedLean&) const = default;
+};
+inline constexpr float maxBakedLean = 1.5f;
+
+struct BakedSides {
+    BakedLight light;
+    BakedLean lean;
+};
+// The value of a place from six readings, taken on small white surfaces that face +x, -x, +y,
+// -y, +z and -z. `bounce` and `sky` mean the same as in bakeLight. Blend the readings of
+// neighbouring places first, then call this. Throws std::invalid_argument like bakeLight.
+[[nodiscard]] inline BakedSides bakeSides(const std::array<glm::vec3, 6>& bounce, const std::array<float, 6>& sky,
+                                          glm::vec4 lamps = glm::vec4(1)) {
+    glm::vec3 all(0), side(0), open(0);
+    float share = 0;
+    const glm::vec3 luminance(.2126f, .7152f, .0722f);
+    for (int i = 0; i < 6; ++i) {
+        (void)bakeLight(bounce[std::size_t(i)], sky[std::size_t(i)]); // Refuses a reading out of range.
+        const float sign = i % 2 ? -.5f : .5f;
+        all += bounce[std::size_t(i)] / 6.f;
+        share += sky[std::size_t(i)] / 6;
+        side[i / 2] += sign * glm::dot(bounce[std::size_t(i)], luminance);
+        open[i / 2] += sign * sky[std::size_t(i)];
+    }
+    const auto lean = [](glm::vec3 slope, float mean) {
+        return mean > 0 ? glm::clamp(slope / mean, -maxBakedLean, maxBakedLean) : glm::vec3(0);
+    };
+    return {bakeLight(all, std::min(share, 1.f), lamps), {lean(side, glm::dot(all, luminance)), lean(open, share)}};
+}
+
 namespace detail {
-// Three whole numbers below 2^24, which a float holds exactly on every backend. Raw bits
-// could form a NaN on the way through a shader. Read by baked.slang.
-[[nodiscard]] inline glm::vec3 packBaked(const BakedLight& light) {
-    const auto sky = static_cast<std::uint32_t>(std::lround(std::clamp(light.sky, 0.f, 1.f) * 255));
-    return {float(light.bounce & 0xffffffu),
-            float(light.bounce >> 24 | sky << 8 | std::uint32_t(light.lamps[0]) << 16),
-            float(light.lamps[1] | std::uint32_t(light.lamps[2]) << 8 | std::uint32_t(light.lamps[3]) << 16)};
+// 31 bits as a float that is never zero, subnormal, infinite or NaN, so it passes through a
+// buffer and a shader unchanged on every backend. Read by baked.slang.
+[[nodiscard]] inline float bakedWord(std::uint32_t bits) {
+    return std::bit_cast<float>((bits & 0x7fffffu) | (((bits >> 23) & 127u) + 1u) << 23 | (bits >> 30) << 31);
+}
+// Six bits a component, 31 for zero. A value that is not a number counts as zero.
+[[nodiscard]] inline std::uint32_t packLean(glm::vec3 lean) {
+    std::uint32_t bits = 0;
+    for (int i = 0; i < 3; ++i) {
+        const float v = std::isnan(lean[i]) ? 0.f : std::clamp(lean[i] / maxBakedLean, -1.f, 1.f);
+        bits |= static_cast<std::uint32_t>(v * 31 + 31.5f) << (6 * i);
+    }
+    return bits;
+}
+// The value of one draw in the three spare words of its normal matrix: the bounce as
+// R7G7B7E5, seven bits of sky, six for each lamp and 36 for the lean.
+[[nodiscard]] inline glm::vec3 packBaked(const BakedLight& light, const BakedLean& lean = {}) {
+    std::uint32_t exponent = light.bounce >> 27, bounce = 0;
+    const auto channel = [&](int i) { return (light.bounce >> (9 * i)) & 511u; };
+    if (exponent < 31 && std::max({channel(0), channel(1), channel(2)}) >= 510) { // Would round up to 128.
+        ++exponent;
+        for (int i = 0; i < 3; ++i)
+            bounce |= (channel(i) + 4) / 8 << (7 * i);
+    } else
+        for (int i = 0; i < 3; ++i)
+            bounce |= std::min((channel(i) + 2) / 4, 127u) << (7 * i);
+    std::uint32_t shares =
+        static_cast<std::uint32_t>((std::isnan(light.sky) ? 0.f : std::clamp(light.sky, 0.f, 1.f)) * 127 + .5f);
+    for (int i = 0; i < 4; ++i)
+        shares |= (std::uint32_t(light.lamps[std::size_t(i)]) * 63u + 127u) / 255u << (7 + 6 * i);
+    const auto toBounce = packLean(lean.bounce), toSky = packLean(lean.sky);
+    return {bakedWord(bounce | exponent << 21 | (toBounce >> 13) << 26), bakedWord(shares),
+            bakedWord(toSky | (toBounce & 0x1fffu) << 18)};
 }
 } // namespace detail
 } // namespace engine::render

@@ -296,7 +296,7 @@ Both fog and occlusion report improvements and regressions against the record fo
 
 ## Baked static light
 
-`kit-check <new folder> --baked [--debug]` draws 28 shots of [baked static light](../../docs/baked-light.md) from [baked.hpp](baked.hpp). `node examples/kit-check/check.mjs --baked <folder>` compares them with known values through [baked.mjs](baked.mjs). In the browser use `--baked --web <player folder> <new folder>`.
+`kit-check <new folder> --baked [--debug]` draws 32 shots of [baked static light](../../docs/baked-light.md) from [baked.hpp](baked.hpp). `node examples/kit-check/check.mjs --baked <folder>` compares them with known values through [baked.mjs](baked.mjs). In the browser use `--baked --web <player folder> <new folder>`.
 
 Each white patch on a wall carries a known bounce, sky share and lamp shares, from its vertices, its draw or both. The patches cover stock, metal, lobed and host materials, a host vertex program, a GPU pose and vertices past the end of the stream. The wall repeats with shadow pages, 4× samples, ambient occlusion, the fog programs, a thin mesh and the atmosphere. Lamp shots compare with the sum of single-lamp shots. Others check a mirrored floor, an environment, live edits, appended meshes and six refusals.
 

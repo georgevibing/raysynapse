@@ -547,7 +547,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #endif
 #ifdef BAKED_LIGHT
-    Baked baked=readBaked(i.baked,i.lamps,a);
+    Baked baked=readBaked(i.baked,i.lamps,a,s.n);
     bakedLamps=baked.lamps;
 #endif
     // Preserve material coverage and straight alpha. Bypass all lighting

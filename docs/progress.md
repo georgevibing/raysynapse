@@ -2,6 +2,27 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Let baked light on a moving object come from one side
+
+22 December 2026 · rendering P1.4, P2.4 · `Quality::bakedLight`, `DrawStyle::bakedLean` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A character, a door or a crate can now be [bright on the side its light comes from](baked-light.md#light-what-moves). A policy gives a direction for the sky and one for the bounce next to the value it already gave. `bakeSides` makes both from six readings at a place. Found in a street with 40 walkers, where one average for each person lit the top of a head and the underside of a chin alike.
+
+| [`kit-check --baked`](../examples/kit-check/README.md#baked-static-light) | D3D12 | WebGPU |
+|---|---|---|
+| White patches that lean towards, away from and across the light, against the formula, limit 2% and up to 5% more for added bounce | Pass | Pass |
+| The same with shadow pages, at four samples and on a turned object | Pass | Pass |
+| All 174 readings, 1 pair and 6 refusals | Pass | Pass |
+| Base suite against the build before, 3,222 pictures | Identical | Pass |
+
+**Storage.** The words for a draw were already in the row of each instance. They held 72 of 96 bits and now hold 93, so nothing grew. One draw's bounce went from nine bits a channel to seven, its sky share from 1/255 to 1/127 and each lamp share from 1/255 to 1/63. A value for each vertex is unchanged.
+
+**Cost.** `kit-check --baked-cost` on D3D12, median of the camera pass at 1080p in three runs. A million vertices took 0.099 ms without the option and 0.110 ms with it. A wall under 32 lamps took 0.50 to 0.54 ms without it and 0.59 ms with it. A value for each draw and one that leans cost the same as a value for each vertex, to 0.002 ms. The time to fill in the values for each draw on the CPU was not measured.
+
+**Found on the way.** `kit-check --lobes` crashed once in ten runs on D3D12. The check hid four pieces of ground where its terrain has one and wrote past the end of the node list. AddressSanitizer names the line. With the fix the suite runs clean under it and draws the same 243 pictures. The engine was not at fault.
+
+**Limits.** One direction for each kind of light, so two bright sides with a dark front average out. Materials with lobes ignore it, as they ignore the value itself. No Mac has run it.
+
 ## Smooth what stands behind glass
 
 22 December 2026 · rendering P1.4, P4.1 · Always on · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -24,7 +45,7 @@
 
 **Limits.** Edges a see-through object has just crossed settle over about 20 frames and are up to 6 codes further off in the first than before. The original filter without reconstruction still drops history at depth edges, in front of glass and behind it. Four-sample separate coverage keeps the old rule. No Mac has run it.
 
-**Other suites.** `kit-check` passes in full. `--lobes` and `--reflections` draw the same 542 images as base `bf9735a` on D3D12, byte for byte. Both already fail on that base: one terrain pixel is 4 codes off with cascades, and a planar mirror shows nothing to an orthographic camera.
+**Other suites.** `kit-check` passes in full. `--lobes`, `--reflections`, `--fog` and `--temporal` draw the same 7,952 images as base `bf9735a` on D3D12, so their recorded misses are unchanged. One is new to this log and also on that base: in `--lobes`, one terrain pixel is 4 codes from the terrain alone with cascades, over the limit of 2.
 
 ## Make the soft shadow edge cheaper
 

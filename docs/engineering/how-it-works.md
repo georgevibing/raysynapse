@@ -90,7 +90,7 @@ The caller splits light in two. What the renderer can draw every frame stays liv
 | Where | Layout |
 |---|---|
 | Vertex, 12 bytes | Bounce as R9G9B9E5, four 8-bit lamp shares, sky as a float |
-| Draw | The same values in three words of the instance's normal matrix that no direction uses. Each is a whole number below 2²⁴, which a float holds exactly on every backend |
+| Draw | Three words of the instance's normal matrix that no direction uses, 31 bits in each. Bounce as R7G7B7E5, seven bits of sky, six for each lamp and 6 × 6 for the two directions. The exponent of every word stays between 1 and 128, so it is never zero, subnormal or NaN and passes through each backend unchanged |
 | Light | The channel plus one in the last word of the 16-word record, zero before |
 
 The vertex stream binds beside the ordinary one and only the camera programs read it. Shadow, depth and velocity programs and their layouts are unchanged. Lobed materials already use the three instance words, so they keep their vertices' values alone.
@@ -100,6 +100,14 @@ The vertex stream binds beside the ordinary one and only the camera programs rea
 For a vertex `v` and a draw `d` the shader uses `sky = v.sky · d.sky`, `lamp = v.lamp · d.lamp` and `bounce = v.bounce + v.sky · d.bounce`. The last term keeps light from the street out of a cupboard. Ambient light, the environment and room probes scale by `sky`. The bounce multiplies the diffuse colour and the reflection weight, so bare metal is not black. Contact shade multiplies the result as it does the live ambient term.
 
 A light with a closed share returns from the light loop before it evaluates the material.
+
+### Which side it comes from
+
+A vertex value already belongs to one surface normal. A draw has every normal, and one average made characters flat: at one place in a street under an overcast sky, a surface facing up receives 0.29 from the sky, one facing sideways 0.04 to 0.09 and one facing down nothing. `DrawStyle::bakedLean` therefore keeps a direction for the sky and one for the bounce. A surface with the normal `n` receives `value · max(0, 1 + dot(lean, n))`. This is the linear band of spherical harmonics, one colour with a direction each, as [Unity's light probes](https://docs.unity3d.com/Manual/LightProbes-TechnicalInformation.html) hold in their first two bands. The two directions matter apart: the sky comes from above and the shops from the side.
+
+`bakeSides` fits it to six readings: the mean of all six and half the difference of each pair. At the same place the fit gives a share of 0.61 for up, 0.25 to 0.36 for the four sides and 0 for down. The readings were 0.61, 0.16 to 0.43 and 0. A single opening is sharper than the fit can follow, so its peak reads low.
+
+One step of a direction is 0.048 of the mean, about two display codes in the middle greys. The lamps keep no direction, since they are drawn live.
 
 ### Off path
 
@@ -120,7 +128,7 @@ Guide: [Shade under characters](../body-shade.md).
 
 **Sources.** [Formulas and list](../../engine/render/body-shade.hpp) · [Shader](../../engine/device/shaders/body-shade.slang) · [Limbs](../../engine/animation/limbs.cpp) · [Tests](../../engine/render/body-shade-tests.cpp) · [Hardware check](../../examples/kit-check/shade.hpp) · [Grader](../../examples/kit-check/baked.mjs)
 
-Simple shapes in place of a character are the usual answer in soft light. [The Last of Us](https://history.siggraph.org/learning/lighting-technology-of-the-last-of-us-by-iwanicki) worked them out against a main direction stored with its light maps, and Unreal Engine has [capsule shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-overview-in-unreal-engine). This version keeps no direction with the baked light. It evaluates the whole hemisphere for the ambient part and every unshadowed lamp for the rest.
+Simple shapes in place of a character are the usual answer in soft light. [The Last of Us](https://history.siggraph.org/learning/lighting-technology-of-the-last-of-us-by-iwanicki) worked them out against a main direction stored with its light maps, and Unreal Engine has [capsule shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-overview-in-unreal-engine). This version does not use the direction kept with baked light. It evaluates the whole hemisphere for the ambient part and every unshadowed lamp for the rest.
 
 ### The two formulas
 

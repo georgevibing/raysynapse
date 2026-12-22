@@ -54,6 +54,8 @@ struct DrawStyle {
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
     // see the sky. A material with active lobes keeps its vertices' values alone.
     BakedLight baked{};
+    // Which side that light comes from. Zero lights every side alike. bakeSides() works out both.
+    BakedLean bakedLean{};
 };
 
 // Derive from this policy to override only what the host needs. These calls
@@ -340,6 +342,7 @@ class Renderer {
             style.parameters = m.parameters;
             style.padding = displacementPadding(m, world);
             policy.configure(id, m, style);
+            const auto baked = detail::packBaked(style.baked, style.bakedLean);
             const bool enabled = visible[d.node] && style.visible;
             const auto emission = glm::vec4(style.emissive, m.reflection);
             auto surface = m.surfaceFactors();
@@ -350,7 +353,7 @@ class Renderer {
                 if (packet.unchangedSurfaces &&
                     ((hosted[id] & ~3) != state || inst.base != style.base || inst.emissive != emission ||
                      inst.surface != surface || inst.detail != style.detail ||
-                     (!lobed && lastBaked != detail::packBaked(style.baked))))
+                     (!lobed && lastBaked != baked)))
                     packet.unchangedSurfaces = false;
             }
             inst.base = style.base;
@@ -365,7 +368,6 @@ class Renderer {
                 lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
             if (!lobed) {
                 // The three words lobes use otherwise. The corner tells the stock programs which.
-                const auto baked = detail::packBaked(style.baked);
                 for (int i = 0; i < 3; ++i)
                     inst.inverseTranspose[i][3] = baked[i];
                 if (m.shader < 0)
