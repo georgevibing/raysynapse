@@ -21,6 +21,27 @@
 
 **Found on the way.** The first run changed nothing under manual exposure, because the pipeline skipped the output pass there. Sharpening now asks for it.
 
+## Give Medium the larger shadow pages
+
+22 December 2026 · Roadmap row 4 · Starter, Medium preset · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 160.0.8195.19, WebGPU over Metal
+
+**Outcome.** The starter's Medium row draws its three sun cascades on pages of 1024² in place of 512². The [teeth in the shadow](#what-the-shadows-cost-before-the-next-stage) under the robot's belt and chin are about half as long while it turns. They are smaller, not gone. Its shadow on the ground has a cleaner edge. The shadow of its arm is sharper and shows small steps in place of a soft blur. The cost is 0.2 ms of GPU time on the walk and 12.6 MB of memory. Low, High and District do not change. Games that use the starter's `raster.hpp`, such as Hills, get the new pages at Medium.
+
+**Method.** As in [Time the cheaper shadow edge and body shade](#time-the-cheaper-shadow-edge-and-body-shade-on-a-macbook-air), from two builds of `e97b2c9` that differ in this one number. Four alternating runs of each. GPU ms for walk / turn / busiest view, the busiest being eight copies of the robot.
+
+| Starter at Medium | 512² | 1024² |
+|---|---|---|
+| Added | | 0.2 / 0.0 / −0.2 |
+| Left below 16.7 ms | 6.1 / 8.5 / 2.5 | 5.9 / 8.6 / 2.7 |
+| Late frames at 60 Hz after ten warm minutes, no GPU timers | 0.0 / 0.0 / 21.8% | 0.0 / 0.0 / 21.2% |
+| Images in memory at 1920 × 1080 | 117.3 MB | 129.8 MB |
+
+Only the walk's 0.2 ms stands out from the noise. The other two differences are smaller than the spread between equal runs.
+
+**Ten minutes on Auto at 60 Hz, 1024².** Auto started at High, went to Medium after 4 seconds and stayed there. From the second to the tenth minute none of 32,400 frames was late and the longest took 18.0 ms. The first minute had 82 late frames of 3,516, with High's four seconds in it.
+
+**Limits.** One computer. **Not run on Direct3D 12 hardware.** Another app used about one and a half processor cores during all runs. The busiest view missed 60 with both page sizes. It also did that day with the build of `620231d`, 20.6% late, which held it [when the presets were chosen](#rebuild-detail-by-default-on-a-macbook-air), so the load of the day is the likely cause. The picture was judged in four frames of a turn, not by a person at normal speed. The time of Hills with the new pages was not measured.
+
 ## Find near bodies on a map of the ground
 
 22 December 2026 · rendering P2.4 · `setBodyShade` · RTX 4090, Windows D3D12 and Chromium WebGPU

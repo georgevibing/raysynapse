@@ -23,7 +23,7 @@ On a touchscreen the left stick, or a drag on the left, moves. On the right a sh
 | Preset | Browser pixel ratio cap | Approximate pixel budget | Sun shadows | Rebuilt detail | Reflections | Bloom |
 |---|---|---|---|---|---|---|
 | High | 2 | 2560 × 1440 | 4 cascades of 1024, out to 80 m | Larger history where it fits | On glossy surfaces | On |
-| Medium | 1.5 | 1920 × 1080 | 3 cascades of 512, out to 40 m | Smaller history | Off | On |
+| Medium | 1.5 | 1920 × 1080 | 3 cascades of 1024, out to 40 m | Smaller history | Off | On |
 | Low | 1 | 1280 × 720 | One map of 512 | Off | Off | Off |
 
 The pixel budget keeps the viewport shape. The starter selects shadows, [rebuilt detail](lighting-motion.md), [reflections](reflections.md) and bloom in [raster.hpp](../examples/starter/template/raster.hpp). Change the presets there and in `host/web/support.js` and `host/resolution.hpp` in your project. A tier change calls `Game::choose`, which you can override. If you enable the starter's separate Enter switch, its prepared profiles control shadow size.
@@ -64,7 +64,7 @@ On a phone or tablet, serve the web folder over HTTPS. In portrait and landscape
 ## Cost
 
 - **Pixels.** A lower pixel cap reduces view storage and fragment work.
-- **Shadows.** Medium keeps 4 MiB of [cascade pages](sun-shadows.md) and High 16 MiB, beside the 5 MiB sun map that Low draws.
+- **Shadows.** Medium and High each keep 16 MiB of [cascade pages](sun-shadows.md), beside the 5 MiB sun map that Low draws.
 - **A tier change.** The [programs of every tier](game-api.md#prepared-tier-costs) are ready at startup. A change replaces the history, reflection images and shadow pages between two frames, so a tier never pays for a higher one. The pixel budget can still trigger a resize.
 - **First frames.** The browser waits for startup compilation before drawing.
 

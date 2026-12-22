@@ -18,6 +18,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Body shade is off by default** because it costs time for every character near the camera. Nothing in `raster.hpp` or CMakeLists.txt changes. In `main.cpp` of the [starter](../examples/starter/README.md), add `(void)world->stage.fitBodyShade(world->models.front().model);` at the end of the constructor and of `reload`. In `draw`, after `stage.sync`, add `pipeline->setBodyShade(world->stage.bodyShade(shot.eye));`. Remove that line to stop.
 
+### [Sharpening](finish.md#sharpen-the-picture)
+
+**Sharpening is off by default** because it also raises grain. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.finish.sharpen = .5f;`. The starter already sets `q.outputPass = true;`. No shader needs staging. Set it to zero to stop.
+
 ### [Screen-space reflections](reflections.md)
 
 **Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.

@@ -39,10 +39,10 @@ The first cascade covers the ground around the player and gets the finest texels
 | Tier | Suggestion | Page memory | Sun depth passes per view per frame |
 |---|---|---|---|
 | Low | Off. One sun map | 0 | 0 |
-| Medium | 3 cascades of 512, D = 40 m | 3 MiB | 0 still, 1 to 3 with an animated caster, up to 3 moving |
+| Medium | 3 cascades of 1024, D = 40 m | 12 MiB | 0 still, 1 to 3 with an animated caster, up to 3 moving |
 | High | 4 cascades of 1024, D = 80 to 160 m | 16 MiB | 0 still, 1 to 4 with an animated caster, up to 4 moving |
 
-A page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024. The pipeline also keeps its single sun map, `shadowResolution² × 20` bytes. With cascades fitted, only the [supplied bounce panels](indirect-light.md#keep-a-supplied-panel-list) read it, so it is not drawn without them. The starter keeps the 512² map that Low uses.
+A page holds `pageSize² × 4` bytes of depth: 1 MiB at 512 and 4 MiB at 1024. The starter reserves four pages on both tiers, so Medium holds 16 MiB too. The pipeline also keeps its single sun map, `shadowResolution² × 20` bytes. With cascades fitted, only the [supplied bounce panels](indirect-light.md#keep-a-supplied-panel-list) read it, so it is not drawn without them. The starter keeps the 512² map that Low uses.
 
 A cascade is drawn again only when its position, its size or its casters change:
 

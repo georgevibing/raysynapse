@@ -72,6 +72,8 @@ effects.finish.sharpen = .5f; // 0 to 1. Zero turns it off.
 pipeline.draw(view, lighting, effects);
 ```
 
+**Sharpening is off by default** because it also raises grain. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.finish.sharpen = .5f;`. The starter already sets `q.outputPass = true;`. No shader needs staging. Set it to zero to stop.
+
 Start at 0.5 and compare with 0 in motion. You can change it every frame without a cut. It works the same on both backends, with either exposure mode, in HDR and in a render target. Bloom and the HUD stay as they are.
 
 ### Diagnostic modes
