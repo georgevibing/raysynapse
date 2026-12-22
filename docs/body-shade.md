@@ -48,6 +48,7 @@ Pass these as the second argument of `setBodyShade`.
 | `lamps` | 1 | Strength on lamps without a shadow of their own, 0 to 1. Use 0 to save time under many lamps |
 | `softness` | 0.12 | Width of a lamp's soft edge for each metre behind the body, 0.001 to 1 |
 | `reach` | 4 m | Distance from the body where the shade has faded out, 0.1 to 100 |
+| `self` | 0.5 | Share of `ambient` that a body keeps on its own skin and clothes, 0 to 1. Lower it when an arm stains a wide coat |
 
 ### What it darkens
 

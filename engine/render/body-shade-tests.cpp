@@ -73,6 +73,26 @@ void sky() {
         }
 }
 
+// A trunk under a wide sleeve. A body shades its own cloth less than the floor and other bodies.
+void own() {
+    const std::vector<shade::Capsule> body{{{0, .9f, 0}, .16f, {0, 1.4f, 0}, 1}, {{.31f, 1.3f, 0}, .14f, {.6f, 1.2f, 0}, 1}};
+    const auto open = [](std::span<const shade::Capsule> list, vec3 p, vec3 n, float self) {
+        return shade::openSky(list, p, n, {.self = self});
+    };
+    const vec3 side(1, 0, 0), up(0, 1, 0), trunk(.16f, 1.25f, 0);
+    const float full = open(body, trunk, side, 1);
+    require(full < .4f, "The sleeve lies on the trunk");
+    require(std::abs(open(body, trunk, side, .5f) - .5f * (1 + full)) < 1.e-4f && open(body, trunk, side, 0) > .999f, "Half on its own surface");
+    // Cloth that hangs inside the sleeve faces the limb.
+    require(open(body, {.4f, 1.2f, 0}, up, 0) > .999f && open(body, {.4f, 1.2f, 0}, up, 1) < .3f, "Cloth inside a limb");
+    // The floor below, a wall behind and another body keep the whole shade.
+    for (const auto& [p, n] : {std::pair{vec3(.2f, .6f, 0), up}, {vec3(.3f, 1.2f, -.3f), vec3(0, 0, 1)}})
+        require(open(body, p, n, 0) == open(body, p, n, 1) && open(body, p, n, 1) < .9f, "Another surface near the body");
+    auto pair = body;
+    pair[1].body = 2;
+    require(std::abs(open(pair, trunk, side, 0) - full) < 1.e-3f, "The arm of another body");
+}
+
 // From afar one capsule stands in for the limbs. It must hide what they hide, whatever the shape.
 void afar() {
     const auto limb = [](vec3 a, vec3 b, float r) { return shade::Capsule{a, r, b, 1}; };
@@ -150,7 +170,7 @@ void lists() {
     require(start == 4 && words[0] == 1 && words[3] == 4, "The list follows the lights");
     require(set.stats().bodies == 40 && set.stats().capsules == 120 && set.stats().bytes == (words.size() - 4) * 4, "Stats");
     const auto number = [&](std::uint32_t at) { return std::bit_cast<float>(words[at]); };
-    require(words[start] == 40 && number(start + 6) == 1 && number(start + 9) == .25f, "Header");
+    require(words[start] == 40 && number(start + 6) == 1 && number(start + 9) == .25f && number(start + 10) == .5f, "Header");
     // Each body's own middle must find it in its tile. Behind the camera nothing is kept.
     unsigned found = 0, sparse = 0;
     for (unsigned body = 0; body < 40; ++body) {
@@ -180,6 +200,7 @@ void lists() {
     bad = crowd, bad[2].b.y = NAN;
     rejects<std::invalid_argument>([&] { shade::validate(bad); }, "capsule 2");
     rejects<std::invalid_argument>([&] { shade::validate(std::vector<shade::Capsule>(17)); }, "more than 16");
+    rejects<std::invalid_argument>([&] { shade::validate(crowd, {.self = 1.1f}); }, "strengths from 0 to 1");
     bad = crowd;
     for (unsigned i = 0; i < 65; ++i)
         bad.push_back({{}, .1f, {}, 100 + i});
@@ -191,6 +212,7 @@ void lists() {
 int main() {
     try {
         sky();
+        own();
         afar();
         lamp();
         lists();

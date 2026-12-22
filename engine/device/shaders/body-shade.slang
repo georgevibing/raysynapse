@@ -48,14 +48,17 @@ float shadeFade(float away,float radius) {
     float x=saturate((away-radius)*asfloat(lightSet[shadeRoot+9u]));
     return square(1.-x*x);
 }
-float hiddenSky(float4 a,float3 b,float3 p,float3 n) {
+// own rises to 1 where the surface is the skin or cloth of this limb: right in front of it or inside.
+float hiddenSky(float4 a,float3 b,float3 p,float3 n,inout float own) {
     float3 axis=b-a.xyz, d=a.xyz-p;
     float len=length(axis), r=a.w;
     float3 u=len>1.e-4 ? axis/len : float3(0);
     float along=dot(d,u);
     float3 near=d+u*clamp(-along,0.,len);
     float l=max(length(near),1.e-4);
-    float ball=max(0.,dot(n,near)/l)*min(1.,r*r/(l*l));
+    float facing=dot(n,near)/l, off=4.*l/r;
+    own=max(own,max(saturate(-4.*facing)*saturate(6.-off),saturate(4.-off)));
+    float ball=max(0.,facing)*min(1.,r*r/(l*l));
     if(len<=1.e-4) return ball;
     float3 across=d-along*u;
     float h=max(length(across),r), A=dot(n,across), B=dot(n,u);
@@ -82,7 +85,7 @@ float hiddenLamp(float4 a,float3 b,float3 p,float3 toLight,float dist,float soft
 }
 // Open share of the light from all around at a surface with this normal.
 float shadeSky(float3 p,float3 n) {
-    float strength=asfloat(lightSet[shadeRoot+6u]), open=1.;
+    float strength=asfloat(lightSet[shadeRoot+6u]), lighter=asfloat(lightSet[shadeRoot+10u]), open=1., none=0.;
     [branch] if(strength<=0.) return 1.;
     [unroll] for(uint word=0u;word<2u;++word) {
         uint bits=shadeBodies[word];
@@ -95,10 +98,12 @@ float shadeSky(float3 p,float3 n) {
             float far=saturate((away-asfloat(lightSet[body+10u]))*asfloat(lightSet[body+11u]));
             [branch] if(far<1.) {
                 uint end=lightSet[body+9u];
+                float own=0.;
                 [loop] for(uint part=lightSet[body+8u];part<end;part+=8u)
-                    parts*=1.-weight*hiddenSky(localRecord(part),localRecord(part+4u).xyz,p,n);
+                    parts*=1.-weight*hiddenSky(localRecord(part),localRecord(part+4u).xyz,p,n,own);
+                parts=lerp(parts,1.,own*lighter);
             }
-            [branch] if(far>0.) parts=lerp(parts,1.-weight*hiddenSky(float4(a.xyz,b.w),b.xyz,p,n),far);
+            [branch] if(far>0.) parts=lerp(parts,1.-weight*hiddenSky(float4(a.xyz,b.w),b.xyz,p,n,none),far);
             open*=parts;
         }
     }

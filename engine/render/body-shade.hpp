@@ -21,6 +21,9 @@ struct Options {
     float lamps = 1;      // Strength on lamps without a shadow of their own, 0 to 1.
     float softness = .12f; // Width of a lamp's half shadow per metre behind the body, .001 to 1.
     float reach = 4;      // Metres from the body where the shade has faded out, .1 to 100.
+    // Share of `ambient` that a body keeps on its own surface, 0 to 1. A capsule around loose cloth
+    // reaches past the limb, so at full strength an arm leaves a black stain on its own coat.
+    float self = .5f;
     bool operator==(const Options&) const = default;
 };
 constexpr std::uint32_t MAX_BODIES = 64, MAX_PARTS = 16;
@@ -31,7 +34,7 @@ struct Stats {
 inline void validate(std::span<const Capsule> capsules, const Options& options = {}) {
     const auto within = [](float v, float low, float high) { return v >= low && v <= high; };
     if (!within(options.ambient, 0, 1) || !within(options.lamps, 0, 1) || !within(options.softness, .001f, 1) ||
-        !within(options.reach, .1f, 100))
+        !within(options.reach, .1f, 100) || !within(options.self, 0, 1))
         throw std::invalid_argument("Body shade needs strengths from 0 to 1, softness from .001 to 1 and reach from "
                                     ".1 to 100 metres");
     std::uint32_t bodies = 0, parts = 0;
@@ -51,7 +54,7 @@ inline void validate(std::span<const Capsule> capsules, const Options& options =
 
 // Share of an evenly bright sky above the surface that one capsule hides, weighted as a matt
 // surface weighs it. The slab form factor is exact for a long thin limb. The nearest ball
-// covers the view onto its end. body-shade.slang mirrors these three functions.
+// covers the view onto its end. body-shade.slang mirrors these functions.
 inline float hiddenSky(const Capsule& c, glm::vec3 p, glm::vec3 n) {
     const auto axis = c.b - c.a, d = c.a - p;
     const float length = glm::length(axis), r = c.radius;
@@ -78,6 +81,17 @@ inline float hiddenSky(const Capsule& c, glm::vec3 p, glm::vec3 n) {
                         B * (1 / ql - 1 / qh)) *
                        r * h * std::numbers::inv_pi_v<float>;
     return glm::clamp(std::max(slab, ball), 0.f, 1.f);
+}
+
+// 1 where the surface at p with normal n is the skin or cloth of this limb: the limb lies behind
+// it, at most a quarter of its radius away, or it hangs inside the capsule. 0 for a floor or a wall.
+inline float wraps(const Capsule& c, glm::vec3 p, glm::vec3 n) {
+    const auto axis = c.b - c.a;
+    const float aa = glm::dot(axis, axis);
+    const auto to = c.a + axis * (aa > 1.e-8f ? glm::clamp(glm::dot(p - c.a, axis) / aa, 0.f, 1.f) : 0.f) - p;
+    const float l = std::max(glm::length(to), 1.e-4f);
+    const float out = 4 * l / c.radius;
+    return std::max(glm::clamp(-4 * glm::dot(n, to) / l, 0.f, 1.f) * glm::clamp(6 - out, 0.f, 1.f), glm::clamp(4 - out, 0.f, 1.f));
 }
 
 // Share of a lamp that one capsule hides. toLight has length one. The lamp looks as wide as the
@@ -183,9 +197,10 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
     float open = 1;
     for (const auto& body : detail::group(capsules)) {
         const float weight = options.ambient * body.fade(p, options.reach);
-        float parts = 1;
+        float parts = 1, own = 0;
         for (const auto& c : capsules.subspan(body.first, body.count))
-            parts *= 1 - weight * hiddenSky(c, p, n);
+            parts *= 1 - weight * hiddenSky(c, p, n), own = std::max(own, wraps(c, p, n));
+        parts = glm::mix(parts, 1.f, own * (1 - options.self));
         open *= glm::mix(parts, 1 - weight * hiddenSky(body.whole(), p, n), body.distant(p));
     }
     return open;
@@ -234,7 +249,7 @@ class Set {
             ((words[at++] = std::bit_cast<std::uint32_t>(value)), ...);
         };
         put(start, count, stride, nx, ny, TILE, grid, options.ambient, options.lamps, options.softness,
-            1 / options.reach, 0u, 0u);
+            1 / options.reach, 1 - options.self, 0u);
         balls.clear();
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto& b = bodies[i];

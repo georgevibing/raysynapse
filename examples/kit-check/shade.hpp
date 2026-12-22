@@ -228,6 +228,18 @@ struct Check {
         auto half = options();
         half.ambient = .5f;
         reads.push_back({"half", pixel({0, 0, -.95f}, above()), render::shade::openSky(bodies, {0, 0, -.95f}, up, half), .012f, "half strength", "sky-off"});
+        // A patch of floor inside a capsule counts as the body's own surface under its other limb.
+        const glm::vec3 patch(1.2f, 0, 2.6f);
+        const std::vector<render::shade::Capsule> dressed{{patch - glm::vec3(0, .05f, 0), .3f, patch - glm::vec3(0, .05f, 0), 7},
+                                                          {patch + glm::vec3(-.3f, .4f, 0), .14f, patch + glm::vec3(.3f, .4f, 0), 7}};
+        for (const float self : {.5f, 1.f}) {
+            const std::string name = self < 1 ? "own" : "own-full";
+            auto o = options();
+            o.self = self;
+            shots.push_back({name, [this, dressed, o] { render({.bodies = dressed, .options = o}); }});
+            for (const glm::vec3 p : {patch, patch + glm::vec3(.6f, 0, 0)})
+                reads.push_back({name, pixel(p, above()), render::shade::openSky(dressed, p, up, o), .012f, p == patch ? "own surface" : "floor beside", "sky-off"});
+        }
         shots.push_back({"mirror-off", [this] { render({.setup = mirrored}); }});
         shots.push_back({"mirror", [this] { render({.setup = mirrored, .bodies = bodies}); }});
         for (const glm::vec3 p : {glm::vec3(.1f, 1.2f, wallZ), glm::vec3(-.3f, .7f, wallZ), glm::vec3(1.2f, .9f, wallZ)})

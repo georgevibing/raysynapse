@@ -137,6 +137,8 @@ Simple shapes in place of a character are the usual answer in soft light. [The L
 
 Limbs multiply, as if they hid light independently. The same C++ functions draw the expected values of the hardware check.
 
+**On its own clothes.** A capsule is fitted around the cloth, so a loose sleeve makes the arm thicker than it is. At full strength the arm left a black stain on the coat below. The shader finds a body's own surface without a flag. The surface belongs to a limb when that limb lies right behind it, within a quarter of its radius, or when it hangs inside the capsule. There the sky part of that body goes toward open by `1 − self`. Floors, walls and other bodies meet neither condition and keep the whole shade. Lamps keep it too.
+
 ### Skipping work
 
 - The CPU puts one ball around each body and marks the 64-pixel tiles it can reach. A mirrored eye sees other bodies in a pixel, so it ignores the tiles.
@@ -155,11 +157,11 @@ RTX 4090, D3D12, 1920 × 1080, one sample, bodies of 13 limbs, median of 320 fra
 
 | Camera pass, ms | No lamps | 32 lamps that all reach every pixel |
 |---|---|---|
-| Off | 0.079 | 0.454 |
-| Eight bodies out of view | 0.087 | 0.463 |
-| Eight bodies 6 m apart | 0.213 | 1.506 |
-| 32 bodies 3 m apart | 0.485 | 3.999 |
-| Eight bodies 0.8 m apart | 0.342 | 3.043 |
+| Off | 0.080 | 0.454 |
+| Eight bodies out of view | 0.088 | 0.463 |
+| Eight bodies 6 m apart | 0.223 | 1.511 |
+| 32 bodies 3 m apart | 0.516 | 4.034 |
+| Eight bodies 0.8 m apart | 0.364 | 3.068 |
 
 In a private street scene with 72 lamps, baked light, wet reflections and four people of 90,000 triangles in close-up, the camera passes went from 11.6 to 13.3 ms. About 0.8 ms of that fell on the people themselves, whose triangles are smaller than a pixel. A mesh of 20,000 triangles more than halved that part.
 

@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Clear the stain under a loose sleeve
+
+22 December 2026 · rendering P2.4 · `setBodyShade`, `shade::Options::self` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A raised arm no longer leaves a black stain on its own coat. A body now keeps half of its shade from all around on its own skin and clothes, and all of it on floors, walls and other people. `self` sets that share. Set it to 1 for the picture before. Found on a wide tunic and a wool shawl in a street scene.
+
+| Check | D3D12 | WebGPU |
+|---|---|---|
+| [`kit-check --shade`](../examples/kit-check/README.md), 98 readings against the CPU formula. Four are new, on a body's own surface and beside it | Pass | Pass |
+| Own surface, cloth inside a limb, floor, wall and another body in `engine-body-shade-tests` | Pass | – |
+
+**Cost.** `kit-check --shade-cost` on D3D12, camera pass at 1080p without lamps, before and now: eight people 6 m apart 0.214 and 0.223 ms, 32 people 0.487 and 0.516 ms, eight close together 0.343 and 0.364 ms. A separate function for the test cost twice as much, so it shares the nearest point with the shade itself. WebGPU was not timed.
+
+**Tried first.** Only counting a limb behind the surface cleared the shawl. The sleeve kept its stain, because its cloth hangs inside the capsule and faces the arm.
+
+**Limits.** An unshadowed lamp still gets the full shade of a body's own limbs.
+
 ## Reflect a floor through steam
 
 22 December 2026 · rendering P4.1 · `Quality::screenReflections`, `ReflectionPlane` · RTX 4090, Windows D3D12 and Chromium WebGPU
