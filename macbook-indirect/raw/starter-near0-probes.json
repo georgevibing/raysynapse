@@ -1,0 +1,189 @@
+[
+ {
+  "name": "starter medium",
+  "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+  "window": [
+   1470,
+   742
+  ],
+  "screen": [
+   1470,
+   956
+  ],
+  "ratio": 2,
+  "refresh": 16.7,
+  "firstFrame": 1375.7,
+  "cold": {
+   "walk": {
+    "frames": 354,
+    "median": 32.4,
+    "p95": 33.9,
+    "longest": 34.4,
+    "late": 0.511,
+    "over25": 181,
+    "gpuOver25": 0,
+    "gpuLongest": null,
+    "long": [
+     {
+      "i": 258,
+      "ms": 34.4,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 138,
+      "ms": 34.3,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 213,
+      "ms": 34.3,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 275,
+      "ms": 34.3,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 113,
+      "ms": 34.2,
+      "cpu": 0.8,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 153,
+      "ms": 34.2,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 160,
+      "ms": 34.2,
+      "cpu": 0.6,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 240,
+      "ms": 34.2,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 312,
+      "ms": 34.2,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 37,
+      "ms": 34.1,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 179,
+      "ms": 34.1,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 281,
+      "ms": 34.1,
+      "cpu": 0.7,
+      "gpu": null,
+      "before": null,
+      "top": []
+     }
+    ],
+    "cpu": 0.7,
+    "cpu95": 0.9,
+    "gpu": null,
+    "gpu95": null,
+    "gpuMean": null,
+    "passes": {},
+    "passMeans": {}
+   }
+  },
+  "canvas": {
+   "width": 2027,
+   "height": 1023
+  },
+  "quality": "medium",
+  "bufferBytes": 72932748,
+  "rendering": {
+   "cascades": 3,
+   "autoExposure": true,
+   "ambientOcclusion": false,
+   "screenReflections": false,
+   "reflectionTechnique": "off",
+   "reflectionPlane": null,
+   "reflectionProbe": false,
+   "roughFallback": false,
+   "movingMirror": false,
+   "glassFallback": false,
+   "fog": false,
+   "textureFormats": "rgba8",
+   "temporal": "shared",
+   "temporalCoverage": "none",
+   "receiverHistory": false,
+   "splitCoverage": false,
+   "solidFallback": false,
+   "radialCoverage": false,
+   "recovering": false,
+   "internalSize": {
+    "width": 2027,
+    "height": 1023
+   },
+   "imageBytes": 129848388
+  },
+  "state": {
+   "probes": true,
+   "tracedContact": false,
+   "diffuseBytes": 34275328
+  },
+  "stats": {
+   "draws": 23,
+   "triangles": 10488,
+   "opaqueCalls": 23,
+   "opaqueTriangles": 10488,
+   "transparentCalls": 0,
+   "transparentTriangles": 0,
+   "instances": 28
+  },
+  "adapter": {
+   "vendor": "apple",
+   "architecture": "metal-3",
+   "description": ""
+  },
+  "download": {
+   "bytes": 8395931,
+   "packed": 1782918
+  }
+ }
+]

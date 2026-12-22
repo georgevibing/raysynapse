@@ -1,0 +1,146 @@
+--- a/examples/starter/review/tiers.mjs
++++ b/examples/starter/review/tiers.mjs
+@@ -24,10 +24,15 @@
+   const { measure } = await import('./play.mjs');
+   const option = (name, other) => (process.argv.includes('--' + name) ? process.argv[process.argv.indexOf('--' + name) + 1] : other);
+   const game = option('play');
+-  assert(['starter', 'district'].includes(game), 'Name the game: --play starter or --play district');
+-  const routes = game === 'starter' ? { walk: 360, turn: 360, busy: 360 } : { walk: 900, turn: 240, busy: 900 };
++  assert(['starter', 'district', 'room'].includes(game), 'Name the game: --play starter or --play district');
++  const routes = game === 'starter' ? { walk: 360, turn: 360, busy: 360 } : { walk: 900, turn: 240, busy: 900, ...(process.argv.includes('--three') ? {} : { crowdturn: 240 }) };
++  if (process.argv.includes('--still')) routes.still = 900;
++  if (process.argv.includes('--closed') && game === 'starter') routes.walk = 480; // Two full squares, so a lap ends where it began. 360 frames drift by two legs a lap.
++  if (process.argv.includes('--half')) for (const name of Object.keys(routes)) if (routes[name] === 900) routes[name] = 450;
++  if (game === 'room') for (const name of Object.keys(routes)) if (name !== 'still') delete routes[name];
++  if (option('only')) for (const name of Object.keys(routes)) if (name !== option('only')) delete routes[name];
+   const players = option('quality', 'low,medium,high').split(',').map((quality) => ({ name: `${game} ${quality}`, folder: resolve(process.argv[2]), game,
+-    quality, switches: quality === 'switch' ? ['medium', 'high', 'low', 'high', 'medium', 'low'] : undefined, routes, minutes: Number(option('minutes', 0)), auto: quality === 'auto' ? Math.max(20, 60 * Number(option('minutes', 0))) : 0, query: option('query', ''), crowd: process.argv.includes('--crowd') }));
++    quality, presses: Number(option('presses', 0)), switches: quality === 'switch' ? ['medium', 'high', 'low', 'high', 'medium', 'low'] : undefined, routes, minutes: Number(option('minutes', 0)), auto: quality === 'auto' ? Math.max(20, 60 * Number(option('minutes', 0))) : 0, query: option('query', ''), crowd: process.argv.includes('--crowd') }));
+   const results = await measure(players, { browser: option('browser', 'chromium'), gpu: !process.argv.includes('--no-gpu'),
+     uncapped: process.argv.includes('--uncapped') });
+   if (option('json')) writeFileSync(option('json'), JSON.stringify(results, null, 1) + '\n');
+--- a/examples/starter/review/play.mjs
++++ b/examples/starter/review/play.mjs
+@@ -30,8 +30,11 @@
+       turn,
+       busy: (i, count) => ({ ...nothing, held: bit('w') | (i % 225 >= 180 ? bit('a') : 0),
+         edges: i === 0 || i === count - 1 ? bit('1') : 0 }), // 120 more robots.
++      crowdturn: (i, count) => ({ ...turn(i, count), edges: i === 0 || i === count - 1 ? bit('backtick') | bit('1') : 0 }),
+     },
+-  }[plan.game];
++  }[plan.game] ?? {};
++  // In the light room 6 chooses the technique: pressed twice for probes, three times for traced. 1 is off.
++  routes.still = plan.game === 'room' ? (i) => ({ ...nothing, edges: plan.presses ? (i < plan.presses ? bit('6') : 0) : i ? 0 : bit('1') }) : () => nothing;
+   let stamp = 0, gpuFrame = null;
+   const raf = window.requestAnimationFrame.bind(window);
+   // The page asks for the next refresh as soon as it has submitted a frame.
+@@ -46,10 +49,31 @@
+   const describe = (kind) => function (original) {
+     return function (desc = {}) {
+       if (!gpuFrame || gpuFrame.labels.length * 2 + 2 > capacity || desc.timestampWrites) return original.call(this, desc);
+-      const at = gpuFrame.labels.push(desc.label || kind) * 2 - 2;
+-      return original.call(this, { ...desc, timestampWrites: { querySet: gpuFrame.slot.set, beginningOfPassWriteIndex: at, endOfPassWriteIndex: at + 1 } });
++      const labels = gpuFrame.labels, at = labels.push(desc.label || kind) * 2 - 2;
++      const pass = original.call(this, { ...desc, timestampWrites: { querySet: gpuFrame.slot.set, beginningOfPassWriteIndex: at, endOfPassWriteIndex: at + 1 } });
++      if (kind === 'Compute' && !desc.label) unnamed.set(pass, (name) => { labels[at / 2] = name; });
++      return pass;
+     };
+   };
++  // Bytes of the buffers the page holds now. Image memory does not count the probes or the contact shade.
++  let bufferBytes = 0;
++  if (window.GPUDevice) {
++    const make = GPUDevice.prototype.createBuffer, drop = GPUBuffer.prototype.destroy, live = new WeakMap();
++    GPUDevice.prototype.createBuffer = function (desc) { const b = make.call(this, desc); live.set(b, desc.size); bufferBytes += desc.size; return b; };
++    GPUBuffer.prototype.destroy = function () { bufferBytes -= live.get(this) ?? 0; live.delete(this); return drop.call(this); };
++  }
++  const unnamed = new WeakMap(), programs = new WeakMap();
++  if (plan.gpu && window.GPUComputePassEncoder) {
++    const note = (program, desc) => (programs.set(program, desc.label || [desc.compute.module.label, desc.compute.entryPoint].filter(Boolean).join(' ')), program);
++    const make = GPUDevice.prototype.createComputePipeline, later = GPUDevice.prototype.createComputePipelineAsync, set = GPUComputePassEncoder.prototype.setPipeline;
++    GPUDevice.prototype.createComputePipeline = function (desc) { return note(make.call(this, desc), desc); };
++    GPUDevice.prototype.createComputePipelineAsync = async function (desc) { return note(await later.call(this, desc), desc); };
++    GPUComputePassEncoder.prototype.setPipeline = function (program) {
++      const name = unnamed.get(this);
++      if (name) unnamed.delete(this), name(programs.get(program) ?? 'Compute');
++      return set.call(this, program);
++    };
++  }
+   if (plan.gpu && window.GPUAdapter) {
+     const request = GPUAdapter.prototype.requestDevice;
+     GPUAdapter.prototype.requestDevice = async function (options = {}) {
+@@ -97,9 +121,15 @@
+     const passes = {};
+     for (const label of new Set(gpu.flatMap((s) => Object.keys(s.passes))))
+       passes[label] = round(middle(gpu.map((s) => s.passes[label] ?? 0)));
++    const passMeans = {};
++    for (const label of Object.keys(passes)) passMeans[label] = round(gpu.reduce((n, s) => n + (s.passes[label] ?? 0), 0) / gpu.length);
++    const mean = gpu.length ? round(gpu.reduce((n, s) => n + s.gpu, 0) / gpu.length) : null;
+     return { frames: samples.length, median: round(middle(intervals)), p95: round(middle(intervals, .95)), longest: round(Math.max(...intervals)),
+       late: round(intervals.filter((ms) => ms > 1.5 * refresh).length / intervals.length),
+-      cpu: round(middle(samples.map((s) => s.cpu))), gpu: round(middle(gpu.map((s) => s.gpu))), gpu95: round(middle(gpu.map((s) => s.gpu), .95)), passes };
++      over25: intervals.filter((ms) => ms > 25).length, gpuOver25: gpu.filter((s) => s.gpu > 25).length, gpuLongest: gpu.length ? round(Math.max(...gpu.map((s) => s.gpu))) : null,
++      long: samples.flatMap((s, i) => (s.interval > 25 || s.gpu > 25 ? [{ i, ms: round(s.interval), cpu: round(s.cpu), gpu: round(s.gpu ?? null), before: round(samples[i - 1]?.gpu ?? null),
++        top: Object.entries(s.passes).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => [k, round(v)]) }] : [])).sort((a, b) => b.ms - a.ms).slice(0, 12),
++      cpu: round(middle(samples.map((s) => s.cpu))), cpu95: round(middle(samples.map((s) => s.cpu), .95)), gpu: round(middle(gpu.map((s) => s.gpu))), gpu95: round(middle(gpu.map((s) => s.gpu), .95)), gpuMean: mean, passes, passMeans };
+   }
+   const send = (body) => fetch('/result', { method: 'POST', body: JSON.stringify(body) });
+   async function route(name, count, refresh) {
+@@ -116,6 +146,7 @@
+       if (i > 5) samples.push(sample); // The first frames follow whatever came before the route.
+     }
+     await Promise.all(reads);
++    if (name === 'still') return { ...summarize(samples.slice(40, 380), refresh), after: summarize(samples.slice(480), refresh) };
+     return summarize(samples, refresh);
+   }
+   async function play() {
+@@ -171,7 +202,13 @@
+       result.firstFrame = round(performance.now());
+       result.started = structuredClone(game.resolution);
+       const target = performance.now() + plan.auto * 1000, held = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
+-      result.steps = [];
++      result.steps = []; result.byMinute = [];
++      const began = performance.now(); let last = 0;
++      window.__afterFrame = (now) => {
++        const minute = Math.floor((performance.now() - began) / 60000), row = result.byMinute[minute] ??= { minute: minute + 1, frames: 0, late: 0, longest: 0, tiers: {} };
++        if (last) { const ms = now - last; row.frames++; row.late += ms > 25; row.longest = Math.max(row.longest, round(ms)); row.tiers[game.resolution.tier] = (row.tiers[game.resolution.tier] ?? 0) + 1; }
++        last = now;
++      };
+       if (plan.crowd) { // The busiest view: District's crowd, or eight copies of the player in the yard.
+         const code = plan.game === 'district' ? 'Digit1' : 'Space';
+         for (let i = 0; i < (code === 'Space' ? 8 : 1); ++i) {
+@@ -190,6 +227,7 @@
+         window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+         await until(() => true);
+       }
++      window.__afterFrame = null;
+       Object.assign(result, { resolution: structuredClone(game.resolution), hint: document.getElementById('hint').textContent, frameMs: game.frameMs, adapter: game.adapter,
+         rendering: (await game.snapshot()).rendering });
+       return result;
+@@ -210,15 +248,17 @@
+     if (plan.minutes) {
+       const end = performance.now() + plan.minutes * 60000;
+       result.minutes = plan.minutes;
++      result.laps = [];
+       while (performance.now() < end) {
+         result.warm = await lap();
++        result.laps.push({ at: round((performance.now() - end) / 60000 + plan.minutes), frames: result.warm.walk.frames, late: result.warm.walk.late, over25: result.warm.walk.over25, longest: result.warm.walk.longest, cpu: result.warm.walk.cpu, gpu: result.warm.walk.gpu });
+         send({ name: plan.name, progress: round((performance.now() - end) / 60000 + plan.minutes), walk: result.warm.walk });
+       }
+       result.warm = await lap();
+     }
+     await game.step(1 / 60, 0, 0, 0, 0, true);
+     const state = await game.snapshot();
+-    return { ...result, canvas: state.renderSize, quality: state.quality, rendering: state.rendering, stats: state.stats, adapter: game.adapter };
++    return { ...result, canvas: state.renderSize, quality: state.quality, bufferBytes, rendering: state.rendering, state: state.game, stats: state.stats, adapter: game.adapter };
+   }
+   window.addEventListener('load', () => setTimeout(async () => {
+     let result;
+@@ -246,7 +286,7 @@
+       for await (const part of request) body += part;
+       reply.end();
+       const { done, ...result } = JSON.parse(body);
+-      if (!done) return log(`  ${result.name}: ${result.progress.toFixed(1)} min, walk ${result.walk.median} ms, gpu ${result.walk.gpu ?? '-'} ms`);
++      if (!done) return log(`  ${result.name}: ${result.progress.toFixed(1)} min, walk ${result.walk.median} ms, late ${(100 * result.walk.late).toFixed(1)}%, longest ${result.walk.longest}, gpu ${result.walk.gpu ?? '-'} ms`);
+       const files = FILES.map((file) => readFileSync(join(players[index].folder, file)));
+       result.download = { bytes: files.reduce((n, f) => n + f.length, 0), packed: files.reduce((n, f) => n + gzipSync(f, { level: 9 }).length, 0) };
+       results.push(result);

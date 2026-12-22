@@ -1,0 +1,418 @@
+[
+ {
+  "name": "starter medium",
+  "agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+  "window": [
+   1470,
+   742
+  ],
+  "screen": [
+   1470,
+   956
+  ],
+  "ratio": 2,
+  "refresh": 17.6,
+  "firstFrame": 1154.5,
+  "cold": {
+   "still": {
+    "frames": 340,
+    "median": 1.3,
+    "p95": 89.1,
+    "longest": 157.6,
+    "late": 0.1,
+    "over25": 34,
+    "gpuOver25": 0,
+    "gpuLongest": 14.376,
+    "long": [
+     {
+      "i": 49,
+      "ms": 157.6,
+      "cpu": 157.6,
+      "gpu": null,
+      "before": 12.531,
+      "top": []
+     },
+     {
+      "i": 89,
+      "ms": 124,
+      "cpu": 126.6,
+      "gpu": null,
+      "before": 11.768,
+      "top": []
+     },
+     {
+      "i": 29,
+      "ms": 107.5,
+      "cpu": 107.6,
+      "gpu": 13.314,
+      "before": 14.376,
+      "top": [
+       [
+        "Opaque and transparent",
+        7.336
+       ],
+       [
+        "Temporal resolve",
+        5.022
+       ],
+       [
+        "Output",
+        0.369
+       ]
+      ]
+     },
+     {
+      "i": 109,
+      "ms": 107.2,
+      "cpu": 116.4,
+      "gpu": 10.567,
+      "before": 10.322,
+      "top": [
+       [
+        "Opaque and transparent",
+        6.184
+       ],
+       [
+        "Temporal resolve",
+        3.685
+       ],
+       [
+        "Output",
+        0.298
+       ]
+      ]
+     },
+     {
+      "i": 106,
+      "ms": 107.1,
+      "cpu": 119.2,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 66,
+      "ms": 106.7,
+      "cpu": 109.3,
+      "gpu": null,
+      "before": null,
+      "top": []
+     },
+     {
+      "i": 9,
+      "ms": 106.4,
+      "cpu": 111.9,
+      "gpu": null,
+      "before": 12.265,
+      "top": []
+     },
+     {
+      "i": 69,
+      "ms": 106.4,
+      "cpu": 118.7,
+      "gpu": 12.085,
+      "before": 11.786,
+      "top": [
+       [
+        "Opaque and transparent",
+        6.923
+       ],
+       [
+        "Temporal resolve",
+        4.203
+       ],
+       [
+        "Output",
+        0.455
+       ]
+      ]
+     },
+     {
+      "i": 129,
+      "ms": 106,
+      "cpu": 116.7,
+      "gpu": null,
+      "before": 9.916,
+      "top": []
+     },
+     {
+      "i": 169,
+      "ms": 105.7,
+      "cpu": 107.9,
+      "gpu": null,
+      "before": 9.881,
+      "top": []
+     },
+     {
+      "i": 209,
+      "ms": 104.9,
+      "cpu": 103,
+      "gpu": null,
+      "before": 9.234,
+      "top": []
+     },
+     {
+      "i": 189,
+      "ms": 89.6,
+      "cpu": 95.9,
+      "gpu": 9.111,
+      "before": 9.789,
+      "top": [
+       [
+        "Opaque and transparent",
+        5.138
+       ],
+       [
+        "Temporal resolve",
+        3.271
+       ],
+       [
+        "Output",
+        0.303
+       ]
+      ]
+     }
+    ],
+    "cpu": 1.1,
+    "cpu95": 91.9,
+    "gpu": 10.432,
+    "gpu95": 13.314,
+    "gpuMean": 10.674,
+    "passes": {
+     "Shadow page": 0.075,
+     "Reflective shadow map": 0.001,
+     "Opaque and transparent": 6.06,
+     "Temporal resolve": 3.539,
+     "output-meter meterScene": 0.163,
+     "Bloom pyramid": 0.242,
+     "Output": 0.326,
+     "HUD": 0.011
+    },
+    "passMeans": {
+     "Shadow page": 0.103,
+     "Reflective shadow map": 0.011,
+     "Opaque and transparent": 6.098,
+     "Temporal resolve": 3.738,
+     "output-meter meterScene": 0.168,
+     "Bloom pyramid": 0.221,
+     "Output": 0.323,
+     "HUD": 0.011
+    },
+    "after": {
+     "frames": 414,
+     "median": 1.2,
+     "p95": 87.9,
+     "longest": 103.8,
+     "late": 0.101,
+     "over25": 42,
+     "gpuOver25": 0,
+     "gpuLongest": 12.023,
+     "long": [
+      {
+       "i": 147,
+       "ms": 103.8,
+       "cpu": 103.7,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 67,
+       "ms": 89.5,
+       "cpu": 104.7,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 167,
+       "ms": 89.5,
+       "cpu": 99.7,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 27,
+       "ms": 89.4,
+       "cpu": 89.6,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 149,
+       "ms": 89.4,
+       "cpu": 87.6,
+       "gpu": 9.897,
+       "before": null,
+       "top": [
+        [
+         "Opaque and transparent",
+         5.642
+        ],
+        [
+         "Temporal resolve",
+         3.381
+        ],
+        [
+         "Output",
+         0.297
+        ]
+       ]
+      },
+      {
+       "i": 47,
+       "ms": 89.2,
+       "cpu": 98.5,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 247,
+       "ms": 89.2,
+       "cpu": 94.6,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 367,
+       "ms": 89.2,
+       "cpu": 93.3,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 289,
+       "ms": 88.9,
+       "cpu": 93.2,
+       "gpu": 10.28,
+       "before": null,
+       "top": [
+        [
+         "Opaque and transparent",
+         5.972
+        ],
+        [
+         "Temporal resolve",
+         3.428
+        ],
+        [
+         "Output",
+         0.298
+        ]
+       ]
+      },
+      {
+       "i": 407,
+       "ms": 88.9,
+       "cpu": 95.3,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 267,
+       "ms": 88.8,
+       "cpu": 88,
+       "gpu": null,
+       "before": null,
+       "top": []
+      },
+      {
+       "i": 107,
+       "ms": 88.5,
+       "cpu": 92,
+       "gpu": null,
+       "before": null,
+       "top": []
+      }
+     ],
+     "cpu": 1.1,
+     "cpu95": 88.4,
+     "gpu": 9.69,
+     "gpu95": 10.615,
+     "gpuMean": 9.774,
+     "passes": {
+      "Shadow page": 0.069,
+      "Reflective shadow map": 0.001,
+      "Opaque and transparent": 5.607,
+      "Temporal resolve": 3.388,
+      "output-meter meterScene": 0.184,
+      "Bloom pyramid": 0.125,
+      "Output": 0.297,
+      "HUD": 0.011
+     },
+     "passMeans": {
+      "Shadow page": 0.105,
+      "Reflective shadow map": 0.009,
+      "Opaque and transparent": 5.622,
+      "Temporal resolve": 3.385,
+      "output-meter meterScene": 0.157,
+      "Bloom pyramid": 0.191,
+      "Output": 0.295,
+      "HUD": 0.011
+     }
+    }
+   }
+  },
+  "canvas": {
+   "width": 2027,
+   "height": 1023
+  },
+  "quality": "medium",
+  "bufferBytes": 38755788,
+  "rendering": {
+   "cascades": 3,
+   "autoExposure": true,
+   "ambientOcclusion": false,
+   "screenReflections": false,
+   "reflectionTechnique": "off",
+   "reflectionPlane": null,
+   "reflectionProbe": false,
+   "roughFallback": false,
+   "movingMirror": false,
+   "glassFallback": false,
+   "fog": false,
+   "textureFormats": "rgba8",
+   "temporal": "shared",
+   "temporalCoverage": "none",
+   "receiverHistory": false,
+   "splitCoverage": false,
+   "solidFallback": false,
+   "radialCoverage": false,
+   "recovering": false,
+   "internalSize": {
+    "width": 2027,
+    "height": 1023
+   },
+   "imageBytes": 129848388
+  },
+  "state": {
+   "probes": false,
+   "tracedContact": false,
+   "diffuseBytes": 0
+  },
+  "stats": {
+   "draws": 23,
+   "triangles": 10560,
+   "opaqueCalls": 23,
+   "opaqueTriangles": 10560,
+   "transparentCalls": 0,
+   "transparentTriangles": 0,
+   "instances": 33
+  },
+  "adapter": {
+   "vendor": "apple",
+   "architecture": "metal-3",
+   "description": ""
+  },
+  "download": {
+   "bytes": 6403222,
+   "packed": 1363134
+  }
+ }
+]

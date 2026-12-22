@@ -1,0 +1,191 @@
+indirect room {"vendor":"apple","architecture":"metal-3","description":""}
+3072 room shots, 0 validation errors
+indirect {"vendor":"apple","architecture":"metal-3","description":""}
+231 shots, 0 validation errors
+ok room merged opening 0.08084682604389548 limit 0.1 negative 1
+ok room merged wall leak 0 limit 0.02 negative 0.6949422955024347
+ok room merged rear leak 0 limit 0.02 negative 0.41345393894742066
+ok room switch a 0 limit 0 negative 181
+ok room switch b 0 limit 0 negative 181
+ok room switch c 0 limit 0 negative 181
+ok room switch d 0 limit 0 negative 181
+ok room switch e 0 limit 0 negative 181
+ok room switch f 0 limit 0 negative 181
+ok room automatic 0 limit 0 negative 181
+ok room fallback 0 limit 0 negative 181
+ok room low missing 0 limit 0 negative 1
+ok room shared floor mean 0.08654668737788142 limit 0.35 negative 1.0000000000000007
+ok room shared floor worst 0.33893843230659015 limit 1 negative 1.663353912291789
+ok room shared ceiling mean 0.1104541759551759 limit 0.35 negative 1.0000000000000002
+ok room shared ceiling worst 0.6191815972028156 limit 1 negative 2.3180702645427713
+ok room shared tall mean 0.06221403276123773 limit 0.35 negative 0.9999999999999992
+ok room shared tall worst 0.4746750003366593 limit 1 negative 3.7630818863143465
+ok room shared short mean 0.05989977401456738 limit 0.35 negative 0.9999999999999991
+ok room shared short worst 0.25073569115281596 limit 1 negative 3.2536511125440017
+ok room shared red bleed 0.14634438261113292 limit 0.4 negative 1
+ok room shared green bleed 0.10832795285097507 limit 0.4 negative 1
+wall closed/removed reference 0.0466247255099006 0.4767143985425884 drawn 0.030704093701911694 0.41611827503551135
+ok room shared wall leak 0 limit 0.02 negative 0.7262385937512653
+rear closed/removed reference 0.18062159502469838 0.46493878640240643 drawn 0.1529250030391159 0.39963479030201426
+ok room shared rear leak 0 limit 0.02 negative 0.43046985571298724
+ok room shared still 0 limit 1 negative 181
+ok room shared pan 3 limit 4 negative 117
+ok room shared block change 0.1642011969168766 limit 0.4 negative 1
+shared-block settle frames 1
+ok room shared block settle 0 limit 0.05 negative 0.16045669623416167
+ok room shared light change 0.16910397200422403 limit 0.4 negative 1
+shared-light settle frames 1
+ok room shared light settle 0 limit 0.05 negative 0.3859994721281856
+shared-observational peak code change from off { closed: 185, sealed: 0, window: 161, yard: 142 }
+ok room shared sealed room 0 limit 1 negative 161
+ok room shared enclosed room missing 0 limit 0 negative 1
+ok room shared yard missing 0 limit 0 negative 1
+ok room automatic floor mean 0.08654668737788142 limit 0.35 negative 1.0000000000000007
+ok room automatic floor worst 0.33893843230659015 limit 1 negative 1.663353912291789
+ok room automatic ceiling mean 0.1104541759551759 limit 0.35 negative 1.0000000000000002
+ok room automatic ceiling worst 0.6191815972028156 limit 1 negative 2.3180702645427713
+ok room automatic tall mean 0.06221403276123773 limit 0.35 negative 0.9999999999999992
+ok room automatic tall worst 0.4746750003366593 limit 1 negative 3.7630818863143465
+ok room automatic short mean 0.05989977401456738 limit 0.35 negative 0.9999999999999991
+ok room automatic short worst 0.25073569115281596 limit 1 negative 3.2536511125440017
+ok room automatic red bleed 0.14634438261113292 limit 0.4 negative 1
+ok room automatic green bleed 0.10832795285097507 limit 0.4 negative 1
+wall closed/removed reference 0.0466247255099006 0.4767143985425884 drawn 0.030704093701911694 0.41611827503551135
+ok room automatic wall leak 0 limit 0.02 negative 0.7262385937512653
+rear closed/removed reference 0.18062159502469838 0.46493878640240643 drawn 0.1529250030391159 0.39963479030201426
+ok room automatic rear leak 0 limit 0.02 negative 0.43046985571298724
+ok room automatic still 0 limit 1 negative 181
+ok room automatic pan 3 limit 4 negative 117
+ok room automatic block change 0.1642011969168766 limit 0.4 negative 1
+automatic-block settle frames 1
+ok room automatic block settle 0 limit 0.05 negative 0.16045669623416167
+ok room automatic light change 0.16910397200422403 limit 0.4 negative 1
+automatic-light settle frames 1
+ok room automatic light settle 0 limit 0.05 negative 0.3859994721281856
+automatic-observational peak code change from off { closed: 185, sealed: 0, window: 161, yard: 142 }
+ok room automatic sealed room 0 limit 1 negative 161
+ok room automatic enclosed room missing 0 limit 0 negative 1
+ok room automatic yard missing 0 limit 0 negative 1
+ok room enhanced floor mean 0.08654668737788142 limit 0.35 negative 1.0000000000000007
+ok room enhanced floor worst 0.33893843230659015 limit 1 negative 1.663353912291789
+ok room enhanced ceiling mean 0.1104541759551759 limit 0.35 negative 1.0000000000000002
+ok room enhanced ceiling worst 0.6191815972028156 limit 1 negative 2.3180702645427713
+ok room enhanced tall mean 0.06221403276123773 limit 0.35 negative 0.9999999999999992
+ok room enhanced tall worst 0.4746750003366593 limit 1 negative 3.7630818863143465
+ok room enhanced short mean 0.05989977401456738 limit 0.35 negative 0.9999999999999991
+ok room enhanced short worst 0.25073569115281596 limit 1 negative 3.2536511125440017
+ok room enhanced red bleed 0.14634438261113292 limit 0.4 negative 1
+ok room enhanced green bleed 0.10832795285097507 limit 0.4 negative 1
+wall closed/removed reference 0.0466247255099006 0.4767143985425884 drawn 0.030704093701911694 0.41611827503551135
+ok room enhanced wall leak 0 limit 0.02 negative 0.7262385937512653
+rear closed/removed reference 0.18062159502469838 0.46493878640240643 drawn 0.1529250030391159 0.39963479030201426
+ok room enhanced rear leak 0 limit 0.02 negative 0.43046985571298724
+ok room enhanced still 0 limit 1 negative 181
+ok room enhanced pan 3 limit 4 negative 117
+ok room enhanced block change 0.1642011969168766 limit 0.4 negative 1
+enhanced-block settle frames 1
+ok room enhanced block settle 0 limit 0.05 negative 0.16045669623416167
+ok room enhanced light change 0.16910397200422403 limit 0.4 negative 1
+enhanced-light settle frames 1
+ok room enhanced light settle 0 limit 0.05 negative 0.3859994721281856
+enhanced-observational peak code change from off { closed: 185, sealed: 0, window: 161, yard: 142 }
+ok room enhanced sealed room 0 limit 1 negative 161
+ok room enhanced enclosed room missing 0 limit 0 negative 1
+ok room enhanced yard missing 0 limit 0 negative 1
+ok room probes floor mean 0.2086113106200497 limit 0.35 negative 1.0000000000000007
+known miss floor worst 1.0068592150691895 shared limit 1
+ok room probes floor worst 1.0068592150691895 limit 1.1 negative 1.663353912291789
+ok room probes ceiling mean 0.13159336967732024 limit 0.35 negative 1.0000000000000002
+ok room probes ceiling worst 0.7850520813886116 limit 1 negative 2.3180702645427713
+ok room probes tall mean 0.23750738811432398 limit 0.35 negative 0.9999999999999992
+known miss tall worst 1.5789009549872082 shared limit 1
+ok room probes tall worst 1.5789009549872082 limit 1.7 negative 3.7630818863143465
+ok room probes short mean 0.34110450080095084 limit 0.35 negative 0.9999999999999991
+known miss short worst 2.34355930821512 shared limit 1
+ok room probes short worst 2.34355930821512 limit 2.5 negative 3.2536511125440017
+ok room probes red bleed 0.03379120858309981 limit 0.4 negative 1
+ok room probes green bleed 0.20620258982293227 limit 0.4 negative 1
+wall closed/removed reference 0.0466247255099006 0.4767143985425884 drawn 0.06021817525227865 0.4366171865752249
+known miss wall leak 0.02671788949443857 shared limit 0.02
+ok room probes wall leak 0.02671788949443857 limit 0.03 negative 0.7665291501334988
+rear closed/removed reference 0.18062159502469838 0.46493878640240643 drawn 0.16311339573516467 0.4304531448225197
+ok room probes rear leak 0 limit 0.02 negative 0.49104324996421345
+ok room probes still 1 limit 1 negative 182
+ok room probes pan 1 limit 4 negative 115
+known miss block change 0.5900228720071966 shared limit 0.4
+ok room probes block change 0.5900228720071966 limit 0.65 negative 1
+probes-block settle frames 4
+ok room probes block settle 0.009308058194204525 limit 0.05 negative 0.11746861425672249
+ok room probes light change 0.3551034105320836 limit 0.4 negative 1
+probes-light settle frames 29
+ok room probes light settle 0.041310919686309906 limit 0.05 negative 0.3672298989901989
+probes-observational peak code change from off { closed: 186, sealed: 0, window: 168, yard: 155 }
+ok room probes sealed room 0 limit 1 negative 168
+ok room probes enclosed room missing 0 limit 0 negative 1
+ok room probes yard missing 0 limit 0 negative 1
+ok room traced floor mean 0.03843981416665114 limit 0.35 negative 1.0000000000000007
+ok room traced floor worst 0.12677319608205326 limit 1 negative 1.663353912291789
+ok room traced ceiling mean 0.10906201677641536 limit 0.35 negative 1.0000000000000002
+ok room traced ceiling worst 0.39360841185107426 limit 1 negative 2.3180702645427713
+ok room traced tall mean 0.0686313498611328 limit 0.35 negative 0.9999999999999992
+ok room traced tall worst 0.45500202915868065 limit 1 negative 3.7630818863143465
+ok room traced short mean 0.10072993807733367 limit 0.35 negative 0.9999999999999991
+ok room traced short worst 0.3354268331595977 limit 1 negative 3.2536511125440017
+ok room traced red bleed 0.036722559052387416 limit 0.4 negative 1
+ok room traced green bleed 0.2048964368450028 limit 0.4 negative 1
+wall closed/removed reference 0.0466247255099006 0.4767143985425884 drawn 0.053314310131650985 0.47488923506303266
+ok room traced wall leak 0.013148360870487541 limit 0.02 negative 0.8417527601517277
+rear closed/removed reference 0.18062159502469838 0.46493878640240643 drawn 0.18338827466609167 0.4792117393006939
+ok room traced rear leak 0.005437901513315734 limit 0.02 negative 0.5868781383745266
+known miss still 9 shared limit 1
+ok room traced still 9 limit 12 negative 185
+ok room traced still share 0.00005208333333333334 limit 0.001 negative 1
+ok room traced pan 2 limit 4 negative 122
+ok room traced block change 0.17174944140609918 limit 0.4 negative 1
+traced-block settle frames 6
+ok room traced block settle 0.012106764698894748 limit 0.05 negative 0.14561136570572963
+ok room traced light change 0.08970353621807735 limit 0.4 negative 1
+traced-light settle frames 29
+ok room traced light settle 0.04335008413669035 limit 0.05 negative 0.3669646162983543
+traced-observational peak code change from off { closed: 181, sealed: 0, window: 165, yard: 154 }
+ok room traced sealed room 0 limit 1 negative 165
+ok room traced enclosed room missing 0 limit 0 negative 1
+ok room traced yard missing 0 limit 0 negative 1
+sun full reference [ 1.399233659174587, 0.13992336591746243, 0.06121647258888513 ] measured [ 1.0940656862274167, 0.10940090750316733, 0.04786436652688006 ]
+ok sun full convergence 0.0065221457893738745 limit 0.01 negative 1
+ok sun full energy 0.21809693755863577 limit 0.3 negative 1
+ok sun full chromaticity 0.000006207942040569125 limit 0.03 negative 1.1823789930975412
+sun mid reference [ 1.2757616983874736, 0.12757616983875045, 0.0558145743044514 ] measured [ 1.182229601504354, 0.11822902563569364, 0.051720001475223334 ]
+ok sun mid convergence 0.00021698532019805513 limit 0.01 negative 1
+ok sun mid energy 0.07331432491923942 limit 0.3 negative 1
+ok sun mid chromaticity 0.000005219161884953029 limit 0.03 negative 1.1823750638016122
+sun near reference [ 1.8080206496461493, 0.1808020649645937, 0.0791009034220116 ] measured [ 0.9687134329687939, 0.09686677787786784, 0.042380214006975954 ]
+near deficit 0.46421356480377374 64 vs 128 0.016530474359900946 128 vs 256 0.003577972845317494 deficit vs 256 0.4622965354877522
+spot reference [ 0.08191489658802693, 0.7508865520569579, 1.1195035867029601 ] measured [ 0.07999788073149532, 0.7333523866656141, 1.0932743686721695 ]
+ok spot convergence 0.00005138256980124919 limit 0.01 negative 1
+ok spot energy 0.02340513101917154 limit 0.4 negative 1
+point reference [ 0.03132392676245717, 0.28713599532254536, 0.42809366575356994 ] measured [ 0.031681399129393245, 0.2844438660965089, 0.423503920377897 ]
+ok point convergence 0.00005048631418292652 limit 0.01 negative 1
+ok point energy 0.010326850692122906 limit 0.4 negative 1
+panel reference [ 1.2430580338153934, 0.6215290169076967, 0.2486116067630997 ] measured [ 1.236889406721667, 0.6184447033608335, 0.2473622284791509 ]
+ok panel convergence 0.000029732736934204926 limit 0.01 negative 1
+ok panel energy 0.00496442534330871 limit 0.4 negative 1
+ok 4x 0.00496442534330871 limit 0.4 negative 1
+rooms reference [ 0.5646764086724911, 0.05646764086725035, 0.024704592879420645 ] measured [ 0.5590890385887687, 0.05590812121561774, 0.024460292183869716 ]
+ok rooms convergence 0.00007625930176672209 limit 0.01 negative 1
+ok rooms energy 0.00989494346116944 limit 0.4 negative 1
+ok sealed reference 0 limit 0 negative 0.5680302438125218
+ok leak 0 limit 0.02 negative 0.3450782543178255
+legacy leak 0.15578217797525415 lit [ 1.0450987628567099, 0.10456627551553171, 0.04573901723138574 ]
+ok static sigma 0.5 limit 1.5 negative 71
+ok trail 0 limit 3 negative 142
+ok offscreen step mid (99 receivers, frame 9) 2 limit 4 negative 156
+RETIRED supplied panels offscreen step full (420 receivers, frame 3) 64 limit 4 negative 156 original failure 64 codes at frame 3. Migrate to Effects::diffuseLight with scene geometry.
+ok target 0 limit 0 negative 148
+ok single AO factor 0.00106395914396884 limit 0.005 negative 0.029296875
+1x floor red (neither, bounce, reflection, both, no proxy, cold) [ 0, 143.1764705882353, 77, 152.30065359477123, 77, 143.1764705882353 ]
+ok 1x bounce deficit -45.300653594771234 limit 0 negative 30
+ok 1x reflection deficit -8.12418300653593 limit 0 negative 1
+4x floor red (neither, bounce, reflection, both, no proxy, cold) [ 0, 143.1764705882353, 77, 152.30065359477123, 77, 143.1764705882353 ]
+ok 4x bounce deficit -45.300653594771234 limit 0 negative 30
+ok 4x reflection deficit -8.12418300653593 limit 0 negative 1
