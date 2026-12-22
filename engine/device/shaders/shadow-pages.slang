@@ -103,9 +103,10 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
     uint2 base=uint2(floor(pixel))-2u;
     // A gather is ordered bottom-left, bottom-right, top-right, top-left.
     // Taper the search to zero where the integer anchor advances.
-    float4 gaps[9];
+    // The second loop needs only which samples are lit. One bit each keeps 36 floats out of the
+    // registers, which every receiver would otherwise pay for.
+    uint low=0u,high=0u;
     float sum=0.,blocked=0.;
-    float4 anyLit=0.;
     [unroll] for(uint j=0;j<3;++j) [unroll] for(uint i=0;i<3;++i) {
         uint2 ij=uint2(i,j)*2u;
         float4 texels=pageGather(base+ij,layer);
@@ -116,14 +117,17 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
         float4 reach=x*slope.x+y*slope.y;
         PAGE_PRECISE float4 reference=refDepth+reach+abs(reach);
         float4 gap=max(0.,texels-saturate(reference));
-        gaps[j*3+i]=gap;
-        anyLit=max(anyLit,step(gap,0.));
+        float4 lit=step(gap,0.);
+        uint bits=dot(uint4(lit),uint4(1,2,4,8));
+        uint at4=(j*3u+i)*4u;
+        if(at4<32u) low|=bits<<at4;
+        else high=bits;
         sum+=dot(wx,gap);
-        blocked+=dot(wx,1.-step(gap,0.));
+        blocked+=dot(wx,1.-lit);
     }
     if(blocked<=0.) return 1.;
-    if(!any(anyLit>0.)) return 0.;
-    float4 centre=step(gaps[4],0.);
+    if((low|high)==0u) return 0.;
+    float4 centre=float4((uint4(low)>>uint4(16,17,18,19))&1u);
     float hard=lerp(lerp(centre.w,centre.z,f.x),lerp(centre.x,centre.y,f.x),f.y);
     float gap=sum/blocked,radius=min(2.5,spread*gap);
     // Once a cascade's shadow has left its caster, a cone hides the texel steps. It needs a
@@ -136,7 +140,9 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
         float4 x=float4(0,1,1,0)+float(i*2u)-2.-f.x;
         float4 y=float4(1,1,0,0)+float(j*2u)-2.-f.y;
         float4 w=saturate((outer-sqrt(x*x+y*y))/ramp);
-        lit+=dot(w,step(gaps[j*3+i],0.));
+        uint at4=(j*3u+i)*4u;
+        uint bits=at4<32u?low>>at4:high;
+        lit+=dot(w,float4((uint4(bits)>>uint4(0,1,2,3))&1u));
         area+=dot(w,float4(1));
     }
     return lerp(hard,lit/max(area,1.e-6),max(away,smoothstep(.25,.95,radius)));
