@@ -43,9 +43,17 @@ static_assert(sizeof(SkinInfluence) == 64);
 // Per-dispatch constants shared by DXIL, WGSL and the CPU reference.
 // The palette buffer holds `joints` current rows, then `joints` prior rows.
 struct SkinProfile {
-    std::uint32_t count{}, joints{}, motion{}, reserved{};
+    std::uint32_t count{}, joints{};
+    std::uint32_t motion{}; // 1 packs motion. A device adds 2 to read its last output.
+    std::uint32_t first{};  // First vertex of this dispatch, from the start of the tail.
 };
 static_assert(sizeof(SkinProfile) == 16);
+
+// Neighbouring vertices to pose, from the start of the tail.
+struct SkinRun {
+    std::uint32_t first{}, count{};
+    bool operator==(const SkinRun&) const = default;
+};
 
 // Rest/influence payload for the deformation tail of one scene, plus mutable
 // per-actor palettes. Pipelines borrow this object through Quality::skinning
@@ -167,6 +175,23 @@ class Skinning {
         cast[actor].born = ++layout_;
         return true;
     }
+    // Stop or continue posing an actor. Pass false while no draw shows it, for example for a
+    // hidden copy or a level of detail that is not in use. The device then skips its vertices,
+    // which keep the last pose they had. Every actor starts shown. Pass true before its draws
+    // appear again: the next frame poses it without motion, as after restart(). False for no
+    // actor.
+    bool show(std::size_t actor, bool shown = true) {
+        if (!alive(actor))
+            return false;
+        auto& a = cast[actor];
+        if (a.shown == shown)
+            return true;
+        a.shown = shown;
+        ++layout_;
+        if (shown)
+            a.born = layout_;
+        return true;
+    }
     // After the tail moved or grew in the scene. Actors keep their place relative to the
     // start of the tail, so moving the whole tail up to make room for static meshes needs
     // nothing else. add() calls it. Throws when live actors no longer fit.
@@ -215,6 +240,7 @@ class Skinning {
     // Actor numbers in use lie below this. With add() and remove() some may be free.
     [[nodiscard]] std::size_t actors() const { return cast.size(); }
     [[nodiscard]] bool alive(std::size_t actor) const { return actor < cast.size() && cast[actor].alive; }
+    [[nodiscard]] bool shown(std::size_t actor) const { return alive(actor) && cast[actor].shown; }
     [[nodiscard]] bool editable() const { return editable_; }
     [[nodiscard]] std::uint32_t firstVertex() const { return firstVertex_; }
     [[nodiscard]] std::size_t vertices() const { return rest_.size(); }
@@ -245,6 +271,28 @@ class Skinning {
             if (change.layout > since)
                 emit(change.first, change.count);
         return true;
+    }
+    // The vertices to pose, in order: the whole tail, or what the shown actors own as soon as
+    // one is hidden. Neighbours are joined. Replaces the contents of `out`.
+    void runs(std::vector<SkinRun>& out) const {
+        out.clear();
+        if (std::ranges::none_of(cast, [](const Actor& a) { return a.alive && !a.shown; })) {
+            if (!rest_.empty())
+                out.push_back({0, static_cast<std::uint32_t>(rest_.size())});
+            return;
+        }
+        for (const auto& a : cast)
+            if (a.alive && a.shown)
+                out.push_back({a.first, a.count});
+        std::ranges::sort(out, {}, &SkinRun::first);
+        std::size_t last = 0;
+        for (std::size_t i = 1; i < out.size(); ++i)
+            if (out[last].first + out[last].count == out[i].first)
+                out[last].count += out[i].count;
+            else
+                out[++last] = out[i];
+        if (!out.empty())
+            out.resize(last + 1);
     }
     // Advances only when a palette's bytes change. Devices skip unchanged poses.
     [[nodiscard]] std::uint64_t revision() const { return revision_; }
@@ -390,7 +438,7 @@ class Skinning {
         std::uint32_t first{}, count{}; // Vertices from the start of the tail.
         const void* identity{};
         std::uint64_t born{};
-        bool alive{};
+        bool alive{}, shown{true};
     };
     struct Rows {
         std::uint32_t base, count;
@@ -541,10 +589,11 @@ class Skinning {
 class SkinHistory {
   public:
     struct Plan {
-        bool dispatch = false;          // record the dispatch and vertex copy
+        bool dispatch = false;          // record a dispatch and a vertex copy for each run
         std::span<const float> current; // joints() * JOINT_FLOATS rows
         std::span<const float> prior;   // same size for palette motion, else empty
         bool readPosed = false;         // use the last submitted output position in place of prior rows
+        std::span<const SkinRun> runs;  // what to pose, never empty with dispatch
     };
 
     // Throws std::invalid_argument when `job` does not describe `setup`.
@@ -571,6 +620,9 @@ class SkinHistory {
         // The vertex stream still holds the last committed RGBA result.
         if (settled && !job.motion && setup.revision() == revision && setup.layout() == layout)
             return {};
+        setup.runs(runs);
+        if (runs.empty()) // Everybody is hidden. Whoever is shown again starts without motion.
+            return {};
         setup.pack(next);
         // An actor placed since the last submitted frame has no earlier pose.
         for (std::size_t actor = 0; actor < setup.actors(); ++actor)
@@ -585,10 +637,10 @@ class SkinHistory {
         pendingRevision = setup.revision();
         pendingLayout = setup.layout();
         if (!job.motion)
-            return {true, next, {}};
+            return {true, next, {}, false, runs};
         if (readPosed)
-            return {true, next, {}, true};
-        return {true, next, primed && !reset ? std::span<const float>(last) : std::span<const float>(next)};
+            return {true, next, {}, true, runs};
+        return {true, next, primed && !reset ? std::span<const float>(last) : std::span<const float>(next), false, runs};
     }
 
     // The vertex stream was replaced or its tail moved, for example by a scene edit. The
@@ -611,6 +663,7 @@ class SkinHistory {
     enum class Pending : std::uint8_t { none, still, motion };
     const Skinning* owner{};
     std::vector<float> last, next; // committed pose, planned pose
+    std::vector<SkinRun> runs;
     std::uint64_t revision{}, pendingRevision{}, layout{}, pendingLayout{};
     Pending pending = Pending::none;
     bool primed{}, settled{};

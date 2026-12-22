@@ -5,12 +5,8 @@
 struct SkinProfile {
     uint count;
     uint joints; // current rows at [0, joints), prior rows at [joints, 2*joints)
-    uint motion; // 1 writes previous position and packed RGB8 into COLOR
-#ifdef RETAIN_POSED
-    uint readPosed; // Last submitted vertex stream survives in posed.
-#else
-    uint reserved;
-#endif
+    uint motion; // 1 writes previous position and packed RGB8 into COLOR. 2 more: the last submitted stream survives in posed.
+    uint first;  // where this dispatch starts
 };
 struct Vertex64 {
     float4 positionNormalX;
@@ -69,9 +65,9 @@ float3 unitOr(float3 v, float3 fallback) {
 
 [numthreads(128,1,1)]
 void skinVertices(uint3 thread : SV_DispatchThreadID) {
-    uint i = thread.x;
-    if (i >= skin.count)
+    if (thread.x >= skin.count)
         return;
+    uint i = skin.first + thread.x;
     Vertex64 v = restPose[i];
     Influence f = influences[i];
     Joint m = blend(f, 0);
@@ -90,7 +86,7 @@ void skinVertices(uint3 thread : SV_DispatchThreadID) {
         // Each thread owns one output and reads its old value before writing.
         // This includes morph displacement absent from the current rest stream.
         float3 last;
-        [branch] if (skin.readPosed != 0u)
+        [branch] if ((skin.motion & 2u) != 0u)
             last = posed[i].positionNormalX.xyz;
         else
             last = transformPoint(blend(f, skin.joints), p);

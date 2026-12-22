@@ -458,6 +458,8 @@ Guide: [GPU skeletal skinning](../skinning.md).
 
 **Rig tags.** Because `animation::skinActor` tags the actor with its `Rig` address, `writePose` returns `GpuPose::invalid` for any other rig, even one of the same size.
 
+**Hidden actors.** `Skinning::show(actor, false)` takes an actor out of the list of runs. A run is a stretch of the tail that belongs to neighbouring shown actors, and gets one dispatch and one copy. With nobody hidden the whole tail is one run, as before. A hidden actor's last output goes stale, so when it is shown again that frame computes every actor's earlier position from the palettes, and the returning one starts without motion.
+
 **Following a moved tail.** Actors keep their place relative to the start of the tail.
 
 **Palette uploads.** D3D12 writes the palette buffer of the current fenced frame slot. WebGPU uses ordered queue writes.

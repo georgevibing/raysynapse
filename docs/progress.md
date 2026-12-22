@@ -2,6 +2,21 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Pose only the characters on screen
+
+22 December 2026 · rendering P2.4 · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** GPU skinning no longer poses [actors that no draw shows](skinning.md#skip-actors-nobody-sees). A game calls `Skinning::show(actor, false)` for a hidden copy or an unused level of detail. The Stage does it by itself for hidden copies. Before, every actor in the tail was posed and copied each frame.
+
+| Check | Result |
+|---|---|
+| 24 people with four levels of detail each, about 115,000 triangles a person, 1080p, D3D12 | Skinning 1.01 ms before, 0.08 ms after. Taken from the difference to the same frame without people, median of 100 frames |
+| [`stage-check`](../examples/stage-check/README.md), six modes, copies hidden and shown again, both players | All pass. Still frames match CPU posing exactly |
+| The one moving frame with history in that check | At most one code from CPU posing, in up to 73 pixels on D3D12 |
+| Portable tests | 65 of 65 pass |
+
+**Limits.** The 24-person scene is a private one outside this repository. There is no browser timing and no Mac timing. Hidden actors still upload their joints.
+
 ## Keep characters on the ground in shade
 
 22 December 2026 · rendering P1.1, P2.4 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU

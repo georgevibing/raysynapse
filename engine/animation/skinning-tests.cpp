@@ -414,6 +414,55 @@ void history() {
     require(first.plan(other, other.profile(false), false).dispatch, "Another setup starts fresh");
 }
 
+// Hidden actors are left out of the dispatch and return without motion.
+void hiding() {
+    Fixture f;
+    render::Skinning skinning(f.scene, f.actors());
+    const auto count = [&](std::size_t actor) { return static_cast<std::uint32_t>(skinning.vertices(actor)); };
+    std::vector<render::SkinRun> runs;
+    skinning.runs(runs);
+    require(runs == std::vector<render::SkinRun>{{0, count(0) + count(1)}}, "Everybody is posed in one run");
+    render::SkinHistory history;
+    const auto still = skinning.profile(false), motion = skinning.profile(true);
+    require(history.plan(skinning, motion, false, true).runs.size() == 1, "The first frame poses the whole tail");
+    history.committed();
+
+    const auto layout = skinning.layout();
+    require(skinning.show(0) && skinning.layout() == layout, "Showing a shown actor changes nothing");
+    require(skinning.show(0, false) && !skinning.shown(0) && skinning.shown(1), "Hide the first actor");
+    require(!skinning.show(2, false) && !skinning.shown(2), "No such actor");
+    require(skinning.changes(layout, [](std::uint32_t, std::uint32_t) { require(false, "Hiding sends no vertices"); }),
+            "The change is known");
+    std::vector<glm::mat4> pose(3, glm::mat4(1));
+    pose[1] = translation({0, .5f, 0});
+    require(skinning.setPalette(0, pose), "A hidden actor still takes a pose");
+    auto plan = history.plan(skinning, motion, false, true);
+    require(plan.dispatch && plan.readPosed && std::ranges::equal(plan.runs, std::vector<render::SkinRun>{{count(0), count(1)}}),
+            "Only the second actor is posed, from its own last output");
+    history.committed();
+
+    // Whoever comes back has no usable output and no motion.
+    pose[1] = translation({0, 1, 0});
+    require(skinning.setPalette(0, pose) && skinning.show(0), "Move and show it again");
+    plan = history.plan(skinning, motion, false, true);
+    const auto rows = skinning.joints(0) * render::Skinning::JOINT_FLOATS;
+    require(plan.dispatch && !plan.readPosed && plan.runs.size() == 1 && plan.runs[0].count == skinning.vertices() &&
+                same(plan.prior.first(rows), plan.current.first(rows)),
+            "A shown actor starts without motion");
+    history.committed();
+
+    // Nobody to pose: nothing to record, and the next pose is not lost.
+    require(skinning.show(0, false) && skinning.show(1, false), "Hide everybody");
+    require(!history.plan(skinning, motion, false, true).dispatch, "Nothing to pose");
+    history.committed();
+    require(skinning.show(1), "Show the second actor");
+    plan = history.plan(skinning, still, false, true);
+    require(plan.dispatch && plan.runs.size() == 1 && plan.runs[0].first == count(0), "The second actor alone");
+    history.committed();
+    require(!history.plan(skinning, still, false, true).dispatch, "An unchanged still pose is kept");
+    history.committed();
+}
+
 // High dynamic range affine terms whose translation cancels a large rotated term.
 void cancellation() {
     render::Scene scene;
@@ -612,6 +661,7 @@ int main() try {
     identity();
     history();
     growth();
+    hiding();
     cancellation();
     std::puts("skinning tests passed");
     return 0;
