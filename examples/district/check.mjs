@@ -27,8 +27,7 @@ const STATUS = { x: 0, y: 70, w: WIDTH, h: 44 };
 const BODY = { x: 610, y: 510, w: 60, h: 60 };
 // GPU and CPU posing compute the same vertices with different arithmetic. A pixel counts as
 // different past one colour level, and a triangle edge may land one pixel over in a few places.
-// Medium draws the scene at 67% a side, so there one scene pixel covers 2.25 pixels of the frame.
-const POSING_LEVELS = 1, POSING_PIXELS = POSED.map((frame) => (frame === 215 ? 18 : 8));
+const POSING_LEVELS = 1, POSING_PIXELS = 8;
 
 let browser, port, server;
 async function open() {
@@ -141,7 +140,7 @@ try {
   assert(differing('main.png', 'monitor.png', (x, y) => inside(INSET, x, y)) > 1000, 'The single views were not single');
   // Shadows and motion with GPU posing must match CPU posing, which sends finished vertices.
   const posing = POSED.map((frame) => differing(`${frame}.png`, `${frame}-cpu.png`, (x, y) => !inside(STATUS, x, y), POSING_LEVELS));
-  assert(posing.every((pixels, i) => pixels <= POSING_PIXELS[i]), `GPU and CPU posing differ in ${posing} pixels of four frames`);
+  assert(Math.max(...posing) <= POSING_PIXELS, `GPU and CPU posing differ in ${posing} pixels of four frames`);
   console.log(`frames passed: clothes changed the robot by ${clothes.toFixed(0)} levels, each view alone matches, ` +
     `GPU and CPU posing differ in ${posing.join(', ')} pixels of ${WIDTH * HEIGHT}`);
 

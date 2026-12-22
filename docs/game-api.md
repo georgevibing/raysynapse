@@ -88,7 +88,7 @@ For example, reserving both `Quality::atmosphere` and `Quality::screenReflection
 
 ### Prepared tier costs
 
-The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure, run pyramid bloom and [rebuild fine detail](lighting-motion.md). High also draws [reflections](reflections.md) on glossy surfaces. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Its Low draws two thirds of each main dimension and enlarges it. Medium draws 67% and rebuilds the full size, without bloom. High draws every pixel with pyramid bloom. Both games leave the experimental fog and contact shade passes off.
+The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure, run pyramid bloom and [rebuild fine detail](lighting-motion.md). High also draws [reflections](reflections.md) on glossy surfaces. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Its Low draws two thirds of each main dimension and enlarges it. Medium and High draw every pixel and rebuild fine detail. High adds pyramid bloom. Both games leave the experimental fog and contact shade passes off.
 
 The programs of every tier are ready at startup. Only the chosen tier's views, histories, reflection images and shadow pages are in memory. This table gives `Pipeline::rasterStorage().total()` in MB in a browser window of 1920 × 1080 at pixel ratio 1, where Low draws 1280 × 720.
 

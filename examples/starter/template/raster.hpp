@@ -192,6 +192,10 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
     fx.disableLobes = pipeline.hasLobes() && host::preset == host::Preset::low;
     fx.extent = 12;
     fx.bias = .01f;
+    // The sun's width in the shadow pages is penumbra over the side of the one sun map, whichever
+    // size that map has. Keep the width the last level's map gives.
+    if (cascades())
+        fx.penumbra *= float(pipeline.rasterProfile().shadowResolution) / float(levels[2].shadowMap);
     fx.indirect = fx.bounceRadius = 0;
     fx.samples = 1;
     fx.environmentScale = .6f;

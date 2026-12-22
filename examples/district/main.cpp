@@ -53,7 +53,7 @@ struct Level {
     gpu::TemporalHistory history = gpu::TemporalHistory::automatic;
 };
 constexpr Level levels[]{{"low", 2, 3, 2, 0},
-                         {"medium", 1, 1, 2, 0, gpu::TemporalScale::percent67, gpu::TemporalHistory::output},
+                         {"medium", 1, 1, 2, 0, gpu::TemporalScale::native, gpu::TemporalHistory::output},
                          {"high", 1, 1, 4, .06f, gpu::TemporalScale::native, gpu::TemporalHistory::automatic}};
 
 // DISTRICT=cpu,burst in the environment, or ?district=cpu,burst in the browser.
@@ -646,6 +646,9 @@ class District final : public host::Game {
         effects.center = position;
         effects.extent = 40;
         effects.bias = .01f;
+        // The sun's width in the pages is penumbra over the side of the one sun map. Keep the width
+        // that a 2048 map gives when the map is smaller.
+        effects.penumbra *= float(pipeline->rasterProfile().shadowResolution) / 2048.f;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         if (bounce) {
             effects.indirect = 1;
