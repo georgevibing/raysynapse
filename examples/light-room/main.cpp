@@ -85,6 +85,7 @@ class LightRoom final : public host::Game {
     void state(host::StateWriter& out) const override {
         const auto active = pipeline->diffuseLight();
         out.text("diffuseLight", active == gpu::DiffuseTechnique::rayTraced ? "rayTraced"
+                                 : active == gpu::DiffuseTechnique::probes ? "probes"
                                  : active == gpu::DiffuseTechnique::surface ? "surface" : "off");
         out.text("requested", light == Light::automatic ? "automatic" : light == Light::enhanced ? "enhanced"
                               : light == Light::shared ? "shared" : light == Light::low ? "low" : "off");
@@ -135,7 +136,7 @@ class LightRoom final : public host::Game {
         if (input.pressed(Key::digit1)) light = Light::off;
         if (input.pressed(Key::digit2)) light = Light::shared;
         if (input.pressed(Key::digit3)) light = Light::automatic;
-        if (input.pressed(Key::digit6)) light = Light::enhanced;
+        if (input.pressed(Key::digit6)) light = light == Light::enhanced ? Light::probes : Light::enhanced;
         if (input.pressed(Key::enter)) bloom = !bloom;
         block.update(world.stage, input.pressed(Key::space), seconds);
         emitter.update(world.stage, input.pressed(Key::digit4) || (flick && move.x < -.9f), seconds);

@@ -797,7 +797,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
                             const Effects& effects) const {
     detail::validateResolve(customResolve, effects);
     detail::frameOptions(preparedOptions, effects, bool(shadowOptions.directional)).check();
-    if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::enhanced)
+    if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::probes)
         throw std::invalid_argument("Unknown Effects::diffuseLight technique");
     if (effects.diffuseSamples != 4 && effects.diffuseSamples != 8 && effects.diffuseSamples != 16)
         throw std::invalid_argument("Effects::diffuseSamples must be 4, 8 or 16");

@@ -78,18 +78,21 @@ struct Images {
             shots.push_back({prefix + "front", mode});
             if (mode == Mode::low)
                 continue;
+            // Probes follow a change over some frames, which the settle limits measure. Give them the
+            // still shots' warmup before each pose that the reference shows at rest.
+            const unsigned rest = mode == Mode::probes ? 60 : 0;
             for (int c = 0; c < 3; ++c) {
                 const auto suffix = "-" + std::to_string(c);
-                shots.push_back({prefix + "front" + suffix, mode, View::front, c});
+                shots.push_back({prefix + "front" + suffix, mode, View::front, c, 0, rest});
                 if (mode == Mode::off)
                     continue;
-                shots.push_back({prefix + "doorway" + suffix, mode, View::doorway, c});
-                shots.push_back({prefix + "removed" + suffix, mode, View::removed, c});
+                shots.push_back({prefix + "doorway" + suffix, mode, View::doorway, c, 0, rest});
+                shots.push_back({prefix + "removed" + suffix, mode, View::removed, c, 0, rest});
                 // Each channel repeats exactly the same motion from the initial pose.
                 for (auto view : {View::block, View::light}) {
                     const auto edit = prefix + (view == View::block ? "block-" : "light-");
                     for (unsigned tick = 0; tick <= 90; ++tick)
-                        shots.push_back({edit + std::to_string(tick) + suffix, mode, view, c, tick});
+                        shots.push_back({edit + std::to_string(tick) + suffix, mode, view, c, tick, tick ? 0 : rest});
                 }
             }
             if (mode != Mode::off) {
@@ -110,13 +113,13 @@ struct Images {
             throw std::logic_error("Expected the same divider triangles in one draw instead of three");
         shots.push_back({"room-shared-merged-0", Mode::shared, View::merged, 0});
         shots.push_back({"room-shared-sealed-0", Mode::shared, View::sealed, 0});
-        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced}) {
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced, Mode::probes}) {
             const std::string prefix = std::string("room-") + name(mode) + "-";
             shots.push_back({prefix + "closed", mode, View::inside});
             shots.push_back({prefix + "sealed", mode, View::sealed});
             shots.push_back({prefix + "window", mode, View::window});
         }
-        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced})
+        for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced, Mode::probes})
             shots.push_back({std::string("room-") + name(mode) + "-yard", mode, View::yard});
     }
 
@@ -175,7 +178,8 @@ struct Images {
         for (unsigned i = 0; i <= shot.warm; ++i)
             pipeline->draw(view, light, fx);
         const auto technique = pipeline->diffuseLight();
-        const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off : gpu::DiffuseTechnique::surface;
+        const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off
+                              : shot.mode == Mode::probes ? gpu::DiffuseTechnique::probes : gpu::DiffuseTechnique::surface;
         if (technique != expected && !(shot.mode == Mode::enhanced && technique == gpu::DiffuseTechnique::rayTraced))
             throw std::runtime_error("Unexpected technique in " + shot.file);
         return active(*pipeline);

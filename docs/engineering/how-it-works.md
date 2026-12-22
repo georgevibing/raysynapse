@@ -1301,6 +1301,19 @@ The [hardware proof](../../engine/device/d3d12/cache-proof.cpp) builds real grap
 
 Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per area source and 32 hemisphere rays for each full cell update. Low uses its fixed counts. Above 64 active draws the renderer uses six directional samples per resident draw, each with a single site. On sparse meshes the sites come from actual triangles. A short ray through the centre of a railing or ring can miss every bar. Non-box mesh lights use two triangle samples weighted by area. The default then uses eight hemisphere rays per site. This can leave broad changes in brightness across a whole material. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control this grid.
 
+### Probes
+
+`DiffuseLight::probes` keeps four nested boxes of 16 × 8 × 16 probes centred on the camera, 0.75, 1.5, 3 and 6 m apart. One level updates per frame: the nearest every second frame, the farthest every eighth.
+
+1. **Look.** A probe always looks in the same 256 directions, the texels of a 16 × 16 octahedral map, and renews 32 of them per update. It stores the plane each ray met and the light that came back. Fixed directions give a still picture in a still scene. The light at a hit includes the sun, the point light, four local lights and the field's own previous answer, which carries further bounces. Mesh lights are sampled directly.
+2. **Move away from trouble.** A new probe inside a solid or too close to a surface steps out, at most four times. It counts only after it has looked in every direction once.
+3. **Shade.** A surface blends the eight probes around it. Four stored planes decide how much of the surface each probe sees, so light does not pass a thin wall. Mean light and three slopes per colour pass through a [nonlinear reconstruction](https://grahamhazel.com/blog/2017/12/22/converting-sh-radiance-to-irradiance/). If a level sees too little, the next one fills in.
+4. **Keep pace and rest.** When the main lights jump by a quarter, every level updates each frame for 24 frames. After 400 updates without a change nearby, updates stop.
+
+The design follows [dynamic probes with visibility](https://jcgt.org/published/0008/02/01/) and their [production study](https://jcgt.org/published/0010/02/01/). Storing planes instead of mean distances is our change: mean distances leaked at the foot of a 6 cm wall.
+
+### The surface grid's cost
+
 In the light room at 1920 × 1080 High with temporal scale off, the RTX 4090 used 17,039,360 working bytes on both players. With eight samples, the largest added GPU median across three trials was 0.39 ms still and 0.69 ms moving on Windows, 0.29 and 0.85 ms in Chromium. A fresh process took 1.51 s and 2.44 s respectively to complete the first shared frame. Keep the loading screen until that frame is ready.
 
 Large levels can cost more even with reduced coverage. Windows DXR was faster on the GPU in Meridian, but added 118 MB of process memory against 96 MB in the room. Keep automatic on the shared path. See the [room and level results](../progress.md#indirect-light-at-level-scale) and [measurement plan](indirect-light-plan.md).

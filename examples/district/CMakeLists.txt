@@ -60,6 +60,7 @@ engine_stage_indirect_light(district) # DISTRICT=bounce, combinable with wet.
 engine_stage_bloom(district) # Quality::bloomPyramid.
 engine_stage_hud(district)
 engine_stage_skinning(district)
+engine_stage_diffuse_grid(district) # DISTRICT=probes. Last: it covers every camera above.
 
 # Content is made by the build: city blocks, and the starter's robot with texture coordinates.
 find_program(DISTRICT_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

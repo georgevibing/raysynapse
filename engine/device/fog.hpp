@@ -287,6 +287,33 @@ inline glm::vec3 environmentMean(const materials::Environment& e) {
         }
     return weights > 0 ? glm::vec3(sum / weights) : glm::vec3(0);
 }
+// Irradiance over pi from the environment as a mean and one slope for each axis.
+inline std::array<glm::vec3, 4> environmentLobes(const materials::Environment& e) {
+    const auto s = materials::ibl::tileSize(e.width, e.height);
+    if (e.rgba16f.size() < std::size_t(e.width) * e.height * 4)
+        throw std::invalid_argument("Quality::environment has fewer texels than its size");
+    std::array<glm::vec3, 4> sum{};
+    float weights = 0;
+    for (unsigned y = 1; y + 1 < s; ++y)
+        for (unsigned x = 1; x + 1 < s; ++x) {
+            const glm::vec2 p = (glm::vec2(x, y) - .5f) * 2.f / float(s - 2) - 1.f;
+            glm::vec3 d(p.x, 1 - std::abs(p.x) - std::abs(p.y), p.y);
+            if (d.y < 0)
+                d = {(1 - std::abs(p.y)) * (p.x < 0 ? -1.f : 1.f), d.y, (1 - std::abs(p.x)) * (p.y < 0 ? -1.f : 1.f)};
+            const float w = 1 / std::pow(glm::dot(d, d), 1.5f); // The octahedron's solid angle.
+            d = glm::normalize(d);
+            const auto at = materials::ibl::channel(s, 10, x, y);
+            const auto light = w * glm::vec3(glm::unpackHalf1x16(e.rgba16f[at]), glm::unpackHalf1x16(e.rgba16f[at + 1]),
+                                             glm::unpackHalf1x16(e.rgba16f[at + 2]));
+            sum[0] += light;
+            for (int k = 0; k < 3; ++k)
+                sum[k + 1] += 3 * d[k] * light;
+            weights += w;
+        }
+    for (auto& v : sum)
+        v /= weights;
+    return sum;
+}
 // Bytes of one view's volume: an RGBA16F value per froxel.
 inline std::uint64_t fogVolumeBytes(glm::uvec3 grid) {
     return std::uint64_t(grid.x) * grid.y * grid.z * 8;

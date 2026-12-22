@@ -257,7 +257,7 @@ float reflectConfidence(float value,Surface s,out bool current) {
     return current ? min(1.,magnitude-2.) : magnitude;
 }
 #endif
-#if defined(REFLECT) || defined(BAKED_LIGHT)
+#if defined(REFLECT) || defined(BAKED_LIGHT) || defined(DIFFUSE_GRID)
 // Split-sum weight of the base lobe without an environment table (Karis 2014).
 float3 reflectWeight(float3 f0,float rough,float nv) {
     const float4 c0=float4(-1,-.0275,-.572,.022);
@@ -620,6 +620,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef BAKED_LIGHT
     diffuse*=baked.sky;
 #endif
+#ifdef DIFFUSE_GRID
+    // Probes know how much of the distant light reaches this place, and what others return.
+    bool useField=fieldOn();
+    FieldLight field;
+    field.bounce=0.;
+    field.sky=1.;
+    [branch] if(useField) field=fieldLight(uint(-frame.bounce.w),i.position,s.n,v);
+    diffuse*=field.sky;
+#endif
 #ifdef JOINT_FILTER
     if(useGrid) diffuse=0;
 #endif
@@ -740,7 +749,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             diffuse+=frame.bounce.x*patchLight(i.position,s.n);
         else {
 #elif defined(DIFFUSE_GRID)
-        [branch] if(frame.bounce.w<0.)
+        [branch] if(useField) diffuse+=frame.bounce.x*field.bounce*s.ao;
+        else [branch] if(frame.bounce.w<0.)
             diffuse+=frame.bounce.x*diffuseGrid(i.id,i.position,s.n);
         else {
 #endif
@@ -782,6 +792,13 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         exposedBounce*=occluded;
     }
+#ifdef DIFFUSE_GRID
+    [branch] if(useField) {
+        field.bounce*=frame.bounce.x*s.ao*occluded;
+        occluded*=field.sky;
+        nearBody=true;
+    }
+#endif
 #endif
 #ifdef LOBES
     float lobeView=max(dot(s.n,v),.001);
@@ -860,6 +877,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     #define ANY_OCCLUSION (nearBody || frame.occlusion.x>0.)
 #else
     #define ANY_OCCLUSION nearBody
+#endif
+#ifdef DIFFUSE_GRID
+    // The bounce also shines on metal and gloss, like a uniform surrounding.
+    [branch] if(useField) {
+        float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
+        float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
+        float3 glow=field.bounce*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)));
+#ifdef REFLECT
+        glow*=1.-saturate(traced.a);
+#endif
+        light+=glow;
+    }
 #endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && ANY_OCCLUSION && APPLY_OCCLUSION)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*occluded;

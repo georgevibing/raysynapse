@@ -140,7 +140,7 @@ int main() try {
                 throw;
         }
     }
-    for (auto mode : {DiffuseLight::low, DiffuseLight::shared, DiffuseLight::automatic}) {
+    for (auto mode : {DiffuseLight::low, DiffuseLight::shared, DiffuseLight::automatic, DiffuseLight::probes}) {
         fx.diffuseLight = mode;
         frameOptions(rasterOptions({.photometric = true, .diffuseGrid = true}), fx, false).check();
     }

@@ -51,14 +51,21 @@ Read these values after a successful draw. For several cameras, read them after 
 | `gpu::DiffuseLight` request | What the player uses |
 |---|---|
 | `off` | Default. The previous sun gather can still run. Set `fx.indirect = 0` for a comparison without either return. |
-| `shared` | `surface` on both players. Start here for a repeatable comparison. |
+| `probes` | `probes` on both players. Start here for a level with streets, rooms and moving characters. Points in space around the camera, 0.75 m apart nearby, collect bounce light and the share of the sky each place can see. |
+| `shared` | `surface` on both players. Finer contact in one small room. Start there for a repeatable comparison. |
 | `automatic` | Also `surface` on both players. It keeps Windows and WebGPU on the same path. |
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
 | `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
 
 For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Setting the strength to zero at runtime retains the reserved buffers and shader variants. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
 
-Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low uses fixed counts. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control the surface grid.
+Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control the surface grid.
+
+### Light a level with probes
+
+Keep the reservation and staging above. Set `fx.diffuseLight = engine::gpu::DiffuseLight::probes;` and leave `fx.indirect` at 1. In the [light room](../examples/light-room/README.md) press **6**. In [District](../examples/district/README.md) set `DISTRICT=probes`. Look at a street in shadow: it picks up warm light from the sunlit side, and a covered place gets less sky.
+
+Probes also shade `Lighting::ambient` and the environment, so an alley or a room darkens without a bake. One field serves every view and follows the largest one. After 400 frames without a change nearby the updates stop until something moves.
 
 ### Follow a moving receiver
 
@@ -123,7 +130,7 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 ## Cost
 
-The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
+The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
 
 [Colour history](lighting-motion.md#cost) costs extra. The receiver cache is gone. An explicit DXR request can still prepare a hierarchy on first use. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
@@ -132,6 +139,8 @@ The grid reservation adds 4 MiB for surface data and 12 MiB for triangle trees a
 Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active draw. Count every panel with albedo or emission as a source, even in darkness. Include black dividers in the last count. At grid 4, four sources alone fit, or one source with 15 dividers.
 
 ## Limits
+
+**Probes miss small contact.** A ball or a table leg casts no soft shadow from bounce light or from a glowing panel, because the probes stand 0.75 m apart. Add [ambient occlusion](ambient-occlusion.md) for some contact shade, or use `shared` in one small room. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 

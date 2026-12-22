@@ -66,6 +66,7 @@ constexpr Level levels[]{{"low", 2, 3, 2, 0},
 //   dusk     A low orange sun and a darker sky.
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
 //   wet      Wet streets (roughness 0.25) that reflect the robots and blocks. See docs/reflections.md.
+//   probes   Bounce light and sky from a field of probes around the camera. Not with bounce.
 //   shade    Soft shade under the robots, also where a building keeps the sun out. See docs/body-shade.md.
 std::string options() {
 #ifdef __EMSCRIPTEN__
@@ -220,7 +221,7 @@ class District final : public host::Game {
     const bool bounce = asked.contains("bounce"), lit = bounce || asked.contains("lamp");
     const bool pinned = asked.contains("manual");
     const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog"), wet = asked.contains("wet"),
-               shaded = asked.contains("shade");
+               shaded = asked.contains("shade"), probes = !bounce && asked.contains("probes");
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
@@ -468,6 +469,7 @@ class District final : public host::Game {
         quality.sunDistance = 90;
         quality.pageSize = 1024;
         quality.indirectSurfaces = bounce;
+        quality.diffuseGrid = probes;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         for (const auto& entry : levels) // Prepare the programs of every level. select() keeps one level's images.
             if (quality.temporalScale == gpu::TemporalScale::off)
@@ -654,6 +656,10 @@ class District final : public host::Game {
             effects.indirect = 1;
             effects.bounceRadius = 9;
             effects.indirectGrid = level.indirectGrid;
+        }
+        if (probes) {
+            effects.indirect = 1;
+            effects.diffuseLight = gpu::DiffuseLight::probes;
         }
         if (wet)
             effects.reflections = 1; // The defaults of Effects::screenReflections.

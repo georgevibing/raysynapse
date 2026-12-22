@@ -133,6 +133,7 @@ inline const char* active(const gpu::Pipeline& pipeline) {
     case gpu::DiffuseTechnique::off: return "off";
     case gpu::DiffuseTechnique::surface: return "surface";
     case gpu::DiffuseTechnique::rayTraced: return "rayTraced";
+    case gpu::DiffuseTechnique::probes: return "probes";
     default: throw std::runtime_error("Unknown diffuse technique");
     }
 }
@@ -143,8 +144,8 @@ struct Trial {
     bool moving;
     unsigned draws = 0;
 };
-inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low, Mode::enhanced};
-inline constexpr std::array names{"off", "shared", "automatic", "low", "enhanced"};
+inline constexpr std::array modes{Mode::off, Mode::shared, Mode::automatic, Mode::low, Mode::enhanced, Mode::probes};
+inline constexpr std::array names{"off", "shared", "automatic", "low", "enhanced", "probes"};
 inline const char* name(Mode mode) { return names.at(std::size_t(std::ranges::find(modes, mode) - modes.begin())); }
 
 struct Cost {

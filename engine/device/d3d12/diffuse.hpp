@@ -21,7 +21,7 @@ class DiffusePass {
     };
     std::unique_ptr<Hierarchy> hierarchy;
     ComPtr<ID3D12RootSignature> root;
-    Pipeline seed, wide, trace, step, back, filter;
+    Pipeline seed, wide, trace, step, back, filter, field;
     bool stale = false, declined = false, gap = false;
     DiffuseTechnique resident = DiffuseTechnique::off;
 
@@ -101,6 +101,9 @@ class DiffusePass {
             desc.CS = shader.code();
             program = build(context, desc, "Create diffuse compute pipeline");
         };
+        load(field, "diffuse-field.dxil");
+        if (request == DiffuseLight::probes)
+            return DiffuseTechnique::probes;
         load(filter, "diffuse-filter.dxil");
         load(step, "diffuse-step.dxil");
         load(back, "diffuse-return.dxil");
@@ -128,7 +131,8 @@ class DiffusePass {
 
     void encode(List& list, ID3D12Resource& data, GpuAddress frame, unsigned cells, bool coarse,
                 DiffuseTechnique technique, bool reuse, std::span<const std::uint8_t> masks,
-                std::span<const render::Instance> instances, bool deformed) {
+                std::span<const render::Instance> instances, bool deformed, unsigned probes) {
+        // Probes trace the compute tree. The hierarchy may miss their edits meanwhile.
         const bool query = technique == DiffuseTechnique::rayTraced;
         if (query) {
             auto& h = *hierarchy;
@@ -148,6 +152,19 @@ class DiffusePass {
         list.SetComputeRootUnorderedAccessView(1, data.GetGPUVirtualAddress());
         if (query)
             list.SetComputeRootShaderResourceView(2, hierarchy->rays.address());
+        if (probes) {
+            list.SetPipelineState(field.Get());
+            D3D12_RESOURCE_BARRIER settled{};
+            settled.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            settled.UAV.pResource = &data;
+            for (unsigned pass = 0; pass < probes; ++pass) {
+                if (pass)
+                    list.ResourceBarrier(1, &settled);
+                list.Dispatch(cells, 1, 1);
+            }
+            transition(list, data, write, read);
+            return;
+        }
         const auto dispatch = [&](const Pipeline& program) {
             list.SetPipelineState(program.Get());
             list.Dispatch((cells + 63) / 64, 1, 1);

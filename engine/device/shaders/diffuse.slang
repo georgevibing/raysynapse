@@ -224,6 +224,238 @@ float3 meshIrradiance(uint base,uint self,float3 p,float3 n,uint emitter,uint co
     return emission.xyz*sum;
 }
 
+#ifdef DIFFUSE_FIELD
+// The closest surface with its outward normal. Back is set when the ray meets a surface from
+// behind, or starts inside a closed box.
+uint fieldTrace(uint base,float3 p,float3 d,inout float distance,out float3 normal,out bool back) {
+    normal=-d;
+    back=false;
+    uint hit=miss,visits=0u;
+    float3 worldInv=inverseDirection(d);
+    uint top=diffuseData[base+9u],end=diffuseData[base+4u];
+    [loop] while(top<end && visits<1024u) {
+        ++visits;
+        uint next=diffuseData[top+3u],leaf=diffuseData[top+7u];
+        bool overlap=intersectsNode(top,p,worldInv,distance);
+        top=overlap?top+8u:next;
+        if(!overlap || leaf==0u) continue;
+        uint id=leaf-1u,at=gridShape(base,id),root=diffuseData[at+31u];
+        SurfaceBound b=gridBound(at+28u);
+        float3 o=b.local(p-gridRGB(at)),v=b.local(d),inv=inverseDirection(v);
+        if(root==1u) {
+            float t;
+            if(interval(o,inv,-b.radii(),b.radii(),distance,t)) {
+                float3 lo=(-b.radii()-o)*inv,hi=(b.radii()-o)*inv,entry=min(lo,hi),leave=max(lo,hi);
+                bool within=t<-.001;
+                float gone=min(leave.x,min(leave.y,leave.z));
+                if(within && gone>=distance) continue;
+                distance=within?gone:max(t,0.);
+                hit=id;
+                back=within;
+                uint k=within?(leave.x<=min(leave.y,leave.z)?0u:(leave.y<=leave.z?1u:2u)):
+                              (entry.x>=max(entry.y,entry.z)?0u:(entry.y>=entry.z?1u:2u));
+                float3 local=0.;
+                local[k]=(v[k]>0.)==within?1.:-1.;
+                normal=normalize(b.world(local));
+            }
+            continue;
+        }
+        uint tri=meshIntersection(root,o,v,distance,visits,1024u);
+        if(tri==65534u) break;
+        if(tri!=0u) {
+            hit=id;
+            normal=normalize(b.world(cross(gridRGB(tri+3u),gridRGB(tri+6u))));
+            back=dot(normal,d)>0.;
+        }
+    }
+    return hit;
+}
+static const uint fieldRays=32u;
+// One point on an emitter's broad face. Returns its mean light over the probe's sphere.
+float3 fieldEmitter(uint base,uint emitter,float3 p,float2 xi,out float3 d) {
+    uint at=gridShape(base,emitter),k=diffuseData[at+19u],u=(k+1u)%3u,v=(k+2u)%3u;
+    SurfaceBound b=gridBound(at);
+    float4 emission=gridVector(at+20u);
+    float3 r=b.radii(),offset=0.;
+    float side=dot(p-b.centre.xyz,gridVector(at+4u+4u*k).xyz),projected=abs(side)-r[k];
+    d=float3(0.,1.,0.);
+    if(side*emission.w<0.||projected<=0.) return 0.;
+    offset[k]=side<0.?-1.:1.;
+    offset[u]=2.*xi.x-1.;
+    offset[v]=2.*xi.y-1.;
+    float3 delta=b.centre.xyz+b.world(r*offset)-p;
+    float d2=dot(delta,delta),distance=sqrt(d2);
+    d=delta/max(distance,1.e-6);
+    float area=4.*r[u]*r[v];
+    uint root=diffuseData[at+31u];
+    if(root>2u) {
+        // A small glow in a large part shines with its own area, not with its box.
+        SurfaceBound object=gridBound(at+28u);
+        float2 h=float2(object.radii()[u],object.radii()[v]);
+        area*=saturate(asfloat(diffuseData[root-1u])*(emission.w!=0.?1.:.5)/max(4.*h.x*h.y,1.e-12));
+    }
+    distance-=.0003;
+    uint hit=firstSurface(base,miss,p,d,distance);
+    if(hit!=miss&&hit!=emitter) return 0.;
+    float solid=area*projected/max(d2*sqrt(d2),1.e-9);
+    return emission.xyz*(solid/(12.5663706+2.*solid));
+}
+groupshared float4 fieldSums[fieldRays*4u];
+groupshared float2 fieldShares[fieldRays];
+groupshared float4 fieldHits[fieldRays];
+groupshared float3 fieldEmitted[fieldRays],fieldTowards[fieldRays];
+groupshared float3 fieldWays[fieldRays];
+groupshared uint fieldBacks[fieldRays];
+// Three 9-bit mantissas and a shared exponent.
+uint fieldPack(float3 v) {
+    v=clamp(v,0.,65000.);
+    float top=max(v.x,max(v.y,v.z));
+    if(top<1.e-5) return 0u;
+    int e=clamp(int(floor(log2(top)))+16,0,31);
+    float scale=exp2(float(24-e));
+    uint3 m=min(uint3(v*scale+.5),511u);
+    return m.x|(m.y<<9u)|(m.z<<18u)|(uint(e)<<27u);
+}
+float3 fieldUnpack(uint w) {
+    return float3(float(w&511u),float((w>>9u)&511u),float((w>>18u)&511u))*exp2(float(w>>27u)-24.);
+}
+uint2 halves(float4 v) { return uint2(f32tof16(v.x)|(f32tof16(v.y)<<16u),f32tof16(v.z)|(f32tof16(v.w)<<16u)); }
+[numthreads(fieldRays,1,1)]
+void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
+    uint base=uint(-frame.bounce.w);
+    uint index=diffuseData[base+1u]+group.x,level=index/fieldProbes;
+    int3 wrapped=int3(int(index&15u),int((index>>8u)&7u),int((index>>4u)&15u));
+    int3 origin=fieldOrigin(base,level);
+    int3 cell=origin+((wrapped-origin)&(fieldSize-1));
+    float s=fieldSpacing(base,level);
+    uint slot=fieldSlot(base,level,cell),key=fieldKey(base,cell);
+    // Bits 0 to 15 count the updates and bits 16 to 18 the steps of a new probe.
+    bool known=diffuseData[slot]==key;
+    uint age=known?diffuseData[slot+1u]&65535u:0u,steps=known&&age<64u?(diffuseData[slot+1u]>>16u)&7u:0u;
+    float3 moved=known?fieldStep(slot,s):0.,p=(float3(cell)+fieldShift)*s+moved;
+
+    // Each update renews one ray in every block of 4x2 texels, in an order that spreads them out.
+    static const uint2 turns[8]={uint2(0,0),uint2(2,1),uint2(1,1),uint2(3,0),uint2(2,0),uint2(0,1),uint2(3,1),uint2(1,0)};
+    uint2 texel=uint2((lane&3u)*4u,(lane>>2u)*2u)+turns[(age+level)&7u];
+    uint ray=texel.x+16u*texel.y;
+    float3 d=octahedron((float2(texel)+.5)/16.);
+    float distance=1.e5;
+    float3 n,light=0.;
+    bool back;
+    uint emitters=diffuseData[base+3u];
+    uint id=fieldTrace(base,p,d,distance,n,back);
+    if(id!=miss && !back) {
+        uint at=gridShape(base,id);
+        float3 hit=p+d*distance+n*.003;
+        FieldLight field=fieldLight(base,hit,n,-d);
+        uint sky=diffuseData[base+23u]+4u;
+        float3 distant=gridRGB(sky)+gridRGB(sky+4u)*n.x+gridRGB(sky+8u)*n.y+gridRGB(sky+12u)*n.z;
+        float3 arriving=field.bounce+field.sky*(max(distant,0.)*frame.reserved[0].w+frame.ambientExposure.rgb);
+        float limit=1.e5;
+        if(any(frame.radiance.rgb>0.)&&dot(n,frame.direction.xyz)>0.&&
+           firstSurface(base,miss,hit,frame.direction.xyz,limit)==miss)
+            arriving+=frame.radiance.rgb*(dot(n,frame.direction.xyz)*inversePi);
+        arriving+=pointIrradiance(base,miss,hit,n,float4(frame.pointPosition.xyz,0.),float4(frame.pointIntensity.xyz,.001),0u);
+        [loop] for(uint j=0u;j<diffuseData[base+7u];++j) {
+            uint source=diffuseData[base+32u+j];
+            arriving+=pointIrradiance(base,miss,hit,n,gridVector(source),gridVector(source+4u),source+8u);
+        }
+        light=arriving*gridRGB(at+16u);
+        bool sampled=false;
+        [loop] for(uint k=0u;k<emitters;++k) sampled=sampled||diffuseData[base+12u+k]==id;
+        if(!sampled) light+=gridRGB(at+20u);
+    }
+    fieldEmitted[lane]=0.;
+    fieldTowards[lane]=d;
+    if(emitters!=0u) {
+        // The same points on each emitter every time.
+        uint samples=fieldRays/emitters,which=lane/samples,i=lane%samples;
+        if(which<emitters) {
+            float2 xi=float2((float(i)+.5)/float(samples),frac(float(i)*.61803399+.5/float(samples)));
+            fieldEmitted[lane]=fieldEmitter(base,diffuseData[base+12u+which],p,xi,fieldTowards[lane])/float(samples);
+        }
+    }
+    fieldHits[lane]=float4(light,distance);
+    fieldWays[lane]=d;
+    fieldBacks[lane]=back?1u:0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    float2 facing=octahedral(dot(n,d)>0.?-n:n);
+    uint2 normal=uint2(facing*255.+.5);
+    diffuseData[slot+10u+ray]=id==miss?fieldOpenSky:(f32tof16(distance)|(normal.x<<16u)|(normal.y<<24u));
+    diffuseData[slot+267u+ray]=fieldPack(light);
+    AllMemoryBarrierWithGroupSync();
+
+    // Sum all 256 directions, eight in each lane. A new probe counts only those it has.
+    uint rounds=min(age+1u,8u);
+    float4 sums[4]={float4(0.),float4(0.),float4(0.),float4(0.)};
+    float share=0.;
+    [loop] for(uint part=0u;part<8u;++part) {
+        uint2 at=uint2((lane&3u)*4u,(lane>>2u)*2u)+turns[part];
+        if(((age+level-part)&7u)>=rounds) continue;
+        uint k=at.x+16u*at.y;
+        float2 e=(float2(at)+.5)/8.-1.;
+        float3 raw=float3(e,1.-abs(e.x)-abs(e.y)),way=octahedron((float2(at)+.5)/16.);
+        if(raw.z<0.) raw.xy=(1.-abs(raw.yx))*select(raw.xy>=0.,float2(1.),float2(-1.));
+        float w=pow(dot(raw,raw),-1.5);
+        float4 value=w*float4(fieldUnpack(diffuseData[slot+267u+k]),diffuseData[slot+10u+k]==fieldOpenSky?1.:0.);
+        sums[0]+=value;
+        sums[1]+=value*way.x;
+        sums[2]+=value*way.y;
+        sums[3]+=value*way.z;
+        share+=w;
+    }
+    [unroll] for(uint m=0u;m<4u;++m) fieldSums[4u*lane+m]=sums[m];
+    fieldShares[lane]=float2(share,0.);
+    GroupMemoryBarrierWithGroupSync();
+    if(lane!=0u) return;
+    float3 mean=0.,x=0.,y=0.,w=0.;
+    float4 open=0.;
+    float whole=0.;
+    uint backs=0u,nearest=0u,out=0u;
+    float close=1.e5,exit=1.e5;
+    [loop] for(uint i=0u;i<fieldRays;++i) {
+        float4 a=fieldSums[4u*i],b=fieldSums[4u*i+1u],c=fieldSums[4u*i+2u],e=fieldSums[4u*i+3u];
+        mean+=a.rgb; x+=b.rgb; y+=c.rgb; w+=e.rgb;
+        open+=float4(a.a,b.a,c.a,e.a);
+        whole+=fieldShares[i].x;
+        backs+=fieldBacks[i];
+        if(fieldBacks[i]!=0u) { if(fieldHits[i].w<exit) { exit=fieldHits[i].w; out=i; } }
+        else if(fieldHits[i].w<close) { close=fieldHits[i].w; nearest=i; }
+    }
+    whole=1./max(whole,1.e-6);
+    mean*=whole; x*=whole; y*=whole; w*=whole; open*=whole;
+    [loop] for(uint j=0u;j<fieldRays;++j) {
+        mean+=fieldEmitted[j];
+        x+=fieldEmitted[j]*fieldTowards[j].x;
+        y+=fieldEmitted[j]*fieldTowards[j].y;
+        w+=fieldEmitted[j]*fieldTowards[j].z;
+    }
+    uint2 h0=halves(float4(mean,x.x)),h1=halves(float4(x.yz,y.xy)),h2=halves(float4(y.z,w)),h3=halves(open);
+    diffuseData[slot]=key;
+    // Step out of a solid through its nearest side, or away from a surface that is too close.
+    bool solid=backs>fieldRays/4u;
+    float3 next=moved;
+    if(solid) next+=fieldWays[out]*(exit+.1*s);
+    else if(close<.1*s) next-=fieldWays[nearest]*(.1*s-close);
+    bool step=steps<4u&&(solid||age<8u)&&all(abs(next)<.45*s)&&any(next!=moved);
+    if(!step) next=moved;
+    uint3 code=uint3(next*(1024./s)+512.5);
+    diffuseData[slot+266u]=code.x|(code.y<<10u)|(code.z<<20u);
+    // From its new place it has seen nothing yet.
+    if(step) { diffuseData[slot+1u]=(steps+1u)<<16u; return; }
+    diffuseData[slot+2u]=h0.x;
+    diffuseData[slot+3u]=h0.y;
+    diffuseData[slot+4u]=h1.x;
+    diffuseData[slot+5u]=h1.y;
+    diffuseData[slot+6u]=h2.x;
+    diffuseData[slot+7u]=h2.y;
+    diffuseData[slot+8u]=h3.x;
+    diffuseData[slot+9u]=h3.y;
+    diffuseData[slot+1u]=(age<65535u?age+1u:65528u)|(steps<<16u)|(solid?1u<<31u:0u);
+}
+#endif
+
 // A sparse region has few cells but deep trees. Assign a whole group
 // to one site so its light and hemisphere rays can run concurrently.
 #ifdef DIFFUSE_WIDE

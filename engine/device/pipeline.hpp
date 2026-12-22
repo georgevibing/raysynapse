@@ -114,8 +114,10 @@ enum class Tracing { raster, automatic, required };
 enum class ShadowTechnique { raster, rayTraced };
 // Scene-derived diffuse lighting, independent of the legacy full ray camera.
 // Automatic stays on the shared path. Enhanced opts into experimental inline queries.
-enum class DiffuseLight { off, low, shared, automatic, enhanced };
-enum class DiffuseTechnique { off, surface, rayTraced };
+// Probes light the scene and its characters from a field of points in space around the camera,
+// with the share of the sky each place can see. Traced in compute on both backends.
+enum class DiffuseLight { off, low, shared, automatic, enhanced, probes };
+enum class DiffuseTechnique { off, surface, rayTraced, probes };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
@@ -709,7 +711,9 @@ class Pipeline final {
     static constexpr unsigned diffuseSlots = 128;
     static constexpr unsigned diffuseBegin = render::lights::MAX_BYTES + render::shadows::MAX_BYTES;
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
-    static constexpr unsigned diffuseEnd = triangleBegin + (12u << 20);
+    static constexpr unsigned fieldBegin = triangleBegin + (12u << 20);
+    static constexpr unsigned fieldCount = 2048, fieldLevels = 4;
+    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 523 * 4;
     struct Packet : render::FramePacket<1> {
         FieldFrame field{};
         detail::Mirror mirror;
@@ -747,6 +751,7 @@ class Pipeline final {
         void considerDiffuse(unsigned id);
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
+        unsigned diffuseField = 0; // Passes over the probe field, 0 for the surface grid.
         bool diffuseMasks = false;
         bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
@@ -831,6 +836,15 @@ class Pipeline final {
     unsigned diffusePass = 0;
     std::map<std::array<unsigned, 8>, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
+    unsigned fieldUpdate = 0; // Updates since the probe field last started again.
+    unsigned fieldView = UINT32_MAX, fieldIdle = 0, fieldRest = 0;
+    std::uint64_t fieldPixels = 0;
+    unsigned fieldEpoch = 0, fieldStill = 0; // Updates in a row without a change.
+    unsigned fieldHaste = 0;                 // Quick updates left after the light jumped.
+    float fieldLight = 0;
+    std::uint64_t fieldState = 0;
+    glm::vec3 fieldEye{0};    // Where the main view last centred it.
+    std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
     bool activeDiffuseLimited = false;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
@@ -1120,6 +1134,7 @@ class Pipeline final {
                     surfaceBytes = packet.diffuseStorage;
                 } else {
                     lastDiffuse.clear();
+                    fieldUpdate = 0; // Light goes stale while the field is off.
                     surfaceBytes = 0;
                 }
                 if (stats) {

@@ -2,6 +2,43 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light a level from probes
+
+22 December 2026 · rendering P4.1 · `DiffuseLight::probes` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** Bounce light now has a setting made for whole levels. A field of probes around the camera collects light and the share of the sky that each place sees. Shaded streets pick up light from sunlit walls. It is opt-in. The surface grid stays for comparison.
+
+**The bar.** Published frame budgets for this kind of field, on other scenes and hardware: [Lumen](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-performance-guide-for-unreal-engine) plans 4 ms for global light and reflections at 60 frames per second. No vendor renderer was measured on our scene.
+
+| `kit-check --indirect`, probes against Cycles | Limit | D3D12 | WebGPU |
+|---|---:|---:|---:|
+| Mean error on floor, ceiling, tall and short block | 0.35 | 0.21, 0.13, 0.24, 0.34 | Same |
+| Red and green tint on the floor, error | 0.40 | 0.03, 0.21 | Same |
+| Peak change in a still view, in a pan | 1, 4 codes | 1, 1 | 1, 1 |
+| Frames to settle after the block or the lamp moved | 30 | 7, 28 | 7, 28 |
+| Light in a sealed room | 1 code | 0 | 0 |
+| Largest difference between the players | – | – | 1 code |
+
+**Known misses.** Five readings sit in details smaller than the 0.75 m between probes and miss the limits the grid meets. The check prints each one and holds it at a limit of its own.
+
+| Reading | Grid's limit | Probes | Held at |
+|---|---:|---:|---:|
+| Worst floor pixel, under the sphere | 1 | 1.01 | 1.1 |
+| Worst pixel on the tall block, its lit top edge | 1 | 1.58 | 1.7 |
+| Worst pixel on the short block, where it stands | 1 | 2.34 | 2.5 |
+| Light past the partition, beside the opening | 0.02 | 0.027 | 0.03 |
+| Change on the floor when the block moves | 0.4 | 0.59 | 0.65 |
+
+In the light room the sphere looks as if it floats. A per-pixel pass is the next step.
+
+**Cost.** Starter flight at 1920 × 1080, whole frame on the GPU, 960 frames, median and 95th percentile: off 0.55 and 0.97 to 1.02 ms, surface grid 1.66 to 1.69 and 3.06 to 3.10 ms, probes 1.21 and 1.65 ms. The worst probe frame was 3.25 ms. Probes add 16 MiB for every user of `Quality::diffuseGrid`. WebGPU and the MacBook Air were not timed.
+
+**District.** 700 frames ran without a debug message. When a cloud cuts the light by 4 EV, the street reaches its new level in about 24 frames.
+
+**Tried first.** Mean distances with a variance test, the usual method, leaked at the foot of a 6 cm partition and drew a sawtooth in the corner of the room. A 16 × 16 distance map hid the sawtooth but not the leak. Storing the plane that each ray met removed both. Random directions shimmered by 7 codes in a still view. Fixed directions brought that to 1.
+
+**Check corrected.** The green and blue readings were taken one frame after the lamp had moved, so any field that settles over time showed the old lamp. Probes now get the 60 frames of rest that the still test already used. The settle limits measure the response. No limit of the grid changed.
+
 ## Clear the stain under a loose sleeve
 
 22 December 2026 · rendering P2.4 · `setBodyShade`, `shade::Options::self` · RTX 4090, Windows D3D12 and Chromium WebGPU

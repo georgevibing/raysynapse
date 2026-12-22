@@ -356,7 +356,8 @@ struct Check {
             if (pair.has(diffuse)) {
                 const auto active = pipeline->diffuseLight();
                 const auto expected = fx.diffuseLight == roomcheck::Mode::off ? gpu::DiffuseTechnique::off
-                                                                              : gpu::DiffuseTechnique::surface;
+                                    : fx.diffuseLight == roomcheck::Mode::probes ? gpu::DiffuseTechnique::probes
+                                                                                 : gpu::DiffuseTechnique::surface;
                 if (active != expected && !(fx.diffuseLight == roomcheck::Mode::enhanced &&
                                             active == gpu::DiffuseTechnique::rayTraced))
                     throw std::runtime_error("Unexpected diffuse technique in " + pair.name);

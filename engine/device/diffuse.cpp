@@ -263,7 +263,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         };
         // Reclaim nonresident trees when they would crowd out a new region.
         // Keep shared meshes across ordinary camera motion.
-        constexpr auto capacity = (diffuseEnd - triangleBegin) / 4;
+        constexpr auto capacity = (fieldBegin - triangleBegin) / 4;
         bool compact = false;
         for (const auto& candidate : chosen) {
             const auto& draw = scene.draws[candidate.draw];
@@ -321,7 +321,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     // With many potential blockers, spend the same ray budget on a broader
     // region using smaller charts. Never reject the frame to enforce the cap.
     const bool coarse = count > 64;
-    packet.diffuseLimited |= coarse;
+    packet.diffuseLimited |= coarse && effects.diffuseLight != DiffuseLight::probes;
     packet.diffuseWide = coarse;
     const unsigned samples = low ? 2 : coarse ? std::max(2u, effects.diffuseSamples / 4) : effects.diffuseSamples;
     auto& words = diffuseWords;
@@ -432,6 +432,81 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     const auto tiles = base + unsigned(words.size()) - start;
     words[start + 4] = tiles;
     words[start + 10] = unsigned(contiguous) | (simple && emitters == 1 ? 2u : 0u) | (coarse ? 4u : 0u);
+    packet.diffuseField = 0;
+    if (effects.diffuseLight == DiffuseLight::probes) {
+        // One field serves every view. It follows the largest one. Another view takes over when
+        // that one has not been drawn for a while.
+        const auto pixels = std::uint64_t(packet.temporal.width) * packet.temporal.height;
+        const bool leads = packet.target == fieldView || pixels > fieldPixels || ++fieldIdle > 8 || !fieldUpdate;
+        const bool first = !fieldUpdate;
+        // Settle before the first picture. After a jump a shorter burst gives every probe
+        // one look around, at most twice a second.
+        const bool jumped = leads && !fieldRest && glm::distance(fieldEye, packet.camera.eye) > 12;
+        const unsigned settle = first ? 32 : jumped ? 10 : 0;
+        if (leads) {
+            fieldView = packet.target;
+            fieldPixels = pixels;
+            fieldIdle = 0;
+            fieldEye = packet.camera.eye;
+            fieldRest = settle ? 30 : fieldRest - (fieldRest > 0);
+        }
+        // The nearest probes update every second frame, the next every fourth, the far ones every eighth.
+        constexpr unsigned levels[]{0, 1, 0, 2, 0, 1, 0, 3};
+        words[start + 10] |= 8;
+        words[start + 23] = tiles;
+        words[start + 27] = fieldBegin / 4;
+        const auto info = unsigned(words.size());
+        words.resize(info + 20);
+        put(words, info, fieldEye, std::bit_cast<Word>(.75f));
+        for (unsigned k = 0; k < 4; ++k)
+            put(words, info + 4 + 4 * k, distantLight[k], 0);
+        // When a cloud, a switch or a cut changes the main lights by a quarter at once, renew every
+        // level on each frame for a while. A slow sunset keeps the usual pace.
+        if (leads) {
+            const vec3 sum = lighting.radiance + lighting.ambient + lighting.pointIntensity + distantLight[0];
+            const float now = sum.x + sum.y + sum.z;
+            if (!first && std::abs(now - fieldLight) > .25f * std::max(now, fieldLight))
+                fieldHaste = 24;
+            fieldLight = now;
+        }
+        const bool all = settle || fieldHaste;
+        fieldHaste -= leads && fieldHaste;
+        words[start + 1] = all ? 0 : fieldCount * levels[fieldUpdate % 8];
+        // Rest once nothing near the camera has changed for long enough to settle every bounce.
+        // A still scene then costs no update at all.
+        if (leads) {
+            std::uint64_t hash = 14695981039346656037ull;
+            const auto mix = [&hash](Word w) { hash = (hash ^ w) * 1099511628211ull; };
+            // The camera brings new probes when it crosses a step of the lattice.
+            for (const auto k : {lighting.radiance, lighting.ambient, lighting.pointIntensity, lighting.pointPosition,
+                                 lighting.direction, vec3(effects.environmentScale), glm::floor(fieldEye / .75f + .5f)})
+                for (unsigned axis = 0; axis < 3; ++axis)
+                    mix(std::bit_cast<Word>(k[axis]));
+            for (unsigned i = 0; i < words[start + 7]; ++i)
+                for (unsigned k = 0; k < 12; ++k)
+                    mix(words[words[start + 32 + i] + k]);
+            for (unsigned k = start + header; k < start + header + stride * count; ++k)
+                mix(words[k]);
+            const bool posed = chosen[count - 1].draw >= scene.deform.firstDraw;
+            fieldStill = posed || packet.hostCut || hash != fieldState ? 0 : fieldStill + 1;
+            fieldState = hash;
+            ++fieldUpdate;
+        }
+        const bool resting = fieldStill > 400;
+        if (first)
+            fieldEpoch = fieldEpoch % 3 + 1; // Old probes no longer match.
+        words[start + 31] = fieldEpoch;
+        packet.diffuseOffset = start;
+        packet.diffuseCells = all ? fieldCount * fieldLevels : fieldCount;
+        packet.diffuseField = settle ? settle : 1;
+        packet.diffuseWide = false;
+        packet.diffusePass = 0;
+        packet.diffuseReuse = !leads || (resting && !settle);
+        packet.lightWords = words;
+        packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
+        return;
+    }
+    fieldUpdate = 0;
     const auto perCell = 16 + 2 * samples;
     const auto cap = std::min(maxCells, (triangleBegin / 4 - tiles) / (perCell + 1));
     unsigned cells = 0;

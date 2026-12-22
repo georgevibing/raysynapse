@@ -1925,7 +1925,7 @@ struct Pipeline::Impl {
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
         if (packet.diffuseOffset)
             diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
-                           packet.diffuseReuse, packet.masks, packet.instances, deformed);
+                           packet.diffuseReuse, packet.masks, packet.instances, deformed, packet.diffuseField);
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
@@ -2392,6 +2392,8 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    if (quality.diffuseGrid && quality.environment)
+        distantLight = detail::environmentLobes(*quality.environment);
     solidWidths = impl_->thin.solidFallback;
     radialWidths = impl_->thin.radialCoverage;
     stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();

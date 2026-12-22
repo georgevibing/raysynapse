@@ -34,29 +34,34 @@ struct Pipeline::Impl final : MapScene {
         wgpu::ComputePipeline program;
         wgpu::BindGroup bindings;
     };
-    std::array<DiffuseKernel, 5> diffuseKernels;
+    std::array<DiffuseKernel, 6> diffuseKernels;
     void prepareDiffusePrograms() {
         for (unsigned index = 0; index < diffuseKernels.size(); ++index) {
             auto& kernel = diffuseKernels[index];
             constexpr const char* names[]{"diffuse-seed", "diffuse-step", "diffuse-return",
-                                          "diffuse-filter", "diffuse-wide"};
+                                          "diffuse-filter", "diffuse-wide", "diffuse-field"};
             const auto module = shader(shaderDirectory, names[index]);
             const wgpu::ComputePipelineDescriptor desc{
-                .compute = {.module = module, .entryPoint = index == 3 ? "filterDiffuse" :
+                .compute = {.module = module, .entryPoint = index == 5 ? "captureField" : index == 3 ? "filterDiffuse" :
                            index == 1 || index == 2 ? "propagateDiffuse" : "captureDiffuse"}};
             kernel.program = gpu.CreateComputePipeline(&desc);
             kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
         }
     }
-    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells, bool wide) {
+    void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells, bool wide, unsigned field) {
         const auto dispatch = [&](unsigned index) {
             auto& kernel = diffuseKernels[index];
             auto pass = encoder.BeginComputePass();
             pass.SetPipeline(kernel.program);
             pass.SetBindGroup(0, kernel.bindings);
-            pass.DispatchWorkgroups(index == 4 ? cells : (cells + 63) / 64);
+            pass.DispatchWorkgroups(index >= 4 ? cells : (cells + 63) / 64);
             pass.End();
         };
+        if (field) {
+            while (field--)
+                dispatch(5);
+            return;
+        }
         dispatch(wide ? 4 : 0);
         for (unsigned pair = 0; pair < 2; ++pair) {
             dispatch(1);
@@ -1661,7 +1666,7 @@ struct Pipeline::Impl final : MapScene {
             queue.WriteBuffer(extension.uniforms, 0, &postFrame, sizeof(postFrame));
         }
         if (packet.diffuseOffset && !packet.diffuseReuse)
-            solveDiffuse(encoder, packet.diffuseCells, packet.diffuseWide);
+            solveDiffuse(encoder, packet.diffuseCells, packet.diffuseWide, packet.diffuseField);
         // An unchanged still pose records nothing. Views recorded for one present share the
         // pose the first of them wrote.
         if (skinning.count) {
@@ -1988,6 +1993,8 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    if (quality.diffuseGrid && quality.environment)
+        distantLight = detail::environmentLobes(*quality.environment);
     solidWidths = impl_->thin.solidFallback;
     radialWidths = impl_->thin.radialCoverage;
     stripWidths = std::ranges::find(impl_->thin.enabled, 1) != impl_->thin.enabled.end();
@@ -2122,7 +2129,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
                       FrameStats::Totals* stats) {
     if (!impl_->record(packet, light, effects, stats))
         return false;
-    activeDiffuse = packet.diffuseOffset ? DiffuseTechnique::surface : DiffuseTechnique::off;
+    activeDiffuse = !packet.diffuseOffset ? DiffuseTechnique::off
+                    : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     return true;
 }
 } // namespace engine::gpu
