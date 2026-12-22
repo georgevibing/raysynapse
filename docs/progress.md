@@ -2,6 +2,26 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Find near bodies on a map of the ground
+
+22 December 2026 · rendering P2.4 · `setBodyShade` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** Body shade costs less in a crowd, above all with a mirrored floor. The picture and the calls stay the same. A private street with a cast of 65, 72 lamps and a wet floor went from 22.5 to 19.0 ms for its scene passes at 2560 × 1440 and 67% scale.
+
+**Cause.** The list of near bodies hung on 64-pixel screen tiles. Bodies behind each other share a tile, so a pixel tested many that stand far from it. A mirrored eye could not use the tiles and tested every body.
+
+**Change.** The CPU marks the bodies within reach of each square on a map of the ground, 1 m wide or larger for a wide crowd. Every eye reads the same map.
+
+| Check | D3D12 | WebGPU |
+|---|---|---|
+| [`kit-check --shade`](../examples/kit-check/README.md), 98 readings against the CPU formula | Pass | Pass |
+| `kit-check --baked` | Pass | – |
+| 40 bodies on a grid of points: none in reach is missing and none 2 m past reach is listed, `engine-body-shade-tests` | Pass | – |
+
+`kit-check --shade-cost`, which has no mirror, moved by at most 0.01 ms. WebGPU was not timed.
+
+**Not landed.** A depth pass before the colour passes took the same street from 18.9 to 16.7 ms on D3D12. It needs the same vertex positions in two pipelines, which WebGPU promises only with an invariant position, and it draws all geometry twice. Reopen it for a game that misses its budget because of hidden surfaces.
+
 ## Clear the stain under a loose sleeve
 
 22 December 2026 · rendering P2.4 · `setBodyShade`, `shade::Options::self` · RTX 4090, Windows D3D12 and Chromium WebGPU

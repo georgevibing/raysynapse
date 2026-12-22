@@ -1073,7 +1073,7 @@ class Pipeline final {
                 active.output().shadeOffset = 0;
                 if (!shadeCapsules.empty()) {
                     shadeWords.assign(localSet.words().begin(), localSet.words().end());
-                    active.output().shadeOffset = shadeSet.append(shadeWords, packet.view, shadeCapsules, shadeOptions);
+                    active.output().shadeOffset = shadeSet.append(shadeWords, shadeCapsules, shadeOptions);
                     active.output().lightWords = shadeWords;
                 }
                 if (diffuse)
