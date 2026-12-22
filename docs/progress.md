@@ -2,6 +2,48 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Time the cheaper shadow edge and body shade on a MacBook Air
+
+22 December 2026 · Roadmap row 4 · rendering P1.1, P1.5 · Measurements only, no engine or preset change · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 160.0.8195.19, WebGPU over Metal
+
+**Outcome.** The [cheaper soft edge](#make-the-soft-shadow-edge-cheaper) saves 0.8 ms of GPU time on the starter's walk at Medium and 2.0 to 2.5 ms on District's. [Body shade](body-shade.md) puts the robot's wheels on the ground but **fits at neither Medium nor High in District** while the walk holds 60 frames a second. At Medium it misses narrowly, and only once the machine is hot. It stays off.
+
+**Method.** As in [What the shadows cost before the next stage](#what-the-shadows-cost-before-the-next-stage): a warm machine, no display limit, builds taking turns, every run scaled by its resolve pass and compared with the runs beside it. Three or four runs of each. GPU ms for walk / turn / busiest view. District's busiest view is the walk with its crowd of 120 robots.
+
+| Soft edge, `73db69e` → `f5e0672` | Medium | High |
+|---|---|---|
+| Starter, saved | 0.8 / 0.7 / 1.4 | 1.6 / 1.3 / 2.8 |
+| District, saved | 2.5 / 2.4 / 2.6 | 4.5 / 3.7 / 4.3 |
+| District, saved without scaling | 2.0 / 1.6 / 1.9 | 3.1 / 2.4 / 3.6 |
+| Starter, left below 16.7 ms | 6.4 / 8.7 / 2.2 → 7.2 / 9.3 / 3.5 | −4.8 / 0.4 / −15.3 → −3.2 / 1.7 / −12.9 |
+| District, left below 16.7 ms | −1.7 / 0.2 / −10.0 → 0.9 / 2.7 / −7.4 | −15.4 / −12.2 / −24.4 → −10.9 / −8.9 / −20.2 |
+
+**Read District's savings as a range.** Its resolve pass took 1 to 5% longer in the `f5e0672` runs, so the scaling makes the saving look larger. The real saving is probably between the two rows. In the starter both ways agree within 0.15 ms. `f5e0672` with the old filter put back costs the same as `73db69e` within the noise, so the saving is the filter's and not the change to posing.
+
+**Do not compare these budgets with the ones measured before.** [`77dc1a3`](#smooth-the-edge-of-a-characters-shadow) made the edge wider after them. Side by side at Medium, it added 1.6 / 1.1 / 1.5 ms in District and 0.5 / 0.4 / 0.8 in the starter. `f5e0672` wins that back and is 1.3 / 1.3 / 1.0 and 0.2 / 0.2 / 0.7 ms faster than the presets as they were shipped.
+
+| `?district=shade` adds, GPU ms | Walk | Turn | Walk, 120 robots | Turn, 120 robots |
+|---|---|---|---|---|
+| Medium | 1.9 | 1.6 | 8.1 | 10.1 |
+| High | 2.7 | 2.0 | 9.8 | 11.0 |
+
+**Does body shade fit?** The rule is the one that chose the presets: at most 5% late frames on the walk after ten warm minutes at 60 Hz.
+
+| Walk in District, 60 Hz | Without | With body shade |
+|---|---|---|
+| Medium, late frames, walk only, no GPU timers | 0.0–0.8% in 14 laps on the hot machine | 0.0% cold. The last ten laps of ten minutes average 5.8%, seven of them over 5% |
+| Medium, GPU time | 14.6–14.7 ms | 16.7–16.8 ms |
+| High, late frames | 61–62% | 77–79% |
+| Verdict | Medium holds 60, High does not | **Neither** |
+
+A cooler machine holds Medium with it: 0.9 to 4.3% late in the first four minutes. With the crowd Medium misses 60 either way, 66% late without it and 89% with it. Auto went on to Low there [when the presets were chosen](#rebuild-detail-by-default-on-a-macbook-air).
+
+**The picture.** At Medium in the first street, 1.5 seconds into the walk, the wheels look grounded. Without body shade they end on flat blue. With it they stand in one soft dark patch that is darkest between them and is still under the robot at 1.8 seconds. Where the sun reaches the ground nothing changes. Stills of both are in the `macbook-presets` folder of the branch `report/macbook-presets`.
+
+**Limits.** One computer, Playwright's Chromium, a few idle apps. Safari was not run. The picture was judged in four frames from 1.4 to 1.8 seconds, not by a person at normal speed. In five runs on Auto with body shade, one went on from Medium to Low after 9 seconds and four, of 20 seconds each, stayed. With the crowd in every lap for several minutes at a Medium set by hand, the walk between crowds had 10% late frames even without body shade, and 24.5% with it. Body shade with `lamps` at 0 or fewer capsules was not timed.
+
+**Next check.** Time body shade in District at Medium again when it costs less than the 1.9 ms it adds now.
+
 ## Make the soft shadow edge cheaper
 
 22 December 2026 · Roadmap row 4 · Soft page filter · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -17,7 +59,7 @@
 
 **No gain shown.** District's wall time at 4K moved by more than the change between runs. Skipping the sun's lookup where a surface gets no sun was tried and dropped. It changed the starter by less than its noise and rounded a few pixels differently.
 
-**Next check.** Time it on the MacBook Air, where the [soft edge](#what-the-shadows-cost-before-the-next-stage) is a third to a half of the frame. No number from there exists yet.
+**Next check.** Done on 22 December 2026: [the times on a MacBook Air](#time-the-cheaper-shadow-edge-and-body-shade-on-a-macbook-air), where the [soft edge](#what-the-shadows-cost-before-the-next-stage) was a third to a half of the frame.
 
 ### Keep a quality choice made inside the game on Windows
 
@@ -51,7 +93,7 @@ The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came 
 
 22 December 2026 · rendering P1.1, P2.4 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
 
-**Outcome.** [`Pipeline::setBodyShade`](body-shade.md) dims the sky, the bounce and every unshadowed lamp around characters made of capsules. `Stage::fitBodyShade` makes the capsules from any rigged model. Before, a character in the shadow of a building or in baked light left no mark on the ground. This is flaw 1 of [three flaws to start from](#rebuild-detail-by-default-on-a-macbook-air). In District at Medium, the first street, 1.5 seconds into the walk, the robot rolls into the shadow and its wheels now stand on the ground with `DISTRICT=shade`. District and the starter keep it off until its cost is known on a MacBook Air.
+**Outcome.** [`Pipeline::setBodyShade`](body-shade.md) dims the sky, the bounce and every unshadowed lamp around characters made of capsules. `Stage::fitBodyShade` makes the capsules from any rigged model. Before, a character in the shadow of a building or in baked light left no mark on the ground. This is flaw 1 of [three flaws to start from](#rebuild-detail-by-default-on-a-macbook-air). In District at Medium, the first street, 1.5 seconds into the walk, the robot rolls into the shadow and its wheels now stand on the ground with `DISTRICT=shade`. District and the starter keep it off. It [costs too much for District on a MacBook Air](#time-the-cheaper-shadow-edge-and-body-shade-on-a-macbook-air).
 
 | Check, base `d749abc` | Result |
 |---|---|
@@ -64,7 +106,7 @@ The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came 
 
 **Cost.** [Measured times](engineering/how-it-works.md#shade-under-characters). Eight people spread over a 1080p view add 0.13 ms without lamps. Under 32 lamps that all reach every pixel they add 1.05 ms.
 
-**Limits.** No Mac or other GPU has run it. The browser has no timing. Hair whose normals point inwards gets too dark. The District walk was compared at two frames, not watched at normal speed by another person.
+**Limits.** The browser has no timing on the RTX 4090. Hair whose normals point inwards gets too dark. The District walk was compared at two frames, not watched at normal speed by another person.
 
 ## Smooth the edge of a character's shadow
 
