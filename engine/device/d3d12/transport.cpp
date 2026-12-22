@@ -1742,7 +1742,7 @@ struct Pipeline::Impl {
             checkDisplay();
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
-        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid);
+        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid || detail::sharpens(effects.finish));
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
@@ -1800,7 +1800,7 @@ struct Pipeline::Impl {
             const bool hdrView = !offscreen && hdrActive;
             const auto& f = effects.finish;
             finalPass = detail::outputFrame(
-                effects.exposure, {frame.finishTone, detail::finishEnabled(f), pyramid ? .25f * f.bloom : 0.f}, pre,
+                effects.exposure, {frame.finishTone, detail::finishEnabled(f), pyramid ? .25f * f.bloom : 0.f, f.sharpen}, pre,
                 packet.hostCut, outputSlot,
                 viewWidth, viewHeight, hdrView, hdrView ? state.peak / state.paperWhite : 1.f, hdrScale(),
                 track.views[outputSlot].frames);

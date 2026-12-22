@@ -326,6 +326,9 @@ struct Finish {
     // pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom).
     // Requires Quality::bloomPyramid. local keeps the original filter.
     BloomFilter bloomFilter = BloomFilter::local;
+    // Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD.
+    // Zero turns it off. Requires Quality::outputPass.
+    float sharpen = 0;
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };

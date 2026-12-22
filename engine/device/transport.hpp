@@ -81,6 +81,8 @@ void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
 // Finish::bloomFilter pyramid with a visible strength: the output pass draws the glow.
 bool pyramidBloom(const Finish& finish) noexcept;
+// Finish::sharpen in a finished picture: the output pass sharpens.
+bool sharpens(const Finish& finish) noexcept;
 Constants constants(const render::FramePacket<1>& packet, const Lighting& lighting, const Effects& effects,
                     unsigned resolution, unsigned firstDraw);
 Constants fieldResolve(Constants frame, const FieldFrame& field, FieldProgram program, glm::vec3 ambient);

@@ -163,6 +163,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float maxBlurPixels = 12`
 - `bool coverageBloom = false` — Extract bloom before averaging raster samples. Dormant when bloom is zero.
 - `BloomFilter bloomFilter = BloomFilter::local` — pyramid mixes 0.25 * bloom of a wide blur into the scene: lerp(scene, blur, 0.25 * bloom). Requires Quality::bloomPyramid. local keeps the original filter.
+- `float sharpen = 0` — Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD. Zero turns it off. Requires Quality::outputPass.
 - `bool inspectsSurface() const`
 
 ### `engine::gpu::InferredFlag` — World-space bounds of the directional light. One texel covers 2*extent/resolution.

@@ -65,7 +65,7 @@ Create the Pipeline at load. Keep the loading screen up until the first frame co
 
 ## Limits
 
-Use High, one sample, native or 67% and automatic history. Distant antennae can merge even at native. At 67%, windows soften, stripes flicker and curved lights step or pulse. The smaller history loses detail and cannot accumulate separate surfaces. At 50% thin slats can disappear. Four samples can flash at the image border. Try `Sampling::single` with four samples if you can tolerate steps.
+Use High, one sample, native or 67% and automatic history. Distant antennae can merge even at native. At 67%, windows soften ([sharpen](finish.md#sharpen-the-picture) them), stripes flicker and curved lights step or pulse. The smaller history loses detail and cannot accumulate separate surfaces. At 50% thin slats can disappear. Four samples can flash at the image border. Try `Sampling::single` with four samples if you can tolerate steps.
 
 Rails can look thinner. Outlines still step in motion with `TemporalScale::off`, in front of the [atmosphere](weather.md) and where they cross smoke or glass. At 67% with one sample, if every marked draw needs `solidFallback`, you get `stock` at full size to avoid flashing lamps. You lose the shading savings. Lamps can still glint on other paths. Edges that a see-through object just crossed take about 20 frames to settle. A single moving actor prevents the whole view from holding. Freeze the scene to test the surface hold. After a cut `active.recovering` marks a new cycle. Check [known limits](progress.md#watch-the-same-shot-beside-the-reference) on bright edges after stopping.
 

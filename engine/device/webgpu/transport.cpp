@@ -1540,7 +1540,7 @@ struct Pipeline::Impl final : MapScene {
         // The output pass takes over the display mapping for automatic exposure and an HDR canvas.
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
-        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid);
+        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid || detail::sharpens(effects.finish));
         const unsigned outputSlot = target ? 1 + packet.target : 0;
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
@@ -1625,7 +1625,7 @@ struct Pipeline::Impl final : MapScene {
             const bool hdrView = !target && hdrActive;
             finalPass = detail::outputFrame(effects.exposure,
                                             {uniforms.finishTone, detail::finishEnabled(effects.finish),
-                                             pyramid ? .25f * effects.finish.bloom : 0.f},
+                                             pyramid ? .25f * effects.finish.bloom : 0.f, effects.finish.sharpen},
                                             pre, packet.hostCut, outputSlot, viewWidth, viewHeight, hdrView,
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
                                             track.views[outputSlot].frames);

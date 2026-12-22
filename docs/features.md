@@ -32,6 +32,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
+| [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects. |

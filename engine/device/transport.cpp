@@ -832,6 +832,13 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("History guarding requires photometric raster");
     if (effects.finish.coverageBloom && effects.finish.bloom > 0 && tracing())
         throw std::invalid_argument("Coverage bloom requires raster sample data");
+    // Off in a debug view and at zero, where the combinations below are allowed.
+    if (detail::sharpens(effects.finish)) {
+        if (!outputPass)
+            throw std::invalid_argument("Finish::sharpen requires Quality::outputPass");
+        if (effects.measurement != Measurement::none)
+            throw std::invalid_argument("Finish::sharpen cannot be combined with Effects::measurement");
+    }
     if (effects.finish.bloomFilter == BloomFilter::pyramid) {
         if (!bloomPyramid)
             throw std::invalid_argument("Finish::bloomFilter pyramid requires Quality::bloomPyramid");
@@ -1182,6 +1189,7 @@ void validateFinish(const Finish& finish) {
         !std::isfinite(finish.contrast) || finish.contrast < .5f || finish.contrast > 2.f ||
         !std::isfinite(finish.saturation) || finish.saturation < 0.f || finish.saturation > 2.f ||
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
+        !(finish.sharpen >= 0.f && finish.sharpen <= 1.f) ||
         finish.debug > Finish::layers || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
         !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= 1) ||
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
@@ -1189,6 +1197,9 @@ void validateFinish(const Finish& finish) {
 }
 bool pyramidBloom(const Finish& finish) noexcept {
     return finish.bloomFilter == BloomFilter::pyramid && finish.bloom > 0 && finish.debug == 0;
+}
+bool sharpens(const Finish& finish) noexcept {
+    return finish.sharpen > 0 && finish.debug == 0;
 }
 bool finishEnabled(const Finish& finish) noexcept {
     return finish.filmic || finish.temperature != 0.f || finish.contrast != 1.f ||

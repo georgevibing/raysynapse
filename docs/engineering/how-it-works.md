@@ -233,6 +233,16 @@ This is a two-pixel local glow. The separately integrated atmospheric sky contri
 
 **Tests.** `kit-check --bloom` and the [schema-3 probe](finish-oracle.md#schema-3-the-bloom-pyramid).
 
+### Sharpening
+
+`Finish::sharpen` runs in the output pass on the resolved scene, after exposure and before the pyramid, the tone curve and the HDR encoding. Temporal history never sees it. The filter and its bounds follow Robust Contrast-Adaptive Sharpening in AMD FidelityFX Super Resolution 1.
+
+**Range.** Light c at the displayed gain becomes `sqrt(c / (1 + max(c)))`, which lies between 0 and 1 in steps close to even for the eye. The result is turned back the same way, so a lamp far above white passes through.
+
+**Weight.** Each neighbour gets the same negative weight w and the sum is divided by `4w + 1`. For low and high over the pixel and its neighbours, w is the larger of `-low / (4 high)` and `(1 - high) / (4 low - 4)`, so no channel can leave 0 to 1. The mildest channel decides for all three, which keeps the hue. The weight stops at -0.1875 and scales with the strength. A pixel that stands out from the mean of its neighbours by their whole range is likely grain and gets half.
+
+**Tests.** `engine-output-tests` runs the shader's own functions on 200,000 random pixels. `kit-check --bloom` compares whole pictures with the formula.
+
 ## HDR screens
 
 Guide: [HDR display output](../hdr-display.md). See also the [tests and sources](measurements.md#hdr-display-70).

@@ -1,6 +1,6 @@
 # Grade a frame and inspect highlights
 
-Bright lights spread a soft glow, and a filmic curve, white balance, contrast and saturation set the final look of the frame. The bloom pyramid keeps the glow of small moving lights steady. Diagnostic views show light, motion, depth, history, normals and texture detail.
+Bright lights spread a soft glow, and a filmic curve, white balance, contrast and saturation set the final look of the frame. The bloom pyramid keeps the glow of small moving lights steady, and sharpening brings back fine detail. Diagnostic views show light, motion, depth, history, normals and texture detail.
 
 ## Use it
 
@@ -30,6 +30,7 @@ Look for a warmer neutral surface, a smooth transition to white and a narrow glo
 | `saturation` | 1 | 0 to 2, from grey to stronger colour within gamut |
 | `bloom` | 0 | 0 to 1, glow strength. Zero turns bloom off with either filter |
 | `bloomFilter` | `local` | `BloomFilter::local`, the original two-pixel glow, or `BloomFilter::pyramid`, which keeps small moving lights steady |
+| `sharpen` | 0 | 0 to 1, contrast of fine detail. Needs `Quality::outputPass` |
 | `debug` | 0 | Integer 0 to 8. Mode 8 requires the opt-in below. The model viewer exposes 0 to 7 |
 
 Grading and debug modes 0 to 5 keep temporal history. Switching into, between or out of modes 6 and 7 resets it. Camera cuts and changes to exposure or scene lighting keep their usual reset rules.
@@ -59,6 +60,22 @@ Expect a soft, circular, wide halo instead of the two-pixel local glow, and a fa
 
 Use 0.06 on Medium and High. Coming from the local filter, start at 0.4 times its strength: 0.15 becomes 0.06. Larger values lift the whole sky and brighten dark areas, because the pyramid spreads a little of every light over the whole frame. For a visible halo, make the source brighter rather than the bloom stronger. At 0.06, raise the material's emissive strength until the source is about 100 times as bright as its surroundings for a faint ring.
 
+### Sharpen the picture
+
+Temporal antialiasing and a lower render scale soften cloth, faces and stone joints. Sharpening raises the contrast of each pixel against its four neighbours. Edges that are already strong get less, so they gain no bright or dark rim.
+
+```cpp
+engine::gpu::Quality quality{.photometric = true, .outputPass = true};
+engine::gpu::Pipeline pipeline(scene, config, quality);
+
+effects.finish.sharpen = .5f; // 0 to 1. Zero turns it off.
+pipeline.draw(view, lighting, effects);
+```
+
+**Sharpening is off by default** because it also raises grain. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.finish.sharpen = .5f;`. The starter already sets `q.outputPass = true;`. No shader needs staging. Set it to zero to stop.
+
+Start at 0.5 and compare with 0 in motion. You can change it every frame without a cut. It works the same on both backends, with either exposure mode, in HDR and in a render target. Bloom and the HUD stay as they are.
+
 ### Diagnostic modes
 
 | `debug` | What to look for |
@@ -86,12 +103,15 @@ Read both on fully covered, opaque interiors. At edges and on transparent surfac
 - **Pyramid memory.** Per view, two RGBA16F images per level from half the view size down, one for the coarsest: about 8.4 MB at 1672 × 941 and 4.9 MB at 1280 × 720. They are made on the first frame and again when the view size changes, which on D3D12 waits for the GPU. They are released with the view's linear image. [`targetStorage`](frame-stats.md#read-target-storage) counts neither.
 - **Pyramid per frame.** Eleven dispatches and one more tent filter in the display pass. In one reading it cost less GPU time than the local filter.
 
+- **Sharpening.** Four more reads per pixel and no memory of its own. In one reading on an RTX 4090 it added 0.01 ms at 2560 × 1440 and 0.03 ms at 3840 × 2160. It turns on the output pass's linear image when nothing else needed it.
+
 ## Limits
 
 - **Experimental.** The forward `Device` keeps its own fixed output.
 - **The local glow is two pixels wide.** It can flicker on undersampled moving highlights, and the atmospheric sky adds no bloom to it.
 - **The pyramid has no threshold.** Everything glows in proportion to its light, the sky included, so the sky around a visible sun brightens. Dark pixels lift across the whole frame, not only next to bright areas. Black far from any light stays black.
 - **No firefly filter.** Very bright single pixels glow fully. Temporal antialiasing is the place to tame them. Pixels brighter than 65504/6 in exposed light, such as a sun disk, lose some light to the bloom.
+- **Sharpening adds no detail.** It also raises grain and stair steps that are already in the picture. Lower it when wet floors or thin wires shimmer.
 - **Screen edges.** A light near the border loses the part of its halo beyond the edge, which moves the halo inward by up to a few pixels.
 - **Lights smaller than a pixel still pulse.** Disable bloom to inspect source coverage.
 - **Measurement.** Photometric measurement bypasses display processing in modes 0 to 5 and rejects modes 6 and 7.
@@ -100,6 +120,7 @@ Read both on fully covered, opaque interiors. At edges and on transparent surfac
 
 - **A value is rejected.** Non-finite or out-of-range values throw `std::invalid_argument` before submission. Correct the setting and draw again.
 - **A combination is refused.** These throw `std::invalid_argument` naming both settings: `bloomFilter = pyramid` without `Quality::bloomPyramid`, `Quality::bloomPyramid` without `Quality::outputPass`, the pyramid with `Finish::coverageBloom`, which belongs to the local filter, and the pyramid with `Effects::measurement`, which bypasses the output pass. The last two are refused only while the pyramid is on: with `bloom = 0` or a debug mode they are allowed.
+- **Sharpening is refused.** `sharpen` above zero throws `std::invalid_argument` without `Quality::outputPass` or together with `Effects::measurement`. Set the first at creation, or set `sharpen = 0` while you measure. A debug mode ignores it.
 - **Dark areas look washed out.** Lower `bloom` toward 0.06.
 - **Modes 2 to 4 show black or navy.** Those pixels have no usable geometry motion, including some mixed 4× sample boundaries. They appear black in mode 2 and navy in modes 3 and 4.
 - **A masked surface stays cyan in mode 7.** The optional `Quality::sampleCutouts` path gathers albedo at level zero. Ordinary viewer masks use the footprint estimate even at 4×.

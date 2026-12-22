@@ -39,6 +39,25 @@ In the light room the sphere looks as if it floats. A per-pixel pass is the next
 
 **Check corrected.** The green and blue readings were taken one frame after the lamp had moved, so any field that settles over time showed the old lamp. Probes now get the 60 frames of rest that the still test already used. The settle limits measure the response. No limit of the grid changed.
 
+## Sharpen the finished picture
+
+22 December 2026 · rendering P1.1 · `Finish::sharpen` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A game can sharpen the picture that temporal antialiasing and a lower render scale leave soft. It is off by default and needs `Quality::outputPass`. A private street at 2560 × 1440 and 67% scale shows clearer cloth, faces and stone joints at 0.5. At 1 the edges of its puddles show grain.
+
+**Method.** The bounds of Robust Contrast-Adaptive Sharpening from AMD FidelityFX Super Resolution 1, the filter that shipped games use after upscaling, applied to exposed light before bloom.
+
+| Check | D3D12 | WebGPU |
+|---|---|---|
+| 200,000 random pixels stay in range, never blur, and flat areas stay, `engine-output-tests` | Pass | – |
+| [`kit-check --bloom`](../examples/kit-check/README.md), whole pictures against the formula, limit 4 codes and 99.9% within 2 | 1.90 at most | 1.90 at most |
+| Half strength against the formula at full strength must fail | 19.3 codes | 19.3 codes |
+| Flat card, limit 1 code | 0 | 0 |
+
+**Cost.** Everything after the scene took 0.341 ms without and 0.352 ms with sharpening at 2560 × 1440, and 0.769 and 0.795 ms at 3840 × 2160, on D3D12. WebGPU was not timed.
+
+**Found on the way.** The first run changed nothing under manual exposure, because the pipeline skipped the output pass there. Sharpening now asks for it.
+
 ## Give Medium the larger shadow pages
 
 22 December 2026 · Roadmap row 4 · Starter, Medium preset · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 160.0.8195.19, WebGPU over Metal
