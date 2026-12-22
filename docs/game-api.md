@@ -87,18 +87,25 @@ For example, reserving both `Quality::atmosphere` and `Quality::screenReflection
 
 ### Prepared tier costs
 
-The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure and run pyramid bloom. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Low and Medium both select Fast, with two thirds of each main dimension and no bloom. High selects Fine, with native pixels and pyramid bloom. Both games leave the experimental fog and contact shade passes off. The table predates [reflections at High](reflections.md) in the starter. [They add](progress.md#reflect-glossy-surfaces-at-high) about 0.2 ms on D3D12 and 27.8 MB at 1920 × 1080, at High only.
+The [starter](../examples/starter/template/raster.hpp) draws the yard with one scene sample per pixel. Low uses a player-centred map. Medium and High fit three and four cascades, meter exposure, run pyramid bloom and [rebuild fine detail](lighting-motion.md). High also draws [reflections](reflections.md) on glossy surfaces. [District](../examples/district/main.cpp) draws a second camera into a monitor and fits three cascades per view. Its Low draws two thirds of each main dimension and enlarges it. Medium and High draw every pixel and rebuild fine detail. High adds pyramid bloom. Both games leave the experimental fog and contact shade passes off.
 
-The table reports `Pipeline::rasterStorage().total()` in bytes and indicative GPU milliseconds on one shared RTX 4090. Order in each timing cell is Low / Medium / High. All tiers keep the same allocations at the given **fixed window extent**. A live preset can also resize the drawable under the game's pixel cap.
+The programs of every tier are ready at startup. Only the chosen tier's views, histories, reflection images and shadow pages are in memory. This table gives `Pipeline::rasterStorage().total()` in MB in a browser window of 1920 × 1080 at pixel ratio 1, where Low draws 1280 × 720.
 
-| Game | Window | Resident image bytes | D3D12 ms | Chromium WebGPU ms |
-|---|---|---:|---|---|
-| Starter | 1672 × 941 | 162,546,848 | 0.234 / 0.388 / 0.396 | 0.322 / 1.116 / 0.983 |
-| Starter | 1920 × 1080 | 180,555,776 | 0.263 / 0.429 / 0.431 | 0.565 / 1.060 / 0.947 |
-| District | 1672 × 941 | 261,749,776 | 1.350 / 1.365 / 1.586 | 1.617 / 1.619 / 1.812 |
-| District | 1920 × 1080 | 308,693,504 | 1.397 / 1.405 / 1.682 | 1.485 / 1.929 / 2.255 |
+| Game | Low | Medium | High |
+|---|---:|---:|---:|
+| Starter | 38.7 | 117.3 | 290.3 |
+| District | 85.1 | 228.4 | 369.4 |
 
-Logical bytes cover the main depth, colour and motion attachments, two histories, all prepared sun maps, page arrays and extra targets including their histories. The starter holds 89,128,960 bytes of sun maps and 16,777,216 bytes of pages. District holds 83,886,080 and 25,165,824 respectively. This excludes driver padding, display buffers, temporary effect storage and scene data.
+High takes the larger history where it fits, 165.9 MB for a view of 1920 × 1080. The smaller one takes 33.2 MB. To give the difference back, write `History::output` in the High row. The bytes cover the depth, colour and motion attachments, histories, reflection images, sun maps, page arrays and extra targets. They exclude driver padding, display buffers, temporary effect storage and scene data.
+
+GPU time depends on the card. On a [MacBook Air with an Apple M5](progress.md#rebuild-detail-by-default-on-a-macbook-air) Medium holds 60 frames a second in both games and High does not. The table below is from one shared RTX 4090, before Medium and High rebuilt detail and before High reflected. Order in each timing cell is Low / Medium / High at the given **fixed window extent**. Reflections [add](progress.md#reflect-glossy-surfaces-at-high) about 0.2 ms on D3D12.
+
+| Game | Window | D3D12 ms | Chromium WebGPU ms |
+|---|---|---|---|
+| Starter | 1672 × 941 | 0.234 / 0.388 / 0.396 | 0.322 / 1.116 / 0.983 |
+| Starter | 1920 × 1080 | 0.263 / 0.429 / 0.431 | 0.565 / 1.060 / 0.947 |
+| District | 1672 × 941 | 1.350 / 1.365 / 1.586 | 1.617 / 1.619 / 1.812 |
+| District | 1920 × 1080 | 1.397 / 1.405 / 1.682 | 1.485 / 1.929 / 2.255 |
 
 See the [replay](../examples/starter/README.md#replay-tier-changes). These are upper medians of the last 100 of 120 scripted frames per setting. Native uses serialized GPU timestamps. The browser sums queue timestamp intervals around each submission. The crowd, animation and shared load vary during the turn. Use a serial comparison before pricing a feature from a difference between rows.
 

@@ -1,6 +1,6 @@
 # District
 
-`levels` in `main.cpp` holds one row for Low, Medium and High: the size of the main view, its indirect grid, pyramid bloom strength and how frames build up detail. Enter or the quality box chooses a row. Only the chosen row's images and history are in memory. The pipeline reserves six shadow pages and fits three per active view at setup.
+`levels` in `main.cpp` holds one row for Low, Medium and High: the size of the main view, its indirect grid, pyramid bloom strength and how frames build up detail. Low draws two thirds of each side and enlarges it. Medium and High draw every pixel and [rebuild fine detail](../../docs/lighting-motion.md) from earlier frames. High adds bloom, a finer indirect grid and the larger history where it fits. Write `gpu::TemporalScale::off` in a row to turn the rebuilding off. Enter or the quality box chooses a row. Only the chosen row's images and history are in memory. The pipeline reserves six shadow pages and fits three per active view at setup.
 
 A small level that uses the features a game combines, all at once: city blocks that load and unload around you, a crowd of robots posed on the GPU, a change of clothes, a screen over the street that shows another camera, and a quality switch. It runs on Windows and in the browser from the same [main.cpp](main.cpp), and a script plays it the same way every time as a test.
 
@@ -62,7 +62,7 @@ Each folder must be new. The browser check needs [Playwright](https://playwright
 - the robot looks the same after a change of clothes, or the monitor is blank or still,
 - the main view or the monitor differs by one pixel from the same view drawn alone in that frame,
 - the wet walk fails to report an active reflection technique for either view at startup or after the change to Medium at frame 202. Look at `wet.png` for the street after the switch,
-- more than 8 pixels of a frame differ between robots posed on the GPU and on the CPU, which covers their shadows and their motion,
+- more than 8 pixels of a frame, or 18 at Medium where one scene pixel covers 2.25 of the frame, differ between robots posed on the GPU and on the CPU, which covers their shadows and their motion,
 - blocks stop loading or unloading, a block fails, or a step of the script does not happen,
 - a frame after the first six takes more than 33 ms without the level naming what happened in it,
 - the bytes the renderer holds for the scene, the posing or the views grow after the third lap, or the program's memory climbs by more than 5%,
