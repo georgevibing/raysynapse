@@ -113,7 +113,7 @@ inline float hiddenLamp(const Capsule& c, glm::vec3 p, glm::vec3 toLight, float 
 }
 
 namespace detail {
-constexpr std::uint32_t HEADER = 12, BODY = 16, PART = 8, TILE = 64;
+constexpr std::uint32_t HEADER = 16, BODY = 16, PART = 8, CELLS = 64;
 struct Body {
     glm::vec3 center{}; // Ball around everything, for the screen grid.
     float radius = 0;
@@ -218,18 +218,16 @@ inline std::vector<Body> group(std::span<const Capsule> capsules) {
     return open;
 }
 
-// The words behind the light list of one view: header, bodies, capsules and a screen grid of
-// body masks. Offsets are absolute words, so the list can sit anywhere in the buffer.
+// The words behind the light list: header, bodies, capsules and a map of the ground with a mask
+// of the bodies in reach of each square. The map serves every eye, a mirrored one too. Offsets
+// are absolute words, so the list can sit anywhere in the buffer.
 class Set {
-    lights::detail::Scratch scratch;
-    std::vector<lights::Light> balls;
     Stats info{};
 
   public:
     [[nodiscard]] const Stats& stats() const { return info; }
     // Append to words and return where the list starts, or 0 without a capsule.
-    std::uint32_t append(std::vector<std::uint32_t>& words, const FrameView& view, std::span<const Capsule> capsules,
-                         const Options& options = {}) {
+    std::uint32_t append(std::vector<std::uint32_t>& words, std::span<const Capsule> capsules, const Options& options = {}) {
         using namespace detail;
         info = {};
         if (capsules.empty() || (options.ambient == 0 && options.lamps == 0))
@@ -237,34 +235,48 @@ class Set {
         const auto bodies = group(capsules);
         const auto start = std::uint32_t(words.size()), count = std::uint32_t(bodies.size());
         const auto parts = start + HEADER + count * BODY, grid = parts + std::uint32_t(capsules.size()) * PART;
-        const auto width = std::uint32_t(view.screen.x), height = std::uint32_t(view.screen.y);
-        const auto nx = (width + TILE - 1) / TILE, ny = (height + TILE - 1) / TILE;
-        const auto stride = 1 + (count + 31) / 32;
-        const auto end = std::size_t(grid) + std::size_t(nx) * ny * stride;
-        if (!nx || !ny || end > lights::MAX_BYTES / 4)
+        // Squares of one metre, or larger where 64 of them do not span the crowd. The margin covers
+        // the difference between this position and the one that a pixel interpolates.
+        const auto spread = [&](const Body& b) { return b.tight + options.reach + .01f; };
+        glm::vec2 low(std::numeric_limits<float>::max()), high(-low);
+        for (const auto& b : bodies) {
+            const glm::vec2 from(b.a.x, b.a.z), to(b.b.x, b.b.z);
+            low = glm::min(low, glm::min(from, to) - spread(b)), high = glm::max(high, glm::max(from, to) + spread(b));
+        }
+        const float cell = std::max({1.f, (high.x - low.x) / float(CELLS), (high.y - low.y) / float(CELLS)});
+        const auto across = [&](float size) { return std::clamp(std::uint32_t(std::ceil(size / cell)), 1u, CELLS); };
+        const auto nx = across(high.x - low.x), nz = across(high.y - low.y), stride = (count + 31) / 32;
+        const auto end = std::size_t(grid) + std::size_t(nx) * nz * stride;
+        if (end > lights::MAX_BYTES / 4)
             throw std::length_error("Body shade and the local light grid exceed 4 MiB. Increase "
                                     "lights::Options::tileSize");
         words.resize(end);
         const auto put = [&](std::uint32_t at, const auto&... value) {
             ((words[at++] = std::bit_cast<std::uint32_t>(value)), ...);
         };
-        put(start, count, stride, nx, ny, TILE, grid, options.ambient, options.lamps, options.softness,
-            1 / options.reach, 1 - options.self, 0u);
-        balls.clear();
+        put(start, count, stride, nx, nz, low.x, grid, options.ambient, options.lamps, options.softness,
+            1 / options.reach, 1 - options.self, low.y, 1 / cell, 0u, 0u, 0u);
         for (std::uint32_t i = 0; i < count; ++i) {
             const auto& b = bodies[i];
             put(start + HEADER + i * BODY, b.a.x, b.a.y, b.a.z, b.tight, b.b.x, b.b.y, b.b.z, b.thick,
                 parts + b.first * PART, parts + (b.first + b.count) * PART, b.start, 2 / b.start, 0u, 0u, 0u, 0u);
-            balls.push_back({.position = b.center, .range = b.radius + options.reach});
+            // The squares whose middle lies within reach and half a diagonal of the body's axis.
+            const glm::vec2 from(b.a.x, b.a.z), axis = glm::vec2(b.b.x, b.b.z) - from;
+            const float aa = glm::dot(axis, axis), wide = spread(b), limit = wide + .7072f * cell;
+            const auto first = (glm::min(from, from + axis) - wide - low) / cell, last = (glm::max(from, from + axis) + wide - low) / cell;
+            const auto at = [](float v, std::uint32_t size) { return std::uint32_t(std::clamp(v, 0.f, float(size - 1))); };
+            for (auto z = at(first.y, nz); z <= at(last.y, nz); ++z)
+                for (auto x = at(first.x, nx); x <= at(last.x, nx); ++x) {
+                    const auto d = low + (glm::vec2(x, z) + .5f) * cell - from;
+                    const auto off = d - axis * (aa > 1.e-8f ? glm::clamp(glm::dot(d, axis) / aa, 0.f, 1.f) : 0.f);
+                    if (glm::dot(off, off) <= limit * limit)
+                        words[grid + (x + std::size_t(z) * nx) * stride + i / 32] |= 1u << i % 32;
+                }
         }
         for (std::uint32_t i = 0; i < capsules.size(); ++i) {
             const auto& c = capsules[i];
             put(parts + i * PART, c.a.x, c.a.y, c.a.z, c.radius, c.b.x, c.b.y, c.b.z, 0u);
         }
-        scratch.planes.resize(nx + ny + 2);
-        scratch.edges.resize(nx + ny + 3);
-        lights::detail::assign(view, balls, TILE, words.data() + grid, stride, 0, scratch, false,
-                               lights::detail::depthPlane(view));
         info = {count, std::uint32_t(capsules.size()), std::uint32_t(end - start) * 4};
         return start;
     }

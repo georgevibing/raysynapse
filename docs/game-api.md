@@ -94,7 +94,7 @@ The programs of every tier are ready at startup. Only the chosen tier's views, h
 
 | Game | Low | Medium | High |
 |---|---:|---:|---:|
-| Starter | 38.7 | 117.3 | 290.3 |
+| Starter | 38.7 | 129.8 | 290.3 |
 | District | 85.1 | 228.4 | 369.4 |
 
 High takes the larger history where it fits, 165.9 MB for a view of 1920 × 1080. The smaller one takes 33.2 MB. To give the difference back, write `History::output` in the High row. The bytes cover the depth, colour and motion attachments, histories, reflection images, sun maps, page arrays and extra targets. They exclude driver padding, display buffers, temporary effect storage and scene data.

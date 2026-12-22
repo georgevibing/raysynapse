@@ -10,8 +10,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `inline constexpr const char* engine::gpu::terrainLayersShader = "terrain_layers"` — Name of the engine's terrain layer program in Quality::shaders.
 - `enum class engine::gpu::Tracing { raster, automatic, required }` — Automatic chooses hardware queries if available.
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
-- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
-- `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced }`
+- `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced, probes }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
+- `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced, probes }`
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::TemporalScale { off, native, percent67, percent50 }` — Shared photometric raster resolve.
 - `enum class engine::gpu::TemporalHistory { automatic, output, surface }`

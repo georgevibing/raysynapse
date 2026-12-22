@@ -160,38 +160,47 @@ void lists() {
             const vec3 at(float(body % 8) * 3 - 12, float(part) * .5f, -4 - float(body / 8) * 5);
             crowd.push_back({at, .1f, at + vec3(0, .5f, 0), body});
         }
-    const Perspective camera{{0, 1.6f, 0}, {0, 1, -10}, 1, 1.6f, .05f, 200};
-    FrameView view;
-    view.viewProjection = camera.projection() * camera.view();
-    view.screen = {1600, 1000, 1.f / 1600, 1.f / 1000};
     shade::Set set;
     std::vector<std::uint32_t> words{1, 2, 3, 4};
-    const auto start = set.append(words, view, crowd);
+    const auto start = set.append(words, crowd);
     require(start == 4 && words[0] == 1 && words[3] == 4, "The list follows the lights");
     require(set.stats().bodies == 40 && set.stats().capsules == 120 && set.stats().bytes == (words.size() - 4) * 4, "Stats");
     const auto number = [&](std::uint32_t at) { return std::bit_cast<float>(words[at]); };
     require(words[start] == 40 && number(start + 6) == 1 && number(start + 9) == .25f && number(start + 10) == .5f, "Header");
-    // Each body's own middle must find it in its tile. Behind the camera nothing is kept.
-    unsigned found = 0, sparse = 0;
     for (unsigned body = 0; body < 40; ++body) {
         const auto at = start + shade::detail::HEADER + body * shade::detail::BODY;
         const vec3 center = .5f * (vec3(number(at), number(at + 1), number(at + 2)) +
                                    vec3(number(at + 4), number(at + 5), number(at + 6)));
         require(glm::distance(center, crowd[body * 3].a + vec3(0, .75f, 0)) < 1.e-4f && words[at + 9] - words[at + 8] == 24, "Body record");
-        const auto clip = view.viewProjection * glm::vec4(center, 1);
-        const glm::vec2 pixel = (glm::vec2(clip) / clip.w * glm::vec2(.5f, -.5f) + .5f) * glm::vec2(1600, 1000);
-        if (clip.w <= 0 || pixel.x < 0 || pixel.y < 0 || pixel.x >= 1600 || pixel.y >= 1000)
-            continue;
-        const auto stride = words[start + 1];
-        const auto tile = words[start + 5] + stride * (unsigned(pixel.x) / words[start + 4] + words[start + 2] * (unsigned(pixel.y) / words[start + 4]));
-        require(tile + stride <= words.size() && (words[tile + 1 + body / 32] >> (body % 32) & 1), "Body missing from its tile");
-        ++found;
     }
-    for (auto tile = words[start + 5]; tile < words.size(); tile += words[start + 1])
-        sparse += (words[tile] >> 16) < 40;
-    require(found > 20 && sparse > 200, "The grid must keep near bodies and drop far ones");
-    require(set.append(words, view, {}) == 0 && set.stats().bodies == 0, "Empty turns it off");
-    require(set.append(words, view, crowd, {.ambient = 0, .lamps = 0}) == 0, "Zero strengths turn it off");
+    // Every point that a body can dim must find it on the map. Points far from it must not.
+    const auto listed = [&](vec3 p, unsigned body) {
+        const float x = (p.x - number(start + 4)) * number(start + 12), z = (p.z - number(start + 11)) * number(start + 12);
+        if (x < 0 || z < 0 || x >= float(words[start + 2]) || z >= float(words[start + 3]))
+            return false;
+        const auto area = words[start + 5] + words[start + 1] * (unsigned(x) + unsigned(z) * words[start + 2]);
+        require(area + words[start + 1] <= words.size(), "Outside the list");
+        return (words[area + body / 32] >> (body % 32) & 1) != 0;
+    };
+    const auto groups = shade::detail::group(crowd);
+    unsigned near = 0, far = 0, kept = 0;
+    for (float x = -20; x < 20; x += .37f)
+        for (float z = -32; z < 4; z += .41f)
+            for (unsigned body = 0; body < 40; ++body) {
+                const vec3 p(x, .3f, z);
+                const float gap = groups[body].away(p) - groups[body].tight;
+                if (gap < 4)
+                    require(listed(p, body), "A body in reach is missing from the map"), ++near;
+                else if (gap > 6)
+                    kept += listed(p, body), ++far;
+            }
+    require(near > 10000 && far > 10000 && kept == 0, "The map must drop far bodies");
+    // A crowd wider than 64 squares of a metre gets larger squares.
+    std::vector<std::uint32_t> wide;
+    const std::vector<shade::Capsule> apart{{{0, 0, 0}, .2f, {0, 1, 0}, 1}, {{640, 0, 0}, .2f, {640, 1, 0}, 2}};
+    require(set.append(wide, apart) == 0 && set.stats().bodies == 2 && wide[2] == 64 && std::bit_cast<float>(wide[12]) < .11f, "Large squares");
+    require(set.append(words, {}) == 0 && set.stats().bodies == 0, "Empty turns it off");
+    require(set.append(words, crowd, {.ambient = 0, .lamps = 0}) == 0, "Zero strengths turn it off");
 
     rejects<std::invalid_argument>([&] { shade::validate(crowd, {.reach = 0}); }, "reach");
     auto bad = crowd;

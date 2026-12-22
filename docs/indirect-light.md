@@ -44,8 +44,6 @@ const bool limited = pipeline.diffuseLimited();
 const auto bytes = pipeline.diffuseBytes();
 ```
 
-In a large static level, walking across a boundary can change which meshes fit. When the triangle store fills, the renderer reuses unchanged trees as it repacks the selection. This reduces CPU spikes. New geometry can still take time to prepare. The device budget and the selection limit are unchanged. Compare a moving view with `fx.indirect = 0` if you suspect a lighting cost.
-
 Read these values after a successful draw. For several cameras, read them after each view. `technique` reports the active `gpu::DiffuseTechnique`. A true `limited` means some geometry, lighting or surface detail was approximated or omitted to fit the solve. It can also indicate a deformed mesh. The camera still draws the scene.
 
 | `gpu::DiffuseLight` request | What the player uses |
@@ -71,7 +69,7 @@ Probes also shade `Lighting::ambient` and the environment, so an alley or a room
 
 Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. Repeat at [67% and 50%](lighting-motion.md) with the same camera. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
 
-Read `pipeline.temporalState().receiverHistory` after the draw. It returns `false`. Reusing the light stored at a receiver made several stationary contacts less stable, so that cache was withdrawn on both players. The grid computes the current return and the camera can still reuse the final shaded colour. A moving skin casts into the grid using its uploaded mesh pose. Its secondary visibility can disagree with the animated surface. A cut resets view history. Use `Sampling::single` for an unjittered comparison or leave indirect light off if contact flashes.
+A cut resets view history. Use `Sampling::single` for an unjittered comparison or leave indirect light off if contact flashes.
 
 ### Check the energy
 
@@ -81,7 +79,7 @@ Hold exposure constant. Compare strength 1 with 0. In a room lit only by a panel
 
 Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rectangles. The panels replace the sun gather with one diffuse bounce. Only those rectangles can reflect, emit or block this light. If a mesh moves or disappears, the game must update the list.
 
-**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Restore your material programs and follow [the scene setup](#in-your-own-loop). Compare the same camera at fixed exposure. A radius or panel count that worked for one bounce does not predict the new brightness.
+**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Restore your material programs and follow [the scene setup](#in-your-own-loop). Compare the same camera at fixed exposure.
 
 The supplied list still has a [known contact failure](progress.md#bound-indirect-light-work). During the turn the floor strip jumped 64 codes against a limit of 4. The kit records this retired assertion and continues grading the other panel checks.
 
@@ -115,7 +113,7 @@ void drawRoom(engine::render::Scene& scene, const engine::gpu::Config& config,
 }
 ```
 
-In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. An invalid entry leaves the old list available. A draw also checks the [work limit](#cost-and-limits) for its grid. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. For temporal targets use `renderTo` for every view and finish with one `present`. A direct window draw restarts the other views.
+In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. For temporal targets use `renderTo` for every view and finish with one `present`. A direct window draw restarts the other views.
 
 | Input | Meaning |
 |---|---|
@@ -132,7 +130,7 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes alongside the existing light list. Budget separately for uploads, CPU copies and shader preparation. `pipeline.diffuseBytes()` reports the renderer’s working allocation and peak acceleration payload. It excludes driver overhead. Check the [timing procedure](../examples/kit-check/README.md#time-the-room) for both working bytes and process or buffer deltas. Prepare the pipeline during loading, especially in Chromium.
 
-[Colour history](lighting-motion.md#cost) costs extra. The receiver cache is gone. An explicit DXR request can still prepare a hierarchy on first use. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
+[Colour history](lighting-motion.md#cost) costs extra. An explicit DXR request can still prepare a hierarchy on first use. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
 ### Cost and limits
 

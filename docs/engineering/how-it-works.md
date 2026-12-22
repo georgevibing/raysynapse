@@ -141,7 +141,7 @@ Limbs multiply, as if they hid light independently. The same C++ functions draw 
 
 ### Skipping work
 
-- The CPU puts one ball around each body and marks the 64-pixel tiles it can reach. A mirrored eye sees other bodies in a pixel, so it ignores the tiles.
+- The CPU lays a map over the ground around the crowd and marks, in each square, the bodies within reach. Squares are 1 m wide, or larger where 64 of them do not span the crowd. A pixel reads the square it stands in. The map belongs to the world, so a mirrored eye uses it too. The 64-pixel screen tiles before it could not serve that eye, which walked through every body.
 - One capsule around the whole body rejects most lamp rays before any limb is read.
 - Past one and a half times its half length, one thicker capsule stands in for all the limbs in the sky term. Its radius is fitted on the CPU each frame from four sides. The largest miss against the limbs is 0.004 for a person and 0.017 for an animal on four legs.
 
@@ -157,13 +157,13 @@ RTX 4090, D3D12, 1920 × 1080, one sample, bodies of 13 limbs, median of 320 fra
 
 | Camera pass, ms | No lamps | 32 lamps that all reach every pixel |
 |---|---|---|
-| Off | 0.080 | 0.454 |
-| Eight bodies out of view | 0.088 | 0.463 |
-| Eight bodies 6 m apart | 0.223 | 1.511 |
-| 32 bodies 3 m apart | 0.516 | 4.034 |
-| Eight bodies 0.8 m apart | 0.364 | 3.068 |
+| Off | 0.080 | 0.453 |
+| Eight bodies out of view | 0.082 | 0.455 |
+| Eight bodies 6 m apart | 0.219 | 1.506 |
+| 32 bodies 3 m apart | 0.512 | 4.024 |
+| Eight bodies 0.8 m apart | 0.359 | 3.054 |
 
-In a private street scene with 72 lamps, baked light, wet reflections and four people of 90,000 triangles in close-up, the camera passes went from 11.6 to 13.3 ms. About 0.8 ms of that fell on the people themselves, whose triangles are smaller than a pixel. A mesh of 20,000 triangles more than halved that part.
+In a private street scene with 72 lamps, baked light, wet reflections and four people of 90,000 triangles in close-up, the camera passes went from 11.6 to 13.3 ms. About 0.8 ms of that fell on the people themselves, whose triangles are smaller than a pixel. A mesh of 20,000 triangles more than halved that part. With a cast of 65 at 2560 × 1440 and 67% scale, the map took the scene passes from 22.5 to 19.0 ms. Without body shade they take 12.9 ms.
 
 What did not help: packing a limb into half the words, skipping lamps that add under one percent, a shorter reach in a close-up, and computing the sky term before the material. The last one cost a second time in the reflection pass and was slower.
 

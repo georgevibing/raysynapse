@@ -10,31 +10,26 @@ float shadeAway(float3 a,float3 b,float3 p) {
     float aa=dot(axis,axis);
     return distance(p,a+axis*(aa>1.e-8 ? saturate(dot(p-a,axis)/aa) : 0.));
 }
-bool gatherShade(float3 p,float2 pixel) {
+bool gatherShade(float3 p) {
     uint root=uint(frame.direction.w);
     shadeRoot=0u;
     [branch] if(root==0u) return false;
-    uint count=lightSet[root], stride=lightSet[root+1u];
-    uint tile=lightSet[root+5u];
-    uint2 cell=min(uint2(max(pixel,0.))/lightSet[root+4u],uint2(lightSet[root+2u],lightSet[root+3u])-1u);
-    tile+=stride*(cell.x+cell.y*lightSet[root+2u]);
-    // A mirrored eye sees other bodies in this pixel than the main eye.
-    bool every=false;
-#ifdef REFLECT
-    every=frame.occlusion.y==-2.;
-#endif
+    // A map of the ground lists the bodies in reach of each square, for any eye.
+    float2 place=(p.xz-float2(asfloat(lightSet[root+4u]),asfloat(lightSet[root+11u])))*asfloat(lightSet[root+12u]);
+    uint2 size=uint2(lightSet[root+2u],lightSet[root+3u]);
+    if(!(all(place>=0.) && all(place<float2(size)))) return false;
+    uint stride=lightSet[root+1u];
+    uint area=lightSet[root+5u]+stride*(uint(place.x)+uint(place.y)*size.x);
     float reach=asfloat(lightSet[root+9u]);
     uint near=0u;
     [unroll] for(uint word=0u;word<2u;++word) {
         shadeBodies[word]=0u;
-        if(32u*word>=count) continue;
-        uint left=count-32u*word;
-        uint bits=left>=32u ? 0xffffffffu : (1u<<left)-1u;
-        if(!every) bits&=lightSet[tile+1u+word];
+        if(word>=stride) continue;
+        uint bits=lightSet[area+word];
         [loop] while(bits!=0u) {
             uint bit=uint(firstbitlow(bits));
             bits&=bits-1u;
-            uint body=root+12u+16u*(32u*word+bit);
+            uint body=root+16u+16u*(32u*word+bit);
             float4 a=localRecord(body);
             if((shadeAway(a.xyz,localRecord(body+4u).xyz,p)-a.w)*reach<1.) shadeBodies[word]|=1u<<bit;
         }
@@ -90,7 +85,7 @@ float shadeSky(float3 p,float3 n) {
     [unroll] for(uint word=0u;word<2u;++word) {
         uint bits=shadeBodies[word];
         [loop] while(bits!=0u) {
-            uint body=shadeRoot+12u+16u*(32u*word+uint(firstbitlow(bits)));
+            uint body=shadeRoot+16u+16u*(32u*word+uint(firstbitlow(bits)));
             bits&=bits-1u;
             float4 a=localRecord(body), b=localRecord(body+4u);
             float away=shadeAway(a.xyz,b.xyz,p), weight=strength*shadeFade(away,a.w), parts=1.;
@@ -117,7 +112,7 @@ float shadeLamp(float3 p,float3 toLight,float dist) {
     [unroll] for(uint word=0u;word<2u;++word) {
         uint bits=shadeBodies[word];
         [loop] while(bits!=0u) {
-            uint body=shadeRoot+12u+16u*(32u*word+uint(firstbitlow(bits)));
+            uint body=shadeRoot+16u+16u*(32u*word+uint(firstbitlow(bits)));
             bits&=bits-1u;
             // Most lamps miss most bodies. The capsule around all the limbs settles it.
             float4 a=localRecord(body);

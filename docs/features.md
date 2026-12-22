@@ -9,7 +9,7 @@ For an existing C++ project, [install the SDK](distribution.md) and pick the mod
 | Select | Sun shadows | Fine detail | Exposure and bloom | Materials |
 |---|---|---|---|---|
 | Low · F6 | One 512² map | Original image filter | Manual, no bloom | Plain surfaces, 1280 × 720 cap |
-| Medium · F7 | Three 512² cascades to 40 m | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
+| Medium · F7 | Three 1024² cascades to 40 m | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth and anisotropy when present |
 | High · F8 | Four 1024² cascades to 80 m | Rebuilt, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
 
 Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp). `Scale::off` turns rebuilt detail off and `false` turns reflections off. Only the chosen tier's history, reflection images and shadow pages are in memory.
@@ -28,7 +28,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 |---|---|---|---|---|---|
 | [Light with physical materials](meshes.md) | Yes | Yes | All | `Quality::photometric`, `Quality::environment`, `Effects::environmentScale` | Supply the environment for the life of the Pipeline. Its maps cost texture memory. |
 | [Draw a sun shadow](sun-shadows.md) | Yes | Yes | All | `Quality::shadowResolution`, `Effects::center`, `Effects::extent`, `Effects::bias`, `Effects::penumbra`, `Effects::shadows` | A 512² depth map takes 1 MiB. A single map follows the player and has finite reach. |
-| [Fit distant shadows](sun-shadows.md) | Yes | Yes | Medium, High | `Quality::sunCascades`, `Quality::sunDistance`, `Quality::pageSize`, `Quality::shadowPages`, `Pipeline::setSunCascades`, `Pipeline::setShadowPages` | 3 or 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak. |
+| [Fit distant shadows](sun-shadows.md) | Yes | Yes | Medium, High | `Quality::sunCascades`, `Quality::sunDistance`, `Quality::pageSize`, `Quality::shadowPages`, `Pipeline::setSunCascades`, `Pipeline::setShadowPages` | The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak. |
 | [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |

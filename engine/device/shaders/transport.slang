@@ -636,7 +636,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef PHOTOMETRIC
     bool meter=frame.reserved[0].y==1;
     bool nearBody=false;
-    [branch] if(frame.direction.w>0. && a.detail.w==0 && !meter) nearBody=gatherShade(i.position,cameraPixel);
+    [branch] if(frame.direction.w>0. && a.detail.w==0 && !meter) nearBody=gatherShade(i.position);
     float3 extra=0;
     [branch] if(frame.reserved[0].x>0) {
         float contact=0.;

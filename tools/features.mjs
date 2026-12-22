@@ -12,7 +12,7 @@ const rows = [
   // Linked task, guide, startup or opt-in, controls, limit and indicative cost.
   ['Light with physical materials','meshes','All','Q.photometric Q.environment E.environmentScale','Supply the environment for the life of the Pipeline. Its maps cost texture memory.'],
   ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
-  ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','3 or 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
+  ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
@@ -21,7 +21,7 @@ const rows = [
   ['Shade creases','ambient-occlusion','Opt-in','Q.ambientOcclusion E.ambientOcclusion','Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects.'],
   ['Ground characters in shade','body-shade','Opt-in','P.setBodyShade','Fit capsules once per model, pass them every frame. 0.14 ms for eight people in view at 1080p, more with many lamps. At most 64 bodies.'],
   ['Reflect floors and glass','reflections','High with data. Mirrored floor opt-in','Q.screenReflections Q.reflectionTechnique Q.reflectionPlanes E.reflections E.screenReflections','Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion.'],
-  ['Light from the scene','indirect-light','Opt-in','Q.diffuseGrid E.diffuseLight E.diffuseSamples','Up to 128 nearby draws, 16 MiB for grids and mesh trees. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows.','Shared or DXR','Shared'],
+  ['Light from the scene','indirect-light','Opt-in','Q.diffuseGrid E.diffuseLight E.diffuseSamples','Up to 128 nearby draws, 32 MiB for grids, mesh trees and probes. Probes suit whole levels and miss small contact shadows. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows.','Probes, shared or DXR','Probes or shared'],
   ['Return light from panels','indirect-light#keep-a-supplied-panel-list','Opt-in','Q.indirectSurfaces E.indirect E.bounceRadius E.indirectGrid P.setIndirectSurfaces','Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four.'],
   ['Transmit glass, shade cloth and brush metal','meshes#glass-cloth-and-brushed-metal','Medium, High with data','Q.lobes E.disableLobes','Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion.'],
   ['Displace a surface','shaders','Opt-in, staged by starter','Q.shaders','Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s.'],
@@ -71,7 +71,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,512,40,0,.01f,false,{},Scale::native,History::output},' +
+  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output},' +
     '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
