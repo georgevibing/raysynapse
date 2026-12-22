@@ -87,6 +87,7 @@ RS_OPTION(Pipeline, setShadowPages, q.shadowPages != 0, "Explicit options also l
 RS_OPTION(Pipeline, setTargets, false, "Fixed maps, no compute bend")
 RS_OPTION(Pipeline, setIndirectSurfaces, q.indirectSurfaces, "Requires Quality::indirectSurfaces")
 RS_OPTION(Pipeline, setLights, false, "Supply validated local lights")
+RS_OPTION(Pipeline, setBodyShade, false, "Supply capsules around characters on a photometric camera")
 RS_OPTION(Pipeline, setOutput, false, "HDR requires outputPass")
 RS_OPTION(Pipeline, setTriangleOrder, false, "CPU-visible geometry")
 RS_OPTION(Pipeline, edit, false, "No live material maps")

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Baked light drawn by kit-check --baked (baked.hpp), against the values its baked.json lists.
+// Body shade (--shade, shade.hpp, shade.json) uses the same shots and readings.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,26 +20,26 @@ export const sample = (img, [x, y]) => {
   return sum / 9;
 };
 
-export async function capture(serve, player, out) {
+export async function capture(serve, player, out, kind = 'baked') {
   mkdirSync(out);
   const { browser, open, close } = await serve(player);
   try {
     const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
-    await open(page, '?baked');
-    console.log('baked', JSON.stringify(await page.evaluate(() => window.ready)));
-    const { shots } = JSON.parse(await page.evaluate(() => window.bakedLog()));
+    await open(page, `?${kind}`);
+    console.log(kind, JSON.stringify(await page.evaluate(() => window.ready)));
+    const { shots } = JSON.parse(await page.evaluate(() => window.shotLog()));
     for (const [i, name] of shots.entries()) {
       await page.evaluate((shot) => window.draw(shot), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
-    writeFileSync(join(out, 'baked.json'), await page.evaluate(() => window.bakedLog()));
+    writeFileSync(join(out, `${kind}.json`), await page.evaluate(() => window.shotLog()));
   } finally {
     await close();
   }
 }
 
-export function check(dir) {
-  const log = JSON.parse(readFileSync(join(dir, 'baked.json'), 'utf8'));
+export function check(dir, kind = 'baked') {
+  const log = JSON.parse(readFileSync(join(dir, `${kind}.json`), 'utf8'));
   const images = new Map();
   const image = (name) => {
     if (!images.has(name)) {
@@ -81,5 +82,5 @@ export function check(dir) {
     if (!r.message.includes(r.expected)) failures.push(`${r.case}: expected "${r.expected}", got "${r.message}"`);
   assert(log.refusals.length >= 6, 'refusals missing');
   assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
-  console.log(`baked: ${log.reads.length} readings, ${log.equal.length} equal pair and ${log.refusals.length} refusals passed`);
+  console.log(`${kind}: ${log.reads.length} readings, ${log.equal.length} equal pairs and ${log.refusals.length} refusals passed`);
 }

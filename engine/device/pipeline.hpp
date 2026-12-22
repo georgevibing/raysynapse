@@ -11,6 +11,7 @@
 #include "../materials/probes.hpp"
 #include "../render/bend.hpp"
 #include "../render/shadow-pages.hpp"
+#include "../render/body-shade.hpp"
 #include "../render/renderer.hpp"
 #include "../render/transparency.hpp"
 #include "vertex-motion.hpp"
@@ -614,6 +615,15 @@ class Pipeline final {
     // Copies the sources. The view determines clustering at draw time.
     void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {});
     [[nodiscard]] render::lights::Stats lightStats() const { return localSet.stats(); }
+    // Soft shade behind characters: capsules that follow their joints dim the sky, the bounce
+    // and every lamp without its own shadow. Copies the list. Call it after posing, before a
+    // draw. Empty turns it off. At most 64 bodies of 16 capsules, or std::invalid_argument.
+    // Needs Quality::photometric. No shadow map, and no other pass draws. See docs/body-shade.md.
+    void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {});
+    // What the last view uploaded. Zero bodies while it is off.
+    [[nodiscard]] render::shade::Stats bodyShadeStats() const {
+        return shadeCapsules.empty() ? render::shade::Stats{} : shadeSet.stats();
+    }
 
     // Only the selected sources use the page pool. The sun retains the
     // reflective-map fallback when it is not selected. See shadows::Options.
@@ -719,6 +729,7 @@ class Pipeline final {
         bool hostCut = false;   // Automatic exposure. See detail::hostCut.
         bool effectCut = false; // AO, fog and reflections also restart with shared colour history.
         std::span<const uint32_t> lightWords;
+        unsigned shadeOffset = 0; // First word of the body shade behind the lights, 0 for none.
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
         std::uint64_t diffuseStorage = 0;
@@ -737,7 +748,7 @@ class Pipeline final {
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseMasks = false;
-        bool hasLocalLights() const { return (diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
+        bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
         bool plainSpots = false;
         std::vector<uint8_t> masks;
@@ -805,6 +816,10 @@ class Pipeline final {
     render::lights::Options selection;
     bool reconstructedList = false;
     render::lights::Set localSet;
+    std::vector<render::shade::Capsule> shadeCapsules;
+    render::shade::Options shadeOptions;
+    render::shade::Set shadeSet;
+    std::vector<uint32_t> shadeWords;
     DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
     std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
     struct DiffuseMesh {
@@ -1055,6 +1070,12 @@ class Pipeline final {
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
+                active.output().shadeOffset = 0;
+                if (!shadeCapsules.empty()) {
+                    shadeWords.assign(localSet.words().begin(), localSet.words().end());
+                    active.output().shadeOffset = shadeSet.append(shadeWords, packet.view, shadeCapsules, shadeOptions);
+                    active.output().lightWords = shadeWords;
+                }
                 if (diffuse)
                     prepareDiffuse(active.output(), lighting, effects);
                 else if (patchesReserved)

@@ -1,4 +1,4 @@
-add_library(engine-animation STATIC animation.cpp graph.cpp)
+add_library(engine-animation STATIC animation.cpp graph.cpp limbs.cpp)
 add_library(engine::animation ALIAS engine-animation)
 target_link_libraries(engine-animation PUBLIC engine::render)
 function(check_animation target)

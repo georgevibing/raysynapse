@@ -87,6 +87,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `reshape(model, first, vertices)` | Rewrites vertices of a static model in place, from vertex `first`, and refits the bounds of the parts they touch. Every copy changes. Throws for an animated model, a range past the end or a vertex that is not finite. [Terrain](terrain.md) uses it |
 | `play(object, clip, loop, fadeSeconds)` | Starts a clip on an animated copy |
 | `shareClips(model, library, travelScale)` | Lets a model play the clips of another one [with the same skeleton](playback.md#one-library-of-clips-for-many-characters) |
+| `fitBodyShade(model, most)`, `bodyShade(eye, distance)` | Wraps a model in capsules, then gives those of its visible copies for [shade under characters](body-shade.md) |
 | `player(object)` | The copy's `animation::Player`, for [layers, aiming and reaching](../engine/animation/README.md#control-playback) |
 | `visible(object)` | Whether the copy is shown (`show` is true and `opacity > 0`). False for stale or foreign handles |
 | `modelOf(object)`, `modelName(model)`, `clipName(model, clip)` | A copy's model handle, a loaded model's name or a clip name. Empty on stale or foreign handles |

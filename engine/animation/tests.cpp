@@ -1,6 +1,7 @@
-#include "animation.hpp"
+#include "limbs.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -280,6 +281,73 @@ void sharedClips() {
         bone.name += "2";
     refuses(stranger, library, 1, "push");
 }
+
+void limbCapsules() {
+    // An upper and a lower limb of different thickness, with a twist joint, a hand and two fingers
+    // of the same name.
+    Rig rig;
+    rig.bones = {{"top"}, {"twist", 0}, {"mid", 0}, {"hand", 2}, {"finger", 3}, {"finger", 3}};
+    rig.bones[0].rest.translation = {0, 2, 0};
+    rig.bones[1].rest.translation = {0, -.5f, 0};
+    rig.bones[2].rest.translation = rig.bones[3].rest.translation = {0, -1, 0};
+    rig.bones[4].rest.translation = {-.03f, -.1f, 0};
+    rig.bones[5].rest.translation = {.03f, -.1f, 0};
+    std::vector<uint32_t> triangles;
+    const auto tube = [&](uint32_t bone, glm::vec3 joint, glm::vec3 from, float length, float radius) {
+        const auto binding = uint32_t(rig.bindings.size()), first = uint32_t(rig.vertices.size());
+        for (uint32_t ring = 0; ring < 20; ++ring)
+            for (uint32_t i = 0; i < 12; ++i) {
+                const uint32_t a = first + ring * 12 + i, b = first + ring * 12 + (i + 1) % 12;
+                triangles.insert(triangles.end(), {a, b, a + 12, b, b + 12, a + 12});
+            }
+        rig.bindings.push_back({bone, glm::translate(glm::mat4(1), -joint)});
+        for (int ring = 0; ring <= 20; ++ring)
+            for (int i = 0; i < 12; ++i) {
+                const float a = float(i) * glm::pi<float>() / 6;
+                Vertex v{};
+                v.position = from + glm::vec3(radius * std::cos(a), -length * float(ring) / 20, radius * std::sin(a));
+                v.normal = {0, 0, 1}, v.tangent = {1, 0, 0, 1};
+                rig.vertices.push_back(v);
+                rig.influences.push_back({{binding, 0}, {.8f, .2f}});
+            }
+    };
+    tube(0, {0, 2, 0}, {0, 2, 0}, .5f, .2f);
+    tube(1, {0, 1.5f, 0}, {0, 1.5f, 0}, .5f, .2f);
+    tube(2, {0, 1, 0}, {0, 1, 0}, 1, .1f);
+    tube(3, {0, 0, 0}, {0, 0, 0}, .1f, .06f);
+    tube(4, {-.03f, -.1f, 0}, {-.03f, -.1f, 0}, .08f, .012f);
+    tube(5, {.03f, -.1f, 0}, {.03f, -.1f, 0}, .08f, .012f);
+    const auto limbs = fitLimbs(rig, triangles, 2);
+    check(limbs.size() == 2 && limbs[0].bone == 0 && limbs[1].bone == 2, "small joints join the limb above them");
+    check(std::abs(limbs[0].radius - .2f) < .01f && std::abs(limbs[1].radius - .1f) < .01f, "a limb is as thick as its mesh");
+    const auto all = fitLimbs(rig, triangles, 16);
+    check(all.size() >= 3 && all.size() <= 6 && all[0].bone == 0, "twist joints count as their limb and other joints keep their capsule");
+    const auto single = fitLimbs(rig, triangles, 1);
+    check(single.size() == 1 && glm::distance(single[0].a, single[0].b) > 1.7f, "one capsule for the whole rig");
+    Player player;
+    std::vector<engine::render::shade::Capsule> out;
+    check(!appendCapsules(limbs, player, glm::mat4(1), 1, out) && out.empty(), "an unbound player adds nothing");
+    check(player.bind(rig), "bind the limbs");
+    const auto place = glm::scale(glm::translate(glm::mat4(1), glm::vec3(5, 0, 0)), glm::vec3(2));
+    check(appendCapsules(limbs, player, place, 7, out) && out.size() == 2 && out[0].body == 7, "add a posed character");
+    const auto high = out[0].a.y > out[0].b.y ? out[0].a : out[0].b, low = out[0].a.y > out[0].b.y ? out[0].b : out[0].a;
+    check(glm::distance(high, {5, 3.6f, 0}) < .05f && glm::distance(low, {5, 2.4f, 0}) < .05f && std::abs(out[0].radius - .4f) < .02f,
+          "capsules follow the joints and the size of the character");
+    engine::render::shade::validate(out);
+    const std::array foreign{Limb{.bone = 99, .radius = 1}};
+    check(!appendCapsules(foreign, player, place, 8, out) && out.size() == 2, "limbs of another rig add nothing");
+    const auto refuses = [](const Rig& bad, std::span<const uint32_t> mesh, unsigned most) {
+        try {
+            (void)fitLimbs(bad, mesh, most);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    const std::array<uint32_t, 3> beyond{0, 1, 99999};
+    check(refuses(rig, triangles, 0) && refuses(rig, triangles, 17) && refuses(Rig{}, triangles, 4), "wrong counts and empty rigs are refused");
+    check(refuses(rig, {}, 4) && refuses(rig, beyond, 4) && refuses(rig, std::span(triangles).first(4), 4), "foreign triangles are refused");
+}
 } // namespace
 
 int main() try {
@@ -289,6 +357,7 @@ int main() try {
     skinRuns();
     deformation();
     sharedClips();
+    limbCapsules();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

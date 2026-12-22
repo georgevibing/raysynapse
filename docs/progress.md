@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep characters on the ground in shade
+
+22 December 2026 · rendering P1.1, P2.4 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** [`Pipeline::setBodyShade`](body-shade.md) dims the sky, the bounce and every unshadowed lamp around characters made of capsules. `Stage::fitBodyShade` makes the capsules from any rigged model. Before, a character in the shadow of a building or in baked light left no mark on the ground. This is flaw 1 of [three flaws to start from](#rebuild-detail-by-default-on-a-macbook-air). In District at Medium, the first street, 1.5 seconds into the walk, the robot rolls into the shadow and its wheels now stand on the ground with `DISTRICT=shade`. District and the starter keep it off until its cost is known on a MacBook Air.
+
+| Check, base `d749abc` | Result |
+|---|---|
+| [`kit-check --shade`](../examples/kit-check/README.md#shade-under-characters), 94 readings against the CPU formulas | All pass on both players |
+| Hidden sky against traced rays, four shapes, 48 places | Largest miss 0.032 |
+| One capsule in place of all limbs from afar | Largest miss 0.004 for a person, 0.017 on four legs |
+| 7,211 `kit-check` images without capsules, D3D12, before and after | Values within one code, at most 4 pixels in an image |
+| `kit-check --baked`, WebGPU, 146 readings after the change | All pass |
+| Six refusals | Each names the setting or the entry |
+
+**Cost.** [Measured times](engineering/how-it-works.md#shade-under-characters). Eight people spread over a 1080p view add 0.13 ms without lamps. Under 32 lamps that all reach every pixel they add 1.05 ms.
+
+**Limits.** No Mac or other GPU has run it. The browser has no timing. Hair whose normals point inwards gets too dark. The District walk was compared at two frames, not watched at normal speed by another person.
+
 ## Share one library of clips between characters
 
 22 December 2026 · P2.4 · Animation module and Stage

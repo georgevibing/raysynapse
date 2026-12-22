@@ -114,6 +114,49 @@ RTX 4090, D3D12, 1920 × 1080, one sample, median of 480 frames in six alternati
 | Ten meshes of 100,489 vertices, no lamps | 0.099 | 0.110 | 0.110 |
 | One wall under 32 lamps that all reach it | 0.513 | 0.613 | 0.354 |
 
+## Shade under characters
+
+Guide: [Shade under characters](../body-shade.md).
+
+**Sources.** [Formulas and list](../../engine/render/body-shade.hpp) · [Shader](../../engine/device/shaders/body-shade.slang) · [Limbs](../../engine/animation/limbs.cpp) · [Tests](../../engine/render/body-shade-tests.cpp) · [Hardware check](../../examples/kit-check/shade.hpp) · [Grader](../../examples/kit-check/baked.mjs)
+
+Simple shapes in place of a character are the usual answer in soft light. [The Last of Us](https://history.siggraph.org/learning/lighting-technology-of-the-last-of-us-by-iwanicki) worked them out against a main direction stored with its light maps, and Unreal Engine has [capsule shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-overview-in-unreal-engine). This version keeps no direction with the baked light. It evaluates the whole hemisphere for the ambient part and every unshadowed lamp for the rest.
+
+### The two formulas
+
+- **Sky.** A long limb hides the cosine-weighted sky like a flat strip that faces the point. Its form factor has a closed form with one arctangent at each end, clipped at the horizon of the surface. The nearest ball on the limb covers the view onto its end. The larger of the two counts. Against rays traced on a 160 × 160 grid, the largest miss for a leg, a lying limb, a ball and a leaning trunk is 0.032.
+- **Lamp.** The closest point between the limb and the line to the lamp gives a gap. The half shadow is `softness × distance` wide there. The covered part of that width goes through a smooth step.
+
+Limbs multiply, as if they hid light independently. The same C++ functions draw the expected values of the hardware check.
+
+### Skipping work
+
+- The CPU puts one ball around each body and marks the 64-pixel tiles it can reach. A mirrored eye sees other bodies in a pixel, so it ignores the tiles.
+- One capsule around the whole body rejects most lamp rays before any limb is read.
+- Past one and a half times its half length, one thicker capsule stands in for all the limbs in the sky term. Its radius is fitted on the CPU each frame from four sides. The largest miss against the limbs is 0.004 for a person and 0.017 for an animal on four legs.
+
+The list sits behind the light words in the light buffer, so it adds no binding and no program. Its offset travels in a frame constant that was always zero.
+
+### Fitting limbs
+
+`fitLimbs` spreads points evenly over the surface in the rest pose and gives each to the joint that moves it most. Joints without children, such as twist and correction joints, go to the joint above while one capsule still fits both. Then neighbours in the skeleton join, cheapest first, until the count is met. The price is the added distance between the mesh and its capsule, plus what a bent joint would add, divided by the thinner radius. Without the bend term a straight leg became one stiff capsule. Without the division the feet went before a third piece of spine did.
+
+### Cost
+
+RTX 4090, D3D12, 1920 × 1080, one sample, bodies of 13 limbs, median of 320 frames in eight alternating rounds. Run `kit-check --shade-cost` in a build with `-DKIT_CHECK_COST=ON`.
+
+| Camera pass, ms | No lamps | 32 lamps that all reach every pixel |
+|---|---|---|
+| Off | 0.079 | 0.454 |
+| Eight bodies out of view | 0.087 | 0.463 |
+| Eight bodies 6 m apart | 0.213 | 1.506 |
+| 32 bodies 3 m apart | 0.485 | 3.999 |
+| Eight bodies 0.8 m apart | 0.342 | 3.043 |
+
+In a private street scene with 72 lamps, baked light, wet reflections and four people of 90,000 triangles in close-up, the camera passes went from 11.6 to 13.3 ms. About 0.8 ms of that fell on the people themselves, whose triangles are smaller than a pixel. A mesh of 20,000 triangles more than halved that part.
+
+What did not help: packing a limb into half the words, skipping lamps that add under one percent, a shorter reach in a close-up, and computing the sky term before the material. The last one cost a second time in the reflection pass and was slower.
+
 ## Baked room light
 
 Guide: [Light a room with local probes](../local-probes.md).

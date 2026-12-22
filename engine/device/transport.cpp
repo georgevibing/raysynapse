@@ -754,6 +754,14 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
         view->history.lightsChanged = true;
 }
 
+void Pipeline::setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options) {
+    if (!photometric)
+        throw std::logic_error("Body shade requires the photometric pipeline");
+    render::shade::validate(capsules, options);
+    shadeCapsules.assign(capsules.begin(), capsules.end());
+    shadeOptions = options;
+}
+
 void detail::checkImages(const render::Scene& scene, std::span<const std::uint32_t> ids) {
     for (const auto id : ids) {
         if (id >= scene.textures.size())

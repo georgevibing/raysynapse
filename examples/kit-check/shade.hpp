@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Body shade on both players: kit-check --shade (docs/body-shade.md). Two bodies made of capsules
+// stand over a white floor and in front of a white wall. Nothing draws them, so every reading can
+// be compared with the CPU formulas of engine/render/body-shade.hpp. baked.mjs reads the shots.
+#include "baked.hpp"
+#include <engine/render/body-shade.hpp>
+
+namespace shadecheck {
+using namespace engine;
+using bakedcheck::Read, bakedcheck::width, bakedcheck::height;
+inline constexpr float albedo = .5f, wallZ = -2;
+inline constexpr glm::vec3 ambient{.6f, .5f, .4f}, up{0, 1, 0}, out{0, 0, 1};
+
+inline render::Perspective above() {
+    const glm::vec3 eye(0, 4, 6);
+    return {eye, glm::normalize(glm::vec3(0, .5f, -.4f) - eye), .75f, float(width) / height, .1f, 60};
+}
+// A mirror on the floor shows the wall.
+inline render::Perspective low() {
+    const glm::vec3 eye(0, 1.5f, 5);
+    return {eye, glm::normalize(glm::vec3(0, 0, .3f) - eye), .9f, float(width) / height, .1f, 60};
+}
+
+enum Setup { stock, pages, four, occluded, distant, baked, mirrored, foggy };
+
+struct Check {
+    struct Shot {
+        std::string name;
+        std::function<void()> draw;
+    };
+    std::vector<Shot> shots;
+    std::vector<Read> reads;
+    std::vector<std::array<std::string, 3>> equal;
+    std::string refusals = "[]";
+    std::filesystem::path shaders;
+    bool debug;
+    std::string canvas;
+    render::Scene scene;
+    unsigned mirrorDraw = 0;
+    materials::Environment environment;
+    gpu::ReflectionPlane surface{{0, .01f, .4f}, {0, 1, 0}, {1, 0, 0}, {3, 2}, .5f};
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    Setup current = stock;
+    std::vector<render::shade::Capsule> bodies;
+
+    Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
+        : shaders(directory), debug(debugLayer), canvas(std::move(selector)) {
+        const auto at = [](glm::vec3 p) { return glm::translate(glm::mat4(1), p); };
+        const auto flat = [&](glm::vec3 p) { return glm::rotate(at(p), -glm::half_pi<float>(), {1, 0, 0}); };
+        render::MeshBuilder b;
+        const auto white = b.material({.name = "White", .base = {albedo, albedo, albedo, 1}, .roughness = 1});
+        const auto shaded = b.material({.name = "Host", .base = {albedo, albedo, albedo, 1}, .roughness = 1, .shader = 0});
+        render::Material cloth{.name = "Lobes", .base = {albedo, albedo, albedo, 1}, .roughness = 1};
+        cloth.lobes.specular = .5f;
+        const auto lobes = b.material(cloth);
+        const auto glossy = b.material({.name = "Mirror", .base = {.95f, .95f, .95f, 1}, .roughness = .05f, .metallic = 1});
+        // The floor has a stock, a host shader and a lobed part side by side.
+        (void)b.mesh(b.geometry(render::plane(4, 8)), white, flat({0, 0, 1}));
+        (void)b.mesh(b.geometry(render::plane(4, 8)), shaded, flat({4, 0, 1}));
+        (void)b.mesh(b.geometry(render::plane(4, 8)), lobes, flat({-4, 0, 1}));
+        (void)b.mesh(b.geometry(render::plane(12, 5)), white, at({0, 2.5f, wallZ}));
+        mirrorDraw = unsigned(b.mesh(b.geometry(render::plane(6, 4)), glossy, flat({0, .01f, .4f})).index());
+        scene = b.finish();
+        environment = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.5f)}, 64, 64);
+        // One body stands on two legs near the wall. The other lies across all three floor parts.
+        bodies = {{{-.2f, .06f, -1}, .07f, {-.15f, .9f, -1}, 1}, {{.2f, .06f, -.9f}, .07f, {.15f, .9f, -1}, 1},
+                  {{0, .95f, -1}, .16f, {0, 1.45f, -1}, 1},      {{0, 1.7f, -1}, .11f, {0, 1.7f, -1}, 1},
+                  {{-3, .4f, .8f}, .12f, {0, .4f, .8f}, 2},      {{0, .4f, .8f}, .12f, {3, .6f, .8f}, 2}};
+        makeShots();
+    }
+
+    static render::lights::Light lamp(int which) {
+        render::lights::Light light;
+        light.position = which ? glm::vec3(3, 3, 3) : glm::vec3(-2.5f, 2.5f, 1.5f);
+        light.intensity = glm::vec3(which ? 14.f : 9.f);
+        return light;
+    }
+    static render::shade::Options options() { return {.softness = .15f, .reach = 3}; }
+
+    void use(Setup setup) {
+        if (pipeline && setup == current)
+            return;
+        pipeline.reset(); // One pipeline per window.
+        gpu::Quality q{.photometric = true, .bakedLight = setup == baked};
+        q.shaders = {"plain"};
+        q.lobes = true;
+        if (setup == pages)
+            q.shadowPages = 24;
+        if (setup == four)
+            q.sceneSamples = 4;
+        if (setup == occluded)
+            q.ambientOcclusion = q.outputPass = true;
+        if (setup == distant)
+            q.environment = &environment;
+        if (setup == foggy)
+            q.fogTile = 16;
+        if (setup == mirrored) {
+            q.screenReflections = true;
+            q.reflectionPlanes = {&surface, 1};
+        }
+        scene.baked.clear();
+        if (setup == baked)
+            scene.baked.assign(scene.vertices.size(), render::bakeLight({0, .2f, 0}, .5f));
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        c.canvas = canvas;
+        pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
+        current = setup;
+    }
+
+    struct Frame {
+        Setup setup = stock;
+        std::vector<render::shade::Capsule> bodies;
+        glm::vec3 fill = ambient;
+        std::vector<render::lights::Light> lights;
+        bool measured = true;
+        render::shade::Options options = Check::options();
+    };
+    void render(const Frame& f) {
+        use(f.setup);
+        scene.nodes[scene.draws[mirrorDraw].node].visible = f.setup == mirrored;
+        gpu::Lighting light;
+        light.clear = {0, 0, 0, 1};
+        light.radiance = glm::vec3(0);
+        light.ambient = f.fill;
+        gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = f.setup == mirrored ? 1.f : 0.f, .samples = 1};
+        fx.ambientOcclusion.enabled = f.setup == occluded;
+        if (f.setup == foggy) {
+            fx.fog.extinction = .05f;
+        }
+        if (f.setup == distant)
+            fx.environmentScale = 1;
+        if (f.measured) {
+            fx.measurement = gpu::Measurement::exposed;
+            fx.channel = 1;
+        }
+        pipeline->setLights(f.lights);
+        // The first lamp casts a real shadow here, so it takes no body shade.
+        if (f.setup == pages)
+            pipeline->setShadowPages(f.lights.empty() ? render::shadows::Options{} : render::shadows::Options{.lights = {0}});
+        pipeline->setBodyShade(f.bodies, f.options);
+        const render::ViewInput view{.camera = f.setup == mirrored ? low() : above(), .width = width, .height = height,
+                                     .sampling = render::Sampling::single, .jitter = false, .cut = false};
+        for (int i = 0; i < (f.setup == mirrored || f.setup == occluded ? 4 : 1); ++i)
+            pipeline->draw(view, light, fx);
+        const auto stats = pipeline->bodyShadeStats();
+        if (stats.capsules != f.bodies.size() || (stats.bodies == 0) != f.bodies.empty())
+            throw std::runtime_error("Body shade reports other bodies than it was given");
+    }
+
+    static glm::vec2 pixel(glm::vec3 p, const render::Perspective& camera) {
+        const auto projected = camera.project(p);
+        if (!projected)
+            throw std::logic_error("Read point outside the view");
+        return projected->uv * glm::vec2(width, height);
+    }
+    // Points on the floor and the wall: under the legs, beside them, under the lying body, far away.
+    struct Point {
+        glm::vec3 at, normal;
+        const char* note;
+    };
+    static std::vector<Point> points() {
+        return {{{0, 0, -.95f}, up, "between the legs"}, {{.45f, 0, -.8f}, up, "beside a leg"}, {{0, 0, -.2f}, up, "in front"},
+                {{.4f, 0, 1.1f}, up, "near the lying body"}, {{2.6f, 0, 1}, up, "host shader"}, {{-2.6f, 0, 1.1f}, up, "lobes"},
+                {{.1f, 1.2f, wallZ}, out, "wall behind the trunk"}, {{1.6f, .9f, wallZ}, out, "wall beside"}, {{1.2f, 0, 2.6f}, up, "far"}};
+    }
+    // Every program must dim the light from all around by the same share.
+    void sky(const std::string& name, Setup setup, float tolerance = .012f) {
+        const auto fill = setup == distant ? glm::vec3(0) : ambient;
+        shots.push_back({name + "-off", [this, setup, fill] { render({.setup = setup, .fill = fill}); }});
+        shots.push_back({name, [this, setup, fill] { render({.setup = setup, .bodies = bodies, .fill = fill}); }});
+        for (const auto& p : points())
+            reads.push_back({name, pixel(p.at, above()), render::shade::openSky(bodies, p.at, p.normal, options()), tolerance, p.note, name + "-off"});
+    }
+    void lamps(const std::string& name, Setup setup) {
+        for (const int which : {0, 1}) {
+            const auto shot = name + "-" + std::to_string(which);
+            const std::vector lights{lamp(0), lamp(1)};
+            auto alone = lights;
+            alone[std::size_t(1 - which)].intensity = glm::vec3(0);
+            shots.push_back({shot + "-off", [this, setup, alone] { render({.setup = setup, .fill = glm::vec3(0), .lights = alone}); }});
+            shots.push_back({shot, [this, setup, alone] { render({.setup = setup, .bodies = bodies, .fill = glm::vec3(0), .lights = alone}); }});
+            for (const auto& p : points()) {
+                const bool page = setup == pages && which == 0;
+                const float open = page ? 1 : render::shade::openLamp(bodies, p.at, lamp(which).position, options());
+                // A reading averages three pixels each way. Keep it off the edge of a mark.
+                float low = 1, high = 0;
+                for (const float x : {-.02f, .02f})
+                    for (const float y : {-.02f, .02f}) {
+                        const auto q = p.at + (p.normal == up ? glm::vec3(x, 0, y) : glm::vec3(x, y, 0));
+                        const float v = page ? 1 : render::shade::openLamp(bodies, q, lamp(which).position, options());
+                        low = std::min(low, v), high = std::max(high, v);
+                    }
+                reads.push_back({shot, pixel(p.at, above()), open < .005f ? 0 : open, open < .005f ? .02f : .015f + (high - low) / open,
+                                 p.note, shot + "-off"});
+            }
+        }
+    }
+
+    void makeShots() {
+        const std::vector both{lamp(0), lamp(1)};
+        shots.push_back({"never", [this, both] { render({.lights = both, .measured = false}); }});
+        shots.push_back({"cleared", [this, both] {
+            render({.bodies = bodies, .lights = both, .measured = false});
+            render({.lights = both, .measured = false});
+        }});
+        equal.push_back({"never", "cleared", "0"});
+        // A body out of reach changes nothing, and the fog still finds its lamps in front of the list.
+        shots.push_back({"fog-off", [this, both] { render({.setup = foggy, .lights = both, .measured = false}); }});
+        shots.push_back({"fog-behind", [this, both] {
+            render({.setup = foggy, .bodies = {{{0, 1, 40}, .2f, {0, 2, 40}, 1}}, .lights = both, .measured = false});
+        }});
+        equal.push_back({"fog-off", "fog-behind", "0"});
+        sky("sky", stock);
+        sky("sky-pages", pages);
+        sky("sky-msaa", four);
+        sky("sky-baked", baked);
+        sky("environment", distant);
+        sky("occlusion", occluded, .03f);
+        lamps("lamp", stock);
+        lamps("lamp-pages", pages);
+        // Half strength, and the wall as the planar mirror shows it.
+        shots.push_back({"half", [this] {
+            auto o = options();
+            o.ambient = .5f;
+            render({.bodies = bodies, .options = o});
+        }});
+        auto half = options();
+        half.ambient = .5f;
+        reads.push_back({"half", pixel({0, 0, -.95f}, above()), render::shade::openSky(bodies, {0, 0, -.95f}, up, half), .012f, "half strength", "sky-off"});
+        shots.push_back({"mirror-off", [this] { render({.setup = mirrored}); }});
+        shots.push_back({"mirror", [this] { render({.setup = mirrored, .bodies = bodies}); }});
+        for (const glm::vec3 p : {glm::vec3(.1f, 1.2f, wallZ), glm::vec3(-.3f, .7f, wallZ), glm::vec3(1.2f, .9f, wallZ)})
+            reads.push_back({"mirror", pixel({p.x, .02f - p.y, p.z}, low()), render::shade::openSky(bodies, p, out, options()), .03f, "mirrored wall", "mirror-off"});
+        shots.push_back({"refused", [this] { refuse(); render({}); }});
+    }
+
+    void refuse() {
+        std::string text = "[";
+        const auto attempt = [&](const char* name, const char* expected, const std::function<void()>& run) {
+            std::string message = "accepted";
+            try {
+                run();
+            } catch (const std::logic_error& e) {
+                message = e.what();
+            }
+            text += std::string(text.size() > 1 ? "," : "") + R"({"case":")" + name + R"(","expected":")" + expected +
+                    R"(","message":")" + message + "\"}";
+        };
+        use(stock);
+        const auto set = [&](std::vector<render::shade::Capsule> list, render::shade::Options o = {}) { pipeline->setBodyShade(list, o); };
+        attempt("radius", "capsule 1", [&] { auto list = bodies; list[1].radius = -1; set(list); });
+        attempt("end", "capsule 2", [&] { auto list = bodies; list[2].a.x = INFINITY; set(list); });
+        attempt("parts", "more than 16", [&] { set(std::vector<render::shade::Capsule>(17)); });
+        attempt("bodies", "at most 64", [&] {
+            std::vector<render::shade::Capsule> list(65);
+            for (unsigned i = 0; i < 65; ++i)
+                list[i].body = i;
+            set(list);
+        });
+        attempt("strength", "strengths from 0 to 1", [&] { set(bodies, {.ambient = 2}); });
+        pipeline.reset();
+        attempt("forward", "photometric", [&] {
+            gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders};
+            small.canvas = canvas;
+            gpu::Pipeline p(plain(), small, gpu::Quality{});
+            p.setBodyShade(bodies);
+        });
+        refusals = text + "]";
+    }
+    static render::Scene& plain() {
+        static render::Scene one = [] {
+            render::MeshBuilder b;
+            (void)b.mesh(b.geometry(render::plane(1, 1)), b.material({.name = "White"}), glm::mat4(1));
+            return b.finish();
+        }();
+        return one;
+    }
+
+    void draw(std::size_t shot) { shots.at(shot).draw(); }
+    std::string describe() const {
+        std::ostringstream text;
+        text << std::setprecision(9) << R"({"shots":[)";
+        for (std::size_t i = 0; i < shots.size(); ++i)
+            text << (i ? "," : "") << '"' << shots[i].name << '"';
+        text << R"(],"patches":[],"equal":[)";
+        for (std::size_t i = 0; i < equal.size(); ++i)
+            text << (i ? "," : "") << R"([")" << equal[i][0] << R"(",")" << equal[i][1] << R"(",)" << equal[i][2] << ']';
+        text << R"(],"reads":[)";
+        for (std::size_t i = 0; i < reads.size(); ++i) {
+            const auto& r = reads[i];
+            text << (i ? "," : "") << R"({"shot":")" << r.shot << R"(","at":[)" << r.at.x << ',' << r.at.y << R"(],"value":)" << r.value
+                 << R"(,"tolerance":)" << r.tolerance << R"(,"note":")" << r.note << R"(","of":")" << r.of << "\"}";
+        }
+        text << R"(],"refusals":)" << refusals << '}';
+        return text.str();
+    }
+};
+
+#ifdef ENGINE_STUDIO_BENCHMARK
+// Indicative GPU cost: kit-check --shade-cost in a build with -DKIT_CHECK_COST=ON. A floor that
+// fills 1920 x 1080, bare and under 32 lamps that all reach it. Bodies of 13 capsules stand out of
+// view, spread over the picture, and so close together that every pixel lies in reach of them all.
+inline void cost(const std::filesystem::path& shaders) {
+    render::MeshBuilder b;
+    (void)b.mesh(b.geometry(render::plane(60, 60, 8, 8)), b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = .8f}));
+    auto scene = b.finish();
+    const auto person = [](glm::vec3 at, uint32_t body, std::vector<render::shade::Capsule>& out) {
+        for (int i = 0; i < 13; ++i) {
+            const float side = i % 2 ? .12f : -.12f, height = .1f + .12f * float(i);
+            out.push_back({at + glm::vec3(side, side, height), .08f, at + glm::vec3(side, -side, height + .3f), body});
+        }
+    };
+    struct Case {
+        const char* name;
+        int bodies;
+        float apart; // Metres between bodies.
+        float aside; // Metres from the middle of the picture.
+    };
+    const Case cases[]{{"off", 0, 0, 0}, {"8 out of view", 8, 1, 200}, {"8 apart", 8, 6, 0}, {"32 apart", 32, 3, 0}, {"8 together", 8, .8f, 0}};
+    for (const bool lit : {false, true}) {
+        std::vector<render::lights::Light> lamps;
+        for (int i = 0; lit && i < 32; ++i) {
+            render::lights::Light lamp;
+            lamp.position = {float(i % 8) * 2 - 7, float(i / 8) * 2 - 3, 4};
+            lamp.range = 60;
+            lamp.intensity = glm::vec3(1);
+            lamps.push_back(lamp);
+        }
+        gpu::Quality quality{.photometric = true};
+        quality.benchmark = true;
+        gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+        pipeline.setLights(lamps);
+        gpu::Lighting light;
+        light.radiance = glm::vec3(0);
+        gpu::Effects fx{.extent = 12, .indirect = 0, .reflections = 0, .samples = 1};
+        render::ViewInput view{.camera = {{0, 0, 12}, {0, 0, -1}, .8f, 16.f / 9, .1f, 400},
+                               .width = 1920, .height = 1080, .sampling = render::Sampling::temporal};
+        std::vector<double> times[std::size(cases)];
+        for (int round = 0; round < 8; ++round)
+            for (std::size_t step = 0; step < std::size(cases); ++step) {
+                const auto which = round % 2 ? std::size(cases) - 1 - step : step;
+                const auto& c = cases[which];
+                std::vector<render::shade::Capsule> bodies;
+                const int columns = c.bodies > 8 ? 8 : 4;
+                for (int i = 0; i < c.bodies; ++i)
+                    person({(float(i % columns) - .5f * float(columns - 1)) * c.apart + c.aside,
+                            (float(i / columns) - .5f * float(c.bodies / columns - 1)) * c.apart, 0}, uint32_t(i), bodies);
+                pipeline.setBodyShade(bodies);
+                for (int frame = 0; frame < 60; ++frame) {
+                    view.time += 1.f / 60;
+                    pipeline.draw(view, light, fx);
+                    pipeline.benchmarkWait();
+                    if (frame >= 20)
+                        times[which].push_back(pipeline.benchmarkSample().sceneMs);
+                }
+            }
+        std::cout << (lit ? "32 lamps" : "No lamps") << " at 1920 x 1080, camera pass, median and range of middle half, ms\n"
+                  << std::fixed << std::setprecision(3);
+        for (std::size_t which = 0; which < std::size(cases); ++which) {
+            auto& t = times[which];
+            std::ranges::sort(t);
+            std::cout << "  " << cases[which].name << "  " << t[t.size() / 2] << "  " << t[t.size() / 4] << " to " << t[t.size() * 3 / 4] << '\n';
+        }
+    }
+}
+#endif
+} // namespace shadecheck

@@ -35,6 +35,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera. One frame late, trails behind close moving objects. |
+| [Ground characters in shade](body-shade.md) | Yes | Yes | Opt-in | `Pipeline::setBodyShade` | Fit capsules once per model, pass them every frame. 0.13 ms for eight people in view at 1080p, more with many lamps. At most 64 bodies. |
 | [Reflect floors and glass](reflections.md) | Yes | Yes | High with data. Mirrored floor opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Quality::reflectionPlanes`, `Effects::reflections`, `Effects::screenReflections` | Use High with one sample and a plane for moving objects off screen. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion. |
 | [Light from the scene](indirect-light.md) | Shared or DXR | Shared | Opt-in | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples` | Up to 128 nearby draws, 16 MiB for grids and mesh trees. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
@@ -166,6 +167,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Pipeline::setTargets` | Fixed maps, no compute bend | `Quality::resolve`, `Quality::field`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::alternateRaster` |
 | `Pipeline::setIndirectSurfaces` | Requires `Quality::indirectSurfaces`. Reserve the indirect pass at construction | — |
 | `Pipeline::setLights` | Supply validated local lights | — |
+| `Pipeline::setBodyShade` | Supply capsules around characters on a photometric camera | — |
 | `Pipeline::setOutput` | HDR requires outputPass | — |
 | `Pipeline::setTriangleOrder` | CPU-visible geometry | `Quality::skinning`, `Quality::computeBend` |
 | `Pipeline::edit` | No live material maps | `Quality::materialMaps`, `Quality::computeBend` |

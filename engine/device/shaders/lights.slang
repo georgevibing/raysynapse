@@ -5,6 +5,7 @@
 float4 localRecord(uint offset) {
     return asfloat(uint4(lightSet[offset],lightSet[offset+1],lightSet[offset+2],lightSet[offset+3]));
 }
+#include "body-shade.slang"
 
 float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 position,
                          float3 narrowOffset,float3 eye,float3 geometricNormal,bool simple=false,float contact=0.) {
@@ -49,6 +50,17 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
         if(weight<=0) return 0;
     }
     if(frame.reserved[0].y==1) return power.xyz*(weight*cosine);
+    // Bodies near this point, unless the lamp has a shadow of its own.
+    [branch] if(shadeRoot!=0u) {
+        bool shadowed=false;
+#ifdef SHADOW_PAGES
+        shadowed=frame.reserved[2].x>0 && frame.filterData.w>=0 && shadowTable[8u+id]!=0u;
+#elif defined(RAY)
+        shadowed=frame.reserved[0].z==1 && frame.filterData.w>=0;
+#endif
+        if(!shadowed) weight*=shadeLamp(position,direction,sqrt(dist2));
+        if(weight<=0) return 0;
+    }
 #ifdef REFLECT
     // A mirror sees a blocker only in the specular direction. Do not
     // extend that observation to lights on the other side of the object.

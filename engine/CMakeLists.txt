@@ -184,7 +184,7 @@ if(BUILD_TESTING)
     endforeach()
     foreach(component IN ITEMS photometry lights shadow-pages atmosphere volumes fx emission fx-runtime trail medium
                                mesh primitives paths instancing camera weather lod gameplay draw-tools roughness terrain
-                               lobes)
+                               lobes body-shade)
         set(test engine-${component}-tests)
         add_executable(${test} render/${component}-tests.cpp)
         target_link_libraries(${test} PRIVATE engine::render)

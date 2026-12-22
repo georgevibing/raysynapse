@@ -621,6 +621,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 glossy=0;
 #ifdef PHOTOMETRIC
     bool meter=frame.reserved[0].y==1;
+    bool nearBody=false;
+    [branch] if(frame.direction.w>0. && a.detail.w==0 && !meter) nearBody=gatherShade(i.position,cameraPixel);
     float3 extra=0;
     [branch] if(frame.reserved[0].x>0) {
         float contact=0.;
@@ -758,12 +760,17 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         diffuse+=bakedGlow;
     }
 #endif
-// Lobed programs (-DLOBES) have no occlusion term: lobed surfaces are not occluded.
-#ifdef OCCLUSION_APPLY
-    // Ambient, bounce, environment and probe light only. Direct, local and emitted light stay.
+#ifdef PHOTOMETRIC
+    // Ambient, bounce, environment and probe light only. Direct and emitted light stay.
     float3 occluded=1.;
-    [branch] if(frame.occlusion.x>0.) {
-        occluded=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
+    [branch] if(nearBody) occluded=shadeSky(i.position,unit(i.normal)*(front?1:-1));
+// Lobed programs (-DLOBES) have no screen occlusion term.
+#ifdef OCCLUSION_APPLY
+    // The screen and the capsules can find the same contact. It darkens once.
+    [branch] if(frame.occlusion.x>0.)
+        occluded=min(occluded,occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position));
+#endif
+    [branch] if(any(occluded<1.)) {
         diffuse*=occluded;
 #ifdef BAKED_LIGHT
         bakedGlow*=occluded;
@@ -825,10 +832,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
         float3 glow=bakedGlow*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)));
         // Only the open share of the distant light arrives. The occlusion above darkens it too.
-        float3 open=baked.sky;
-#ifdef OCCLUSION_APPLY
-        open*=occluded;
-#endif
+        float3 open=baked.sky*occluded;
 #ifdef REFLECT
         glow*=1.-saturate(traced.a);
         if(traced.a>0.) {
@@ -841,17 +845,20 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*open;
     }
 #else
-#if defined(REFLECT) && defined(OCCLUSION_APPLY)
+#ifdef REFLECT
     if(traced.a>0.) reflectedVisibility=occluded;
     #define APPLY_OCCLUSION (traced.a==0.)
 #else
     #define APPLY_OCCLUSION true
 #endif
 #ifdef OCCLUSION_APPLY
-    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && frame.occlusion.x>0. && APPLY_OCCLUSION)
+    #define ANY_OCCLUSION (nearBody || frame.occlusion.x>0.)
+#else
+    #define ANY_OCCLUSION nearBody
+#endif
+    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && ANY_OCCLUSION && APPLY_OCCLUSION)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*occluded;
     else
-#endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position);
 #endif

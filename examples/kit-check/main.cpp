@@ -18,6 +18,7 @@
 #include "terrain.hpp"
 #include "vertex.hpp"
 #include "baked.hpp"
+#include "shade.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
 #include "indirect.hpp"
@@ -1190,6 +1191,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* bakedLog() {
     bakedText = bakedWall->describe();
     return bakedText.c_str();
 }
+// Body shade: the same page protocol.
+std::unique_ptr<shadecheck::Check> shadedFloor;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawShade(int shot) try {
+    if (!shadedFloor)
+        shadedFloor = std::make_unique<shadecheck::Check>("/shaders", false);
+    shadedFloor->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* shadeLog() {
+    if (!shadedFloor)
+        shadedFloor = std::make_unique<shadecheck::Check>("/shaders", false);
+    bakedText = shadedFloor->describe();
+    return bakedText.c_str();
+}
 // Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
 std::unique_ptr<reflectcheck::Check> reflected;
 std::string reflectionText;
@@ -1453,6 +1471,10 @@ int main(int argc, char** argv) try {
         bakedcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--shade-cost") {
+        shadecheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--fog-cost") {
         fogcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1478,6 +1500,7 @@ int main(int argc, char** argv) try {
     const bool temporal = std::ranges::find(args, "--temporal") != args.end();
     const bool vectors = std::ranges::find(args, "--vectors") != args.end();
     const bool baked = std::ranges::find(args, "--baked") != args.end();
+    const bool shade = std::ranges::find(args, "--shade") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
@@ -1488,10 +1511,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked ||
-        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked > 1 || (games && !fog))
+                           reflections + vectors + baked + shade ||
+        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1542,6 +1565,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "fog.json") << check.describe();
         std::cout << "fog " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (shade) {
+        shadecheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "shade.json") << check.describe();
+        std::cout << "shade " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (baked) {

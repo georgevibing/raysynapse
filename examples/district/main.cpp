@@ -66,6 +66,7 @@ constexpr Level levels[]{{"low", 2, 3, 2, 0},
 //   dusk     A low orange sun and a darker sky.
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
 //   wet      Wet streets (roughness 0.25) that reflect the robots and blocks. See docs/reflections.md.
+//   shade    Soft shade under the robots, also where a building keeps the sun out. See docs/body-shade.md.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -218,7 +219,8 @@ class District final : public host::Game {
     const bool onlyMain = asked.contains("main"), onlyMonitor = asked.contains("monitor");
     const bool bounce = asked.contains("bounce"), lit = bounce || asked.contains("lamp");
     const bool pinned = asked.contains("manual");
-    const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog"), wet = asked.contains("wet");
+    const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog"), wet = asked.contains("wet"),
+               shaded = asked.contains("shade");
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
@@ -443,6 +445,8 @@ class District final : public host::Game {
             throw std::runtime_error("robot.rig has no clip called Idle");
         const float scale = 1.7f / (high.y - low.y);
         fit = glm::scale(mat4(1), vec3(scale)) * glm::translate(mat4(1), -vec3((low.x + high.x) / 2, low.y, (low.z + high.z) / 2));
+        if (shaded)
+            (void)stage.fitBodyShade(robot, 6);
         hero = addRobot(position, heading, vec3(1), 0);
         for (unsigned i = 0; i < 6; ++i)
             walkers.push_back(addRobot(position, heading, glm::mix(vec3(.5f, .8f, 1), vec3(1, .7f, .5f), float(i) / 5), i * .13));
@@ -679,6 +683,8 @@ class District final : public host::Game {
             if (sent->uploaded > (4u << 20))
                 note("sent " + megabytes(sent->uploaded));
         }
+        if (shaded)
+            pipeline->setBodyShade(stage.bodyShade(view.camera.eye));
         // The feed first, so the main view shows this frame's picture on the screen. Both views
         // use one pose of every character.
         const auto reportReflections = [&](const char* target) {

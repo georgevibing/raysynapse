@@ -9,6 +9,7 @@
 // can be done by hand. See docs/stage.md.
 
 #include "../animation/import.hpp"
+#include "../animation/limbs.hpp"
 #include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
 #include "../render/map-charges.hpp"
@@ -212,6 +213,7 @@ class Stage {
         std::vector<Repaint> repaints;            // Textures given later with retexture().
         std::vector<render::SkinWeights> weights; // With GPU skinning.
         bool shapes = false;                      // Some shape key moves vertices.
+        std::vector<animation::Limb> limbs;       // Capsules of fitBodyShade().
     };
     struct Look {
         glm::vec3 tint{1};
@@ -258,6 +260,8 @@ class Stage {
     std::vector<Asset> assets;
     std::vector<Thing> things;
     std::vector<std::uint32_t> spareAssets, spareThings, posed;
+    std::vector<std::pair<float, std::uint32_t>> shadeOrder; // Scratch of bodyShade().
+    std::vector<render::shade::Capsule> shadeCapsules;
     // Static models come first and animated copies last, in both vertices and draws: devices
     // treat everything from the start of the animated part as changing every frame.
     Arena fixedVertices, movingVertices, triangles, fixedDraws, movingDraws, materialSlots, textureSlots;
@@ -1284,6 +1288,35 @@ class Stage {
             return false;
         (void)animation::shareClips(*asset->rig, *from->rig, travelScale);
         return true;
+    }
+    // Wrap an animated model in at most `most` capsules, 1 to 16, so that its copies dim the
+    // light around them. Takes some milliseconds, so call it after loading, and again when a
+    // reload replaced the model. False for other models. See docs/body-shade.md.
+    bool fitBodyShade(Model model, unsigned most = 15) {
+        auto* asset = find(model);
+        if (!asset || !asset->rig)
+            return false;
+        asset->limbs = animation::fitLimbs(*asset->rig, asset->triangles, most);
+        return true;
+    }
+    // The capsules of every visible copy of a fitted model within `distance` metres of the eye,
+    // as last posed. At most 64 copies, nearest first. Give them to Pipeline::setBodyShade after
+    // update(). The view stays valid until the next call.
+    [[nodiscard]] std::span<const render::shade::Capsule> bodyShade(glm::vec3 eye, float distance = 40) {
+        shadeOrder.clear();
+        shadeCapsules.clear();
+        for (const auto id : posed) {
+            const auto& thing = things[id];
+            const float away = glm::distance(glm::vec3(thing.at[3]), eye);
+            if (!assets[thing.model].limbs.empty() && shown[thing.pose->draws.first].on && away <= distance)
+                shadeOrder.push_back({away, id});
+        }
+        std::ranges::sort(shadeOrder);
+        if (shadeOrder.size() > render::shade::MAX_BODIES)
+            shadeOrder.resize(render::shade::MAX_BODIES);
+        for (const auto& [away, id] : shadeOrder)
+            (void)animation::appendCapsules(assets[things[id].model].limbs, things[id].pose->player, things[id].at, id, shadeCapsules);
+        return shadeCapsules;
     }
     // Seconds. 0 when the model has no such clip.
     [[nodiscard]] double duration(Model model, int clip) const {

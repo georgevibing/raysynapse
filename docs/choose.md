@@ -14,6 +14,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
 
+### [Shade under characters](body-shade.md)
+
+**Body shade is off by default** because it costs time for every character near the camera. Nothing in `raster.hpp` or CMakeLists.txt changes. In `main.cpp` of the [starter](../examples/starter/README.md), add `(void)world->stage.fitBodyShade(world->models.front().model);` at the end of the constructor and of `reload`. In `draw`, after `stage.sync`, add `pipeline->setBodyShade(world->stage.bodyShade(shot.eye));`. Remove that line to stop.
+
 ### [Screen-space reflections](reflections.md)
 
 **Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.

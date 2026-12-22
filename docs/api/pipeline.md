@@ -273,6 +273,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void setIndirectSurfaces(std::span<const IndirectSurface> surfaces)` — Copy up to 32 rectangles between draws. Empty removes the dynamic return.
 - `void setLights(std::span<const render::lights::Light> lights, render::lights::Options options = {})` — Copies the sources.
 - `render::lights::Stats lightStats() const`
+- `void setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options = {})` — Soft shade behind characters: capsules that follow their joints dim the sky, the bounce and every lamp without its own shadow. At most 64 bodies of 16 capsules, or std::invalid_argument. Needs Quality::photometric.
+- `render::shade::Stats bodyShadeStats() const` — What the last view uploaded. Zero bodies while it is off.
 - `void setShadowPages(const render::shadows::Options& options)` — Only the selected sources use the page pool. Change options between frames. A pool too small for the selection throws std::invalid_argument naming Quality::shadowPages.
 - `void setSunCascades(unsigned cascades, float distance)` — Sun shadows out to `distance` metres in 1 to 4 cascades fitted to each view's camera, keeping the local lights already selected. Reserve Quality::shadowPages of at least `cascades` for each view that draws them. Zero cascades turns them off.
 - `render::shadows::Stats shadowStats() const`

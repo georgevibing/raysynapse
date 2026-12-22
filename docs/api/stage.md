@@ -119,6 +119,8 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `int clip(Model model, std::string_view name) const` — Clips of an animated model.
 - `std::size_t clips(Model model) const`
 - `bool shareClips(Model model, Model library, float travelScale = 1)` — Let a model play the clips of another one with the same skeleton, matched by joint name. Throws what animation::shareClips throws and leaves the model unchanged.
+- `bool fitBodyShade(Model model, unsigned most = 15)` — Wrap an animated model in at most `most` capsules, 1 to 16, so that its copies dim the light around them. False for other models.
+- `std::span<const render::shade::Capsule> bodyShade(glm::vec3 eye, float distance = 40)` — The capsules of every visible copy of a fitted model within `distance` metres of the eye, as last posed. At most 64 copies, nearest first. Give them to Pipeline::setBodyShade after update(). The view stays valid until the next call.
 - `double duration(Model model, int clip) const` — Seconds.
 - `bool play(Object object, int clip, bool loop = true, float fadeSeconds = .2f)`
 - `bool play(Object object, std::string_view name, bool loop = true, float fadeSeconds = .2f)`

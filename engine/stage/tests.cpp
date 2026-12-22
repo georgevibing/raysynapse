@@ -569,6 +569,22 @@ void animated(const std::vector<std::byte>& rig) {
                   !shared.shareClips({}, library),
               "Stage::shareClips names a clip that is taken and refuses a missing model");
     }
+    // Two copies of a fitted model give two bodies, nearest first. Hidden and far ones give none.
+    {
+        stage::Stage lit;
+        const auto model = lit.load(rig, "walker");
+        const auto first = lit.spawn(model), second = lit.spawn(model, glm::translate(glm::mat4(1), glm::vec3(0, 0, 5)));
+        (void)lit.update(0);
+        check(lit.bodyShade({}).empty() && !lit.fitBodyShade({}) && lit.fitBodyShade(model, 2), "Bodies need a fitted model");
+        const auto near = lit.bodyShade({0, 0, 6});
+        const auto parts = near.size() / 2;
+        check(parts >= 1 && parts <= 2 && near.size() == parts * 2 && near.front().body != near.back().body && near.front().a.z > 2,
+              "Every visible copy gives its capsules, nearest first");
+        render::shade::validate(near);
+        check(lit.bodyShade({0, 0, 6}, 3).size() == parts, "A far copy is left out");
+        check(lit.show(second, false) && lit.bodyShade({0, 0, 6}).size() == parts, "A hidden copy is left out");
+        check(lit.remove(first) && lit.bodyShade({}).empty(), "A removed copy is left out");
+    }
     const auto shownFirst = view.frame();
     check(shownFirst.size() >= 2 && stage.player(a) && stage.player(b) && stage.player(a) != stage.player(b),
           "Each copy has its own player");

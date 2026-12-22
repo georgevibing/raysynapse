@@ -302,6 +302,12 @@ Each white patch on a wall carries a known bounce, sky share and lamp shares, fr
 
 Build with `-DKIT_CHECK_COST=ON` and run `kit-check --baked-cost` for the indicative D3D12 cost.
 
+## Shade under characters
+
+`kit-check <new folder> --shade [--debug]` draws 28 shots of [shade under characters](../../docs/body-shade.md) from [shade.hpp](shade.hpp). `node examples/kit-check/check.mjs --shade <folder>` compares 94 readings with the CPU formulas in [body-shade.hpp](../../engine/render/body-shade.hpp). In the browser use `--shade --web <player folder> <new folder>`.
+
+The shots cover the sky, single lamps, lamps with and without a shadow page, 4× samples, baked light, an environment, ambient occlusion, fog, a mirrored floor, half strength, a cleared list and six refusals. A build with `-DKIT_CHECK_COST=ON` times it with `--shade-cost`.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

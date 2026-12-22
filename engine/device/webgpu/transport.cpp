@@ -1561,6 +1561,7 @@ struct Pipeline::Impl final : MapScene {
             uniforms.reserved[2].z = float(viewWidth);
             uniforms.reserved[2].w = float(viewHeight);
         }
+        uniforms.direction.w = float(packet.shadeOffset);
         if (packet.patchOffset)
             uniforms.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)

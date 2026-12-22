@@ -1761,6 +1761,7 @@ struct Pipeline::Impl {
             frame.reserved[2].z = float(viewWidth);
             frame.reserved[2].w = float(viewHeight);
         }
+        frame.direction.w = float(packet.shadeOffset);
         if (packet.patchOffset)
             frame.bounce.w = -float(packet.patchOffset);
         if (packet.diffuseOffset)

@@ -30,6 +30,7 @@ const sources = [
   ["Features", "Light", "forward", "Distance fog and a flashlight", "docs/forward.md", "Fade the distance and carry a light."],
   ["Features", "Light", "fog", "Fog and light shafts", "docs/fog.md", "Air you can see, with beams through it."],
   ["Features", "Light", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md", "Soft shade where surfaces meet."],
+  ["Features", "Light", "body-shade", "Shade under characters", "docs/body-shade.md", "A soft dark patch that keeps feet on the ground."],
   ["Features", "Light", "reflections", "Reflections", "docs/reflections.md", "Wet floors and polished metal that mirror the scene."],
   ["Features", "Light", "indirect-light", "Indirect light", "docs/indirect-light.md", "Light that bounces off walls and floors."],
   ["Features", "Light", "baked-light", "Baked static light", "docs/baked-light.md", "Bounce, sky shade and lamp shadows you work out ahead of time."],
