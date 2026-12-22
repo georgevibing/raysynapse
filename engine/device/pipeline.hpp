@@ -511,6 +511,8 @@ class Pipeline final {
     [[nodiscard]] DiffuseTechnique diffuseLight() const noexcept { return activeDiffuse; }
     // True when the last submitted view used a reduced region or incomplete geometry.
     [[nodiscard]] bool diffuseLimited() const noexcept { return activeDiffuseLimited; }
+    // True when the last submitted view ran OcclusionQuality::traced and not its fallback.
+    [[nodiscard]] bool occlusionTraced() const noexcept { return activeTraced; }
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
     // Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and
     // Quality::materialMaps = false. render::checkTerrainDevice asks it.
@@ -716,7 +718,7 @@ class Pipeline final {
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
     static constexpr unsigned fieldBegin = triangleBegin + (12u << 20);
     static constexpr unsigned fieldCount = 2048, fieldLevels = 4;
-    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 523 * 4;
+    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 526 * 4;
     struct Packet : render::FramePacket<1> {
         FieldFrame field{};
         detail::Mirror mirror;
@@ -755,6 +757,7 @@ class Pipeline final {
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         unsigned diffuseField = 0; // Passes over the probe field, 0 for the surface grid.
+        bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion forgets faster.
         bool diffuseMasks = false;
         bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
@@ -843,12 +846,14 @@ class Pipeline final {
     unsigned fieldView = UINT32_MAX, fieldIdle = 0, fieldRest = 0;
     std::uint64_t fieldPixels = 0;
     unsigned fieldEpoch = 0, fieldStill = 0; // Updates in a row without a change.
+    std::uint64_t fieldLamps = 0;            // Where the mesh lights are.
+    unsigned fieldMoved = 0;
     unsigned fieldHaste = 0;                 // Quick updates left after the light jumped.
     float fieldLight = 0;
     std::uint64_t fieldState = 0;
     glm::vec3 fieldEye{0};    // Where the main view last centred it.
     std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
-    bool activeDiffuseLimited = false;
+    bool activeDiffuseLimited = false, activeTraced = false;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;
@@ -1130,6 +1135,8 @@ class Pipeline final {
                 history.steady = packet.unchangedSurfaces;
                 history.accumulated = activeTemporal.coverage != TemporalCoverage::none;
                 activeDiffuseLimited = packet.diffuseLimited;
+                activeTraced = effects.ambientOcclusion.enabled && packet.diffuseField &&
+                               effects.ambientOcclusion.quality == OcclusionQuality::traced;
                 if (packet.diffuseOffset) {
                     diffuseUploaded = unsigned(diffuseGeometry.size());
                     diffusePass = packet.diffusePass;

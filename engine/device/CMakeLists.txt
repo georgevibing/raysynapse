@@ -346,7 +346,9 @@ foreach(suffix IN ITEMS "" 4)
                   -DHORIZON=1 ${flags})
     engine_shader(filter "${dir}" ambient-occlusion-filter${suffix} "${occlusion}" filterPass compute
                   -DFILTER=1 ${flags})
-    list(APPEND occlusions "${horizon}" "${filter}")
+    engine_shader(traced "${dir}" ambient-occlusion-traced${suffix} "${occlusion}" horizonPass compute
+                  -DHORIZON=1 -DRELIGHT=1 ${flags})
+    list(APPEND occlusions "${horizon}" "${traced}" "${filter}")
 endforeach()
 # Camera programs that read the field. Quality::ambientOcclusion selects them instead of the
 # stock ones, which stay unchanged.

@@ -74,6 +74,11 @@ float surfaceDepth(float2 pixel) {
 }
 
 #ifdef HORIZON
+#ifdef RELIGHT
+static const float CLEAR_FIELD=.25;
+#else
+static const float CLEAR_FIELD=1.;
+#endif
 bool pointAt(int2 p,out float3 position) {
     position=0;
     if(any(p<0) || any(p>=extent())) return false;
@@ -109,6 +114,88 @@ float2 noiseAt(int2 p) {
     return r;
 }
 
+#ifdef RELIGHT
+// OcclusionQuality::traced. How the light at a pixel compares with what the probes around it say
+// (diffuse-grid.slang). One ray looks for a surface nearby and one goes to each emitter, so a small
+// thing gets its soft shadow and its contact. A quarter of the ratio, 0 to 2.5, takes the place of
+// visibility.
+[[vk::binding(6,0)]] StructuredBuffer<uint> lightSet : register(t3);
+#define FIELD_ONLY 1
+#include "diffuse-grid.slang"
+#include "diffuse-rays.slang"
+float bright(float3 c) { return dot(c,float3(.2126,.7152,.0722)); }
+// What the emitters send to p, one ray to each. Skip those that hardly count beside the rest.
+float lampLight(uint base,float3 p,float3 n,float2 noise,float faint) {
+    uint emitters=lightSet[base+3u];
+    float sum=0.;
+    [loop] for(uint j=0u;j<emitters;++j) {
+        uint emitter=lightSet[base+12u+j];
+        float2 xi=frac(noise+float(j)*float2(.7548776662,.5698402910));
+        float3 d;
+        float distance,solid;
+        float light=bright(emitterPoint(base,emitter,p,xi,d,distance,solid));
+        light*=max(0.,dot(n,d))*solid/(OCCLUSION_PI+solid);
+        if(light<=faint) continue;
+        uint hit=firstSurface(base,miss,p,d,distance);
+        if(hit==miss || hit==emitter) sum+=light;
+    }
+    return sum;
+}
+// Triangles are flat, but the camera shades them round. Average the normals that belong to one
+// curved surface around the pixel, a few random ones per frame. A real edge keeps its own.
+float3 roundNormal(int2 px,float3 p,float3 n,float2 noise) {
+    float reach=.02*occlusion.size.y;
+    float3 sum=n;
+    [unroll] for(int i=0;i<4;++i) {
+        float turn=2.*OCCLUSION_PI*(noise.x+.25*float(i)),far=reach*sqrt(frac(noise.y+.25*float(i)));
+        int2 q=px+int2(round(far*float2(cos(turn),sin(turn))));
+        if(any(q<0) || any(q>=extent())) continue;
+        float z=depthAt(q);
+        if(isSky(z)) continue;
+        float3 at=positionAt(float2(q)+.5,z),to=at-p;
+        float3 m=normalize(cross(tangent(q,at,int2(1,0),occlusion.right.xyz),tangent(q,at,int2(0,1),-occlusion.up.xyz)));
+        if(dot(m,at)>0.) m=-m;
+        // On a curve the way between two points lies halfway between their planes.
+        float gap=abs(dot(to,normalize(n+m)));
+        if(dot(m,n)>.85 && gap<=.08*length(to)+.0005*length(p)) sum+=m;
+    }
+    return normalize(sum);
+}
+// P lies on the surface, where the camera asks the probes. From starts the rays.
+float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
+    uint base=uint(occlusion.depth.w),info=lightSet[base+23u];
+    float4 sun=gridVector(info+20u),power=gridVector(info+24u); // Ambient, environment and bounce strength.
+    FieldLight field=fieldLight(base,p,n,v);
+    float sky=power.x+power.y*max(0.,bright(gridRGB(info+4u)+gridRGB(info+8u)*n.x+gridRGB(info+12u)*n.y+gridRGB(info+16u)*n.z));
+    float whole=power.z*bright(field.bounce)+field.sky*sky;
+    if(!(whole>1.e-7)) return 1.;
+    float rest=power.z*field.rest+field.sky*sky;
+    float lamps=power.z*lampLight(base,from,n,noise,.002*whole/max(power.z,1.e-6));
+    // A nearby surface replaces the light that the probes saw from its direction.
+    float2 r=frac(noise.yx+float2(.37,.71));
+    float3 side=normalize(abs(n.y)<.9?cross(n,float3(0,1,0)):cross(n,float3(1,0,0)));
+    float spread=sqrt(r.x),turn=2.*OCCLUSION_PI*r.y;
+    float3 d=side*(spread*cos(turn))+cross(n,side)*(spread*sin(turn))+n*sqrt(1.-r.x);
+    float reach=1.5*fieldSpacing(base,0u),distance=reach;
+    float3 facing;
+    bool back;
+    uint id=fieldTrace(base,from,d,distance,facing,back);
+    float close=distance/reach;
+    if(id<miss-1u && back) rest*=smoothstep(.6,1.,close); // Pressed into a solid.
+    else if(id<miss-1u) {
+        float3 at=from+d*distance+facing*.003;
+        // Look from beside the hit, never from behind the surface that the ray left.
+        FieldLight seen=fieldLight(base,at,facing,-d*saturate(3.*distance/fieldSpacing(base,0u)));
+        float light=power.z*(seen.rest+lampLight(base,at,facing,frac(noise+.5),.01*whole/max(power.z,1.e-6)))+seen.sky*sky;
+        float limit=1.e5,direct=power.z*sun.w*dot(facing,sun.xyz)/OCCLUSION_PI;
+        if(direct>.01*whole && firstSurface(base,miss,at,sun.xyz,limit)==miss) light+=direct;
+        rest=lerp(light*bright(gridRGB(gridShape(base,id)+16u)),rest,close*close);
+    }
+    // One bright ray must not flash where few neighbours can outvote it.
+    return clamp((rest+lamps)/whole,0.,2.5);
+}
+#endif
+
 [shader("compute")][numthreads(8,8,1)]
 void horizonPass(uint3 id:SV_DispatchThreadID) {
     int2 px=int2(id.xy);
@@ -116,7 +203,7 @@ void horizonPass(uint3 id:SV_DispatchThreadID) {
     uint index=uint(px.y)*uint(occlusion.size.x)+uint(px.x);
     float z=depthAt(px);
     if(isSky(z)) {
-        raw[index]=f32tof16(1.);
+        raw[index]=f32tof16(CLEAR_FIELD);
         return;
     }
     float3 p=positionAt(float2(px)+.5,z);
@@ -125,6 +212,11 @@ void horizonPass(uint3 id:SV_DispatchThreadID) {
     float3 n=normalize(cross(tangent(px,p,int2(1,0),occlusion.right.xyz),tangent(px,p,int2(0,1),-occlusion.up.xyz)));
     if(dot(n,v)<0.) n=-n;
     float depth=dot(p,f), radius=occlusion.right.w;
+#ifdef RELIGHT
+    float2 noise=noiseAt(px);
+    float3 at=p+occlusion.eye.xyz,round=parallelView()?n:roundNormal(px,p,n,frac(noise.yx+.5));
+    raw[index]=f32tof16(.25*relight(at,at+n*(.004+.0015*depth),round,v,noise))|(encodeNormal(n)<<16u);
+#else
     float pixels=min(occlusion.control.w,radius*(parallelView()?occlusion.up.w:occlusion.up.w/depth));
     float total=0., open=0.; // Occluded and open integrals over the same slices.
     [branch] if(pixels>=1.) {
@@ -177,6 +269,7 @@ void horizonPass(uint3 id:SV_DispatchThreadID) {
     }
     float visibility=open>0. ? clamp(total/open,0.,2.) : 1.;
     raw[index]=f32tof16(visibility)|(encodeNormal(n)<<16u);
+#endif
 }
 #endif
 
@@ -223,6 +316,9 @@ uint packField(float visibility,uint frames,float depth) {
     return (v<<4u)|min(frames,15u)|(f32tof16(min(depth,65504.))<<16u);
 }
 
+// Rays: how many frames a stored count of 0 to 15 stands for. 1 to 8, then half as many again each time.
+float raysKept(uint count) { return count<8u?float(count+1u):8.*exp2(.5*float(count-7u)); }
+
 [shader("compute")][numthreads(8,8,1)]
 void filterPass(uint3 id:SV_DispatchThreadID) {
     int2 px=int2(id.xy);
@@ -265,6 +361,7 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
     // The uncertainty of the weighted mean, not the spread of single pixels: the history may
     // differ from this frame only by what the mean itself cannot tell apart.
     float spread=weights>0. ? sqrt(max(0.,squares/weights-mean*mean)*weights2)/weights : 0.;
+    bool rays=occlusion.depth.w>0.;
     float visibility=min(1.,mean);
     uint frames=0u;
     float depth=dot(p,occlusion.forward.xyz);
@@ -287,15 +384,29 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
                 if(!(abs(f16tof32(packed>>16u)-motion.z)<=tolerance) || w<=0.) continue;
                 kept+=w;
                 value+=w*float((packed>>4u)&4095u)/4095.;
-                fewest=min(fewest,packed&15u);
+                if(!rays || w>.05) fewest=min(fewest,packed&15u);
             }
             if(kept>.01) {
                 // Clip the history to this frame's neighbourhood, so a change in the
                 // scene replaces it within a few frames instead of trailing.
                 float margin=max(1.5*spread,.01);
+                [branch] if(rays) {
+                    // One ray that agrees with itself proves nothing, and noise grows with the light it carries.
+                    float others=max(weights*weights/max(weights2,1.e-9)-1.,.02),scale=4.*max(max(mean,value/kept),.25);
+                    margin=3.*sqrt((max(0.,squares/max(weights,1.e-9)-mean*mean)+scale*scale*(.004+.06/others))/others);
+                }
                 float last=clamp(value/kept,visibility-margin,visibility+margin);
-                frames=min(fewest+1u,15u);
-                visibility=lerp(last,visibility,1./float(frames+1u));
+                [branch] if(rays) {
+                    // Remember longer while nothing changes, and little after a change or in motion.
+                    if(abs(last-value/kept)>.002) fewest=min(fewest,4u);
+                    float more=raysKept(fewest+1u)-raysKept(fewest);
+                    bool later=more<=1. || uint(occlusion.control.z)%uint(ceil(more))==0u;
+                    frames=min(fewest+(later?1u:0u),min(uint(occlusion.control.y),dot(motion.xy,motion.xy)>1.e-8?9u:15u));
+                    visibility=lerp(last,visibility,1./raysKept(frames));
+                } else {
+                    frames=min(fewest+1u,15u);
+                    visibility=lerp(last,visibility,1./float(frames+1u));
+                }
             }
         }
     }

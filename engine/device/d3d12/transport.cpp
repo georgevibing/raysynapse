@@ -958,7 +958,7 @@ struct Pipeline::Impl {
                 lightTargets(*alternate);
         }
         if (quality.ambientOcclusion) {
-            occlusion.create(context, config.shaderDirectory, quality.sceneSamples);
+            occlusion.create(context, config.shaderDirectory, quality.sceneSamples, quality.diffuseGrid);
             readableDepth = true;
         }
         clearHint = config.offscreenClear;
@@ -1831,9 +1831,10 @@ struct Pipeline::Impl {
                 frame.temporal.x = 0;
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
+        const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
         if (occlusion.ready())
             frame.occlusion = occlusion.prepare(
-                context, outputSlot, packet.temporal.width, packet.temporal.height, effects.ambientOcclusion,
+                context, outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool reflecting = reflect.ready() && profile.screenReflections && effects.reflections > 0 &&
@@ -2220,14 +2221,17 @@ struct Pipeline::Impl {
         }
         if (occlusion.ready() && occlusion.running()) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+            auto lens = detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
+                                               packet.temporal.width, packet.temporal.height, occlude,
+                                               occlusion.history(), occlusion.history(), unsigned(frame.temporal.y), reverse);
+            if (occlude.quality == OcclusionQuality::traced) {
+                lens.control.y = packet.lampMoved ? 5.f : 15.f; // The longest memory, as a stored count.
+                lens.control.z = float(occlusion.frame());
+                lens.depth.w = -frame.bounce.w; // The grid, as the camera pass finds it.
+            }
             occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
                              *surface(*raster, MOTION, offscreen).Get(),
-                             detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime),
-                                                    glm::vec2(frame.jitter.z, frame.jitter.w),
-                                                    packet.temporal.width, packet.temporal.height,
-                                                    effects.ambientOcclusion, occlusion.history(), occlusion.history(),
-                                                    unsigned(frame.temporal.y), reverse),
-                             effects.ambientOcclusion);
+                             lens, occlude, localData.Get());
             list.SetDescriptorHeaps(1, heaps);
         }
 #ifdef ENGINE_STUDIO_BENCHMARK

@@ -15,14 +15,15 @@ class OcclusionPass {
   public:
     static constexpr UINT SLOTS = 1 + UINT(maxTargets); // Window, then each render target.
 
-    void create(Context& context, const std::filesystem::path& directory, UINT sceneSamples) {
+    void create(Context& context, const std::filesystem::path& directory, UINT sceneSamples, bool probes) {
         const D3D12_DESCRIPTOR_RANGE images{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0};
         D3D12_ROOT_PARAMETER constants{};
         constants.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         constants.Constants = {0, 0, UINT(sizeof(detail::OcclusionFrame) / 4)};
         const std::array params{constants, table(images), descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
                                 descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
-                                descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1)};
+                                descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+                                descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
         root = signature(*context.gpu.Get(), params, {});
         const std::string four = sceneSamples == 4 ? "4" : "";
         const Shader horizonCs(directory / ("ambient-occlusion-horizon" + four + ".dxil"));
@@ -31,6 +32,11 @@ class OcclusionPass {
         compute.pRootSignature = root.Get();
         compute.CS = horizonCs.code();
         horizon = build(context, compute, "Create ambient occlusion horizons");
+        if (probes) {
+            const Shader tracedCs(directory / ("ambient-occlusion-traced" + four + ".dxil"));
+            compute.CS = tracedCs.code();
+            traced = build(context, compute, "Create traced occlusion");
+        }
         compute.CS = filterCs.code();
         filter = build(context, compute, "Create ambient occlusion filter");
         heap.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, SLOTS * FRAME_COUNT * 2);
@@ -71,12 +77,13 @@ class OcclusionPass {
     }
     [[nodiscard]] bool running() const { return step.run; }
     [[nodiscard]] bool history() const { return step.history; }
+    [[nodiscard]] unsigned frame() const { return step.frame; }
     [[nodiscard]] bool reprojecting() const { return step.reproject; }
 
     // After the camera pass, with its depth in DEPTH_WRITE and motion readable by pixel
     // shaders. Leaves both as it found them. Rebinds nothing of the caller's.
     void record(Context& context, List& list, UINT slot, UINT flight, ID3D12Resource& depth, ID3D12Resource& motion,
-                const detail::OcclusionFrame& frame, const AmbientOcclusion& settings) {
+                const detail::OcclusionFrame& frame, const AmbientOcclusion& settings, ID3D12Resource* trees) {
         auto& view = views.at(slot);
         const UINT first = (slot * FRAME_COUNT + flight) * 2;
         D3D12_SHADER_RESOURCE_VIEW_DESC z{};
@@ -94,6 +101,9 @@ class OcclusionPass {
         constexpr auto both = pixel | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         transition(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         transition(list, motion, pixel, both);
+        const bool rays = settings.quality == OcclusionQuality::traced;
+        if (rays)
+            transition(list, *trees, pixel, both);
         ID3D12DescriptorHeap* heaps[] = {heap.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetComputeRootSignature(root.Get());
@@ -102,14 +112,18 @@ class OcclusionPass {
         list.SetComputeRootUnorderedAccessView(2, view.raw->GetGPUVirtualAddress());
         list.SetComputeRootShaderResourceView(3, view.fields[step.read]->GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(4, view.fields[step.write]->GetGPUVirtualAddress());
+        if (rays)
+            list.SetComputeRootShaderResourceView(5, trees->GetGPUVirtualAddress());
         const UINT groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
-        list.SetPipelineState(horizon.Get());
+        list.SetPipelineState(rays ? traced.Get() : horizon.Get());
         list.Dispatch(groupsX, groupsY, 1);
         uavBarrier(list, *view.raw.Get());
         list.SetPipelineState(filter.Get());
         list.Dispatch(groupsX, groupsY, 1);
         uavBarrier(list, *view.fields[step.write].Get());
         transition(list, motion, both, pixel);
+        if (rays)
+            transition(list, *trees, both, pixel);
         transition(list, depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         // Buffers decay to COMMON when the list finishes, so every list starts there.
         detail::occlusionRecorded(view.track, settings, view.width, view.height, step);
@@ -138,7 +152,7 @@ class OcclusionPass {
         list.ResourceBarrier(1, &barrier);
     }
     ComPtr<ID3D12RootSignature> root;
-    Pipeline horizon, filter;
+    Pipeline horizon, traced, filter;
     Descriptors heap;
     std::vector<View> views;
     detail::OcclusionStep step; // Of the view being recorded.

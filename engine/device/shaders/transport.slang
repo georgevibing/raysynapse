@@ -160,6 +160,8 @@ float3 occlusionScale(float4 previous,bool parallel,float slope,float3 albedo,fl
         }
         if(!(kept>0.)) return 1.;
     }
+    // OcclusionQuality::traced stores a quarter of the light's ratio to the probes. See RELIGHT.
+    if(frame.occlusion.x>=4.) return lerp(1.,4.*value/kept,frame.occlusion.x-4.);
     return lerp(float3(1,1,1),occlusionBounce(value/kept,saturate(albedo)),frame.occlusion.x);
 }
 #endif
@@ -778,14 +780,37 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef PHOTOMETRIC
     // Ambient, bounce, environment and probe light only. Direct and emitted light stay.
     float3 occluded=1.;
+    bool split=false; // Already applied, lamps apart from the rest.
     [branch] if(nearBody) occluded=shadeSky(i.position,unit(i.normal)*(front?1:-1));
 // Lobed programs (-DLOBES) have no screen occlusion term.
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
     [branch] if(frame.occlusion.x>0.)
-        occluded=min(occluded,occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position));
+    {
+        float3 scale=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
+#ifdef DIFFUSE_GRID
+        [branch] if(frame.occlusion.x>=4. && useField) {
+            // The ratio says how bright the light is. What a shadow takes away first has the colour
+            // of the lamps, then the rest fades as a whole.
+            float3 grey=float3(.2126,.7152,.0722);
+            float whole=dot(diffuse,grey),kept=scale.x*whole;
+            float lamps=clamp(frame.bounce.x*s.ao*(dot(field.bounce,grey)-field.rest),0.,whole);
+            float3 lamp=field.lamp/max(dot(field.lamp,grey),1.e-9);
+            float rest=whole-lamps;
+            if(lamps>0.) diffuse=max(0.,kept>=rest?diffuse+lamp*(kept-whole):(diffuse-lamp*lamps)*(kept/max(rest,1.e-9)));
+            else diffuse*=scale;
+            field.bounce*=scale;
+            scale=min(scale,1.);
+            diffuse*=occluded;
+            field.bounce*=occluded;
+            occluded*=scale;
+            split=true;
+        } else
 #endif
-    [branch] if(any(occluded<1.)) {
+        occluded=frame.occlusion.x>=4.?occluded*scale:min(occluded,scale);
+    }
+#endif
+    [branch] if(!split && any(occluded!=1.)) {
         diffuse*=occluded;
 #ifdef BAKED_LIGHT
         bakedGlow*=occluded;
@@ -794,7 +819,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #ifdef DIFFUSE_GRID
     [branch] if(useField) {
-        field.bounce*=frame.bounce.x*s.ao*occluded;
+        field.bounce*=frame.bounce.x*s.ao*(split?float3(1.):occluded);
         occluded*=field.sky;
         nearBody=true;
     }

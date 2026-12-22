@@ -22,7 +22,7 @@ On Windows PowerShell use `./dev.cmd`. Stop with Ctrl+C, then run `./dev --web` 
 | **Space** | Slide the short block and watch its shadow. Press again to reverse. |
 | **4** | Move the light towards the green wall and back. |
 | **5** | Show or hide the starter character walking through the door. It is absent from the reference images. |
-| **6** | Request enhanced visibility. Windows can use DXR 1.1. On WebGPU or if DXR cannot run, this selects shared. Press again for probes. |
+| **6** | Request enhanced visibility. Windows can use DXR 1.1. On WebGPU or if DXR cannot run, this selects shared. Press again for probes, and a third time for probes with [traced contact shadows](../../docs/ambient-occlusion.md#contact-shadows-for-probes). |
 | **Enter** | Switch bloom off or back on. Exposure stays fixed. |
 | **C** | Cycle through front, floor strip, doorway and behind the tall block. The doorway view looks back from the unlit room. |
 | **Backtick** | Fly from the current view with WASD, Q/E and drag. Press again to return. |

@@ -1,6 +1,6 @@
 # Ambient occlusion
 
-Ambient occlusion adds shade where a character’s feet meet the floor or a wall meets the ground. It darkens indirect light where nearby objects block it. Sunlight, local lights and glowing surfaces keep their brightness.
+Ambient occlusion adds shade where a character’s feet meet the floor or a wall meets the ground. It darkens indirect light where nearby objects block it. With probes it can also trace the soft shadow that a small object casts in bounce light. Sunlight, local lights and glowing surfaces keep their brightness.
 
 ## Turn it on
 
@@ -35,7 +35,13 @@ Set these fields in `fx.ambientOcclusion`. Start with `medium` for a walking cha
 | `enabled` | `false` | Set to `true` after reserving the effect |
 | `radius` | 0.5 m | Use more than 0 and at most 16 metres. The reach on screen stops at a quarter of the view height |
 | `strength` | 1 | Choose 0 to 1. Reduce it to lighten contact shade |
-| `quality` | `medium` | Try `low` for speed or `high` for smoother shade |
+| `quality` | `medium` | Try `low` for speed, `high` for smoother shade or `traced` with probes |
+
+### Contact shadows for probes
+
+[Probes](indirect-light.md#light-a-level-with-probes) stand 0.75 m apart, so a ball or a table leg casts no shadow in their light. Set `.quality = engine::gpu::OcclusionQuality::traced` to add it. Rays through the scene's meshes find what is close to each pixel and how much of each glowing panel it sees. Objects outside the picture count too.
+
+It needs `Quality::diffuseGrid` and `DiffuseLight::probes`. Without them the same setting draws as `high`. Read `Pipeline::occlusionTraced()` after a draw to see which one ran. `radius` has no effect on rays. In the [light room](../examples/light-room/README.md) press **6** three times and look under the sphere.
 
 ### What it darkens
 
@@ -49,13 +55,13 @@ The camera uses the previous frame’s depth to find nearby objects. Each view r
 
 ## Cost
 
-Each active view makes two extra passes and uses about 12 bytes per scene pixel. The first draw allocates the buffers. Higher quality takes more samples. A smaller scene saves both work and memory. A size change can make the renderer wait for the GPU while it replaces the buffers.
+Each active view makes two extra passes and uses about 12 bytes per scene pixel. The first draw allocates the buffers. Higher quality takes more samples. A smaller scene saves both work and memory. On the test PC `traced` cost less than `high`. It has not been timed on a laptop. A size change can make the renderer wait for the GPU while it replaces the buffers.
 
 Disabling the effect skips both passes and keeps existing buffers. Remove the reservation from all tiers to release them on rebuild. Omitting the staging calls also reduces the browser download.
 
 ## Limits
 
-Contact shade arrives one frame late. Fast nearby objects can leave a trail. An object outside the screen or hidden behind the nearest surface cannot cast this shade. A newly revealed surface gets full indirect light until a matching view is available. If that delay affects play, turn the effect off. The scene keeps its ordinary lighting and cast shadows.
+Contact shade arrives one frame late. Fast nearby objects can leave a trail. An object outside the screen or hidden behind the nearest surface cannot cast this shade. A newly revealed surface gets full indirect light until a matching view is available. Animated characters cast no `traced` shadow. If that delay affects play, turn the effect off. The scene keeps its ordinary lighting and cast shadows.
 
 A first frame, a new size, changed occlusion settings, a camera jump or `view.cut = true` clears contact shade for a frame. A reset of shared temporal colour also clears it. Moving the shadow centre with the player keeps history.
 
@@ -68,4 +74,4 @@ Photometric raster supports one or four scene samples, single or temporal sampli
 - **The draw rejects a setting.** Reserve `Quality::ambientOcclusion` before constructing the pipeline. Correct the named field using the ranges above, then draw again. The last good frame remains available.
 - **The effect is hard to see.** Check that the view has ambient, environment or bounce light. Try a stock material and a stationary camera for several frames.
 
-[Compiled example](../examples/kit-check/occlusion.hpp) · [How this was measured](engineering/measurements.md#ambient-occlusion-74)
+[Compiled example](../examples/kit-check/occlusion.hpp) · [How traced was measured](progress.md#ground-small-things-in-probe-light) · [How this was measured](engineering/measurements.md#ambient-occlusion-74)

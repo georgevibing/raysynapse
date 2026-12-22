@@ -63,6 +63,8 @@ Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed co
 
 Keep the reservation and staging above. Set `fx.diffuseLight = engine::gpu::DiffuseLight::probes;` and leave `fx.indirect` at 1. In the [light room](../examples/light-room/README.md) press **6**. In [District](../examples/district/README.md) set `DISTRICT=probes`. Look at a street in shadow: it picks up warm light from the sunlit side, and a covered place gets less sky.
 
+For soft contact under small objects add [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes).
+
 Probes also shade `Lighting::ambient` and the environment, so an alley or a room darkens without a bake. One field serves every view and follows the largest one. After 400 frames without a change nearby the updates stop until something moves.
 
 ### Follow a moving receiver
@@ -138,7 +140,7 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 ## Limits
 
-**Probes miss small contact.** A ball or a table leg casts no soft shadow from bounce light or from a glowing panel, because the probes stand 0.75 m apart. Add [ambient occlusion](ambient-occlusion.md) for some contact shade, or use `shared` in one small room. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
+**Probes alone miss small contact.** A ball or a table leg casts no soft shadow from bounce light or from a glowing panel, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 

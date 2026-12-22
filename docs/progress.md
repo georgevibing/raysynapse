@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Ground small things in probe light
+
+22 December 2026 · rendering P4.1 · `OcclusionQuality::traced` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** With probes, small objects now cast soft contact shadows in bounce light and in the light of glowing panels. The sphere in the light room stands on the floor and the blocks have a dark line at their feet. It is opt-in and replaces the screen-space horizon search while probes are active. Without probes the same setting draws as `high`.
+
+**How.** One ray per pixel looks for a nearby surface and one goes to each of up to four mesh lights. The result is a ratio to what the probes say, so the filter and history of ambient occlusion carry it. The camera takes the colour of the lamps out of a shadow first, so a shadow keeps the tint of the walls around it. See [how it works](engineering/how-it-works.md#probes).
+
+| `kit-check --indirect` against Cycles | Limit | Probes | Probes and traced, D3D12 | WebGPU |
+|---|---:|---:|---:|---:|
+| Mean error on floor, ceiling, tall and short block | 0.35 | 0.21, 0.13, 0.24, 0.34 | 0.04, 0.11, 0.07, 0.10 | 0.04, 0.11, 0.07, 0.10 |
+| Worst pixel on floor, tall and short block | 1 | 1.01, 1.58, 2.34 | 0.13, 0.46, 0.34 | 0.13, 0.46, 0.34 |
+| Light past the partition | 0.02 | 0.027 | 0.013 | 0.013 |
+| Change on the floor when the block moves | 0.4 | 0.59 | 0.17 | 0.17 |
+| Frames to settle after the block or the lamp moved | 30 | 4, 28 | 6, 29 | 6, 29 |
+| Peak change in a pan | 4 codes | 1 | 2 | 2 |
+| Light in a sealed room | 1 code | 0 | 0 | 0 |
+
+All five known misses of the probes now meet the limits that the surface grid meets.
+
+**Known miss.** Rays never repeat exactly. In a still view the worst pixel changed by 9 codes against the shared limit of 1, and 0.009% of the pixels changed by more than one code in 30 frames. The check holds these at 12 codes and 0.1%.
+
+**Cost.** Starter flight at 1920 × 1080, whole frame on the GPU, median of 960 frames while another program used the same GPU: off 1.46 ms, probes 2.13, probes with `high` 3.20, probes with `traced` 2.97. The 95th percentile was 4.8, 5.3, 6.7 and 7.9 ms, and one `traced` frame took 45 ms. The other program makes those tails uncertain. Measure them again on a quiet machine before this becomes a default. WebGPU and the MacBook Air were not timed.
+
+**Tried first.** Taking the lamps away after the nonlinear curve left the shadow under the sphere black. Reading the light at a hit from a point toward the ray's origin drew a bright strip at the foot of a wall. The horizon search's filter trusted a lone sample, so outline pixels blinked by up to 64 codes. One ratio for all colours made shadows grey. Flat triangle normals drew bands on the sphere, so the pass now averages the normals around a pixel that belong to one curved surface.
+
+**Parked.** In a 1080p view one to six single pixels, on the steps of an edge between floor and wall, take the ratio of the other surface and stay up to 42 codes too bright. Blending lone texels with their neighbours and choosing the edge direction from inverse depth did not remove them. Reopen if a player notices them in motion. A faint ring, a few codes strong, also remains on the floor beside the sphere where the probes hand over to a second look.
+
+**Limits.** Animated characters are skipped because their mesh tree holds the rest pose. Glossy light, layered terrain and lobed materials get no traced shadow.
+
 ## Switch baked light off with its lamp
 
 22 December 2026 · rendering P4.1 · `MaterialSurface::baked` · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -43,7 +73,7 @@
 | Light past the partition, beside the opening | 0.02 | 0.027 | 0.03 |
 | Change on the floor when the block moves | 0.4 | 0.59 | 0.65 |
 
-In the light room the sphere looks as if it floats. A per-pixel pass is the next step.
+In the light room the sphere looks as if it floats. [Traced occlusion](#ground-small-things-in-probe-light) closed all five on the same day.
 
 **Cost.** Starter flight at 1920 × 1080, whole frame on the GPU, 960 frames, median and 95th percentile: off 0.55 and 0.97 to 1.02 ms, surface grid 1.66 to 1.69 and 3.06 to 3.10 ms, probes 1.21 and 1.65 ms. The worst probe frame was 3.25 ms. Probes add 16 MiB for every user of `Quality::diffuseGrid`. WebGPU and the MacBook Air were not timed.
 

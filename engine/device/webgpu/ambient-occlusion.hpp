@@ -17,7 +17,7 @@ class OcclusionPass {
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
 
     void create(const wgpu::Device& device, const wgpu::ShaderModule& horizonModule,
-                const wgpu::ShaderModule& filterModule, unsigned samples) {
+                const wgpu::ShaderModule& filterModule, const wgpu::ShaderModule& tracedModule, unsigned samples) {
         using namespace wgpu;
         gpu = device;
         const auto compute = ShaderStage::Compute;
@@ -30,7 +30,8 @@ class OcclusionPass {
             return BindGroupLayoutEntry{.binding = id, .visibility = compute, .buffer = {.type = type}};
         };
         const std::array entries{uniform(0, compute), texture(1), texture(2), buffer(3, BufferBindingType::Storage),
-                                 buffer(4, BufferBindingType::ReadOnlyStorage), buffer(5, BufferBindingType::Storage)};
+                                 buffer(4, BufferBindingType::ReadOnlyStorage), buffer(5, BufferBindingType::Storage),
+                                 buffer(6, BufferBindingType::ReadOnlyStorage)};
         const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
         layout = gpu.CreateBindGroupLayout(&shape);
         const PipelineLayoutDescriptor pipelineShape{.bindGroupLayoutCount = 1, .bindGroupLayouts = &layout};
@@ -38,6 +39,11 @@ class OcclusionPass {
         const ComputePipelineDescriptor horizonDesc{.layout = pipelines,
                                                     .compute = {.module = horizonModule, .entryPoint = "horizonPass"}};
         horizon = gpu.CreateComputePipeline(&horizonDesc);
+        if (tracedModule) {
+            const ComputePipelineDescriptor tracedDesc{.layout = pipelines,
+                                                       .compute = {.module = tracedModule, .entryPoint = "horizonPass"}};
+            traced = gpu.CreateComputePipeline(&tracedDesc);
+        }
         const ComputePipelineDescriptor filterDesc{.layout = pipelines,
                                                    .compute = {.module = filterModule, .entryPoint = "filterPass"}};
         filter = gpu.CreateComputePipeline(&filterDesc);
@@ -75,6 +81,7 @@ class OcclusionPass {
     }
     [[nodiscard]] bool running() const { return step.run; }
     [[nodiscard]] bool history() const { return step.history; }
+    [[nodiscard]] unsigned frame() const { return step.frame; }
 
     unsigned readIndex() const { return step.read; }
     const wgpu::Buffer& readField(unsigned slot) const { return views.at(slot).fields[step.read]; }
@@ -94,7 +101,7 @@ class OcclusionPass {
     // After the camera pass, which stored its depth.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot,
                 const wgpu::TextureView& depth, const wgpu::TextureView& motion, const gpu::detail::OcclusionFrame& frame,
-                const gpu::AmbientOcclusion& settings) {
+                const gpu::AmbientOcclusion& settings, const wgpu::Buffer& trees) {
         auto& view = views.at(slot);
         queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
         auto& images = view.passes[step.write];
@@ -107,14 +114,15 @@ class OcclusionPass {
                                      bind(2, motion),
                                      bind(3, view.raw),
                                      bind(4, view.fields[step.read]),
-                                     bind(5, view.fields[step.write])};
+                                     bind(5, view.fields[step.write]),
+                                     bind(6, trees)};
             const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
             images = {gpu.CreateBindGroup(&desc), depth, motion};
         }
         const unsigned groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
         auto pass = encoder.BeginComputePass();
         pass.SetBindGroup(0, images.group);
-        pass.SetPipeline(horizon);
+        pass.SetPipeline(settings.quality == gpu::OcclusionQuality::traced ? traced : horizon);
         pass.DispatchWorkgroups(groupsX, groupsY, 1);
         pass.SetPipeline(filter); // Dispatches in one pass see each other's storage writes.
         pass.DispatchWorkgroups(groupsX, groupsY, 1);
@@ -152,7 +160,7 @@ class OcclusionPass {
     };
     wgpu::Device gpu;
     wgpu::BindGroupLayout layout;
-    wgpu::ComputePipeline horizon, filter;
+    wgpu::ComputePipeline horizon, traced, filter;
     wgpu::Buffer constants, empty;
     std::vector<View> views;
     gpu::detail::OcclusionStep step; // Of the view being recorded.

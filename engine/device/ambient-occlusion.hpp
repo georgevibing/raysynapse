@@ -16,7 +16,9 @@
 
 namespace engine::gpu {
 // Directions and steps per pixel: low 2 x 4, medium 3 x 6, high 4 x 10 on each side.
-enum class OcclusionQuality { low, medium, high };
+// Traced follows rays through the meshes instead, for contact and lamp shadows in bounce light.
+// It needs DiffuseLight::probes. Without them it draws as high. Pipeline::occlusionTraced tells.
+enum class OcclusionQuality { low, medium, high, traced };
 
 // Darkens ambient, environment, probe and bounce light where nearby geometry hides the
 // sky. Never darkens the sun, local lights or emission. Photometric raster only.
@@ -34,7 +36,7 @@ struct OcclusionTier {
 };
 constexpr OcclusionTier occlusionTier(OcclusionQuality quality) {
     return quality == OcclusionQuality::low ? OcclusionTier{2, 4}
-           : quality == OcclusionQuality::high ? OcclusionTier{4, 10}
+           : quality >= OcclusionQuality::high ? OcclusionTier{4, 10}
                                                : OcclusionTier{3, 6};
 }
 inline void validateOcclusion(const AmbientOcclusion& o) {
@@ -42,8 +44,14 @@ inline void validateOcclusion(const AmbientOcclusion& o) {
         throw std::invalid_argument("AmbientOcclusion::radius must be in (0, 16] metres");
     if (!(o.strength >= 0 && o.strength <= 1))
         throw std::invalid_argument("AmbientOcclusion::strength must be in [0, 1]");
-    if (o.quality < OcclusionQuality::low || o.quality > OcclusionQuality::high)
-        throw std::invalid_argument("AmbientOcclusion::quality must be low, medium or high");
+    if (o.quality < OcclusionQuality::low || o.quality > OcclusionQuality::traced)
+        throw std::invalid_argument("AmbientOcclusion::quality must be low, medium, high or traced");
+}
+// What this view can draw. The rays need the mesh trees and the probes.
+inline AmbientOcclusion supportedOcclusion(AmbientOcclusion o, bool probes) {
+    if (o.quality == OcclusionQuality::traced && !probes)
+        o.quality = OcclusionQuality::high;
+    return o;
 }
 
 // An occluder fades out from 0.9 to 1.1 times the radius, so one crossing the radius does
@@ -61,7 +69,8 @@ struct alignas(16) OcclusionFrame {
     glm::vec4 size;      // Width, height and their reciprocals.
     glm::vec4 temporal;  // Jitter change since the last frame in UV (xy), history usable (z), accumulate (w).
     glm::vec4 control;   // Slices, steps, noise frame, farthest sample in pixels.
-    glm::vec4 depth;     // Inverse axial depth (axial if parallel) = x * depth value + y. Clear depth in z.
+    glm::vec4 depth;     // Inverse axial depth (axial if parallel) = x * depth value + y. Clear depth in z. Traced: the
+                         // offset of the mesh trees in the light words in w.
     glm::vec4 eye;       // The eye in the world. FILTER copies it into the field's header.
 };
 static_assert(sizeof(OcclusionFrame) == 192);
@@ -130,6 +139,7 @@ struct OcclusionStep {
     bool history = false;   // The filter blends last frame's field. Also rotates the noise.
     bool reproject = false; // The camera pass finds the field through its header, not the motion.
     unsigned read = 0, write = 0;
+    unsigned frame = 0; // Frames this view has recorded. Moves the noise of rays.
     OcclusionCamera camera{}; // Of this frame.
 };
 // A cut, a new size, new settings or a jump of the camera start again: no occlusion for one
@@ -149,18 +159,22 @@ inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcc
                        glm::dot(camera.forward, track.camera.forward) >= directionCosine;
     const bool same = track.valid && track.settings == settings && track.width == width &&
                       track.height == height && !cut && still;
-    return {true, same, same && accumulate && !reset, same && reset, track.parity, 1 - track.parity, camera};
+    // A few rays a pixel need the frames before, also in a view that itself keeps none.
+    accumulate = accumulate || settings.quality == OcclusionQuality::traced;
+    return {true, same, same && accumulate && !reset, same && reset, track.parity, 1 - track.parity,
+            unsigned(track.frames % 1024), camera};
 }
 // After the passes are recorded.
 inline void occlusionRecorded(OcclusionTrack& track, const AmbientOcclusion& settings, unsigned width,
                               unsigned height, const OcclusionStep& step) {
     track = {settings, step.camera, width, height, step.write, track.frames + 1, true};
 }
-// The camera pass constant: strength while last frame's field applies, 1 to reproject
+// The camera pass constant: strength while last frame's field applies, plus 4 when traced, 1 to reproject
 // through the field's header, field size.
 inline glm::vec4 occlusionConstant(const OcclusionStep& step, const AmbientOcclusion& settings, unsigned width,
                                    unsigned height) {
-    return step.apply ? glm::vec4(settings.strength, step.reproject ? 1.f : 0.f, float(width), float(height))
+    const float traced = settings.quality == OcclusionQuality::traced ? 4.f : 0.f;
+    return step.apply ? glm::vec4(settings.strength + traced, step.reproject ? 1.f : 0.f, float(width), float(height))
                       : glm::vec4(0);
 }
 

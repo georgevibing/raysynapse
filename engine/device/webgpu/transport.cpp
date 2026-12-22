@@ -526,6 +526,9 @@ struct Pipeline::Impl final : MapScene {
                 const std::string four = quality.sceneSamples == 4 ? "4" : "";
                 occlusion.create(gpu, shader(cfg.shaderDirectory, ("ambient-occlusion-horizon" + four).c_str()),
                                  shader(cfg.shaderDirectory, ("ambient-occlusion-filter" + four).c_str()),
+                                 quality.diffuseGrid
+                                     ? shader(cfg.shaderDirectory, ("ambient-occlusion-traced" + four).c_str())
+                                     : wgpu::ShaderModule{},
                                  quality.sceneSamples);
             }
             hasEnvironment = quality.environment != nullptr;
@@ -1631,9 +1634,10 @@ struct Pipeline::Impl final : MapScene {
                                             track.views[outputSlot].frames);
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
+        const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
         if (occlusion.ready())
             uniforms.occlusion = occlusion.prepare(
-                outputSlot, packet.temporal.width, packet.temporal.height, effects.ambientOcclusion,
+                outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
         const bool occluding = occlusion.ready() && occlusion.running();
@@ -1912,14 +1916,19 @@ struct Pipeline::Impl final : MapScene {
             transparentDraws(cmds);
             cmds.End();
         }
-        if (occluding)
+        if (occluding) {
+            auto lens = detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
+                                               glm::vec2(uniforms.jitter.z, uniforms.jitter.w), packet.temporal.width,
+                                               packet.temporal.height, occlude, occlusion.history(), occlusion.history(),
+                                               unsigned(uniforms.temporal.y), reverse);
+            if (occlude.quality == OcclusionQuality::traced) {
+                lens.control.y = packet.lampMoved ? 5.f : 15.f; // The longest memory, as a stored count.
+                lens.control.z = float(occlusion.frame());
+                lens.depth.w = -uniforms.bounce.w; // The grid, as the camera pass finds it.
+            }
             occlusion.encode(queue, encoder, outputSlot, images.depth.view, images.motion.view,
-                             detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
-                                                    glm::vec2(uniforms.jitter.z, uniforms.jitter.w),
-                                                    packet.temporal.width, packet.temporal.height,
-                                                    effects.ambientOcclusion, occlusion.history(), occlusion.history(),
-                                                    unsigned(uniforms.temporal.y), reverse),
-                             effects.ambientOcclusion);
+                             lens, occlude, localData);
+        }
         const auto& bindings = field.program.enabled() ? field.resolve[images.write][fieldRead]
                                : useCustom             ? extension.groups[images.write]
                                                        : images.resolve[images.write];

@@ -456,10 +456,14 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         words[start + 23] = tiles;
         words[start + 27] = fieldBegin / 4;
         const auto info = unsigned(words.size());
-        words.resize(info + 20);
+        words.resize(info + 28);
         put(words, info, fieldEye, std::bit_cast<Word>(.75f));
         for (unsigned k = 0; k < 4; ++k)
             put(words, info + 4 + 4 * k, distantLight[k], 0);
+        // For OcclusionQuality::traced. Animated meshes start at the last word.
+        const auto bright = [](vec3 c) { return glm::dot(c, vec3(.2126f, .7152f, .0722f)); };
+        put(words, info + 20, lighting.direction, std::bit_cast<Word>(bright(lighting.radiance)));
+        put(words, info + 24, {bright(lighting.ambient), effects.environmentScale, effects.indirect}, scene.deform.firstDraw);
         // When a cloud, a switch or a cut changes the main lights by a quarter at once, renew every
         // level on each frame for a while. A slow sunset keeps the usual pace.
         if (leads) {
@@ -487,6 +491,12 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                     mix(words[words[start + 32 + i] + k]);
             for (unsigned k = start + header; k < start + header + stride * count; ++k)
                 mix(words[k]);
+            std::uint64_t lamps = 14695981039346656037ull;
+            for (unsigned i = 0; i < words[start + 3]; ++i)
+                for (unsigned k = 0; k < 16; ++k)
+                    lamps = (lamps ^ words[start + header + stride * words[start + 12 + i] + k]) * 1099511628211ull;
+            fieldMoved = lamps != fieldLamps ? 12 : fieldMoved - (fieldMoved > 0);
+            fieldLamps = lamps;
             const bool posed = chosen[count - 1].draw >= scene.deform.firstDraw;
             fieldStill = posed || packet.hostCut || hash != fieldState ? 0 : fieldStill + 1;
             fieldState = hash;
@@ -499,6 +509,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         packet.diffuseOffset = start;
         packet.diffuseCells = all ? fieldCount * fieldLevels : fieldCount;
         packet.diffuseField = settle ? settle : 1;
+        packet.lampMoved = fieldMoved > 0;
         packet.diffuseWide = false;
         packet.diffusePass = 0;
         packet.diffuseReuse = !leads || (resting && !settle);

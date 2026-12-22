@@ -66,13 +66,15 @@ float3 areaReturn(float3 emission,float3 n,float3 target,float projected,float a
 // or a draw, so no surface pattern shows and a moving character reads the same smooth light.
 // A probe always looks in the same 256 directions, the texels of a 16x16 octahedral map. It
 // remembers the plane each ray met and the light that came back, so a still scene gives a still
-// picture and a thin wall stays a wall. It takes 523 words: its world cell, its age (bit 31 when
-// inside a solid, bits 16 to 18 its steps), 16 halves of first-order spherical harmonics (light and open sky), the 256
-// planes as a half distance and an octahedral normal, its step out of a nearby surface and the 256
-// colours. Word 23 of the header leads to 20 words: the centre and the inner spacing, then the
-// distant sky's irradiance over pi as a mean and three slopes. Probes start at word 27.
+// picture and a thin wall stays a wall. It takes 526 words: its world cell, its age (bit 31 when
+// inside a solid, bits 16 to 18 its steps), 16 halves of first-order spherical harmonics (light and
+// open sky), the 256 planes as a half distance and an octahedral normal, its step out of a nearby
+// surface, the 256 colours and the brightness and colour that come straight from emitters. Word 23 of the
+// header leads to 28 words: the centre and the inner spacing, then the distant sky's irradiance over
+// pi as a mean and three slopes, the sun, and the strengths that the traced occlusion pass needs.
+// Probes start at word 27.
 static const int3 fieldSize=int3(16,8,16);
-static const uint fieldProbes=2048u,fieldStride=523u,fieldLevels=4u;
+static const uint fieldProbes=2048u,fieldStride=526u,fieldLevels=4u;
 // Floors and walls often stand on whole metres. Keep the probes off them.
 static const float3 fieldShift=float3(.37,.31,.43);
 float fieldSpacing(uint base,uint level) { return asfloat(GRID[GRID[base+23u]+3u])*float(1u<<level); }
@@ -131,6 +133,10 @@ float fieldSees(uint slot,float3 probe,float3 p) {
     seen=saturate(seen*1.5-.5);
     return seen*seen;
 }
+// Three 9-bit mantissas and a shared exponent.
+float3 fieldUnpack(uint w) {
+    return float3(float(w&511u),float((w>>9u)&511u),float((w>>18u)&511u))*exp2(float(w>>27u)-24.);
+}
 float2 fieldHalf(uint word) { return float2(f16tof32(word&65535u),f16tof32(word>>16u)); }
 // Irradiance over pi from a mean and three slopes. A straight line through them would give a lamp
 // overhead three quarters of its light on the floor and a false quarter on the walls beside it.
@@ -142,12 +148,28 @@ float4 fieldBend(float4 mean,float4 x,float4 y,float4 z,float3 n) {
     return mean*(even+(1.-even)*(power+1.)*pow(max(q,1.e-4),power));
 }
 // Light arriving at a surface from others, as irradiance over pi, and the open share of the sky.
-struct FieldLight { float3 bounce; float sky; };
+// Traced occlusion takes the emitters' own light apart from the rest.
+#if defined(FIELD_ONLY) || (defined(OCCLUSION) && !defined(DIFFUSE_CAPTURE))
+#define FIELD_SPLIT 1
+#endif
+struct FieldLight {
+    float3 bounce;
+    float sky;
+#ifdef FIELD_SPLIT
+    float rest;  // The brightness of the bounce without what comes straight from emitters.
+    float3 lamp; // The colour of those, at any brightness.
+#endif
+};
 // V points to the viewer.
 FieldLight fieldLight(uint base,float3 p,float3 n,float3 v) {
     FieldLight light;
     light.bounce=0.;
     light.sky=0.;
+#ifdef FIELD_SPLIT
+    light.rest=0.;
+    light.lamp=0.;
+    float dim=0.;
+#endif
     float left=1.,hidden=0.,outside=1.;
     float4 guess=0.;
     [loop] for(uint level=0u;level<fieldLevels;++level) {
@@ -161,31 +183,50 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v) {
         if(fade<=0.) continue;
         outside*=1.-fade;
         int3 lo=int3(floor(q));
-        float3 f=q-float3(lo),sum=0.;
-        float open=0.;
-        float weights=0.;
-        [loop] for(uint k=0u;k<8u;++k) {
-            int3 o=int3(int(k&1u),int((k>>1u)&1u),int(k>>2u)),cell=lo+o;
-            // A new probe waits until it has looked everywhere once.
-            uint slot=fieldSlot(base,level,cell),state=GRID[slot+1u],age=state&65535u;
-            if(GRID[slot]!=fieldKey(base,cell)||age<8u||(state>>31u)!=0u) continue;
-            float3 t=max(select(o==1,f,1.-f),.001);
-            float3 probe=(float3(cell)+fieldShift)*s+fieldStep(slot,s),to=probe-p;
-            float w=.5+.5*dot(normalize(to),n);
-            w=w*w+.05;
-            w*=fieldSees(slot,probe,seen);
-            w*=t.x*t.y*t.z*min(float(age-7u),8.)*.125;
-            float2 a=fieldHalf(GRID[slot+2u]),b=fieldHalf(GRID[slot+3u]),c=fieldHalf(GRID[slot+4u]);
-            float2 d=fieldHalf(GRID[slot+5u]),e=fieldHalf(GRID[slot+6u]),g=fieldHalf(GRID[slot+7u]);
-            float2 h=fieldHalf(GRID[slot+8u]),j=fieldHalf(GRID[slot+9u]);
-            float4 arriving=fieldBend(float4(a,b.x,h.x),float4(b.y,c,h.y),float4(d,e.x,j.x),float4(e.y,g,j.y),n);
-            sum+=w*arriving.rgb;
-            open+=w*arriving.a;
-            weights+=w;
+        float3 f=q-float3(lo);
+        float3 sum=0.;
+        float open=0.,weights=0.,rest=0.,trust=1.;
+        // Beside a ball the lifted point can lie inside it, where few probes see it. Then look once more
+        // from straight above the surface. Both looks share one mean, so neither leaves an edge.
+        [loop] for(uint look=0u;look<2u && trust>0.;++look) {
+            [loop] for(uint k=0u;k<8u;++k) {
+                int3 o=int3(int(k&1u),int((k>>1u)&1u),int(k>>2u)),cell=lo+o;
+                // A new probe waits until it has looked everywhere once.
+                uint slot=fieldSlot(base,level,cell),state=GRID[slot+1u],age=state&65535u;
+                if(GRID[slot]!=fieldKey(base,cell)||age<8u||(state>>31u)!=0u) continue;
+                float3 t=max(select(o==1,f,1.-f),.001);
+                float3 probe=(float3(cell)+fieldShift)*s+fieldStep(slot,s),to=probe-p;
+                float w=.5+.5*dot(normalize(to),n);
+                w=w*w+.05;
+                w*=fieldSees(slot,probe,seen);
+                w*=t.x*t.y*t.z*min(float(age-7u),8.)*.125*trust;
+                float2 a=fieldHalf(GRID[slot+2u]),b=fieldHalf(GRID[slot+3u]),c=fieldHalf(GRID[slot+4u]);
+                float2 d=fieldHalf(GRID[slot+5u]),e=fieldHalf(GRID[slot+6u]),g=fieldHalf(GRID[slot+7u]);
+                float2 h=fieldHalf(GRID[slot+8u]),j=fieldHalf(GRID[slot+9u]);
+                float4 arriving=fieldBend(float4(a,b.x,h.x),float4(b.y,c,h.y),float4(d,e.x,j.x),float4(e.y,g,j.y),n);
+                sum+=w*arriving.rgb;
+                open+=w*arriving.a;
+#ifdef FIELD_SPLIT
+                light.lamp+=w*fade*fieldUnpack(GRID[slot+525u]);
+                // Take the lamps away before the curve: a lamp alone bends more than the whole.
+                float3 grey=float3(.2126,.7152,.0722);
+                float4 other=float4(dot(float3(a,b.x),grey),dot(float3(b.y,c),grey),dot(float3(d,e.x),grey),dot(float3(e.y,g),grey))-
+                             float4(fieldHalf(GRID[slot+523u]),fieldHalf(GRID[slot+524u]));
+                other.x=max(other.x,0.);
+                rest+=w*fieldBend(other.xxxx,other.yyyy,other.zzzz,other.wwww,n).x;
+#endif
+                weights+=w;
+            }
+            trust=.15*(1.-smoothstep(.04,.16,weights));
+            seen=p+n*(.2*s);
         }
         float share=left*fade*smoothstep(.002,.03,weights);
         light.bounce+=sum*(share/max(weights,1.e-9));
         light.sky+=open*(share/max(weights,1.e-9));
+#ifdef FIELD_SPLIT
+        light.rest+=rest*(share/max(weights,1.e-9));
+        dim+=rest*fade;
+#endif
         guess+=float4(sum,open)*fade;
         hidden+=weights*fade;
         left-=share;
@@ -198,10 +239,13 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v) {
     light.bounce+=left*guess.rgb;
     light.sky+=left*guess.a;
 #endif
+#ifdef FIELD_SPLIT
+    light.rest+=left*dim*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+#endif
     light.sky=saturate(light.sky+outside);
     return light;
 }
-#ifndef DIFFUSE_CAPTURE
+#if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY)
 bool fieldOn() { return frame.bounce.w<0. && (GRID[uint(-frame.bounce.w)+10u]&8u)!=0u; }
 // For a closed box the silhouette is the intersection of angular intervals in
 // three coordinate planes. Fold the centre into the positive octant, project

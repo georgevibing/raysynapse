@@ -243,6 +243,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer and the peak acceleration payload, excluding driver alignment and shader binaries.
 - `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
+- `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.
 - `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.

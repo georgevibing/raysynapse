@@ -34,7 +34,7 @@ function readRoom(out) {
     const image = PNG.sync.read(readFileSync(join(out, 'room-' + name + '.png')));
     assert.deepEqual([image.width, image.height], [width, height], name + ' dimensions');
     const expected = name.startsWith('off-') || name === 'switch-d' ? 'off' :
-      name.startsWith('enhanced-') || name === 'switch-e' ? enhanced : name.startsWith('probes-') ? 'probes' : 'surface';
+      name.startsWith('enhanced-') || name === 'switch-e' ? enhanced : /^(probes|traced)-/.test(name) ? 'probes' : 'surface';
     assert.equal(states.get('room-' + name), expected, name + ' technique');
     return image.data;
   };
@@ -133,7 +133,7 @@ export function checkRoom(out, failures) {
     check('room fallback', peak(read('enhanced-front'), read('shared-front')), 0, peak(off, read('shared-front')));
   check('room low missing', Number(peak(read('low-front'), off) === 0), 0, Number(peak(off, off) === 0));
 
-  for (const mode of ['shared', 'automatic', 'enhanced', 'probes']) {
+  for (const mode of ['shared', 'automatic', 'enhanced', 'probes', 'traced']) {
     const prefix = mode + '-';
     // Details smaller than the 0.75 m between probes: contact shadows, a lit edge, a door frame.
     // Probes miss the shared limits here. Hold them where they are, and name each miss.
@@ -166,12 +166,19 @@ export function checkRoom(out, failures) {
     }
 
     let still = 0, previous = read(prefix + 'still-0');
+    const moved = new Set();
     for (let i = 1; i < 30; ++i) {
       const next = read(prefix + 'still-' + i);
       still = Math.max(still, peak(next, previous));
+      for (let j = 0; j < next.length; j++) if (j % 4 !== 3 && Math.abs(next[j] - previous[j]) > 1) moved.add(j >> 2);
       previous = next;
     }
-    test('still', still, 1, peak(previous, off));
+    if (mode === 'traced') {
+      // A few rays a pixel never repeat exactly. Hold the worst pixel, and the share that moves at all.
+      if (still > 1) console.log('known miss still', still, 'shared limit', 1);
+      test('still', still, 12, peak(previous, off));
+      test('still share', moved.size / size, .001, 1);
+    } else test('still', still, 1, peak(previous, off));
     const pan = Array.from({ length: 21 }, (_, i) => read(prefix + 'pan-' + i));
     let step = 0, fault = 0;
     for (const [x, y] of [...regions.red, ...regions.green]) {

@@ -12,6 +12,7 @@ struct Shot {
     int channel = -1;
     unsigned tick = 0;
     unsigned warm = 0;
+    bool traced = false; // Probes with OcclusionQuality::traced.
 };
 
 inline render::Scene yardScene() {
@@ -68,13 +69,19 @@ struct Images {
     Room merged{false, 0, true};
     render::Scene yard = yardScene();
     render::Scene* current = nullptr;
+    bool traced = false; // The current pipeline reserves occlusion.
     std::unique_ptr<gpu::Pipeline> pipeline;
 
     Images(const std::filesystem::path& shaders, bool debug)
         : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug} {
         config.offscreenClear = lighting().clear;
-        for (auto mode : modes) {
-            const std::string prefix = std::string("room-") + name(mode) + "-";
+        std::vector<std::pair<Mode, std::string>> families;
+        for (auto mode : modes)
+            families.emplace_back(mode, name(mode));
+        families.emplace_back(Mode::probes, "traced");
+        for (const auto& [mode, family] : families) {
+            const std::string prefix = "room-" + family + "-";
+            const auto begin = shots.size();
             shots.push_back({prefix + "front", mode});
             if (mode == Mode::low)
                 continue;
@@ -101,6 +108,8 @@ struct Images {
                 for (unsigned i = 0; i <= 20; ++i)
                     shots.push_back({prefix + "pan-" + std::to_string(i), mode, View::pan, -1, i});
             }
+            for (auto i = begin; i < shots.size(); ++i)
+                shots[i].traced = family == "traced";
         }
         shots.push_back({"room-switch-a", Mode::shared});
         shots.push_back({"room-switch-b", Mode::automatic});
@@ -119,8 +128,11 @@ struct Images {
             shots.push_back({prefix + "sealed", mode, View::sealed});
             shots.push_back({prefix + "window", mode, View::window});
         }
+        for (auto [pose, v] : {std::pair{"closed", View::inside}, {"sealed", View::sealed}, {"window", View::window}})
+            shots.push_back({std::string("room-traced-") + pose, Mode::probes, v, -1, 0, 60, true});
         for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced, Mode::probes})
             shots.push_back({std::string("room-") + name(mode) + "-yard", mode, View::yard});
+        shots.push_back({"room-traced-yard", Mode::probes, View::yard, -1, 0, 60, true});
     }
 
     const char* draw(std::size_t index) {
@@ -147,17 +159,20 @@ struct Images {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);
         }
-        if (current != &next) {
+        if (current != &next || traced != shot.traced) {
             pipeline.reset();
             gpu::Quality q{.photometric = true};
             q.diffuseGrid = true;
+            q.ambientOcclusion = shot.traced;
             pipeline = std::make_unique<gpu::Pipeline>(next, config, q);
             current = &next;
+            traced = shot.traced;
         }
         gpu::Effects fx;
         fx.diffuseLight = shot.mode;
         fx.indirect = shot.mode == Mode::off ? 0.f : 1.f;
         fx.reflections = 0;
+        fx.ambientOcclusion = {.enabled = shot.traced, .quality = gpu::OcclusionQuality::traced};
         if (shot.channel >= 0) {
             fx.measurement = gpu::Measurement::exposed;
             fx.channel = unsigned(shot.channel);
@@ -177,6 +192,8 @@ struct Images {
         }
         for (unsigned i = 0; i <= shot.warm; ++i)
             pipeline->draw(view, light, fx);
+        if (pipeline->occlusionTraced() != shot.traced)
+            throw std::runtime_error("Unexpected occlusion in " + shot.file);
         const auto technique = pipeline->diffuseLight();
         const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off
                               : shot.mode == Mode::probes ? gpu::DiffuseTechnique::probes : gpu::DiffuseTechnique::surface;

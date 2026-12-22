@@ -211,6 +211,17 @@ void history() {
     step = occlusionStep(track, on, 64, 32, false, false, at, false);
     expect(step.apply && !step.history, "single sampling applies without blending");
     expect(!occlusionStep(track, {}, 64, 32, false, false, at, true).run, "off runs nothing");
+    // Rays need the frames before, also in a view that keeps none. They need the probes too.
+    const AmbientOcclusion rays{.enabled = true, .quality = OcclusionQuality::traced};
+    occlusionRecorded(track, rays, 64, 32, step);
+    step = occlusionStep(track, rays, 64, 32, false, false, at, false);
+    expect(step.apply && step.history && step.frame == track.frames, "rays blend and move their noise");
+    expect(occlusionConstant(step, rays, 64, 32) == glm::vec4(5, 0, 64, 32), "constant of traced light");
+    expect(supportedOcclusion(rays, true).quality == OcclusionQuality::traced, "probes allow rays");
+    const auto fallback = supportedOcclusion(rays, false);
+    expect(fallback.quality == OcclusionQuality::high, "without probes the screen answers");
+    expect(!occlusionStep(track, fallback, 64, 32, false, false, at, true).apply, "a changed technique starts again");
+    expect(supportedOcclusion(on, false) == on, "other tiers stay");
     const auto camera = occlusionCamera(glm::inverse(glm::perspectiveRH_ZO(.9f, 2.f, .1f, 50.f) *
                                                      glm::lookAtRH(glm::vec3(1, 2, 3), glm::vec3(1, 2, 2), {0, 1, 0})),
                                         {1, 2, 3});

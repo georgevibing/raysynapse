@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The same starter host and importer as ./dev new, with a different game and level.
-import { appendFileSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createProject } from '../starter/create.mjs';
 
@@ -9,7 +9,9 @@ if (!destination || extra.length)
   throw Error('Use node examples/light-room/create.mjs <empty directory outside the checkout>');
 const { folder } = createProject(destination);
 // Stage the extra programs after the starter has registered all its materials.
-appendFileSync(join(folder, 'CMakeLists.txt'), '\nengine_stage_diffuse_grid(game)\n');
+const build = join(folder, 'CMakeLists.txt');
+writeFileSync(build, readFileSync(build, 'utf8').replace(/^(engine_stage_material\(game [^)]*)\)/gm, '$1 OCCLUSION)') +
+  '\nengine_stage_ambient_occlusion(game)\nengine_stage_diffuse_grid(game)\n');
 const settings = join(folder, 'game.json');
 const game = JSON.parse(readFileSync(settings, 'utf8'));
 game.level = 'room.glb';

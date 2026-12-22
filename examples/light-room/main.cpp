@@ -15,10 +15,12 @@ class LightRoom final : public host::Game {
     std::unique_ptr<gpu::Pipeline> pipeline;
     Light light = Light::automatic;
     bool walking = false, bloom = true, held = false;
+    bool contact = false; // Traced contact shadows on top of the probes.
     float time = 0;
 
     static gpu::Quality quality() {
         return {.shadowResolution = 2048, .photometric = true, .shadowPages = 4, .pageSize = 1024, .outputPass = true,
+                .ambientOcclusion = true,
                 .bloomPyramid = true, .sunCascades = 4, .sunDistance = 80, .diffuseGrid = true};
     }
 
@@ -88,7 +90,8 @@ class LightRoom final : public host::Game {
                                  : active == gpu::DiffuseTechnique::probes ? "probes"
                                  : active == gpu::DiffuseTechnique::surface ? "surface" : "off");
         out.text("requested", light == Light::automatic ? "automatic" : light == Light::enhanced ? "enhanced"
-                              : light == Light::shared ? "shared" : light == Light::low ? "low" : "off");
+                              : light == Light::shared ? "shared" : light == Light::probes ? "probes" : light == Light::low ? "low" : "off");
+        out.flag("tracedContact", pipeline->occlusionTraced());
         out.flag("diffuseLimited", pipeline->diffuseLimited());
         out.number("block", block.phase);
         out.number("emitter", emitter.phase);
@@ -136,7 +139,10 @@ class LightRoom final : public host::Game {
         if (input.pressed(Key::digit1)) light = Light::off;
         if (input.pressed(Key::digit2)) light = Light::shared;
         if (input.pressed(Key::digit3)) light = Light::automatic;
-        if (input.pressed(Key::digit6)) light = light == Light::enhanced ? Light::probes : Light::enhanced;
+        if (input.pressed(Key::digit6)) { // Enhanced, probes, then probes with contact shadows.
+            contact = light == Light::probes && !contact;
+            light = light == Light::enhanced || contact ? Light::probes : Light::enhanced;
+        }
         if (input.pressed(Key::enter)) bloom = !bloom;
         block.update(world.stage, input.pressed(Key::space), seconds);
         emitter.update(world.stage, input.pressed(Key::digit4) || (flick && move.x < -.9f), seconds);
@@ -165,6 +171,7 @@ class LightRoom final : public host::Game {
         fx.diffuseLight = light;
         fx.indirect = light == Light::off ? 0.f : 1.f;
         fx.bounceRadius = fx.reflections = 0;
+        fx.ambientOcclusion = {.enabled = light == Light::probes && contact, .quality = gpu::OcclusionQuality::traced};
         fx.samples = 1;
         if (bloom)
             fx.finish = {.bloom = .15f, .bloomFilter = gpu::BloomFilter::pyramid};
