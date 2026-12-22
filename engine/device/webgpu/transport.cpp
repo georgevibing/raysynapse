@@ -74,6 +74,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     Sides solidCasters; // Depth alone, for casters without an alpha cutoff.
+    bool tiled = false; // A tile-based GPU.
     bool hasEnvironment = false, reverse = false;
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
@@ -633,11 +634,14 @@ struct Pipeline::Impl final : MapScene {
                 view.solids = pipelines(opaque);
         });
         // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
-        // Their depth goes first, so that only the front one is shaded. Measured on Apple GPUs.
+        // It also keeps a desktop GPU from testing depth before the program. The depth of these surfaces
+        // goes first, so that only the front one is shaded. Measured on Apple and NVIDIA GPUs.
         // Elsewhere the second pass over the triangles may cost more than it saves.
         wgpu::AdapterInfo info;
         gpu.GetAdapterInfo(&info);
-        if (quality.photometric && !quality.differentialMotion && std::string_view(info.vendor) == "apple") {
+        const std::string_view vendor(info.vendor);
+        tiled = vendor == "apple";
+        if (quality.photometric && !quality.differentialMotion && (vendor == "apple" || vendor == "nvidia")) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
@@ -1946,7 +1950,10 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                      cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                  const auto& cutouts = inspect ? maskedLayers : masked;
                  const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
-                 const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering;
+                 // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
+                 const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering &&
+                                         (tiled || detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
+                                                                     packet.temporal.width, packet.temporal.height, 2));
                  const Sides* const front = depthFirst ? &camera.front->pick(parts) : nullptr;
                  if (depthFirst)
                      detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {

@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade only the front surface in the browser on NVIDIA
+
+22 December 2026 · WebGPU camera pass · Starter and District, Medium and High · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12
+
+**Outcome.** The camera pass of District takes about half to two thirds less GPU time in the browser on this card. No call, setting or preset changes.
+
+**Change.** [Depth first](#shade-only-the-front-surface-in-the-browser) was limited to Apple GPUs. It now also runs on NVIDIA GPUs, in frames with fewer than two triangles a pixel. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds, `c690af2` and this change, taking turns in one window with no display limit, two runs of each, 3 seconds after 4 warm ones, from the opening view. Median GPU ms of each run. The passes are from the last run.
+
+| GPU ms, before → after | Frame | Camera pass |
+|---|---|---|
+| Starter, Medium | 0.59, 0.63 → 0.58, 0.61 | 0.38 → 0.19 |
+| Starter, High | 0.89, 0.88 → 0.85, 0.86 | 0.24 → 0.20 |
+| District, Medium | 0.78, 0.55 → 0.40, 0.40 | 0.55 → 0.17 |
+| District, High | 0.80, 0.80 → 0.65, 0.65 | 0.32 → 0.17 |
+
+**The limit.** The second pass over the triangles is not free. A frame with more triangles than about two a pixel can lose time, so it draws once. The count is the one really drawn, with [simpler distant models](lod.md#models-on-a-stage).
+
+**Direct3D 12.** `c690af2` was not run there before. Its [late read of the matrices](#leave-out-of-the-camera-program-what-a-frame-does-not-use) changes 32 of 18,629 [kit check](../examples/kit-check/README.md) frames outside the light probes, each by one step of the format it is stored in. The time does not change.
+
+**Pictures.** The 15 [kit check](../examples/kit-check/README.md) modes that run in the browser and the scripted walk of [District](../examples/district/README.md) ran on both builds and gave the same verdicts. Outside the light probes 18,626 of 18,627 frames are identical, the moving ones of District among them. The other differs by one step of 255. The light probes differ by as much between two runs of one build.
+
+**Limits.** One NVIDIA card. AMD and Intel GPUs draw once, as before.
+
 ## Keep the reflection behind what stands through the floor
 
 22 December 2026 · Direct3D 12 reflection planes with shadow pages · RTX 4090, Windows 11

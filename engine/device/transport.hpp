@@ -500,12 +500,14 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their
 // triangles go through twice, and in return no hidden pixel is shaded. The two were even at about
-// one triangle a pixel on an RTX 4090.
-inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Draw> draws, size_t width, size_t height) {
+// one triangle a pixel on an RTX 4090 with D3D12.
+// In the browser nothing tests depth before the program otherwise, so there it pays for longer.
+inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Draw> draws, size_t width, size_t height,
+                      float perPixel = .75f) {
     size_t triangles = 0;
     for (const auto id : ids)
         triangles += draws[id].indexCount / 3;
-    return 4 * triangles < 3 * width * height;
+    return float(triangles) < perPixel * float(width * height);
 }
 
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and

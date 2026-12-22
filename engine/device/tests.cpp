@@ -1208,6 +1208,8 @@ void depthOrder() {
     require(!gpu::detail::depthPays(both, draws, 40, 25), "760 triangles on 1,000 pixels");
     require(gpu::detail::depthPays(both, draws, 80, 50), "The same view with more pixels");
     require(!gpu::detail::depthPays({}, draws, 0, 0), "Nothing to draw");
+    require(gpu::detail::depthPays(both, draws, 40, 25, 2), "A higher limit in the browser");
+    require(!gpu::detail::depthPays(both, draws, 20, 19, 2), "760 triangles on 380 pixels");
 }
 
 void opaqueRuns() {
