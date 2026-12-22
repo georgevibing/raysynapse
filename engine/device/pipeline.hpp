@@ -743,6 +743,7 @@ class Pipeline final {
         bool hostCut = false;   // Automatic exposure. See detail::hostCut.
         bool effectCut = false; // AO, fog and reflections also restart with shared colour history.
         std::span<const uint32_t> lightWords;
+        bool generalLamps = true; // See render::lights::detail::general. True always draws the right picture.
         unsigned shadeOffset = 0; // First word of the body shade behind the lights, 0 for none.
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
@@ -1097,6 +1098,7 @@ class Pipeline final {
             if (photometric) {
                 localSet.build(packet.view, sources, selection);
                 active.output().lightWords = localSet.words();
+                active.output().generalLamps = render::lights::detail::general(localSet);
                 active.output().shadeOffset = 0;
                 if (!shadeCapsules.empty()) {
                     shadeWords.assign(localSet.words().begin(), localSet.words().end());

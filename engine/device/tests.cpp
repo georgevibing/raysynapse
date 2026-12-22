@@ -405,12 +405,12 @@ void cameraVersions() {
     table[source + 1] = 2;
     table[source + 4] = 1;
     table[source + 12 + 19] = table[source + 12 + stride + 19] = 1;
-    const auto parts = [&](auto&& change, bool bodies = false) {
+    const auto parts = [&](auto&& change, bool bodies = false, bool lamps = false) {
         auto frame = still;
         auto words = table;
         change(frame, words);
         const std::span<const uint32_t> pages = words;
-        return cameraParts(frame, &pages, bodies);
+        return cameraParts(frame, &pages, bodies, lamps);
     };
     const auto one = [&](auto&& change) { return parts([&](Constants& f, std::vector<uint32_t>&) { change(f); }); };
     const auto listed = [&](auto&& change) { return parts([&](Constants&, std::vector<uint32_t>& w) { change(w); }); };
@@ -423,8 +423,12 @@ void cameraVersions() {
     require(one([](auto& f) { f.pointIntensity.w = 7; }) == 0, "The last component is a time, not light");
     require(one([](auto& f) { f.vp = glm::orthoRH_ZO(-1.f, 1.f, -1.f, 1.f, .1f, 100.f); }) == PART_RARE,
             "Parallel camera");
-    for (float mode : {-2.f, -1.f, 2.f, 3.f, 6.f, 7.f})
+    for (float mode : {-1.f, 2.f, 3.f, 6.f, 7.f})
         require(one([&](auto& f) { f.occlusion.y = mode; }) == PART_REFLECT, "Reflections");
+    require(one([](auto& f) { f.occlusion.y = -2; }) == (PART_REFLECT | PART_LAMP_LISTS),
+            "The tiles are those of the main eye, not of a mirrored one");
+    require(one([](auto& f) { f.reserved[3].z = 1; }) == PART_LAMP_LISTS, "A receiver on its triangle's plane");
+    require(parts([](auto&, auto&) {}, false, true) == PART_LAMP_LISTS, "A lamp list without tiles for everyone");
     require(one([](auto& f) { f.occlusion = {1, 1, 64, 64}; }) == 0, "Ambient occlusion alone has no reflections");
     require(one([](auto& f) { f.reserved[0].x = 2; }) == PART_SPOTS && one([](auto& f) { f.reserved[0].x = 1; }) == 0,
             "Spots without shadows have their own loop");
@@ -443,7 +447,7 @@ void cameraVersions() {
             "So does a table that is not what fittedSun reads");
     require(listed([](auto& w) { w[4] = 0; }) == PART_RARE, "Without sun pages there is no lookup to choose");
     require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
-    require(cameraParts(still, nullptr, false) == 0, "A program without pages always has its single map");
+    require(cameraParts(still, nullptr, false, false) == 0, "A program without pages always has its single map");
 }
 void transport() {
     using namespace engine;

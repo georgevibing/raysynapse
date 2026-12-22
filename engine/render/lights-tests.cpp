@@ -133,6 +133,7 @@ void negatives() {
     set.build({}, {});
     require(std::ranges::equal(set.words(), std::array<uint32_t, 4>{}) && !set.stats().lights,
             "Light buffer failed to deactivate");
+    require(!detail::general(set), "An empty list needs no general walk");
 }
 
 void pressure() {
@@ -143,23 +144,30 @@ void pressure() {
     set.build(view, lights);
     require(!set.stats().gridFallback && !set.stats().overflow && set.stats().maxOverlap == MAX_LIGHTS,
             "Premature fallback or wrong overlap");
+    // The short walk of a camera program reads one tile and one slice. Every list that has more, or
+    // has no tiles, must ask for the general one, or its lights would go missing.
+    require(!detail::general(set), "A full tile alone needs no general walk");
     for (uint32_t i = 0; i < MAX_LIGHTS; ++i)
         require(contains(set.words(), i, 836, 470, 5), "Missing coincident source");
     require(!contains(set.words(), 33, 836, 470, 1), "Depth slice incorrectly includes distant source");
     require(!contains(set.words(), 33, 0, 0, 5), "Tile incorrectly includes central source");
     set.build(view, lights, {.method = Method::tiled});
     require(contains(set.words(), 33, 836, 470, 1), "Two-dimensional control uses depth");
+    require(!detail::general(set), "Tiles without slices need no general walk");
     set.build(view, lights, {.maxPerTile = 4});
     require(set.stats().overflow && set.stats().overflow < set.stats().tiles &&
                 contains(set.words(), 4095, 836, 470, 1),
             "Per-tile overflow lost the exhaustive fallback");
+    require(detail::general(set), "An overfull tile needs the general walk");
     set.build(frame(camera, 0, 16384, 16384), lights, {.tileSize = 16});
     require(set.stats().gridFallback && set.stats().bytes <= MAX_BYTES &&
                 contains(set.words(), 4095, 0, 0, 1),
             "Oversized grid failed to fall back");
+    require(detail::general(set), "A list too large for tiles needs the general walk");
     set.build(view, lights, {.method = Method::exhaustive});
     require(!set.stats().tiles && !set.stats().gridFallback && !set.words()[1],
             "Exhaustive control built a grid");
+    require(detail::general(set), "A list without tiles needs the general walk");
 }
 
 // Construct lights from known visible receivers at and around tile/slice
@@ -267,6 +275,7 @@ void grazing() {
             const auto below = std::nextafter(split, 0.f);
             require(split == 6.25f && has(0, below, below) && !has(0, split, split),
                     "Far tile must activate exactly at the split");
+            require(detail::general(set), "A second grid needs the general walk");
             require(!has(0, interpolated, interpolated) && has(0, interpolated, w) && has(0, w, interpolated),
                     "Far tile discarded a shallow intersection");
             if (!centre && method == Method::clustered)
@@ -363,6 +372,7 @@ void spotPressure() {
         light.position.z = -12;
     set.build(view, lights, bounded);
     require(!set.words()[7], "Distant lights allocated a second grid");
+    require(!detail::general(set), "Bounded spots in one grid need no general walk");
 }
 
 // Require every positive incident term under the mathematical cone and

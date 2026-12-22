@@ -499,11 +499,13 @@ enum CameraPart : unsigned {
     PART_BOUNCE = 16,    // One bounce from the light's own map.
     PART_BODIES = 32,    // Shade behind characters. See body-shade.slang.
     PART_SUN_PAGES = 64, // Sun cascades that are nested or refined.
-    PART_ALL = 127
+    PART_LAMP_LISTS = 128, // Lamp lists that need more than their tiles. See lights::detail::general.
+    PART_ALL = 255
 };
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
-inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies) {
+// `lamps` is lights::detail::general of the list it reads.
+inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
     const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
@@ -511,9 +513,12 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
                       point || (pages && !sun);
     const bool reflect = frame.occlusion.y < 0 || frame.occlusion.y >= 2;
     const bool bounce = frame.bounce.x > 0 && frame.bounce.y > 0 && frame.bounce.w >= 0;
+    // A mirrored eye reads every lamp. A receiver moved to its triangle's plane may be in another slice.
+    const bool lists = lamps || frame.occlusion.y == -2 || frame.reserved[3].z > 0;
     return (rare ? PART_RARE : 0u) | (reflect ? PART_REFLECT : 0u) |
            (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) | (sun && !wholeSun(*pages) ? PART_SUN_PAGES : 0u) |
-           (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u);
+           (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
+           (lists ? PART_LAMP_LISTS : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

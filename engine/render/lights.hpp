@@ -400,4 +400,13 @@ class Set {
         }
     }
 };
+
+namespace detail {
+// Whether some receivers of a view cannot take their lights from the tile and depth slice they are in:
+// the list has no tiles, a tile holds too many lights or there is a second grid for far receivers.
+inline bool general(const Set& lights) {
+    const auto words = lights.words();
+    return words[0] != 0 && (words[1] == 0 || words[7] != 0 || lights.stats().overflow != 0);
+}
+} // namespace detail
 } // namespace engine::render::lights

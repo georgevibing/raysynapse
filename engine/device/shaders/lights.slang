@@ -99,6 +99,12 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
     uint count=lightSet[0];
     if(count==0u) return 0;
     uint stride=lightSet[1];
+    // Most lists have tiles, none of them overfull, and one grid for every depth.
+#ifdef SAMPLE_CUTOUTS
+    const bool general=true;
+#else
+    bool general=holds(PART_LAMP_LISTS);
+#endif
 #ifdef REFLECT
     // The light array and shadow pages are shared. The main eye's tile
     // bounds cannot cull lights for a different eye.
@@ -106,20 +112,20 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
 #endif
     uint first=0u, end=(count+31u)>>5u;
     uint tile=0u, depth=0u, sampleSlice=0u;
-    if(stride!=0u) {
+    if(!general || stride!=0u) {
         uint2 size=uint2(lightSet[2],lightSet[3]);
         uint shift=lightSet[4];
         uint2 coord=min(uint2(pixel)>>uint2(shift),size-1u);
         tile=lightSet[6]+stride*(coord.x+coord.y*size.x);
         uint span=lightSet[tile];
         // An over-limit tile evaluates every light in source order.
-        if(span==0xffffffffu) {
+        if(general && span==0xffffffffu) {
             tile=0u;
         } else {
             // Check overflow on the primary tile first. Only use the tighter
             // tile when both receivers are beyond the split.
             float split=asfloat(lightSet[7]);
-            bool farTile=split>0. && viewDepth>=split;
+            bool farTile=general && split>0. && viewDepth>=split;
             farTile=farTile && sampleDepth>=split;
             if(farTile) {
                 tile+=stride*(size.x*size.y+(lightSet[5]!=0u?256u:0u));
@@ -135,7 +141,7 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
                 // A reconstructed receiver may be in a different bin.
                 // Keep both bins in ascending ID order without duplicates.
                 uint other=clamp(asuint(max(0.,sampleDepth))>>20u,936u,1191u)-936u;
-                if(other!=bin) {
+                if(general && other!=bin) {
                     sampleSlice=lightSet[5]+other*stride;
                     uint h=lightSet[sampleSlice];
                     lo=min(lo,h&255u);
@@ -155,7 +161,7 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
     float3 sum=0;
     [loop] for(uint word=first;word<end;++word) {
         uint bits=0xffffffffu;
-        if(tile!=0u) {
+        if(!general || tile!=0u) {
             bits=lightSet[tile+1u+word];
             if(depth!=0u) {
                 uint mask=lightSet[depth+1u+word];

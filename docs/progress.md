@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Find a pixel's lamps with less work
+
+23 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Browser games with [local lights](many-lights.md) draw a little faster with the same picture. The camera pass of the starter, which has two lamps, takes 6% less GPU time at Medium. District has no lamps and does not change. No call or setting changes.
+
+**Cause.** A pixel needs one screen tile and one depth slice to find its lamps. The program also held code for lists without tiles, for overfull tiles, for a second grid and for receivers in another slice, and every pixel paid for it.
+
+**Change.** The Pipeline looks at the finished lamp list and leaves that code out when the frame cannot need it. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Median GPU ms, Medium:
+
+| | Whole frame before | After | Camera pass before | After |
+|---|---|---|---|---|
+| Starter | 5.27, 6.09, 6.10 | 5.61, 5.86, 6.07 | 2.42 | 2.27 |
+| District | 5.20, 6.41, 6.07 | 6.00, 6.37, 6.09 | 2.06 | 2.07 |
+
+The whole frame varies more between rounds than the starter gains.
+
+**Pictures.** The [kit check](../examples/kit-check/README.md) modes for shade, baked light, fog, reflections, lobes, bounce light and sun shadows on curved ground give the same verdicts, and no pixel changes by more than one step. The light probes vary between two runs of one build, as before. Stock, occlusion and bloom have not run on this change yet.
+
+**Tests.** The light tests check that every list with more than its tiles asks for the whole program, and the device tests that a mirrored eye and a moved receiver do.
+
+**Limits.** Measured on one Apple GPU. Direct3D 12 keeps the whole program and was not run here.
+
 ## Release alpha 6
 
 23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · [Release checklist](releases.md#maintain-a-release)

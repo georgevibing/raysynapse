@@ -1913,7 +1913,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const bool inspect = effects.finish.debug == Finish::layers;
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
-                                               packet.shadeOffset > 0);
+                                               packet.shadeOffset > 0, packet.generalLamps);
         const auto plain = [&](auto& states, const Sides& general) -> const Sides& {
             return states.lean ? states.lean->pick(parts) : general;
         };
