@@ -3,6 +3,7 @@
 // that shows another camera, and a quality switch. The window, keyboard and web page are the
 // starter's host. Everything about this level is in this file.
 #include "host/game.hpp"
+#include "host/state.hpp"
 #include "host/world.hpp"
 
 #include <engine/assets/stream.hpp>
@@ -67,7 +68,14 @@ constexpr Level levels[]{{"low", 2, 3, 2, 0},
 //   fog      Volumetric fog that thickens near the ground, lit by the sun through its shadows.
 //   wet      Wet streets (roughness 0.25) that reflect the robots and blocks. See docs/reflections.md.
 //   probes   Bounce light and sky from a field of probes around the camera. Not with bounce.
+//   traced   probes, and soft contact shadows in their light. See docs/ambient-occlusion.md.
+//            The web build draws probes alone unless it is configured with -DDISTRICT_TRACED=ON.
 //   shade    Soft shade under the robots, also where a building keeps the sun out. See docs/body-shade.md.
+#ifdef DISTRICT_TRACED
+constexpr bool tracedStaged = true;
+#else
+constexpr bool tracedStaged = false;
+#endif
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('district') || ''");
@@ -221,7 +229,8 @@ class District final : public host::Game {
     const bool bounce = asked.contains("bounce"), lit = bounce || asked.contains("lamp");
     const bool pinned = asked.contains("manual");
     const bool dusk = asked.contains("dusk"), fogged = asked.contains("fog"), wet = asked.contains("wet"),
-               shaded = asked.contains("shade"), probes = !bounce && asked.contains("probes");
+               shaded = asked.contains("shade"), traced = tracedStaged && !bounce && asked.contains("traced"),
+               probes = !bounce && (asked.contains("probes") || asked.contains("traced"));
     float frameSeconds = 1.f / 60;
     stage::Stage stage{{}, onCpu ? stage::Skin::cpu : stage::Skin::gpu};
     assets::Stream<render::Scene> loads;
@@ -470,6 +479,7 @@ class District final : public host::Game {
         quality.pageSize = 1024;
         quality.indirectSurfaces = bounce;
         quality.diffuseGrid = probes;
+        quality.ambientOcclusion = traced;
         quality.fogTile = fogged ? 8 : 0; // Froxels of 8x8 pixels. See docs/fog.md.
         for (const auto& entry : levels) // Prepare the programs of every level. select() keeps one level's images.
             if (quality.temporalScale == gpu::TemporalScale::off)
@@ -495,6 +505,13 @@ class District final : public host::Game {
         note("start");
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
+    // What drew the bounce light, for window.game.snapshot().
+    void state(host::StateWriter& out) const override {
+        const bool field = pipeline->diffuseLight() == gpu::DiffuseTechnique::probes;
+        out.flag("probes", field);
+        out.flag("tracedContact", pipeline->occlusionTraced());
+        out.integer("diffuseBytes", field ? std::int64_t(pipeline->diffuseBytes()) : 0);
+    }
     // The quality the web page offers. Nothing restarts: the programs of every level are ready.
     void choose() override { select(host::preset); }
 
@@ -661,6 +678,8 @@ class District final : public host::Game {
             effects.indirect = 1;
             effects.diffuseLight = gpu::DiffuseLight::probes;
         }
+        if (traced)
+            effects.ambientOcclusion = {.enabled = true, .quality = gpu::OcclusionQuality::traced};
         if (wet)
             effects.reflections = 1; // The defaults of Effects::screenReflections.
         effects.samples = 1;

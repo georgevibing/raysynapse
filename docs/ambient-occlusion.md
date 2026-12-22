@@ -24,7 +24,7 @@ fx.ambientOcclusion = {.enabled = true, .radius = .5f};
 pipeline.draw(view, light, fx);
 ```
 
-In [District](../examples/district/main.cpp), stage `engine_stage_ambient_occlusion(district)`. Try a radius of one metre to reach across a kerb or a doorway.
+[District](../examples/district/main.cpp) stages these programs. Its browser build needs `-DDISTRICT_TRACED=ON`. Try a radius of one metre to reach across a kerb or a doorway.
 
 ### Controls
 
@@ -55,7 +55,7 @@ The camera uses the previous frame’s depth to find nearby objects. Each view r
 
 ## Cost
 
-Each active view makes two extra passes and uses about 12 bytes per scene pixel. The first draw allocates the buffers. Higher quality takes more samples. A smaller scene saves both work and memory. On the test PC `traced` cost less than `high`. It has not been timed on a laptop. A size change can make the renderer wait for the GPU while it replaces the buffers.
+Each active view makes two extra passes and uses about 12 bytes per scene pixel. The first draw allocates the buffers. Higher quality takes more samples. A smaller scene saves both work and memory. On the test PC `traced` cost less than `high`. On a MacBook Air it [costs more than the rest of the frame](progress.md#time-indirect-light-on-a-macbook-air) and does not hold 60 frames a second. A size change can make the renderer wait for the GPU while it replaces the buffers.
 
 Disabling the effect skips both passes and keeps existing buffers. Remove the reservation from all tiers to release them on rebuild. Omitting the staging calls also reduces the browser download.
 

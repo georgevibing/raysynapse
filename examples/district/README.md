@@ -10,7 +10,7 @@ For the [indirect light](../../docs/indirect-light.md) comparison, set `DISTRICT
 
 ## Play it
 
-[Play it in your browser](https://raysynapse.com/district/). The site sends about 0.7 MB compressed, which unpacks to 9 MB. Or build it.
+[Play it in your browser](https://raysynapse.com/district/). The site sends about 1.2 MB compressed, which unpacks to 12 MB. Or build it.
 
 ```sh
 ./dev district          # Windows
@@ -42,6 +42,7 @@ The line under the title shows how many blocks are loaded, how many robots are p
 | Light | A cloud covers the sun for two seconds in every fifteen. `Effects::exposure` in automatic mode, with +0.7 EV compensation measured from the street's metering, opens up in the gloom and closes again after it. The street and the monitor adapt separately. `DISTRICT=manual` (or `?district=manual`) pins `Lighting::exposure` | [Automatic exposure](../../docs/exposure.md) |
 | Wet streets | `DISTRICT=wet` (or `?district=wet`) sets asphalt roughness to 0.25 and turns on `Quality::screenReflections` at strength 1. Look for the robots and blocks in the street. Combine with `dusk,fog`. The asphalt can reflect a moving robot even after it leaves the image. The scripted walk prints the selected technique, plane index (−1 on the screen fallback) and local probe state for the feed and main views at startup and on quality changes. Off by default | [Reflections](../../docs/reflections.md) |
 | Bounce light | `DISTRICT=probes` (or `?district=probes`) lights shaded streets from the sunlit walls and dims the sky under cover. Off by default | [Indirect light](../../docs/indirect-light.md#light-a-level-with-probes) |
+| Contact in bounce light | `DISTRICT=traced` (or `?district=traced`) turns on everything `probes` does and adds soft shadows at the foot of buildings and other solid things. Robots cast none. The web build leaves its 1.2 MB of shaders out and draws probes alone. To add them, run `cmake -DDISTRICT_TRACED=ON out/district-web` and build again. `window.game.snapshot()` reports `game.tracedContact`. Off by default | [Contact shadows for probes](../../docs/ambient-occlusion.md#contact-shadows-for-probes) |
 | Shade under robots | `DISTRICT=shade` (or `?district=shade`) darkens the ground under every robot, also where a building keeps the sun out. Look at the wheels about 1.5 seconds into the walk. Off by default | [Shade under characters](../../docs/body-shade.md) |
 | Corners | Off. `Effects::ambientOcclusion` with a 1 m radius darkens the sky light at the foot of each building, along the kerbs and under the crowd; the guide shows the three lines that turn it on. With temporal history a moving occluder leaves a trail, so District leaves it off | [Ambient occlusion](../../docs/ambient-occlusion.md#turn-it-on) |
 | Dusk and fog | `DISTRICT=dusk` (or `?district=dusk`) lowers an orange sun. `fog` adds `Effects::fog`: a haze of 0.006 /m and a street layer of 0.03 /m that thins by e every 6 m, in froxels of 8 pixels (`Quality::fogTile = 8`). Combine them as `dusk,fog`. Both are off by default. The sun cascades reach 90 m and the fog 96 m, so the last 6 m of fog are lit as if nothing shadowed them | [Volumetric fog](../../docs/fog.md) |

@@ -2,6 +2,61 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Time indirect light on a MacBook Air
+
+22 December 2026 · Roadmap row 1 · rendering P4.1 · Measurements and one District switch, no engine or preset change · Engine `d157262` · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Playwright’s Chromium, WebGPU over Metal
+
+**Outcome.** [Probes](indirect-light.md#light-a-level-with-probes) hold 60 frames a second at **neither Medium nor High**, in the starter or in District, with or without [traced contact](ambient-occlusion.md#contact-shadows-for-probes). Both stay off by default. At Medium, probes alone are 2.1 ms over on the starter’s walk and 5.0 ms over on District’s. Traced contact costs more than the rest of the frame.
+
+**Change.** `DISTRICT=traced` (or `?district=traced`) turns on probes and traced contact in [District](../examples/district/README.md). With it off, eight frames compared at Medium and High are identical to a build without it. Its eight cameras add 1.2 MB of shaders, 0.3 MB compressed, and broke the 10 MiB limit on District’s data file. So the web build leaves them out and draws probes alone. Add them with `-DDISTRICT_TRACED=ON`, as the builds timed here did. **Not run on Direct3D 12.**
+
+| Late frames on the walk, 60 Hz, no GPU timers | Off | Probes | Probes and traced |
+|---|---|---|---|
+| Starter, Medium | 0% | 37–39% | 100% |
+| District, Medium | 0% | 77–78% | 100% |
+| Starter, High | 55% | 100% | 100% |
+| District, High | 11–44% | 100% | 100% |
+
+The limit is 5% after ten minutes. Every setting with indirect light was already far over it in runs of one lap to two and a half minutes, so none earned a ten-minute run. High misses without indirect light. Another program was compiling during District’s High run without it.
+
+| GPU ms, walk / turn / busiest view | Off | Probes add | Traced adds to that |
+|---|---|---|---|
+| Starter, Medium, 2027 × 1023 | 10.5 / 8.6 / 10.6 | 8.2 / 7.1 / 10.2 | 22.3 / 18.2 / 28.3 |
+| District, Medium | 10.1 / 9.9 / 18.3 | 11.6 / 10.8 / 11.3 | 28.2 / 28.3 / 29.5 |
+| Starter, High, 2702 × 1364 | 21.3 / 18.1 / 27.2 | 14.3 / 12.0 / 14.7 | 40.1 / 30.1 / 48.6 |
+| District, High | 17.9 / 16.8 / 23.0 | 15.7 / 18.1 / 15.7 | 55.4 / 54.3 / 49.0 |
+
+**Method.** As in [the last timing on this machine](#time-the-cheaper-shadow-edge-and-body-shade-on-a-macbook-air): a warm machine, no display limit, three runs of each taking turns. These numbers are **not scaled** by the resolve pass. With traced contact that pass takes up to 1.8 times as long, because the GPU works on both at once, so scaling would hide part of the cost.
+
+**Where the time goes.** Walk at Medium, starter / District. With probes, the camera pass takes 6.7 / 7.4 ms longer because it reads them for every pixel. Shadow pages take 1.1 / 4.0 ms longer. The reason was not found. The probe update takes 0.4 ms. Traced contact spends 17.0 / 23.0 ms in its own pass. The rest is other passes that run slower beside it.
+
+**Resting saves nothing here.** The probes stop updating after 400 quiet frames. In a still light room the update went from 0.3 ms to none, and the frame did not get faster. In the starter and District a robot keeps them updating.
+
+**Long frames.** The single 45 ms frame seen [on the RTX 4090](#ground-small-things-in-probe-light) did not appear as a spike. Here nearly every measured frame with traced contact is long. At Medium the longest took 63.6 ms of GPU time in the starter and 79.7 ms in District, against 14.8 and 23.5 ms without indirect light.
+
+| Medium, starter / District | Off | Probes | Probes and traced |
+|---|---|---|---|
+| Buffers | 48 / 516 MB | 83 / 551 MB | 108 / 577 MB |
+| First frame | 1.23 / 1.08 s | 1.41 / 1.34 s | 1.52 / 1.37 s |
+| Download, compressed | 1.36 / 1.19 MB | 1.78 / 1.19 MB | 2.34 / 1.49 MB |
+
+Images stay at 130 / 228 MB. District’s page carries the probes in every build.
+
+**The picture on Metal.** `kit-check --indirect --web` ends without a `FAIL`. Its readings match [the ones from the RTX 4090](#ground-small-things-in-probe-light). A player would notice four things in motion:
+
+- A sliding block fills with dark blotches on its faces, with probes alone too. They clear about a tenth of a second after it stops. The check measures only the settled picture. The build before `d157262` draws them as well.
+- With traced contact, a hard outline of the moving block trails across the wall behind it, and faint smears stay on the floor for at least 0.4 seconds.
+- With traced contact in District’s shade, dark lines trail behind the robot’s wheels, up to 18 codes darker than the street.
+- In the starter, a patch with a hard edge crosses the robot’s shadow as it nears a crate, up to 25 codes darker. It comes with probes alone.
+
+No light visibly passed through a wall from any of the four light room cameras. The known bright pixels and the ring beside the sphere did not stand out. Without traced contact the sphere has no shadow and seems to float.
+
+**A trap in the tool.** With `--play starter --minutes`, a lap is 360 frames, one and a half squares. The robot drifts to the edge of the yard, where the view is nearly empty. A ten-minute run with probes passed for that reason alone. The starter’s runs above that are longer than one lap use laps of 480 frames, which end where they began. Single laps and District are not affected.
+
+**Limits.** One computer. A music player used about one and a half processor cores throughout. Safari was not run, as no setting passed. GPU time depends on the clock the system picks: at 60 Hz the starter’s walk takes 13.8 ms without indirect light and 22.3 ms with probes. The picture was judged from captured frames, not by a person at normal speed. Stills, clips and raw numbers are in the `macbook-indirect` folder of the branch `report/macbook-indirect`.
+
+**Next check.** Time probes at Medium again once they cost at least 5 ms less in District.
+
 ## Shade only the front surface in the browser
 
 22 December 2026 · WebGPU camera and shadow passes · Starter and District, Medium and High · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

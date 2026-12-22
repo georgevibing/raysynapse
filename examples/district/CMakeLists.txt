@@ -60,6 +60,16 @@ engine_stage_indirect_light(district) # DISTRICT=bounce, combinable with wet.
 engine_stage_bloom(district) # Quality::bloomPyramid.
 engine_stage_hud(district)
 engine_stage_skinning(district)
+# DISTRICT=traced adds eight cameras, 1.2 MB of shaders. The page leaves them out to keep its download small.
+if(EMSCRIPTEN)
+    option(DISTRICT_TRACED "Stage traced contact shadows for DISTRICT=traced" OFF)
+else()
+    option(DISTRICT_TRACED "Stage traced contact shadows for DISTRICT=traced" ON)
+endif()
+if(DISTRICT_TRACED)
+    engine_stage_ambient_occlusion(district)
+    target_compile_definitions(district PRIVATE DISTRICT_TRACED)
+endif()
 engine_stage_diffuse_grid(district) # DISTRICT=probes. Last: it covers every camera above.
 
 # Content is made by the build: city blocks, and the starter's robot with texture coordinates.
