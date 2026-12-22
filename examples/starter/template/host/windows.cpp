@@ -315,7 +315,7 @@ void play(const Options& options) {
             WaitMessage(); // Minimized.
             continue;
         }
-        const auto choice = window.quality.value_or(suggested);
+        auto choice = window.quality.value_or(suggested);
         selectQuality(*game, choice);
         // A tour plays the game's own script in place of the keyboard.
         const auto input = window.take();
@@ -324,6 +324,9 @@ void play(const Options& options) {
         if (press)
             played.edges |= 1u << unsigned(host::Key::digit5);
         game->update(played, std::min(seconds, .1f));
+        // The game may change the preset itself or refuse this one. Keep its choice, like F5-F8.
+        if (host::preset != choice)
+            window.quality = choice = host::preset;
         const auto [w, h] = host::renderSize(width, height, choice);
         if (w != lastWidth || h != lastHeight || window.quality != lastChoice) {
             const auto title = widen(GAME_TITLE) + (window.quality ? L" | " : L" | Auto ") + tierName(choice) +
