@@ -154,6 +154,9 @@ struct Surface {
 #ifdef LOBES
     Lobes lobe;
 #endif
+#ifdef BAKED_LIGHT
+    float3 baked; // Scale of the stored bounce. See MaterialSurface::baked.
+#endif
 };
 
 // Keep the entry point's interpolation attributes out of helper structures in WGSL.
@@ -214,6 +217,9 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #endif
     s.metal=saturate(a.surface.y*maps.b);
     s.ao=maps.r;
+#ifdef BAKED_LIGHT
+    s.baked=1.;
+#endif
     a.emissive.rgb*=maps.a;
 #ifdef LOBES
     s.lobe=readLobes(a.normal);

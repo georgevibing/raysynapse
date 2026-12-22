@@ -20,6 +20,7 @@ struct MaterialSurface {
     float metallic;  // [0, 1]
     float occlusion; // [0, 1]. Scales indirect light only.
     float3 emissive; // Linear radiance.
+    float3 baked;    // Scales the bounce of Scene::baked and DrawStyle::baked. Starts at 1. Dim it with the lamps.
 };
 #include "material-vertex.slang"
 #include <host-material.slang>
@@ -41,6 +42,7 @@ MaterialSurface hostView(Surface s,Instance a) {
     m.color=s.base.rgb; m.alpha=s.base.a; m.normal=s.n;
     m.roughness=s.rough; m.metallic=s.metal; m.occlusion=s.ao;
     m.emissive=a.emissive.rgb;
+    m.baked=1.;
     return m;
 }
 void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,float4 tangent,float2 uv,float4 color,bool front) {
@@ -55,5 +57,8 @@ void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,
     s.rough=saturate(m.roughness);
     s.metal=saturate(m.metallic);
     s.ao=saturate(m.occlusion);
+#ifdef BAKED_LIGHT
+    s.baked=max(m.baked,0.);
+#endif
     a.emissive.rgb=max(m.emissive,0.);
 }

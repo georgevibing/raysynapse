@@ -2,6 +2,20 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Switch baked light off with its lamp
+
+22 December 2026 · rendering P4.1 · `MaterialSurface::baked` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A game can put out a lamp and the bounce it left on the walls goes with it. A surface shader scales the stored bounce, per channel and per pixel, so a power cut can move along a street. The sky, the live lamps and the vertex stream stay as they are. Before, a dimmed lamp left its warm light on the walls.
+
+| `kit-check --baked`, relative limit 1.5% | D3D12 | WebGPU |
+|---|---|---|
+| A quarter of the bounce and none of it, on stock, shadow page and 4× programs | Pass | Pass |
+| The patch beside it, drawn by another material | Unchanged | Unchanged |
+| All 186 readings, one equal pair and six refusals | Pass | Pass |
+
+**Limits.** The stored bounce does not know which lamp it came from. The shader decides by place, so two lamps in one room dim together. No extra memory. The cost of one multiply was not measured.
+
 ## Light a level from probes
 
 22 December 2026 · rendering P4.1 · `DiffuseLight::probes` · RTX 4090, Windows D3D12 and Chromium WebGPU

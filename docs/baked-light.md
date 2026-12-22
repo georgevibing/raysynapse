@@ -69,6 +69,20 @@ Blend the six readings of the nearest points as the object moves, then call `bak
 
 The draw's sky and lamp shares multiply those of its vertices. Its bounce adds to theirs where the vertex sees the sky. A copied model can therefore keep the shade under its own shelves and still follow the street around it.
 
+### Switch the lights off
+
+A lamp you dim still leaves its stored bounce on the walls. Dim that in the [surface shader](shaders.md) of the room. `baked` starts at 1 and scales the bounce of the vertices and of the draw. The sky and the live lamps stay as they are.
+
+```hlsl
+// parameters.x: 1 when the power is on, 0 when it is out.
+void materialSurface(MaterialInput i, inout MaterialSurface s) {
+    s.baked = lerp(0.05, 1.0, i.parameters.x); // A little light still comes in from the street.
+    s.emissive *= i.parameters.x;
+}
+```
+
+Compute the value from `i.position` to let the light spread along a street. Scale `Light::intensity` by the same amount in your loop.
+
 ### Change it while you play
 
 Rewrite `Scene::baked` for the vertices you list in `render::SceneEdit::vertices`, then call `Pipeline::edit`. Appended models bring their own values through `render::appendStatic`.

@@ -771,7 +771,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef BAKED_LIGHT
     float3 bakedGlow=0;
     [branch] if(a.detail.w==0 && !meter) {
-        bakedGlow=baked.bounce*s.ao;
+        bakedGlow=baked.bounce*s.baked*s.ao;
         diffuse+=bakedGlow;
     }
 #endif

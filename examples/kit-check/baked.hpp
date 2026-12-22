@@ -56,11 +56,15 @@ inline render::Perspective low() {
 struct Policy : render::ScenePolicy {
     const std::vector<render::BakedLight>* styles = nullptr;
     const std::vector<render::BakedLean>* leans = nullptr;
+    unsigned dimmed = ~0u; // This draw's shader takes away `dim` of its stored bounce.
+    float dim = 0;
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         if (styles && id < styles->size())
             style.baked = (*styles)[id];
         if (leans)
             style.bakedLean = (*leans)[id];
+        if (id == dimmed)
+            style.parameters.x = dim;
     }
 };
 
@@ -283,6 +287,7 @@ struct Check {
         bool styled = true;  // Pass DrawStyle::baked.
         bool leaning = false; // Pass DrawStyle::bakedLean too.
         bool mirror = false; // Show the glossy floor from a low camera.
+        float dim = 0;       // Share of the host patch's bounce that plain.slang takes away.
         int channel = 1;
     };
     void render(const Frame& f) {
@@ -309,6 +314,7 @@ struct Check {
         Policy policy;
         policy.styles = f.styled ? &styles : nullptr;
         policy.leans = f.leaning ? &leans : nullptr;
+        policy.dimmed = draws[host], policy.dim = f.dim;
         // A reflection continues from the frame before it.
         for (int i = 0; i < (f.mirror ? 4 : 1); ++i)
             pipeline->draw(view, light, fx, policy);
@@ -391,6 +397,7 @@ struct Check {
         wall("thin", thin);
         wall("atmosphere", sky, false);
         makeLean();
+        makeDim();
         makeMirror();
         makeDistant();
         makeEdits();
@@ -452,6 +459,18 @@ struct Check {
         }});
         const float across = glm::one_over_root_two<float>();
         expect("lean-turned", moved, .25f * (1 + .9f * across), .1f * (1 + 1.2f * across), "turned towards the sky's side");
+    }
+    // A surface shader takes stored bounce away, as when the lamp behind it goes out. The sky stays.
+    void makeDim() {
+        const float a = ambient.y * albedo;
+        for (const auto& [name, setup] : {std::pair{"dim", stock}, std::pair{"dim-pages", pages}, std::pair{"dim-msaa", four}})
+            for (const float left : {.25f, 0.f}) {
+                const auto shot = std::string(name) + (left > 0 ? "" : "-out");
+                shots.push_back({shot, [this, setup, left] { render({.setup = setup, .dim = 1 - left}); }});
+                const float bounced = (.1f + .2f * .5f) * left, low = a * .25f + bounced * albedo;
+                read(shot, host, low + bounced * albedo * .025f, .015f, "bounce scaled by the host shader");
+                read(shot, half, a * .5f, .01f, "another draw");
+            }
     }
     // The planar mirror draws the wall a second time through the camera programs.
     void makeMirror() {

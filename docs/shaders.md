@@ -67,6 +67,7 @@ With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set
 | `normal` | World normal. Normalized again afterwards |
 | `roughness`, `metallic`, `occlusion` | From 0 to 1. Values outside are clamped |
 | `emissive` | Linear radiance |
+| `baked` | Scales the bounce of [baked light](baked-light.md#switch-the-lights-off). It starts at 1. Other light ignores it |
 
 `view` points from the surface to the camera. `lit` is linear light already multiplied by the exposure, before fog and tone mapping. A white unlit surface at an exposure of 2 arrives as 2. Compare it with values you scale the same way.
 

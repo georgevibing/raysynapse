@@ -101,6 +101,8 @@ For a vertex `v` and a draw `d` the shader uses `sky = v.sky · d.sky`, `lamp = 
 
 A light with a closed share returns from the light loop before it evaluates the material.
 
+A surface shader can scale the sum of both bounces through `MaterialSurface::baked`. The stored bounce has no record of which lamp it came from, so the shader decides by place. The field exists in every host program and only the `baked-` variants read it.
+
 ### Which side it comes from
 
 A vertex value already belongs to one surface normal. A draw has every normal, and one average made characters flat: at one place in a street under an overcast sky, a surface facing up receives 0.29 from the sky, one facing sideways 0.04 to 0.09 and one facing down nothing. `DrawStyle::bakedLean` therefore keeps a direction for the sky and one for the bounce. A surface with the normal `n` receives `value · max(0, 1 + dot(lean, n))`. This is the linear band of spherical harmonics, one colour with a direction each, as [Unity's light probes](https://docs.unity3d.com/Manual/LightProbes-TechnicalInformation.html) hold in their first two bands. The two directions matter apart: the sky comes from above and the shops from the side.
