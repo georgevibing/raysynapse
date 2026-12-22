@@ -394,9 +394,16 @@ void cameraVersions() {
     using namespace engine::gpu::detail;
     Constants still{};
     still.vp = glm::perspectiveRH_ZO(1.f, 1.f, .1f, 100.f);
-    std::vector<uint32_t> table(11, 0);
-    table[4] = 8; // The sun has pages. Three lamps have none.
+    // Two fitted sun cascades of one page. Three lamps have no pages.
+    constexpr uint32_t source = 11, stride = 20;
+    std::vector<uint32_t> table(source + 12 + 2 * stride, 0);
+    table[4] = source;
     table[6] = 3;
+    table[7] = stride;
+    table[source] = 3;
+    table[source + 1] = 2;
+    table[source + 4] = 1;
+    table[source + 12 + 19] = table[source + 12 + stride + 19] = 1;
     const auto parts = [&](auto&& change, bool bodies = false) {
         auto frame = still;
         auto words = table;
@@ -428,6 +435,12 @@ void cameraVersions() {
             "A sun without pages reads its single map");
     require(listed([](auto& w) { w[5] = 9; }) == PART_LAMP_PAGES && listed([](auto& w) { w[10] = 9; }) == PART_LAMP_PAGES,
             "The point light and the last lamp count");
+    require(listed([](auto& w) { w[source + 4] = 0; }) == PART_SUN_PAGES, "Nested cascades use the general lookup");
+    require(listed([](auto& w) { w[source + 12 + stride + 19] = 2; }) == PART_SUN_PAGES, "So does a refined last cascade");
+    require(listed([](auto& w) { w[source + 1] = 5; }) == PART_SUN_PAGES && listed([](auto& w) { w.pop_back(); }) == PART_SUN_PAGES &&
+                listed([](auto& w) { w.resize(source); }) == PART_SUN_PAGES,
+            "So does a table that is not what fittedSun reads");
+    require(listed([](auto& w) { w[4] = 0; }) == PART_RARE, "Without sun pages there is no lookup to choose");
     require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
     require(cameraParts(still, nullptr, false) == 0, "A program without pages always has its single map");
 }

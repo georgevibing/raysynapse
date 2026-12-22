@@ -750,7 +750,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
         if(!holds(PART_RARE) || shadowTable[4]!=0u)
-            direct*=pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz);
+            direct*=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz)
+                                         :fittedSun(i.position,plane,frame.direction.xyz);
         else
 #else
         uint sun=shadowTable[4];
@@ -758,7 +759,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             // At a partially covered pixel, centre interpolation can land
             // outside the receiver and across an unrequested page boundary.
             float3 hit=shadowTable[sun+3u]!=0u?i.sunReceiver:i.position;
-            direct*=pageVisibility(PAGE_SUN,hit,plane,frame.direction.xyz);
+            direct*=holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,hit,plane,frame.direction.xyz)
+                                         :fittedSun(hit,plane,frame.direction.xyz);
         } else
 #endif
             direct*=sunVisibility(i.position,s.n);

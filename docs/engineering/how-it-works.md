@@ -387,15 +387,18 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws the opaque surfaces
 
 **Why not a program without `discard`.** It is faster still, but it changes the picture. The shadow lookup takes the direction of a triangle from the difference between neighbouring pixels. Without a `discard` those differences change at triangle edges when the scene has one sample, and kit-check's `--receiver` counts more dark specks: 126 instead of 5 with soft cascades. A WebGPU pipeline constant does not remove a `discard` either.
 
-**Only what the frame uses.** Code behind a branch that is never taken still takes registers from every pixel. Two pipeline constants of the camera program, 13 for the shade behind characters and 14 for five more parts, therefore leave out what a frame does not use:
+**Only what the frame uses.** Code behind a branch that is never taken still takes registers from every pixel. Two pipeline constants of the camera program, 13 for the shade behind characters and 14 for six more parts, therefore leave out what a frame does not use:
 
 - reflections
 - shadows of lamps
 - the short loop for spots without shadows
 - the bounce map
+- the general lookup of sun shadow pages, see below
 - the rare ones together: inspection views, the light meter, a parallel camera, filtered normals, widened thin features, the built-in point light, and a sun without shadow pages
 
 `detail::cameraParts` picks them from the frame's constants. The whole program is ready from the start. The browser compiles another version in the background when a frame first asks for it, and the whole program draws until then, so a first character or a first reflection causes no wait. `compiling()` does not count these. A version can round the last bit of a colour differently.
+
+**A lookup for fitted sun cascades.** `pageVisibility` serves spots, point lights and the sun, and finds out for every pixel which one it has and whether a finer page exists. [Sun cascades fitted to the view](../sun-shadows.md) are one page each and their light is parallel, so `fittedSun` leaves all of that out and gives the same result. `detail::wholeSun` reads the page table and picks it. Nested cascades, and cascades that `directionalDivisions` refines, keep the general lookup. Direct3D 12 always uses the general one.
 
 **Late reads.** The camera program reads a draw's two matrices where it compares them, near its end. Copied at the start, they held 32 registers through all the lighting.
 

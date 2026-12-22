@@ -239,7 +239,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         pixel[pixelCount++] = emitter;
     if (program.parts != ~0u) {
         pixel[pixelCount++] = {.key = "13", .value = program.parts & 32u ? 1.0 : 0.0};
-        pixel[pixelCount++] = {.key = "14", .value = double(program.parts & 31u)};
+        pixel[pixelCount++] = {.key = "14", .value = double(program.parts & ~32u)};
     }
     const FragmentState fragment{.module = program.fragment,
                                  .entryPoint = program.ps,

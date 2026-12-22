@@ -367,5 +367,59 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
     // Beyond fitted cascades it is simply out of shadow range.
     return lerp(result,1.,fade);
 }
+
+// pageVisibility for a sun whose cascades are fitted to the view and one page each, with the same
+// result. It never asks what kind of light it has, looks for no finer page and divides by no w: a
+// parallel light has none. See detail::wholeSun.
+float fittedSun(float3 p,float3 geometricNormal,float3 toLight) {
+    uint source=shadowTable[4];
+    if(frame.reserved[2].x<=0 || frame.filterData.w<0 || source==0u) return 1.;
+    float4 plane=pageColumn(source+8u);
+    float fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),dot(plane.xyz,p)+plane.w);
+    if(fade>=1.) return 1.;
+    float texelBias=asfloat(shadowTable[source+7u]), size=float(shadowTable[3]);
+    uint count=shadowTable[source+1u], stride=shadowTable[7];
+    float cosine=dot(geometricNormal,toLight);
+    float divisor=abs(cosine)<1.e-6?(cosine<0?-1.e-6:1.e-6):cosine;
+    float result=1.,previous=0.,blend=0.;
+    [loop] for(uint i=0u;i<4u;++i) { // shadows::MAX_FITTED
+        if(i>=count) break;
+        uint face=source+12u+stride*i;
+        Transform m=pageMatrix(face);
+        PAGE_PRECISE float3 clip=m.apply(float4(p,1)).xyz;
+        float edge=max(max(abs(clip.x),abs(clip.y)),abs(2.*clip.z-1.));
+        if(edge>1.) {
+            if(blend<=0.) continue;
+            result=previous; // The next cascade does not reach this point. Keep the finer one.
+            break;
+        }
+        // As in pageFilter.
+        float width=asfloat(shadowTable[face+17u]);
+        float derivative=dot(float3(m.x.z,m.y.z,m.z.z),toLight);
+        PAGE_PRECISE float2 slope=float2(-dot(geometricNormal,float3(m.x.x,m.y.x,m.z.x)*(.5*width)),
+                                         dot(geometricNormal,float3(m.x.y,m.y.y,m.z.y)*(.5*width)))*
+                                  (derivative*width/(size*divisor));
+        float tolerance=max(derivative*max(asfloat(shadowTable[2]),texelBias*width/size),clip.z*2.e-6);
+        float spread=0.,texels=0.;
+#if PAGE_FILTER!=2
+        texels=size/(derivative*width);
+        spread=1.;
+        if(frame.filterData.w>0.) spread=max(1.,frame.filterData.w/(frame.filterData.x*derivative)*size/width);
+#endif
+        float value=pageRead(shadowTable[face+16u],clip.xy*float2(.5,-.5)+.5,min(1.,clip.z+tolerance),slope,
+                             tolerance*.25,spread,texels);
+        if(blend>0.) {
+            result=lerp(previous,value,blend);
+            break;
+        }
+        if(edge<=.85 || i+1u==count) {
+            result=value;
+            break;
+        }
+        previous=value;
+        blend=smoothstep(.85,1.,edge);
+    }
+    return lerp(result,1.,fade);
+}
 #undef PAGE_PRECISE
 #endif

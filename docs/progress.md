@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Look up fitted sun shadows with less work
+
+22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Games whose sun shadows are [fitted to the view](sun-shadows.md) draw faster in the browser with the same picture. At Medium the camera pass takes 15% less GPU time in the starter and 17% less in District. No call or setting changes. The gain grows with the number of pixels.
+
+**Cause.** One function looked up the shadows of spots, point lights and the sun. For every pixel it found out which light it had and whether a finer page existed. Fitted cascades have one page each, and their light is parallel.
+
+**Change.** `fittedSun` reads only what such a cascade has. The Pipeline picks it from the page table of the frame. Nested and refined cascades keep the general lookup. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Median GPU ms of each round, Medium:
+
+| | Before | After | Camera pass before | After |
+|---|---|---|---|---|
+| Starter | 6.12, 6.45, 6.54 | 5.96, 6.01, 6.25 | 2.82 | 2.40 |
+| District | 6.69, 6.86, 7.36 | 6.03, 6.27, 7.27 | 2.54 | 2.11 |
+
+**Pictures.** The [kit check](../examples/kit-check/README.md) modes for shade, baked light, fog, reflections, lobes, bounce light and sun shadows on curved ground give the same verdicts, and no pixel changes by more than one step. The light probes vary between two runs of one build, as before. Stock, occlusion and bloom have not run on this change yet.
+
+**Tests.** The device tests check that nested cascades, a refined cascade and a table of another shape get the general lookup.
+
+**Limits.** Measured on one Apple GPU. Direct3D 12 keeps the general lookup.
+
 ## Write loops a browser can see the end of
 
 22 December 2026 · WebGPU shader build · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

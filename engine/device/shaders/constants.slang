@@ -17,10 +17,11 @@ static const uint PART_REFLECT=2u;    // Reflection captures and what reads them
 static const uint PART_LAMP_PAGES=4u; // Shadows of lamps.
 static const uint PART_SPOTS=8u;      // The short loop for spots without shadows.
 static const uint PART_BOUNCE=16u;    // One bounce from the light's own map.
+static const uint PART_SUN_PAGES=64u; // Sun cascades that are nested or refined. See fittedSun.
 #ifdef WEB
-[[vk::constant_id(14)]] const uint cameraParts = 31u;
+[[vk::constant_id(14)]] const uint cameraParts = 95u;
 #else
-static const uint cameraParts = 31u;
+static const uint cameraParts = 95u;
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.

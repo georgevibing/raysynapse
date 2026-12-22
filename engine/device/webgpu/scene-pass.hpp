@@ -77,7 +77,7 @@ class Versions {
     }
 
   private:
-    static constexpr unsigned ALL = 63; // detail::PART_ALL.
+    static constexpr unsigned ALL = 127; // detail::PART_ALL.
     std::function<Sides(unsigned)> make;
     std::array<std::optional<Sides>, ALL + 1> made;
     bool wait;

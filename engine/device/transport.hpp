@@ -472,7 +472,23 @@ inline bool localPages(std::span<const uint32_t> words) {
                                                      [](uint32_t entry) { return entry != 0; }));
 }
 
-// What a camera program holds, one bit each. The first five match constants.slang.
+// Whether the sun's cascades are fitted to the view and one page each, as shadows::Options::fitted
+// makes them. fittedSun in shadow-pages.slang reads only those.
+inline bool wholeSun(std::span<const uint32_t> words) {
+    using namespace render::shadows::detail;
+    if (words.size() <= HEADER || words[4] == 0 || words[4] + size_t(SOURCE) > words.size())
+        return false;
+    const size_t source = words[4], count = words[source + 1], stride = words[7];
+    if (words[source] != DIRECTIONAL || words[source + 4] == 0 || count > render::shadows::MAX_FITTED ||
+        stride < FACE || source + SOURCE + count * stride > words.size())
+        return false;
+    for (size_t face = source + SOURCE; face < source + SOURCE + count * stride; face += stride)
+        if (words[face + 19] != 1)
+            return false;
+    return true;
+}
+
+// What a camera program holds, one bit each. All but PART_BODIES match constants.slang.
 enum CameraPart : unsigned {
     // An inspection view, the light meter, a parallel camera, filtered normals, widened thin
     // features, the built-in point light, or a sun without shadow pages in a view that has them.
@@ -482,19 +498,21 @@ enum CameraPart : unsigned {
     PART_SPOTS = 8,      // The short loop for spots without shadows.
     PART_BOUNCE = 16,    // One bounce from the light's own map.
     PART_BODIES = 32,    // Shade behind characters. See body-shade.slang.
-    PART_ALL = 63
+    PART_SUN_PAGES = 64, // Sun cascades that are nested or refined.
+    PART_ALL = 127
 };
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
 inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
+    const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
     const bool rare = frame.finishBloom.y >= 6 || frame.reserved[0].y == 1 || parallel || frame.reserved[1].z > 0 ||
-                      point || (pages && (pages->size() <= 4 || (*pages)[4] == 0));
+                      point || (pages && !sun);
     const bool reflect = frame.occlusion.y < 0 || frame.occlusion.y >= 2;
     const bool bounce = frame.bounce.x > 0 && frame.bounce.y > 0 && frame.bounce.w >= 0;
     return (rare ? PART_RARE : 0u) | (reflect ? PART_REFLECT : 0u) |
-           (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) |
+           (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) | (sun && !wholeSun(*pages) ? PART_SUN_PAGES : 0u) |
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u);
 }
 
