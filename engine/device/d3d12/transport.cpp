@@ -213,6 +213,13 @@ struct TransportStates {
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
     std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
+    // The stock camera program with shadow pages tests depth before it runs, so alpha tested draws
+    // write theirs first with cutDepth. solidDepth does the same for the rest, where that pays.
+    std::optional<Sides> cutDepth, solidDepth;
+    struct Camera {
+        Sides opaque, shaded; // shaded follows a depth draw and writes none.
+    };
+    std::optional<Camera> paged, bare; // bare: only the sun casts a shadow and no body shades.
     Pipeline resolve;
     Pipeline composite, compositeLinear;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
@@ -342,6 +349,16 @@ struct TransportStates {
             if (coverage)
                 maskedLayers.emplace();
         }
+        const bool early = pages && !quality.directionalRefinement;
+        std::optional<Shader> cut, few;
+        if (early) {
+            if (!masked)
+                cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
+            solidDepth.emplace();
+            paged.emplace();
+            if (const auto file = dir / ("bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
+                few.emplace(file), bare.emplace();
+        }
         const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
         const auto layout = streams(sceneLayout, false, bakedLight), wideLayout = streams(sceneLayout, true, bakedLight);
         const D3D12_INPUT_LAYOUT_DESC cameraLayout{layout.data(), UINT(layout.size())};
@@ -355,6 +372,27 @@ struct TransportStates {
                 desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
             desc.RasterizerState.MultisampleEnable = samples > 1;
             opaque[side] = build(ctx, desc);
+            if (early) {
+                auto depth = desc;
+                depth.NumRenderTargets = 0;
+                depth.RTVFormats[0] = depth.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+                depth.PS = {};
+                (*solidDepth)[side] = build(ctx, depth);
+                if (cut) {
+                    depth.PS = cut->code();
+                    (*cutDepth)[side] = build(ctx, depth);
+                }
+                auto shade = desc;
+                shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                paged->opaque[side] = opaque[side];
+                paged->shaded[side] = build(ctx, shade);
+                if (few) {
+                    shade.PS = few->code();
+                    bare->shaded[side] = build(ctx, shade);
+                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+                    bare->opaque[side] = build(ctx, shade);
+                }
+            }
             if (featureVertex) {
                 auto support = desc;
                 support.VS = featureVertex->code();
@@ -1962,6 +2000,22 @@ struct Pipeline::Impl {
             drawWith(active, ids, pipelines, counts);
         };
         const bool custom = !states.hosts.empty();
+        // Depth of the stock draws that need it before their colour. Host surfaces keep one draw.
+        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids) {
+            if (!solids && !states.cutDepth)
+                return;
+            detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                using Choice = const TransportStates::Sides*;
+                const Choice whole = solids ? &*states.solidDepth : nullptr;
+                if (shader < 0)
+                    detail::drawOpaque(run, packet.instances, whole,
+                                       std::optional<Choice>(states.cutDepth ? &*states.cutDepth : nullptr),
+                                       [&](auto ids, Choice chosen) {
+                                           if (chosen)
+                                               draw(ids, *chosen);
+                                       });
+            });
+        };
         if (shadowDepth) {
             if (!packet.changes.empty()) {
                 const auto matrices = pageStage->GetGPUVirtualAddress() + render::shadows::MAX_BYTES;
@@ -2070,6 +2124,7 @@ struct Pipeline::Impl {
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
             const auto capture = [&](const auto& visible) {
+                depthFirst(visible, false);
                 detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
                                      [&](auto run, int shader) {
                     if (shader >= 0)
@@ -2077,7 +2132,8 @@ struct Pipeline::Impl {
                             draw(part, states.hosts[size_t(shader)].opaque);
                         });
                     else
-                        detail::drawOpaque(run, packet.instances, states.opaque, states.masked,
+                        detail::drawOpaque(run, packet.instances, states.opaque,
+                                           states.cutDepth ? std::optional(states.paged->shaded) : states.masked,
                                            [&](auto ids, const auto& psos) { draw(ids, psos); },
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
@@ -2134,11 +2190,22 @@ struct Pipeline::Impl {
         }
         start(HDR, 0, glm::vec4(0));
         const bool inspect = effects.finish.debug == Finish::layers;
-        const auto& solid = inspect ? states.layers.value() : states.opaque;
-        const auto& cutouts = inspect ? states.maskedLayers : states.masked;
+        // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
+        const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
+        const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
+        const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
+        const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
+        const bool whole = stock && !inspect && !effects.jointFiltering &&
+                           detail::depthPays(opaqueDraws, scene.draws, packet.temporal.width, packet.temporal.height);
+        const bool cutFirst = stock && states.cutDepth && !inspect;
+        const std::optional<TransportStates::Sides> holes =
+            cutFirst ? std::optional(stock->shaded) : std::nullopt;
+        const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
+        if (stock && !inspect)
+            depthFirst(opaqueDraws, whole);
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        detail::splitShaders(thin.partition(packet.opaque, inspect, scene), scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+        detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
@@ -2150,7 +2217,8 @@ struct Pipeline::Impl {
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
-                               effects.jointFiltering ? &states.integrated.value() : nullptr);
+                               effects.jointFiltering ? &states.integrated.value() : nullptr,
+                               whole ? &stock->shaded : nullptr);
         });
         const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
             if (splitIndices)

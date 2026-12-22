@@ -119,6 +119,7 @@ jobs:
       - name: Test offline glTF conversion and import support matrix
         run: |
           node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs
+          node --test engine/assets/triangle-order.test.mjs
           node engine/assets/gltf-tests.mjs out/offline
           node engine/animation/gltf-tests.mjs out/offline-rig
           node --test tools/import-matrix.test.mjs

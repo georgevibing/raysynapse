@@ -470,6 +470,22 @@ float2 stripArea(float2 shape,float2 gradient) {
     return saturate(stripCDF(centre+.5*shape.y,extent)-stripCDF(centre-.5*shape.y,extent));
 }
 #endif
+#ifdef CUT_DEPTH
+// The depth of an alpha tested draw, before psScene shades it. Read the tint and multiply as psScene
+// and readSurface do, so that both cut the same pixels, also at the edges of a multisampled triangle.
+void psCutDepth(Varying i) {
+    Instance a=instances[i.id];
+    float4 tint=i.color;
+    if(frame.reserved[3].w>0) tint=i.coveredTint;
+    if(albedo.Sample(wrap,i.uv).a*tint.a*a.base.a<a.surface.w) discard;
+}
+#endif
+// Depth and stencil go before this program where the depth of alpha tested draws is already there.
+// Then only the front surface is shaded and the discard below cuts nothing new. It stays, because the
+// derivatives at the edge of a triangle depend on it.
+#if defined(CENTER_PAGES) && !defined(WEB) && !defined(MATERIAL) && !defined(LOBES) && !defined(SAMPLE_CUTOUTS)
+[earlydepthstencil]
+#endif
 Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SAMPLE_CUTOUTS
                ,uint sampleID:SV_SampleIndex
@@ -738,7 +754,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         } else
 #endif
             direct*=sunVisibility(i.position,s.n);
+#ifndef BARE_CAMERA
         if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
+#endif
 #else
         direct*=sunVisibility(i.position,s.n);
 #endif

@@ -463,6 +463,24 @@ struct ThinDraws {
     }
 };
 
+// Whether a lamp or the built-in point light has shadow pages. Takes the words of render::shadows::Set.
+inline bool localPages(std::span<const uint32_t> words) {
+    constexpr size_t point = 5, count = 6, first = render::shadows::detail::HEADER;
+    return words.size() > first &&
+           (words[point] != 0 || std::ranges::any_of(words.subspan(first, std::min<size_t>(words[count], words.size() - first)),
+                                                     [](uint32_t entry) { return entry != 0; }));
+}
+
+// Whether drawing the depth of solid surfaces before their colour costs less than it saves: their
+// triangles go through twice, and in return no hidden pixel is shaded. The two were even at about
+// one triangle a pixel on an RTX 4090.
+inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Draw> draws, size_t width, size_t height) {
+    size_t triangles = 0;
+    for (const auto id : ids)
+        triangles += draws[id].indexCount / 3;
+    return 4 * triangles < 3 * width * height;
+}
+
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and
 // split before the backend can batch consecutive draws by material alone.
 template <class States, class Emit>

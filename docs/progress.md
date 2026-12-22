@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade only what shows on Direct3D 12
+
+22 December 2026 · D3D12 camera pass and model import · Starter and District, Medium and High · RTX 4090, Windows 11
+
+**Outcome.** The camera pass takes 28 to 65% less GPU time on Direct3D 12, and a whole frame 17 to 35% less. No call, setting or preset changes. Import a model again to get its share.
+
+**Cause.** The camera program can `discard`, so the depth test ran after it and hidden surfaces were shaded in full. The code for lamp shadows and [body shade](body-shade.md) slowed every pixel of a frame without either. Imported triangles kept the order of their file, so the GPU transformed many vertices more than once.
+
+**Change.** The stock camera program tests depth before it runs. Cut-outs write their depth first, and so do solid surfaces in a view with few triangles for its pixels. A second program without lamp shadows and body shade draws the frames that need neither. The importers put the triangles of a mesh in an order that reuses vertices. [How it works](engineering/how-it-works.md#depth-before-colour-on-direct3d-12).
+
+**Method.** Two builds, `d157262` and this change, taking turns. Four runs of each, 540 frames a run after 60 warm ones. Median GPU ms of all frames. Each build uses the models it imports.
+
+| GPU ms, before → after | Camera pass | Frame |
+|---|---|---|
+| Starter, Medium, 1080p | 0.37 → 0.19 | 0.61 → 0.43 |
+| Starter, High, 1080p | 0.61 → 0.44 | 1.03 → 0.86 |
+| Starter, High, 4K | 0.99 → 0.69 | 1.35 → 1.05 |
+| District, Medium, 1080p | 0.63 → 0.25 | 1.42 → 1.06 |
+| District, High, 1080p | 0.66 → 0.24 | 1.65 → 1.22 |
+| District, High, 4K | 1.01 → 0.35 | 2.02 → 1.34 |
+| District with probes, High, 1080p | 1.71 → 0.68 | 3.06 → 1.99 |
+
+**Picture.** With the same models, District draws 540 frames of streets, rain with fog, bounce light, body shade and probes. Only frames with probes differ, by at most 2 of 255. With newly imported models at most 5 pixels of a 1080p frame differ by more than 2. The starter differs by at most 3.
+
+**Regression.** All 16 [kit check](../examples/kit-check/README.md) modes give the verdicts of the old build, with the debug layer silent. Fog, occlusion and reflections fail the same parked limits as before. Of 18,629 frames outside `--indirect`, 18,042 are identical and no value in the others differs by more than 2 of 255. In `--indirect` 1,220 of 3,303 frames differ, all with probes, by about as much as two runs of the old build do. The browser shaders are the same files as before. [Leaving out shadow casters](#leave-out-shadow-casters-nobody-can-see) draws the same frames on Direct3D 12 too, apart from the frames with probes and one frame in which values differ by 1.
+
+**Left out.** Skipping the shadow filter on surfaces that face away from the sun changed the rounding of the rest of the program. In District that became differences of up to 24 of 255 in moving frames.
+
+**Limits.** Host surface shaders, lobes and thin features do not get the early test or the second program yet. The rule for solid surfaces was set on one GPU. The browser shares only the triangle order, and its effect there is not measured.
+
 ## Shade only the front leaf in the browser
 
 22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

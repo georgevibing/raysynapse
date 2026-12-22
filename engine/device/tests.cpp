@@ -1136,6 +1136,38 @@ void resolveFrames() {
             "Bypass must restore scene lighting");
 }
 
+// The table a shadow set hands to the shaders decides whether a frame needs the lamp shadow code.
+void localPageWords() {
+    using engine::gpu::detail::localPages;
+    std::vector<uint32_t> words(8 + 3, 0);
+    require(!localPages({}) && !localPages(words), "No pages, no local shadow");
+    words[6] = 3;
+    words[4] = 11; // The sun alone.
+    words.resize(64, 1);
+    require(!localPages(words), "Sun pages are not a local shadow");
+    words[10] = 40;
+    require(localPages(words), "The last lamp has pages");
+    words[10] = 0;
+    words[5] = 40;
+    require(localPages(words), "The point light has pages");
+    words[5] = 0;
+    words[6] = 1000; // A count past the end reads what is there.
+    require(localPages(words), "Bounded by the table");
+}
+
+void depthOrder() {
+    using namespace engine;
+    std::array<render::Draw, 2> draws{};
+    draws[0].indexCount = 3 * 700;
+    draws[1].indexCount = 3 * 60;
+    constexpr std::array one{0u};
+    constexpr std::array both{0u, 1u};
+    require(gpu::detail::depthPays(one, draws, 40, 25), "700 triangles on 1,000 pixels");
+    require(!gpu::detail::depthPays(both, draws, 40, 25), "760 triangles on 1,000 pixels");
+    require(gpu::detail::depthPays(both, draws, 80, 50), "The same view with more pixels");
+    require(!gpu::detail::depthPays({}, draws, 0, 0), "Nothing to draw");
+}
+
 void opaqueRuns() {
     using namespace engine;
     // Sorted, culled IDs need not match their position in the visible list.
@@ -2063,6 +2095,8 @@ int main() try {
     resolvePrograms();
     resolveFrames();
     opaqueRuns();
+    localPageWords();
+    depthOrder();
     options();
     submission();
     forwardLighting();

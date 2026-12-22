@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Soft shade behind characters. Included by lights.slang, whose buffer holds the list from word
 // frame.direction.w on, 0 for none. Layout and formulas: engine/render/body-shade.hpp.
-// A camera pipeline turns this off for frames without bodies. A branch that is never taken is not
-// enough: the code behind it still takes registers from every pixel.
+// A camera pipeline turns this off for frames without bodies, on Windows with a program of its own.
+// A branch that is never taken is not enough: the code behind it still takes registers from every pixel.
 #ifdef WEB
 [[vk::constant_id(13)]] const bool bodyPass = true;
+#elif defined(BARE_CAMERA)
+static const bool bodyPass = false;
 #else
 static const bool bodyPass = true;
 #endif

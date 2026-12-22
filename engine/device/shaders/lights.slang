@@ -71,7 +71,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     // Opacity, cone and shadow must refer to the same covered site.
     bool sampled=lightSet[offset+14]!=0u;
     weight*=pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta);
-#else
+#elif !defined(BARE_CAMERA)
     if(!simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
         weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta);

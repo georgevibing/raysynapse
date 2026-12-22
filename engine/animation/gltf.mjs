@@ -9,6 +9,7 @@ import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
 import { decodeJPEG, drawableLobeMap, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { gltfLobes } from '../assets/lobes.mjs';
+import { orderMeshes } from '../assets/triangle-order.mjs';
 import {
   compressMipsToUastc,
   describeTextureCost,
@@ -387,6 +388,7 @@ export async function compileRig(input, output, options = {}) {
   )
     await doc.transform(unweld(), tangents({ generateTangents }), weld());
   else await doc.transform(weld({ overwrite: false }));
+  await orderMeshes([...meshes].flatMap(mesh => mesh.listPrimitives()));
 
   const { bindings, morphs, draws, surfaces, images, clips } = geometry(
     root,

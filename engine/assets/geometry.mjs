@@ -15,6 +15,7 @@ import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
 import { gltfLobes, LOBE_MAPS } from './lobes.mjs';
+import { orderMeshes } from './triangle-order.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
   e === EXTMeshoptCompression ? SurfaceMeshopt : e,
@@ -327,6 +328,7 @@ export async function readGeometry(
     ? [tangents({ generateTangents })]
     : [];
   await doc.transform(corners, ...frames, weld());
+  await orderMeshes(primitives);
   const materials = root.listMaterials();
   const textures = root.listTextures();
   const nodes = [],

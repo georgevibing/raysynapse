@@ -164,13 +164,18 @@ engine_shader(thinMotionVS "${dir}" physical-thin-motion-vs "${advanced}" vsScen
               ${thinOptions} -DDIFFERENTIAL_MOTION=1)
 engine_shader(thinPagesVS "${dir}" physical-thin-pages-vs "${advanced}" vsScene vertex
               ${thinOptions} -DSHADOW_PAGES=1 -DPHOTOMETRIC=1)
+if(NOT EMSCRIPTEN)
+    engine_shader(cutDepth "${dir}" cut-depth-ps "${advanced}" psCutDepth fragment
+                  -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DCUT_DEPTH=1)
+    list(APPEND physical "${cutDepth}")
+endif()
 list(APPEND physical "${ms}" "${pageVS}" "${pagePS}" "${center}" "${thinVS}" "${thinMotionVS}" "${thinPagesVS}")
 # The same centre receiver with cheaper filters. See PageFilter in pipeline.hpp.
 engine_shader(compact "${dir}" physical-compact-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DPAGE_FILTER=1)
 engine_shader(hard "${dir}" physical-hard-pages-ps "${advanced}" psScene fragment
               -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DPAGE_FILTER=2)
-add_custom_target(engine-page-filter-shaders DEPENDS "${compact}" "${hard}")
+add_custom_target(engine-page-filter-shaders DEPENDS ${compact} ${hard})
 set_property(TARGET engine-page-filter-shaders PROPERTY FILES "${compact}" "${hard}")
 # Keep optional shader files out of ordinary native and browser packages.
 function(engine_refinement_shaders target)
