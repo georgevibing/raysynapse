@@ -26,6 +26,7 @@ struct TerrainLayers;
 }
 namespace engine::materials {
 struct Environment;
+struct SkyPicture;
 }
 namespace engine::gpu {
 // Application-authored photometric resolve. Borrowed only during construction.
@@ -214,6 +215,10 @@ struct Quality {
     bool reversedDepth = false; // Reverse the D32 scene pass only, preserving CPU view and shadow space.
     unsigned shadowPages = 0, pageSize = 256;            // Optional raster depth array. See setShadowPages().
     const materials::Environment* environment = nullptr; // Borrowed only during construction.
+    // A panorama drawn behind the scene, borrowed only during construction. Requires environment,
+    // photometric raster and engine_stage_sky. Lighting::clear then shows only in orthographic
+    // views. Effects::environmentScale dims it together with its light. See docs/sky.md.
+    const materials::SkyPicture* sky = nullptr;
     const render::atmosphere::Atlas* atmosphere = nullptr; // Immutable upload, also borrowed only at setup.
 #ifdef ENGINE_STUDIO_BENCHMARK
     bool benchmark = false; // Opt in to per-pass timestamp queries in the test build.

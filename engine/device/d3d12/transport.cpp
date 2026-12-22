@@ -1,5 +1,5 @@
 #include "../transport.hpp"
-#include "../../materials/environment.hpp"
+#include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 #include <cstring>
 #include "bend.hpp"
@@ -12,6 +12,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
@@ -793,6 +794,7 @@ struct Pipeline::Impl {
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads fogOff
     // when the pass is absent or the medium is empty.
     d3d12::FogPass fog;
+    d3d12::SkyPass sky; // Quality::sky.
     d3d12::Resource fogOff;
     // A view owns its result across frames. Each camera program samples the same descriptor.
     d3d12::ReflectionPass reflect;
@@ -899,6 +901,10 @@ struct Pipeline::Impl {
             reflect.create(context, config.shaderDirectory, OutputPass::SLOTS, quality.sceneSamples, mirrors,
                            temporalMirror);
         }
+        if (quality.sky) {
+            sky.srv = firstMaterial;
+            firstMaterial += d3d12::SkyPass::DESCRIPTORS;
+        }
         for (size_t i = 0; i < quality.shaders.size(); ++i)
             if (quality.shaders[i] == terrainLayersShader) {
                 terrainHost = int(i);
@@ -945,8 +951,12 @@ struct Pipeline::Impl {
         }
         gpuDeformation = quality.computeBend || quality.skinning != nullptr;
         bent = quality.computeBend;
-        if (const auto* sky = quality.atmosphere) {
-            atmosphere = uploadAtlas(context, sky->width, sky->height, sky->rgba16f);
+        if (quality.sky) {
+            sky.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.sceneSamples, *quality.sky);
+            sky.views(*context.gpu.Get(), heap);
+        }
+        if (const auto* air = quality.atmosphere) {
+            atmosphere = uploadAtlas(context, air->width, air->height, air->rgba16f);
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, heap.cpu(firstMaterial - 1));
         }
         if (quality.photometric) {
@@ -1223,6 +1233,7 @@ struct Pipeline::Impl {
             context.gpu->CreateShaderResourceView(environment.Get(), nullptr, table.cpu(RESERVED));
         if (shadowDepth)
             pageView(table, shadowDepth->GetDesc().DepthOrArraySize);
+        sky.views(*context.gpu.Get(), table);
         if (atmosphere)
             context.gpu->CreateShaderResourceView(atmosphere.Get(), nullptr, table.cpu(firstMaterial - 1));
         resolveViews(table);
@@ -2163,6 +2174,8 @@ struct Pipeline::Impl {
                             : fogOff->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
         }
+        const bool pictured = sky.ready() && !packet.camera.orthographic() &&
+                              effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
 #ifdef ENGINE_STUDIO_BENCHMARK
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
@@ -2212,6 +2225,8 @@ struct Pipeline::Impl {
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                 targetMirror.begin(list, reverse);
                 capture(packet.mirrorDraws, true);
+                if (pictured)
+                    sky.draw(list, active, MATERIAL, DRAW, reverse);
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
@@ -2294,8 +2309,10 @@ struct Pipeline::Impl {
             list.IASetVertexBuffers(1, 1, &widthView);
             splitDraw(thin.features, *states.thin, thin.foreground);
         }
+        if (pictured)
+            sky.draw(list, active, MATERIAL, DRAW, reverse);
         if (fogged) // The background has no surface to carry the fog in front of it.
-            fog.background(list, reverse);
+            fog.background(list, DRAW, reverse);
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),

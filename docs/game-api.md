@@ -118,7 +118,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid`, `Quality::bakedLight` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::sky` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -126,7 +126,8 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -138,7 +139,7 @@ This table covers photometric raster. Ray tracing and non-photometric paths are 
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::sky`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |

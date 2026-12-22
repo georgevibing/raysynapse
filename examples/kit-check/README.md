@@ -312,6 +312,12 @@ Build with `-DKIT_CHECK_COST=ON` and run `kit-check --baked-cost` for the indica
 
 The shots cover the sky, single lamps, lamps with and without a shadow page, 4× samples, baked light, an environment, ambient occlusion, fog, a mirrored floor, half strength, a body on its own surface, a cleared list and six refusals. A build with `-DKIT_CHECK_COST=ON` times it with `--shade-cost`.
 
+## A picture as the sky
+
+`kit-check <new folder> --sky [--debug]` draws 35 shots of [a picture as the sky](../../docs/sky.md) from [sky.hpp](sky.hpp). `node examples/kit-check/check.mjs --sky <folder>` compares 195 readings and 6 pairs of pictures through [baked.mjs](baked.mjs). In the browser use `--sky --web <player folder> <new folder>`.
+
+The picture is a formula of the direction, so each reading has a known value: ahead, across the seam, straight up and down, with 4× samples, with reversed depth, after a quarter turn and in a mirrored floor. A picture of one colour must match a clear colour of the same value at edges, through glass and with the fog programs. A checkered sky must stay sharp in a pan with history, at native size and from 67%. With the motion of the sky left out, those pans differ by 80 to 97 codes where 40 and 60 are allowed. A build with `-DKIT_CHECK_COST=ON` times it with `--sky-cost`.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

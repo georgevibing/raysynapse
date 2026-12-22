@@ -28,6 +28,7 @@
 //   node check.mjs --baked --web <player folder> <new directory>
 // Shade behind bodies made of capsules, the same way: --shade instead of --baked.
 // Temporal antialiasing behind blended panes, the same way: --panes instead of --baked.
+// A panorama behind the scene, the same way: --sky instead of --baked.
 // Shadow receivers on curved ground under a low sun. See receiver.mjs.
 //   node check.mjs --receiver <capture directory from kit-check --receiver>
 //   node check.mjs --receiver --web <player folder> <new directory>
@@ -590,7 +591,7 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect [--web <player folder>] <directory>');
   check(args.at(-1));
-} else if (args[0] === '--baked' || args[0] === '--shade' || args[0] === '--panes') {
+} else if (args[0] === '--baked' || args[0] === '--shade' || args[0] === '--panes' || args[0] === '--sky') {
   const { capture, check } = await import('./baked.mjs');
   const kind = args[0].slice(2);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], kind);

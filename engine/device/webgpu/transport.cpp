@@ -2,7 +2,7 @@
 #include "../lobe-packing.hpp"
 #include <map>
 #include "map-scene.hpp"
-#include "../../materials/environment.hpp"
+#include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
 #include "field-copies.hpp"
@@ -10,6 +10,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "sky.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
 #include "reflections.hpp"
@@ -197,6 +198,7 @@ struct Pipeline::Impl final : MapScene {
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: the pass's volume, or fogOff without the pass.
     webgpu::FogPass fog;
+    webgpu::SkyPass sky; // Quality::sky.
     wgpu::Buffer fogOff;
     // Surface pass and scene draw share instances but use different frame constants.
     webgpu::ReflectionPass reflect;
@@ -571,6 +573,9 @@ struct Pipeline::Impl final : MapScene {
                             shader(cfg.shaderDirectory, "fog-sky-ps")},
                            sceneLayout, quality.shadowPages != 0, quality.sceneSamples, quality.fogTile,
                            quality.fogSlices);
+            if (quality.sky)
+                sky.create(gpu, shader(cfg.shaderDirectory, "sky-vs"), shader(cfg.shaderDirectory, "sky-ps"), sceneLayout,
+                           quality.sceneSamples, *quality.sky);
         } else {
             sceneLayout = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2), sampled(3), sampled(4)});
         }
@@ -1826,6 +1831,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                            {packet.temporal.width, packet.temporal.height}, in))
                 bindScene(); // The volume grew.
         }
+        const bool pictured = sky.ready() && !packet.camera.orthographic() &&
+                              effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
         const bool ao = uniforms.occlusion.x > 0;
         const unsigned readIndex = ao ? occlusion.readIndex() : 2;
@@ -1864,6 +1871,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             const auto mirror = [&](auto& cmds) {
                 cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
                 capture(cmds, packet.mirrorDraws);
+                if (pictured)
+                    sky.draw(cmds, reverse);
             };
             const bool active = packet.mirror.index != UINT32_MAX;
             if (active && reflection.frontRow) {
@@ -1994,6 +2003,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,
                           &splitIndices);
                  }
+                 if (pictured)
+                     sky.draw(cmds, reverse);
                  if (fogged) // The background has no surface to carry the fog in front of it.
                      fog.background(cmds, reverse);
                  if (!needColour)

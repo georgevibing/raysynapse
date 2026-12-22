@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "diffuse-cache.hpp"
 #include "lobe-packing.hpp"
+#include "../materials/sky.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
 #include <bit>
@@ -523,6 +524,16 @@ void transport() {
     incompatible([](auto& q) { q.directionalRefinement = true; }, "directionalRefinement");
     incompatible([](auto& q) { q.pageFilter = gpu::PageFilter::hard; }, "PageFilter");
     incompatible([](auto& q) { static render::atmosphere::Atlas sky{}; q.atmosphere = &sky; }, "atmosphere");
+    {
+        const auto light = materials::bakeEnvironment(1, 1, std::array{glm::vec3(1)}, 32, 32);
+        const auto picture = materials::makeSkyPicture(8, 4, std::vector<glm::vec3>(32, glm::vec3(1)));
+        const materials::SkyPicture broken{8, 4, 1, {}};
+        gpu::detail::validateQuality({.photometric = true, .environment = &light, .sky = &picture});
+        rejects([&] { gpu::detail::validateQuality({.photometric = true, .sky = &picture}); });
+        rejects([&] { gpu::detail::validateQuality({.environment = &light, .sky = &picture}); });
+        rejects([&] { gpu::detail::validateQuality({.photometric = true, .environment = &light, .sky = &broken}); });
+        rejects([&] { gpu::detail::validateQuality({.tracing = gpu::Tracing::automatic, .photometric = true, .environment = &light, .sky = &picture}); });
+    }
     {
         using Scale = gpu::TemporalScale;
         using History = gpu::TemporalHistory;

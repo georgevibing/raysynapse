@@ -1,4 +1,4 @@
-#include "environment.hpp"
+#include "sky.hpp"
 #include <chrono>
 #include <iostream>
 #include <numbers>
@@ -473,11 +473,80 @@ void strips() {
 }
 
 #endif
+
+// A sky picture, its turn and the .hdr reader.
+void skyPictures() {
+    const auto refused = [](auto&& call, std::string_view expected) {
+        try {
+            call();
+        } catch (const std::exception& e) {
+            if (std::string_view(e.what()).find(expected) != std::string_view::npos)
+                return;
+            throw std::runtime_error("Expected '" + std::string(expected) + "' in: " + e.what());
+        }
+        throw std::runtime_error("Expected a refusal: " + std::string(expected));
+    };
+    Panorama p{8, 4, {}};
+    for (int i = 0; i < 32; ++i)
+        p.pixels.push_back(vec3(float(i % 8) + 1, i / 8 == 0 ? 0.f : .25f, 2));
+    const auto sky = makeSkyPicture(p);
+    validateSkyPicture(sky);
+    require(sky.levels == 4 && sky.rgb9e5.size() == 32 + 8 + 2 + 1, "A sky picture has every level");
+    require(glm::length(glm::unpackF3x9_E1x5(sky.rgb9e5[3]) - vec3(4, 0, 2)) < .02f, "Texels keep their colour");
+    // The top row covers (1 - cos 45) / 2 of the sphere. The brightest channel sets the steps, 1/64 here.
+    const auto mean = glm::unpackF3x9_E1x5(sky.rgb9e5.back());
+    require(std::abs(mean.x - 4.5f) < .02f && std::abs(mean.y - .25f * (1 - .1464466f)) < .009f, "The last level is the mean of the sphere");
+    turnPanorama(p, PI / 2);
+    require(p.pixels[2].x == 1 && p.pixels[0].x == 7 && p.pixels[10].x == 1, "A quarter turn moves two of eight columns");
+    turnPanorama(p, -PI / 2);
+    require(p.pixels[0].x == 1, "And back");
+    const std::vector<vec3> bad(32, vec3(-1));
+    refused([&] { (void)makeSkyPicture(8, 4, bad); }, "zero or more");
+    refused([&] { (void)makeSkyPicture(8, 5, p.pixels); }, "one colour for each");
+    refused([&] { (void)makeSkyPicture(16384, 4, {}); }, "Make this one smaller");
+    auto broken = sky;
+    broken.levels = 1;
+    refused([&] { validateSkyPicture(broken); }, "all its levels");
+
+    const auto bytes = [](std::string_view text) {
+        const auto view = std::as_bytes(std::span(text));
+        return std::vector<std::byte>(view.begin(), view.end());
+    };
+    // One row of a run and a literal, one plain row. (128, 64, 32, 129) is (1, .5, .25).
+    std::string file = "#?RADIANCE\n# a comment\nEXPOSURE=2\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 8\n";
+    file += std::string("\2\2\0\10", 4);
+    for (const char c : {char(128), char(64), char(32), char(129)}) {
+        file += char(128 + 5);
+        file += c;
+        file += char(3);
+        file += std::string(3, c);
+    }
+    for (int i = 0; i < 8; ++i)
+        file += std::string("\200\100\40\202", 4);
+    const auto read = readRadianceHdr(bytes(file), "dusk.hdr");
+    require(read.width == 8 && read.height == 2 && read.pixels[0] == vec3(.5f, .25f, .125f) && read.pixels[7] == read.pixels[0] &&
+                read.pixels[8] == vec3(1, .5f, .25f), "A Radiance file reads with its exposure taken out");
+    refused([&] { (void)readRadianceHdr(bytes(file.substr(0, file.size() - 1)), "dusk.hdr"); }, "dusk.hdr: the file ends early");
+    refused([&] { (void)loadRadianceHdr("no-such-folder/dusk.hdr"); }, "dusk.hdr: the file cannot be opened");
+    refused([&] { (void)readRadianceHdr(bytes("GIF89a\n"), "dusk.hdr"); }, "not a Radiance file");
+    auto xyz = file;
+    xyz.replace(xyz.find("rgbe"), 4, "xyze");
+    refused([&] { (void)readRadianceHdr(bytes(xyz)); }, "32-bit_rle_xyze");
+    auto flipped = file;
+    flipped.replace(flipped.find("-Y"), 2, "+Y");
+    refused([&] { (void)readRadianceHdr(bytes(flipped)); }, "+Y 2 +X 8");
+    auto torn = file;
+    torn[torn.find("\n-Y") + 15] = char(127); // The first run is a literal longer than the row.
+    refused([&] { (void)readRadianceHdr(bytes(torn)); }, "row 0 is damaged");
+    for (std::size_t cut = 0; cut < file.size(); ++cut) // No prefix reads past the end.
+        refused([&] { (void)readRadianceHdr(bytes(file.substr(0, cut)), "cut.hdr"); }, "cut.hdr");
+}
 } // namespace
 int main() {
     try {
         limits();
         gradient();
+        skyPictures();
         auto white = bakeEnvironment(1, 1, std::array{vec3(1)});
         require(white.rgba16f.size() * sizeof(uint16_t) == 1572864, "Unexpected atlas size");
         directional(white);

@@ -50,6 +50,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Light from many lamps](many-lights.md) | Yes | Yes | With scene data | `Pipeline::setLights` | Upload light lists. Finite range and per-view selection. |
 | [Bake bounce and lamp shadows](baked-light.md) | Yes | Yes | Opt-in | `Quality::bakedLight` | Supply values per vertex, or per draw with the side the light comes from. 12 bytes per vertex. Detail follows the mesh. Stage engine_stage_baked_light last. |
 | [Sample baked light](local-probes.md) | Yes | Yes | Opt-in | `Quality::probeEnvironment`, `Effects::probes` | Supply a box and a matching prefiltered room atlas. A static bake cannot follow a moving lamp. |
+| [Put a picture behind the scene](sky.md) | Yes | Yes | Opt-in | `Quality::sky` | Supply a panorama and the environment baked from it. Takes 43 MiB at 4096 × 2048. One picture per Pipeline. |
 | [Draw a sky from altitude](weather.md) | Yes | Yes | Opt-in | `Quality::atmosphere`, `Effects::atmosphereSteps`, `Effects::seaLevel` | Perspective view within the shell. More integration steps cost more per pixel. |
 | [Keep a wire visible](meshes.md#keep-a-wire-visible) | Yes | Yes | Opt-in | See guide | Scene::thin takes 32 bytes per vertex. Opaque fixed meshes or a rigid single-joint part. With one sample, flat strips can use split coverage. Closed rods stay opaque. |
 | [Animate a rig](animation-graph.md) | Yes | Yes | Starter robot | See guide | Keep a controller per actor. Pose work grows with active layers and joints. |
@@ -86,7 +87,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid`, `Quality::bakedLight` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::sky` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -94,7 +95,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
-| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
+| `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
+| `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |
 | `Quality::benchmark` | Benchmark builds only | — |
 | `Quality::sampleCutouts` | Requires `Quality::sceneSamples`. Use four scene samples | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::alternateRaster`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
 | `Quality::directionalRefinement` | Requires `Quality::shadowPages`. Reserve a page pool | `Quality::bakedLight`, `Quality::indirectSurfaces`, `Quality::ambientOcclusion`, `Quality::differentialMotion`, `Quality::pageFilter`, `Quality::shaders`, `Quality::lobes` |
@@ -106,7 +108,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::skinning` | Borrow the scene skinning setup | `Pipeline::setTriangleOrder`, `Quality::computeBend` |
 | `Quality::layerInspection` | Single-frame raster inspection | `Quality::alternateRaster`, `Quality::separateCoverage` |
 | `Quality::shaders` | Stage every named surface | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage` |
-| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
+| `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::sky`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |

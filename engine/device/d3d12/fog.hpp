@@ -71,6 +71,12 @@ class FogPass {
         auto desc = graphics(&mesh, vs, ps.code(), true, true);
         desc.NumRenderTargets = 2;
         desc.RTVFormats[0] = desc.RTVFormats[1] = HDR_FORMAT;
+        desc.BlendState.IndependentBlendEnable = TRUE;
+        auto& over = desc.BlendState.RenderTarget[0]; // Over a sky picture.
+        over.BlendEnable = TRUE;
+        over.SrcBlend = over.SrcBlendAlpha = D3D12_BLEND_ONE;
+        over.DestBlend = over.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
+        over.BlendOp = over.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
         desc.DepthStencilState.DepthEnable = TRUE;
         desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
@@ -198,9 +204,10 @@ class FogPass {
     }
 
     // After the opaque draws, with the mesh root signature and the volume bound.
-    void background(List& list, bool reversed) const {
+    void background(List& list, UINT constant, bool reversed) const {
         list.SetPipelineState(sky.Get());
-        list.DrawInstanced(3, 1, reversed ? 3 : 0, 0);
+        list.SetGraphicsRoot32BitConstant(constant, reversed, 0);
+        list.DrawInstanced(3, 1, 0, 0);
     }
 
     // Only while no submitted list can read the view's buffers.

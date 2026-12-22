@@ -22,6 +22,7 @@ Rebuild the player, its shaders and its compiled models together. These defaults
 - [Rebuild fine detail over time](docs/lighting-motion.md) at native size, 67% or 50% per axis on both players. Thin lines hold steady while the camera moves. Read the active filter, scene size and history size after each draw. Choose the smaller history to save memory.
 - [Reflect floors and glass](docs/reflections.md). A mirrored floor draws the scene a second time through `Quality::reflectionPlanes`, also through thin smoke. Glass, metal and your own shaders share one reflection pass.
 - [Light a level from probes](docs/indirect-light.md) with `DiffuseLight::probes`. Coloured bounce light reaches the whole level, not only the nearest objects.
+- [Put a picture behind the scene](docs/sky.md). One panorama draws the sky, lights the level and shows in floors and glass. Reads Radiance `.hdr` files.
 - [Bake bounce light, sky shade and lamp shadows](docs/baked-light.md) into static meshes, and switch the baked light off together with its lamp.
 - [Keep characters on the ground in shade](docs/body-shade.md) with soft shade from capsules around their bodies.
 - [Traced contact shadows](docs/ambient-occlusion.md) under small things in probe light.
@@ -50,6 +51,7 @@ Rebuild the player, its shaders and its compiled models together. These defaults
 ### Fixed
 
 - Layered terrain at 4x samples no longer has thin see-through lines along some triangle edges.
+- Volumetric fog covers the background on Direct3D 12 with a reversed depth buffer, as it did in the browser.
 - A mirrored floor keeps its reflection behind an object that stands through it.
 - What stands behind glass is smoothed like the rest of the picture.
 - Baked light on a moving object comes from one side in place of all sides.

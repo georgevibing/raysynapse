@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Baked light drawn by kit-check --baked (baked.hpp), against the values its baked.json lists.
 // Body shade (--shade, shade.hpp, shade.json) uses the same shots and readings, and blended panes
-// (--panes, panes.hpp, panes.json) the same pairs of equal pictures.
+// (--panes, panes.hpp, panes.json) the same pairs of equal pictures. A sky picture (--sky, sky.hpp,
+// sky.json) uses both.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -81,7 +82,7 @@ export function check(dir, kind = 'baked') {
   }
   for (const r of log.refusals)
     if (!r.message.includes(r.expected)) failures.push(`${r.case}: expected "${r.expected}", got "${r.message}"`);
-  if (kind !== 'panes') assert(log.refusals.length >= 6, 'refusals missing');
+  if (kind !== 'panes' && kind !== 'sky') assert(log.refusals.length >= 6, 'refusals missing');
   assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
   console.log(`${kind}: ${log.reads.length} readings, ${log.equal.length} equal pairs and ${log.refusals.length} refusals passed`);
 }

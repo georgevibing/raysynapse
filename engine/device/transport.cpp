@@ -6,7 +6,7 @@
 #include <iostream>
 #endif
 #include "terrain-layers.hpp"
-#include "../materials/environment.hpp"
+#include "../materials/sky.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
 #include <array>
@@ -1101,6 +1101,11 @@ void validateQuality(const Quality& quality) {
         if (!quality.photometric)
             throw std::invalid_argument("Atmospheric scattering requires the photometric pipeline");
         render::atmosphere::validate(*quality.atmosphere);
+    }
+    if (quality.sky) {
+        if (!quality.photometric || quality.tracing != Tracing::raster || !quality.environment)
+            throw std::invalid_argument("Quality::sky requires Quality::photometric, Quality::environment and Tracing::raster");
+        materials::validateSkyPicture(*quality.sky);
     }
     if (quality.environment) {
         if (!quality.photometric)

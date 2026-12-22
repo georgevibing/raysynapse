@@ -19,6 +19,7 @@
 #include "vertex.hpp"
 #include "baked.hpp"
 #include "shade.hpp"
+#include "sky.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
@@ -1231,6 +1232,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* panesLog() {
     bakedText = panes->describe();
     return bakedText.c_str();
 }
+// A panorama behind the scene: the same page protocol.
+std::unique_ptr<skycheck::Check> skies;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawSky(int shot) try {
+    if (!skies)
+        skies = std::make_unique<skycheck::Check>("/shaders", false);
+    skies->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* skyLog() {
+    if (!skies)
+        skies = std::make_unique<skycheck::Check>("/shaders", false);
+    bakedText = skies->describe();
+    return bakedText.c_str();
+}
 // Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
 std::unique_ptr<reflectcheck::Check> reflected;
 std::string reflectionText;
@@ -1499,6 +1517,10 @@ int main(int argc, char** argv) try {
         temporalcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--sky-cost") {
+        skycheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--shade-cost") {
         shadecheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1530,6 +1552,7 @@ int main(int argc, char** argv) try {
     const bool baked = std::ranges::find(args, "--baked") != args.end();
     const bool shade = std::ranges::find(args, "--shade") != args.end();
     const bool blended = std::ranges::find(args, "--panes") != args.end();
+    const bool sky = std::ranges::find(args, "--sky") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
@@ -1540,10 +1563,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended ||
-        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky ||
+        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
     const fs::path out(argv[1]);
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
@@ -1614,6 +1637,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "panes.json") << check.describe();
         std::cout << "panes " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (sky) {
+        skycheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "sky.json") << check.describe();
+        std::cout << "sky " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (baked) {

@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Put a picture behind the scene
+
+22 December 2026 · D3D12 and WebGPU camera pass · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12
+
+**Outcome.** A game can show [a panorama as its sky](sky.md) on both players. The same picture lights the level. It stays sharp while the camera turns and shows in floors and through glass.
+
+**Before.** The background was one colour. A dome of triangles needs a radius inside the far plane and a shader of its own, and it takes part in shadows and bounds.
+
+**Change.** One triangle on the far plane after the opaque draws. [How it works](engineering/how-it-works.md#a-picture-as-the-sky).
+
+**Cost.** The camera pass with a picture of 4096 × 2048, median of 300 frames on Direct3D 12. A view without sky costs the same as before.
+
+| GPU ms | All sky | Half the view |
+|---|---|---|
+| 1080p | 0.025, was 0.003 | 0.065, was 0.053 |
+| 4K | 0.082, was 0.008 | 0.214, was 0.193 |
+
+Making the picture took 0.5 s and its light 1.9 s on a desktop CPU. The picture holds 43 MiB.
+
+**Pictures.** The [kit check](../examples/kit-check/README.md#a-picture-as-the-sky) reads 195 points against the formula of the picture: across the seam, at both poles, with 4× samples, with reversed depth, after a quarter turn and in a mirrored floor. A sky of one colour matches the clear colour at edges, through glass and in fog. In a pan with history a checkered sky keeps its edges. A build with the motion of the sky left out fails that check. Both players draw the pans, the mirrored floor and the edges within 1 of 255 of each other.
+
+**Found on the way.** On Direct3D 12 with `Quality::reversedDepth`, [volumetric fog](fog.md) did not cover the background. The browser did. The fog's triangle was placed by its vertex number, which starts at zero on Direct3D 12 whatever the first vertex is. Both players now fog it alike.
+
+**Limits.** One picture per Pipeline. The sky does not move.
+
 ## Store a level's shared images once
 
 22 December 2026 · Level importer and Stage · Windows 11, desktop CPU with 24 threads

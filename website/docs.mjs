@@ -28,6 +28,7 @@ const sources = [
   ["Features", "Light", "sun-shadows", "Sun shadows", "docs/sun-shadows.md", "Soft shadows from the sun across a whole level."],
   ["Features", "Light", "many-lights", "Many lights", "docs/many-lights.md", "Hundreds of lamps in one scene."],
   ["Features", "Light", "forward", "Distance fog and a flashlight", "docs/forward.md", "Fade the distance and carry a light."],
+  ["Features", "Light", "sky", "A picture as the sky", "docs/sky.md", "Clouds, stars or a painted dusk behind the level."],
   ["Features", "Light", "fog", "Fog and light shafts", "docs/fog.md", "Air you can see, with beams through it."],
   ["Features", "Light", "ambient-occlusion", "Ambient occlusion", "docs/ambient-occlusion.md", "Soft shade where surfaces meet."],
   ["Features", "Light", "body-shade", "Shade under characters", "docs/body-shade.md", "A soft dark patch that keeps feet on the ground."],

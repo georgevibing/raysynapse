@@ -152,6 +152,11 @@ function(engine_stage_fog target)
     endif()
 endfunction()
 
+# A panorama as the sky behind the scene. Pair with Quality::sky. See docs/sky.md.
+function(engine_stage_sky target)
+    engine_stage_shaders(${target} engine-sky-shaders)
+endfunction()
+
 # Screen-space reflections. Pair with Quality::screenReflections and engine_stage_photometric.
 # See docs/reflections.md.
 function(engine_stage_reflections target)

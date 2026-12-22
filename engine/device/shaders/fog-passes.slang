@@ -10,18 +10,29 @@
 #ifdef FOG_SKY
 #include "fog.slang"
 
-// On the far plane, so only the background passes an equal depth test. Vertices 3 to 5 sit on
-// the far plane of a reversed depth buffer.
+#ifndef WEB
+// SV_VertexID starts at 0 on Direct3D 12 whatever the first vertex is.
+struct Background { uint reversed; };
+ConstantBuffer<Background> background : register(b1);
+#endif
+// On the far plane, so only the background passes an equal depth test. A reversed depth buffer
+// has its far plane at 0.
 float4 vsFogSky(uint id:SV_VertexID):SV_Position {
+#ifdef WEB
+    bool reversed=id>=3u; // The draw starts at vertex 3.
+#else
+    bool reversed=background.reversed!=0;
+#endif
     uint k=id%3u;
     float2 uv=float2((k<<1)&2,k&2);
-    return float4(uv*float2(2,-2)+float2(-1,1),id<3u?1.:0.,1);
+    return float4(uv*float2(2,-2)+float2(-1,1),reversed?0.:1.,1);
 }
 struct FogSky {
     float4 hdr:SV_Target0;
     float4 motion:SV_Target1; // Write mask zero. The background keeps no motion or depth.
 };
-// The resolve adds the clear colour under 1 - alpha, so alpha 1 - T dims it by the fog.
+// The resolve adds the clear colour under 1 - alpha, so alpha 1 - T dims it by the fog. Blending
+// over the target dims a sky picture there the same way.
 FogSky psFogSky(float4 position:SV_Position) {
     FogSky o;
     float4 fog=fogIntegrated(position.xy,3.4e38);

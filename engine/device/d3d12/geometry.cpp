@@ -162,6 +162,15 @@ class Upload {
         return target;
     }
 
+    Resource levels(unsigned width, unsigned height, unsigned count, DXGI_FORMAT format, std::span<const std::byte> pixels,
+                    const char* name) {
+        const auto desc = imageDesc(width, height, format, D3D12_RESOURCE_FLAG_NONE, static_cast<UINT16>(count));
+        auto target = context.create(desc, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_DEFAULT, L"Texture levels");
+        copyImage(target, desc, {name, width, height, count, Format::rgba8, {}}, pixels, 0);
+        transition(*list.Get(), *target.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+        return target;
+    }
+
   private:
     void copyImage(const Resource& target, const D3D12_RESOURCE_DESC& desc, const Texture& source,
                    std::span<const std::byte> pixels, UINT firstSubresource) {
@@ -283,6 +292,14 @@ Resource uploadAtlas(Context& context, unsigned width, unsigned height, std::spa
     Upload upload(context);
     const Texture description{"RGBA8 atlas", width, height, 1, Format::rgba8, {}};
     auto image = upload.image(description, 0, {}, std::as_bytes(rgba));
+    upload.flush();
+    return image;
+}
+
+Resource uploadLevels(Context& context, unsigned width, unsigned height, unsigned levels, DXGI_FORMAT format,
+                      std::span<const std::byte> bytes, const char* name) {
+    Upload upload(context);
+    auto image = upload.levels(width, height, levels, format, bytes, name);
     upload.flush();
     return image;
 }

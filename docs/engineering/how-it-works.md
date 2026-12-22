@@ -70,6 +70,18 @@ Measured on an RTX 4090 at 1672 × 941 with four samples. Each number is the med
 
 **Status.** Experimental in 0.1.0-alpha.2 (roadmap item L03).
 
+## A picture as the sky
+
+[Guide](../sky.md) · [Test log](../progress.md#put-a-picture-behind-the-scene)
+
+One triangle covers the screen on the far plane, after the opaque draws. Its depth test takes only samples where nothing has written depth, so it costs nothing behind a wall and it is right at every one of four samples along an edge. The pixel program turns its place on the screen into a direction. It takes that from the rows of the projection that leave out the position of the camera, so the sky stays put a kilometre from the origin as it does at zero.
+
+**One level.** The texture coordinate jumps by a whole turn where the left edge of the panorama meets the right one. A sampler that compares neighbouring pixels would read the smallest level there and draw a grey line. The program picks the level from the angle that a pixel covers, which has no jump.
+
+**A surface very far away.** The sky writes a colour, full coverage, a motion and a depth of 60 km. Bloom, fog, glass, a mirrored floor and history then handle it like any distant wall, without a case for the background. The motion comes from the turn of the camera alone.
+
+**Storage.** Texels share one exponent between three colours, nine bits each, in four bytes. That holds the sun and the night in one picture. A picture of 4096 × 2048 with all its levels takes 43 MiB.
+
 ## Distance fog and a flashlight
 
 Guide: [Distance fog and a flashlight](../forward.md).

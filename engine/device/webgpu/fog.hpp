@@ -88,6 +88,10 @@ class FogPass {
         std::array<ColorTargetState, 2> colors{};
         colors[0].format = colors[1].format = HDR;
         colors[1].writeMask = ColorWriteMask::None;
+        const BlendComponent over{.operation = BlendOperation::Add, .srcFactor = BlendFactor::One,
+                                  .dstFactor = BlendFactor::OneMinusSrcAlpha};
+        const BlendState blend{.color = over, .alpha = over};
+        colors[0].blend = &blend; // Over a sky picture.
         const FragmentState fragment{.module = modules.skyPs, .entryPoint = "psFogSky", .targetCount = 2,
                                      .targets = colors.data()};
         const DepthStencilState equal{.format = DEPTH, .depthWriteEnabled = false,

@@ -115,6 +115,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned shadowPages = 0` — Optional raster depth array. See setShadowPages().
 - `unsigned pageSize = 256`
 - `const materials::Environment* environment = nullptr` — Borrowed only during construction.
+- `const materials::SkyPicture* sky = nullptr` — A panorama drawn behind the scene, borrowed only during construction. Requires environment, photometric raster and engine_stage_sky.
 - `const render::atmosphere::Atlas* atmosphere = nullptr` — Immutable upload, also borrowed only at setup.
 - `bool sampleCutouts = false` — Four explicit alpha tests per pixel in the 4x photometric scene pass.
 - `bool directionalRefinement = false` — Reserve the centroid-capable program at creation. setShadowPages can then toggle Options::refineDirectional without rebuilding a pipeline.

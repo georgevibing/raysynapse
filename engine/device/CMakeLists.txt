@@ -385,6 +385,12 @@ set(fogPrograms "${fogInject}" "${fogPages}" "${fogTemporal}" "${fogIntegrate}" 
 add_custom_target(engine-fog-shaders DEPENDS ${fogPrograms})
 set_property(TARGET engine-fog-shaders PROPERTY FILES "${fogPrograms}")
 set_property(TARGET engine-fog-shaders PROPERTY ENGINE_FOLDER "${fogDir}")
+# A panorama behind the scene. Staged only by engine_stage_sky.
+set(sky "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.slang")
+engine_shader(skyVS "${CMAKE_CURRENT_BINARY_DIR}/sky-shaders" sky-vs "${sky}" vsSky vertex -DPHOTOMETRIC=1)
+engine_shader(skyPS "${CMAKE_CURRENT_BINARY_DIR}/sky-shaders" sky-ps "${sky}" psSky fragment -DPHOTOMETRIC=1)
+add_custom_target(engine-sky-shaders DEPENDS "${skyVS}" "${skyPS}")
+set_property(TARGET engine-sky-shaders PROPERTY FILES "${skyVS}" "${skyPS}")
 
 add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
