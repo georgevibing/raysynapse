@@ -187,6 +187,19 @@ template <class Emit>
 void splitShaders(std::span<const unsigned> ids, const render::Scene& scene, bool custom, Emit&& emit) {
     splitShaders(ids, scene, custom, -1, std::forward<Emit>(emit));
 }
+// Split the blended draws where a filtered emitter (filterEmissiveSphere) starts or ends. Its light is
+// integrated over the pixel in every frame, so it must not enter the history of the surface behind it.
+template <class Instance, class Emit>
+void splitEmitters(std::span<const unsigned> ids, std::span<const Instance> instances, Emit&& emit) {
+    size_t first = 0;
+    for (size_t i = 1; i <= ids.size(); ++i) {
+        const bool emitter = instances[ids[first]].detail.w == 2;
+        if (i < ids.size() && (instances[ids[i]].detail.w == 2) == emitter)
+            continue;
+        emit(ids.subspan(first, i - first), emitter);
+        first = i;
+    }
+}
 inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene) {
     for (const auto id : ids) {
         const auto& m = scene.materials[scene.draws.at(id).material];

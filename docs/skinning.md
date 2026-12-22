@@ -4,7 +4,7 @@ Your characters deform on the graphics card, on Direct3D 12 and WebGPU. From you
 
 ## Turn it on
 
-The [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on to drive it yourself. To reduce the uploads of CPU skinning instead, see [skinned vertex ranges](skin-ranges.md).
+The [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on to drive it yourself. To upload less with CPU skinning, see [skinned vertex ranges](skin-ranges.md).
 
 **CPU skinning is the default** because a missing palette or an incomplete deformation tail gives the wrong pose. A tier edit in `raster.hpp` cannot build a skeleton. In `prepared`, after supplying the setup below, set `q.skinning = &skinning;` and in CMake add `engine_stage_skinning(game)`. In your loop keep the setup alive, set `scene.poser = &skinning;` and update its palettes before drawing. There is no Effects switch. Remove both pointers to return to CPU poses. Do not combine with compute bend or explicit triangle order.
 
@@ -18,7 +18,7 @@ The [stage](stage.md#pose-crowds-on-the-gpu) does all of this for you. Read on t
 
 ### Pose actors yourself
 
-The adapter in [animation/skinning.hpp](../engine/animation/skinning.hpp) writes a `Player` pose. Append every actor after the static content, then create the setup and the pipeline. Here `scene`, `config`, both rig paths and the clip index `0` are your content.
+The adapter in [animation/skinning.hpp](../engine/animation/skinning.hpp) writes a `Player` pose. Append every actor after the static content, then create the setup and the pipeline. `scene`, `config`, both rig paths and the clip `0` are yours.
 
 ```cpp
 #include "engine/animation/import.hpp"
@@ -124,10 +124,10 @@ A hidden actor keeps its number and may still take poses. Its first frame back h
 ### Behavior and compatibility
 
 - **Bounds.** The renderer culls with draw bounds. Update every draw of the actor from `Skinning::bounds(actor)` after writing its pose. For stable shadow and camera fits, use `animation::clipBounds(rig)` from [motion-bounds.hpp](../engine/animation/motion-bounds.hpp) and check the returned optional.
+- **Colours per actor.** Actors share their rig's vertices. To dye one, change `scene.vertices` first and set `actor.rest = std::span(scene.vertices).subspan(actor.firstVertex, rig.vertices.size())`.
 - **The GPU owns the tail.** Do not change `Scene::deform.revision` while this pipeline exists. Change the tail layout only with a scene edit. The deformed vertices never return to `scene.vertices`.
 - **Works with** `Pipeline::edit`, `setTargets`, `renderTo`, `present`, `Quality::alternateRaster` and `selectRaster`. Poses and motion carry over an edit, also when the vertex buffer grows. The first view recorded for a present poses the tail and the others share it. With `Quality::temporalScale`, a camera cut drops that view's history and keeps the shared pose.
 - **Packed motion.** With `Effects::packedMotion` the kernel writes the previous position and packed RGB8 into COLOR, like `Player::skin(output, true)`. Leave `firstPackedDraw` at its default. Without packed motion, deformation produces no velocity and temporal accumulation may ghost.
-- **Same algorithm as the CPU path**, but do not expect identical bits.
 
 ### CPU fallback
 
@@ -175,7 +175,7 @@ Destroy the GPU pipeline before the first `skinRange` call, which changes the ta
 
 ## Cost
 
-- **First frame.** Rest vertices and influences upload once. Later only new and reshaped actors are sent.
+- **First frame.** Rest vertices and influences upload once. Later only new and reshaped actors do.
 - **Each posed frame** uploads 48 bytes per joint, or 96 with packed motion, plus 16 bytes for each group of neighbouring shown actors, with no readback or wait. Frames with no palette change and no packed motion in this frame or the last skip the upload, dispatch and copy.
 - **Hidden actors** are not posed or copied. They still upload their joints.
 - **Device memory.** 192 bytes per tail vertex, rounded up to a power of two for a setup that grows. Palette buffers reserve 96 bytes per joint, once on WebGPU and once per frame slot on D3D12. `SceneStorage::skinning`, returned by `Pipeline::edit`, is the size in bytes after the next frame.
@@ -183,7 +183,7 @@ Destroy the GPU pipeline before the first `skinRange` call, which changes the ta
 
 ## Limits
 
-- **Experimental.** The raster path has not passed [qualification](qualification.md) and use with D3D12 ray tracing (DXR) is unverified. Compare GPU and CPU skinning on your hardware with the [skinning probe](../examples/skin-probe/README.md).
+- **Experimental.** The raster path has not passed [qualification](qualification.md) and use with D3D12 ray tracing (DXR) is unverified. Compare both on your hardware with the [skinning probe](../examples/skin-probe/README.md).
 - **Nothing falls back automatically.** Your code switches, as in the [CPU fallback](#cpu-fallback).
 - **Sizes.** Up to eight influences per vertex, 65535 × 128 tail vertices and 65536 joints across actors.
 - **WebGPU** also needs four storage buffers per shader stage, each skinning buffer within `maxStorageBufferBindingSize` and at most `maxComputeWorkgroupsPerDimension` × 128 tail vertices.

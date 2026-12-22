@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Smooth what stands behind glass
+
+22 December 2026 · rendering P1.4, P4.1 · Always on · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** Shapes behind a shop window, smoke or steam are now [antialiased like the rest of the view](lighting-motion.md#keep-thin-detail-in-motion). Polished metal behind glass no longer shows speckles of the glass's own reflection. Both were found in a street with lit shop interiors.
+
+**Cause.** Every blended draw cleared the motion of the pixel behind it, so the resolve started again there each frame. And an opaque texture that block compression had stored as 254 of 255 counted as glass, so the wall behind a pane read the reflection traced for the pane.
+
+| [`kit-check --panes`](../examples/kit-check/README.md#smooth-edges-behind-glass), base `bf9735a` | Before, D3D12 | After, D3D12 and WebGPU |
+|---|---|---|
+| Bars behind a pane against the same bars in the open, native | Up to 38 codes, 6,576 pixels over 3 | Identical |
+| The same at 67% | Up to 54 codes, 11,087 pixels over 3 | Identical |
+| The same in a pan, both scales | Up to 55 codes | Identical |
+| Host shader pane, lobed pane | Up to 38 codes | Identical |
+| Wall with opacity 254 of 255 behind glass, against 255 | 159 codes, 22,883 pixels over 3 | Identical |
+| Flat ground a see-through card has crossed | Not measured | Identical |
+| Edges it has crossed, 1 frame / 24 frames later | Up to 32 codes / not measured | Up to 38 / 5 codes |
+
+**Cost.** No extra pass or texture. The camera prepares one more pair of pipelines for filtered emitters.
+
+**Limits.** Edges a see-through object has just crossed settle over about 20 frames and are up to 6 codes further off in the first than before. The original filter without reconstruction still drops history at depth edges, in front of glass and behind it. Four-sample separate coverage keeps the old rule. No Mac has run it.
+
+**Other suites.** `kit-check` passes in full. `--lobes` and `--reflections` draw the same 542 images as base `bf9735a` on D3D12, byte for byte. Both already fail on that base: one terrain pixel is 4 codes off with cascades, and a planar mirror shows nothing to an orthographic camera.
+
 ## Pose only the characters on screen
 
 22 December 2026 · rendering P2.4 · RTX 4090, Windows D3D12 and Chromium WebGPU

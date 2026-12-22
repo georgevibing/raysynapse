@@ -308,6 +308,12 @@ Build with `-DKIT_CHECK_COST=ON` and run `kit-check --baked-cost` for the indica
 
 The shots cover the sky, single lamps, lamps with and without a shadow page, 4× samples, baked light, an environment, ambient occlusion, fog, a mirrored floor, half strength, a cleared list and six refusals. A build with `-DKIT_CHECK_COST=ON` times it with `--shade-cost`.
 
+## Smooth edges behind glass
+
+`kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.
+
+Slanted bars stand behind a pane that passes half of the light. At twice the exposure the picture must match the one without the pane, still and in a pan, with the original filter, native and 67% reconstruction and four samples, for stock, host and lobed panes. A see-through card and a filtered lamp cross the view and must leave no trail. A polished wall whose opacity reads 254 of 255 must not show the reflection traced for the glass in front of it.
+
 ## Volumetric fog
 
 `kit-check <new folder> --fog [--games] [--debug]` draws 293 shots of [volumetric fog](../../docs/fog.md) from [fog.hpp](fog.hpp) and writes `fog.json`, which lists each check with its reference and limit. `node examples/kit-check/check.mjs --fog <folder>` runs [fog.mjs](fog.mjs) on them. In the browser use `--fog --web <player folder> <new folder> [--games]`. `--games` moves `Effects::center` 1 mm a frame, as a game that centres the sun map on its player does; each shot ends at the same centre so compared shots match. Values are read through `Effects::measurement` exposed radiance, so they are linear and before display encoding. Every check has a control, a shot made to fail it, and the control must fail.

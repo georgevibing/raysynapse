@@ -184,9 +184,10 @@ bool transmitting(Surface s) {
 #ifdef LOBES
     if(s.lobe.transmission>0) return true;
 #endif
-    // Interpolation can round unit opacity a few ulps below one. It must not
-    // split a single opaque plane into different reuse neighbourhoods.
-    return s.base.a<1.-1e-5;
+    // An opaque texel can read a little below one: block compression stores 254
+    // of 255 in many blocks and interpolation rounds. It must not split a plane
+    // into opaque and glass, or take the reflection traced for a pane before it.
+    return s.base.a<1.-1.5/255.;
 }
 float2 encodeSurface(float3 n,float rough,bool layer) {
     n/=max(1e-8,dot(abs(n),float3(1)));

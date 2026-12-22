@@ -134,6 +134,7 @@ struct Pipeline::Impl final : MapScene {
         wgpu::BindGroupLayout postLayout;
         Prepared post, postLinear; // postLinear feeds the output pass.
         Sides solids, blends, support;
+        std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
         Prepared composite, compositeLinear;
         struct Surface {
             Sides opaque, blended;
@@ -636,9 +637,9 @@ struct Pipeline::Impl final : MapScene {
                 maskedLayers = pipelines(cutouts);
             }
         }
-        program.invalidateMotion = true;
         program.emitterPass = quality.photometric;
         if (quality.separateCoverage) {
+            program.invalidateMotion = true;
             program.mask = 0xau;
             alternate = pipelines(program, true);
             program.mask = 0x5u;
@@ -647,6 +648,10 @@ struct Pipeline::Impl final : MapScene {
             auto transparent = program;
             transparent.samples = view.samples;
             view.blends = pipelines(transparent, true);
+            if (quality.photometric && !quality.separateCoverage) {
+                transparent.invalidateMotion = true;
+                view.emitters = pipelines(transparent, true);
+            }
         });
         for (const auto& name : quality.shaders) {
             const auto host = [&](const std::string& pass) {
@@ -688,7 +693,6 @@ struct Pipeline::Impl final : MapScene {
                 auto material = colour;
                 material.samples = view.samples;
                 states.opaque = pipelines(material);
-                material.invalidateMotion = true;
                 material.emitterPass = true; // Host shaders are always photometric.
                 states.blended = pipelines(material, true);
             });
@@ -1212,7 +1216,6 @@ struct Pipeline::Impl final : MapScene {
                 count.countLayers = true;
                 inspection = pipelines(count);
             }
-            material.invalidateMotion = true;
             material.emitterPass = true;
             states.blended = pipelines(material, true);
         };
@@ -1810,17 +1813,29 @@ struct Pipeline::Impl final : MapScene {
         const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
             if (packet.transparent.empty())
                 return;
-            detail::splitShaders(packet.transparent, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
-                if (shader >= 0) {
-                    const auto index = size_t(shader);
-                    layered(cmds, run, shader, [&](auto part) {
-                        draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
-                             nullptr, transparentStats, shader == lobeProgram);
-                    });
-                } else {
-                    draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
-                }
-            });
+            const auto blendedDraws = [&](std::span<const unsigned> ids) {
+                detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                    if (shader >= 0) {
+                        const auto index = size_t(shader);
+                        layered(cmds, run, shader, [&](auto part) {
+                            draw(cmds, part, inspect ? hosts[index].layers.value() : camera.surfaces[index].blended,
+                                 nullptr, transparentStats, shader == lobeProgram);
+                        });
+                    } else {
+                        draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
+                    }
+                });
+            };
+            if (camera.emitters && !inspect)
+                detail::splitEmitters(std::span<const unsigned>(packet.transparent),
+                                      std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
+                                          if (emitter)
+                                              draw(cmds, ids, *camera.emitters, nullptr, transparentStats);
+                                          else
+                                              blendedDraws(ids);
+                                      });
+            else
+                blendedDraws(packet.transparent);
             if (alternate)
                 draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
         };

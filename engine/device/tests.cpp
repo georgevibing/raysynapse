@@ -513,6 +513,25 @@ void transport() {
         static_assert(!stockMirror(Scale::percent67, 1, true, false, false));
         static_assert(!stockMirror(Scale::percent50, 1, true, false, false));
         static_assert(!stockMirror(Scale::off, 1, true, false, false));
+        {
+            // Filtered emitters split off, the rest of the ordered run stays together.
+            std::vector<render::Instance> instances(6);
+            instances[4].detail.w = instances[2].detail.w = 2;
+            instances[1].detail.w = 1; // Unlit.
+            const std::vector<unsigned> order{0, 1, 4, 2, 3, 5};
+            std::vector<std::pair<std::vector<unsigned>, bool>> runs;
+            const auto split = [&](std::span<const unsigned> ids) {
+                gpu::detail::splitEmitters(ids, std::span<const render::Instance>(instances), [&](auto run, bool emitter) {
+                    runs.push_back({{run.begin(), run.end()}, emitter});
+                });
+            };
+            split({});
+            if (!runs.empty())
+                throw std::runtime_error("An empty blended pass drew something");
+            split(order);
+            if (runs != decltype(runs){{{0, 1}, false}, {{4, 2}, true}, {{3, 5}, false}})
+                throw std::runtime_error("Filtered emitters were split from the wrong draws");
+        }
         static_assert(!gpu::TemporalState{}.receiverHistory);
         static_assert(gpu::TemporalState{}.coverage == gpu::TemporalCoverage::none);
         static_assert(gpu::TemporalState{}.identity() == gpu::TemporalIdentity::none);

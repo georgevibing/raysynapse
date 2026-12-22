@@ -212,6 +212,7 @@ struct TransportStates {
     UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
+    std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
     Pipeline resolve;
     Pipeline composite, compositeLinear;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
@@ -248,15 +249,20 @@ struct TransportStates {
         desc.BlendState.RenderTarget[1].RenderTargetWriteMask = 0;
         return desc;
     }
-    static D3D12_GRAPHICS_PIPELINE_STATE_DESC blend(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc) {
+    static D3D12_GRAPHICS_PIPELINE_STATE_DESC blend(D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, bool keepMotion = true) {
         desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
         desc.BlendState.IndependentBlendEnable = TRUE;
         auto& target = desc.BlendState.RenderTarget[0];
         target.BlendEnable = TRUE;
         target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
         target.DestBlend = target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
-        // Invalidate motion on transparent pixels. Retain the underlying depth for clear composition.
+        // What is seen through a blended surface keeps the motion and depth of the opaque one behind it, so
+        // its edges go on being reconstructed. Otherwise clear the motion and retain the depth.
         auto& motion = desc.BlendState.RenderTarget[1];
+        if (keepMotion) {
+            motion.RenderTargetWriteMask = 0;
+            return desc;
+        }
         motion.BlendEnable = TRUE;
         motion.SrcBlend = motion.DestBlend = motion.SrcBlendAlpha = D3D12_BLEND_ZERO;
         motion.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -325,6 +331,8 @@ struct TransportStates {
         }
         if (quality.separateCoverage)
             alternate.emplace();
+        else if (quality.photometric)
+            emitters.emplace();
         if (quality.sampleCutouts) {
             coverage.emplace(pixel("coverage-" + scene, variant));
             masked.emplace();
@@ -382,7 +390,8 @@ struct TransportStates {
                     (*maskedLayers)[side] = build(ctx, count);
                 }
             }
-            desc = blend(desc);
+            const auto fresh = blend(desc, false);
+            desc = blend(desc, !alternate);
             // Preserve source-over order on each sample. Neither mask touches
             // the other's destinations and the opaque depth is read-only.
             if (alternate) {
@@ -391,6 +400,8 @@ struct TransportStates {
                 desc.SampleMask = 0x5u;
             }
             blended[side] = build(ctx, desc);
+            if (emitters)
+                (*emitters)[side] = build(ctx, fresh);
         }
         if (pages) {
             const Shader pageVs(dir / "page-vs.dxil"), pagePs(dir / "page-ps.dxil");
@@ -2178,16 +2189,28 @@ struct Pipeline::Impl {
                 list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectBase));
             held.clear();
         }
-        detail::splitShaders(packet.transparent, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
-            if (shader >= 0) {
-                const auto& host = states.hosts[size_t(shader)];
-                layered(list, active, run, shader, [&](auto part) {
-                    draw(part, host.colour(reflecting, inspect, true), transparentStats);
-                });
-            } else {
-                draw(run, inspect ? solid : states.blended, transparentStats);
-            }
-        });
+        const auto blendedDraws = [&](std::span<const unsigned> ids) {
+            detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                if (shader >= 0) {
+                    const auto& host = states.hosts[size_t(shader)];
+                    layered(list, active, run, shader, [&](auto part) {
+                        draw(part, host.colour(reflecting, inspect, true), transparentStats);
+                    });
+                } else {
+                    draw(run, inspect ? solid : states.blended, transparentStats);
+                }
+            });
+        };
+        if (states.emitters && !inspect)
+            detail::splitEmitters(std::span<const unsigned>(packet.transparent), std::span(std::as_const(packet.instances)),
+                                  [&](auto ids, bool emitter) {
+                                      if (emitter)
+                                          draw(ids, *states.emitters, transparentStats);
+                                      else
+                                          blendedDraws(ids);
+                                  });
+        else
+            blendedDraws(packet.transparent);
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
