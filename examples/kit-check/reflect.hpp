@@ -92,7 +92,7 @@ struct Check {
     render::Scene scene;
     unsigned mirror = 0, rough = 0, post = 0, mirrored = 0, shifted = 0, wall = 0, wallMirrored = 0, thin = 0,
              thinMirrored = 0, ball = 0, ballMirrored = 0, side = 0, sideWall = 0, sideWallMirrored = 0, block = 0,
-             blockMirrored = 0, twin = 0, interior = 0, mapped = 0, pane = 0;
+             blockMirrored = 0, twin = 0, interior = 0, mapped = 0, pane = 0, haze = 0, soot = 0;
     std::filesystem::path shaders;
     bool debug = false;
     std::string canvas;
@@ -196,6 +196,13 @@ struct Check {
                                           .roughness = .05f, .metallic = 1, .normalScale = .01f},
                                          {.normal = normal});
         mapped = unsigned(b.mesh(b.geometry(render::plane(40, 40)), material, flat).index());
+        // Rough black sheets that blend: smoke before the floor, then between the floor and the post.
+        for (float opacity : {.3f, .7f}) {
+            render::Material smoke{.name = opacity < .5f ? "Smoke" : "Soot", .base = {0, 0, 0, opacity}, .roughness = .9f};
+            smoke.blend = smoke.doubleSided = true;
+            (opacity < .5f ? haze : soot) =
+                unsigned(b.mesh(b.geometry(render::plane(3, 3)), b.material(smoke), at({0, 1, 4})).index());
+        }
 #endif
         scene = b.finish();
         // A uniform sky for the fallback: 0.3 in every direction.
@@ -1011,6 +1018,38 @@ inline void Check::makeShots() {
         record(R"({"kind":"value","check":"plane-through","shot":")" + name + R"(","px":)" +
                px(pixel(view(), middle)) + R"(,"expected":)" + num(colour) +
                R"(,"tolerance":0.03,"control":)" + flag(control) + "}");
+    }
+    // Thin smoke before the floor dims its reflection by its own opacity and does not remove it.
+    // Behind the floor point the mirrored camera looks past thin smoke and draws a dense sheet.
+    {
+        const auto middle = floorPoint(view(), .5f * postHeight);
+        const auto colour = postColour.y * gpu::detail::reflectionWeight(
+            floorBase, .072f, cosine(view(), middle)).y;
+        const auto smoke = [&](const std::string& name, bool dense, bool behind, float strength) {
+            const glm::vec3 place{0, 1, behind ? .5f * (middle.z + postHalf) : 4.f};
+            add(name, plane, [=](Check& c) {
+                const auto sheet = dense ? c.soot : c.haze;
+                c.place(sheet, place);
+                c.show({c.mirror, c.post, sheet});
+                auto fx = effects(true);
+                fx.reflections = strength;
+                c.settleView(single(view()), fx);
+            });
+        };
+        const auto value = [&](const std::string& shot, float expected, bool control) {
+            record(R"({"kind":"value","check":"plane-smoke","shot":")" + shot + R"(","px":)" + px(pixel(view(), middle)) +
+                   R"(,"expected":)" + num(expected) + R"(,"tolerance":0.03,"control":)" + flag(control) + "}");
+        };
+        smoke("plane-smoke", false, false, 1);
+        smoke("plane-smoke-half", false, false, .5f);
+        smoke("plane-haze", false, true, 1);
+        smoke("plane-soot", true, true, 1);
+        value("plane-smoke", .7f * colour, false);
+        value("plane-smoke-half", .7f * colour, true);
+        value("plane-haze", colour, false);
+        value("plane-soot", colour, true);
+        record(R"({"kind":"most","check":"plane-soot","shot":"plane-soot","px":)" + px(pixel(view(), middle)) +
+               R"(,"maximum":)" + num(.02f * colour) + R"(,"control":false})");
     }
     add("plane-split", partial, [](Check& c) {
         c.show({c.mirror, c.post});

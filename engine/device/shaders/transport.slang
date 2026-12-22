@@ -532,11 +532,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
     if(frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
 #endif
+    // A blended surface too rough to reflect leaves the pixel to what stands behind it.
+    if(frame.occlusion.y==-1. && a.surface.w<0. && s.rough>=f16tof32(asuint(frame.clear.w)>>16)) discard;
     // Carry both halves of each position coordinate to the trace. An error along
     // the receiver plane shifts the reflected edge even on a perfectly flat floor.
     // Discard after the last implicit texture gradient. The virtual eye
     // sees only the front half space, including geometry outside the main view.
-    if(frame.occlusion.y==-2. && dot(frame.clear,float4(i.position,1))<=0.) discard;
+    // It keeps one surface for each pixel. A blended one counts from half opacity,
+    // so what stands behind smoke or a pane is not replaced by a solid sheet.
+    if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
     [branch] if(frame.occlusion.y==-1.) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));

@@ -347,6 +347,9 @@ class Renderer {
             const auto emission = glm::vec4(style.emissive, m.reflection);
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
+            // Below zero no sample is cut. It tells the reflection passes that the surface blends.
+            if (style.blend && surface.w <= 0)
+                surface.w = -1;
             std::uint8_t state = 0;
             if constexpr (requires { packet.unchangedSurfaces; }) {
                 state = (enabled ? 4 : 0) | (style.castsShadow ? 8 : 0) | (style.castsShadowMap ? 16 : 0);

@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Reflect a floor through steam
+
+22 December 2026 · rendering P4.1 · `Quality::screenReflections`, `ReflectionPlane` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** Thin steam or smoke no longer wipes the reflection off a wet floor. Found in a street with steam over a drain, where a pale strip with hard edges followed the drain for 60 metres.
+
+**Cause.** Both reflection passes keep one surface for each pixel and treated a blended one as solid. The steam became a sheet in the mirrored view. Seen in front of the floor it also claimed the traced colour, which it was too rough to use.
+
+| [`kit-check --reflections`](../examples/kit-check/README.md#screen-space-reflections), limit 3% | Before | D3D12 | WebGPU |
+|---|---|---|---|
+| Floor behind a rough sheet at 30% opacity, against 70% of the reflection | No reflection | 0.13% off | 0.13% off |
+| The same sheet between the floor and the post, against the whole reflection | No reflection | 0.15% off | 0.15% off |
+| A sheet at 70% opacity there | Solid | Solid | Solid |
+| The other pictures of the suite against the build before | – | 299 identical | Pass, 11 parked checks |
+
+The 11 parked checks of the parallel camera still fail as before. The change adds no pass. Its cost was not timed.
+
+**Limits.** The mirrored view has no blending. A dim hologram or a faint pane below half opacity is now missing from the floor, where it was solid before.
+
 ## Keep a moving outline smooth
 
 22 December 2026 · rendering P1.4 · `TemporalScale` · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -28,7 +47,7 @@ The larger history beats the reference in all eight rows. The smaller history im
 | Outline limits at one sample | Pass | Pass, same values to 0.001 |
 | Frozen thin-detail limits missed, larger history | 233 before, 232 now | 232 now |
 | Frozen thin-detail limits missed, smaller history | 233 before, 228 now | Not run |
-| Base, fog, lobes and reflection suites against the build before | Identical pictures | Pass, or the same parked checks and the `--lobes` miss fixed in `c79e3c7`. Run together with the change that follows |
+| Base, fog, lobes and reflection suites against the build before | Identical pictures | Pass, or the same parked checks and the `--lobes` miss fixed in `c79e3c7`. Run together with the change above |
 
 **Cost.** `kit-check --temporal-cost` on D3D12, the resolve at 1080p in milliseconds. WebGPU was not timed.
 

@@ -1641,6 +1641,7 @@ struct Pipeline::Impl final : MapScene {
                 queue.WriteBuffer(mirrorFrame, 0, &mirrored, sizeof(mirrored));
             }
             auto surface = uniforms;
+            detail::enableReflections(surface, effects.screenReflections);
             surface.occlusion.y = -1.f;
             queue.WriteBuffer(surfaceFrame, 0, &surface, sizeof(surface));
             detail::enableReflections(uniforms, effects.screenReflections, packet.mirror.moving);
