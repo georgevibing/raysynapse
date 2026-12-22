@@ -241,6 +241,8 @@ The check passes when all of these hold with the sun map, with shadow pages and 
 - A fully dissolved object matches a hidden one, shadow included.
 - A shader that is loaded but not selected matches the stock surface.
 - Toon and dissolve change the image.
+- Holes cut through `s.alpha` and the material cutoff match holes cut with `discard`, shadow included.
+- A surface cut along noise, as hair is, shows the floor through every gap and never the clear colour.
 - The same text gives identical pixels through `Pipeline::setHud`, `Pipeline::present` and `Device::present`, also after new characters arrive and after the sheet overflows.
 
 ## Moving surfaces

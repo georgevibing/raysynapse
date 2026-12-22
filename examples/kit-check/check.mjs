@@ -49,7 +49,7 @@ import * as fog from './fog.mjs';
 import * as reflections from './reflect.mjs';
 import * as terrain from './terrain.mjs';
 
-const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'text', 'late', 'flood', 'after', 'feed', 'loading',
+const FRAMES = ['whole', 'half', 'gone', 'hidden', 'stock', 'toon', 'cut', 'cut-discard', 'strands', 'text', 'late', 'flood', 'after', 'feed', 'loading',
   'device'];
 const PANEL = [10, 10, 440, 310]; // Opaque HUD panel that holds the multilingual text.
 // The sun map, nested shadow pages and camera-fitted sun cascades.
@@ -523,6 +523,18 @@ function check(dir) {
     same('gone', 'hidden'); // Nothing left behind in the view or in any shadow.
     assert(differ('half', 'whole') > 5000 && differ('half', 'gone') > 2000, `${mode}: dissolve`);
     assert(differ('toon', 'stock') > 10000, `${mode}: toon`);
+    same('cut', 'cut-discard'); // Holes through alpha and the cutoff, or through a discard.
+    assert(differ('cut', 'stock') > 10000, `${mode}: holes`);
+    assert(differ('strands', 'stock') > 5000, `${mode}: strands`);
+    // The floor fills this box behind both objects. A pixel cut out of the colour but not out of the
+    // depth shows the clear colour there instead.
+    let empty = 0;
+    for (let y = 200; y < 330; ++y)
+      for (let x = 200; x < 760; ++x) {
+        const at = (y * 960 + x) * 4;
+        if ([0, 1, 2].every((c) => image.strands[at + c] === image.stock[c])) ++empty;
+      }
+    assert.equal(empty, 0, `${mode}: ${empty} pixels between the strands show nothing`);
     for (const other of ['late', 'after', 'feed', 'loading', 'device']) same('text', other, PANEL);
     // A present with no view, over a window that showed the scene: black, the default clear,
     // everywhere outside the HUD.

@@ -473,12 +473,23 @@ float2 stripArea(float2 shape,float2 gradient) {
 #ifdef CUT_DEPTH
 // The depth of an alpha tested draw, before psScene shades it. Read the tint and multiply as psScene
 // and readSurface do, so that both cut the same pixels, also at the edges of a multisampled triangle.
-void psCutDepth(Varying i) {
+// A host surface shader may lower the alpha, so it runs here too.
+void psCutDepth(Varying i
+#ifdef MATERIAL
+                ,bool front:SV_IsFrontFace
+#endif
+) {
     Instance a=instances[i.id];
     float4 tint=i.color;
     if(frame.reserved[3].w>0) tint=i.coveredTint;
+#ifdef MATERIAL
+    Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
+    hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
+    float alpha=s.base.a;
+#else
     float alpha=albedo.Sample(wrap,i.uv).a*tint.a*a.base.a;
     if(alpha<a.surface.w) discard;
+#endif
 #ifdef REFLECT
     // A mirrored view cuts what stands behind its plane, as psScene does.
     if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && alpha<.5))) discard;
@@ -487,8 +498,9 @@ void psCutDepth(Varying i) {
 #endif
 // Depth and stencil go before this program where the depth of alpha tested draws is already there.
 // Then only the front surface is shaded and the discard below cuts nothing new. It stays, because the
-// derivatives at the edge of a triangle depend on it.
-#if defined(CENTER_PAGES) && !defined(WEB) && !defined(MATERIAL) && !defined(LOBES) && !defined(SAMPLE_CUTOUTS)
+// derivatives at the edge of a triangle depend on it. EARLY_DEPTH marks a host surface shader without
+// a discard of its own. See engine_stage_material.
+#if defined(EARLY_DEPTH) || (defined(CENTER_PAGES) && !defined(WEB) && !defined(MATERIAL) && !defined(LOBES) && !defined(SAMPLE_CUTOUTS))
 [earlydepthstencil]
 #endif
 Result psScene(Varying i,bool front:SV_IsFrontFace

@@ -4,21 +4,53 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.5...HEAD)
 
+### Upgrade notes
+
+Rebuild the player, its shaders and its compiled models together. These defaults changed:
+
+- **The starter rebuilds fine detail at Medium and High.** Each level names its scale and history in `raster.hpp`. Write `Scale::off` in a row to keep the earlier picture. The engine default stays off.
+- **The starter reflects at High** when a material is glossy enough. Write `false` after `.01f` in the last row to turn it off.
+- **Medium has larger shadow pages**, 1024² in place of 512².
+- **Distant models on a Stage draw simpler versions** once you import them again. The error stays within half a pixel. Call `stage.detail(0)` to draw every triangle.
+- **Soft shadows on fitted sun cascades have a wider edge.** Choose `PageFilter::compact` or `PageFilter::hard` for the earlier one.
+- **Auto quality aims at 60 frames a second** and keeps watching during play. It used to accept a steady 40.
+- **`DiffuseLight` and `DiffuseTechnique` have a new last value, `probes`.** Add it to any `switch` over them.
+
 ### Added
 
+- [Rebuild fine detail over time](docs/lighting-motion.md) at native size, 67% or 50% per axis on both players. Thin lines hold steady while the camera moves. Read the active filter, scene size and history size after each draw. Choose the smaller history to save memory.
+- [Reflect floors and glass](docs/reflections.md). A mirrored floor draws the scene a second time through `Quality::reflectionPlanes`, also through thin smoke. Glass, metal and your own shaders share one reflection pass.
+- [Light a level from probes](docs/indirect-light.md) with `DiffuseLight::probes`. Coloured bounce light reaches the whole level, not only the nearest objects.
+- [Bake bounce light, sky shade and lamp shadows](docs/baked-light.md) into static meshes, and switch the baked light off together with its lamp.
+- [Keep characters on the ground in shade](docs/body-shade.md) with soft shade from capsules around their bodies.
+- [Traced contact shadows](docs/ambient-occlusion.md) under small things in probe light.
+- [Sharpen the finished picture](docs/finish.md#sharpen-the-picture) with `Finish::sharpen`.
+- [Simpler versions of distant models](docs/lod.md#models-on-a-stage), made at import and picked for each object by the Stage.
+- [Share one library of clips](docs/playback.md#one-library-of-clips-for-many-characters) between characters with the same skeleton.
+- [Shade pixels and update fields](docs/fields.md) with your own Slang programs. Experimental.
 - [raysynapse.com](https://raysynapse.com/) has a new landing page and restyled guides. The guides open on a [map](https://raysynapse.com/docs/) with five groups, the [API reference](docs/api/index.md) and every [recipe](docs/recipes/index.md) are pages you can read and search, and test logs moved to an [engineering record](website/guides/records.md) outside the sidebar. Every link now uses `https://raysynapse.com/`. The old address redirects.
 - The site is black and white and follows the system's light or dark setting. The tinted ground and the background gradients are gone.
 - Every feature guide has the same four sections after one opening paragraph: Turn it on, Cost, Limits and When it fails. How each technique works moved to one engineering page.
 - The landing page moves: a new world sweeps in, the Direct3D 12 and WebGPU frames part on a leaning line you can drag, the agent's command types itself and the three start commands copy with one press. Motion stops on request and the page works without its script.
 - Search engines and assistants get a canonical address, a description and structured data on every page, plus `sitemap.xml`, `robots.txt` and a Markdown copy of every guide beside `llms.txt`.
 - A [privacy page](website/guides/privacy.md): no cookies, no analytics and nothing loaded from another server. The site test checks every built page.
-- Try [temporal reconstruction](docs/lighting-motion.md) at native resolution, 67% or 50% per axis on both players. Read the active filter and scene size after each draw. The opt-in tracks posed vertices, rejects replaced surfaces and reports the selected history size for each view. Existing sampling and lighting defaults stay in place.
-- [Select output-sized or twice-resolution history](docs/lighting-motion.md) on either player. Scaled views can use ambient occlusion, screen reflections, fog tiles or atmosphere. The receiver cache was withdrawn after stationary lighting regressions. Thin detail remains experimental.
 - [Compare the AMD FSR 2.2.1 reference](examples/kit-check/README.md#amd-fsr-221-reference-on-windows) in an optional D3D12 test build.
 - [Replay a moving surface](examples/kit-check/README.md) against earlier CPU poses, or compare scaled images with a native pan, a still view and a moving light over a dark wall.
 
+### Changed
+
+- **Direct3D 12 draws the front surface only.** Hidden parts of a surface are skipped before their light is worked out. This includes [your own surface shaders](docs/shaders.md#cost) when they cut holes with `s.alpha` and not with `discard`.
+- **The browser draws the front surface only** on Apple and NVIDIA GPUs, reads fitted sun shadows with less work and runs shader loops without a hidden countdown. [Measurements](docs/progress.md).
+- Programs leave out light and shadow code that a frame does not use. Sun cascades leave out casters nobody can see. The GPU poses only the characters on screen.
+- The chosen quality level alone keeps its images and history in memory. A quality choice made inside the game is kept on Windows.
+
 ### Fixed
 
+- Layered terrain at 4x samples no longer has thin see-through lines along some triangle edges.
+- A mirrored floor keeps its reflection behind an object that stands through it.
+- What stands behind glass is smoothed like the rest of the picture.
+- Baked light on a moving object comes from one side in place of all sides.
+- No dark pixel remains beside a soft shadow, and no stain under a loose sleeve.
 - The *C++ package downloads* workflow runs when a release reaches `main`. vcpkg reads the list of versions from `main`, so the run started by publishing the release page could not find the new version.
 
 ## [0.1.0-alpha.5](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.5) · 2026-12-20

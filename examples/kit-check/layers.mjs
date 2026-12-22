@@ -57,7 +57,7 @@ export function contrast(img, mask, band) {
   return 1 - (path / paths) / (sand / sands);
 }
 
-export function check(dir, read, log) {
+export function check(dir, read, log, gaps) {
   const lines = [];
   const mask = (mode, frame) => readFileSync(join(dir, `terrain-${mode}-${frame}.mask`), 'utf8');
   for (const mode of LAYER_MODES) {
@@ -85,6 +85,11 @@ export function check(dir, read, log) {
         assert(d.worst <= SAME, `${mode} ${frame}: quadrant ${q} differs from its blend by ${d.worst} codes`);
         blend = Math.max(blend, d.worst);
       }
+    // At 4x samples a layer weight can pass zero at a triangle's edge. It must not cut the ground.
+    for (const frame of ['layers-solo', 'layers-blend']) {
+      const open = gaps(read(mode, frame));
+      assert.equal(open, 0, `${mode} ${frame}: the background shows through the ground at ${open} pixels`);
+    }
     let shown = 'level ' + Math.log2(levels('layers-blend'));
     if (mode === 'fixed') {
       const all = variants.map((f) => levels(f));

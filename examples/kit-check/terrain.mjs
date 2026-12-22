@@ -91,6 +91,18 @@ export function cracks(img) {
   }
   return { count, first };
 }
+// Clear-colour pixels between two ground pixels of their column.
+export function gaps(img) {
+  let count = 0;
+  for (let x = 0; x < W; ++x) {
+    let ground = false, open = 0;
+    for (let y = 0; y < H; ++y) {
+      if (magenta(img, y * W + x) >= MAGENTA) open += ground;
+      else { count += open; open = 0; ground = true; }
+    }
+  }
+  return count;
+}
 // Row where each column turns from sky to ground, with subpixel weight from the edge pixel.
 export function silhouette(img) {
   const sky = magenta(img, 0);
@@ -195,7 +207,7 @@ export function check(dir) {
   const target = differ(read(dir, 'fixed', 'target'), read(dir, 'fixed', 'shadow'));
   assert.equal(target.pixels, 0, `render target differs from the window by ${target.worst} codes`);
   let worst = 0, seam = 0, frames_ = 0;
-  lines.push(...layers.check(dir, (mode, frame) => read(dir, mode, frame), log));
+  lines.push(...layers.check(dir, (mode, frame) => read(dir, mode, frame), log, gaps));
   for (const name of frames('stage').filter((f) => !f.startsWith('valley'))) {
     const d = differ(read(dir, 'stage', name), read(dir, 'fixed', name));
     assert(d.pixels <= SEAM, `terrain on a Stage differs from the fixed scene at ${d.pixels} pixels in ${name}`);

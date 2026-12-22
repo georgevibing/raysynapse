@@ -131,7 +131,7 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
     D3D12_ROOT_PARAMETER draw{};
     draw.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    draw.Constants = {1, 0, 1};
+    draw.Constants = {1, 0, 2}; // The Draw block of mesh.slang.
     const auto srv = [](UINT binding) { return descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, binding); };
     const D3D12_DESCRIPTOR_RANGE atlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 1, 0};
     auto locals = srv(0);
@@ -230,8 +230,13 @@ struct TransportStates {
     struct Host {
         Sides light, opaque, blended, caster;
         std::optional<Sides> layers;
+        // A shader without a discard of its own tests depth before it runs. cutDepth and solidDepth
+        // write that depth first, as for the stock surfaces. shaded follows them, draws only at the same
+        // depth and cuts nothing.
+        std::optional<Sides> cutDepth, solidDepth;
+        Sides shaded;
         struct Plain {
-            Sides opaque, blended;
+            Sides opaque, blended, shaded;
         };
         std::optional<Plain> plain;
 
@@ -241,6 +246,9 @@ struct TransportStates {
             if (!reflecting && plain)
                 return blend ? plain->blended : plain->opaque;
             return blend ? blended : opaque;
+        }
+        const Sides& behindDepth(bool reflecting) const {
+            return !reflecting && plain ? plain->shaded : shaded;
         }
     };
     std::vector<Host> hosts;
@@ -491,6 +499,10 @@ struct TransportStates {
             }
             if (quality.layerInspection)
                 host.layers.emplace();
+            // engine_stage_material builds it for a shader that leaves discarding to the cutoff.
+            std::optional<Shader> holes;
+            if (const auto file = dir / (detail::materialProgram(name, "cut-depth") + ".dxil"); std::filesystem::exists(file))
+                holes.emplace(file), host.cutDepth.emplace(), host.solidDepth.emplace();
             for (size_t side = 0; side < 2; ++side) {
                 auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
                 desc.InputLayout = cameraLayout;
@@ -507,6 +519,24 @@ struct TransportStates {
                     idle.PS = unreflected->code();
                     host.plain->opaque[side] = build(ctx, idle);
                     host.plain->blended[side] = build(ctx, blend(idle));
+                    if (holes) {
+                        idle.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                        idle.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+                        host.plain->shaded[side] = build(ctx, idle);
+                    }
+                }
+                if (holes) {
+                    auto depth = desc;
+                    depth.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                    depth.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+                    host.shaded[side] = build(ctx, depth);
+                    depth.DepthStencilState = desc.DepthStencilState;
+                    depth.NumRenderTargets = 0;
+                    depth.RTVFormats[0] = depth.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
+                    depth.PS = holes->code();
+                    (*host.cutDepth)[side] = build(ctx, depth);
+                    depth.PS = {};
+                    (*host.solidDepth)[side] = build(ctx, depth);
                 }
                 if (host.layers)
                     (*host.layers)[side] = build(ctx, countLayers(desc));
@@ -1966,6 +1996,7 @@ struct Pipeline::Impl {
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
+        list.SetGraphicsRoot32BitConstant(DRAW, 0, 1); // Draw::cutDone.
         list.SetGraphicsRootConstantBufferView(FRAME, base);
         list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
         if (localData) {
@@ -1999,23 +2030,46 @@ struct Pipeline::Impl {
             drawWith(active, ids, pipelines, counts);
         };
         const bool custom = !states.hosts.empty();
-        // Depth of the stock draws that need it before their colour. Host surfaces keep one draw.
-        // sampleCutouts gives cut-outs their own program, which tests depth after it runs.
+        // sampleCutouts gives stock cut-outs their own program, which tests depth after it runs.
         const bool cutsFirst = states.cutDepth && !states.masked;
+        // Depth of the draws that need it before their colour. A mirrored view cuts what stands behind
+        // its plane, so there every draw goes first.
         const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false) {
-            if (!solids && !cutsFirst)
-                return;
             detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                 using Choice = const TransportStates::Sides*;
-                const Choice whole = !solids ? nullptr : mirror ? &*states.cutDepth : &*states.solidDepth;
-                if (shader < 0)
-                    detail::drawOpaque(run, packet.instances, whole,
-                                       std::optional<Choice>(cutsFirst ? &*states.cutDepth : nullptr),
-                                       [&](auto ids, Choice chosen) {
-                                           if (chosen)
-                                               draw(ids, *chosen);
-                                       });
+                const auto emit = [&](std::span<const unsigned> part, Choice whole, Choice cut) {
+                    detail::drawOpaque(part, packet.instances, whole, std::optional<Choice>(cut), [&](auto ids, Choice chosen) {
+                        if (chosen)
+                            draw(ids, *chosen);
+                    });
+                };
+                if (shader >= 0) {
+                    const auto& host = states.hosts[size_t(shader)];
+                    if (host.cutDepth)
+                        layered(list, active, run, shader, [&](auto part) {
+                            emit(part, mirror ? &*host.cutDepth : solids ? &*host.solidDepth : nullptr, &*host.cutDepth);
+                        });
+                } else if (states.paged) {
+                    const Choice whole = effects.jointFiltering ? nullptr : mirror ? &*states.cutDepth :
+                                         solids ? &*states.solidDepth : nullptr;
+                    emit(run, whole, cutsFirst ? &*states.cutDepth : nullptr);
+                }
             });
+        };
+        // The colour of a host surface, behind that depth where it went first.
+        const auto hostDraws = [&](std::span<const unsigned> ids, int shader, const TransportStates::Sides& once,
+                                   const TransportStates::Sides& shaded, bool whole, FrameStats::Pass* counts = nullptr) {
+            const bool first = states.hosts[size_t(shader)].cutDepth.has_value();
+            layered(list, active, ids, shader, [&](auto part) {
+                using Choice = const TransportStates::Sides*;
+                detail::drawOpaque(part, packet.instances, Choice(first && whole ? &shaded : &once),
+                                   first ? std::optional<Choice>(&shaded) : std::nullopt,
+                                   [&](auto some, Choice chosen) {
+                                       list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded, 1);
+                                       draw(some, *chosen, counts);
+                                   });
+            });
+            list.SetGraphicsRoot32BitConstant(DRAW, 0, 1);
         };
         if (shadowDepth) {
             if (!packet.changes.empty()) {
@@ -2127,13 +2181,11 @@ struct Pipeline::Impl {
             const auto capture = [&](const auto& visible, bool mirror = false) {
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
                 const bool clip = mirror && states.paged && !effects.jointFiltering;
-                depthFirst(visible, clip, clip);
+                depthFirst(visible, false, mirror);
                 detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
                                      [&](auto run, int shader) {
                     if (shader >= 0)
-                        layered(list, active, run, shader, [&](auto part) {
-                            draw(part, states.hosts[size_t(shader)].opaque);
-                        });
+                        hostDraws(run, shader, states.hosts[size_t(shader)].opaque, states.hosts[size_t(shader)].shaded, mirror);
                     else
                         detail::drawOpaque(run, packet.instances, clip ? states.paged->shaded : states.opaque,
                                            cutsFirst ? std::optional(states.paged->shaded) : states.masked,
@@ -2198,14 +2250,15 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
-        const bool whole = stock && !inspect && !effects.jointFiltering &&
+        const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
+        const bool whole = early && !inspect && !effects.jointFiltering &&
                            detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
                                              packet.temporal.width, packet.temporal.height);
         const bool cutFirst = stock && cutsFirst && !inspect;
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
-        if (stock && !inspect)
+        if (early && !inspect)
             depthFirst(opaqueDraws, whole);
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
@@ -2215,14 +2268,16 @@ struct Pipeline::Impl {
                 const auto& chosen = host.colour(reflecting, inspect, false);
                 if (shader == lobeProgram && needColour)
                     detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
-                else
+                else if (inspect)
                     layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
+                else
+                    hostDraws(run, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
                                [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
                                effects.jointFiltering ? &states.integrated.value() : nullptr,
-                               whole ? &stock->shaded : nullptr);
+                               whole && stock ? &stock->shaded : nullptr);
         });
         const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
             if (splitIndices)
@@ -2357,6 +2412,7 @@ struct Pipeline::Impl {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
             list.SetGraphicsRootSignature(states.mesh.Get());
+            list.SetGraphicsRoot32BitConstant(DRAW, 0, 1); // Draw::cutDone.
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());

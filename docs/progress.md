@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Skip hidden surfaces with your own shaders
+
+22 December 2026 · D3D12 camera pass · RTX 4090, Windows 11
+
+**Outcome.** A game whose materials use [its own surface shaders](shaders.md) now skips hidden surfaces on Direct3D 12 as [stock materials](#shade-only-what-shows-on-direct3d-12) do. In District with one such shader the camera pass takes 40% less GPU time at 1080p and 47% less at 4K. No call or setting changes. A shader that cuts holes with `discard` draws as before. Cut with `s.alpha` to get the gain.
+
+**Change.** The build looks for `discard` in a shader and in the files it includes. Without one the camera program tests depth before it runs. Surfaces with a cutoff first write their depth with a short program. [How it works](engineering/how-it-works.md#depth-before-colour-on-direct3d-12).
+
+**Method.** [District](../examples/district/README.md) with one surface shader that changes nothing on every material, before and after, taking turns. High, dusk, four runs of each, 540 frames a run after 60 warm ones. Median GPU ms of all frames:
+
+| | Camera pass before | After | Frame before | After |
+|---|---|---|---|---|
+| 1080p | 0.40 | 0.24 | 1.42 | 1.27 |
+| 4K | 0.62 | 0.33 | 1.64 | 1.34 |
+
+**Pictures.** All 16 [kit check](../examples/kit-check/README.md) modes ran with the debug layer silent. Of the frames that both builds draw, 16 change. All show layered terrain at 4× samples and change through the correction below. Frames with light probes vary between two runs of one build, as before.
+
+**Holes in layered terrain.** With 4× samples a triangle that covers only part of a pixel can read a vertex value a little beyond the triangle. The blend weight of a terrain layer went below zero there, and the alpha test took it for a hole. The ground showed thin see-through lines. Weights below zero now count as zero, on Direct3D 12 and in the browser. The older frames were wrong.
+
+**A cut that did not match itself.** In the first build the colour draw tested alpha a second time. Two programs round differently, so hair that is cut along noise lost a few pixels between them and showed dots of the background. The colour draw now takes every pixel at the depth that the first draw wrote and tests nothing again. A strand and a noise cut are part of the kit check.
+
+**Limits.** Lobes, thin features and shaders with `discard` keep the late test. Measured on one GPU.
+
 ## Look up fitted sun shadows with less work
 
 22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

@@ -97,6 +97,9 @@ engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard pa
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX OCCLUSION)
+engine_stage_material(kit-check NAME cut SOURCE cut.slang)
+engine_stage_material(kit-check NAME cut_discard SOURCE cut-discard.slang)
+engine_stage_material(kit-check NAME strands SOURCE strands.slang)
 engine_stage_terrain_layers(kit-check) # The terrain check's textured layers.
 engine_stage_skinning(kit-check) # The vertex check poses a bar on the GPU.
 if(KIT_CHECK_COST AND NOT EMSCRIPTEN)

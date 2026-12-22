@@ -48,8 +48,12 @@ MaterialSurface hostView(Surface s,Instance a) {
 void hostSurface(inout Surface s,inout Instance a,float3 position,float3 normal,float4 tangent,float2 uv,float4 color,bool front) {
     MaterialSurface m=hostView(s,a);
     materialSurface(hostInput(a,position,normal,uv,color,front),m);
-    if(m.alpha<a.surface.w) discard;
+    if(alphaCut(m.alpha,a)) discard;
     s.base=float4(max(m.color,0.),saturate(m.alpha));
+#ifdef EARLY_DEPTH
+    // The depth draw kept this pixel. An alpha below the cutoff here would read as an empty one.
+    if(command.cutDone!=0) s.base.a=max(s.base.a,a.surface.w);
+#endif
     s.n=unit(m.normal);
     // Anisotropic highlights follow the final normal, as in readSurface.
     float3 n=unit(normal);

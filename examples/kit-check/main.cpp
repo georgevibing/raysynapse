@@ -59,9 +59,9 @@ using namespace engine;
 namespace fs = std::filesystem;
 constexpr unsigned width = 960, height = 540;
 // In draw order. Names become file names.
-constexpr std::array frames{"whole", "half", "gone",  "hidden", "stock",    "toon",
+constexpr std::array frames{"whole", "half", "gone",  "hidden", "stock",    "toon", "cut", "cut-discard", "strands",
                             "text",  "late", "flood", "after",  "feed",  "loading", "device"};
-enum Frame { whole, half, gone, hidden, stock, toon, withText, late, flood, after, feed, loading, forward };
+enum Frame { whole, half, gone, hidden, stock, toon, cut, cutDiscard, strands, withText, late, flood, after, feed, loading, forward };
 
 std::vector<std::byte> read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
@@ -112,7 +112,8 @@ struct Check {
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
         fonts.fallback(font, fonts.add(read(root / "fonts/NotoSansCJK-sample.ttf")));
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
-        quality.shaders = {"toon", "dissolve", "wave"}; // The wave moves vertices but is never selected here.
+        // The wave moves vertices but is never selected here.
+        quality.shaders = {"toon", "dissolve", "wave", "cut", "cut_discard", "strands"};
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (pages) {
             // One spotlight from the side. Its cached pages must follow the parameters.
@@ -156,6 +157,10 @@ struct Check {
         }
         if (frame == toon)
             one.shader = two.shader = 0;
+        const bool holes = frame == cut || frame == cutDiscard || frame == strands;
+        if (holes)
+            one.shader = two.shader = frame == cut ? 3 : frame == cutDiscard ? 4 : 5;
+        one.cutoff = two.cutoff = holes ? .5f : 0;
         (void)fonts.beginFrame();
         hud.clear();
         if (frame >= feed)

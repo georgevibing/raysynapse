@@ -418,11 +418,13 @@ The form of a loop changes how a GPU compiler rounds the numbers around it, and 
 
 ### Depth before colour on Direct3D 12
 
-This covers the stock camera program with shadow pages. Host surface shaders, lobes and thin features draw as before.
+This covers the stock camera program with shadow pages and [your own surface shaders](../shaders.md). Lobes, thin features and a shader that uses `discard` draw as before.
 
 **Early depth.** HLSL has `[earlydepthstencil]`, which runs the depth test and the depth write before the pixel program even though it can `discard`. WGSL has no such attribute. The `discard` stays in the program, so the differences between neighbouring pixels stay the same and so does the picture.
 
 **Cut-outs.** With early depth a pixel writes its depth before the alpha test. A cut-out therefore draws its depth first, with a short program that holds only the alpha test. It reads the vertex colour as the camera program does, which with 4× samples is inside the covered part of the pixel. Then it shades against that depth and writes none. The order of the colour draws does not change.
+
+**Your own shaders.** The build reads the shader and every file it includes. Without a `discard` in them the shader gets early depth and a short depth program that runs `materialSurface` and the alpha test. A shader that does cut with `discard`, or that includes a file the build cannot find, keeps the late test. The colour draw then takes only pixels at the depth that was written and does not test alpha again. Two programs round differently, so a shader that cuts along noise would otherwise cut other pixels the second time and leave them empty.
 
 **Mirrored views.** The view for a [reflection plane](../reflections.md) cuts what stands behind the plane with the same `discard`. Its depth therefore goes first for every draw, cut at the plane by the same short program.
 

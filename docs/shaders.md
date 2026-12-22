@@ -51,7 +51,7 @@ With `shadowPages`, `engine_stage_material` compiles the soft filter. If you set
 
 ### What the functions receive
 
-`materialSurface` runs in the camera pass and in every shadow pass. Use `discard` or lower `s.alpha` below the material cutoff to cut both. `materialColor` runs in the camera pass after lighting and before fog. Return `lit` to keep the stock lighting.
+`materialSurface` runs in the camera pass and in every shadow pass. Lower `s.alpha` below the material cutoff or use `discard` to cut both. Prefer `s.alpha`: it is [faster on Direct3D 12](#cost). `materialColor` runs in the camera pass after lighting and before fog. Return `lit` to keep the stock lighting.
 
 | `MaterialInput` | Meaning |
 | --- | --- |
@@ -112,6 +112,7 @@ material.displacement = .25f; // In mesh units, like the function. Culling and s
 ## Cost
 
 - **Programs.** Every shader adds its own GPU programs. A save can exceed two seconds. A Pipeline without moving shaders keeps its stock programs and output.
+- **Holes.** On Direct3D 12 the GPU skips the hidden parts of a surface before your shader runs, unless its file or one it includes says `discard`. To keep this, cut holes with `s.alpha` and set `cutoff` on the material. [Measurements](progress.md#skip-hidden-surfaces-with-your-own-shaders).
 - **Shadow pages.** Cached shadow pages redraw when the parameters, material factors or map indices change. Maps replaced with `setMaterialMaps` redraw them too.
 - **Moving surfaces.** A moving draw runs the function twice in the camera pass and once in each shadow pass. While its time or parameters change, the shadow pages its padded bounds touch redraw every frame. Pages it cannot reach stay cached. A draw whose shader stays on the same time and parameters redraws nothing. In the starter, a wobbling robot redraws the pages around it, the same as a walking one.
 

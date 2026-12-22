@@ -67,9 +67,22 @@ bool lobeShadowCut(Instance a) {
 #endif
 
 #ifndef WEB
-struct Draw { uint id; };
+struct Draw {
+    uint id;
+    uint cutDone; // Not zero where a depth draw has cut the holes. See alphaCut.
+};
 ConstantBuffer<Draw> command : register(b1);
 #endif
+// The alpha test. With 4x samples a colour can leave its range at the edge of a triangle. Terrain keeps
+// a layer weight in alpha, so a value just below zero must not cut a surface without a cutoff.
+// A host surface may cut along noise, which two programs round differently. After a depth draw the
+// second must not cut again, or its pixel stays empty.
+bool alphaCut(float alpha,Instance a) {
+#ifdef EARLY_DEPTH
+    if(command.cutDone!=0) return false;
+#endif
+    return max(alpha,0.)<a.surface.w;
+}
 
 struct Varying {
     float4 clip : SV_Position;
@@ -203,7 +216,7 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     }
 #endif
 #ifndef SAMPLE_CUTOUTS
-    if(s.base.a<a.surface.w) discard;
+    if(alphaCut(s.base.a,a)) discard;
 #endif
     float3 n=unit(normal);
     float3 t=unit(tangent.xyz-n*dot(n,tangent.xyz));
