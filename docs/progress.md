@@ -2,6 +2,35 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Make the soft shadow edge cheaper
+
+22 December 2026 · Roadmap row 4 · Soft page filter · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** The same picture for less work. The filter kept the depth gap of 36 samples to use them twice. The second use needs only whether each one is lit, so it now keeps 36 bits.
+
+| Check, base `73db69e` | Result |
+|---|---|
+| Starter, 79 frames, and District at Medium and High, 65 frames each, D3D12 | No pixel differs |
+| Whole frame in the starter at 3840 × 2160, median GPU ms, four alternating runs | Low 1.36–2.03 → 1.19–1.28, Medium 1.91–1.95 → 1.75–1.77, High 2.59–2.64 → 2.36–2.41 |
+| Whole kit check in Chromium | Pass, with the edge widths and specks of the entry below |
+| [Feature pairs](../examples/kit-check/README.md#raster-options) and D3D12 debug layer | 33 allowed, 1 refused, 0 messages |
+
+**No gain shown.** District's wall time at 4K moved by more than the change between runs. Skipping the sun's lookup where a surface gets no sun was tried and dropped. It changed the starter by less than its noise and rounded a few pixels differently.
+
+**Next check.** Time it on the MacBook Air, where the [soft edge](#what-the-shadows-cost-before-the-next-stage) is a third to a half of the frame. No number from there exists yet.
+
+### Keep a quality choice made inside the game on Windows
+
+District's own check had not run on D3D12 since its Enter key began to change the shared preset. The Windows window applied its own setting again before each frame, so the choice was undone one frame later. The browser was not affected. The window now keeps what the game chose, or what it fell back to after a refusal.
+
+| `node examples/district/check.mjs`, Windows D3D12 | Before | Now |
+|---|---|---|
+| Quality changes in five laps, medium / low / high | 15 / 0 / 15 | 5 / 5 / 5, as scripted |
+| Exposure, streaming, storage and laps | Not reached | Pass, 7 explained frames over 33 ms |
+| GPU against CPU posing, pixels over one code in four frames, limit 8 | 1, 46, 2, 4 | 1, 46, 2, 4. **Not met** |
+
+The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came with the rebuilt detail there, before this change. The limit stays, so the check still stops at that line. The later rows ran with a temporary copy that allows 64.
+
 ## Keep characters on the ground in shade
 
 22 December 2026 · rendering P1.1, P2.4 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
