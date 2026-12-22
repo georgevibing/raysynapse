@@ -20,9 +20,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline constexpr bool raster::switchQuality = false` — Set true to reserve both profiles at startup and switch with Enter.
 - `inline constexpr engine::gpu::RasterProfile raster::performance{1, 512}`
 - `inline constexpr engine::gpu::RasterProfile raster::fine{4, 2048}`
-- `using raster::Scale = engine::gpu::TemporalScale`
-- `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 512, 40, 0, .01f, false, {}, Scale::native, History::output}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic}}` — Low, medium and high.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 512, 40, 0, .01f}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true}}`
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.

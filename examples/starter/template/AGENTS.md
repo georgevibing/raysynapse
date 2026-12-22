@@ -27,7 +27,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - [main.cpp](main.cpp) — game rules, camera, lighting, input handling and `Game::state(host::StateWriter&)` for custom state assertions.
 - [game.json](game.json) — player model, animation actions, sky, sun, scenery placement, material overrides and HUD text (validated strictly against [game.schema.json](game.schema.json)).
 - [moves.hpp](moves.hpp) — player animation graph (blend spaces, transitions, look-at).
-- [raster.hpp](raster.hpp) — prepared quality profiles, keys 4 to 6, light, frame effects and sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), rebuilt detail at Medium and High (`detail`, `history`, off with `Scale::off`), reflections on glossy surfaces at High (`reflections`, off with `false`), shadow map size and bloom.
+- [raster.hpp](raster.hpp) — prepared quality profiles, keys 4 to 6, light, frame effects and sun shadow cascades (`cascades`, `pageSize`, `sunDistance`), automatic exposure (`autoExposure`), volumetric fog (`fogTile`, `fogExtinction`, off by default), how a level builds up detail (`detail`, `history`), shadow map size and bloom.
 - `models/` — `.glb` files (player and scenery). Export walks in place; apply transforms in Blender.
 - `levels/` — `.glb` levels laid out in Blender; `"level"` in [game.json](game.json) picks one. Custom property `spawn` = `player` marks the start. See `docs/levels.md` in the renderer.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).

@@ -4,7 +4,7 @@ Keep fine edges steadier while the camera moves. An optional filter remembers fo
 
 ## Turn it on
 
-**Rebuilt detail is on at Medium and High.** The last two values of a row in `raster.hpp` choose it. Medium ends with `Scale::native, History::output` and High with `Scale::native, History::automatic`. To turn it off, write `Scale::off` in that row. To draw a smaller scene, write `Scale::percent67`. Low keeps the original image filter. The starter uses temporal antialiasing on every tier while you walk.
+The starter uses temporal antialiasing while you walk. Each level in `raster.hpp` also names its `detail` and `history`, the last two values of its row. End High with `false, {}, engine::gpu::TemporalScale::native, engine::gpu::TemporalHistory::automatic}` to rebuild detail on both players, or use `percent67` to draw a smaller scene. Rebuild and select High. Leave the two values out, or write `TemporalScale::off`, to return to the original image filter.
 
 Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR.
 

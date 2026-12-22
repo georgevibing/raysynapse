@@ -1,22 +1,22 @@
 # Choose your features
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure, plain materials and no bloom. All tiers keep temporal sampling. Medium and High also rebuild fine detail from earlier frames. Thin detail can still flash.
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure, plain materials and no bloom. All tiers keep temporal sampling. Thin detail can still flash.
 
 ## Change one setting
 
-In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` is High: `{2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
+In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` starts as `{2048, .15f, true, 4, 1024, 80, 0, .01f}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
 
 ### [Fog](fog.md)
 
-**Fog is off** because beams broaden during a pan. In `raster.hpp` change the `0` before `.01f` in the High row of `levels` to `8`. Use `16` for cheaper, wider cells. The `.01f` is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
+**Fog is off** because beams broaden during a pan. In `raster.hpp` replace the last High entry in `levels` with `{2048, .15f, true, 4, 1024, 80, 8, .01f}`. Use `16` instead of `8` for cheaper, wider cells. The last number is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
 
 ### [Ambient occlusion](ambient-occlusion.md)
 
-**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
+**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` replace High with `{2048, .15f, true, 4, 1024, 80, 0, .01f, false, {.enabled = true, .quality = engine::gpu::OcclusionQuality::high}}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
 
 ### [Screen-space reflections](reflections.md)
 
-**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
+**Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip them because they cost another surface draw. To turn them off, end High in `raster.hpp` with `.01f, false}`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.
 
 ### [Indirect light](indirect-light.md)
 
@@ -36,7 +36,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### More samples and alternate profiles
 
-**Rebuilt detail is on at Medium and High.** The last two values of a row in `raster.hpp` choose it. Medium ends with `Scale::native, History::output` and High with `Scale::native, History::automatic`. To turn it off, write `Scale::off` in that row. To draw a smaller scene, write `Scale::percent67`. Low keeps the original image filter. The starter uses temporal antialiasing on every tier while you walk.
+The starter uses temporal antialiasing while you walk. Each level in `raster.hpp` also names its `detail` and `history`, the last two values of its row. End High with `false, {}, engine::gpu::TemporalScale::native, engine::gpu::TemporalHistory::automatic}` to rebuild detail on both players, or use `percent67` to draw a smaller scene. Rebuild and select High. Leave the two values out, or write `TemporalScale::off`, to return to the original image filter.
 
 The [starter check](../examples/starter/README.md#check-the-combined-effects) shows how to combine a 67% scene with ambient occlusion, screen reflections and fog. In the captured state, `rendering.temporal` reports `supersampled` when the larger history fits or `shared` when only output-sized history fits.
 
@@ -90,7 +90,7 @@ For options that exclude `alternateRaster` or custom shaders, leave `switchQuali
 
 ## Cost
 
-Histories, reflection images and shadow pages follow the chosen tier. Fog, occlusion and glass reserve theirs on every tier, so an effect at High can keep memory allocated on Low. Read [measurements and restrictions](features.md) before combining settings.
+Prepared tiers share resources. Reserving an effect on any tier can keep memory allocated on Low. Read [measurements and restrictions](features.md) before combining settings.
 
 ## Limits
 
