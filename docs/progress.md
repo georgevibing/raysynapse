@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the reflection behind what stands through the floor
+
+22 December 2026 · Direct3D 12 reflection planes with shadow pages · RTX 4090, Windows 11
+
+**Outcome.** A mirrored floor shows the whole reflection again. Since [Shade only what shows](#shade-only-what-shows-on-direct3d-12), an object that stands through a [reflection plane](reflections.md), or a floor with a thickness, could hide the reflection of what stands behind it. The browser was not affected.
+
+**Cause.** The mirrored view cuts what is behind the plane with `discard`. With early depth the cut pixels still left their depth. The kit check only used reflection planes without shadow pages, whose program has no early depth, so it did not catch this.
+
+**Change.** The mirrored view now writes its depth first, cut at the plane. [How it works](engineering/how-it-works.md#depth-before-colour-on-direct3d-12).
+
+**Check.** Four new shots in the reflections [kit check](../examples/kit-check/README.md) use shadow pages. A post through the floor stands before the mirrored post:
+
+| Reflected radiance, 0.551 expected | Value |
+|---|---|
+| Before the fix | 0.000 |
+| After the fix | 0.550 |
+
+All shots with shadow pages now match the same shots without them exactly. The other verdicts did not change, including the 11 known failures. In the default mode and those for lobes, contact shade, fog and body shade all 5,620 frames are identical, as are the 303 older reflection shots. The debug layer is silent.
+
 ## Draw simpler versions of distant models
 
 22 December 2026 · Model import and Stage, measured in the browser · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

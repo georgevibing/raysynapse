@@ -215,6 +215,7 @@ struct TransportStates {
     std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
     // The stock camera program with shadow pages tests depth before it runs, so alpha tested draws
     // write theirs first with cutDepth. solidDepth does the same for the rest, where that pays.
+    // In a mirrored view cutDepth writes the depth of every draw, cut at the plane.
     std::optional<Sides> cutDepth, solidDepth;
     struct Camera {
         Sides opaque, shaded; // shaded follows a depth draw and writes none.
@@ -352,8 +353,7 @@ struct TransportStates {
         const bool early = pages && !quality.directionalRefinement;
         std::optional<Shader> cut, few;
         if (early) {
-            if (!masked)
-                cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
+            cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
             solidDepth.emplace();
             paged.emplace();
             if (const auto file = dir / ("bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
@@ -378,10 +378,8 @@ struct TransportStates {
                 depth.RTVFormats[0] = depth.RTVFormats[1] = DXGI_FORMAT_UNKNOWN;
                 depth.PS = {};
                 (*solidDepth)[side] = build(ctx, depth);
-                if (cut) {
-                    depth.PS = cut->code();
-                    (*cutDepth)[side] = build(ctx, depth);
-                }
+                depth.PS = cut->code();
+                (*cutDepth)[side] = build(ctx, depth);
                 auto shade = desc;
                 shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
                 paged->opaque[side] = opaque[side];
@@ -2002,15 +2000,17 @@ struct Pipeline::Impl {
         };
         const bool custom = !states.hosts.empty();
         // Depth of the stock draws that need it before their colour. Host surfaces keep one draw.
-        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids) {
-            if (!solids && !states.cutDepth)
+        // sampleCutouts gives cut-outs their own program, which tests depth after it runs.
+        const bool cutsFirst = states.cutDepth && !states.masked;
+        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false) {
+            if (!solids && !cutsFirst)
                 return;
             detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                 using Choice = const TransportStates::Sides*;
-                const Choice whole = solids ? &*states.solidDepth : nullptr;
+                const Choice whole = !solids ? nullptr : mirror ? &*states.cutDepth : &*states.solidDepth;
                 if (shader < 0)
                     detail::drawOpaque(run, packet.instances, whole,
-                                       std::optional<Choice>(states.cutDepth ? &*states.cutDepth : nullptr),
+                                       std::optional<Choice>(cutsFirst ? &*states.cutDepth : nullptr),
                                        [&](auto ids, Choice chosen) {
                                            if (chosen)
                                                draw(ids, *chosen);
@@ -2124,8 +2124,10 @@ struct Pipeline::Impl {
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
-            const auto capture = [&](const auto& visible) {
-                depthFirst(visible, false);
+            const auto capture = [&](const auto& visible, bool mirror = false) {
+                // What the plane cuts must not leave its depth, or it hides the reflection behind it.
+                const bool clip = mirror && states.paged && !effects.jointFiltering;
+                depthFirst(visible, clip, clip);
                 detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
                                      [&](auto run, int shader) {
                     if (shader >= 0)
@@ -2133,8 +2135,8 @@ struct Pipeline::Impl {
                             draw(part, states.hosts[size_t(shader)].opaque);
                         });
                     else
-                        detail::drawOpaque(run, packet.instances, states.opaque,
-                                           states.cutDepth ? std::optional(states.paged->shaded) : states.masked,
+                        detail::drawOpaque(run, packet.instances, clip ? states.paged->shaded : states.opaque,
+                                           cutsFirst ? std::optional(states.paged->shaded) : states.masked,
                                            [&](auto ids, const auto& psos) { draw(ids, psos); },
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
@@ -2157,7 +2159,7 @@ struct Pipeline::Impl {
                     FRAME, address + ReflectionPass::STRIDE);
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                 targetMirror.begin(list, reverse);
-                capture(packet.mirrorDraws);
+                capture(packet.mirrorDraws, true);
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
@@ -2199,7 +2201,7 @@ struct Pipeline::Impl {
         const bool whole = stock && !inspect && !effects.jointFiltering &&
                            detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
                                              packet.temporal.width, packet.temporal.height);
-        const bool cutFirst = stock && states.cutDepth && !inspect;
+        const bool cutFirst = stock && cutsFirst && !inspect;
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;

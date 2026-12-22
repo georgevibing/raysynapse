@@ -83,7 +83,7 @@ constexpr float ballRadius = .3f, ballStep = .04f; // Metres per frame: 2.4 m/s 
 constexpr unsigned ballFrames = 40;
 
 struct Check {
-    enum Config { plain, env, msaa, fogged, off, room, lamp, cutout, integrated, motion, compact, hard, refine, plane, plane4, planeEnv, planeSide, partial, clipped, forced, through, configs };
+    enum Config { plain, env, msaa, fogged, off, room, lamp, cutout, integrated, motion, compact, hard, refine, plane, plane4, planePages, planeEnv, planeSide, partial, clipped, forced, through, configs };
     struct Shot {
         std::string name;
         Config config;
@@ -238,7 +238,7 @@ struct Check {
         }
         if (config == msaa || config == cutout)
             q.sceneSamples = 4;
-        if (config == compact || config == hard || config == refine)
+        if (config == compact || config == hard || config == refine || config == planePages)
             q.shadowPages = 4;
         q.pageFilter = config == compact ? gpu::PageFilter::compact :
                        config == hard ? gpu::PageFilter::hard : gpu::PageFilter::soft;
@@ -1025,9 +1025,9 @@ inline void Check::makeShots() {
         const auto middle = floorPoint(view(), .5f * postHeight);
         const auto colour = postColour.y * gpu::detail::reflectionWeight(
             floorBase, .072f, cosine(view(), middle)).y;
-        const auto smoke = [&](const std::string& name, bool dense, bool behind, float strength) {
+        const auto smoke = [&](const std::string& name, bool dense, bool behind, float strength, Config config = plane) {
             const glm::vec3 place{0, 1, behind ? .5f * (middle.z + postHalf) : 4.f};
-            add(name, plane, [=](Check& c) {
+            add(name, config, [=](Check& c) {
                 const auto sheet = dense ? c.soot : c.haze;
                 c.place(sheet, place);
                 c.show({c.mirror, c.post, sheet});
@@ -1048,6 +1048,11 @@ inline void Check::makeShots() {
         value("plane-smoke-half", .7f * colour, true);
         value("plane-haze", colour, false);
         value("plane-soot", colour, true);
+        // The same with shadow pages, whose camera program tests depth early on Direct3D 12.
+        smoke("plane-pages-smoke", false, false, 1, planePages);
+        smoke("plane-pages-haze", false, true, 1, planePages);
+        value("plane-pages-smoke", .7f * colour, false);
+        value("plane-pages-haze", colour, false);
         record(R"({"kind":"most","check":"plane-soot","shot":"plane-soot","px":)" + px(pixel(view(), middle)) +
                R"(,"maximum":)" + num(.02f * colour) + R"(,"control":false})");
     }
@@ -1094,6 +1099,31 @@ inline void Check::makeShots() {
         record(R"({"kind":"pixels","check":"plane-fallback","shot":")" + std::string(name) +
                R"(","other":"mirror","rows":[0,540],"maximum":0,"control":false})");
     record(R"({"kind":"pixels","check":"plane-clip","shot":"plane-under","other":"plane-clear","rows":[0,540],"maximum":0,"control":false})");
+    // A post through the floor. The mirrored view cuts what is under the plane, which must not hide
+    // the reflection of what stands behind it.
+    for (const bool under : {false, true})
+        add(under ? "plane-pages-under" : "plane-pages", planePages, [=](Check& c) {
+            if (under) {
+                c.place(c.mirrored, {0, .05f - .5f * postHeight, 4});
+                c.show({c.mirror, c.post, c.mirrored});
+            } else {
+                c.show({c.mirror, c.post});
+            }
+            c.settleView(single(view()), effects(true));
+            c.place(c.mirrored, {0, -.5f * postHeight, 0});
+        });
+    add("plane-pages-clear", planePages, [](Check& c) {
+        c.show({c.mirror});
+        c.settleView(single(view()), effects(true));
+    });
+    for (const std::string name : {"plane-pages", "plane-pages-under", "plane-pages-clear"}) {
+        const auto middle = floorPoint(view(), .5f * postHeight);
+        const auto colour = postColour.y * gpu::detail::reflectionWeight(
+            floorBase, .072f, cosine(view(), middle)).y;
+        record(R"({"kind":"value","check":"plane-through-floor","shot":")" + name + R"(","px":)" +
+               px(pixel(view(), middle)) + R"(,"expected":)" + num(colour) + R"(,"tolerance":0.03,"control":)" +
+               flag(name == "plane-pages-clear") + "}");
+    }
     record(R"({"kind":"pixels","check":"plane-clip","shot":"plane-mirror","other":"plane-clear","rows":[0,540],"maximum":0,"control":true})");
 #endif
 

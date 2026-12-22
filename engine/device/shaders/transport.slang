@@ -477,7 +477,12 @@ void psCutDepth(Varying i) {
     Instance a=instances[i.id];
     float4 tint=i.color;
     if(frame.reserved[3].w>0) tint=i.coveredTint;
-    if(albedo.Sample(wrap,i.uv).a*tint.a*a.base.a<a.surface.w) discard;
+    float alpha=albedo.Sample(wrap,i.uv).a*tint.a*a.base.a;
+    if(alpha<a.surface.w) discard;
+#ifdef REFLECT
+    // A mirrored view cuts what stands behind its plane, as psScene does.
+    if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && alpha<.5))) discard;
+#endif
 }
 #endif
 // Depth and stencil go before this program where the depth of alpha tested draws is already there.

@@ -409,6 +409,8 @@ This covers the stock camera program with shadow pages. Host surface shaders, lo
 
 **Cut-outs.** With early depth a pixel writes its depth before the alpha test. A cut-out therefore draws its depth first, with a short program that holds only the alpha test. It reads the vertex colour as the camera program does, which with 4× samples is inside the covered part of the pixel. Then it shades against that depth and writes none. The order of the colour draws does not change.
 
+**Mirrored views.** The view for a [reflection plane](../reflections.md) cuts what stands behind the plane with the same `discard`. Its depth therefore goes first for every draw, cut at the plane by the same short program.
+
 **Solid surfaces** draw once, or depth first where that pays. Each frame the Pipeline counts the triangles of the visible opaque draws. Below three triangles for four pixels it draws their depth alone first. More pixels favour the extra draw and more triangles count against it. On an RTX 4090 the two were even at about one triangle a pixel. Both ways give the same picture, so the choice may change from frame to frame.
 
 **The bare program.** Code behind a branch that is never taken still takes registers from every pixel. Direct3D 12 has no pipeline constants, so each of these camera programs has a second version with the prefix `bare-`. It has no body shade and no shadow lookup for lamps or the built-in point light. A frame uses it when no lamp and no point light has shadow pages and no body shades. Both versions are ready at the start. A player staged without the `bare-` file keeps the full program.
