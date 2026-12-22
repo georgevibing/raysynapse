@@ -360,6 +360,20 @@ Guide: [Give a mesh a material](../meshes.md). See also the [implementation note
 
 **Exposure and bloom.** The scene stores colour at the view's pre-exposure (see [exposure](../exposure.md)), and the scene copy holds the same values, so glass adds what is behind it without exposing it again. Glass shows the scene behind it at the same brightness as the uncovered scene at every exposure, with automatic exposure and with HDR output; kit-check checks gains of 0.5, 1 and 2 against the CPU, and glass that skipped the gain misses by 25 to 32 codes. The [bloom pyramid](../finish.md#bloom-pyramid) reads the resolved image after the transmissive and blended surfaces. Glass and sheen add no light that is not in the scene or the sun: transmission passes at most the copied scene, and sheen peaks below the stock specular highlight. The pyramid has no firefly filter, so a bright refracted highlight spreads as the same highlight would without glass.
 
+### Depth before colour in the browser
+
+A tile-based GPU, such as the one in an Apple computer, can find the front surface of each pixel first and shade only that one. A `discard` anywhere in the pixel program turns this off, even in a branch that is never taken, and every hidden surface is shaded. The camera program has several.
+
+On an Apple GPU the WebGPU Pipeline therefore draws the opaque surfaces that use the stock program and have no alpha cutoff twice. The first draw writes their depth alone. The second shades with the usual program, tests against that depth and writes none. Cut-outs, host surface shaders, lobes and thin features draw once and are hidden by the depth in front of them. `FrameStats` does not count the first draw. Other GPUs draw once, because a second pass over the triangles may cost them more than it saves. That is not measured.
+
+**Why not a program without `discard`.** It is faster still, but it changes the picture. The shadow lookup takes the direction of a triangle from the difference between neighbouring pixels. Without a `discard` those differences change at triangle edges when the scene has one sample, and kit-check's `--receiver` counts more dark specks: 126 instead of 5 with soft cascades. A WebGPU pipeline constant does not remove a `discard` either.
+
+**Body shade.** Code behind a branch that is never taken still takes registers from every pixel. The body shade code sits behind pipeline constant 13. The Pipeline prepares both versions at the start and picks one per frame by whether the list has a body, so the first character causes no wait.
+
+**Shadow pages.** A stock caster without an alpha cutoff has no pixel stage.
+
+Direct3D 12 draws as before. [Measurements](../progress.md#shade-only-the-front-surface-in-the-browser).
+
 ## Your own shaders
 
 Guide: [Write your own surface shader](../shaders.md).

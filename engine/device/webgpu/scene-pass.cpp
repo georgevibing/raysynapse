@@ -182,7 +182,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                                   .attributeCount = std::size(widths), .attributes = widths};
     const bool post = program.fullscreen;
     DepthStencilState depth{.format = DEPTH,
-                            .depthWriteEnabled = !transparent,
+                            .depthWriteEnabled = !transparent && !program.afterDepth,
                             .depthCompare = program.reversed ? CompareFunction::GreaterEqual
                                                              : CompareFunction::LessEqual};
     if (program.countLayers) {
@@ -209,6 +209,10 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         throw std::invalid_argument("Too many color attachments");
     for (size_t i = 0; i < program.colors.size(); ++i) {
         colors[i].format = program.colors[i];
+        if (program.depthFirst) {
+            colors[i].writeMask = ColorWriteMask::None;
+            continue;
+        }
         if (program.countLayers) {
             colors[i].writeMask = i == 0 ? ColorWriteMask::Red : ColorWriteMask::None;
             if (i == 0)
@@ -228,10 +232,17 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
     // changing shader packaging, the pipeline count or the draw loop.
     const ConstantEntry emitter{.key = "12", .value = 1.0};
     const auto* constants = transparent && program.emitterPass ? &emitter : nullptr;
+    // Matches body-shade.slang, which only the fragment stage has.
+    std::array<ConstantEntry, 2> pixel;
+    size_t pixelCount = 0;
+    if (constants)
+        pixel[pixelCount++] = emitter;
+    if (program.noBodies)
+        pixel[pixelCount++] = {.key = "13", .value = 0.0};
     const FragmentState fragment{.module = program.fragment,
                                  .entryPoint = program.ps,
-                                 .constantCount = constants ? 1u : 0u,
-                                 .constants = constants,
+                                 .constantCount = pixelCount,
+                                 .constants = pixelCount ? pixel.data() : nullptr,
                                  .targetCount = program.colors.size(),
                                  .targets = program.colors.empty() ? nullptr : colors.data()};
     RenderPipelineDescriptor desc{
@@ -247,7 +258,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
         .depthStencil = post ? nullptr : &depth,
         .multisample = {.count = program.samples, .mask = program.mask},
-        .fragment = &fragment};
+        .fragment = program.fragment ? &fragment : nullptr}; // Depth alone without one.
     if (!later)
         return gpu.CreateRenderPipeline(&desc);
     gpu.CreateRenderPipelineAsync(
@@ -270,7 +281,9 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
                       program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
-                      program.emitterPass, program.thin, program.splitCoverage, program.bakedLight},
+                      program.emitterPass, program.thin, program.splitCoverage, program.depthFirst,
+                      program.afterDepth, program.noBodies,
+                      program.bakedLight},
                      transparent, bothSides, lines);
     };
     ++*pending;

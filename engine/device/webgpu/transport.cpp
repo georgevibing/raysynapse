@@ -73,6 +73,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<wgpu::BindGroup> pageGroups;
     std::vector<detail::PageFrame> transforms;
     Sides casters;
+    Sides solidCasters; // Depth alone, for casters without an alpha cutoff.
     bool hasEnvironment = false, reverse = false;
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
@@ -139,10 +140,14 @@ struct Pipeline::Impl final : MapScene {
         wgpu::BindGroupLayout postLayout;
         Prepared post, postLinear; // postLinear feeds the output pass.
         Sides solids, blends, support;
+        std::optional<Sides> depth;                // Depth alone of solids without an alpha cutoff.
+        std::optional<Sides> bare;                 // solids for a frame without bodies.
+        std::array<std::optional<Sides>, 2> front; // Shades them after that: without bodies, then with.
         std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
         Prepared composite, compositeLinear;
         struct Surface {
             Sides opaque, blended;
+            std::optional<Sides> bare;
         };
         std::vector<Surface> surfaces;
     };
@@ -606,7 +611,36 @@ struct Pipeline::Impl final : MapScene {
             auto opaque = program;
             opaque.samples = view.samples;
             view.solids = pipelines(opaque);
+            opaque.noBodies = true;
+            if (quality.photometric)
+                view.bare = pipelines(opaque);
         });
+        // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
+        // Their depth goes first, so that only the front one is shaded. Measured on Apple GPUs.
+        // Elsewhere the second pass over the triangles may cost more than it saves.
+        wgpu::AdapterInfo info;
+        gpu.GetAdapterInfo(&info);
+        if (quality.photometric && !quality.differentialMotion && std::string_view(info.vendor) == "apple") {
+            wgpu::ShaderSourceWGSL source;
+            source.code = "@fragment fn psDepth() {}";
+            const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
+            const auto depthPixel = gpu.CreateShaderModule(&desc);
+            prepare([&](Camera& view) {
+                Program first{shaders, vs, depthPixel, outputs, "vsScene", "psDepth"};
+                first.bakedLight = bakedLight;
+                first.samples = view.samples;
+                first.reversed = reverse;
+                first.depthFirst = true;
+                view.depth = pipelines(first);
+                auto after = program;
+                after.samples = view.samples;
+                after.afterDepth = true;
+                for (const bool bodies : {false, true}) {
+                    after.noBodies = !bodies;
+                    view.front[bodies] = pipelines(after);
+                }
+            });
+        }
         if (widths) {
             const auto shaderModule = load(bakedLight                   ? "baked-physical-thin-vs"
                                           : quality.differentialMotion ? "physical-thin-motion-vs"
@@ -701,6 +735,9 @@ struct Pipeline::Impl final : MapScene {
                 auto material = colour;
                 material.samples = view.samples;
                 states.opaque = pipelines(material);
+                material.noBodies = true;
+                states.bare = pipelines(material);
+                material.noBodies = false;
                 material.emitterPass = true; // Host shaders are always photometric.
                 states.blended = pipelines(material, true);
             });
@@ -952,6 +989,10 @@ struct Pipeline::Impl final : MapScene {
         Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
         program.reversed = true;
         casters = pipelines(program);
+        const wgpu::ShaderModule none;
+        Program whole{pageLayout, vs, none, {}, "vsPage"};
+        whole.reversed = true;
+        solidCasters = pipelines(whole);
     }
 
     void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed, float time, int lobes) {
@@ -977,7 +1018,13 @@ struct Pipeline::Impl final : MapScene {
             pass.SetViewport(0, 0, side, side, 0, 1);
             pass.SetBindGroup(0, pageGroups[index++]);
             detail::splitShaders(page.draws, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
-                draw(pass, ids, shader < 0 ? casters : hosts[size_t(shader)].caster);
+                if (shader >= 0)
+                    draw(pass, ids, hosts[size_t(shader)].caster);
+                else
+                    detail::drawOpaque(
+                        ids, packet.instances, casters, std::optional<Sides>{},
+                        [&](auto run, const Sides& states) { draw(pass, run, states); }, nullptr,
+                        &solidCasters);
             });
             pass.End();
         }
@@ -1817,7 +1864,12 @@ struct Pipeline::Impl final : MapScene {
         const bool needColour = !effects.disableLobes && images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
         const bool inspect = effects.finish.debug == Finish::layers;
-        const auto& solid = inspect ? layers.value() : camera.solids;
+        // Most frames of most games have no body in the list. Their pipelines leave that code out.
+        const bool bodies = packet.shadeOffset > 0;
+        const auto plain = [&](const auto& states, const Sides& general) -> const Sides& {
+            return !bodies && states.bare ? *states.bare : general;
+        };
+        const auto& solid = inspect ? layers.value() : plain(camera, camera.solids);
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
@@ -1855,11 +1907,26 @@ struct Pipeline::Impl final : MapScene {
                  if (packet.temporal.scale != TemporalScale::off)
                      cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                  const auto& cutouts = inspect ? maskedLayers : masked;
-                 detail::splitShaders(thin.partition(packet.opaque, inspect, scene), scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                 const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
+                 const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering;
+                 if (depthFirst)
+                     detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                         if (shader >= 0) // May cut holes. The depth in front of it still hides it.
+                             return;
+                         const Sides *skip = nullptr, *first = &*camera.depth;
+                         detail::drawOpaque(run, packet.instances, skip, std::optional<const Sides*>{},
+                                            [&](auto ids, const Sides* states) {
+                                                if (states)
+                                                    draw(cmds, ids, *states);
+                                            },
+                                            nullptr, &first);
+                     });
+                 detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
                          const auto& chosen =
-                             inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque;
+                             inspect ? hosts[index].layers.value()
+                                     : plain(camera.surfaces[index], camera.surfaces[index].opaque);
                          if (shader == lobeProgram && needColour)
                              detail::holdTransmissive(run, scene, held, [&](auto ids) {
                                  draw(cmds, ids, chosen, nullptr, opaqueStats, true);
@@ -1871,7 +1938,8 @@ struct Pipeline::Impl final : MapScene {
                      detail::drawOpaque(
                          run, packet.instances, solid, cutouts,
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
-                         effects.jointFiltering ? &integrated.value() : nullptr);
+                         effects.jointFiltering ? &integrated.value() : nullptr,
+                         depthFirst ? &*camera.front[bodies] : nullptr);
                  });
                  if (!thin.remainders.empty())
                      draw(cmds, thin.remainders, solid, nullptr, opaqueStats, false, thin.background, &splitIndices);

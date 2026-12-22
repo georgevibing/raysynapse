@@ -1148,7 +1148,7 @@ void opaqueRuns() {
     instances[2].surface.w = .5f;
     const std::optional<unsigned> masked{1u};
     const auto check = [&](std::optional<unsigned> enabled, std::array<unsigned, 5> expected, size_t runCount,
-                           const unsigned* joint = nullptr) {
+                           const unsigned* joint = nullptr, const unsigned* uncut = nullptr) {
         size_t cursor = 0, runs = 0;
         gpu::detail::drawOpaque(
             ids, instances, 0u, enabled,
@@ -1160,7 +1160,7 @@ void opaqueRuns() {
                     require(expected[cursor++] == state, "Wrong scene pipeline for resolved cutoff");
                 ++runs;
             },
-            joint);
+            joint, uncut);
         require(cursor == ids.size() && runs == runCount, "Unexpected opaque run count");
     };
     check(std::nullopt, {0, 0, 0, 0, 0}, 1);
@@ -1168,6 +1168,11 @@ void opaqueRuns() {
     constexpr unsigned joint = 2;
     check(masked, {2, 1, 1, 2, 1}, 4, &joint);
     check(std::nullopt, {2, 0, 0, 2, 0}, 4, &joint);
+    // States for draws without a cutoff never draw one with it. Joint filtering goes first.
+    constexpr unsigned whole = 3;
+    check(masked, {3, 1, 1, 3, 1}, 4, nullptr, &whole);
+    check(std::nullopt, {3, 0, 0, 3, 0}, 4, nullptr, &whole);
+    check(masked, {2, 1, 1, 2, 1}, 4, &joint, &whole);
     // A live policy edit can remove and add masks without changing topology.
     instances[1].surface.w = 0;
     instances[0].surface.w = .01f;

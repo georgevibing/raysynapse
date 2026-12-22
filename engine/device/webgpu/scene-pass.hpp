@@ -81,6 +81,9 @@ struct Program {
     bool emitterPass = false;
     bool thin = false;
     bool splitCoverage = false;
+    bool depthFirst = false; // Writes depth alone, in a pass with colour targets.
+    bool afterDepth = false; // Shades what depthFirst left in front. Writes no depth.
+    bool noBodies = false;   // Leaves the body shade code out. For frames without a body.
     bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
 };
 

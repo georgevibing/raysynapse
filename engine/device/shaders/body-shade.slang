@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Soft shade behind characters. Included by lights.slang, whose buffer holds the list from word
 // frame.direction.w on, 0 for none. Layout and formulas: engine/render/body-shade.hpp.
+// A camera pipeline turns this off for frames without bodies. A branch that is never taken is not
+// enough: the code behind it still takes registers from every pixel.
+#ifdef WEB
+[[vk::constant_id(13)]] const bool bodyPass = true;
+#else
+static const bool bodyPass = true;
+#endif
 static uint shadeBodies[2]={0u,0u}; // Bodies near this pixel.
 static uint shadeRoot=0u;
 
@@ -11,6 +18,7 @@ float shadeAway(float3 a,float3 b,float3 p) {
     return distance(p,a+axis*(aa>1.e-8 ? saturate(dot(p-a,axis)/aa) : 0.));
 }
 bool gatherShade(float3 p) {
+    if(!bodyPass) return false;
     uint root=uint(frame.direction.w);
     shadeRoot=0u;
     [branch] if(root==0u) return false;

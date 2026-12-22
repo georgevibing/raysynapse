@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade only the front surface in the browser
+
+22 December 2026 · WebGPU camera and shadow passes · Starter and District, Medium and High · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Opaque surfaces cost less in the browser on an Apple GPU, with the same picture. District's frame takes 43% less GPU time at Medium, and 57% less with light probes. No call, setting or preset changes.
+
+**Cause.** One `discard` in the camera program made this GPU shade every hidden surface. The code for [body shade](body-shade.md) also slowed every pixel of a frame without a body.
+
+**Change.** Opaque surfaces without an alpha cutoff write their depth first. The body shade code is left out of a frame without bodies. Solid shadow casters have no pixel stage. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds, `0efdac3` and this change, taking turns in one window at 1920 × 1080 with no display limit, on a warm machine. Two runs of each, 3 seconds after 4 warm ones, from the opening view. Median GPU ms of a frame, mean of the two runs.
+
+| GPU ms, before → after | Medium | High |
+|---|---|---|
+| Starter | 11.6 → 10.3 | 15.1 → 13.9 |
+| District | 18.2 → 10.3 | 21.3 → 13.2 |
+| District, `?district=probes` | 49.1 → 21.3 | |
+| Starter, camera pass | 7.3 → 6.0 | 7.1 → 5.7 |
+| District, camera pass | 13.2 → 5.3 | 13.8 → 5.6 |
+| District with probes, camera pass | 41.0 → 12.4 | |
+
+| Cost, before → after | Starter | District |
+|---|---|---|
+| Pipelines made at the start | 36 → 52 | 12 → 22 |
+| First draw on a cold start, median of 5 | 599 → 649 ms | 456 → 484 ms |
+
+The second table compares `c1d8a49` with the change on top of it. The download grows by less than 1 KB.
+
+**Picture.** kit-check drew 7,571 frames with each build. 7,084 are identical and in the others no value differs by more than 2 of 255. Every check gives the same verdict as before, with the same number of shadow specks. In `--indirect` every frame without probes is identical. Frames with probes, traced contact included, differ by about as much as two runs of the old build do. The lobes check needs reference files from Windows, so only its frames were compared.
+
+**Tried and left out.** A second camera program without `discard` was about 1 ms faster than this in District, but added dark specks to shadows on curved ground with one sample, 5 → 126 in kit-check's soft cascades. Falling back to the interpolated normal at triangle edges removed only part of them.
+
+**Limits.** One computer. The depth goes first on Apple GPUs alone. Other tile-based GPUs and desktop cards are not measured and keep one draw. A scene with little overlap and very many triangles gains less. Cut-outs keep the old cost. **Not run on Direct3D 12**, where the only change is a constant that is always on.
 ## Ground small things in probe light
 
 22 December 2026 · rendering P4.1 · `OcclusionQuality::traced` · RTX 4090, Windows D3D12 and Chromium WebGPU

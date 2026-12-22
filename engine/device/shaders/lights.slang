@@ -51,7 +51,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     }
     if(frame.reserved[0].y==1) return power.xyz*(weight*cosine);
     // Bodies near this point, unless the lamp has a shadow of its own.
-    [branch] if(shadeRoot!=0u) {
+    [branch] if(bodyPass && shadeRoot!=0u) {
         bool shadowed=false;
 #ifdef SHADOW_PAGES
         shadowed=frame.reserved[2].x>0 && frame.filterData.w>=0 && shadowTable[8u+id]!=0u;

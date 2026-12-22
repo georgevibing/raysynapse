@@ -468,15 +468,17 @@ struct ThinDraws {
 template <class States, class Emit>
 void drawOpaque(std::span<const unsigned> ids, std::span<const render::Instance> instances,
                 const States& ordinary, const std::optional<States>& cutouts, Emit&& emit,
-                const States* integrated = nullptr) {
+                const std::type_identity_t<States>* integrated = nullptr,
+                const std::type_identity_t<States>* uncut = nullptr) {
     if (ids.empty())
         return;
-    if (!cutouts && !integrated) {
+    if (!cutouts && !integrated && !uncut) {
         emit(ids, ordinary);
         return;
     }
     // Alpha testing always retains its own pipeline, including legacy pixel-frequency masks.
-    const auto& solid = integrated ? *integrated : ordinary;
+    // uncut holds the states for draws without a cutoff, where the backend has its own for them.
+    const auto& solid = integrated ? *integrated : uncut ? *uncut : ordinary;
     const auto& coverage = cutouts ? *cutouts : ordinary;
     const auto masked = [&](unsigned id) {
         if (id >= instances.size())
