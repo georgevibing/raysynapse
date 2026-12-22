@@ -22,6 +22,23 @@ float adaptStep(float current,float target,float seconds,float brighter,float da
     return current+(target-current)*(1.f-exp(-seconds*rate));
 }
 
+// Sharpening. A pixel gains contrast against its four neighbours, less where they already
+// differ, so that no channel leaves 0 to 1. The bounds follow Robust Contrast-Adaptive
+// Sharpening in AMD FidelityFX Super Resolution 1. Works on values from sharpenEncode.
+static const float SHARPEN_MOST=.1875f; // Largest weight of one neighbour.
+// Most negative weight for one channel. low and high span the pixel and its neighbours.
+float sharpenLimit(float low,float high) {
+    return max(-low/(4.f*max(high,1.e-5f)),(1.f-high)/min(4.f*low-4.f,-1.e-5f));
+}
+// noise is how far the pixel stands out from the mean of its neighbours, over their whole
+// range: 1 for a lone grain, which gets half.
+float sharpenWeight(float limit,float noise,float strength) {
+    return max(-SHARPEN_MOST,min(limit,0.f))*strength*(1.f-.5f*clamp(noise,0.f,1.f));
+}
+float sharpenMix(float middle,float neighbours,float weight) {
+    return (weight*neighbours+middle)/(4.f*weight+1.f);
+}
+
 #ifndef __cplusplus
 struct OutputFrame {
     float4 exposure; // x pre-exposure gain, y automatic, z cut, w seconds
@@ -30,7 +47,7 @@ struct OutputFrame {
     float4 tone;     // Finish: filmic, temperature, contrast, saturation
     float4 display;  // x HDR, y headroom, z output scale, w finish active
     uint4 view;      // x state slot, y width, z height, w bloom pyramid levels (0 without)
-    uint4 frame;     // x this view's frame number, y bloom mix as float bits
+    uint4 frame;     // x this view's frame number, y bloom mix and z sharpening as float bits
 };
 [[vk::binding(0,0)]] ConstantBuffer<OutputFrame> output : register(b0);
 
@@ -140,6 +157,25 @@ float3 bloomGlow(float2 pixel) {
     return sum*(1./(16.*float(output.view.w)));
 }
 
+// Exposed light to 0 to 1 and back, close to equal steps for the eye.
+float3 sharpenEncode(float3 c) { return sqrt(c/(1.+max(c.r,max(c.g,c.b)))); }
+float3 sharpenDecode(float3 c) { c*=c; return c/max(1.-max(c.r,max(c.g,c.b)),1e-5); }
+float3 sharpenTap(int2 pixel,float gain) {
+    int2 last=int2(output.view.yz)-1;
+    return sharpenEncode(max(0,scene.Load(int3(clamp(pixel,int2(0,0),last),0)).rgb*gain));
+}
+float3 sharpened(int2 pixel,float3 exposed,float gain,float strength) {
+    float3 e=sharpenEncode(exposed);
+    float3 a=sharpenTap(pixel+int2(0,-1),gain), b=sharpenTap(pixel+int2(-1,0),gain);
+    float3 c=sharpenTap(pixel+int2(1,0),gain), d=sharpenTap(pixel+int2(0,1),gain);
+    float3 low=min(e,min(min(a,b),min(c,d))), high=max(e,max(max(a,b),max(c,d))), sum=a+b+c+d;
+    float limit=max(sharpenLimit(low.r,high.r),max(sharpenLimit(low.g,high.g),sharpenLimit(low.b,high.b)));
+    float3 luma=float3(.25,.5,.25);
+    float span=max(dot(high-low,luma),1e-5);
+    float weight=sharpenWeight(limit,abs(dot(sum*.25-e,luma))/span,strength);
+    return sharpenDecode(saturate(float3(sharpenMix(e.r,sum.r,weight),sharpenMix(e.g,sum.g,weight),sharpenMix(e.b,sum.b,weight))));
+}
+
 float4 vsOutput(uint id:SV_VertexID):SV_Position {
     float2 xy=float2((id<<1u)&2u,id&2u);
     return float4(xy*float2(2,-2)+float2(-1,1),0,1);
@@ -165,11 +201,14 @@ float4 psOutput(float4 position:SV_Position):SV_Target0 {
         return float4(lin*output.display.z,1);
 #endif
     }
+    float gain=output.exposure.y>0. ? states[output.view.x*STATE_STRIDE].y : output.exposure.x;
+    float scale=gain/output.exposure.x, sharpen=asfloat(output.frame.z);
+    // Sharpen the scene, then let the glow lie over it.
+    [branch] if(sharpen>0.) c.rgb=sharpened(int2(position.xy),max(0,c.rgb*scale),scale,sharpen)/scale;
     // The pyramid is linear, so mixing it in at the stored pre-exposure and scaling after
     // is the same as at the displayed gain. Metering read the alpha, before the glow.
     [branch] if(output.view.w>0u) c.rgb=lerp(c.rgb,bloomGlow(position.xy),asfloat(output.frame.y));
-    float gain=output.exposure.y>0. ? states[output.view.x*STATE_STRIDE].y : output.exposure.x;
-    float3 exposed=max(0,c.rgb*(gain/output.exposure.x));
+    float3 exposed=max(0,c.rgb*scale);
     if(!hdr) {
         if(output.display.w>0.) return float4(toFinishedDisplay(exposed,output.tone),1);
         return float4(toDisplay(exposed),1);

@@ -12,6 +12,11 @@
 //  - after the local filter, a resize and a resize back, the pyramid's next frame is byte for
 //    byte the frame of a fresh pyramid (the linear image it was made for is gone);
 //  - with the sun in view no pixel the frame without bloom lights turns black (non-finite).
+// Sharpening, added with Finish::sharpen before its first run:
+//  - each sharpened picture is within 4 codes of the published formula applied here to the
+//    picture without it, and 99.9% of its pixels within 2. The 8-bit input alone can move the
+//    result by 3.5 codes. Half strength against the formula at full strength must fail;
+//  - the same through automatic exposure and a render target, and a flat card within 1 code.
 // The original local filter is measured on the same pan and reported, not limited. So are
 // squares of 0.375 to 2 pixels and a sphere drawn with render::filterEmissiveSphere.
 // Absolute halo energy is gated by the finish probe (docs/engineering/finish-oracle.md), not here.
@@ -26,6 +31,56 @@ const decode = (code) => {
   const v = code / 255, s = v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   return s / (1 - s);
 };
+const encode = (light) => {
+  const s = light / (1 + light);
+  return 255 * (s <= 0.0031308 ? 12.92 * s : 1.055 * s ** (1 / 2.4) - 0.055);
+};
+// A CPU version of sharpened() in engine/device/shaders/output.slang.
+function sharpen(image, strength) {
+  const { width, height, data } = image, out = new Float64Array(width * height * 3), plus = new Float64Array(width * height * 3);
+  for (let i = 0; i < width * height; ++i) {
+    const c = [0, 1, 2].map((k) => decode(data[i * 4 + k])), most = 1 + Math.max(...c);
+    for (let k = 0; k < 3; ++k) plus[i * 3 + k] = Math.sqrt(c[k] / most);
+  }
+  const clamp = (v, most) => Math.min(Math.max(v, 0), most);
+  for (let y = 0; y < height; ++y)
+    for (let x = 0; x < width; ++x) {
+      const at = (u, v) => 3 * (clamp(u, width - 1) + clamp(v, height - 1) * width);
+      const e = at(x, y), taps = [at(x, y - 1), at(x - 1, y), at(x + 1, y), at(x, y + 1)];
+      let limit = -1, grain = 0, span = 0;
+      const sums = [0, 0, 0];
+      for (let k = 0; k < 3; ++k) {
+        const around = taps.map((t) => plus[t + k]), middle = plus[e + k];
+        const low = Math.min(middle, ...around), high = Math.max(middle, ...around), luma = k === 1 ? 0.5 : 0.25;
+        limit = Math.max(limit, -low / (4 * Math.max(high, 1e-5)), (1 - high) / Math.min(4 * low - 4, -1e-5));
+        sums[k] = around.reduce((a, b) => a + b, 0);
+        grain += luma * (sums[k] / 4 - middle);
+        span += luma * (high - low);
+      }
+      const noise = Math.min(1, Math.abs(grain) / Math.max(span, 1e-5));
+      const weight = Math.max(-0.1875, Math.min(limit, 0)) * strength * (1 - 0.5 * noise);
+      const c = [0, 1, 2].map((k) => clamp((weight * sums[k] + plus[e + k]) / (4 * weight + 1), 1) ** 2);
+      const rest = Math.max(1 - Math.max(...c), 1e-5);
+      for (let k = 0; k < 3; ++k) out[e + k] = encode(c[k] / rest);
+    }
+  return out;
+}
+function sharpenMiss(dir, step, off, strength) {
+  const on = PNG.sync.read(readFileSync(join(dir, `${step}-2.png`))), base = PNG.sync.read(readFileSync(join(dir, `${off}-2.png`)));
+  const wanted = sharpen(base, strength);
+  let worst = 0, over = 0, changed = 0;
+  for (let i = 0; i < on.width * on.height; ++i) {
+    let miss = 0, moved = 0;
+    for (let k = 0; k < 3; ++k) {
+      miss = Math.max(miss, Math.abs(on.data[i * 4 + k] - wanted[i * 3 + k]));
+      moved = Math.max(moved, Math.abs(on.data[i * 4 + k] - base.data[i * 4 + k]));
+    }
+    worst = Math.max(worst, miss);
+    if (miss > 2) ++over;
+    if (moved > 2) ++changed;
+  }
+  return { worst, over: over / (on.width * on.height), changed };
+}
 const LUMA = [0.2126, 0.7152, 0.0722];
 
 export function haloSeries(dir, step, off) {
@@ -148,6 +203,23 @@ export function checkBloom(dir) {
     results.push(`flat card: largest difference ${worst} codes with the pyramid`);
     assert(worst <= 1, `The pyramid changes a flat card by ${worst} codes`);
   }
+  // Sharpening against the formula.
+  {
+    const fits = (m) => m.worst <= 4 && m.over <= 0.001 && m.changed > 1000;
+    for (const [step, off, strength] of [['sharp-half', 'sharp-off', 0.5], ['sharp-full', 'sharp-off', 1],
+      ['sharp-auto', 'sharp-off', 1], ['sharp-target', 'sharp-target-off', 1]]) {
+      const m = sharpenMiss(dir, step, off, strength);
+      results.push(`${step}: at most ${m.worst.toFixed(2)} codes from the formula, ${(100 * m.over).toFixed(3)}% over 2, ${m.changed} pixels changed`);
+      assert(fits(m), `${step} does not follow the formula: ${m.worst.toFixed(2)} codes, ${(100 * m.over).toFixed(3)}% over 2, ${m.changed} changed`);
+    }
+    const control = sharpenMiss(dir, 'sharp-half', 'sharp-off', 1);
+    results.push(`sharp-half against full strength: ${control.worst.toFixed(2)} codes, fails as it must`);
+    assert(!fits(control), 'The sharpening check cannot tell half from full strength');
+    const a = PNG.sync.read(readFileSync(join(dir, 'flat-off-2.png'))), b = PNG.sync.read(readFileSync(join(dir, 'sharp-flat-2.png')));
+    const worst = a.data.reduce((most, v, i) => Math.max(most, Math.abs(v - b.data[i])), 0);
+    results.push(`sharp-flat: largest difference ${worst} codes on a flat card`);
+    assert(worst <= 1, `Sharpening changes a flat card by ${worst} codes`);
+  }
   // Reserving the pyramid leaves the other filters as they were.
   for (const [plain, reserved] of [['plain-off', 'pan-1x-off'], ['plain-local', 'pan-1x-local']])
     for (let f = 0; f < FRAMES; ++f)
@@ -162,7 +234,8 @@ export function checkBloom(dir) {
   const refusals = steps.find((s) => s.name === 'refused').refusals;
   for (const expected of ['requires Quality::bloomPyramid', 'Quality::bloomPyramid requires Quality::outputPass',
     'pyramid cannot be combined with Finish::coverageBloom', 'pyramid cannot be combined with Effects::measurement',
-    'measurement at bloom 0: accepted'])
+    'measurement at bloom 0: accepted', 'Finish::sharpen requires Quality::outputPass',
+    'Finish::sharpen cannot be combined with Effects::measurement', 'sharpen 1.5: Invalid display finish'])
     assert(refusals.includes(expected), `Missing refusal: ${expected}\n${refusals}`);
   results.push('refusals: ' + refusals.trim().split('\n').join('; '));
   return { results, table };

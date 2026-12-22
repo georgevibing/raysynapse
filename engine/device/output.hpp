@@ -113,7 +113,7 @@ struct alignas(16) OutputFrame {
     glm::vec4 tone;     // Finish: filmic, temperature, contrast, saturation
     glm::vec4 display;  // x HDR, y headroom (peak / paper white), z output scale, w finish active
     glm::uvec4 view;    // x state slot, y width, z height, w bloom pyramid levels (0 without)
-    glm::uvec4 frame;   // x this view's frame number, starting at 1, y bloom mix as float bits
+    glm::uvec4 frame;   // x this view's frame number, starting at 1, y bloom mix and z sharpening as float bits
 };
 static_assert(sizeof(OutputFrame) == 112);
 
@@ -201,6 +201,7 @@ struct OutputFinish {
     glm::vec4 tone{0, 0, 1, 1};
     bool active = false;
     float bloomMix = 0; // Share of the bloom pyramid in the displayed light, 0 without it.
+    float sharpen = 0;
 };
 
 // Levels of the bloom pyramid for a view: level 0 is half the view's size and each
@@ -225,7 +226,7 @@ inline OutputFrame outputFrame(const Exposure& e, OutputFinish finish, float pre
             finish.tone,
             {hdr ? 1.f : 0.f, hdr ? headroom : 1.f, scale, finish.active ? 1.f : 0.f},
             {slot, width, height, finish.bloomMix > 0 ? bloomLevels(width, height) : 0u},
-            {unsigned(frame), std::bit_cast<std::uint32_t>(finish.bloomMix), 0, 0}};
+            {unsigned(frame), std::bit_cast<std::uint32_t>(finish.bloomMix), std::bit_cast<std::uint32_t>(finish.sharpen), 0}};
 }
 
 // Parse the 32 bytes the adapt pass writes per slot.

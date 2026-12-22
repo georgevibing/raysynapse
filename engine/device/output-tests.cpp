@@ -3,6 +3,8 @@
 // shader sources. Double-precision references decide each tolerance.
 #include "output.hpp"
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -267,6 +269,41 @@ void tracking() {
            "frame display and view fields");
 }
 
+// The sharpened middle pixel of a plus of five values from 0 to 1.
+float sharpenPlus(float middle, const std::array<float, 4>& around, float strength) {
+    const float sum = around[0] + around[1] + around[2] + around[3];
+    const float low = std::min(middle, *std::ranges::min_element(around)), high = std::max(middle, *std::ranges::max_element(around));
+    const float noise = high > low ? std::abs(sum / 4 - middle) / (high - low) : 0;
+    return outputMath::sharpenMix(middle, sum, outputMath::sharpenWeight(outputMath::sharpenLimit(low, high), noise, strength));
+}
+void sharpening() {
+    unsigned seed = 3;
+    const auto chance = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.f; };
+    float lowest = 1, highest = 0, least = 1;
+    for (int i = 0; i < 200000; ++i) {
+        // Values crowd toward black and white, where a filter would leave the range first.
+        const auto value = [&] { const float v = chance(); return i % 3 ? v : v < .5f ? 2 * v * v * v * v : 1 - 2 * (1 - v) * (1 - v) * (1 - v) * (1 - v); };
+        const std::array around{value(), value(), value(), value()};
+        const float middle = value(), out = sharpenPlus(middle, around, 1);
+        const float mean = (around[0] + around[1] + around[2] + around[3]) / 4;
+        lowest = std::min(lowest, out), highest = std::max(highest, out);
+        // The pixel moves away from its neighbours, never toward them.
+        least = std::min(least, (out - middle) * (middle > mean ? 1.f : -1.f));
+        expect(sharpenPlus(middle, around, 0) == middle, "strength 0 keeps the pixel");
+        if (failures)
+            return;
+    }
+    expect(lowest > -1e-5f && highest < 1 + 1e-5f, "sharpening stays within 0 to 1: " + std::to_string(lowest) + " to " + std::to_string(highest));
+    expect(least > -1e-6f, "sharpening never blurs");
+    for (const float v : {0.f, .25f, .7f, 1.f})
+        expect(std::abs(sharpenPlus(v, {v, v, v, v}, 1) - v) < 1e-6f, "a flat area stays");
+    // A soft edge gains contrast in proportion to the strength.
+    const float soft = sharpenPlus(.6f, {.6f, .6f, .6f, .4f}, .5f) - .6f, full = sharpenPlus(.6f, {.6f, .6f, .6f, .4f}, 1) - .6f;
+    expect(soft > .005f && full > 1.8f * soft && full < .12f, "strength scales the edge: " + std::to_string(soft) + " and " + std::to_string(full));
+    const auto f = detail::outputFrame({}, {{1, 0, 1, 1}, true, 0, .4f}, 1, false, 0, 64, 64, false, 1, 1, 1);
+    expect(f.frame.z == std::bit_cast<unsigned>(.4f) && f.frame.y == 0, "frame sharpening field");
+}
+
 void validation() {
     detail::validateExposure({});
     detail::validateOutput({});
@@ -287,11 +324,12 @@ int main() {
     adaptation();
     curve();
     tracking();
+    sharpening();
     validation();
     if (failures) {
         std::fprintf(stderr, "output: %d failures\n", failures);
         return 1;
     }
-    std::puts("output: metering, adaptation, tone curve, encoding, tracking and validation passed");
+    std::puts("output: metering, adaptation, tone curve, encoding, tracking, sharpening and validation passed");
     return 0;
 }

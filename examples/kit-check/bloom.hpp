@@ -5,6 +5,7 @@
 // every resolve program (1x, 4x, the atmosphere, both) and every output route of the
 // pyramid (manual SDR, automatic exposure, HDR output, a render target). check.mjs
 // --bloom compares the halo energy of each frame. See docs/finish.md#bloom-pyramid.
+// The sharp steps draw slanted edges and thin lines with and without Finish::sharpen.
 #pragma once
 #include <engine/device/pipeline.hpp>
 #include <engine/render/atmosphere.hpp>
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace bloomcheck {
 using namespace engine;
@@ -27,7 +29,7 @@ enum Filter { none, local, pyramid };
 // lifetime: the pyramid, then the local filter while the view is resized and resized back, then the
 // pyramid again. switching: a pan that selects the 4x profile at frame 8 and the 1x one at frame 24.
 // sun: the atmosphere with the sun disk in view.
-enum Route { manual, automatic, hdr, target, flat, metered, refused, lifetime, switching, sun };
+enum Route { manual, automatic, hdr, target, flat, metered, refused, lifetime, switching, sun, edges, edgesAuto, edgesTarget };
 // plain: no Quality::bloomPyramid. alternate: 1x with a prepared 4x profile (Quality::alternateRaster).
 enum Setup { base, fourSamples, atmosphere, atmosphereFour, plain, alternate };
 struct Step {
@@ -39,6 +41,7 @@ struct Step {
     // Emitter: a square of sides[size] pixels, or 5 for a sphere 0.4 pixels across drawn with
     // render::filterEmissiveSphere. The same light in each.
     int size = 1;
+    float sharpen = 0; // Finish::sharpen
 };
 constexpr std::array sides{.375f, 1.f, 2.f, .5f, .75f};
 constexpr int filtered = 5;
@@ -107,11 +110,19 @@ struct Check {
         Step{"sun-pyramid", pyramid, sun, atmosphere, 3},
         Step{"flat-off", none, flat, base, 3},
         Step{"flat-pyramid", pyramid, flat, base, 3},
+        Step{"sharp-off", none, edges, fourSamples, 3},
+        Step{"sharp-half", none, edges, fourSamples, 3, 1, .5f},
+        Step{"sharp-full", none, edges, fourSamples, 3, 1, 1},
+        Step{"sharp-auto", none, edgesAuto, fourSamples, 3, 1, 1},
+        Step{"sharp-target-off", none, edgesTarget, fourSamples, 3},
+        Step{"sharp-target", none, edgesTarget, fourSamples, 3, 1, 1},
+        Step{"sharp-flat", none, flat, base, 3, 1, 1},
         Step{"refused", pyramid, refused, base, 1},
     };
     static constexpr unsigned width = 960, height = 540;
     render::Scene scene;
     int cardNode = 0;
+    std::vector<int> edgeNodes;
     std::array<int, sides.size() + 1> emitterNodes{};
     unsigned sphereDraw = 0;
     // Draws the sphere emitter through render::filterEmissiveSphere, as a game would.
@@ -151,6 +162,15 @@ struct Check {
         emitterNodes[filtered] = int(b.mesh(b.geometry(render::sphere(radius * pixel, 16, 8)),
                                             glow("Sphere", glm::vec3(64 / (3.14159265f * radius * radius))),
                                             glm::translate(glm::mat4(1), {0, 0, .04f})).index());
+        // Slanted sheets and thin bars, coloured and grey, for sharpening.
+        const auto sheet = [&](glm::vec3 light, glm::vec2 size, glm::vec3 at, float turn) {
+            edgeNodes.push_back(int(b.mesh(b.geometry(render::plane(size.x, size.y)), glow("Edge", light),
+                                           glm::rotate(glm::translate(glm::mat4(1), at), turn, glm::vec3(0, 0, 1))).index()));
+        };
+        sheet(glm::vec3(.5f), {2, 1.4f}, {-1.6f, .5f, .01f}, .3f);
+        sheet({.8f, .3f, .1f}, {1.5f, 1.1f}, {1.4f, .6f, .02f}, -.2f);
+        for (int k = 0; k < 8; ++k)
+            sheet(glm::vec3(.05f + .06f * float(k)), {1.4f * pixel, 2.2f}, {-2.4f + .7f * float(k), -1.1f, .03f}, .05f + .04f * float(k));
         scene = b.finish();
         for (unsigned d = 0; d < scene.draws.size(); ++d)
             if (int(scene.draws[d].node) == emitterNodes[filtered])
@@ -194,6 +214,9 @@ struct Check {
         light.ambient = glm::vec3(0);
         light.radiance = glm::vec3(0); // A black sky with the atmosphere.
         light.direction = glm::normalize(glm::vec3(.3f, .4f, -.5f));
+        const bool sharp = step.route == edges || step.route == edgesAuto || step.route == edgesTarget;
+        if (sharp)
+            light.clear = {.12f, .13f, .15f, 1};
         if (step.route == sun) {
             // A day sky with the sun disk a little above the middle of the view.
             light.radiance = glm::vec3(3.4f, 3.1f, 2.7f);
@@ -203,6 +226,7 @@ struct Check {
         gpu::Effects effects{.extent = 8, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.finish = {.bloom = step.filter == none ? 0.f : strength};
         effects.finish.bloomFilter = step.filter == pyramid ? gpu::BloomFilter::pyramid : gpu::BloomFilter::local;
+        effects.finish.sharpen = step.sharpen;
         unsigned viewWidth = width, viewHeight = height;
         if (step.route == lifetime) {
             // Frame 0 the pyramid, 1 to 3 the local filter at full size, at two thirds and back, 4 the pyramid.
@@ -233,6 +257,20 @@ struct Check {
                 gpu::Pipeline plain(scene, config, quality);
             });
             use(base);
+            refuse("sharpen without the output pass", [&] {
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                pipeline.reset();
+                gpu::Pipeline plain(scene, config, {.photometric = true});
+                gpu::Effects only{.finish = {.sharpen = .5f}};
+                plain.draw(view, light, only);
+            });
+            use(base);
+            refuse("sharpen while measuring", [&] {
+                gpu::Effects only{.measurement = gpu::Measurement::exposed};
+                only.finish.sharpen = .5f;
+                pipeline->draw(view, light, only);
+            });
+            refuse("sharpen 1.5", [&] { pipeline->draw(view, light, gpu::Effects{.finish = {.sharpen = 1.5f}}); });
             refuse("coverage", [&] {
                 auto both = effects;
                 both.finish.coverageBloom = true;
@@ -251,7 +289,10 @@ struct Check {
             });
             return;
         }
-        if (step.route == flat) {
+        if (sharp) {
+            for (const int n : edgeNodes)
+                scene.nodes[std::size_t(n)].visible = true;
+        } else if (step.route == flat) {
             scene.nodes[std::size_t(cardNode)].visible = true;
         } else if (step.route != sun) {
             scene.nodes[std::size_t(cardNode)].visible = step.route == metered;
@@ -268,7 +309,7 @@ struct Check {
         }
         if (step.route == metered)
             effects.exposure = {.mode = gpu::ExposureMode::automatic, .seconds = 1 / 60.f};
-        if (step.route == automatic || step.route == lifetime) {
+        if (step.route == automatic || step.route == lifetime || step.route == edgesAuto) {
             // The automatic path at a fixed gain of 1: the metered scene is clamped to EV100 -0.263.
             effects.exposure = {.mode = gpu::ExposureMode::automatic, .minimum = -.2631f, .maximum = -.2630f,
                                 .seconds = 1 / 60.f};
@@ -276,7 +317,7 @@ struct Check {
         if (i == 0)
             pipeline->setOutput(step.route == hdr ? gpu::Output{.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 203}
                                                   : gpu::Output{});
-        if (step.route == target) {
+        if (step.route == target || step.route == edgesTarget) {
             const gpu::RenderTarget shape{.width = width, .height = height, .clearHint = {0, 0, 0, 1}};
             if (i == 0)
                 pipeline->setTargets(std::span(&shape, 1));
