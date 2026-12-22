@@ -273,7 +273,7 @@ struct OcclusionCheck {
             return;
         pipeline.reset(); // One pipeline per window.
         gpu::Config config{.width = occlusion::width, .height = occlusion::height, .shaderDirectory = root / "shaders",
-                           .canvas = "#view"};
+                           .canvas = "#view", .repeatable = true};
         config.debug = debug;
         gpu::Quality quality{.photometric = true, .outputPass = true, .ambientOcclusion = true};
         if (setup == occlusion::base || setup == occlusion::four || setup == occlusion::fogged)
@@ -488,7 +488,7 @@ struct OcclusionCheck {
     std::string refuse() {
         using namespace engine;
         pipeline.reset();
-        gpu::Config config{.width = 64, .height = 64, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = 64, .height = 64, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         std::string out = "[";
         const auto attempt = [&](const char* name, gpu::Quality quality, bool effectsOnly = false) {
             std::string message = "accepted";

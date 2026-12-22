@@ -183,7 +183,7 @@ struct GroundCheck {
         if (current == key && pipeline)
             return;
         pipeline.reset();
-        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         gpu::Quality quality{.photometric = true};
         quality.lobes = !(flags & lobesOffFlag);

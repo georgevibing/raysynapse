@@ -198,7 +198,7 @@ struct Check {
             const auto& d = scene.draws[nodes[i]];
             bounds[i] = render::worldBounds(d.minimum, d.maximum, scene.nodes[nodes[i]].world);
         }
-        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         gpu::Quality quality{.shadowResolution = setup.sun == Sun::map ? 2048u : 1024u, .sceneSamples = setup.samples,
                              .photometric = true};

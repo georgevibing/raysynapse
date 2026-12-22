@@ -69,7 +69,7 @@ struct Probe {
     gpu::Pipeline pipeline;
 
     Probe(const fs::path& shaders, unsigned samples)
-        : pipeline(scene, {.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#probe"},
+        : pipeline(scene, {.width = width, .height = height, .shaderDirectory = shaders, .canvas = "#probe", .repeatable = true},
                    {.sceneSamples = samples, .photometric = true,
                     .sampleCutouts = samples == 4, .layerInspection = true}) {
         std::cout << samples << "x " << pipeline.adapter() << '\n';

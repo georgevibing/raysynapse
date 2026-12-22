@@ -271,7 +271,7 @@ struct Check {
         const glm::mat4 pose(1);
         if (!skinning->setPalette(0, std::span(&pose, 1)))
             throw std::runtime_error("Skinning rejected the palette");
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         c.canvas = canvas;
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, quality(setup));
         if (setup == pages)
@@ -522,7 +522,7 @@ struct Check {
             stale = true;
             pipeline.reset();
             grown = part(closed, true);
-            gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+            gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
             c.canvas = canvas;
             pipeline = std::make_unique<gpu::Pipeline>(grown, c, gpu::Quality{.photometric = true, .bakedLight = true});
             const auto show = [&] {
@@ -571,7 +571,7 @@ struct Check {
             out += std::string(out.size() > 1 ? "," : "") + R"({"case":")" + name + R"(","expected":")" + expected +
                    R"(","message":")" + message + "\"}";
         };
-        const gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders, .canvas = canvas};
+        const gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders, .canvas = canvas, .repeatable = true};
         const auto make = [&](gpu::Quality q) { gpu::Pipeline p(scene, small, std::move(q)); };
         const auto with = [&](auto change) {
             auto q = quality(stock);
@@ -661,7 +661,7 @@ inline void cost(const std::filesystem::path& shaders) {
                     scene.baked.assign(scene.vertices.size(), render::bakeLight({.1f, .1f, .1f}, .5f, glm::vec4(which == 1 ? 1.f : 0.f)));
                 gpu::Quality quality{.photometric = true, .bakedLight = which != 0};
                 quality.benchmark = true;
-                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders, .repeatable = true}, quality);
                 pipeline.setLights(lamps);
                 gpu::Lighting light;
                 light.radiance = glm::vec3(0);

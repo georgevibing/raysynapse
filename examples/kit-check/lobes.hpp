@@ -413,7 +413,7 @@ struct Check {
         if (current == setup)
             return;
         pipeline.reset();
-        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         if (setup == Setup::globeResized)
             config.width = smallW, config.height = smallH;
         config.debug = debug;
@@ -570,7 +570,7 @@ struct Check {
     std::string refused() {
         pipeline.reset();
         current.reset();
-        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         std::string json = "[";
         const auto attempt = [&](const char* name, gpu::Quality quality) {
             quality.photometric = true;

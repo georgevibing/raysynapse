@@ -272,7 +272,7 @@ struct Check {
         current = key;
     }
     gpu::Config config(unsigned w, unsigned h) const {
-        gpu::Config c{.width = w, .height = h, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config c{.width = w, .height = h, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         c.debug = debug;
         c.offscreenClear = {0, 0, 0, 1};
         return c;
@@ -595,7 +595,7 @@ inline void cost(const std::filesystem::path& shaders) {
                 quality.benchmark = true;
                 quality.temporalScale = rows[which].scale;
                 quality.temporalHistory = rows[which].history;
-                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+                gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders, .repeatable = true}, quality);
                 gpu::Lighting lighting;
                 gpu::Effects fx{.extent = 12, .indirect = 0, .reflections = 0, .samples = 1};
                 render::ViewInput view{.camera = {{0, 0, 8}, {0, 0, -1}, .8f, 16.f / 9, .1f, 100},

@@ -182,7 +182,7 @@ struct Check {
         if (pipeline && setup == current)
             return;
         pipeline.reset();
-        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         config.offscreenClear = {0, 0, 0, 1};
         gpu::Quality quality{.photometric = true, .outputPass = true};
@@ -245,20 +245,20 @@ struct Check {
         if (step.route == refused) {
             refusals.clear();
             refuse("no reservation", [&] {
-                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
                 pipeline.reset();
                 gpu::Pipeline plain(scene, config, {.photometric = true, .outputPass = true});
                 plain.draw(view, light, effects);
             });
             refuse("no output pass", [&] {
-                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
                 gpu::Quality quality{.photometric = true};
                 quality.bloomPyramid = true;
                 gpu::Pipeline plain(scene, config, quality);
             });
             use(base);
             refuse("sharpen without the output pass", [&] {
-                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
                 pipeline.reset();
                 gpu::Pipeline plain(scene, config, {.photometric = true});
                 gpu::Effects only{.finish = {.sharpen = .5f}};

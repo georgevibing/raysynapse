@@ -10,6 +10,7 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,8 @@ class Prepared {
   public:
     Prepared() = default;
     explicit operator bool() const { return bool(state); }
+    // The browser has finished it. Reading it now does not hold the page.
+    [[nodiscard]] bool ready() const { return state && state->pipeline; }
     operator const wgpu::RenderPipeline&() const {
         if (!state->pipeline)
             state->pipeline = state->now();
@@ -55,6 +58,30 @@ class Prepared {
     std::shared_ptr<State> state;
 };
 using Sides = std::array<Prepared, 2>;
+
+// One camera program in versions that leave out what a frame does not use. The whole program is
+// prepared at once. The browser compiles another version in the background when a frame first
+// asks for it. Until it is ready the whole program draws, with the same picture. With `wait` the
+// version is compiled on the spot instead, see Config::repeatable.
+class Versions {
+  public:
+    Versions(std::function<Sides(unsigned)> create, bool wait) : make(std::move(create)), wait(wait) {
+        made[ALL] = make(ALL);
+    }
+    const Sides& whole() const { return *made[ALL]; }
+    const Sides& pick(unsigned parts) {
+        auto& version = made.at(parts);
+        if (!version)
+            version = make(parts);
+        return wait || ((*version)[0].ready() && (*version)[1].ready()) ? *version : whole();
+    }
+
+  private:
+    static constexpr unsigned ALL = 63; // detail::PART_ALL.
+    std::function<Sides(unsigned)> make;
+    std::array<std::optional<Sides>, ALL + 1> made;
+    bool wait;
+};
 using render::MaterialMaps;
 
 struct DepthBias {
@@ -83,7 +110,7 @@ struct Program {
     bool splitCoverage = false;
     bool depthFirst = false; // Writes depth alone, in a pass with colour targets.
     bool afterDepth = false; // Shades what depthFirst left in front. Writes no depth.
-    bool noBodies = false;   // Leaves the body shade code out. For frames without a body.
+    unsigned parts = ~0u;    // What a camera program holds: detail::CameraPart. All by default.
     bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
 };
 
@@ -182,8 +209,10 @@ class ScenePass {
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;
 
     wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
-    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false) const;
+    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false, bool counted = true) const;
     Sides pipelines(const Program& program, bool blend = false) const;
+    // Another version of a program that can already draw. compiling() leaves it out.
+    Sides spare(const Program& program) const;
 
     // An array is a list of compatible source texture IDs. The first ID
     // receives the array view. Other IDs in that list have no standalone view.

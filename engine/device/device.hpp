@@ -49,6 +49,10 @@ struct Config {
     // Transcode universal UASTC textures to uncompressed RGBA8/sRGB8 even when the
     // device supports block compression. Default false (off means off).
     bool forceUncompressedTextures = false;
+    // Pipeline on the web only, for tools that compare frames bit by bit. Compile each program when
+    // a frame first needs it, so that no pixel depends on timing. The page stands still meanwhile.
+    // Off, a fuller program draws until the leaner one is ready. It can round a last bit differently.
+    bool repeatable = false;
 };
 
 struct TextureStats {

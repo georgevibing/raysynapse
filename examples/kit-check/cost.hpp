@@ -32,7 +32,7 @@ inline void cost(const std::filesystem::path& shaders) {
         gpu::Quality quality{.photometric = true, .shadowPages = pages ? 24u : 0u};
         quality.shaders = {"wave", "still"};
         quality.benchmark = true;
-        gpu::Pipeline pipeline(scene, {.width = width, .height = height, .shaderDirectory = shaders}, quality);
+        gpu::Pipeline pipeline(scene, {.width = width, .height = height, .shaderDirectory = shaders, .repeatable = true}, quality);
         if (pages) {
             render::shadows::Options options;
             options.directional = true;

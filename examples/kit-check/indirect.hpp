@@ -46,7 +46,7 @@ struct Check {
     std::unique_ptr<gpu::Pipeline> pipeline;
     int key = -1;
     Check(std::filesystem::path shaders, bool debug, std::string canvas = {})
-        : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug} {
+        : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true} {
         if (!canvas.empty())
             config.canvas = canvas;
         config.offscreenClear = {0, 0, 0, 1};
@@ -272,7 +272,7 @@ inline void cost(const std::filesystem::path& shaders) {
         q.indirectSurfaces = grid != 0;
         q.benchmark = true;
         const auto start = std::chrono::steady_clock::now();
-        gpu::Pipeline p(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders}, q);
+        gpu::Pipeline p(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders, .repeatable = true}, q);
         if (panels)
             p.setIndirectSurfaces(std::span(ceiling).first(panels));
         else if (grid)

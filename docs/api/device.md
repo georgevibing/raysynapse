@@ -39,6 +39,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `bool gpuCulling = false` — Forward Device::render only.
 - `bool preferLowPower = false` — Windows adapter preference only.
 - `bool forceUncompressedTextures = false` — Transcode universal UASTC textures to uncompressed RGBA8/sRGB8 even when the device supports block compression. Default false (off means off).
+- `bool repeatable = false` — Pipeline on the web only, for tools that compare frames bit by bit. Compile each program when a frame first needs it, so that no pixel depends on timing.
 
 ### `engine::gpu::TextureStats`
 - `std::uint64_t gpuBytes = 0` — Logical GPU texture bytes resident on this device.

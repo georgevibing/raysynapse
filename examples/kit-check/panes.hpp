@@ -97,7 +97,7 @@ struct Check {
         if (setup == four)
             q.sceneSamples = 4;
         q.screenReflections = setup == reflecting;
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         c.canvas = canvas;
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
         current = setup;

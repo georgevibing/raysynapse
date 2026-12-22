@@ -389,6 +389,48 @@ void diffuseTreeRelocation() {
     }
 }
 
+// Every use of a part must ask for it. A part that is missed would leave its light or shadow out.
+void cameraVersions() {
+    using namespace engine::gpu::detail;
+    Constants still{};
+    still.vp = glm::perspectiveRH_ZO(1.f, 1.f, .1f, 100.f);
+    std::vector<uint32_t> table(11, 0);
+    table[4] = 8; // The sun has pages. Three lamps have none.
+    table[6] = 3;
+    const auto parts = [&](auto&& change, bool bodies = false) {
+        auto frame = still;
+        auto words = table;
+        change(frame, words);
+        const std::span<const uint32_t> pages = words;
+        return cameraParts(frame, &pages, bodies);
+    };
+    const auto one = [&](auto&& change) { return parts([&](Constants& f, std::vector<uint32_t>&) { change(f); }); };
+    const auto listed = [&](auto&& change) { return parts([&](Constants&, std::vector<uint32_t>& w) { change(w); }); };
+    require(one([](auto&) {}) == 0, "A plain frame needs no optional part");
+    require(one([](auto& f) { f.finishBloom.y = 6; }) == PART_RARE, "Inspection view");
+    require(one([](auto& f) { f.finishBloom.y = 5; }) == 0, "Finish views read the picture afterwards");
+    require(one([](auto& f) { f.reserved[0].y = 1; }) == PART_RARE, "Light meter");
+    require(one([](auto& f) { f.reserved[1].z = 1; }) == PART_RARE, "Filtered normals");
+    require(one([](auto& f) { f.pointIntensity = {0, 0, .1f, 7}; }) == PART_RARE, "Built-in point light");
+    require(one([](auto& f) { f.pointIntensity.w = 7; }) == 0, "The last component is a time, not light");
+    require(one([](auto& f) { f.vp = glm::orthoRH_ZO(-1.f, 1.f, -1.f, 1.f, .1f, 100.f); }) == PART_RARE,
+            "Parallel camera");
+    for (float mode : {-2.f, -1.f, 2.f, 3.f, 6.f, 7.f})
+        require(one([&](auto& f) { f.occlusion.y = mode; }) == PART_REFLECT, "Reflections");
+    require(one([](auto& f) { f.occlusion = {1, 1, 64, 64}; }) == 0, "Ambient occlusion alone has no reflections");
+    require(one([](auto& f) { f.reserved[0].x = 2; }) == PART_SPOTS && one([](auto& f) { f.reserved[0].x = 1; }) == 0,
+            "Spots without shadows have their own loop");
+    require(one([](auto& f) { f.bounce = {1, 1.5f, 0, 8}; }) == PART_BOUNCE, "Bounce map");
+    require(one([](auto& f) { f.bounce = {1, 1.5f, 0, -40}; }) == 0 && one([](auto& f) { f.bounce = {0, 1.5f, 0, 8}; }) == 0 &&
+                one([](auto& f) { f.bounce = {1, 0, 0, 8}; }) == 0,
+            "A probe grid, no weight or no radius leaves the bounce map unread");
+    require(listed([](auto& w) { w[4] = 0; }) == PART_RARE && listed([](auto& w) { w.clear(); }) == PART_RARE,
+            "A sun without pages reads its single map");
+    require(listed([](auto& w) { w[5] = 9; }) == PART_LAMP_PAGES && listed([](auto& w) { w[10] = 9; }) == PART_LAMP_PAGES,
+            "The point light and the last lamp count");
+    require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
+    require(cameraParts(still, nullptr, false) == 0, "A program without pages always has its single map");
+}
 void transport() {
     using namespace engine;
     gpu::Lighting light{.direction = {0, 3, 0}};
@@ -2087,6 +2129,7 @@ int main() try {
     bends();
     mirroredViews();
     diffuseTreeRelocation();
+    cameraVersions();
     transport();
     skinRanges();
     skinGrowth();

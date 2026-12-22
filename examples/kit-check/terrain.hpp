@@ -664,7 +664,7 @@ inline void cost(const std::filesystem::path& shaders) {
     render::TerrainScene drawn(scene, ground, 0);
     gpu::Quality quality{.photometric = true, .shadowPages = 4, .pageSize = 1024};
     quality.benchmark = true;
-    gpu::Pipeline pipeline(scene, {.width = w, .height = h, .shaderDirectory = shaders}, quality);
+    gpu::Pipeline pipeline(scene, {.width = w, .height = h, .shaderDirectory = shaders, .repeatable = true}, quality);
     pipeline.setSunCascades(4, 160);
     gpu::Lighting light;
     light.direction = glm::normalize(toSun);

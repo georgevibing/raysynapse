@@ -116,7 +116,7 @@ struct OcclusionLobes {
         }
         scene.nodes[paneNode].visible = (flags & (aoGlass | aoMask)) != 0;
         scene.updateWorld();
-        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         gpu::Quality quality{.photometric = true, .outputPass = true};
         quality.lobes = (flags & aoLobes) != 0;

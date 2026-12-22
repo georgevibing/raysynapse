@@ -131,7 +131,7 @@ struct Check {
         if (pipeline && config == current)
             return;
         pipeline.reset();
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         if (!canvas.empty())
             c.canvas = canvas;
         c.offscreenClear = {0, 0, 0, 1};
@@ -1062,7 +1062,7 @@ inline void Check::makeShots() {
         // One pipeline at a time: the refused ones are made while none is alive.
         c.pipeline.reset();
         c.current = configs;
-        gpu::Config config{.width = width, .height = height, .shaderDirectory = c.shaders, .debug = c.debug};
+        gpu::Config config{.width = width, .height = height, .shaderDirectory = c.shaders, .debug = c.debug, .repeatable = true};
         if (!c.canvas.empty())
             config.canvas = c.canvas;
         static const render::atmosphere::Atlas air = render::atmosphere::bake();
@@ -1134,7 +1134,7 @@ inline void cost(const std::filesystem::path& shaders) {
             q.pageSize = 512;
         }
         const auto made = std::chrono::steady_clock::now();
-        gpu::Pipeline pipeline(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders}, q);
+        gpu::Pipeline pipeline(c.scene, {.width = 1672, .height = 941, .shaderDirectory = shaders, .repeatable = true}, q);
         const double setup = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - made).count();
         if (tier.pages)
             pipeline.setSunCascades(3, 40);

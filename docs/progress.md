@@ -2,6 +2,32 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Leave out of the camera program what a frame does not use
+
+22 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Browser games draw faster on this Mac with no change to their code. The starter's GPU time at Medium went from 9.6 to 7.8 ms and District's from 9.9 to 8.4 ms. No visible change to the picture.
+
+**Change.** Two causes, both of them registers held by every pixel. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+- The camera program copied a draw's two matrices at its start and used them at its end. It now reads them where it compares them.
+- Code for reflections, shadows of lamps, the bounce map and several rare features was part of every frame. The WebGPU Pipeline now draws with a version of the program that holds only what the frame needs.
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds, median GPU ms:
+
+| Medium | Before | After | Camera pass before | After |
+|---|---|---|---|---|
+| Starter | 9.71, 9.59, 9.46 | 7.78, 7.96, 7.81 | 5.56 | 3.46 |
+| District | 9.92, 9.89, 9.79 | 8.39, 8.53, 8.31 | 5.14 | 3.29 |
+
+They prepare fewer pipelines at the start: 56 → 48 and 26 → 24. The web build of District grows by 21 KB.
+
+**Pictures.** Every [kit check](../examples/kit-check/README.md) mode gave the same verdicts as before. Outside the light probes, 6,695 of 7,571 frames are identical. In the other 876 a value differs by one step of the format it is stored in, because a smaller program rounds the last bit differently. The light probes vary between two runs of one build. Old and new differ by about as much.
+
+**Tools that compare frames.** The leaner version compiles in the background while the whole program draws, so the last bit could depend on timing. The first trial failed a kit check for that reason. `Config::repeatable` compiles on the spot instead. The test players use it, and two runs of one build then gave 5,364 of 5,364 identical frames.
+
+**Limits.** Measured on one Apple GPU. Other GPUs use the same versions in the browser, not timed. On Direct3D 12 only the later read of the matrices and a skipped black point light apply. Not run there. Host surface shaders use the versions too. Blended draws and 4x cut-outs keep the whole program.
+
 ## Shade only what shows on Direct3D 12
 
 22 December 2026 · D3D12 camera pass and model import · Starter and District, Medium and High · RTX 4090, Windows 11

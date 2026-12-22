@@ -142,13 +142,13 @@ struct Pipeline::Impl final : MapScene {
         Sides solids, blends, support;
         std::optional<Sides> depth;                // Depth alone of solids without an alpha cutoff.
         std::optional<Sides> holes;                // The same for cut-outs, through their alpha test.
-        std::optional<Sides> bare;                 // solids for a frame without bodies.
-        std::array<std::optional<Sides>, 2> front; // Shades them after that: without bodies, then with.
+        std::optional<Versions> front;             // Shades them after that.
+        std::optional<Versions> lean;              // solids without what a frame does not use.
         std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
         Prepared composite, compositeLinear;
         struct Surface {
             Sides opaque, blended;
-            std::optional<Sides> bare;
+            std::optional<Versions> lean; // opaque without what a frame does not use.
         };
         std::vector<Surface> surfaces;
     };
@@ -603,6 +603,22 @@ struct Pipeline::Impl final : MapScene {
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
         program.reversed = reverse;
+        // The program borrows its parts, so each version keeps its own.
+        const auto versions = [&](const Program& of) {
+            return Versions([this, layout = of.layout, vertex = of.vertex, pixel = of.fragment, samples = of.samples,
+                             reversed = of.reversed, afterDepth = of.afterDepth, baked = of.bakedLight](unsigned parts) {
+                static constexpr std::array colours{HDR, HDR};
+                Program version{layout, vertex, pixel, colours, "vsScene", "psScene"};
+                version.samples = samples;
+                version.reversed = reversed;
+                version.afterDepth = afterDepth;
+                version.bakedLight = baked;
+                if (parts == detail::PART_ALL)
+                    return pipelines(version);
+                version.parts = parts;
+                return spare(version);
+            }, cfg.repeatable);
+        };
         const auto prepare = [&](auto create) {
             create(camera);
             if (spareCamera)
@@ -611,10 +627,10 @@ struct Pipeline::Impl final : MapScene {
         prepare([&](Camera& view) {
             auto opaque = program;
             opaque.samples = view.samples;
-            view.solids = pipelines(opaque);
-            opaque.noBodies = true;
             if (quality.photometric)
-                view.bare = pipelines(opaque);
+                view.solids = view.lean.emplace(versions(opaque)).whole();
+            else
+                view.solids = pipelines(opaque);
         });
         // A discard anywhere in the camera program makes a tile-based GPU shade hidden surfaces too.
         // Their depth goes first, so that only the front one is shaded. Measured on Apple GPUs.
@@ -658,10 +674,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 auto after = program;
                 after.samples = view.samples;
                 after.afterDepth = true;
-                for (const bool bodies : {false, true}) {
-                    after.noBodies = !bodies;
-                    view.front[bodies] = pipelines(after);
-                }
+                view.front.emplace(versions(after));
             });
         }
         if (widths) {
@@ -757,10 +770,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 auto& states = view.surfaces.emplace_back();
                 auto material = colour;
                 material.samples = view.samples;
-                states.opaque = pipelines(material);
-                material.noBodies = true;
-                states.bare = pipelines(material);
-                material.noBodies = false;
+                states.opaque = states.lean.emplace(versions(material)).whole();
                 material.emitterPass = true; // Host shaders are always photometric.
                 states.blended = pipelines(material, true);
             });
@@ -1887,12 +1897,16 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const bool needColour = !effects.disableLobes && images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
         const bool inspect = effects.finish.debug == Finish::layers;
-        // Most frames of most games have no body in the list. Their pipelines leave that code out.
-        const bool bodies = packet.shadeOffset > 0;
-        const auto plain = [&](const auto& states, const Sides& general) -> const Sides& {
-            return !bodies && states.bare ? *states.bare : general;
+        // Most frames use few of the camera program's parts. Their pipelines leave the others out.
+        const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
+                                               packet.shadeOffset > 0);
+        const auto plain = [&](auto& states, const Sides& general) -> const Sides& {
+            return states.lean ? states.lean->pick(parts) : general;
         };
-        const auto& solid = inspect ? layers.value() : plain(camera, camera.solids);
+        // Asked for only where it draws, so that nothing compiles in vain.
+        const auto solid = [&]() -> const Sides& {
+            return inspect ? layers.value() : plain(camera, camera.solids);
+        };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
@@ -1907,7 +1921,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                  nullptr, transparentStats, shader == lobeProgram);
                         });
                     } else {
-                        draw(cmds, run, inspect ? solid : camera.blends, nullptr, transparentStats);
+                        draw(cmds, run, inspect ? solid() : camera.blends, nullptr, transparentStats);
                     }
                 });
             };
@@ -1932,6 +1946,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                  const auto& cutouts = inspect ? maskedLayers : masked;
                  const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
                  const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering;
+                 const Sides* const front = depthFirst ? &camera.front->pick(parts) : nullptr;
                  if (depthFirst)
                      detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                          if (shader >= 0) // May cut holes. The depth in front of it still hides it.
@@ -1959,13 +1974,13 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                          return;
                      }
                      detail::drawOpaque(
-                         run, packet.instances, depthFirst && camera.holes && !cutouts ? *camera.front[bodies] : solid, cutouts,
+                         run, packet.instances, depthFirst && camera.holes && !cutouts ? *front : solid(), cutouts,
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr,
-                         depthFirst ? &*camera.front[bodies] : nullptr);
+                         front);
                  });
                  if (!thin.remainders.empty())
-                     draw(cmds, thin.remainders, solid, nullptr, opaqueStats, false, thin.background, &splitIndices);
+                     draw(cmds, thin.remainders, solid(), nullptr, opaqueStats, false, thin.background, &splitIndices);
                  if (!thin.features.empty() && packet.temporal.scale == TemporalScale::off) {
                      cmds.SetVertexBuffer(bakedLight ? 2 : 1, widths);
                      draw(cmds, thin.features, camera.support, nullptr, opaqueStats, false, thin.foreground,

@@ -162,7 +162,7 @@ struct Cost {
 #ifdef ENGINE_STUDIO_BENCHMARK
         q.benchmark = true;
 #endif
-        gpu::Config config{.width = 1920, .height = 1080, .shaderDirectory = shaders};
+        gpu::Config config{.width = 1920, .height = 1080, .shaderDirectory = shaders, .repeatable = true};
         config.offscreenClear = lighting().clear;
         pipeline = std::make_unique<gpu::Pipeline>(room.scene, config, q);
     }

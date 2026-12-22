@@ -102,7 +102,7 @@ struct Check {
         scene.baked.clear();
         if (setup == baked)
             scene.baked.assign(scene.vertices.size(), render::bakeLight({0, .2f, 0}, .5f));
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         c.canvas = canvas;
         pipeline = std::make_unique<gpu::Pipeline>(scene, c, q);
         current = setup;
@@ -273,7 +273,7 @@ struct Check {
         attempt("strength", "strengths from 0 to 1", [&] { set(bodies, {.ambient = 2}); });
         pipeline.reset();
         attempt("forward", "photometric", [&] {
-            gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders};
+            gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders, .repeatable = true};
             small.canvas = canvas;
             gpu::Pipeline p(plain(), small, gpu::Quality{});
             p.setBodyShade(bodies);
@@ -341,7 +341,7 @@ inline void cost(const std::filesystem::path& shaders) {
         }
         gpu::Quality quality{.photometric = true};
         quality.benchmark = true;
-        gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders}, quality);
+        gpu::Pipeline pipeline(scene, {.width = 1920, .height = 1080, .shaderDirectory = shaders, .repeatable = true}, quality);
         pipeline.setLights(lamps);
         gpu::Lighting light;
         light.radiance = glm::vec3(0);

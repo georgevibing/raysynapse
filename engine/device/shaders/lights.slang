@@ -49,12 +49,12 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
         weight*=square(saturate(falloff));
         if(weight<=0) return 0;
     }
-    if(frame.reserved[0].y==1) return power.xyz*(weight*cosine);
+    if(holds(PART_RARE) && frame.reserved[0].y==1) return power.xyz*(weight*cosine);
     // Bodies near this point, unless the lamp has a shadow of its own.
     [branch] if(bodyPass && shadeRoot!=0u) {
         bool shadowed=false;
 #ifdef SHADOW_PAGES
-        shadowed=frame.reserved[2].x>0 && frame.filterData.w>=0 && shadowTable[8u+id]!=0u;
+        shadowed=holds(PART_LAMP_PAGES) && frame.reserved[2].x>0 && frame.filterData.w>=0 && shadowTable[8u+id]!=0u;
 #elif defined(RAY)
         shadowed=frame.reserved[0].z==1 && frame.filterData.w>=0;
 #endif
@@ -72,7 +72,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     bool sampled=lightSet[offset+14]!=0u;
     weight*=pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta);
 #elif !defined(BARE_CAMERA)
-    if(!simple) {
+    if(holds(PART_LAMP_PAGES) && !simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
         weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta);
     }
@@ -102,7 +102,7 @@ float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narro
 #ifdef REFLECT
     // The light array and shadow pages are shared. The main eye's tile
     // bounds cannot cull lights for a different eye.
-    if(frame.occlusion.y==-2.) stride=0u;
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2.) stride=0u;
 #endif
     uint first=0u, end=(count+31u)>>5u;
     uint tile=0u, depth=0u, sampleSlice=0u;

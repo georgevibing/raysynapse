@@ -495,7 +495,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SURFACE_SAMPLES
     float2 acrossX=ddx(i.coveredTint.xz),acrossY=ddy(i.coveredTint.xz);
     // Convert back to camera coordinates for lighting, fog and velocity.
-    if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4.)
+    bool widened=holds(PART_RARE) && i.leadingVertex==0xffffffffu;
+    if(widened && frame.finishBloom.w>=4.)
         cameraPixel=(cameraPixel/frame.reserved[2].zw+frame.jitter.xy)*frame.screen.xy;
 #endif
 #ifdef SHADOW_PAGES
@@ -510,7 +511,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     Instance a=instances[i.id];
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
-    bool parallel=parallelProjection();
+    bool parallel=holds(PART_RARE) && parallelProjection();
     float3 v=unit(frame.eyeTime.xyz-i.position);
     float axialDepth=i.viewDepth;
     [branch] if(parallel) {
@@ -534,7 +535,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SURFACE_SAMPLES
     // An opaque map can carry unrelated data in alpha. Only geometric
     // coverage sets the source-over weight for a widened footprint.
-    if(i.leadingVertex==0xffffffffu) s.base.a=tint.a;
+    if(widened) s.base.a=tint.a;
 #endif
 #endif
 #ifdef MATERIAL
@@ -548,18 +549,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Capture the nearest layer drawn before the colour copy, including host normals.
 #ifdef LOBES
-    if(frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
+    if(holds(PART_REFLECT) && frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
 #endif
     // A blended surface too rough to reflect leaves the pixel to what stands behind it.
-    if(frame.occlusion.y==-1. && a.surface.w<0. && s.rough>=f16tof32(asuint(frame.clear.w)>>16)) discard;
+    if(holds(PART_REFLECT) && frame.occlusion.y==-1. && a.surface.w<0. && s.rough>=f16tof32(asuint(frame.clear.w)>>16)) discard;
     // Carry both halves of each position coordinate to the trace. An error along
     // the receiver plane shifts the reflected edge even on a perfectly flat floor.
     // Discard after the last implicit texture gradient. The virtual eye
     // sees only the front half space, including geometry outside the main view.
     // It keeps one surface for each pixel. A blended one counts from half opacity,
     // so what stands behind smoke or a pane is not replaced by a solid sheet.
-    if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
-    [branch] if(frame.occlusion.y==-1.) {
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
+    [branch] if(holds(PART_REFLECT) && frame.occlusion.y==-1.) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
         float2 packed=encodeSurface(s.n,s.rough,transmitting(s));
@@ -574,7 +575,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Preserve material coverage and straight alpha. Bypass all lighting
     // and exposure once the normal map and face orientation are known.
-    [branch] if(inspectingSurface()) {
+    [branch] if(holds(PART_RARE) && inspectingSurface()) {
         Result inspection;
         float3 rgb=saturate(s.n*.5+.5);
         [branch] if(inspectingMip()) rgb=albedoMipColor(du,dv);
@@ -596,7 +597,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Every mapped tap evaluates the environment. Replace its base lobe there,
         // or weight the resolved hit once if the scene has no environment.
         float4 mappedHit=0;
-        [branch] if(frame.occlusion.y>=2. && frame.reserved[0].y!=1) {
+        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && frame.reserved[0].y!=1) {
             mappedHit=reflectionImage.Load(int3(int2(cameraPixel),0));
             mappedHit.a=reflectConfidence(mappedHit.a,s,currentReflection);
             if(frame.reserved[0].w>0)
@@ -615,7 +616,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
     // A broad specular lobe does not guarantee a smooth diffuse response
     // at the terminator. Integrate both over the same normal footprint.
-    [branch] if(frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
+    [branch] if(holds(PART_RARE) && frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
 #ifdef SAMPLE_CUTOUTS
         direct=frame.radiance.rgb*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
 #else
@@ -630,10 +631,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #if defined(PHOTOMETRIC) && !defined(WEB)
     // Keep native point radiance identical with and without a shadow
     // table. Receiver arithmetic must not change its rounding.
-    precise float3 local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
+    precise float3 local=0;
 #else
-    float3 local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
+    float3 local=0;
 #endif
+    [branch] if(holds(PART_RARE) && any(frame.pointIntensity.rgb>0))
+        local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
 #ifdef BAKED_LIGHT
     diffuse*=baked.sky;
@@ -652,14 +655,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     float3 glossy=0;
 #ifdef PHOTOMETRIC
-    bool meter=frame.reserved[0].y==1;
+    bool meter=holds(PART_RARE) && frame.reserved[0].y==1;
     bool nearBody=false;
     [branch] if(frame.direction.w>0. && a.detail.w==0 && !meter) nearBody=gatherShade(i.position);
     float3 extra=0;
     [branch] if(frame.reserved[0].x>0) {
         float contact=0.;
 #ifdef REFLECT
-        if(frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s))
+        if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s))
             contact=saturate(reflectionImage.Load(int3(int2(cameraPixel),0)).a-4.);
 #endif
         // Interpolating world XYZ can move a sub-milliradian beam across
@@ -712,7 +715,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifndef SAMPLE_CUTOUTS
         // Uniform for the whole draw. Keep the unshadowed spot loop free
         // of per-light page lookups, retaining sun and built-in point pages.
-        [branch] if(frame.reserved[0].x>1.)
+        [branch] if(holds(PART_SPOTS) && frame.reserved[0].x>1.)
             extra=localLights(s,a,v,i.position,receiver,eye,cameraPixel,axialDepth,dot(w,receiver),plane,true,contact);
         else
 #endif
@@ -741,12 +744,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
-        if(shadowTable[4]!=0u)
+        if(!holds(PART_RARE) || shadowTable[4]!=0u)
             direct*=pageVisibility(PAGE_SUN,i.position,plane,frame.direction.xyz);
         else
 #else
         uint sun=shadowTable[4];
-        if(sun!=0u) {
+        if(!holds(PART_RARE) || sun!=0u) {
             // At a partially covered pixel, centre interpolation can land
             // outside the receiver and across an unrequested page boundary.
             float3 hit=shadowTable[sun+3u]!=0u?i.sunReceiver:i.position;
@@ -775,7 +778,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         else {
 #endif
         // Flux already carries this frame's exposure from the light pass.
-        exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+        [branch] if(holds(PART_BOUNCE))
+            exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
 #ifdef LOBES
         exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
 #endif
@@ -859,7 +863,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The previous frame along the mirror direction replaces the environment's base specular
     // lobe by its confidence, or adds to the analytic lobe without an environment.
     float4 traced=0;
-    [branch] if(frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
+    [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
 #ifdef LOBES
         if(lobeLow(a.normal.w.z)>0.) {
             // The pane and the opaque capture have different correspondences.
@@ -1018,7 +1022,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
 #ifdef REFLECT
-    if(frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
 #endif
 #ifdef LOBES
     // Add the copied opaque scene through the surface. It is exposed and fogged already, so
@@ -1070,7 +1074,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // has just crossed the previous eye plane.
     if(currentReflection) {
         bool carried=false;
-        [branch] if(frame.occlusion.y>=6. && s.rough<.2 && !transmitting(s)) {
+        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=6. && s.rough<.2 && !transmitting(s)) {
             float2 full=frame.screen.xy;
             float2 output=frame.finishBloom.w>=4. ? frame.reserved[2].zw : full;
             float2 crop=min(full,output-floor(.25*output));
@@ -1086,7 +1090,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             }
         }
         if(!carried) o.motion.xyz=float3(0.,0.,-2.);
-    } else if(frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
+    } else if(holds(PART_REFLECT) && frame.occlusion.y>=2.) o.motion.z=max(o.motion.z,-1.);
 #endif
     // Negative previous depth rejects on this frame and seeds a fresh opaque
     // surface for the next. Blending clears xyz to zero and never seeds one.
@@ -1100,9 +1104,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // Virtual colour already carries its own positive axial depth. In the
     // separate velocity attachment a negative W identifies a moving solid.
     // Zero previous depth bypasses the mirror history for this sample only.
-    if(frame.occlusion.y==-2. && frame.occlusion.z>0. && o.motion.z>0. &&
-       (any(a.world.w!=a.previous.w) || any(a.world.x!=a.previous.x) ||
-        any(a.world.y!=a.previous.y) || any(a.world.z!=a.previous.z))) {
+    // Read the two matrices here. Taken from `a` they would hold 32 registers through all the lighting.
+    if(holds(PART_REFLECT) && frame.occlusion.y==-2. && frame.occlusion.z>0. && o.motion.z>0. &&
+       (any(instances[i.id].world.w!=instances[i.id].previous.w) ||
+        any(instances[i.id].world.x!=instances[i.id].previous.x) ||
+        any(instances[i.id].world.y!=instances[i.id].previous.y) ||
+        any(instances[i.id].world.z!=instances[i.id].previous.z))) {
         o.motion.xy*=frame.occlusion.zw;
         o.motion.z=0.;
         o.motion.w=-o.motion.w;
@@ -1112,14 +1119,14 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // A crossing shares the same two horizontal bands for every strip.
     // The two attachment alphas accumulate their own covered area. Give
     // both a small share of the other half so either can carry colour.
-    [branch] if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4. && frame.reserved[3].w==-1.) {
+    [branch] if(widened && frame.finishBloom.w>=4. && frame.reserved[3].w==-1.) {
         float2 area=stripArea(i.coveredTint.xy,float2(acrossX.x,acrossY.x))*
                     stripArea(i.coveredTint.zw,float2(acrossX.y,acrossY.y));
         if(area.x+area.y<1.e-5) discard;
         area=lerp(area,area.yx,1./128.);
         o.hdr.a=area.x;
         o.motion.zw=float2(o.motion.w,area.y);
-    } else if(i.leadingVertex==0xffffffffu && frame.finishBloom.w>=4. && frame.reserved[3].w==-2.) {
+    } else if(widened && frame.finishBloom.w>=4. && frame.reserved[3].w==-2.) {
         // With continuously varying light both bands carry the regular
         // one-pixel support. Keep the same attachment layout.
         o.motion.zw=float2(o.motion.w,o.hdr.a);

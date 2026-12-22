@@ -1,6 +1,7 @@
 #pragma once
 #include "pipeline.hpp"
 #include "../render/thin.hpp"
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <map>
@@ -469,6 +470,32 @@ inline bool localPages(std::span<const uint32_t> words) {
     return words.size() > first &&
            (words[point] != 0 || std::ranges::any_of(words.subspan(first, std::min<size_t>(words[count], words.size() - first)),
                                                      [](uint32_t entry) { return entry != 0; }));
+}
+
+// What a camera program holds, one bit each. The first five match constants.slang.
+enum CameraPart : unsigned {
+    // An inspection view, the light meter, a parallel camera, filtered normals, widened thin
+    // features, the built-in point light, or a sun without shadow pages in a view that has them.
+    PART_RARE = 1,
+    PART_REFLECT = 2,    // Reflection captures and what reads them.
+    PART_LAMP_PAGES = 4, // Shadows of lamps.
+    PART_SPOTS = 8,      // The short loop for spots without shadows.
+    PART_BOUNCE = 16,    // One bounce from the light's own map.
+    PART_BODIES = 32,    // Shade behind characters. See body-shade.slang.
+    PART_ALL = 63
+};
+// The parts a frame needs. A program without the others draws the same picture.
+// `pages` is the shadow page table the frame reads, or null for a program without pages.
+inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies) {
+    const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
+    const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
+    const bool rare = frame.finishBloom.y >= 6 || frame.reserved[0].y == 1 || parallel || frame.reserved[1].z > 0 ||
+                      point || (pages && (pages->size() <= 4 || (*pages)[4] == 0));
+    const bool reflect = frame.occlusion.y < 0 || frame.occlusion.y >= 2;
+    const bool bounce = frame.bounce.x > 0 && frame.bounce.y > 0 && frame.bounce.w >= 0;
+    return (rare ? PART_RARE : 0u) | (reflect ? PART_REFLECT : 0u) |
+           (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) |
+           (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

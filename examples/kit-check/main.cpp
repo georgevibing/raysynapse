@@ -106,7 +106,7 @@ struct Check {
     gpu::Config config;
 
     Check(const fs::path& root, Sun sun, bool debug) : pages(sun != Sun::map), sun(sun) {
-        config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         config.offscreenClear = {0, 0, 0, 1}; // Match Device::present on the forward loading frame.
         font = fonts.add(read(root / "fonts/NotoSans.ttf"));
@@ -343,7 +343,7 @@ struct ExposureCheck {
         if (pipeline && setup == current)
             return;
         pipeline.reset(); // One pipeline per window.
-        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         config.offscreenClear = setup == clearDisplay ? glm::vec4(.25f, .5f, .75f, 1) : glm::vec4(0, 0, 0, 1);
         gpu::Quality quality{.photometric = true, .outputPass = true};
@@ -385,7 +385,7 @@ struct ExposureCheck {
         if (step.kind == refused) {
             pipeline.reset();
             try {
-                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+                gpu::Config config{.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
                 gpu::Pipeline traced(scene, config,
                                      {.tracing = gpu::Tracing::automatic, .photometric = true, .outputPass = true});
                 refusal = "accepted";
@@ -699,7 +699,7 @@ struct Reach {
                 .index());
         scene = b.finish();
         const auto s = size(set);
-        config = {.width = s.x, .height = s.y, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        config = {.width = s.x, .height = s.y, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         make(1);
     }
@@ -767,7 +767,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int checkPresents(int defaultLimit) try {
     ExposureCheck check("/", false);
     check.checkPresents();
     if (defaultLimit) {
-        gpu::Config cfg{.width = 960, .height = 540, .shaderDirectory = "/shaders", .canvas = "#view"};
+        gpu::Config cfg{.width = 960, .height = 540, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true};
         gpu::Quality q{.shadowResolution = 512, .photometric = true, .fogTile = 4, .fogSlices = 256};
         auto reject = [](auto&& change) {
             try {
@@ -926,7 +926,7 @@ std::string movingLog;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawVertex(int mode, int frame) try {
     if (!moving)
         moving = std::make_unique<vertex::Check>(
-            gpu::Config{.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view"}, mode);
+            gpu::Config{.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true}, mode);
     moving->draw(unsigned(frame));
     return 1;
 } catch (const std::exception& e) {
@@ -939,7 +939,7 @@ std::string groundText;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawTerrain(int mode, int frame) try {
     if (!ground)
         ground = std::make_unique<terrain::Check>(
-            gpu::Config{.width = terrain::width, .height = terrain::height, .shaderDirectory = "/shaders", .canvas = "#view"},
+            gpu::Config{.width = terrain::width, .height = terrain::height, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
             mode);
     ground->draw(terrain::frames(mode).at(std::size_t(frame)));
     return 1;
@@ -1457,7 +1457,7 @@ int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
     std::ofstream log(out / "terrain.jsonl");
     for (int mode = 0; mode < int(terrain::modes.size()); ++mode) {
         terrain::Check check({.width = terrain::width, .height = terrain::height, .shaderDirectory = root / "shaders",
-                              .debug = debug},
+                              .debug = debug, .repeatable = true},
                              mode);
         std::cout << "terrain " << check.name << ' ' << check.pipeline->adapter() << '\n';
         for (const auto& frame : terrain::frames(mode)) {
@@ -1683,7 +1683,7 @@ int main(int argc, char** argv) try {
     }
     std::ofstream shapes(out / "vertex.jsonl");
     for (int mode = 0; mode < int(vertex::modes.size()); ++mode) {
-        vertex::Check check({.width = width, .height = height, .shaderDirectory = root / "shaders", .debug = debug},
+        vertex::Check check({.width = width, .height = height, .shaderDirectory = root / "shaders", .debug = debug, .repeatable = true},
                             mode);
         std::cout << "vertex " << vertex::modes[std::size_t(mode)] << ' ' << check.pipeline->adapter() << '\n';
         const auto count = mode == 3 ? vertex::skinFrames.size() : vertex::frames.size();

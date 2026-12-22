@@ -78,7 +78,7 @@ struct Check {
     }
     Check(const std::filesystem::path& root, bool debug)
         : room(root, debug), config{.width = occlusion::width, .height = occlusion::height,
-                                   .shaderDirectory = root / "shaders", .canvas = "#view"} {
+                                   .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true} {
         config.debug = debug;
         auto& scene = room.scene;
         auto& glass = scene.materials[scene.draws[room.boxNode].material];

@@ -215,7 +215,7 @@ struct Check {
         if (pipeline && config == current)
             return;
         pipeline.reset();
-        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug};
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
         if (!canvas.empty())
             c.canvas = canvas;
         c.offscreenClear = {0, 0, 0, 1};
@@ -828,7 +828,7 @@ inline void Check::makeShots() {
     add("off-absent", off, [](Check& c) {
         c.pipeline.reset();
         c.current = configs;
-        gpu::Config cfg{.width = width, .height = height, .shaderDirectory = c.shaders, .debug = c.debug};
+        gpu::Config cfg{.width = width, .height = height, .shaderDirectory = c.shaders, .debug = c.debug, .repeatable = true};
         if (!c.canvas.empty())
             cfg.canvas = c.canvas;
         cfg.offscreenClear = {0, 0, 0, 1};
@@ -1109,7 +1109,7 @@ inline void Check::makeShots() {
                 c.refusals.push_back(e.what());
             }
         };
-        gpu::Config cfg{.width = 64, .height = 64, .shaderDirectory = c.shaders, .debug = c.debug};
+        gpu::Config cfg{.width = 64, .height = 64, .shaderDirectory = c.shaders, .debug = c.debug, .repeatable = true};
         if (!c.canvas.empty())
             cfg.canvas = c.canvas;
         attempt([&] {
@@ -1176,7 +1176,7 @@ inline void cost(const std::filesystem::path& shaders) {
         q.screenReflections = tier.reserved;
         q.benchmark = true;
         const auto made = std::chrono::steady_clock::now();
-        gpu::Pipeline pipeline(c.scene, {.width = w, .height = h, .shaderDirectory = shaders}, q);
+        gpu::Pipeline pipeline(c.scene, {.width = w, .height = h, .shaderDirectory = shaders, .repeatable = true}, q);
         const double setup = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - made).count();
         auto fx = Check::effects();
         fx.reflections = tier.strength;

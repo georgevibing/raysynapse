@@ -73,7 +73,7 @@ struct Images {
     std::unique_ptr<gpu::Pipeline> pipeline;
 
     Images(const std::filesystem::path& shaders, bool debug)
-        : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug} {
+        : config{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true} {
         config.offscreenClear = lighting().clear;
         std::vector<std::pair<Mode, std::string>> families;
         for (auto mode : modes)

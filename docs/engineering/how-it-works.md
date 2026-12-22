@@ -385,11 +385,21 @@ On an Apple GPU the WebGPU Pipeline therefore draws the opaque surfaces that use
 
 **Why not a program without `discard`.** It is faster still, but it changes the picture. The shadow lookup takes the direction of a triangle from the difference between neighbouring pixels. Without a `discard` those differences change at triangle edges when the scene has one sample, and kit-check's `--receiver` counts more dark specks: 126 instead of 5 with soft cascades. A WebGPU pipeline constant does not remove a `discard` either.
 
-**Body shade.** Code behind a branch that is never taken still takes registers from every pixel. The body shade code sits behind pipeline constant 13. The Pipeline prepares both versions at the start and picks one per frame by whether the list has a body, so the first character causes no wait.
+**Only what the frame uses.** Code behind a branch that is never taken still takes registers from every pixel. Two pipeline constants of the camera program, 13 for the shade behind characters and 14 for five more parts, therefore leave out what a frame does not use:
+
+- reflections
+- shadows of lamps
+- the short loop for spots without shadows
+- the bounce map
+- the rare ones together: inspection views, the light meter, a parallel camera, filtered normals, widened thin features, the built-in point light, and a sun without shadow pages
+
+`detail::cameraParts` picks them from the frame's constants. The whole program is ready from the start. The browser compiles another version in the background when a frame first asks for it, and the whole program draws until then, so a first character or a first reflection causes no wait. `compiling()` does not count these. A version can round the last bit of a colour differently.
+
+**Late reads.** The camera program reads a draw's two matrices where it compares them, near its end. Copied at the start, they held 32 registers through all the lighting.
 
 **Shadow pages.** A stock caster without an alpha cutoff has no pixel stage.
 
-Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser) and [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser).
+Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser), [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser) and [the parts a frame uses](../progress.md#leave-out-of-the-camera-program-what-a-frame-does-not-use).
 
 ### Depth before colour on Direct3D 12
 

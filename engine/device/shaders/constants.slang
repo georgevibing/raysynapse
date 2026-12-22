@@ -9,6 +9,20 @@ struct Constants {
     float4 occlusion; // Ambient occlusion: x strength or 0, zw field size. transport.slang, occlusionScale.
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
+// What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
+// frame, and a WebGPU pipeline leaves out the rest. A branch that is never taken is not enough: the
+// code behind it still takes registers from every pixel.
+static const uint PART_RARE=1u;       // See detail::PART_RARE for the list.
+static const uint PART_REFLECT=2u;    // Reflection captures and what reads them.
+static const uint PART_LAMP_PAGES=4u; // Shadows of lamps.
+static const uint PART_SPOTS=8u;      // The short loop for spots without shadows.
+static const uint PART_BOUNCE=16u;    // One bounce from the light's own map.
+#ifdef WEB
+[[vk::constant_id(14)]] const uint cameraParts = 31u;
+#else
+static const uint cameraParts = 31u;
+#endif
+bool holds(uint part) { return (cameraParts&part)!=0u; }
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.
 bool inspectingMip() { return frame.finishBloom.y==7.; }
 bool inspectingLayers() { return frame.finishBloom.y==8.; }

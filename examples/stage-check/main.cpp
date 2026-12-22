@@ -129,7 +129,7 @@ struct Check {
 
     Check(const fs::path& root, bool pages, bool skinned, bool debug, void* window = nullptr, bool fitted = false)
         : pages(pages), skinned(skinned), fitted(fitted), root(root) {
-        config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view"};
+        config = {.width = width, .height = height, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         config.window = window;
         rig = read(root / "ribbon.rig");
@@ -540,7 +540,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int crossingFrame(int keys, int scripted, int cp
     return guarded([&] {
         static crossing::Game game(
             read("/courier.rig"),
-            {.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view"}, !cpu);
+            {.width = width, .height = height, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true}, !cpu);
         return int(game.frame(unsigned(keys), scripted != 0));
     });
 }
@@ -577,7 +577,7 @@ int drive(const fs::path& root, bool debug, bool cpu, bool scripted, const fs::p
                              .height = height,
                              .shaderDirectory = root / "shaders",
                              .window = window,
-                             .debug = debug},
+                             .debug = debug, .repeatable = true},
                             !cpu);
         constexpr std::array<int, 14> controls{'A',     'D',      'W',      'S',      VK_SPACE, '1',     '2',
                                                VK_LEFT, VK_RIGHT, VK_OEM_3, VK_SHIFT, VK_UP,    VK_DOWN, 'R'};

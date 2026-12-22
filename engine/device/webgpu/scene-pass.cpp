@@ -232,13 +232,15 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
     // changing shader packaging, the pipeline count or the draw loop.
     const ConstantEntry emitter{.key = "12", .value = 1.0};
     const auto* constants = transparent && program.emitterPass ? &emitter : nullptr;
-    // Matches body-shade.slang, which only the fragment stage has.
-    std::array<ConstantEntry, 2> pixel;
+    // Match body-shade.slang and constants.slang, for the fragment stage alone.
+    std::array<ConstantEntry, 3> pixel;
     size_t pixelCount = 0;
     if (constants)
         pixel[pixelCount++] = emitter;
-    if (program.noBodies)
-        pixel[pixelCount++] = {.key = "13", .value = 0.0};
+    if (program.parts != ~0u) {
+        pixel[pixelCount++] = {.key = "13", .value = program.parts & 32u ? 1.0 : 0.0};
+        pixel[pixelCount++] = {.key = "14", .value = double(program.parts & 31u)};
+    }
     const FragmentState fragment{.module = program.fragment,
                                  .entryPoint = program.ps,
                                  .constantCount = pixelCount,
@@ -270,7 +272,8 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
 }
 } // namespace
 
-Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines) const {
+Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
+                             bool counted) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
     // The program borrows its parts. Keep them for a pipeline that is asked for before it is ready.
@@ -282,18 +285,24 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
                       program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
                       program.emitterPass, program.thin, program.splitCoverage, program.depthFirst,
-                      program.afterDepth, program.noBodies,
+                      program.afterDepth, program.parts,
                       program.bakedLight},
                      transparent, bothSides, lines);
     };
-    ++*pending;
+    if (counted)
+        ++*pending;
     build(gpu, limits.maxColorAttachments, program, transparent, bothSides, lines,
-          [state = result.state, pending = pending](RenderPipeline made) {
-              --*pending;
+          [state = result.state, pending = pending, counted](RenderPipeline made) {
+              if (counted)
+                  --*pending;
               if (!state->pipeline) // Unless it was needed sooner and made on the spot.
                   state->pipeline = std::move(made);
           });
     return result;
+}
+
+Sides ScenePass::spare(const Program& program) const {
+    return {pipeline(program, false, false, false, false), pipeline(program, false, true, false, false)};
 }
 
 Sides ScenePass::pipelines(const Program& program, bool blend) const {
