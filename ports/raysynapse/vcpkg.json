@@ -1,6 +1,6 @@
 {
   "name": "raysynapse",
-  "version-semver": "0.1.0-alpha.5",
+  "version-semver": "0.1.0-alpha.6",
   "description": "C++23 frame preparation with optional static game and rendering modules",
   "homepage": "https://github.com/georgevibing/raysynapse",
   "license": "MIT",

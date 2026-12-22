@@ -4,7 +4,7 @@ Use CMake 3.28 or newer, Ninja, Conan 2 and a C++23 developer shell. On Windows 
 
 ## Add the recipe to your cache
 
-Extract [raysynapse-0.1.0-alpha.5-sdk.tar.gz](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.5/raysynapse-0.1.0-alpha.5-sdk.tar.gz). Run this command from the extracted directory.
+Extract [raysynapse-0.1.0-alpha.6-sdk.tar.gz](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.6/raysynapse-0.1.0-alpha.6-sdk.tar.gz). Run this command from the extracted directory.
 
 ```sh
 conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
@@ -18,7 +18,7 @@ In a new directory put the archive's [first frame](../../examples/first-frame/ma
 
 ```ini
 [requires]
-raysynapse/0.1.0-alpha.5
+raysynapse/0.1.0-alpha.6
 
 [generators]
 CMakeDeps
