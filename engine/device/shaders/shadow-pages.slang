@@ -132,7 +132,9 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
     float gap=sum/blocked,radius=min(2.5,spread*gap);
     // Once a cascade's shadow has left its caster, a cone hides the texel steps. It needs a
     // narrower edge than a disk. At contact the hard edge keeps small casters grounded.
-    float away=smoothstep(2.,6.,texels*gap);
+    // One stray sample at a shadow's tip must not darken a pixel alone. The samples' weights add up
+    // to 81, and a straight edge 1.5 texels away already covers 18.
+    float away=smoothstep(2.,6.,texels*gap)*smoothstep(0.,18.,blocked);
     if(radius<=.25&&away<=0.) return hard;
     float outer=lerp(radius+.5,max(radius+.5,1.6),away),ramp=lerp(1.,clamp(3.5-radius,1.,2.),away);
     float lit=0.,area=0.;
