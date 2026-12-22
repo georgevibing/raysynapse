@@ -30,7 +30,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { FORMAT, formatByteSize } from '../assets/textures.mjs';
+import { FORMAT, formatByteSize } from '../assets/formats.mjs';
 import { TOOL_REVISION } from '../assets/tool-revision.mjs';
 import { ImportError, NOTES, advise, foresee } from './model-report.mjs';
 

@@ -122,6 +122,7 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
     foreach(_writer IN ITEMS
         "${engine}/engine/assets/pack.mjs"
         "${engine}/engine/assets/geometry.mjs"
+        "${engine}/engine/assets/formats.mjs"
         "${engine}/engine/assets/levels.mjs"
         "${engine}/engine/assets/simpler.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
