@@ -286,7 +286,7 @@ The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 si
 
 | Shadow | Before | Today |
 |---|---|---|
-| Soft cascades, 1× | 10,567 | 11 |
+| Soft cascades, 1× | 10,567 | 6 |
 | Soft cascades, 4× | 6,420 | 154 |
 | Soft nested pages, 1× | 818,150 | 19,225 |
 
