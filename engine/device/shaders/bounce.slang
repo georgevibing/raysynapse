@@ -29,6 +29,11 @@ float sunVisibility(float3 p,float3 n) {
     // Include half a texel for rounding and the far corner of the PCF footprint.
     float bias=max(f.z/(2*f.y),.00055)+1.415*(.5+f.w)*slope/f.x;
     float sum=0;
+#ifdef WEB
+    // WGSL has no `precise`, and compilers move terms across a float comparison, so the code around
+    // it could decide a near tie. A stored depth is a whole number of 1/2^24. Compare those.
+    int limit=int(ceil((clip.z-bias)*16777216.));
+#endif
     [unroll] for(int k=0;k<9;++k) {
         float2 offset=float2(k%3-1,k/3-1)*f.w;
 #if defined(PHOTOMETRIC) && !defined(WEB)
@@ -39,7 +44,11 @@ float sunVisibility(float3 p,float3 n) {
 #endif
         int2 pixel=clamp(int2(xy),0,int(f.x)-1);
         float4 tap=normalDepth.Load(int3(pixel,0));
+#ifdef WEB
+        sum+=(tap.w==0||int(casterDepth(tap)*16777216.)>=limit)?1:0;
+#else
         sum+=(tap.w==0||casterDepth(tap)>=clip.z-bias)?1:0;
+#endif
     }
     return sum/9;
 }

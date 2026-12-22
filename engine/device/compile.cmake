@@ -4,9 +4,15 @@ function(engine_shader output directory name source entry stage)
     if(EMSCRIPTEN)
         set(format wgsl)
         set(flags -DWEB=1)
+        # A browser guards Slang's open loops with a counter of its own, which GPUs run slower.
+        find_program(ENGINE_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        set(loops "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/plain-loops.mjs")
+        set(finish COMMAND "${ENGINE_NODE}" "${loops}" "${directory}/${name}.${format}")
     else()
         set(format dxil)
         set(flags -profile sm_6_5)
+        set(loops)
+        set(finish)
     endif()
     get_filename_component(folder "${source}" DIRECTORY)
     file(GLOB deps CONFIGURE_DEPENDS "${folder}/*.slang" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shaders/*.slang"
@@ -17,7 +23,8 @@ function(engine_shader output directory name source entry stage)
         COMMAND "${SLANGC}" "${source}" -stage "${stage}" -entry "${entry}"
             -I "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.."
             -target "${format}" -matrix-layout-column-major -O2 ${flags} ${ARGN} -o "${file}"
-        DEPENDS ${deps} ${ENGINE_SHADER_DEPENDS} VERBATIM)
+        ${finish}
+        DEPENDS ${deps} ${loops} ${ENGINE_SHADER_DEPENDS} VERBATIM)
     # Remember the exact camera recipe, including host shader includes. Only an
     # explicitly staged target will build and package its grid variants.
     if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND NOT "-DBARE_CAMERA=1" IN_LIST ARGN AND

@@ -43,7 +43,7 @@ else()
     set(backend D3D12)
 endif()
 configure_file(stock.cmake.in stock.cmake @ONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/stock.cmake" stage.cmake compile.cmake DESTINATION "${device}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/stock.cmake" stage.cmake compile.cmake plain-loops.mjs DESTINATION "${device}")
 
 # Preserve Slang's relative includes when compiling an application's own
 # material. No shader compiler is needed to consume the precompiled groups.

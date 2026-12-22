@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Write loops a browser can see the end of
+
+22 December 2026 · WebGPU shader build · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Browser games draw faster on this Mac with the same picture. The starter takes 7% less GPU time at Medium and District 11% less. Nothing to change in a game: build it again. A game's own surface shaders get it too.
+
+**Cause.** A page must not be able to hang the GPU, so Chromium adds a 64-bit countdown to every shader loop that it cannot prove will end. The compiler wrote all our counted loops in a form that it cannot prove. The Metal code it generates shows the countdown in those loops and none in a `for` with a fixed limit.
+
+**Change.** A step after the shader compiler writes counted loops as `for`. The camera program with soft sun shadows had 28 loops with a countdown and now has 9. All programs of a starter build had 1,117 and now have 308. [How it works](engineering/how-it-works.md#loops-a-browser-can-see-the-end-of).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Median GPU ms of each round, Medium:
+
+| | Before | After |
+|---|---|---|
+| Starter | 6.29, 6.87, 6.88 | 6.21, 6.39, 6.60 |
+| District | 7.35, 7.11, 7.30 | 6.51, 6.40, 6.95 |
+
+**Pictures.** The [kit check](../examples/kit-check/README.md) modes for shade, baked light, fog, reflections, lobes, bounce light and sun shadows on curved ground give the verdicts they gave before. One pixel of one fog frame changed by 32 of 255. The light probes vary between two runs of one build, as before. The stock, occlusion and bloom modes ran on the build before the correction below. Their verdicts were the same too, but for one pixel fewer over the limit in a parked occlusion check.
+
+**A shadow that hung on the form of a loop.** The first build darkened up to 14 pixels a frame in the plain sun map. The new loop let the GPU compiler round the depth limit of a shadow another way, which decided near ties. The browser now compares those depths as whole numbers, and both forms of the loop give the same picture. Fixing the place of the sample to whole steps had changed nothing.
+
+**No gain.** Writing every loop of the soft shadow filter out in full made it slower. 16-bit numbers in the filter changed nothing. Fixed limits for the nine loops that are left, such as those over the lamps of a tile, changed nothing either.
+
+**Limits.** Measured on one Apple GPU and one browser. Direct3D 12 compiles as before.
+
 ## Shade only the front surface in the browser on NVIDIA
 
 22 December 2026 · WebGPU camera pass · Starter and District, Medium and High · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12

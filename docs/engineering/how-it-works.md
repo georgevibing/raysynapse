@@ -403,6 +403,16 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws the opaque surfaces
 
 Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser), [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser) and [the parts a frame uses](../progress.md#leave-out-of-the-camera-program-what-a-frame-does-not-use).
 
+### Loops a browser can see the end of
+
+A web page must not be able to hang the GPU. Chromium therefore adds a 64-bit countdown to every shader loop that it cannot prove will end, and tests it in every round. Slang writes a counted loop as `loop { if(i < n) { } else { break; } .. i = i + 1; }`, which Chromium cannot prove. A `for` with its own counter and a fixed limit needs no countdown.
+
+[plain-loops.mjs](../../engine/device/plain-loops.mjs) runs after Slang in every web build and writes counted loops as `for`, a game's own surface shaders included. It changes a loop only when the result must be the same: the counter goes up by a fixed step at the end of every round, nothing else writes it or takes its address, no `continue` skips the step and nobody reads its last value. Every other loop stays as Slang wrote it. [Its test](../../tools/plain-loops.test.mjs) runs programs before and after and compares what they compute.
+
+A loop up to a value from a buffer keeps its countdown as a `for` too, and so does a loop over the bits of a word. Fixed limits for those gained nothing in the camera program.
+
+The form of a loop changes how a GPU compiler rounds the numbers around it, and WGSL has no `precise`. Where a tiny difference decides something, as in the depth test of the plain sun map, the browser's program compares whole numbers. [Measurements](../progress.md#write-loops-a-browser-can-see-the-end-of).
+
 ### Depth before colour on Direct3D 12
 
 This covers the stock camera program with shadow pages. Host surface shaders, lobes and thin features draw as before.

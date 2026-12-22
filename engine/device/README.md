@@ -79,7 +79,7 @@ target_link_libraries(my_player PRIVATE RaySynapse::device)
 engine_stage_forward(my_player) # Device, including HUD
 ```
 
-For `Pipeline`, use `engine_stage_pipeline(my_player)` and the helpers for the features you enable. Call both if you use both APIs. The package includes compiled stock programs. A game using only these programs can build without Slang on its path. Custom [surface shaders](../../docs/shaders.md) and `engine_stage_terrain_layers` compile in the game build and need `slangc` on PATH or `-DSLANGC=<path-to-compiler>`. The package includes the shader sources for these helpers.
+For `Pipeline`, use `engine_stage_pipeline(my_player)` and the helpers for the features you enable. Call both if you use both APIs. The package includes compiled stock programs. A game using only these programs can build without Slang on its path. Custom [surface shaders](../../docs/shaders.md) and `engine_stage_terrain_layers` compile in the game build and need `slangc` on PATH or `-DSLANGC=<path-to-compiler>`. A browser build that compiles shaders also needs Node, which Emscripten includes. The package includes the shader sources for these helpers.
 
 To produce the package, enable `RAYSYNAPSE_INSTALL` and `ENGINE_BUILD_DEVICE`, supply GLM and the host Slang compiler, build the default target and then install. Use a separate build directory and install prefix for each toolchain. Choose Windows for DXIL or Emscripten for WGSL. If a shader is missing, check the staging calls, reinstall the matching package including its data directory and relink the player.
 

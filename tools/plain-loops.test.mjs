@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { plainLoops } from '../engine/device/plain-loops.mjs';
+
+// Run a program written in the part of WGSL that is nearly JavaScript, and keep what it shows with see().
+const evaluate = (code, ...values) => {
+  const seen = [];
+  const script = code.replace(/^fn (\w+)\(([^)]*)\)[^{]*\{/gm, (_, name, args) => `function ${name}(${args.replace(/ : \w+/g, '')}) {`)
+    .replace(/\bvar (\w+) : \w+;/g, 'var $1 = 0;').replace(/\bvar (\w+) : \w+/g, 'var $1').replace(/\bloop\s*\{/g, 'while(true) {');
+  const result = new Function('u32', 'i32', 'see', 'values', `${script}\nreturn main(...values);`)((x) => x >>> 0, (x) => x | 0, (x) => void seen.push(x), values);
+  return { result, seen };
+};
+const loops = (code) => (code.match(/\bloop\b/g) ?? []).length;
+const exit = (cond) => `if((${cond}))\n{\n}\nelse\n{\nbreak;\n}`;
+const same = (code, left) => {
+  const plain = plainLoops(code);
+  assert.equal(loops(plain), left, plain);
+  for (const n of [0, 1, 2, 5]) assert.deepEqual(evaluate(plain, n), evaluate(code, n));
+  assert.equal(plainLoops(plain), plain, 'A second pass changes nothing');
+  return plain;
+};
+
+test('nested loops with a step in the middle, a step through a copy and a reused counter become for loops', () => {
+  // The shape Slang gives two nested 3 x 3 loops. The second pair uses i_0 as an ordinary value.
+  same(`fn main(n_0 : u32) -> u32
+{
+    var i_0 : u32;
+    var j_0 : u32 = u32(0);
+    var sum_0 : u32 = u32(0);
+    loop
+    {
+        ${exit('j_0 < u32(3)')}
+        i_0 = u32(0);
+        loop
+        {
+            ${exit('i_0 < n_0')}
+            var next_0 : u32 = sum_0 + i_0 * u32(10) + j_0;
+            see(next_0);
+            i_0 = i_0 + u32(1);
+            sum_0 = next_0;
+        }
+        var j_1 : u32 = j_0 + u32(1);
+        see(sum_0);
+        j_0 = j_1;
+    }
+    j_0 = u32(0);
+    loop
+    {
+        ${exit('j_0 < u32(4)')}
+        if((j_0 < n_0))
+        {
+            i_0 = j_0 * u32(7);
+        }
+        else
+        {
+            i_0 = u32(5);
+        }
+        sum_0 = sum_0 + i_0;
+        j_0 = j_0 + u32(1);
+    }
+    return sum_0;
+}
+`, 0);
+});
+
+test('a loop may leave early', () => {
+  same(`fn main(n_0 : i32) -> i32
+{
+    var k_0 : i32 = i32(0);
+    var hit_0 : i32 = i32(9);
+    loop
+    {
+        ${exit('k_0 < i32(4)')}
+        if((k_0 == n_0))
+        {
+            hit_0 = k_0 * i32(2);
+            break;
+        }
+        see(k_0);
+        k_0 = k_0 + i32(1);
+    }
+    return hit_0;
+}
+`, 0);
+});
+
+test('a loop stays when its last count is read or when it is not a simple count', () => {
+  const body = (inside, after, before = '') => `fn main(n_0 : u32) -> u32
+{
+    var i_0 : u32 = u32(0);
+    var sum_0 : u32 = u32(0);
+    ${before}
+    loop
+    {
+        ${exit('i_0 < u32(4)')}
+        ${inside}
+    }
+    ${after}
+}
+`;
+  const step = 'i_0 = i_0 + u32(1);';
+  same(body(`sum_0 = sum_0 + i_0;\n${step}`, 'return sum_0;'), 0);
+  for (const [name, code] of Object.entries({
+    'read after': body(`sum_0 = sum_0 + n_0;\n${step}`, 'return sum_0 + i_0;'),
+    'read after on one path': body(`sum_0 = sum_0 + n_0;\n${step}`, 'if((n_0 > u32(1)))\n{\ni_0 = u32(3);\n}\nreturn i_0;'),
+    'read after an early exit': body(`if((i_0 == n_0))\n{\nbreak;\n}\n${step}`, 'return i_0;'),
+    'read after its step': body(`${step}\nsum_0 = sum_0 + i_0;`, 'return sum_0;'),
+    'written twice': body(`if((i_0 == n_0))\n{\ni_0 = u32(2);\n}\n${step}`, 'return sum_0;'),
+    'a step on one path': body(`sum_0 = sum_0 + u32(1);\nif((sum_0 > n_0))\n{\n${step}\n}`, 'return sum_0;'),
+  })) assert.equal(loops(plainLoops(code)), 1, name), same(code, 1);
+  for (const [name, code] of Object.entries({
+    'its address leaves': body(`bump_0(&(i_0));\n${step}`, 'return sum_0;'),
+    'its address leaves without brackets': body(`bump_0(&i_0);\n${step}`, 'return sum_0;'),
+    'a compound write': body(`i_0 += n_0;\n${step}`, 'return sum_0;'),
+    'continue would skip the step': body(`if((n_0 > u32(1)))\n{\ncontinue;\n}\n${step}`, 'return sum_0;'),
+    'read after a discard': body(step, 'if((n_0 > u32(1)))\n{\ndiscard;\n}\nreturn i_0;'),
+    'a switch that continues a loop': body(`switch(n_0)\n{\ncase u32(1):\n{\nsum_0 = u32(1);\n}\ndefault:\n{\n}\n}\n${step}`,
+      `loop\n{\nif((sum_0 > u32(3)))\n{\nbreak;\n}\nswitch(n_0)\n{\ndefault:\n{\ncontinue;\n}\n}\n}\nreturn sum_0;`),
+    'a statement it does not know': body(step, 'while (n_0 > u32(9)) { }\nreturn sum_0;'),
+  })) assert.equal(plainLoops(code), code, name);
+});
+
+test('the value of an earlier round counts as read', () => {
+  // The outer loop comes round again and reads what the inner one left.
+  same(`fn main(n_0 : u32) -> u32
+{
+    var i_0 : u32 = u32(0);
+    var j_0 : u32 = u32(0);
+    loop
+    {
+        ${exit('j_0 < u32(3)')}
+        see(i_0);
+        i_0 = u32(0);
+        loop
+        {
+            ${exit('i_0 < n_0')}
+            i_0 = i_0 + u32(1);
+        }
+        j_0 = j_0 + u32(1);
+    }
+    return n_0;
+}
+`, 1);
+});
+
+test('the build step rewrites a file in place', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'plain-loops-')), file = join(folder, 'a.wgsl');
+  try {
+    const code = `@compute @workgroup_size(1, 1, 1)\nfn main()\n{\n    var i_0 : u32 = u32(0);\n    loop\n    {\n${exit('i_0 < u32(2)')}\n        i_0 = i_0 + u32(1);\n    }\n    return;\n}\n`;
+    writeFileSync(file, code);
+    const step = spawnSync(process.execPath, [fileURLToPath(new URL('../engine/device/plain-loops.mjs', import.meta.url)), file], { encoding: 'utf8' });
+    assert.equal(step.status, 0, step.stderr);
+    assert.equal(loops(readFileSync(file, 'utf8')), 0);
+    assert.match(readFileSync(file, 'utf8'), /^@compute/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
