@@ -48,9 +48,15 @@ add_library(engine::render ALIAS engine-render)
 target_link_libraries(engine-render INTERFACE glm::glm)
 target_compile_features(engine-render INTERFACE cxx_std_23)
 if(EMSCRIPTEN)
-    # Validation failures cross the API boundary, including into a parent project.
-    target_compile_options(engine-render INTERFACE -fexceptions)
-    target_link_options(engine-render INTERFACE -fexceptions)
+    # Validation failures cross the API boundary, including into a parent project. Everything in one
+    # module needs the same flag. -fwasm-exceptions makes a smaller module that calls faster.
+    set(ENGINE_WEB_EXCEPTIONS "-fexceptions" CACHE STRING "How a browser build throws: -fexceptions or -fwasm-exceptions")
+    set_property(CACHE ENGINE_WEB_EXCEPTIONS PROPERTY STRINGS -fexceptions -fwasm-exceptions)
+    if(NOT ENGINE_WEB_EXCEPTIONS MATCHES "^-f(wasm-)?exceptions$")
+        message(FATAL_ERROR "ENGINE_WEB_EXCEPTIONS is ${ENGINE_WEB_EXCEPTIONS}. Use -fexceptions or -fwasm-exceptions")
+    endif()
+    target_compile_options(engine-render INTERFACE ${ENGINE_WEB_EXCEPTIONS})
+    target_link_options(engine-render INTERFACE ${ENGINE_WEB_EXCEPTIONS})
 endif()
 target_include_directories(engine-render INTERFACE "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/..>")
 

@@ -1,7 +1,8 @@
 // @gltf-transform/functions with a compressTexture that decodes with the browser.
 import { PNG } from './png.js';
 
-export * from '@gltf-transform/functions';
+// Name what the engine calls. Everything else stays out of the bundle, and bundle.mjs checks the list.
+export { dequantize, normals, tangents, unweld, weld } from '@gltf-transform/functions';
 export async function compressTexture(texture, { targetFormat }) {
   if (targetFormat !== 'png') throw Error('Only PNG is written here');
   let picture;

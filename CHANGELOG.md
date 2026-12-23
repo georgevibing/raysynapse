@@ -4,6 +4,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.8...HEAD)
 
+### Changed
+
+- The [TypeScript package](docs/typescript.md#cost) downloads a quarter less on a first visit, and 29% less with a first model. Nothing was taken out. [Sizes](docs/progress.md#make-the-typescript-package-lighter).
+- The option `ENGINE_WEB_EXCEPTIONS` builds a C++ game for the browser with the [smaller kind of exceptions](docs/build.md#build-a-smaller-browser-module).
+
 ## [0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · 2026-12-23
 
 ### Added

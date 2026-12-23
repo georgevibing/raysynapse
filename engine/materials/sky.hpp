@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "../render/input-file.hpp"
 #include "environment.hpp"
 
 #include <glm/gtc/packing.hpp>
 #include <charconv>
 #include <filesystem>
-#include <fstream>
+#include <fstream> // For games that rely on it. Nothing here uses it.
 #include <iterator>
 
 // One panorama as the sky behind the scene. The same picture bakes the light and the reflections
@@ -184,11 +185,11 @@ inline Panorama readRadianceHdr(std::span<const std::byte> bytes, std::string_vi
 // The same from a file.
 inline Panorama loadRadianceHdr(const std::filesystem::path& path) {
     const auto name = path.filename().string();
-    std::ifstream file(path, std::ios::binary);
-    if (!file)
+    render::detail::InputFile file(path);
+    std::vector<std::byte> bytes(static_cast<std::size_t>(file.size()));
+    if (!file || !file.read(bytes.data(), bytes.size()))
         throw std::runtime_error(name + ": the file cannot be opened");
-    const std::vector<char> bytes{std::istreambuf_iterator<char>(file), {}};
-    return readRadianceHdr(std::as_bytes(std::span(bytes)), name);
+    return readRadianceHdr(bytes, name);
 }
 
 } // namespace engine::materials

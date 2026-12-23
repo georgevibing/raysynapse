@@ -49,7 +49,7 @@ export function check(what) {
     npm("exec -- tsc -p .", folder);
     npm("exec -- vite build", folder);
     const built = readdirSync(join(folder, "dist/assets"));
-    for (const part of [/^raysynapse-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/])
+    for (const part of [/^raysynapse-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
       if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
     return version;
   } finally {

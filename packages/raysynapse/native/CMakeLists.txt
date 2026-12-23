@@ -8,11 +8,16 @@ endif()
 cmake_path(ABSOLUTE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE here)
 cmake_path(SET root NORMALIZE "${here}/../../..")
 
+# A page downloads this module, so the engine is built for size and linked as a whole. bridge.cpp
+# holds the loops over all objects of a frame, which cost 5% more time that way, so it is not.
+set(ENGINE_WEB_EXCEPTIONS "-fwasm-exceptions" CACHE STRING "" FORCE)
+set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG -flto")
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -flto")
 
 set(output "${CMAKE_BINARY_DIR}/package")
 add_executable(raysynapse bridge.cpp)
@@ -22,7 +27,7 @@ target_link_libraries(raysynapse PRIVATE engine::device engine::stage embind)
 set_target_properties(raysynapse PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
 # No dynamic execution, so the package works under a content security policy without unsafe-eval.
 target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576
-    -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0
+    -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
     -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=specialHTMLTargets,HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
     --no-entry)
 

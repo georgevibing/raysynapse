@@ -15,17 +15,26 @@
 #include <engine/stage/stage.hpp>
 
 #include <emscripten/bind.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <vector>
+
+// The C++ library turns the type of an exception into readable text with 45 kB of code. The library
+// in ../src only looks for words in that name, and they are in its short form too.
+extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
+    if (status)
+        *status = -2;
+    return nullptr;
+}
 
 namespace {
 using namespace emscripten;
@@ -44,9 +53,10 @@ template <class Handle> double pack(const Handle& handle) {
 }
 
 void writeShader(const std::string& name, const std::string& text) {
-    std::filesystem::create_directories(shaderFolder);
-    std::ofstream out(std::filesystem::path(shaderFolder) / name, std::ios::binary);
-    if (!out.write(text.data(), std::streamsize(text.size())))
+    ::mkdir(shaderFolder, 0777); // Fails when it is there already.
+    std::FILE* out = std::fopen((std::string(shaderFolder) + "/" + name).c_str(), "wb");
+    const bool written = out && std::fwrite(text.data(), 1, text.size(), out) == text.size();
+    if ((out && std::fclose(out) != 0) || !written)
         throw std::runtime_error("Cannot store the shader " + name);
 }
 std::string readString(Address text) { return *reinterpret_cast<const std::string*>(text); }

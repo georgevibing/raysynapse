@@ -21,11 +21,15 @@ import { bundleImporter } from './importer/bundle.mjs';
 const root = resolve(import.meta.dirname, '../..'), folder = mkdtempSync(join(tmpdir(), 'raysynapse-importer-'));
 const models = ['examples/starter/template/models/robot.glb', 'examples/starter/template/levels/yard.glb', 'examples/light-room/room.glb', 'examples/worlds/fjord/boat.glb'];
 let importFile, pictures;
+const fetched = []; // The decoders that the importer asked for.
 const realFetch = globalThis.fetch;
 
 before(async () => {
   // A browser fetches the decoders. Node has no fetch for files.
-  globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(fileURLToPath(url))) : realFetch(url));
+  globalThis.fetch = async (url) => {
+    fetched.push(basename(String(url)));
+    return String(url).startsWith('file:') ? new Response(readFileSync(fileURLToPath(url))) : realFetch(url);
+  };
   await bundleImporter(folder);
   ({ importFile } = await import(pathToFileURL(join(folder, 'gltf.js')).href));
   pictures = await import(pathToFileURL(join(folder, 'pictures.js')).href);
@@ -41,6 +45,24 @@ async function compare(file, options) {
   assert.ok(Buffer.from(bytes).equals(readFileSync(output)), `${basename(file)} differs from the engine import`);
   return { expected, notes };
 }
+
+// First, because each decoder is asked for once.
+test('a plain model downloads no decoder, and a hidden normal map is found on the way', async () => {
+  await compare(join(root, models[0]));
+  assert.deepEqual(fetched, []);
+  // An escaped letter hides the map from the quick look at the file, so the importer has to start again.
+  const file = await painted(plain, 'image/png', (doc, material, picture) => material.setNormalTexture(picture('bumps', 16, false))), glb = readFileSync(file), size = glb.readUInt32LE(12);
+  let json = glb.toString('utf8', 20, 20 + size).replaceAll('"normalTexture"', '"normal\\u0054exture"');
+  json += ' '.repeat(-Buffer.byteLength(json) & 3);
+  const head = Buffer.from(glb.subarray(0, 20));
+  head.writeUInt32LE(Buffer.byteLength(json), 12);
+  head.writeUInt32LE(glb.length - size + Buffer.byteLength(json), 8);
+  const hidden = join(folder, 'hidden.glb');
+  writeFileSync(hidden, Buffer.concat([head, Buffer.from(json), glb.subarray(20 + size)]));
+  assert.ok(!readFileSync(hidden).includes('normalTexture'));
+  await compare(hidden);
+  assert.deepEqual(fetched, ['tangents.wasm']);
+});
 
 for (const model of models) test(`${basename(model)} imports to the same bytes`, async () => { await compare(join(root, model)); });
 
@@ -58,13 +80,14 @@ test('models compressed with Meshopt and Draco import to the same bytes', async 
 });
 
 // Colour, surface, occlusion and glow pictures of different sizes, so that every step that joins them runs.
-async function painted(image, mimeType) {
+async function painted(image, mimeType, more = () => {}) {
   const io = new NodeIO().registerExtensions(ALL_EXTENSIONS), doc = await io.read(join(root, 'examples/light-room/room.glb'));
   const material = doc.getRoot().listMaterials()[0];
   if (mimeType === 'image/ktx2') doc.createExtension(ALL_EXTENSIONS.find((e) => e.EXTENSION_NAME === 'KHR_texture_basisu')).setRequired(true);
   const picture = (name, size, srgb) => doc.createTexture(name).setMimeType(mimeType).setImage(image(size, srgb));
   material.setBaseColorTexture(picture('colour', 16, true)).setMetallicRoughnessTexture(picture('surface', 8, false));
   if (mimeType === 'image/png') material.setOcclusionTexture(picture('shade', 32, false)).setOcclusionStrength(0.7).setEmissiveTexture(picture('glow', 20, true)).setEmissiveFactor([1, 0.8, 0.6]);
+  more(doc, material, picture);
   for (const mesh of doc.getRoot().listMeshes())
     for (const primitive of mesh.listPrimitives()) {
       if (primitive.getMaterial() !== material || primitive.getAttribute('TEXCOORD_0')) continue;
@@ -78,12 +101,14 @@ async function painted(image, mimeType) {
 }
 const speckles = (size) => Uint8Array.from({ length: size * size * 4 }, (_, i) => (i % 4 === 3 ? 255 - (i % 60) : (i * 7919 + size * 31) % 256));
 
+const plain = (size) => {
+  const png = new PNG({ width: size, height: size });
+  png.data.set(speckles(size));
+  return PNG.sync.write(png);
+};
+
 test('PNG pictures are joined to the same bytes', async () => {
-  await compare(await painted((size) => {
-    const png = new PNG({ width: size, height: size });
-    png.data.set(speckles(size));
-    return PNG.sync.write(png);
-  }, 'image/png'));
+  await compare(await painted(plain, 'image/png'));
 });
 
 test('KTX2 pictures are decoded to the same bytes', { skip: basisTestSkipReason('all') ?? false }, async () => {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../render/input-file.hpp"
 #include "../render/scene.hpp"
 #include "tool-revision.hpp"
 #include <algorithm>
@@ -8,7 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
+#include <fstream> // For games that rely on it. Nothing here uses it.
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -121,7 +122,7 @@ class CancelScope {
 // No copy of the complete file on the C++ heap, especially important on wasm.
 // A byte reader parses caller memory in place with the same validation and limits.
 class Reader {
-    std::ifstream input;
+    render::detail::InputFile input;
     std::span<const std::byte> memory;
     bool inMemory = false;
     uint64_t remaining{};
@@ -129,12 +130,9 @@ class Reader {
     static constexpr size_t slice = size_t{8} << 20;
 
   public:
-    explicit Reader(const std::filesystem::path& path) : input(path, std::ios::binary | std::ios::ate) {
-        const auto size = input.tellg();
-        if (size < 0)
+    explicit Reader(const std::filesystem::path& path) : input(path), remaining(input.size()) {
+        if (!input)
             throw std::runtime_error("Cannot read asset pack: " + path.string());
-        remaining = static_cast<uint64_t>(size);
-        input.seekg(0);
     }
 
     // The span must remain valid and unchanged until the reader is destroyed.
@@ -157,8 +155,7 @@ class Reader {
                 const auto offset = memory.size() - static_cast<size_t>(remaining);
                 std::memcpy(out + done, memory.data() + offset, n);
             } else {
-                input.read(out + done, static_cast<std::streamsize>(n));
-                require(input.good(), "Cannot read asset pack data");
+                require(input.read(out + done, n), "Cannot read asset pack data");
             }
             done += n;
             remaining -= n;
@@ -171,8 +168,7 @@ class Reader {
             CancelScope::check();
             const auto n = std::min(count - done, slice);
             if (!inMemory) {
-                input.seekg(static_cast<std::streamoff>(n), std::ios::cur);
-                require(input.good(), "Cannot skip asset pack data");
+                require(input.skip(n), "Cannot skip asset pack data");
             }
             done += n;
             remaining -= n;
