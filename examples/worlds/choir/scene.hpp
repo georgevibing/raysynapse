@@ -206,7 +206,7 @@ public:
     q.sunDistance = 60;
     q.shadowPages = q.sunCascades + 6; // One lamp that shines to all sides.
     q.pageSize = 1024;
-    q.fogTile = t == Tier::high ? 8 : t == Tier::medium ? 10 : 12; // Wider cells lose the beams between the bars of the roof.
+    q.fogTile = 8; // Wider cells smear the beams between the bars of the roof, most of all in a small picture.
     q.fogSlices = t == Tier::high ? 112 : t == Tier::medium ? 80 : 48;
     q.temporalScale = gpu::TemporalScale::native;
     return q;

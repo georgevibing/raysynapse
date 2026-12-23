@@ -119,6 +119,22 @@ The largest differences sit where two buildings of District meet with a gap that
 
 **Checks.** `kit-check --indirect` passes every limit. The modes for shade, baked light, fog, reflections, occlusion and shadow receivers draw the same 5,125 frames as before, since none of them uses probes.
 
+## Draw the Choir's sunbeams with finer mist
+
+23 December 2026 · The Drowned Choir · WebGPU · RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** At Low and Medium the light shaft shows separate beams. In a picture of 1152 × 648, the size a MacBook Air settles on, they were smeared.
+
+**Change.** [Mist cells](fog.md) are 8 pixels wide at every level. They were 10 at Medium and 12 at Low.
+
+**Cost.** Low, 1152 × 648, one loop of the film, four runs that took turns. The mist pass takes 0.064 to 0.066 ms, 0.043 to 0.044 before, of about 1.1 ms for the frame.
+
+**Tried and left out.** Distant shapes that may be off by 2.4 pixels instead of 1.2 at Low save about 20% of the triangles. A pillar then gets visibly thinner, new white specks appear, and the RTX 4090 gains nothing it can measure.
+
+**Open.** At Low a flat white shard shows in the beam in front of the rose window at 1.5 to 2 s. Finer shapes for everything that the beam touches did not remove it. A change from Low to Medium in play holds the picture for 0.35 to 0.6 s in all three worlds, while Medium to High takes 31 to 52 ms. The page itself is busy for 50 to 100 ms of it.
+
+**Not checked.** The new cells on the MacBook Air.
+
 ## Start a world at a level that fits
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · RTX 4090, Chromium, and the released worlds on a MacBook Air M5 · no change under `engine/`
