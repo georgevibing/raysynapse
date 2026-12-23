@@ -102,6 +102,17 @@ test("a step that fails is not tried again", () => {
     const known = play(patient, same, {seconds: 600, cost: share => 27 * share}).moves
     assert(known.length <= 2 && known[0].at >= 30, JSON.stringify(known))
 })
+test("a calm stretch does not lead above the highest step that the page allows", () => {
+    // A film with one dear second. The page has measured that second and found step 2.
+    const film = (share, time) => (time % 18 > 12 && time % 18 < 13 ? 27 : 14) * share
+    const steps = ladder(FULL), run = top => play(pacer({tuner, steps, step: 2, ...top && {top}}), steps, {seconds: 90, cost: film}).moves
+    assert.equal(names(run())[0], "room 1")
+    assert.deepEqual(run(() => 2), [])
+    // A busy spell still leads down, and back up to that step only.
+    const pace = pacer({tuner, steps, step: 1, top: () => 1})
+    const {moves} = play(pace, steps, {seconds: 60, cost: (share, time) => time < 6 ? 45 * share : 6 * share})
+    assert(moves.some(({reason}) => reason === "slow") && pace.step === 1, JSON.stringify(moves))
+})
 test("a load that comes and goes cannot make the size swing", () => {
     const [pace, steps] = start()
     const {moves} = play(pace, steps, {seconds: 3600, cost: (share, time) => (Math.floor(time / 15) % 2 ? 40 : 8) * share})

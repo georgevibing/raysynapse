@@ -38,6 +38,13 @@ export function fittingStep(steps, at, ms) {
   return found < 0 ? steps.length - 1 : found;
 }
 
+// The highest step that the film may go back up to from the step at. limit is the cost that the measurement allows.
+// Leaving the simple level stops the picture for up to 0.6 seconds, so only the next start does that.
+export function highestStep(steps, at, limit) {
+  const fits = steps.findIndex(step => step.cost <= limit * 1.001);
+  return Math.max(fits < 0 ? steps.length - 1 : fits, steps[at].tier ? 0 : steps.findIndex(step => !step.tier));
+}
+
 // The step of an earlier visit. In a window of another size, the first one that costs no more.
 export function sameStep(steps, known) {
   const same = steps.findIndex(step => step.tier === known.tier && step.share === known.share);
@@ -128,8 +135,10 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
     let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
     const measure = () => page.width * page.height;
-    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step }); };
     const known = settled.get(id);
+    // A film has cheap moments right after dear ones. The measurement knows the dearest, so nothing goes above it.
+    let limit = known?.limit ?? Infinity, needed = known?.needed ?? 0;
+    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, top: at => highestStep(steps, at, limit) }); };
     if (!fixed) {
       steps = stepsFrom(tier, measure());
       // Most of these devices need the simple level. A faster one leaves it before the film starts.
@@ -213,6 +222,8 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
         // Look twice before giving up quality.
         if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
         const step = fittingStep(steps, pace.step, ms);
+        if (ms > 0) limit = Math.max(steps[step].cost, steps[pace.step].cost * FITS / ms);
+        needed = ms;
         reason = 'measured before the start';
         if (step !== pace.step) {
           begin(step);
@@ -236,7 +247,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       }
       looping = requestAnimationFrame(settle);
     }
-    remember = () => { if (pace && frames > 300) settled.set(id, steps[pace.step]); };
+    remember = () => { if (pace && frames > 300) settled.set(id, { ...steps[pace.step], limit, needed }); };
     return {
       camera(t, aspect = 16 / 9) {
         check(runtime._cameraWorld(t, aspect, variant, numbers));
@@ -262,7 +273,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       },
       state() {
         return { ...JSON.parse(text(runtime._statusWorld())), auto: !!pace, step: pace?.step ?? 0, steps: steps.length || 1,
-          scale: +Math.sqrt(scale).toFixed(3), reason, drawn: frames, settling: again };
+          scale: +Math.sqrt(scale).toFixed(3), measured: +needed.toFixed(1), reason, drawn: frames, settling: again };
       },
       device,
       close,

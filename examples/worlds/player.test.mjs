@@ -81,6 +81,22 @@ test('a second visit starts at the step of the first', async () => {
   assert.equal(sameStep(steps, { tier: 0, share: .1, cost: 1 }), steps.length - 1);
 });
 
+test('the film never goes above the measured level, and does not leave the simple one', async () => {
+  const { fittingStep, highestStep, stepsFrom } = await player();
+  const full = 1920 * 1080, steps = stepsFrom(2, full), low = steps.findIndex(step => !step.tier);
+  steps.forEach((step, at) => {
+    const highest = highestStep(steps, at, Infinity);
+    assert.equal(highest, step.tier ? 0 : low); // Without a measurement only the simple level holds it.
+    for (const ms of [4, 9.5, 14, 30]) {
+      const chosen = fittingStep(steps, at, ms), limit = Math.max(steps[chosen].cost, step.cost * 12 / ms);
+      assert.equal(highestStep(steps, chosen, limit), steps[chosen].tier ? chosen : Math.max(chosen, low), `step ${at}, ${ms} ms`);
+    }
+  });
+  // A smaller window has room for a higher share at the same cost.
+  const small = stepsFrom(2, full / 2), limit = steps[1].cost;
+  assert.equal(highestStep(small, 1, limit), 0);
+});
+
 test('the automatic quality only ever gets cheaper, and keeps a readable size', async () => {
   const { addressOptions, stepsFrom, worlds } = await player();
   for (const full of [1280 * 720, 1920 * 1080, 3840 * 2160])

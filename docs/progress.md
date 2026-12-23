@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep a world at the level it measured
+
+23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** The film no longer goes above the level that the page measured before the start, and it does not leave Low while it runs. With that the pause of up to 0.6 s between Low and Medium is gone from the film.
+
+**What the MacBook Air showed.** The released worlds with [the dearest moment](#measure-a-world-at-its-dearest-moment), run as there. Every run started at Low 1663 × 935, except the second visit to Heliopause.
+
+| World | Start | Level at the end | Changes | Frames over 25 ms | Longest |
+|---|---|---|---|---|---|
+| Heliopause | cold, again, warm | Low 1358 × 764 in all three | 3, 0, 3 | 51, 0, 37 of about 1,460 | 267, 18, 83 ms |
+| Blue Meridian | cold, again, warm | Low 1663 × 935 | 0 | 0, 0, 0 of 1,500 | 18 ms |
+| The Drowned Choir | cold, again, warm | Low 1663 × 935 | 0 | 16, 38, 90 of about 1,450 | 34 ms |
+
+**Cause.** At 14.9 s Heliopause went up to Medium, because the last second of the film had been cheap, and came back in two steps within 2 s. The measurement had already found that only Low holds in the dearest second. The automatic quality did not know it. This was a regression in Heliopause, whose longest frame was 34 ms before.
+
+**Change.** `pacer()` takes `top`, the highest step it may go up to. A world passes the step that its measurement allows. From Low it is the largest picture of Low, because going from Low to Medium prepares a new set of programs. Medium to High takes 31 to 52 ms and stays allowed below the measured step. A display that holds every size back, such as one at 30 Hz, still leads back to the step it came from.
+
+**Checked on the RTX 4090.** Heliopause posing as a device with shared memory, with more time added to seconds 9 to 14 of the film than to the rest, over two laps. The released page went up four times, at last to Medium with a frame of 625 ms. The new one stayed at its first step, and no frame took over 7 ms. As it is, the card starts all worlds at High.
+
+**The Choir's late frames stay.** Late means one refresh missed, 34 ms. In 72 s of the film on a bare page the M5 dropped none at the same size. There it needs 12.2 to 13.8 ms for the dearest moment in all three worlds when cool and 14.7 to 15.7 ms when warm. A stricter limit would shrink Blue Meridian too, which drops nothing.
+
+**Not checked.** This change on the MacBook Air.
+
 ## Give characters a shadow from glowing surfaces
 
 23 December 2026 · rendering P4.1, row 4 · `Pipeline::setBodyShade` with probes · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -129,7 +153,7 @@ No frame took over 34 ms in the nine runs. Before the measured start, a change o
 
 **With [the closed roof](#keep-the-sun-out-under-a-closed-roof).** In the Choir at Low, 1152 × 648, and at Medium, 1440 × 810, the bright patches on the pillars at 0 and 5 s are gone. So are the white dashes beside the left window that the MacBook Air showed at 5 s.
 
-**Not checked.** These three changes on the MacBook Air.
+**Later on the MacBook Air.** 1244 × 700 did not come up again and the second visit kept its step. The Choir dropped fewer frames, but Heliopause [changed its level during the film](#keep-a-world-at-the-level-it-measured).
 
 ## Release alpha 7
 

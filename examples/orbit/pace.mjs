@@ -30,7 +30,8 @@ export const firstStep = (steps, budget) => {
 // Give frame() the milliseconds since the last frame and, if known, how long the GPU needed from
 // submission to the end of its work. It answers null or {step, reason}. Each step can be reached
 // from below at most twice, and once if it fails, so the size never swings back and forth.
-export function pacer({tuner, steps, step = 0, warm = 60}) {
+// top(step) names the highest step that it may go up to from there, for a page that knows more than the last second.
+export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0}) {
     let slow = SLOW, best = 0, raised = -1, proving = false, trial = null, gaps = 0
     let watch, recent, waits, calm, frames, late
     const listen = skip => {
@@ -84,7 +85,7 @@ export function pacer({tuner, steps, step = 0, warm = 60}) {
             // A display hides how early a frame is done. The GPU's time shows it. If a browser reports
             // that time too long, a longer calm is enough.
             const steady = late <= frames * .02, middle = [...waits].sort((a, b) => a - b)[waits.length >> 1] ?? 0
-            if (steady && step > best && (middle * steps[step - 1] / steps[step] <= FRAME || calm >= PATIENT)) {
+            if (steady && step > Math.max(best, top(step)) && (middle * steps[step - 1] / steps[step] <= FRAME || calm >= PATIENT)) {
                 raised = step - 1
                 return go(raised, "room")
             }

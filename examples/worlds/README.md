@@ -79,7 +79,7 @@ The last command needs [Playwright](../../docs/agents.md). It draws every level 
 
 ## Quality
 
-The page draws a few frames behind the loading text, times them and starts at a level that the graphics card can keep up with. It goes on measuring. When frames come late, it draws fewer pixels first and then a simpler level. If you open a world again on the same page, it starts at the level it had. Nothing is stored. Nothing disappears from the scene. Add `quality=low`, `medium` or `high` to the address to choose, and `scale=0.5` for half the pixels. `window.worldStatus.scene` reports the level, the size, the reason for the last change and which techniques draw.
+The page draws a few frames behind the loading text, times them and starts at a level that the graphics card can keep up with. It goes on measuring. When frames come late, it draws fewer pixels first and then a simpler level. It never goes above the level it measured, and it leaves the simple level only at the next start. If you open a world again on the same page, it starts at the level it had. Nothing is stored. Nothing disappears from the scene. Add `quality=low`, `medium` or `high` to the address to choose, and `scale=0.5` for half the pixels. `window.worldStatus.scene` reports the level, the size, the measured milliseconds, the reason for the last change and which techniques draw.
 
 ## Art
 
