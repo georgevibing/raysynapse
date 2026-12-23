@@ -354,6 +354,12 @@ export declare class Model {
         most?: number;
         size?: number;
     }): void;
+    /**
+     * Fit the clear cornea of an eye to the model. Set `lobes.iris` and `lobes.irisCentre` of the material
+     * first. Reads the shape where the texture coordinates lie in the iris and sets `lobes.corneaShape`,
+     * and `lobes.irisDepth` where the iris would stick out.
+     */
+    fitCornea(material: string): void;
     /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
     bounds(clip?: string | number, seconds?: number): Box | null;
     /** Use the clips of another model with the same joints. Scale changes how far they travel. */
@@ -1485,6 +1491,37 @@ export interface MaterialLobes {
     /** @defaultValue [0.001, 0.001, 0.001] */
     get scatterDistance(): Vector3Tuple;
     set scatterDistance(value: Vec3);
+    /**
+     * An eye: a clear cornea above a flat iris.
+     * @defaultValue 0
+     */
+    iris: number;
+    /** @defaultValue [0.5, 0.5] */
+    get irisCentre(): Vector2Tuple;
+    set irisCentre(value: Vec2);
+    /**
+     * From the top of the cornea down to the iris, up to 2.
+     * @defaultValue 0.61
+     */
+    irisDepth: number;
+    /**
+     * How far the mesh lies below that top at r radii from the middle: x r^2 + y r^4 + z r^6.
+     * @defaultValue [0.3817, 0.0356, 0.0401]
+     */
+    get corneaShape(): Vector3Tuple;
+    set corneaShape(value: Vec3);
+    /** @defaultValue 0.35 */
+    pupilPainted: number;
+    /**
+     * Radius of the pupil in the texture, and the radius to draw. Zero draws it as painted.
+     * @defaultValue 0
+     */
+    pupil: number;
+    /**
+     * Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
+     * @defaultValue 0.1
+     */
+    limbus: number;
 }
 /**
  * Upper bounds on what a stage holds at once. Loading or spawning past one throws Full, which

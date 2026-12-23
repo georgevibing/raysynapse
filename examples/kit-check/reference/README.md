@@ -1,4 +1,4 @@
-# Clear coat and skin beside Cycles and Unreal
+# Clear coat, skin and eyes beside Cycles and Unreal
 
 ## Clear coat
 
@@ -30,3 +30,20 @@ node skin-compare.mjs out/skin                                           # mean 
 `ours` is the blur, `soft` the softer shadow edge and `plain` neither. Cycles walks at random through a volume with the same glow. Unreal uses its Substrate subsurface profile with the blur at full size, and its older shadow maps, because its virtual ones let no light through skin.
 
 The head is "Infinite, 3D Head Scan" by Lee Perry-Smith, [Infinite-Realities](https://www.triplegangers.com), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The script reads it from the three.js repository, checks its hash and scales it. It is not stored here.
+
+## Eyes
+
+One ball 24 mm across with a cornea, one texture seen from the front and four lights: the sun from the front, from the side and low beside the camera, and even light from all sides.
+
+```sh
+node eye-scene.mjs out/eye                                               # meshes, texture, scene.json and the sun on the iris
+kit-check out/eye --eye-scene                                            # ours-*.png and painted-*.png
+blender -b --factory-startup -P eye-cycles.py -- out/eye                 # cycles-*.f32
+blender -b --factory-startup -P eye-cycles.py -- out/eye 256 check       # solved-*.f32, a second opinion on the sun
+node eye-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/eye         # unreal-*.f32, a new project
+node eye-compare.mjs out/eye                                             # mean error of every renderer
+```
+
+`ours` has the cornea and `painted` is the same material without it. In Cycles the cornea is glass above a flat iris. A path tracer hardly ever finds a small sun behind glass, so `eye-scene.mjs` follows a dense grid of sun rays through the same cornea and stores the light on the iris. The solver that Cycles has for this case draws `solved`. It agrees except for holes near the rim, where it finds no path. The drawn scene is a hundred times larger than life, because that solver takes nothing under a millimetre.
+
+Unreal uses `MF_refractedUVs`, the refraction of a MetaHuman eye, with its eye shading model. It gets the exact height of our mesh, the iris colour that matches the truth from the front and the one free number of the shading model that comes nearest to the truth. It needs the MetaHuman Character plugin. No content or code of it is stored here.

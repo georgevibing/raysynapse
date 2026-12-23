@@ -139,6 +139,14 @@ Json fields(const Patch& p) {
     scalar(doc, "coatRoughness", p.coatRoughness);
     scalar(doc, "scatter", p.scatter);
     colour("scatterDistance", p.scatterDistance);
+    scalar(doc, "iris", p.iris);
+    if (p.irisCentre)
+        doc["irisCentre"] = {p.irisCentre->x, p.irisCentre->y};
+    scalar(doc, "irisDepth", p.irisDepth);
+    colour("corneaShape", p.corneaShape);
+    scalar(doc, "pupilPainted", p.pupilPainted);
+    scalar(doc, "pupil", p.pupil);
+    scalar(doc, "limbus", p.limbus);
     return doc;
 }
 
@@ -147,7 +155,7 @@ float number(const Json& v) {
     return v.get<float>();
 }
 template <int N> auto vector(const Json& v) {
-    require(v.is_array() && v.size() == N, "Wrong number of colour components");
+    require(v.is_array() && v.size() == N, "Wrong number of components");
     glm::vec<N, float> result;
     for (int i = 0; i < N; ++i)
         result[i] = number(v.at(static_cast<size_t>(i)));
@@ -185,6 +193,13 @@ Json detail::values(const Surface& value) {
     p.coatRoughness = value.coatRoughness;
     p.scatter = value.scatter;
     p.scatterDistance = value.scatterDistance;
+    p.iris = value.iris;
+    p.irisCentre = value.irisCentre;
+    p.irisDepth = value.irisDepth;
+    p.corneaShape = value.corneaShape;
+    p.pupilPainted = value.pupilPainted;
+    p.pupil = value.pupil;
+    p.limbus = value.limbus;
     return fields(p);
 }
 
@@ -254,6 +269,20 @@ Patch detail::patch(const Json& value) {
             result.scatter = number(v);
         else if (id == "scatterDistance")
             result.scatterDistance = vector<3>(v);
+        else if (id == "iris")
+            result.iris = number(v);
+        else if (id == "irisCentre")
+            result.irisCentre = vector<2>(v);
+        else if (id == "irisDepth")
+            result.irisDepth = number(v);
+        else if (id == "corneaShape")
+            result.corneaShape = vector<3>(v);
+        else if (id == "pupilPainted")
+            result.pupilPainted = number(v);
+        else if (id == "pupil")
+            result.pupil = number(v);
+        else if (id == "limbus")
+            result.limbus = number(v);
         else
             throw std::invalid_argument("Unknown material property: " + id);
     }

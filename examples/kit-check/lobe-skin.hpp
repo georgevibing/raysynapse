@@ -39,6 +39,7 @@ enum SkinFlag : unsigned {
     skinMotion = 2048, // Temporal sampling with jitter and colour history; the close view.
     skinObjects = 4096, // The sheen and anisotropic spheres.
     skinTinted = 8192,  // The pane tinted to 85%: the control for the pane comparison.
+    skinEye = 16384,    // Shell and Cream are the iris of an eye, wherever their texture coordinates lie in it.
 };
 struct SkinStep {
     std::string name;
@@ -72,6 +73,9 @@ inline std::vector<SkinStep> skinSteps() {
     }
     for (std::size_t k = 0; k < skinPoses.size(); ++k)
         out.push_back({"skin-b" + std::to_string(k) + "-cpu", skinCpu | skinLobed, skinPoses[k]});
+    // The axis of an eye comes from the posed normal and tangent alone.
+    out.push_back({"skin-e", skinEye, skinPoses[1]});
+    out.push_back({"skin-e-cpu", skinCpu | skinEye, skinPoses[1]});
     out.push_back({"skin-b1-4x-cascades", skinMsaa | skinCascades | skinLobed, skinPoses[1]});
     out.push_back({"skin-b1-4x-cascades-mask", skinMsaa | skinCascades | skinMask, skinPoses[1]});
     out.push_back({"skin-b1-4x-cascades-cpu", skinCpu | skinMsaa | skinCascades | skinLobed, skinPoses[1]});
@@ -168,6 +172,10 @@ struct SkinWorld {
                     m.lobes.sheenColour = {.9f, .7f, .8f};
                     m.lobes.sheenRoughness = .5f;
                 }
+            }
+            if ((flags & skinEye) && (shell || cream)) {
+                m.lobes.ior = 1.336f;
+                m.lobes.iris = .5f;
             }
             if ((shell && (flags & skinHideShell)) || (cream && (flags & skinHideCream))) {
                 m.blend = true;

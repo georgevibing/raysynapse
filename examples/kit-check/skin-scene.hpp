@@ -10,6 +10,24 @@
 #include <map>
 
 namespace lobecheck {
+// A mesh of reference/mesh.mjs, with a tangent for every normal.
+inline render::Geometry readSceneMesh(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::array<std::uint32_t, 2> counts{};
+    file.read(reinterpret_cast<char*>(counts.data()), sizeof(counts));
+    std::vector<float> values(std::size_t(counts[0]) * 8);
+    render::Geometry mesh;
+    mesh.indices.resize(counts[1]);
+    file.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size() * sizeof(float)));
+    if (!file.read(reinterpret_cast<char*>(mesh.indices.data()), std::streamsize(mesh.indices.size() * 4)))
+        throw std::runtime_error("No mesh " + path.string());
+    for (std::size_t i = 0; i < values.size(); i += 8) {
+        const auto* v = &values[i];
+        const glm::vec3 n(v[3], v[4], v[5]), side = std::abs(n.y) < .9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+        mesh.vertices.push_back({{v[0], v[1], v[2]}, n, {v[6], v[7]}, glm::vec4(glm::normalize(glm::cross(side, n)), 1), glm::vec4(1)});
+    }
+    return mesh;
+}
 // Reads scene.txt and the meshes from the folder. Writes ours-<shot>.png with the blur, soft-<shot>.png
 // with the softer shadow edge and plain-<shot>.png without either.
 inline void drawSkinScene(const fs::path& root, const fs::path& folder, bool debug) {
@@ -17,23 +35,6 @@ inline void drawSkinScene(const fs::path& root, const fs::path& folder, bool deb
     unsigned wide = 0, high = 0, shots = 0;
     if (!(text >> wide >> high >> shots) || shots > 16)
         throw std::runtime_error("No scene.txt from reference/skin-scene.mjs in " + folder.string());
-    const auto load = [&](const std::string& name) {
-        std::ifstream file(folder / (name + ".mesh"), std::ios::binary);
-        std::array<std::uint32_t, 2> counts{};
-        file.read(reinterpret_cast<char*>(counts.data()), sizeof(counts));
-        std::vector<float> values(std::size_t(counts[0]) * 8);
-        render::Geometry mesh;
-        mesh.indices.resize(counts[1]);
-        file.read(reinterpret_cast<char*>(values.data()), std::streamsize(values.size() * sizeof(float)));
-        if (!file.read(reinterpret_cast<char*>(mesh.indices.data()), std::streamsize(mesh.indices.size() * 4)))
-            throw std::runtime_error("No mesh " + name + " in " + folder.string());
-        for (std::size_t i = 0; i < values.size(); i += 8) {
-            const auto* v = &values[i];
-            const glm::vec3 n(v[3], v[4], v[5]), side = std::abs(n.y) < .9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
-            mesh.vertices.push_back({{v[0], v[1], v[2]}, n, {v[6], v[7]}, glm::vec4(glm::normalize(glm::cross(side, n)), 1), glm::vec4(1)});
-        }
-        return mesh;
-    };
     for (unsigned shot = 0; shot < shots; ++shot) {
         std::string name;
         glm::vec3 eye{}, target{}, sun{};
@@ -65,7 +66,7 @@ inline void drawSkinScene(const fs::path& root, const fs::path& folder, bool deb
                 m.name = "Baked";
             }
             if (!loaded.contains(mesh))
-                loaded.emplace(mesh, b.geometry(load(mesh)));
+                loaded.emplace(mesh, b.geometry(readSceneMesh(folder / (mesh + ".mesh"))));
             b.mesh(loaded.at(mesh), b.material(m), glm::translate(glm::mat4(1), at));
         }
         auto scene = b.finish();

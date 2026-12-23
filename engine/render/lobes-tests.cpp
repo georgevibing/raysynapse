@@ -3,9 +3,12 @@
 // evaluation, white furnace, reciprocity, refraction and Fresnel against the exact
 // dielectric, Beer-Lambert attenuation, the sheen albedo table, packing and validation.
 // Each check also runs once on a deliberately broken input and must fail there.
+#include "cornea.hpp"
 #include "material.hpp"
 #include "primitives.hpp"
 #include "thickness.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdio>
 #include <array>
@@ -20,6 +23,7 @@
 namespace {
 using namespace engine::render;
 using lobes::Decoded;
+using glm::dvec2;
 using glm::dvec3;
 using glm::vec3;
 constexpr double pi = lobes::pi;
@@ -691,6 +695,347 @@ void scattering() {
             "Without the soft edge a scattering surface reflects like any other");
 }
 
+// ---- Eyes -------------------------------------------------------------------------------
+// Millimetres. A ball of 12 with a cornea of 7.8 over an iris of 5.9, 3.6 below the top.
+constexpr double ball = 12, dome = 7.8, irisRadius = 5.9, irisBelow = 3.6;
+double eyeHeight(double r) { // Above the plane of the iris, rounded where the cornea meets the white.
+    const double edge = std::sqrt(ball * ball - irisRadius * irisRadius) - std::sqrt(dome * dome - irisRadius * irisRadius);
+    const double top = edge + dome, low = top - irisBelow;
+    const double white = std::sqrt(std::max(ball * ball - r * r, 0.0)), clear = r < dome ? edge + std::sqrt(dome * dome - r * r) : -1e3;
+    const double apart = white - clear, soft = .06;
+    return .5 * (white + clear + std::sqrt(apart * apart + soft * soft)) - low;
+}
+// The front of the eye with a texture seen from the front: the iris has the radius .2 in it.
+Geometry eyeMesh(const glm::mat3& turn, bool mirrored = false, double size = 1) {
+    constexpr int around = 96, out = 64;
+    Geometry mesh;
+    for (int i = 0; i <= out; ++i)
+        for (int k = 0; k <= around; ++k) {
+            const double r = 10.5 * i / out, a = 2 * pi * k / around, x = r * std::cos(a), y = r * std::sin(a);
+            Vertex v{};
+            v.position = turn * vec3(dvec3(x, y, eyeHeight(r)) * size);
+            v.uv = glm::vec2(.5 + (mirrored ? -.2 : .2) * x / irisRadius, .5 - .2 * y / irisRadius);
+            v.color = glm::vec4(1);
+            mesh.vertices.push_back(v);
+            if (i < out && k < around) {
+                const auto p = std::uint32_t(i * (around + 1) + k), q = p + around + 1;
+                if (i)
+                    mesh.indices.insert(mesh.indices.end(), {p, q, p + 1});
+                mesh.indices.insert(mesh.indices.end(), {p + 1, q, q + 1});
+            }
+        }
+    // The seam and the middle need the same smooth frame on every copy of a vertex.
+    for (int i = 0; i <= out; ++i)
+        for (int k = 0; k <= around; ++k) {
+            auto& v = mesh.vertices[std::size_t(i * (around + 1) + k)];
+            const double r = 10.5 * i / out, a = 2 * pi * k / around, fall = (eyeHeight(r + 1e-4) - eyeHeight(std::max(r - 1e-4, 0.0))) / (r > 0 ? 2e-4 : 1e-4);
+            const auto n = glm::normalize(dvec3(-fall * std::cos(a), -fall * std::sin(a), 1));
+            const auto t = glm::normalize(dvec3(n.z, 0, -n.x)) * (mirrored ? -1.0 : 1.0); // Where u grows along the slope.
+            v.normal = turn * vec3(i ? n : dvec3(0, 0, 1));
+            v.tangent = glm::vec4(turn * vec3(i ? t : dvec3(mirrored ? -1 : 1, 0, 0)), 1);
+        }
+    return mesh;
+}
+MaterialLobes eyeLobes() {
+    MaterialLobes l;
+    l.ior = 1.336f;
+    l.iris = .2f;
+    l.irisDepth = float(irisBelow / irisRadius);
+    l.limbus = 0;
+    return l;
+}
+void eyes() {
+    auto l = eyeLobes();
+    l.irisCentre = {.25f, .75f};
+    l.pupil = .5f;
+    l.limbus = .2f;
+    l.coatRoughness = .3f;
+    l.scatter = .5f;
+    require(l.active() && MaterialLobes{} == MaterialLobes{}, "An eye is a lobed surface");
+    lobes::validate(l, "Eye");
+    const auto packed = lobes::pack(l, 3);
+    const auto d = lobes::decode(packed);
+    const auto near = [](double a, double b, double e) { return std::abs(a - b) <= e; };
+    require(near(d.iris, .2, 2e-4) && near(d.irisCentre.x, .25, 3e-4) && near(d.irisCentre.y, .75, 3e-4) && near(d.pupil, .5, .002) &&
+                near(d.pupilPainted, .35, .008) && near(d.limbus, .2, .017) && near(d.cornea.x, irisBelow / irisRadius, .002) &&
+                near(d.cornea.y, l.corneaShape.x, 5e-4) && near(d.cornea.z, l.corneaShape.y, 1e-3) && near(d.cornea.w, l.corneaShape.z, 1e-3),
+            "An eye packs beside the other lobes");
+    require(near(d.ior, 1.336, 1e-3) && near(d.coatRoughness, .3, 1e-3) && near(d.scatter, .5, .01) && d.scatterProfile == 3 && d.specular == 1 &&
+                d.sheen == dvec3(0) && d.sheenRoughness == 0 && d.specularColour == dvec3(1) && d.thickness == 0,
+            "The coat, the scattering and the index stay beside an eye");
+    // No word may be a NaN: an upload is free to change its bits.
+    for (const float centre : {0.f, 1.f})
+        for (const float shape : {-1.f, 1.f}) {
+            auto most = l;
+            most.irisCentre = glm::vec2(centre);
+            most.corneaShape = {1, shape, shape};
+            most.pupil = .999f;
+            most.irisDepth = 2;
+            for (const auto word : lobes::pack(most).words)
+                require(std::isfinite(std::bit_cast<float>(word)), "A packed eye holds no NaN");
+        }
+    require(lobes::decode(lobes::pack(MaterialLobes{})).iris == 0, "Other surfaces have no iris");
+    MaterialLobes cloth{.thickness = -0.f, .sheenColour = {1, 0, 0}, .sheenRoughness = .5f};
+    require(lobes::decode(lobes::pack(cloth)).iris == 0 && lobes::decode(lobes::pack(cloth)).sheen.x == 1, "A thickness of minus zero is no eye");
+    // The ends of what is allowed still give numbers: a pupil that fills the iris, and a cornea that bends nothing.
+    auto extreme = eyeLobes();
+    extreme.pupil = std::nextafter(1.f, 0.f);
+    const auto filled = lobes::decode(lobes::pack(extreme));
+    require(glm::distance(lobes::irisTexture(filled, {1, 0}), filled.irisCentre + dvec2(filled.iris, 0)) < 1e-9, "The widest pupil keeps the rim");
+    extreme.ior = 1;
+    const auto air = lobes::decode(lobes::pack(extreme));
+    for (const double x : {-1., 0., .6, 1.}) {
+        dvec2 entry(0);
+        const double light = lobes::irisLight(air, {.3, 0}, {0, 0, 1}, {x, 0, std::sqrt(1 - x * x)}, &entry);
+        require(std::isfinite(light) && std::isfinite(entry.x) && std::isfinite(entry.y), "Light along a cornea that does not bend it");
+    }
+    require(std::abs(lobes::corneaFall({1, 0, -1}) - .3849f) < 1e-4f && std::abs(lobes::corneaFall({.3f, .1f, 0}) - .4f) < 1e-6f && lobes::corneaFall({0, 0, 0}) == 0 &&
+                std::abs(lobes::corneaFall({.5f, -1, 0}) - .0625f) < 1e-6f,
+            "The lowest point of a cornea can lie inside its edge");
+    const auto refused = [&](auto edit, const char* name) {
+        auto bad = eyeLobes();
+        edit(bad);
+        try {
+            lobes::validate(bad, "Eye");
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.find("Eye") != text.npos && text.find(name) != text.npos, "The error names the field: " + text);
+            return;
+        }
+        throw std::runtime_error(std::string("Accepted a bad ") + name);
+    };
+    refused([](auto& m) { m.iris = .6f; }, "iris");
+    refused([](auto& m) { m.irisCentre.x = -1; }, "irisCentre");
+    refused([](auto& m) { m.irisDepth = .3f; }, "irisDepth");
+    refused([](auto& m) { m.corneaShape = {1, 0, -1}; m.irisDepth = .2f; }, "irisDepth");
+    refused([](auto& m) { m.corneaShape.x = 2; }, "corneaShape");
+    refused([](auto& m) { m.pupil = 1; }, "pupil");
+    refused([](auto& m) { m.pupilPainted = 0; }, "pupilPainted");
+    refused([](auto& m) { m.limbus = NAN; }, "limbus");
+    refused([](auto& m) { m.transmission = 1; }, "transmission");
+    refused([](auto& m) { m.thickness = 1; }, "thickness");
+    refused([](auto& m) { m.sheenColour = vec3(1); }, "sheenColour");
+    refused([](auto& m) { m.specularColourMap = 0; }, "specularColour");
+
+    // The shape comes from the mesh, wherever it is turned to and whatever its size.
+    const auto turn = glm::mat3(glm::rotate(glm::mat4(1), 1.1f, glm::normalize(vec3(.3f, 1, -.4f))));
+    const auto human = eyeMesh(glm::mat3(1));
+    const auto shape = corneaShape(human.vertices, human.indices, eyeLobes());
+    const auto away = [&](vec3 s) {
+        double most = 0;
+        for (double r = 0; r <= .9; r += .01)
+            most = std::max(most, std::abs((eyeHeight(0) - eyeHeight(r * irisRadius)) / irisRadius - r * r * (s.x + r * r * (s.y + r * r * s.z))));
+        return most;
+    };
+    std::cout << "cornea " << shape.x << ' ' << shape.y << ' ' << shape.z << " off by " << away(shape) << '\n';
+    require(away(shape) < .004 && away(shape + vec3(.05f, 0, 0)) > .004, "The fit follows the cornea of the mesh");
+    for (const bool mirrored : {false, true}) {
+        const auto other = eyeMesh(turn, mirrored, .001);
+        const auto again = corneaShape(other.vertices, other.indices, eyeLobes());
+        require(glm::length(again - shape) < .02f, "Neither the pose, the size nor a mirrored texture changes the shape");
+    }
+    // A pair of eyes in one mesh, over the same part of the texture.
+    auto pair = human;
+    for (auto v : human.vertices) {
+        v.position.x += 64;
+        pair.vertices.push_back(v);
+    }
+    for (const auto i : human.indices)
+        pair.indices.push_back(i + std::uint32_t(human.vertices.size()));
+    require(glm::length(corneaShape(pair.vertices, pair.indices, eyeLobes()) - shape) < 1e-4f, "A pair of eyes has the shape of one");
+    const auto throws = [&](Geometry mesh, MaterialLobes eye) {
+        try {
+            (void)corneaShape(mesh.vertices, mesh.indices, eye);
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    auto wide = human, few = human, bent = human, half = human, slant = human;
+    for (auto& v : wide.vertices)
+        v.uv.x = .5f + .5f * (v.uv.x - .5f);
+    for (auto& v : bent.vertices) // Pushed aside by the square of the distance.
+        v.position.x += .4f * float(irisRadius) * glm::dot(v.uv - .5f, v.uv - .5f) / .04f;
+    for (auto& v : slant.vertices)
+        v.uv.y += .3f * (v.uv.x - .5f);
+    few.indices.resize(6);
+    half.indices.push_back(0);
+    require(throws(wide, eyeLobes()) && throws(few, eyeLobes()) && throws(human, MaterialLobes{}), "An iris that is not round, or not there, is refused");
+    require(throws(bent, eyeLobes()) && throws(slant, eyeLobes()) && throws(half, eyeLobes()), "So are a dome that leans over and half a triangle");
+
+    // The edges of the iris and the pupil, against rays followed through the same triangles. One pixel is
+    // a 1080th of the ball's height.
+    auto lens = eyeLobes();
+    lens.corneaShape = shape;
+    const auto eye = lobes::decode(lobes::pack(lens));
+    constexpr double pixel = 2 * ball / 1080;
+    double worst = 0, flat = 0;
+    for (const double degrees : {0., 15., 30., 45., 60., 70., 80.}) {
+        const double a = degrees * pi / 180;
+        const dvec3 v(std::sin(a), 0, std::cos(a)), right(std::cos(a), 0, -std::sin(a)), up(0, 1, 0);
+        struct Edge { double wrong = 0, length = 0, stock = 0; };
+        std::array<Edge, 3> edges; // The rim of the iris, a ring just inside it and the edge of the pupil.
+        constexpr int cells = 540;
+        constexpr double cell = 2 * ball / cells;
+        // Two pixels a cell. The area between two outlines, over the length of the outline, is their distance.
+        std::vector<std::array<signed char, 9>> before;
+        for (int row = 0; row < cells; ++row) {
+            std::vector<std::array<signed char, 9>> line(cells);
+            for (int col = 0; col < cells; ++col) {
+                // Where the ray meets the surface, by halving along the way.
+                const auto from = right * ((col + .5) * cell - ball) + up * ((row + .5) * cell - ball) + v * 40.0;
+                double near = 0, far = 0;
+                bool hit = false;
+                for (double s = 20; s < 45 && !hit; s += .05) {
+                    const auto p = from - v * s;
+                    const double r = std::hypot(p.x, p.y);
+                    if (r < 9 && p.z < eyeHeight(r))
+                        hit = true, near = s - .05, far = s;
+                }
+                auto& cellInside = line[std::size_t(col)];
+                cellInside.fill(-1);
+                if (!hit)
+                    continue;
+                for (int i = 0; i < 30; ++i) {
+                    const double s = .5 * (near + far);
+                    const auto p = from - v * s;
+                    (p.z < eyeHeight(std::hypot(p.x, p.y)) ? far : near) = s;
+                }
+                const auto p = from - v * far;
+                const double r = std::hypot(p.x, p.y);
+                if (r > .98 * irisRadius) // From here on the white covers nine tenths of the iris.
+                    continue;
+                const double fall = (eyeHeight(r + 1e-4) - eyeHeight(r - 1e-4)) / 2e-4;
+                const auto n = glm::normalize(dvec3(r > 1e-9 ? -fall * dvec3(p.x, p.y, 0) / r : dvec3(0)) + dvec3(0, 0, 1));
+                // Truth: refract and go down to the plane of the iris.
+                const auto way = lobes::refract(-v, n, 1 / 1.336);
+                const auto below = p - way * (p.z / way.z);
+                const double truth = std::hypot(below.x, below.y) / irisRadius;
+                const auto t = glm::normalize(dvec3(n.z, 0, -n.x)); // Where u grows along the slope.
+                const glm::dvec2 uv(.5 + .2 * p.x / irisRadius, .5 - .2 * p.y / irisRadius);
+                const double ours = glm::length(lobes::irisSeen(eye, uv, n, t, -1, v).at);
+                const std::array radii{truth, ours, r / irisRadius};
+                for (std::size_t i = 0; i < 3; ++i) {
+                    cellInside[3 * i] = radii[i] < 1 - 1e-9; // Beyond the rim lies the wall round the iris.
+                    cellInside[3 * i + 1] = radii[i] < .9;
+                    cellInside[3 * i + 2] = radii[i] < .35;
+                }
+            }
+            for (int col = 0; col < cells; ++col)
+                for (std::size_t e = 0; e < 3; ++e) {
+                    const auto& c = line[std::size_t(col)];
+                    if (c[e] < 0)
+                        continue;
+                    edges[e].wrong += c[e] != c[3 + e];
+                    edges[e].stock += c[e] != c[6 + e];
+                    if (col && line[std::size_t(col - 1)][e] >= 0 && line[std::size_t(col - 1)][e] != c[e])
+                        edges[e].length += pi / 4;
+                    if (!before.empty() && before[std::size_t(col)][e] >= 0 && before[std::size_t(col)][e] != c[e])
+                        edges[e].length += pi / 4;
+                }
+            before = line;
+        }
+        for (std::size_t e = 0; e < 3; ++e) {
+            // From the front the whole iris shows, and from the side the wall in front of it does not. Then no
+            // cell may show that edge either.
+            if (edges[e].length < 20) {
+                require((!e || (e == 1 && degrees > 75)) && edges[e].wrong <= 20, "Only the rim leaves the view");
+                continue;
+            }
+            const double off = edges[e].wrong / edges[e].length * cell / pixel, without = edges[e].stock / edges[e].length * cell / pixel;
+            std::cout << std::array{"rim   ", "ring  ", "pupil "}[e] << degrees << " degrees: off by " << off << " px, " << without << " px without the cornea\n";
+            worst = std::max(worst, off);
+            flat = std::max(flat, without);
+        }
+    }
+    require(worst < 1, "The iris stays within a pixel of a traced one");
+    require(flat > 10, "Control: a painted iris does not");
+
+    // The same view from a mesh that is turned, mirrored or lies the other way up in the texture.
+    const auto look = glm::normalize(dvec3(.6, .3, 1));
+    for (const double x : {-.6, -.2, .1, .5}) {
+        const dvec2 p(x, .3 - .5 * x);
+        const auto n = lobes::corneaNormal(eye, p);
+        const auto t = glm::normalize(dvec3(n.z, 0, -n.x));
+        const auto straight = lobes::irisSeen(eye, eye.irisCentre + p * eye.iris, n, t, 1, look);
+        const glm::dmat3 pose(turn);
+        const auto turned = lobes::irisSeen(eye, eye.irisCentre + p * eye.iris, pose * n, pose * t, 1, pose * look);
+        require(glm::distance(straight.at, turned.at) < 1e-5 && glm::distance(turned.z, pose * dvec3(0, 0, 1)) < 1e-5 && glm::distance(straight.x, dvec3(1, 0, 0)) < 1e-9,
+                "The frame of the eye turns with the mesh");
+        const auto m = lobes::irisSeen(eye, eye.irisCentre + dvec2(p.x, -p.y) * eye.iris, n, t, -1, look);
+        require(glm::distance(m.at, dvec2(straight.at.x, -straight.at.y)) < 1e-9 && glm::distance(m.z, dvec3(0, 0, 1)) < 1e-9,
+                "A texture with v downwards shows the same iris");
+    }
+
+    // The light on the iris, against a million rays sent through the cornea.
+    for (const double degrees : {0., 30., 50., 65., 75.}) {
+        const double a = degrees * pi / 180;
+        const dvec3 sun(std::sin(a), 0, std::cos(a));
+        constexpr int bins = 32, side = 1024;
+        std::vector<double> traced(bins * bins);
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x) {
+                const dvec2 p((x + .5) * 2 / side - 1, (y + .5) * 2 / side - 1);
+                const double r = glm::length(p) * irisRadius;
+                if (r >= irisRadius)
+                    continue;
+                const double fall = (eyeHeight(r + 1e-4) - eyeHeight(std::max(r - 1e-4, 0.0))) / (r > 1e-4 ? 2e-4 : 1e-4 + r);
+                const auto n = glm::normalize(dvec3(-fall * p * irisRadius / std::max(r, 1e-9), 1));
+                const double c = glm::dot(n, sun);
+                if (c <= 0)
+                    continue;
+                const auto way = lobes::refract(-sun, n, 1 / 1.336);
+                const auto at = p + dvec2(way) * (eyeHeight(r) / irisRadius / -way.z);
+                const auto cellAt = glm::ivec2(glm::floor((at * .5 + .5) * double(bins)));
+                if (way.z < 0 && glm::all(glm::greaterThanEqual(cellAt, glm::ivec2(0))) && glm::all(glm::lessThan(cellAt, glm::ivec2(bins))))
+                    traced[std::size_t(cellAt.y * bins + cellAt.x)] += (1 - lobes::smoothFresnel(c, 1.336)) * c / n.z * bins * bins / double(side * side);
+            }
+        double error = 0, sum = 0, mean = 0, lambert = 0;
+        int count = 0;
+        for (int y = 0; y < bins; ++y)
+            for (int x = 0; x < bins; ++x) {
+                const dvec2 at((x + .5) * 2 / bins - 1, (y + .5) * 2 / bins - 1);
+                if (glm::length(at) > .9)
+                    continue;
+                const double truth = traced[std::size_t(y * bins + x)], ours = lobes::irisLight(eye, at, {0, 0, 1}, sun);
+                error += std::abs(ours - truth), lambert += std::abs(.96 * sun.z - truth), sum += ours, mean += truth, ++count;
+            }
+        std::cout << "light at " << degrees << " degrees: off by " << error / count << " of " << mean / count << ", in all " << sum / mean
+                  << ", a plain cosine " << lambert / count << '\n';
+        require(error / count < .03 && std::abs(sum / mean - 1) < .06, "The light on the iris is that of the traced rays");
+        require(degrees < 50 || lambert / count > 2 * error / count, "Control: a plain cosine is not");
+    }
+    // Even light from every side adds up to irisEven.
+    for (const double r : {0., .4, .6, .8}) {
+        double sum = 0;
+        constexpr int up = 60, around = 120;
+        for (int i = 0; i < up; ++i)
+            for (int k = 0; k < around; ++k) {
+                const double z = -.2 + 1.2 * (i + .5) / up, b = 2 * pi * (k + .5) / around, s = std::sqrt(1 - z * z);
+                sum += lobes::irisLight(eye, {r, 0}, {0, 0, 1}, {s * std::cos(b), s * std::sin(b), z}) * 1.2 * 2 * pi / (up * around) / pi;
+            }
+        std::cout << "even light at " << r << ": " << sum << ", fitted " << lobes::irisEven(eye, {r, 0}) << '\n';
+        require(std::abs(sum - lobes::irisEven(eye, {r, 0})) < .25, "The fit of even light adds up the directions");
+    }
+    // A wider pupil moves the texture and not the edge of the iris.
+    auto open = eye;
+    open.pupil = .6;
+    require(glm::distance(lobes::irisTexture(open, {.6, 0}), eye.irisCentre + dvec2(open.pupilPainted * eye.iris, 0)) < 1e-9 &&
+                glm::distance(lobes::irisTexture(open, {1, 0}), eye.irisCentre + dvec2(eye.iris, 0)) < 1e-9 &&
+                lobes::irisTexture(eye, {.3, .2}) == eye.irisCentre + dvec2(.3, .2) * eye.iris,
+            "The pupil opens to the radius that was asked for");
+    // The finished surface: the iris takes the place of the matte base where the cornea is clear.
+    const dvec3 up(0, 0, 1);
+    lobes::Frame frame{up, {1, 0, 0}, {0, 1, 0}};
+    const auto dry = lobes::brdf(dvec3(.5), .1, 0, frame, look, up, 0, 0, eye);
+    frame.iris = lobes::irisSeen(eye, eye.irisCentre, up, {1, 0, 0}, 1, look);
+    require(frame.iris.share == 1, "The middle of the eye is clear");
+    const auto wet = lobes::brdf(dvec3(.5), .1, 0, frame, look, up, 0, 0, eye);
+    require(wet.x > dry.x && wet.x < 1.35 * dry.x, "The cornea gathers light from the front in the middle of the iris");
+    const auto low = glm::normalize(dvec3(1, 0, -.05));
+    require(lobes::brdf(dvec3(.5), .1, 0, {up, {1, 0, 0}, {0, 1, 0}}, up, low, 0, 0, eye) == dvec3(0), "A lamp behind the horizon does not light the white");
+}
+
 // The baked thickness of a slab is its own, whatever its size and scale, and a thick body gives white.
 void thickness() {
     const auto green = [](const engine::render::Texture& t, float u, float v) {
@@ -817,6 +1162,7 @@ int main() try {
     brush();
     scattering();
     thickness();
+    eyes();
     scatterBlur();
 
     report("independent evaluation, max relative error", independent(mirror), 1e-4);

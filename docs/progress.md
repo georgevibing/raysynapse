@@ -27,6 +27,90 @@
 
 **Left to check.** Chrome on Windows and a phone.
 
+## Skip the rays to lamps that add nothing to a probe
+
+23 December 2026 · rendering P4.1, row 4 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not run
+
+**Outcome.** District with probes draws a frame 0.6 to 0.7 ms sooner on a MacBook Air, 6 to 7%, and the picture stays the same. A probe sends no rays to a mesh light that, with nothing in the way, would add less than a thousandth to the light the probe already has, in every colour. No setting and no memory.
+
+**Cause.** Each update sends 32 rays from every probe to up to four mesh lights. In District these are small lamps on walking robots, and almost every probe is far from them. In a copy of the update that runs alone, on frames that stand still, these rays took 34 to 37% of its time. The test leaves out about 75% of them there, by day and at dusk, and none in the light room, where one panel is the only light.
+
+| Whole frame at Medium, 2027 × 1023 | Before | After |
+|---|---:|---:|
+| District with probes, walk, frames 120 to 420 | 9.94 ms | 9.26 ms |
+| District with probes, walk, frames 420 to 700 | 10.53 ms | 9.91 ms |
+| Light room, lamp still | 4.94 ms | 4.93 ms |
+| Light room, character walking | 5.22 ms | 5.18 ms |
+
+Median of seven rounds in District and three in the light room, with the builds taking turns, without the display's limit. This Mac has no fan and the same build moved between 8 and 11 ms over the evening, so compare within a row. Three other runs in District gave 0.3 to 0.6 ms for the first span and 0.5 to 0.6 ms for the second. One more run was thrown out: other programs were busy, the same build swung between 9 and 15 ms and the order of the builds turned around.
+
+**Same picture.** District by day and at dusk and the light room differ from main by as much as two runs of main differ from each other: probes read each other while they update, so no two runs are equal. The same holds for the exact light of `--indirect` and `--shade`, which both pass. The pictures of `--baked`, `--fog`, `--reflections`, `--lobes` and `--receiver` are identical to the last bit.
+
+**Compare light with light.** The first version compared a lamp with the white of the display, through `Lighting::exposure`. That is wrong with automatic exposure, which the GPU works out later: a lamp left out in a dark scene could show. A share of the probe's own light holds at any exposure. A probe younger than eight updates has no such number yet and sends every ray.
+
+**Tried and dropped: remember the rays.** In a still scene the rays from a probe to mesh lights and from its hits to the sun end where they did. One word for each probe and a spare bit in each stored plane can keep these answers. Boxes around every change of the last 16 to 64 frames then say which rays go again.
+
+- It was correct. A second trace of every remembered ray found no wrong answer in 14.3 million sun rays of a District walk, and none in 9.3 million lamp rays of the light room while the block, the panel and a character moved.
+- It saved 0.5 to 2% of a frame in District and nothing in the light room. The four nearest lamps of District move on every frame, so those rays could not be kept.
+- The copy that ran alone had promised half of the update. It ran on frames that stand still. Measure a cache in motion.
+- An animated character has to count as a change: rays meet it in its rest pose. Without it 0.01% of the kept sun rays were wrong.
+
+**Open.** Direct3D 12 uses the same shader and was not timed.
+
+## An iris behind a cornea
+
+23 December 2026 · Shading P4.2, stage 3 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** The iris of a painted eye lies behind a clear cornea. It stays inside the eye as the camera moves round it, and light from the side gathers on its far side. In the same four pictures it is closer to Blender Cycles than the eye of Unreal Engine 5.9 is. Shaders of scenes without lobes keep their bytes.
+
+**Try it.** The [eye recipe](recipes/eyes.md), the [guide](eyes.md), or `kit-check <new folder> --eyes` for the test eyes.
+
+**Against Cycles.** [The reference tools](../examples/kit-check/reference/README.md#eyes) draw the same ball, texture, light and camera in the renderer, in Cycles 5.1 and in Unreal 5.9. Unreal uses `MF_refractedUVs`, the refraction of a MetaHuman eye, with its eye shading model. Its iris is scaled to match Cycles from the front, and its one free number is the best of five. Mean error in steps of 255 after the same tone curve, over the cornea and in brackets over the whole eye.
+
+| Light | Ours | Unreal | Painted eye |
+|---|---:|---:|---:|
+| Sun from the front | 4.23 (3.82) | 9.47 (5.11) | 20.85 (8.29) |
+| Sun from the side | 4.33 (2.79) | 27.12 (6.64) | 52.00 (13.17) |
+| Low sun beside the camera | 4.40 (4.04) | 18.41 (6.57) | 39.62 (13.19) |
+| Even light | 2.89 (1.04) | 11.58 (4.78) | 19.58 (5.27) |
+
+The limit was an error no larger than Unreal's on the whole eye. A second Cycles picture with its own solver for light through glass is 2.97 from the first over the cornea, because it finds no path near the rim. Unreal's older shadow maps leave faint rings on the white, which count in its brackets only.
+
+**Where the iris lies.** A processor test follows rays through the same cornea in double precision at 0, 15, 30, 45, 60, 70 and 80 degrees. The limit was one pixel at 1080p.
+
+| Edge | Largest error | Painted eye |
+|---|---:|---:|
+| A ring at nine tenths of the iris | 0.31 px | 13 to 303 px |
+| The pupil | 0.19 px | 11 to 61 px |
+
+The ring stands in for the outer edge, which always lies in the last 2% of the cornea. The white covers nine tenths of the iris there. The test eye also bends from cornea to ball in that band, which the three numbers of `corneaShape` cannot follow. Counted there too, the outer edge misses the limit: 1.5 px at 30 degrees and 1.3 px at 45.
+
+**Checks on both backends.** `kit-check --eyes`, part of `--lobes`, compares five eyes with a cornea and a painted one with CPU copies in double precision. The largest value of any eye, in steps of 255:
+
+| Check | Limit | Direct3D 12 | WebGPU |
+|---|---:|---:|---:|
+| Sun map, shadow pages, cascades, lamp and spotlight, at 1× and 4×, after an edit, mean | 1 | 0.47 | 0.47 |
+| The same, 99 of 100 values | 6 | 2 | 2 |
+| Even light, mean | 1 | 0.22 | 0.22 |
+| Without lobes, against the stock surface, mean | 1 | 0.51 | 0.51 |
+| A board that shades half of each eye, mean | 2 | 0.68 | 0.68 |
+| Eyes posed on the GPU against the CPU, mean and worst | 0.25, 8 | 0.00, 1 | 0.00, 0 |
+
+The controls fail as they should: no cornea, a mirrored texture, one shadow for cornea and iris, and a posed figure without eyes.
+
+**What failed first.**
+
+- **Dots along the rim.** The shadow point slid along a straight line while the iris faded in, which runs below a curved cornea. It left up to 48 steps on single pixels.
+- **One shadow for two layers.** The highlight on the cornea took the shadow of the iris, up to 0.6 radii away. A board that shades half of each eye now checks it. One shadow for both is 5 to 17 steps off there, and two are 0.7 or less.
+- **What a code review found.** A read of the change by a second model listed 18 points and 17 are fixed. The last is that the recipe keeps half of its settings when a load fails. A pupil of 0.999 divided by zero. So did light along a cornea with an index of 1. A thickness of minus zero turned cloth into an eye. The fit accepted a dome that leaned over. Tests cover these, the refusals and the two shadows. The smooth cornea in front of a bumpy iris, the texture blur of a wide pupil and the back of a double-sided eye were only read. A second read of the fixes found nine loose ends, most of them fixed. These stay: beams and baked lamps fade at the pixel and not where the light came in, which shows only with a lamp a few centimetres away, a roughness map can still carry the relief of an imported normal map, and the outer edge above.
+- **Stock shaders that changed.** 17 programs without lobes had new bytes, because a helper copied the surface. They have the old bytes again.
+- **A posed eye that was none.** The robot of the skinning check has no texture coordinates, so it showed no iris. Its control caught that. A copy of the robot now has some.
+- **An unfair Unreal.** Its first pictures used a small copy of the texture, since a capture does not ask for the sharp one. Its error over the cornea fell from 19.33 to 16.65 with the sharp texture. The table has the fair run.
+
+**Known limits.** Cycles shows the rim as a hard line, and ours is soft. The white is a little darker than in Cycles where the light grazes it, as on any stock surface.
+
+**Open.** Motion, cost, the shade of the eyelid and the review beside Unreal belong to stage 5. The MacBook Air has not run this.
+
 ## Spread light under skin
 
 23 December 2026 · Shading P4.2, stage 2 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090

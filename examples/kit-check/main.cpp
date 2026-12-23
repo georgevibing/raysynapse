@@ -45,10 +45,12 @@
 #include <emscripten/emscripten.h>
 #endif
 #include "lobe-coat.hpp"
+#include "lobe-eye.hpp"
 #include "lobe-scatter.hpp"
 #ifndef __EMSCRIPTEN__
 #include "coat-scene.hpp" // Writes pictures to files.
 #include "skin-scene.hpp"
+#include "eye-scene.hpp"
 #endif
 #include "lobe-occlusion.hpp"
 #include "lobe-skin.hpp"
@@ -1004,17 +1006,18 @@ const std::vector<lobecheck::AoStep>& aoSteps() {
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
     return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size() + aoSteps().size() +
-               lobecheck::coatSteps.size() + lobecheck::scatterSteps.size());
+               lobecheck::coatSteps.size() + lobecheck::scatterSteps.size() + lobecheck::eyeSteps.size());
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
     const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size(),
-               c = k + aoSteps().size(), s = c + lobecheck::coatSteps.size();
+               c = k + aoSteps().size(), s = c + lobecheck::coatSteps.size(), e = s + lobecheck::scatterSteps.size();
     return i < lobecheck::steps.size() ? lobecheck::steps[i].name
            : i < g                     ? groundSteps().at(i - lobecheck::steps.size()).name.c_str()
            : i < k                     ? skinSteps().at(i - g).name.c_str()
            : i < c                     ? aoSteps().at(i - k).name.c_str()
            : i < s                     ? lobecheck::coatSteps.at(i - c).name
-                                       : lobecheck::scatterSteps.at(i - s).name;
+           : i < e                     ? lobecheck::scatterSteps.at(i - s).name
+                                       : lobecheck::eyeSteps.at(i - e).name;
 }
 lobecheck::Check& lobes() {
     static lobecheck::Check check("/", false);
@@ -1041,6 +1044,10 @@ lobecheck::ScatterCheck& lobeScatter() {
     static lobecheck::ScatterCheck check("/", false);
     return check;
 }
+lobecheck::EyeCheck& lobeEyes() {
+    static lobecheck::EyeCheck check("/", false);
+    return check;
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeScatters() {
     static std::string json;
     json = lobeScatter().describe();
@@ -1053,13 +1060,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeCoats() {
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
     const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size(),
-               c = k + aoSteps().size(), s = c + lobecheck::coatSteps.size();
+               c = k + aoSteps().size(), s = c + lobecheck::coatSteps.size(), e = s + lobecheck::scatterSteps.size();
     if (i < k || i >= c)
         lobeOcclusion().release();
     if (i < c || i >= s)
         lobeCoat().release();
-    if (i < s)
+    if (i < s || i >= e)
         lobeScatter().release();
+    if (i < e)
+        lobeEyes().release();
     if (i >= c) {
         lobes().pipeline.reset();
         lobes().current.reset();
@@ -1067,8 +1076,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
         lobeSkin().release();
         if (i < s)
             lobeCoat().draw(lobecheck::coatSteps.at(i - c));
-        else
+        else if (i < e)
             lobeScatter().draw(lobecheck::scatterSteps.at(i - s));
+        else
+            lobeEyes().draw(lobecheck::eyeSteps.at(i - e));
         return 1;
     }
     if (i < lobecheck::steps.size()) {
@@ -1385,6 +1396,18 @@ void scatterMain(const fs::path& root, const fs::path& out, bool debug) {
     skin.references(out);
     std::ofstream(out / "scatter.json") << skin.describe();
 }
+// The eyes of --lobes alone (--eyes).
+void eyesMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::EyeCheck eyes(root, debug);
+    for (const auto& step : lobecheck::eyeSteps) {
+        std::cout << step.name << std::flush;
+        eyes.draw(step);
+        std::cout << ' ' << eyes.pipeline->adapter() << std::endl;
+        eyes.pipeline->capture(out / (std::string(step.name) + ".png"));
+    }
+    eyes.release();
+    eyes.references(out);
+}
 // Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
 int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::Check check(root, debug);
@@ -1446,6 +1469,7 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     }
     coatsMain(root, out, debug);
     scatterMain(root, out, debug);
+    eyesMain(root, out, debug);
     std::ofstream(out / "refused.json") << check.refused();
     return 0;
 }
@@ -1618,8 +1642,10 @@ int main(int argc, char** argv) try {
     const bool lobes = std::ranges::find(args, "--lobes") != args.end();
     const bool coats = std::ranges::find(args, "--coats") != args.end();
     const bool scatter = std::ranges::find(args, "--scatter") != args.end();
+    const bool eyes = std::ranges::find(args, "--eyes") != args.end();
     const bool coatScene = std::ranges::find(args, "--coat-scene") != args.end();
     const bool skinScene = std::ranges::find(args, "--skin-scene") != args.end();
+    const bool eyeScene = std::ranges::find(args, "--eye-scene") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
     const bool options = std::ranges::find(args, "--options") != args.end();
     const bool indirect = std::ranges::find(args, "--indirect") != args.end();
@@ -1640,10 +1666,10 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
 #endif
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + coats + scatter + coatScene + skinScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + coatScene + skinScene + eyeScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + blended + sky ||
-        int(exposure) + lobes + coats + scatter + coatScene + skinScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --coat-scene | --skin-scene | --occlusion | --options | --indirect | --fog [--games] | "
+        int(exposure) + lobes + coats + scatter + eyes + coatScene + skinScene + eyeScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --coat-scene | --skin-scene | --eye-scene | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
@@ -1652,6 +1678,10 @@ int main(int argc, char** argv) try {
     }
     if (skinScene) {
         lobecheck::drawSkinScene(fs::absolute(argv[0]).parent_path(), out, debug);
+        return 0;
+    }
+    if (eyeScene) {
+        lobecheck::drawEyeScene(fs::absolute(argv[0]).parent_path(), out, debug);
         return 0;
     }
     if (!fs::create_directories(out))
@@ -1667,6 +1697,10 @@ int main(int argc, char** argv) try {
     }
     if (scatter) {
         scatterMain(root, out, debug);
+        return 0;
+    }
+    if (eyes) {
+        eyesMain(root, out, debug);
         return 0;
     }
     if (occlusion)

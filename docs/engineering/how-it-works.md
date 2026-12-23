@@ -508,6 +508,28 @@ Guide: [Skin, wax and marble](../skin.md). Results: [Spread light under skin](..
 
 **CPU copies.** `render::lobes::brdf`, `scatterThrough`, `scatterKept`, `scatterCosine` and `scatterKernel` mirror the shaders. `kit-check --scatter` compares both backends with them.
 
+## Eyes
+
+Guide: [Eyes](../eyes.md). Results: [An iris behind a cornea](../progress.md#an-iris-behind-a-cornea).
+
+**One surface, two layers.** The mesh is the outer surface of the eye. Where its texture coordinates lie in the iris, the camera program follows the view ray through the cornea to a flat disc below it and reads the texture there. The highlight stays on the mesh.
+
+**Finding the axis.** The bend needs to know which way the eye looks. Skinning keeps the normal and the tangent of a pixel and nothing of the resting mesh. But the texture coordinates say how far the pixel is from the middle of the iris, and `corneaShape` says how much the cornea leans there. Taking that lean away from the normal leaves the axis. So a posed, turned or mirrored eye needs no data of its own. The side of the texture's `v` comes from the triangle on the screen, because files disagree about the sign of a tangent.
+
+**The shape.** At `r` radii from the middle the cornea lies `x r^2 + y r^4 + z r^6` below its top. `render::corneaShape` fits the positions of the mesh with a plane and these three terms by least squares. It joins triangles first, so a pair of eyes over one texture gives the shape of one.
+
+**Light on the way in.** A cornea is a lens. Light from the side leaves a bright crescent on the far side of the iris. For each light the program looks for the point where a ray to this place of the iris came in: a first guess for a flat cornea, then two steps of Newton's method. How much closer together neighbouring rays have come says how bright the place is. A ray that would have come in outside the iris meets the white, so a dark crescent lies on the near side. The [Animal Logic paper on eye refraction](https://animallogic.com/wp-content/uploads/2024/08/Eye_Refraction_Siggraph_Submission_.pdf) studies the same problem for film. [Unreal's eye shading model](https://dev.epicgames.com/documentation/en-us/unreal-engine/shading-models-in-unreal-engine) and the [cornea nodes of Unity](https://docs.unity3d.com/Packages/com.unity.shadergraph@14.0/manual/Cornea-Refraction-Node.html) bend the view, and light the iris with a formula or a table.
+
+**Two shadows.** The light on the iris takes its shadow at the point where it came in, so the bulge does not shade the iris behind it. The highlight on the cornea takes its shadow at the pixel. The second lookup is the one that skin uses for light from behind.
+
+**Even light.** The sky and bounced light use one factor. It was fitted to rays traced out of the iris through five corneas from flat to steep.
+
+**Colour.** The base colour is what the eye looks like from the front in light from the front. So the same texture works with and without the cornea.
+
+**Where the values go.** An eye uses the places of the sheen, the tint of the reflection and the thickness in the lobe values, which is why a material cannot have both. It needs no new binding and no other program.
+
+**CPU copies.** `render::lobes::irisSeen`, `irisLight` and `irisEven` mirror the shaders. `kit-check --eyes` compares both backends with them.
+
 ## Your own shaders
 
 Guide: [Write your own surface shader](../shaders.md).
@@ -1475,7 +1497,7 @@ Use `fx.diffuseSamples` of 4, 8 or 16. The default 8 gives eight samples per are
 
 `DiffuseLight::probes` keeps four nested boxes of 16 × 8 × 16 probes centred on the camera, 0.75, 1.5, 3 and 6 m apart. One level updates per frame: the nearest every second frame, the farthest every eighth.
 
-1. **Look.** A probe always looks in the same 256 directions, the texels of a 16 × 16 octahedral map, and renews 32 of them per update. Rays toward something that moved in the last 16 frames go on every update, for up to four such draws, or old rays would still see it at its old place and draw specks. The 32 lanes of a probe share these extra rays. It stores the plane each ray met and the light that came back. Fixed directions give a still picture in a still scene. The light at a hit includes the sun, the point light, four local lights and the field's own previous answer, which carries further bounces. Mesh lights are sampled directly.
+1. **Look.** A probe always looks in the same 256 directions, the texels of a 16 × 16 octahedral map, and renews 32 of them per update. Rays toward something that moved in the last 16 frames go on every update, for up to four such draws, or old rays would still see it at its old place and draw specks. The 32 lanes of a probe share these extra rays. It stores the plane each ray met and the light that came back. Fixed directions give a still picture in a still scene. The light at a hit includes the sun, the point light, four local lights and the field's own previous answer, which carries further bounces. Mesh lights are sampled directly, with 32 rays per update shared among up to four. A mesh light gets no rays from a probe where, with nothing in the way, it would add less than a thousandth to the light the probe already has: neither that light nor its shadow could be seen. The test compares light with light, so it holds at any exposure.
 2. **Move away from trouble.** A new probe inside a solid or too close to a surface steps out, at most four times. It counts only after it has looked in every direction once.
 3. **Shade.** A surface blends the eight probes around it. Four stored planes decide how much of the surface each probe sees, so light does not pass a thin wall. Mean light and three slopes per colour pass through a [nonlinear reconstruction](https://grahamhazel.com/blog/2017/12/22/converting-sh-radiance-to-irradiance/). If a level sees too little, the next one fills in.
 4. **Keep pace and rest.** When the main lights jump by a quarter, every level updates each frame for 24 frames. After 400 updates without a change nearby, updates stop.

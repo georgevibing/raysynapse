@@ -208,6 +208,17 @@ struct Surface {
     float3 baked; // Scale of the stored bounce. See MaterialSurface::baked.
 #endif
 };
+// The normal of the matte part of a surface, for light that comes from all sides.
+#ifdef LOBES
+float3 matteNormal(Surface s) {
+    // The iris of an eye lies flat behind the cornea.
+    [branch] if(s.lobe.iris>0)
+        return unit(lerp(s.n,s.lobe.eyeX*s.lobe.relief.x+s.lobe.eyeY*s.lobe.relief.y+s.lobe.eyeZ*s.lobe.relief.z,s.lobe.iris));
+    return s.n;
+}
+#else
+#define matteNormal(s) (s).n // A function would copy the surface, and stock programs keep their bytes.
+#endif
 // The normal and roughness that a screen reflection of this surface follows.
 float3 mirrorNormal(Surface s) {
 #ifdef LOBES
@@ -262,6 +273,10 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
             float weight=1-smoothstep(1.45,6.25,footprint);
             m=lerp(m,mean,weight);
             variation=weight*saturate(1-dot(mean,mean))*square(a.surface.z);
+#ifdef LOBES
+            // The relief of an iris does not make the cornea in front of it rough.
+            if(front) variation*=1-irisShare(a.normal,uv);
+#endif
         }
     }
 #endif
@@ -295,6 +310,82 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #endif
     return s;
 }
+#ifdef LOBES
+// What the pixel of an eye shows of the iris: the colour and relief of the point behind the cornea, seen
+// along the bent ray. Call it after readSurface. The eye's axes come from what survives skinning, the
+// normal and the tangent, and from the shape of the cornea. `dx` and `dy` are the change of position over a
+// pixel, taken like du and dv while derivatives are uniform.
+void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float2 dv,float3 dx,float3 dy,
+                float3 normal,float4 tangent,bool front,float3 view) {
+    // The back of a double-sided eye is painted.
+    [branch] if(front && eyeStored(a.normal)) {
+        float share=irisShare(a.normal,uv);
+        [branch] if(share>0) {
+            uint first=asuint(a.normal.w.x), second=asuint(a.normal.z.w), fourth=asuint(a.normal.w.w);
+            float2 centre=irisPlace(a.normal).xy;
+            float radius=irisPlace(a.normal).z;
+            float2 p=(uv-centre)/radius;
+            float4 cornea=float4(float(fourth&511u)*(2./511.),float(second&1023u)/1023.,
+                                 float((second>>10)&1023u)/511.-1,float((second>>20)&1023u)/511.-1);
+            float3 n=unit(normal), t=unit(tangent.xyz-n*dot(n,tangent.xyz));
+            // The side of the texture's v, from the triangle itself. Files disagree about the tangent's sign.
+            float handed=(dot(cross(dx,dy),n)<0)!=(du.x*dv.y-du.y*dv.x<0) ? -1. : 1.;
+            float3 b=cross(n,t)*handed;
+            // The same three directions as the shape of the cornea has them.
+            float3 up=corneaNormal(cornea,p), side=unit(float3(up.z,0,-up.x)), other=cross(up,side);
+            Lobes l=s.lobe;
+            l.iris=share;
+            l.limbus=irisLimbus(a.normal);
+            l.cornea=cornea;
+            l.eyeX=t*side.x+n*up.x+b*other.x;
+            l.eyeY=t*side.y+n*up.y+b*other.y;
+            l.eyeZ=t*side.z+n*up.z+b*other.z;
+            l.irisFrom=p;
+            float2 px=du/radius, py=dv/radius;
+            float2 mx=float2(dot(dx,l.eyeX),dot(dx,l.eyeY)), my=float2(dot(dy,l.eyeX),dot(dy,l.eyeY));
+            l.irisSize=sqrt((dot(mx,mx)+dot(my,my))/max(dot(px,px)+dot(py,py),1e-12));
+            float3 from=eyeAxes(l,view), way,unused;
+            float2 at=throughCornea(cornea,l.ior,p,from,way,unused);
+            // The footprint of the pixel on the iris. Far away the eye is as small as the pixel.
+            if(max(dot(px,px),dot(py,py))<.0625) {
+                px=throughCornea(cornea,l.ior,p+px,from,way,unused)-at;
+                py=throughCornea(cornea,l.ior,p+py,from,way,unused)-at;
+            }
+            float r=length(at);
+            if(r>1) {
+                // Past the rim the texture shows the rim, which does not change along the radius.
+                at/=r;
+                px=(px-at*dot(at,px))/r;
+                py=(py-at*dot(at,py))/r;
+                r=1;
+            }
+            l.irisAt=at;
+            // A wider pupil pushes the iris together.
+            float pupil=float((first>>22)&255u)/255., painted=float((fourth>>9)&63u)/63., scale=1;
+            if(pupil>0) {
+                // Across the radius the texture shrinks by the scale, along it by the slope of that push.
+                float slope=r<pupil ? painted/pupil : (1-painted)/(1-pupil);
+                scale=r<pupil ? slope : (painted+(r-pupil)*slope)/r;
+                float along=(slope-scale)/max(r*r,1e-12);
+                px=px*scale+at*(dot(at,px)*along);
+                py=py*scale+at*(dot(at,py)*along);
+            }
+            float2 there=centre+at*(scale*radius);
+            px*=radius;
+            py*=radius;
+            s.base.rgb=lerp(s.base.rgb,(albedo.SampleGrad(wrap,there,px,py)*tint*a.base).rgb,share);
+            float3 m=normalMap.SampleGrad(wrap,there,px,py).xyz*2-1;
+            l.relief=unit(float3(m.x*a.surface.z,m.y*a.surface.z*tangent.w*handed,max(m.z,.05)));
+            // The cornea itself is smooth and does not scatter.
+            l.scatter*=1-share;
+            s.n=unit(lerp(s.n,n,share));
+            s.metal*=1-share;
+            s.brush.w=0;
+            s.lobe=l;
+        }
+    }
+}
+#endif
 float3 litSurface(Surface s,Instance a,float3 view,float3 source) {
 #ifdef LOBES
     return lobeBrdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush,s.lobe);

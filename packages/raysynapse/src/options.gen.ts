@@ -902,6 +902,37 @@ export interface MaterialLobes {
   /** @defaultValue [0.001, 0.001, 0.001] */
   get scatterDistance(): Vector3Tuple;
   set scatterDistance(value: Vec3);
+  /**
+   * An eye: a clear cornea above a flat iris.
+   * @defaultValue 0
+   */
+  iris: number;
+  /** @defaultValue [0.5, 0.5] */
+  get irisCentre(): Vector2Tuple;
+  set irisCentre(value: Vec2);
+  /**
+   * From the top of the cornea down to the iris, up to 2.
+   * @defaultValue 0.61
+   */
+  irisDepth: number;
+  /**
+   * How far the mesh lies below that top at r radii from the middle: x r^2 + y r^4 + z r^6.
+   * @defaultValue [0.3817, 0.0356, 0.0401]
+   */
+  get corneaShape(): Vector3Tuple;
+  set corneaShape(value: Vec3);
+  /** @defaultValue 0.35 */
+  pupilPainted: number;
+  /**
+   * Radius of the pupil in the texture, and the radius to draw. Zero draws it as painted.
+   * @defaultValue 0
+   */
+  pupil: number;
+  /**
+   * Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
+   * @defaultValue 0.1
+   */
+  limbus: number;
 }
 
 /**
@@ -1487,6 +1518,13 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['coatNormalScale', 'f32'],
     ['scatter', 'f32'],
     ['scatterDistance', 'vec3'],
+    ['iris', 'f32'],
+    ['irisCentre', 'vec2'],
+    ['irisDepth', 'f32'],
+    ['corneaShape', 'vec3'],
+    ['pupilPainted', 'f32'],
+    ['pupil', 'f32'],
+    ['limbus', 'f32'],
   ]],
   ['Budget', [
     ['vertexBytes', 'u64'],

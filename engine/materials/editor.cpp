@@ -61,6 +61,17 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Skin and wax", "scatterDistance", "Red spreads (m)", .000001f, .05f, .0001f, 0);
     add("Skin and wax", "scatterDistance", "Green spreads (m)", .000001f, .05f, .0001f, 1);
     add("Skin and wax", "scatterDistance", "Blue spreads (m)", .000001f, .05f, .0001f, 2);
+    // Set `ior` to 1.336 for an eye.
+    add("Eye", "iris", "Radius of the iris in the texture (0 none)", 0, .5f);
+    add("Eye", "irisCentre", "Its centre across", 0, 1, .001f, 0);
+    add("Eye", "irisCentre", "Its centre down", 0, 1, .001f, 1);
+    add("Eye", "irisDepth", "Depth of the iris (radii)", .01f, 2, .01f);
+    add("Eye", "corneaShape", "Cornea falls with r2", 0, 1, .001f, 0);
+    add("Eye", "corneaShape", "Cornea falls with r4", -1, 1, .001f, 1);
+    add("Eye", "corneaShape", "Cornea falls with r6", -1, 1, .001f, 2);
+    add("Eye", "pupilPainted", "Pupil in the texture (radii)", .01f, .99f, .01f);
+    add("Eye", "pupil", "Pupil (radii, 0 as painted)", 0, .99f, .01f);
+    add("Eye", "limbus", "Soft edge of the iris (radii)", 0, .5f, .01f);
     add("Emission", "emissive", "Red emission", 0, 65504, .01f, 0);
     add("Emission", "emissive", "Green emission", 0, 65504, .01f, 1);
     add("Emission", "emissive", "Blue emission", 0, 65504, .01f, 2);

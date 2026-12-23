@@ -330,6 +330,7 @@ class Renderer {
         return stage.retexture(model(id), material, picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
     }
     bool bakeThickness(double id, const std::string& material, float most, unsigned size) { return stage.bakeThickness(model(id), material, most, size); }
+    bool fitCornea(double id, const std::string& material) { return stage.fitCornea(model(id), material); }
     // Six floats, or 0. clip -1 asks for the model as it was made.
     Address bounds(double id, int clip, double seconds) {
         glm::vec3 low, high;
@@ -652,7 +653,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
-        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(bounds)
+        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(opacity)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)

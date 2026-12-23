@@ -70,6 +70,7 @@ void example(engine::render::Scene& scene, const engine::render::ViewInput& view
 | `sheenColour`, `sheenRoughness` | `[0,0,0]`, `0` | Linear cloth rim colour and its roughness, each 0–1. |
 | `specular`, `specularColour` | `1`, `[1,1,1]` | Strength and linear tint of the dielectric reflectance, each 0–1. |
 | `scatter`, `scatterDistance` | `0`, `[0.001,0.001,0.001]` | [Skin, wax and marble](../../docs/skin.md). Share 0–1 of the diffuse light that spreads below the surface, and the metres that red, green and blue spread, each 0.000001–1. `thickness` above 0 lets light through from behind. Not together with `transmission`. Keeps the scatter map of the material. |
+| `iris`, `irisCentre`, `irisDepth`, `corneaShape`, `pupilPainted`, `pupil`, `limbus` | `0`, `[0.5,0.5]`, `0.61`, `[0.3817,0.0356,0.0401]`, `0.35`, `0`, `0.1` | [Eyes](../../docs/eyes.md). `iris` is the radius of the iris in texture coordinates, 0–0.5, and turns the eye on. The other lengths count in radii of the iris. Set `ior` to 1.336. Not together with `transmission`, `thickness`, `sheenColour` or `specularColour`. |
 | `alpha`, `cutoff` | `"opaque"`, `0.5` | `opaque`, `mask` or `blend`. Mask discards below the 0–1 cutoff. |
 | `doubleSided`, `unlit` | `false`, `false` | Disable back-face culling or use base plus emission without direct lighting. |
 | `albedo` | `""` | sRGB base colour and linear alpha, sRGB8 or BC7 sRGB. |

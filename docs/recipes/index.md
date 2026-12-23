@@ -26,6 +26,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [change-material-runtime](change-material-runtime.md) — Edit PBR factors and swap textures at run time with `retexture`.
 - [car-paint](car-paint.md) — Lay a clear coat with its own finish over a metallic paint.
 - [skin](skin.md) — Spread light under a face and let it shine through the ears.
+- [eyes](eyes.md) — Put the iris behind a clear cornea and let the pupils follow the light.
 - [sun-shadow-cascades](sun-shadow-cascades.md) — Enable 1–4 camera-fitted sun shadow cascades.
 - [automatic-exposure](automatic-exposure.md) — Enable GPU auto-exposure and read back EV100.
 - [hdr-display](hdr-display.md) — Request HDR presentation and inspect active peak nits.
