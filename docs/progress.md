@@ -6,7 +6,7 @@
 
 23 December 2026 · WebGPU temporal resolve · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
 
-**Outcome.** The temporal resolve of a view at full size without [rebuilt detail](lighting-motion.md) takes 12 to 20% less time in the browser. Nothing has to change in a game.
+**Outcome.** The temporal resolve of a view at full size without [rebuilt detail](lighting-motion.md) takes 12 to 20% less time in the browser on an Apple GPU. An RTX 4090 does not gain. Nothing has to change in a game.
 
 **Cause.** Each pixel read the nine pixels around it to bound its history, 36 reads for four pixels that look at only 16 different ones.
 
@@ -25,7 +25,7 @@ The whole frame is 0.1 ms shorter in every round at High. At Medium it is too on
 
 **Pictures.** Every mode of the [kit check](../examples/kit-check/README.md) that this can reach gives the same verdicts as before. 13 of the 3,231 pictures of the default run differ, and 101 of 106 of `--options`, by one step of 255 in at most 3,880 of 518,400 pixels. `--temporal`, `--shade` and `--receiver` are identical.
 
-**Limits.** Views that rebuild fine detail, as the starter's do at Medium and High, read other neighbours and do not gain.
+**Limits.** Views that rebuild fine detail, as the starter's do at Medium and High, read other neighbours and do not gain. On an RTX 4090 in Chrome the pass gets slower by 0.01 to 0.02 ms, and the time of a frame does not change beyond its error. The browser keeps one version for all GPUs, because the Apple GPU gains far more than that.
 
 **Direct3D 12.** It keeps its nine reads. The shader text that its compiler gets is the same to the byte. Not run there.
 
