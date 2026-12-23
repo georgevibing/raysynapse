@@ -450,6 +450,12 @@ A `for` with a `continue` can still be slow. The temporal resolve looks at nine 
 
 The form of a loop changes how a GPU compiler rounds the numbers around it, and WGSL has no `precise`. Where a tiny difference decides something, as in the depth test of the plain sun map, the browser's program compares whole numbers. [Measurements](../progress.md#write-loops-a-browser-can-see-the-end-of).
 
+### Neighbours that four pixels share in the browser
+
+At full size the temporal resolve bounds the history of a pixel by the nine pixels around it. A GPU shades pixels in squares of four, and those four look at 16 different pixels, not 36. In the browser each reads the four on its own side and takes the other five from the pixels next to it in the square, through fine derivatives: the value next door is its own value plus or minus the difference. A pixel then needs four reads in place of nine.
+
+The [resolve shader](../../engine/device/shaders/resolve.slang) does this in `neighbours`. The reads happen before the test of the history, because a derivative needs all four pixels to take the same path. Adding and subtracting rounds the last digit, so a picture can differ by one step of 255 in a few pixels. A resolve that [rebuilds fine detail](../lighting-motion.md) reads neighbours that depend on the pixel and does not share them. Direct3D 12 keeps the nine reads. [Measurements](../progress.md#share-the-neighbours-of-the-plain-resolve-in-the-browser).
+
 ### Depth before colour on Direct3D 12
 
 This covers the stock camera program with shadow pages and [your own surface shaders](../shaders.md). Lobes, thin features and a shader that uses `discard` draw as before.
