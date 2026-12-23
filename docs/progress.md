@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Skip the rays to lamps that add nothing to a probe
+
+23 December 2026 · rendering P4.1, row 4 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not run
+
+**Outcome.** District with probes draws a frame 0.6 to 0.7 ms sooner on a MacBook Air, 6 to 7%, and the picture stays the same. A probe sends no rays to a mesh light that, with nothing in the way, would add less than a thousandth to the light the probe already has, in every colour. No setting and no memory.
+
+**Cause.** Each update sends 32 rays from every probe to up to four mesh lights. In District these are small lamps on walking robots, and almost every probe is far from them. In a copy of the update that runs alone, on frames that stand still, these rays took 34 to 37% of its time. The test leaves out about 75% of them there, by day and at dusk, and none in the light room, where one panel is the only light.
+
+| Whole frame at Medium, 2027 × 1023 | Before | After |
+|---|---:|---:|
+| District with probes, walk, frames 120 to 420 | 9.94 ms | 9.26 ms |
+| District with probes, walk, frames 420 to 700 | 10.53 ms | 9.91 ms |
+| Light room, lamp still | 4.94 ms | 4.93 ms |
+| Light room, character walking | 5.22 ms | 5.18 ms |
+
+Median of seven rounds in District and three in the light room, with the builds taking turns, without the display's limit. This Mac has no fan and the same build moved between 8 and 11 ms over the evening, so compare within a row. Three other runs in District gave 0.3 to 0.6 ms for the first span and 0.5 to 0.6 ms for the second. One more run was thrown out: other programs were busy, the same build swung between 9 and 15 ms and the order of the builds turned around.
+
+**Same picture.** District by day and at dusk and the light room differ from main by as much as two runs of main differ from each other: probes read each other while they update, so no two runs are equal. The same holds for the exact light of `--indirect` and `--shade`, which both pass. The pictures of `--baked`, `--fog`, `--reflections`, `--lobes` and `--receiver` are identical to the last bit.
+
+**Compare light with light.** The first version compared a lamp with the white of the display, through `Lighting::exposure`. That is wrong with automatic exposure, which the GPU works out later: a lamp left out in a dark scene could show. A share of the probe's own light holds at any exposure. A probe younger than eight updates has no such number yet and sends every ray.
+
+**Tried and dropped: remember the rays.** In a still scene the rays from a probe to mesh lights and from its hits to the sun end where they did. One word for each probe and a spare bit in each stored plane can keep these answers. Boxes around every change of the last 16 to 64 frames then say which rays go again.
+
+- It was correct. A second trace of every remembered ray found no wrong answer in 14.3 million sun rays of a District walk, and none in 9.3 million lamp rays of the light room while the block, the panel and a character moved.
+- It saved 0.5 to 2% of a frame in District and nothing in the light room. The four nearest lamps of District move on every frame, so those rays could not be kept.
+- The copy that ran alone had promised half of the update. It ran on frames that stand still. Measure a cache in motion.
+- An animated character has to count as a change: rays meet it in its rest pose. Without it 0.01% of the kept sun rays were wrong.
+
+**Open.** Direct3D 12 uses the same shader and was not timed.
+
 ## An iris behind a cornea
 
 23 December 2026 · Shading P4.2, stage 3 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090

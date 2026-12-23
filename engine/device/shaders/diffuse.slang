@@ -140,13 +140,17 @@ float3 meshIrradiance(uint base,uint self,float3 p,float3 n,uint emitter,uint co
 
 #ifdef DIFFUSE_FIELD
 static const uint fieldRays=32u;
-// One point on an emitter's broad face. Returns its mean light over the probe's sphere.
-float3 fieldEmitter(uint base,uint emitter,float3 p,float2 xi,out float3 d) {
+// One point on an emitter's broad face. Returns its mean light over the probe's sphere. Most lamps
+// are small and far away. Where one cannot add as much as faint, in any colour, nobody could see
+// its shadow either and no ray looks for one.
+float3 fieldEmitter(uint base,uint emitter,float3 p,float2 xi,float3 faint,out float3 d) {
     float distance,solid;
     float3 light=emitterPoint(base,emitter,p,xi,d,distance,solid);
     if(solid<=0.) return 0.;
+    light*=solid/(12.5663706+2.*solid);
+    if(all(light<=faint)) return light;
     uint hit=firstSurface(base,miss,p,d,distance);
-    return hit!=miss&&hit!=emitter?float3(0.):light*(solid/(12.5663706+2.*solid));
+    return hit!=miss&&hit!=emitter?float3(0.):light;
 }
 groupshared float4 fieldSums[fieldRays*4u];
 groupshared float fieldShares[fieldRays];
@@ -204,6 +208,8 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     // Each update renews one ray in every block of 4x2 texels, in an order that spreads them out.
     static const uint2 turns[8]={uint2(0,0),uint2(2,1),uint2(1,1),uint2(3,0),uint2(2,0),uint2(0,1),uint2(3,1),uint2(1,0)};
     uint emitters=diffuseData[base+3u];
+    // A thousandth of the light that this probe has. A new probe does not know that yet.
+    float3 faint=age<8u?float3(0.):float3(fieldHalf(diffuseData[slot+2u]),fieldHalf(diffuseData[slot+3u]).x)/1024.;
     float3 d,n,light;
     float distance;
     bool back;
@@ -266,7 +272,7 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         uint samples=fieldRays/emitters,which=lane/samples,i=lane%samples;
         if(which<emitters) {
             float2 xi=float2((float(i)+.5)/float(samples),frac(float(i)*.61803399+.5/float(samples)));
-            fieldEmitted[lane]=fieldEmitter(base,diffuseData[base+12u+which],p,xi,fieldTowards[lane])/float(samples);
+            fieldEmitted[lane]=fieldEmitter(base,diffuseData[base+12u+which],p,xi,faint,fieldTowards[lane])/float(samples);
         }
     }
     fieldHits[lane]=float4(light,distance);
