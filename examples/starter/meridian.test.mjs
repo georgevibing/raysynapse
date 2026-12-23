@@ -24,6 +24,8 @@ test('Generate each lighting choice into an existing marked project without Blen
   t.after(() => rmSync(dir, {recursive:true, force:true}));
   for (const name of ['.raysynapse','shaders','levels','host']) mkdirSync(join(dir, name));
   for (const name of ['.raysynapse/meridian','levels/meridian.glb']) writeFileSync(join(dir, name), '');
+  const starter = read(resolve(import.meta.dirname, 'template/raster.hpp'));
+  assert.match(starter, /Scale::native, History::automatic\}/);
   const generate = name => execFileSync(process.execPath, [join(example, 'create.mjs'), dir, name, '--reuse-level']);
   for (const name of ['off','mirror','mist','return','glass']) {
     generate(name);
@@ -43,6 +45,9 @@ test('Generate each lighting choice into an existing marked project without Blen
     assert.equal(build.includes('silk.slang VERTEX OCCLUSION)'), ['mist','return'].includes(name));
     assert.equal(table.includes('16,.006f'), name === 'mist');
     assert.equal(table.includes('output.hdr = false'), name === 'off');
+    // Smooth edges: Medium and High keep what the starter sets last, whatever it adds there.
+    const last = source => [...source.matchAll(/^    \{.*?(\w+::\w+, ?\w+::\w+)\}/gm)].map(row => row[1].replaceAll(' ', ''));
+    assert.deepEqual(last(table), name === 'off' ? [] : last(starter));
     assert.match(read(join(dir,'host/hud.hpp')), /for \(const auto& line : lines\)/);
   }
   assert.throws(() => generate('all'), /glass\|mist/);

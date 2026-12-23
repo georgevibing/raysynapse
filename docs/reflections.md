@@ -77,7 +77,7 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080, including 
 
 **Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. When [temporal reconstruction](lighting-motion.md) is reserved, allow another 17.8 MiB for mirror history at 1080p and reduced levels at four samples. The cap is 128 MiB per view. WebGPU creates two pass handles per view. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
 
-[Last measured additions](progress.md#follow-a-reflection-through-the-lens) in milliseconds at 1080p High on an RTX 4090, before the [new rough filter](progress.md#compare-detail-and-reflections-in-play).
+[Last measured additions](progress.md#follow-a-reflection-through-the-lens) in milliseconds at 1080p High on an RTX 4090, before the [new rough filter](progress.md#compare-detail-and-reflections-in-play) and the rebuilt Meridian.
 
 | View | Screen GPU / CPU | Mirrored GPU / CPU |
 |---|---:|---:|

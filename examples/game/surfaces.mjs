@@ -66,7 +66,7 @@ function swatch(id, gain) {
 // Linear tints keep the packed station's dark floor and warm metal response.
 const bytes = Buffer.concat([
     swatch(0, [1.50, 1.50, 1.72]), // Verde marble
-    swatch(1, [.245, .272, .31]),  // Travertine
+    swatch(1, [.44, .455, .47]),   // Grey marble
     swatch(2, [1.70, 1.70, 1.70]), // Walnut
     swatch(3, [1.43, 1.43, 1.65]), // Brushed brass
 ]);

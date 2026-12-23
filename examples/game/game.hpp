@@ -13,11 +13,13 @@
 #include <type_traits>
 
 #include <engine/animation/attachments.hpp>
+#include <engine/animation/skin-range.hpp>
 #include <engine/device/device.hpp>
 #include <engine/device/pacing.hpp>
 #include <engine/render/emitter.hpp>
 #include <engine/render/gameplay.hpp>
 #include <engine/render/renderer.hpp>
+#include <engine/text/fonts.hpp>
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -53,6 +55,7 @@ struct Input {
     bool freeze{}; // Pause the shift and fly from this view. Freeze or fly returns.
     bool keep{};   // Toggle Pipeline's spare camera layout, including during a pause.
     bool grade{};  // Compare the supplied grade with the authored look.
+    bool help{};   // Show or hide the list of keys.
     bool layers{}; // Inspect coverage if the Pipeline was created with inspection enabled.
     Resolution resolution{}; // Host command. Session passes the selected scale to draw().
 };
@@ -111,10 +114,11 @@ struct SignalPolicy : Cutaway::Policy {
 
 class Game {
   public:
-    explicit Game(const std::filesystem::path& stationPack, bool varnish = false)
-        : Game(loadHall(stationPack), varnish) {}
+    // models holds night-shift.pack and clerk.rig.
+    Game(const std::filesystem::path& stationPack, const std::filesystem::path& models, bool varnish = false)
+        : Game(loadHall(stationPack), loadCrew(models), varnish) {}
     // Any hall works. The props keep their Night Line positions.
-    explicit Game(render::Scene hall, bool varnish = false);
+    Game(render::Scene hall, const Crew& crew, bool varnish = false);
     Game(const Game&) = delete;
     Game& operator=(const Game&) = delete;
 
@@ -126,20 +130,42 @@ class Game {
     // 0 to 2, sizes the player and split images. The HUD keeps the extent given here.
     template<class Display>
     void draw(Display& device, unsigned width, unsigned height, float renderScale = 1);
-    // Session uses Quality's default sample count. Each Pipeline target has
-    // 20 bytes/sample (HDR, motion, depth) and 20 bytes/pixel (history pair,
-    // display). Leave 48 MiB of the 768 MiB limit for D3D12 allocation padding.
-    static constexpr auto bytesPerPixel = 20u * engine::gpu::Quality{}.sceneSamples + 20u;
-    static constexpr auto hdrPixels = (std::uint64_t(720) << 20) / bytesPerPixel;
+    // The Pipeline draws the scene at two thirds of an image and rebuilds the rest from earlier
+    // frames. An image of 1.5 times the window gives the scene the window's own size. All views
+    // together stay below imagePixels, where the floor's mirror fits its 128 MiB. A larger
+    // window or scale therefore costs no more, and the image is stretched to it.
+    static constexpr std::uint64_t imagePixels = 5'600'000;
+    static constexpr unsigned feedWidth = 320, feedHeight = 240;
+    static constexpr std::uint64_t feedPixels = std::uint64_t(feedWidth) * feedHeight;
+    // The lighter look stops at an image of 1920 x 1080, with a scene of 1280 x 720 behind it.
+    static constexpr std::uint64_t simplePixels = 1920 * 1080 + feedPixels;
+    // The monitor is a security camera. It takes a new picture every third frame.
+    static constexpr unsigned feedInterval = 3;
+    [[nodiscard]] static constexpr std::uint64_t imageBudget(bool simple) {
+        return (simple ? simplePixels : imagePixels) - feedPixels;
+    }
+    [[nodiscard]] static float detail(unsigned width, unsigned height, bool simple = false) {
+        const double window = double(width) * height;
+        return window ? float(std::min(1.5, std::sqrt(double(imageBudget(simple)) / window))) : 1.f;
+    }
+    // HDR, motion, depth, colour history and display take 40 bytes per pixel, screen reflections
+    // 14 and the mirrored floor 24. Keep both camera layouts only if that fits the 768 MiB target
+    // limit. The renderer adds the finer smoothing history, or draws the split view's floor from
+    // the screen instead of the mirror, as far as memory allows. The adapter decides the last MiB.
+    static constexpr std::uint64_t bytesPerPixel = 78, targetLimit = std::uint64_t(768) << 20;
     // Size one nonempty viewport. Reserve the monitor before dividing the rest
     // between the two cameras. The HUD and camera lens use the original extent.
     template <class Display>
     [[nodiscard]] static engine::gpu::RenderTarget viewImage(unsigned width, unsigned height, float scale,
-                                                             bool split) {
-        constexpr auto total = std::is_same_v<Display, engine::gpu::Pipeline> ? hdrPixels
-                                                                             : engine::gpu::maxTargetPixels;
-        constexpr auto budget = total - std::uint64_t(feedWidth) * feedHeight;
-        return engine::gpu::scaledTarget(width, height, scale, 8192, split ? budget / 2 : budget).value();
+                                                             bool split, bool simple = false) {
+        constexpr bool rebuilt = std::is_same_v<Display, engine::gpu::Pipeline>;
+        const auto budget = rebuilt ? imageBudget(simple) : engine::gpu::maxTargetPixels - feedPixels;
+        const auto share = split ? budget / 2 : budget;
+        if (rebuilt) // Up to 3 times the window. scaledTarget takes up to 2, so start from twice the size.
+            return engine::gpu::scaledTarget(2 * width, 2 * height,
+                                             .5f * scale * detail(split ? 2 * width : width, height, simple),
+                                             8192, share).value();
+        return engine::gpu::scaledTarget(width, height, scale, 8192, share).value();
     }
     // Reserve the monitor and both layouts only if they fit at full requested quality.
     using SplitTargets = std::array<engine::gpu::RenderTarget, 4>;
@@ -148,18 +174,19 @@ class Game {
 
         [[nodiscard]] float forView(bool divided) const { return divided ? split : full; }
     };
-    static std::optional<SplitTargets> splitTargets(unsigned width, unsigned height, Scales scales) {
+    static std::optional<SplitTargets> splitTargets(unsigned width, unsigned height, Scales scales,
+                                                    bool simple = false) {
         if (width < 64 || !height)
             return {};
         using engine::gpu::Pipeline;
         const SplitTargets views{{{feedWidth, feedHeight},
-                                  viewImage<Pipeline>(width, height, scales.full, false),
-                                  viewImage<Pipeline>(width - width / 2, height, scales.split, true),
-                                  viewImage<Pipeline>(width / 2, height, scales.split, true)}};
+                                  viewImage<Pipeline>(width, height, scales.full, false, simple),
+                                  viewImage<Pipeline>(width - width / 2, height, scales.split, true, simple),
+                                  viewImage<Pipeline>(width / 2, height, scales.split, true, simple)}};
         std::uint64_t total = 0;
         for (const auto& view : views)
             total += std::uint64_t(view.width) * view.height;
-        if (total > hdrPixels || total > engine::gpu::maxTargetPixels)
+        if (total * bytesPerPixel > targetLimit || total > engine::gpu::maxTargetPixels)
             return {};
         return views;
     }
@@ -167,8 +194,12 @@ class Game {
     // One page each for the marquee, ticket grille and flashlight. Every view needs
     // the same pages, so cameras reuse them and redraw only where casters differ.
     static constexpr unsigned shadowPages = 3, shadowPageSize = 512;
+    // The hall floor. A device without the mirrored view traces the picture instead.
+    static constexpr std::array mirrors{engine::gpu::ReflectionPlane{
+        .center = {0, 0, 3.4f}, .halfExtent = {7.6f, 4.4f}, .maxRoughness = .42f}};
     void configureLighting(bool room, bool lens, bool layerInspection = false,
-                           bool spotShadows = false, bool filter = true) {
+                           bool spotShadows = false, bool filter = true, bool mirror = false,
+                           bool occlusion = false) {
         localShadows = spotShadows;
         pipelineView = true; // Session selects Pipeline before the first input frame.
         lampDraw = filter ? SignalPolicy::findLamp(station) : UINT32_MAX;
@@ -176,7 +207,7 @@ class Game {
         effects.probes = room ? night_probe::volume() : engine::materials::Probes{};
         effects.center = {0, 1.15f, 2.4f};
         effects.extent = 6.6f;
-        effects.feedback = .84f;
+        effects.feedback = .9f;
         effects.bias = .0011f;
         effects.penumbra = 1.3f;
         effects.samples = 4;
@@ -184,11 +215,43 @@ class Game {
         effects.continuousLighting = true;
         effects.environmentScale = room ? .55f : 1.f;
         effects.finish.bloom = .14f;
+        hasMirror = mirror;
+        effects.reflections = mirror ? 1.f : 0.f;
+        if (mirror) // Reserved by Quality::screenReflections. Without it these stay at their defaults.
+            effects.screenReflections = {.maxRoughness = .34f, .maxDistance = 14, .thickness = .25f,
+                                         .quality = engine::gpu::ReflectionQuality::high};
+        hasShade = occlusion;
+        effects.ambientOcclusion = {.enabled = occlusion, .radius = .45f, .quality = engine::gpu::OcclusionQuality::high};
+        simplify(simpler);
         applyGrade();
+        // The dust comes first in the moving tail. Only the clerk's cloth carries packed motion.
+        effects.packedMotion = true;
+        effects.firstPackedDraw = station.clerk.firstDraw;
         effects.finish.shutter = lens ? .32f : 0;
         effects.finish.defocus = lens ? 3.f : 0;
         cut = true;
     }
+    // A lighter look for a device that needs the time. The floor and the polished props reflect
+    // the room bake instead of the live hall, contact shade is off and the image stops at
+    // simplePixels. The painted patches under boots and furniture stay. Pass views() to
+    // Pipeline::selectViews with it. All images are created again, as after a new window size.
+    void simplify(bool enabled) {
+        simpler = enabled;
+        effects.ambientOcclusion.enabled = hasShade && !enabled;
+        if (enabled)
+            effects.reflections = 0;
+    }
+    [[nodiscard]] bool simple() const { return simpler; }
+    // What the views keep between frames. The lighter look needs no images for reflections. It
+    // keeps the finer smoothing history, because the plain one shows steps on round outlines.
+    [[nodiscard]] engine::gpu::ViewProfile views() const {
+        return {.temporalScale = engine::gpu::TemporalScale::percent67, .screenReflections = hasMirror && !simpler};
+    }
+    [[nodiscard]] const char* shade() const { return pipelineView && effects.ambientOcclusion.enabled ? "high" : "off"; }
+    // What the floor showed in the last frame of the main view.
+    [[nodiscard]] const char* floorTechnique() const { return shownFloor; }
+    // How the last main view of the Pipeline smoothed its edges.
+    [[nodiscard]] const engine::gpu::TemporalState& smoothing() const { return shownSmoothing; }
     [[nodiscard]] bool won() const { return status_.step == Step::clear; }
     [[nodiscard]] bool layersEnabled() const { return pipelineView && showLayers; }
     [[nodiscard]] bool emitterFilter() const { return lampDraw != UINT32_MAX; }
@@ -215,7 +278,8 @@ class Game {
 
     [[nodiscard]] const Status& status() const { return status_; }
     [[nodiscard]] bool counting() const { return showCounts; }
-    // Main view, monitor and split camera, in that order. Only the current frame.
+    // Main view, monitor and split camera, in that order. Only the current frame, or for the
+    // monitor the frame of the picture that it still shows.
     [[nodiscard]] const engine::gpu::FrameStats::Totals* counters(unsigned view) const {
         return showCounts && view < counts.size() && counts[view].views ? &counts[view] : nullptr;
     }
@@ -249,8 +313,7 @@ class Game {
     static bool smallViews(unsigned width, unsigned height, float scale) {
         if (width < 64 || !height || std::uint64_t(width) * height > 1920u * 1080u)
             return false;
-        const auto image = viewImage<engine::gpu::Pipeline>(width, height, scale, false);
-        return std::uint64_t(image.width) * image.height <= 1920u * 1080u;
+        return double(width) * height * scale * scale <= 1920. * 1080;
     }
     [[nodiscard]] bool keepSplit() const { return keepRequested; }
     [[nodiscard]] bool splitReady() const { return keptScales.has_value(); }
@@ -269,6 +332,14 @@ class Game {
         const auto idle = !retained ? 0 : split ? bytes[mainTarget] : bytes[sideTarget] + bytes[splitPlayerTarget];
         return {active, idle, active + idle};
     }
+    // What the player's view shows. A camera that has left the body sees the clerk, but not the
+    // key in the visitor's hand, which would float in front of it. The body stays hidden while
+    // the camera crosses the brim on takeoff and return.
+    [[nodiscard]] std::uint32_t playerLayers() const {
+        const auto relative = pose.eye - clerkMotion.anchor;
+        const bool outside = status_.fly && (std::hypot(relative.x, relative.z) > .38f || relative.y > 2.05f);
+        return outside ? layer::outside : layer::firstPerson;
+    }
     [[nodiscard]] unsigned viewWidth() const { return renderedWidth; }
     [[nodiscard]] unsigned viewHeight() const { return renderedHeight; }
     // Current magnification of the player view, 1 to 2. Other views never zoom.
@@ -277,6 +348,8 @@ class Game {
     [[nodiscard]] std::span<const std::string> notes() const { return station.notes; }
     // Deterministic input that finishes the shift from any reachable state.
     [[nodiscard]] Input autopilot() const;
+    // Input that walks to a spot on the floor (x, z) and turns towards a point.
+    [[nodiscard]] Input steer(glm::vec2 feet, glm::vec3 look) const;
     // T switches the built-in evening dust. A hook replaces it and draws its own
     // effect. Return false to refuse a switch. An empty hook restores the dust.
     // Either change leaves weather off, so switch your own effect off first.
@@ -293,7 +366,7 @@ class Game {
     struct Parcel {
         std::optional<game::Actor> actor;
         glm::vec3 position{0}, tint{1};
-        float yaw = 0, speed = 0;
+        float yaw = 0, speed = 0, age = 0;
         std::uint64_t serial = 0;
         bool resting = false;
     };
@@ -306,13 +379,13 @@ class Game {
         int idle = -1, wave = -1, shake = -1, cheer = -1;
     };
 
-    // Lever sequence in seconds after the key enters the frame.
-    static constexpr float turnStart = .35f, turnEnd = .6f, throwStart = .6f, impact = 1.2f,
-                           signalStart = .75f, signalEnd = 1.35f, lampTime = 1.05f, finish = 1.7f,
+    // Lever sequence in seconds after the key leaves the hand.
+    static constexpr float insertStart = .22f, turnStart = .36f, turnEnd = .56f, throwStart = .70f, impact = 1.2f,
+                           signalStart = .92f, signalEnd = 1.45f, lampTime = 1.05f, finish = 1.7f,
                            emblemEnd = 2.4f;
+    static constexpr float takeTime = .42f, inspectTime = .26f, leaveTime = .34f; // Seconds.
     static constexpr float fov = 1.2f, nearClip = .03f, farClip = 48.f;
     static constexpr float zoomTime = .18f; // Seconds from 1x to 2x.
-    static constexpr unsigned feedWidth = 320, feedHeight = 240;
     // Split view. sideOffset points from the target back to the lens, sideHeight
     // and sideWidth bound the parallel image in metres.
     static constexpr glm::vec3 sideOffset = Cutaway::sideOffset;
@@ -324,10 +397,15 @@ class Game {
     game::Picker picker;
     render::Renderer<> feedView, mainView, sideView;
     game::Pool parcelPool, sparkPool;
-    game::Actor key, leverFrame, leverArm, signalArm, signalLamp, monitor, camera, lantern, train, emblem;
+    game::Actor key, fob, leverFrame, leverArm, leverCatch, signalLamp, signal, signalLens, ticket, monitor, camera,
+        lantern, lanternGlass, eyes, smile, leaving, train, emblem;
     game::Actor leftShade, rightShade, bodyShade;
-    std::array<game::Actor, props::clerk::count> uniform;
+    game::Actor clerkHead, clerkChest;
+    std::array<game::Actor, 2> clerkEye, upperLid, lowerLid;
+    game::Actor winder, clerkCloth;
     props::clerk::Motion clerkMotion;
+    props::clerk::Skin clerkJoints;
+    anim::Player clerkPose;
     float attention = 0, greetingCooldown = 0;
     std::array<game::Actor, props::robot::count> tallyParts;
     std::vector<std::pair<std::uint32_t, Target>> targets; // Slot root to meaning.
@@ -352,18 +430,36 @@ class Game {
     float zoomed = 0; // Linear zoom progress in [0, 1]. zoom() eases it.
     glm::mat4 insertFrom{1};
     float insertScale = 1; // Size of the held key when it left the hand.
+    float taken = 0, inspected = 0; // Progress from the counter to the hand and to the eye, 0 to 1.
+    glm::vec3 fobEnd{0}, fobVelocity{0}; // The tag swings from its link on the key.
+    bool fobRests = false;               // It lies on the counter and slides to a stop.
+    float torch = 0;                     // Eased flashlight.
+    float hintTime = 0, hintArm = 0;     // Tally holds his lantern towards the next step.
+    glm::mat4 leavingFrom{1};
+    glm::vec3 leavingTint{1};
+    float leavingAge = leaveTime;
     bool sparked = false, cut = true;
     std::array<Parcel, parcelSlots> parcels;
     std::array<Spark, sparkSlots> sparks;
     std::uint64_t parcelSerial = 0;
     std::optional<std::size_t> aimedParcel;
     std::array<char, 96> toast{};
+    bool quiet = false;
     std::function<bool(bool)> weatherHook;
 
     engine::gpu::Hud hud;
+    engine::text::Fonts fonts;
+    engine::text::Fonts::Id face = 0;
+    Step cardStep = Step::findKey; // The task on the card and when it appeared.
+    float cardTime = 0;
+    bool showKeys = false;
     bool volumes = false, localShadows = false;
     render::DebugLines outlines;
     engine::gpu::Effects effects;
+    bool hasMirror = false, hasShade = false, simpler = false, shownSimple = false;
+    unsigned feedWait = 0; // Frames until the monitor's next picture.
+    const char* shownFloor = "off";
+    engine::gpu::TemporalState shownSmoothing;
     std::optional<Grade> selectedGrade;
     bool useGrade = false;
     bool allowLayers = false, showLayers = false;
@@ -408,13 +504,19 @@ class Game {
     void removeParcel();
     void burst();
     void simulate(float dt);
+    void swing(float dt);
+    void guide(float dt);
     void place();
     void publishScene();
-    void say(std::string_view text);
+    void say(std::string_view text, float seconds = 2.8f);
+    void note(std::string_view text);
     void play(int clip, bool loop, float fade = .2f);
     void overlay(const render::Perspective& lens, float width, float height);
-    void label(std::string_view text, float x, float y, float scale, glm::vec4 color);
-    void centred(std::string_view text, float x, float y, float scale, glm::vec4 color);
+    void loadFont();
+    [[nodiscard]] float textWidth(std::string_view text, float scale, float spacing = 0);
+    void label(std::string_view text, float x, float y, float scale, glm::vec4 color, float spacing = 0);
+    void centred(std::string_view text, float x, float y, float scale, glm::vec4 color, float spacing = 0);
+    void icon(unsigned index, float x, float y, float size, glm::vec4 color);
 
     [[nodiscard]] Target classify(std::size_t draw) const;
     [[nodiscard]] Target assist(const render::Perspective& lens) const;
@@ -422,7 +524,11 @@ class Game {
     [[nodiscard]] glm::vec3 objective() const;
     [[nodiscard]] glm::mat4 heldKey() const;
     [[nodiscard]] glm::mat4 inspectedKey() const;
+    [[nodiscard]] glm::mat4 keyWorld() const;
+    [[nodiscard]] glm::mat4 lanternWorld() const;
     [[nodiscard]] float leverAngle() const;
+    [[nodiscard]] float catchLift() const;
+    [[nodiscard]] glm::vec3 signalColor() const;
     [[nodiscard]] render::Perspective playerCamera(unsigned width, unsigned height) const;
     [[nodiscard]] render::Perspective tallyCamera(unsigned width, unsigned height) const;
     [[nodiscard]] static render::Perspective feedCamera();
@@ -440,9 +546,20 @@ class Game {
         return props::at(layout::robot) * props::turnY(layout::robotYaw) *
                props::scaled(glm::vec3(props::robot::scale));
     }
-    [[nodiscard]] static glm::mat4 keyholeWorld(float turn) {
-        return leverWorld() * props::at(props::lever::keyhole + glm::vec3(0, 0, .075f)) *
-               props::turnY(props::pi / 2) * props::turnX(turn);
+    [[nodiscard]] static glm::mat4 signalWorld() {
+        return props::at(layout::signal) * props::turnY(layout::signalYaw);
+    }
+    // The key enters with its bit down and turns clockwise. out is the distance still to go.
+    [[nodiscard]] static glm::mat4 keyholeWorld(float turn, float out = 0) {
+        return leverWorld() * props::at(props::lever::pivot + glm::vec3(0, 0, props::lever::keyDepth + out)) *
+               props::turnY(props::pi / 2) * props::turnX(turn - props::pi / 2);
+    }
+    // Between two placements with uniform scale.
+    [[nodiscard]] static glm::mat4 blend(const glm::mat4& a, const glm::mat4& b, float t) {
+        const float from = glm::length(glm::vec3(a[0])), to = glm::length(glm::vec3(b[0]));
+        const auto q = glm::slerp(glm::quat_cast(glm::mat3(a) / from), glm::quat_cast(glm::mat3(b) / to), t);
+        return props::at(glm::mix(glm::vec3(a[3]), glm::vec3(b[3]), t)) * glm::mat4_cast(glm::normalize(q)) *
+               props::scaled(glm::vec3(glm::mix(from, to, t)));
     }
     [[nodiscard]] static glm::mat4 cameraWorld() {
         const auto z = glm::normalize(layout::cameraTarget - layout::camera);
@@ -464,8 +581,8 @@ class Game {
     }
 };
 
-inline Game::Game(render::Scene hall, bool varnish)
-    : station(assemble(std::move(hall), varnish)), actors(station.scene, layer::world), picker(actors),
+inline Game::Game(render::Scene hall, const Crew& crew, bool varnish)
+    : station(assemble(std::move(hall), crew, varnish)), actors(station.scene, layer::world), picker(actors),
       feedView(station.scene), mainView(station.scene), sideView(station.scene) {
     std::string error;
     if (!rig.validate(error) || !tally.bind(rig))
@@ -473,6 +590,10 @@ inline Game::Game(render::Scene hall, bool varnish)
     clips = {rig.clip("idle"), rig.clip("wave"), rig.clip("shake"), rig.clip("cheer")};
     if (clips.idle < 0 || clips.wave < 0 || clips.shake < 0 || clips.cheer < 0)
         throw std::logic_error("Tally is missing a clip");
+    if (!clerkPose.bind(station.clerk.rig))
+        throw std::logic_error("The clerk's rig cannot be posed");
+    clerkJoints = props::clerk::Skin(station.clerk.rig);
+    loadFont();
     if (!station.secondHand)
         station.notes.push_back("No Seconds node in the hall. The clock hand stays still");
 
@@ -484,17 +605,30 @@ inline Game::Game(render::Scene hall, bool varnish)
         return actors.spawn(actors.pool(roots), placement, paint(layers));
     };
     key = unique(p.key, layer::world);
+    fob = unique(p.fob, layer::world);
     leverFrame = unique(p.lever, layer::world, leverWorld());
     leverArm = unique(p.leverArm, layer::world);
-    signalArm = unique(p.signalArm, layer::world);
-    signalLamp =
-        unique(p.signalLamp, layer::world,
-               leverWorld() * props::at(props::lever::signalPivot + glm::vec3(-.02f, -.035f, -.008f)));
+    leverCatch = unique(p.leverCatch, layer::world);
+    signalLamp = unique(p.signalLamp, layer::world, leverWorld() * props::at(props::lever::pilot));
+    signal = unique(p.signal, layer::world, signalWorld());
+    signalLens = unique(p.signalLens, layer::world, signalWorld());
+    ticket = unique(p.ticket, layer::world, props::at(layout::ticket) * props::turnY(layout::ticketYaw));
     monitor = unique(p.monitor, layer::world, props::at(layout::monitor) * props::turnY(layout::monitorYaw));
     camera = unique(p.camera, layer::world, cameraWorld());
     lantern = unique(p.lantern, layer::world);
-    for (std::size_t i = 0; i < uniform.size(); ++i)
-        uniform[i] = unique(p.uniform[i], layer::clerk);
+    lanternGlass = unique(p.lanternGlass, layer::world);
+    eyes = unique(p.eyes, layer::world);
+    smile = unique(p.smile, 0);
+    leaving = unique(p.leaving, 0);
+    clerkHead = unique(p.uniform[props::clerk::head], layer::clerk);
+    clerkChest = unique(p.uniform[props::clerk::chest], layer::clerk);
+    for (std::size_t i = 0; i < clerkEye.size(); ++i) {
+        clerkEye[i] = unique(p.eye[i], layer::clerk);
+        upperLid[i] = unique(p.upperLid[i], layer::clerk);
+        lowerLid[i] = unique(p.lowerLid[i], layer::clerk);
+    }
+    winder = unique(p.winder, layer::clerk);
+    clerkCloth = unique(station.clerk.node, layer::clerk);
     train = unique(p.train, layer::effect);
     leftShade = unique(p.contact.left, layer::clerk);
     rightShade = unique(p.contact.right, layer::clerk);
@@ -508,9 +642,10 @@ inline Game::Game(render::Scene hall, bool varnish)
     parcelPool = actors.pool(p.parcels);
     sparkPool = actors.pool(p.sparks);
 
-    targets = {{p.key, Target::key},         {p.lever, Target::lever},      {p.leverArm, Target::lever},
-               {p.signalArm, Target::lever}, {p.signalLamp, Target::lever}, {p.monitor, Target::monitor},
-               {p.lantern, Target::robot}};
+    targets = {{p.key, Target::key},          {p.fob, Target::key},          {p.lever, Target::lever},
+               {p.leverArm, Target::lever},   {p.leverCatch, Target::lever}, {p.signalLamp, Target::lever},
+               {p.monitor, Target::monitor},  {p.lantern, Target::robot},    {p.lanternGlass, Target::robot},
+               {p.eyes, Target::robot},       {p.smile, Target::robot}};
     for (auto node : p.robot)
         targets.emplace_back(node, Target::robot);
     for (auto node : p.parcels)
@@ -545,6 +680,10 @@ inline void Game::restart() {
     attention = greetingCooldown = 0;
     velocity = glm::vec3(0);
     time = routing = stride = recoil = inspectYaw = inspectPitch = toastLeft = zoomed = 0;
+    taken = inspected = torch = hintTime = hintArm = 0;
+    leavingAge = leaveTime;
+    fobVelocity = glm::vec3(0);
+    fobEnd = glm::vec3(props::at(layout::key) * props::turnY(layout::keyYaw) * glm::vec4(props::fobPivot, 1));
     liveZoomHeld = false;
     sparked = false;
     parcelSerial = 0;
@@ -560,11 +699,18 @@ inline void Game::play(int clip, bool loop, float fade) {
         throw std::logic_error("Tally cannot play a validated clip");
 }
 
-inline void Game::say(std::string_view text) {
+// A setting changed. It stands small at the edge, away from what the shift has to say.
+inline void Game::note(std::string_view text) {
+    say(text);
+    quiet = true;
+}
+
+inline void Game::say(std::string_view text, float seconds) {
+    quiet = false;
     const auto n = std::min(text.size(), toast.size());
     std::copy_n(text.begin(), n, toast.begin());
     status_.message = {toast.data(), n};
-    toastLeft = 2.8f;
+    toastLeft = seconds;
 }
 
 inline void Game::step(const Input& raw, float dt) {
@@ -577,16 +723,21 @@ inline void Game::step(const Input& raw, float dt) {
     for (float* v : {&in.yaw, &in.pitch})
         *v = axis(*v, props::pi);
     dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+    if (hasMirror && !simpler) // Back from the lighter look the floor fades in.
+        effects.reflections = std::min(effects.reflections + (dt > 0 ? dt / .12f : 1), 1.f);
 
     if (in.reset) {
         showCounts = reportKeep = false;
         restart();
-        say("NEW SHIFT");
+        note("NEW SHIFT");
         return;
     }
+    if (in.help)
+        showKeys = !showKeys;
     if (in.stats) {
         showCounts = !showCounts;
         counts = {};
+        feedWait = 0; // Count the monitor in this frame.
     }
     if (in.keep && pipelineView) {
         setKeepSplit(!keepSplit());
@@ -607,11 +758,9 @@ inline void Game::step(const Input& raw, float dt) {
     time += dt;
     if (in.flashlight) {
         status_.flashlight = !status_.flashlight;
-        say(status_.flashlight ? "FLASHLIGHT ON" : "FLASHLIGHT OFF");
     }
     if (in.split) {
         status_.split = !status_.split;
-        say(status_.split ? "SPLIT WITH COUNTER CAM" : "SPLIT CLOSED");
     }
     if (in.weather)
         toggleWeather();
@@ -641,6 +790,7 @@ inline void Game::step(const Input& raw, float dt) {
         aim();
     const bool clear = won();
     simulate(dt);
+    swing(dt);
     const auto& owner = status_.fly ? walkPose : pose;
     const bool portrait = in.portrait && status_.fly;
     const bool openingSplit = in.split && status_.split && status_.step != Step::routing;
@@ -692,10 +842,10 @@ inline void Game::toggleFly() {
     status_.inspecting = false; // Still held. Inspection would lock the camera being entered.
     if (status_.fly) {
         walkPose = pose;
-        say("FREE FLIGHT. BACKTICK RETURNS");
+        note("FREE FLIGHT. BACKTICK RETURNS");
     } else {
         pose = walkPose;
-        say("BACK ON FOOT");
+        note("BACK ON FOOT");
     }
     velocity = glm::vec3(0);
     cut = true;
@@ -722,9 +872,12 @@ inline void Game::frameClerk() {
                 return false;
         return true;
     };
-    for (int i = 0; i < 16; ++i) {
-        const float arc = (float(i / 2) + 1) * props::pi / 8 * (i % 2 ? -1.f : 1.f) - .12f;
-        const float angle = props::pi - walkPose.yaw + arc;
+    // Best is from the counter, with the great window behind his cap. He turns to face the visitor.
+    const auto axis = feet - glm::vec2(0, layout::hallDepth);
+    const float centred = std::atan2(axis.x, axis.y);
+    for (int i = -1; i < 16; ++i) {
+        const float arc = i < 0 ? 0.f : (float(i / 2) + 1) * props::pi / 8 * (i % 2 ? -1.f : 1.f) - .12f;
+        const float angle = i < 0 ? centred : props::pi - walkPose.yaw + arc;
         const glm::vec2 delta = distance * glm::vec2(std::sin(angle), std::cos(angle));
         if (!clear(delta))
             continue;
@@ -743,16 +896,16 @@ inline void Game::toggleWeather() {
     const bool next = !status_.weather;
     if (!weatherHook) {
         if (!station.dust.ready()) {
-            say("DUST UNAVAILABLE"); // notes() holds the reason.
+            note("DUST UNAVAILABLE"); // notes() holds the reason.
             return;
         }
         status_.weather = next;
-        say(next ? "EVENING DUST ON" : "EVENING DUST OFF");
+        note(next ? "EVENING DUST ON" : "EVENING DUST OFF");
     } else if (weatherHook(next)) {
         status_.weather = next;
-        say(next ? "WEATHER ON" : "WEATHER OFF");
+        note(next ? "WEATHER ON" : "WEATHER OFF");
     } else
-        say("WEATHER UNAVAILABLE");
+        note("WEATHER UNAVAILABLE");
 }
 
 inline void Game::look(const Input& in) {
@@ -885,12 +1038,12 @@ inline void Game::aim() {
 inline void Game::interact() {
     if (status_.inspecting) {
         status_.inspecting = false;
-        say("KEY STOWED");
         return;
     }
     switch (status_.target) {
     case Target::key:
         status_.holding = true;
+        taken = 0;
         status_.step = Step::throwLever;
         play(clips.wave, false);
         say("SIGNAL KEY 7. NOW THE ROUTE LEVER");
@@ -901,13 +1054,12 @@ inline void Game::interact() {
             say("LOCKED. THE BRASS KEY IS ON THE COUNTER");
         } else if (status_.step == Step::throwLever) {
             insertScale = 1 / zoom();
-            insertFrom =
-                heldKey() * props::scaled(glm::vec3(zoom())); // Rigid, so it converts to a quaternion.
+            insertFrom = keyWorld() * props::scaled(glm::vec3(zoom()));
             status_.holding = false;
             status_.step = Step::routing;
             routing = 0;
             sparked = false;
-            say("THE LEVER UNLOCKS");
+            say("UNLOCKED", 1.f); // The lever shows the rest.
         } else if (status_.step == Step::clear)
             say("ROUTE 7 IS SET");
         return;
@@ -955,7 +1107,6 @@ inline void Game::spawnParcel() {
     }
     *slot = next;
     ++status_.parcels;
-    say("PARCEL DROPPED");
 }
 
 // X takes the parcel under the crosshair, otherwise the newest one.
@@ -971,19 +1122,23 @@ inline void Game::removeParcel() {
         say("NO PARCELS TO REMOVE. N DROPS ONE");
         return;
     }
+    // A copy of it flies to the player's hands, so its slot is free at once.
+    leavingFrom = props::at(parcels[chosen].position) * props::turnY(parcels[chosen].yaw);
+    leavingTint = parcels[chosen].tint;
+    leavingAge = 0;
     actors.destroy(*parcels[chosen].actor);
     parcels[chosen] = {};
     for (auto& p : parcels)
         p.resting = false; // Anything stacked on it falls.
     --status_.parcels;
     aimedParcel.reset();
-    say("PARCEL REMOVED");
 }
 
 // Gold sparks from the pivot when the lever reaches its stop.
 inline void Game::burst() {
     const auto origin =
-        glm::vec3(leverWorld() * glm::vec4(props::lever::pivot + glm::vec3(0, .03f, .05f), 1));
+        glm::vec3(leverWorld() * props::at(props::lever::pivot) * props::turnZ(props::lever::thrown) *
+                  glm::vec4(0, .12f, .03f, 1)); // Where the arm meets its buffer.
     for (std::uint32_t i = 0; i < sparks.size(); ++i) {
         auto& s = sparks[i];
         if (s.actor)
@@ -1003,6 +1158,7 @@ inline void Game::simulate(float dt) {
         if (!sparked && routing >= impact) {
             sparked = true;
             recoil = 1;
+            fobVelocity += glm::vec3(.5f, .2f, .15f); // The blow runs through the lock into the tag.
             burst();
             play(clips.cheer, true);
         }
@@ -1025,12 +1181,18 @@ inline void Game::simulate(float dt) {
         throw std::logic_error("Tally's animation step failed");
     if (tally.finished())
         play(clips.idle, true, .3f);
-    // Tally watches the player, except where a clip owns the head.
-    const auto gaze = glm::vec3(glm::inverse(tallyWorld()) * glm::vec4(pose.eye, 1));
-    tally.aim(int(props::robot::head), {0, 0, 1}, gaze, .9f, tally.clip() == clips.idle ? .85f : .3f);
+    guide(dt);
+    taken = std::min(1.f, taken + (status_.holding ? dt / takeTime : 0.f));
+    // A step without time cannot ease. It shows the end of the move.
+    inspected = dt > 0 ? std::clamp(inspected + (status_.inspecting ? dt : -dt) / inspectTime, 0.f, 1.f) : status_.inspecting;
+    torch = std::clamp(torch + (status_.flashlight ? dt / .07f : -dt / .11f), 0.f, 1.f);
+    leavingAge = std::min(leaveTime, leavingAge + dt);
 
     for (auto& p : parcels) {
-        if (!p.actor || p.resting)
+        if (!p.actor)
+            continue;
+        p.age += dt;
+        if (p.resting)
             continue;
         p.speed -= 9.81f * dt;
         p.position.y += p.speed * dt;
@@ -1083,16 +1245,94 @@ inline void Game::simulate(float dt) {
     }
 }
 
+// The tag is a weight on a short link. It lies on the counter until the key is lifted.
+inline void Game::swing(float dt) {
+    if (dt <= 0)
+        return;
+    const auto world = keyWorld();
+    const auto pivot = glm::vec3(world * glm::vec4(props::fobPivot, 1));
+    const float length = .06f * props::keySize * glm::length(glm::vec3(world[0]));
+    if (status_.step == Step::findKey) {
+        fobEnd = glm::vec3(world * glm::vec4(props::fobPivot - glm::vec3(.06f * props::keySize, 0, 0), 1));
+        fobVelocity = glm::vec3(0);
+        return;
+    }
+    const int steps = 4;
+    const float h = dt / steps;
+    for (int i = 0; i < steps; ++i) {
+        if (!fobRests)
+            fobVelocity.y -= 9.81f * h;
+        fobVelocity *= std::exp(-4.f * h);
+        const auto next = fobEnd + fobVelocity * h;
+        bool resting = false;
+        auto arm = next - pivot;
+        const float reach = glm::length(arm);
+        arm = reach > 1e-5f ? arm * (length / reach) : glm::vec3(0, -length, 0);
+        // It cannot sink into the counter. The end rests on the wood and slides out from the link.
+        const auto end = pivot + arm;
+        const float wood = layout::counterTop + .008f - pivot.y;
+        if (arm.y < wood + 2e-4f && wood < 0 && end.z < layout::counterDepth + .05f && std::abs(end.x) < layout::counterHalfWidth) {
+            const float drop = std::max(wood, -.98f * length), flat = std::sqrt(length * length - drop * drop);
+            const glm::vec2 out{arm.x, std::max(arm.z, .8f * std::abs(arm.x) + .01f)}; // Towards the visitor.
+            const auto way = out / std::max(glm::length(out), 1e-4f);
+            arm = {way.x * flat, drop, way.y * flat};
+            resting = true;
+        }
+        const auto held = pivot + arm;
+        fobVelocity = glm::clamp((held - fobEnd) / h, glm::vec3(-3.f), glm::vec3(3.f)) * (resting ? .55f : 1.f);
+        fobEnd = held;
+        fobRests = resting;
+    }
+}
+
+// Tally breathes, looks at the visitor and, while there is something to do,
+// holds his lantern towards it every few seconds and looks there first.
+inline void Game::guide(float dt) {
+    using namespace props;
+    const bool waiting = status_.step == Step::findKey || status_.step == Step::throwLever;
+    hintTime = waiting ? hintTime + dt : 0;
+    const float beat = std::fmod(hintTime, 5.2f);
+    const bool pointing = waiting && tally.clip() == clips.idle && beat > 1.9f && beat < 4.1f;
+    hintArm += ((pointing ? 1.f : 0.f) - hintArm) * (1 - std::exp(-(pointing ? 7.f : 5.f) * dt));
+    const auto local = glm::inverse(tallyWorld());
+    const auto gaze = glm::vec3(local * glm::vec4(pose.eye, 1));
+    const auto goal = glm::vec3(local * glm::vec4(objective(), 1));
+    if (hintArm > .001f) {
+        // A small beckoning motion on top of the reach.
+        const float nod = .014f * std::sin(9 * hintTime);
+        tally.aim(int(robot::armR), {0, -1, 0}, goal + glm::vec3(0, .10f + nod, .05f), 2.6f, .92f * hintArm);
+        tally.aim(int(robot::foreR), {0, -1, 0}, goal + glm::vec3(0, .06f + nod, .03f), 2.6f, .85f * hintArm);
+    }
+    const bool glance = pointing && beat < 3.1f;
+    tally.aim(int(robot::head), {0, 0, 1}, glance ? goal : gaze, .9f, tally.clip() == clips.idle ? .85f : .3f);
+}
+
 inline float Game::leverAngle() const {
+    // Wind up against the stop, fall through the detents, then settle on the far buffer.
+    const float back = .045f * glm::smoothstep(turnEnd, throwStart, routing);
     const float t = std::clamp((routing - throwStart) / (impact - throwStart), 0.f, 1.f);
-    const float swing = glm::mix(props::lever::rest, props::lever::thrown, std::pow(t, 2.2f));
+    const float detents = .010f * std::sin(9 * props::pi * t) * (1 - t);
+    const float swing = glm::mix(props::lever::rest + back, props::lever::thrown, std::pow(t, 2.2f)) + detents;
     const float after = std::max(routing - impact, 0.f);
-    return swing - .07f * std::exp(-8 * after) * std::abs(std::sin(22 * after)); // Settles against the stop.
+    return swing + .075f * std::exp(-8 * after) * std::abs(std::sin(19 * after));
+}
+
+inline float Game::catchLift() const {
+    const float lifted = glm::smoothstep(turnEnd - .06f, throwStart - .04f, routing);
+    const float dropped = glm::smoothstep(impact, impact + .05f, routing);
+    return props::lever::catchLift * (lifted - dropped);
+}
+
+// Ruby until the shutter starts to turn, dark for a moment, then green.
+inline glm::vec3 Game::signalColor() const {
+    const float red = 1 - glm::smoothstep(signalStart, lampTime, routing);
+    const float green = glm::smoothstep(lampTime, lampTime + .16f, routing);
+    return glm::vec3(1, .058f, .02f) * std::max(red, routing < lampTime ? .04f : 0.f) + glm::vec3(.034f, 1, .29f) * green;
 }
 
 inline glm::vec3 Game::leverHandle() const {
-    return glm::vec3(leverWorld() * props::at(props::lever::pivot) * props::turnX(leverAngle()) *
-                     glm::vec4(0, .3f, 0, 1));
+    return glm::vec3(leverWorld() * props::at(props::lever::pivot) * props::turnZ(leverAngle()) *
+                     glm::vec4(0, .262f, .02f, 1));
 }
 
 inline glm::vec3 Game::objective() const {
@@ -1113,7 +1353,7 @@ inline glm::mat4 Game::heldKey() const {
     const float shrink = 1 / zoom();
     const auto p = pose.eye + depth * f + side * shrink * r - (.14f * away + sway) * shrink * u;
     return glm::mat4{glm::vec4(x, 0), glm::vec4(y, 0), glm::vec4(glm::cross(x, y), 0), glm::vec4(p, 1)} *
-           props::scaled(glm::vec3(shrink));
+           props::scaled(glm::vec3(shrink / props::keySize));
 }
 
 inline glm::mat4 Game::inspectedKey() const {
@@ -1124,7 +1364,37 @@ inline glm::mat4 Game::inspectedKey() const {
                          glm::vec4(pose.eye + depth * f, 1)};
     // The scale holds its size on screen while an active zoom eases out.
     return view * props::turnY(inspectYaw) * props::turnX(inspectPitch + props::pi / 2) *
-           props::scaled(glm::vec3(1 / zoom())) * props::at({-props::keyCentre, 0, 0});
+           props::scaled(glm::vec3(1 / (zoom() * props::keySize))) * props::at({-props::keyCentre, 0, 0});
+}
+
+// From the counter to the hand, up to the eye, then into the lock.
+inline glm::mat4 Game::keyWorld() const {
+    const auto counter = props::at(layout::key) * props::turnY(layout::keyYaw);
+    if (status_.step == Step::findKey)
+        return counter;
+    if (status_.step == Step::throwLever) {
+        const float up = glm::smoothstep(0.f, 1.f, inspected), t = glm::smoothstep(0.f, 1.f, taken);
+        const auto hand = up <= 0 ? heldKey() : up >= 1 ? inspectedKey() : blend(heldKey(), inspectedKey(), up);
+        if (t >= 1)
+            return hand;
+        // Lift it off the wood before it travels.
+        return props::at({0, .05f * std::sin(props::pi * t), 0}) * blend(counter, hand, t);
+    }
+    const float reach = glm::smoothstep(0.f, insertStart, routing);
+    const float push = glm::smoothstep(insertStart, turnStart, routing);
+    const float turn = glm::smoothstep(turnStart, turnEnd, routing) * props::pi / 2;
+    const auto lock = keyholeWorld(turn, .075f * (1 - push));
+    if (reach >= 1)
+        return lock;
+    return blend(insertFrom * props::scaled(glm::vec3(insertScale)), lock, reach);
+}
+
+// The lantern hangs upright from his glove and follows it with a little sway.
+inline glm::mat4 Game::lanternWorld() const {
+    const auto hand = anim::attachment(tallyWorld(), tally.joints(), int(props::robot::handR), props::at(props::lanternGrip));
+    const float sway = .05f * std::sin(1.9f * time) + .10f * hintArm * std::sin(9 * hintTime + .8f);
+    return props::at(glm::vec3(hand[3])) * props::turnY(layout::robotYaw) * props::turnZ(sway) *
+           props::scaled(glm::vec3(props::robot::scale));
 }
 
 // Write every moving object, commit once, then refresh picking for the next
@@ -1135,42 +1405,47 @@ inline void Game::place() {
     if (status_.frozen)
         return;
     const auto glow = [&](Target t) {
-        return status_.target == t && !status_.inspecting ? glm::vec3(.14f, .09f, .03f) : glm::vec3(0);
+        return status_.target == t && !status_.inspecting ? glm::vec3(.020f, .013f, .005f) : glm::vec3(0);
     };
     const float pulse = .5f + .5f * std::sin(3.2f * time);
     const bool routed = status_.step == Step::routing || status_.step == Step::clear;
 
+    const auto keyPlace = keyWorld();
+    const auto link = glm::vec3(keyPlace * glm::vec4(props::fobPivot, 1));
+    actors.move(key, keyPlace);
     if (status_.step == Step::findKey) {
-        actors.move(key, props::at(layout::key) * props::turnY(layout::keyYaw));
-        actors.style(key,
-                     paint(layer::world, glm::vec3(.8f, .48f, .12f) * (.25f + pulse) + glow(Target::key)));
-    } else if (!routed) {
-        actors.move(key, status_.inspecting ? inspectedKey() : heldKey());
-        actors.style(key, paint(layer::held));
+        const auto light = glm::vec3(.8f, .48f, .12f) * .035f * pulse + glow(Target::key);
+        actors.move(fob, keyPlace * props::at(props::fobPivot));
+        for (auto part : {key, fob})
+            actors.style(part, paint(layer::world, part == key ? light : .25f * light));
     } else {
-        const float t = glm::smoothstep(0.f, turnStart, routing);
-        const float turn = glm::smoothstep(turnStart, turnEnd, routing) * props::pi / 2;
-        auto world = keyholeWorld(turn);
-        if (t < 1) {
-            const auto q =
-                glm::slerp(glm::quat_cast(glm::mat3(insertFrom)), glm::quat_cast(glm::mat3(world)), t);
-            const auto p = glm::mix(glm::vec3(insertFrom[3]), glm::vec3(world[3]), t);
-            world = props::at(p) * glm::mat4_cast(glm::normalize(q)) *
-                    props::scaled(glm::vec3(1 + (insertScale - 1) * (1 - t)));
-        }
-        actors.move(key, world);
-        actors.style(key, paint(layer::effect)); // Visible everywhere. Picks reach the lever behind it.
+        // Hang the tag from its link with the brass plate to the front.
+        const auto down = glm::normalize(fobEnd - link);
+        const auto facing = routed ? glm::vec3(leverWorld()[2]) + glm::vec3(0, 1.2f, 0) : -direction(pose.yaw, pose.pitch);
+        const auto z = glm::normalize(glm::cross(-down, facing)), y = glm::cross(z, -down);
+        const float size = glm::length(glm::vec3(keyPlace[0]));
+        const float lift = routed ? 1 : glm::smoothstep(.15f, .7f, taken);
+        auto hanging = glm::mat4{glm::vec4(-down, 0), glm::vec4(y, 0), glm::vec4(z, 0), glm::vec4(link, 1)} *
+                       props::scaled(glm::vec3(size));
+        if (lift < 1)
+            hanging = blend(keyPlace * props::at(props::fobPivot), hanging, lift);
+        actors.move(fob, hanging);
+        // In the lock it is visible everywhere. Picks reach the lever behind it.
+        for (auto part : {key, fob})
+            actors.style(part, paint(routed ? layer::effect : layer::held));
     }
 
-    const auto lever = leverWorld();
-    const float signal = props::lever::signalClear * glm::smoothstep(signalStart, signalEnd, routing);
-    actors.move(leverArm, lever * props::at(props::lever::pivot) * props::turnX(leverAngle()));
-    actors.move(signalArm, lever * props::at(props::lever::signalPivot) * props::turnZ(signal));
-    const auto leverGlow = glow(Target::lever);
-    for (const auto& part : {leverFrame, leverArm, signalArm})
-        actors.style(part, paint(layer::world, leverGlow));
-    const glm::vec3 lamp = routing >= lampTime ? glm::vec3(.08f, 2.4f, .7f) : glm::vec3(2.4f, .14f, .05f);
+    const auto lever = leverWorld(), arm = lever * props::at(props::lever::pivot) * props::turnZ(leverAngle());
+    actors.move(leverArm, arm);
+    actors.move(leverCatch, arm * props::at({0, catchLift(), 0}));
+    const auto leverGlow = glow(Target::lever) + (status_.step == Step::throwLever ? glm::vec3(.020f, .012f, .004f) * pulse : glm::vec3(0));
+    for (const auto& part : {leverFrame, leverArm, leverCatch})
+        actors.style(part, paint(layer::world, part == leverFrame ? .35f * leverGlow : leverGlow));
+    const auto lamp = 1.5f * signalColor();
     actors.style(signalLamp, paint(layer::world, lamp));
+    const float swivel = glm::smoothstep(signalStart, signalEnd, routing);
+    const float over = std::max(routing - signalEnd, 0.f);
+    actors.move(signalLens, signalWorld() * props::turnY(props::pi * swivel + .10f * std::exp(-7 * over) * std::sin(17 * over)));
     actors.style(monitor, paint(layer::world, glow(Target::monitor)));
 
     const auto robot = tallyWorld();
@@ -1179,14 +1454,51 @@ inline void Game::place() {
         actors.move(tallyParts[i], anim::attachment(robot, tally.joints(), i));
         actors.style(tallyParts[i], paint(layer::world, robotGlow));
     }
-    const auto hand = anim::attachment(robot, tally.joints(), int(props::robot::handR), props::lanternGrip);
-    actors.move(lantern, hand);
-    lanternAnchor = glm::vec3(hand[3]);
-    actors.style(lantern, paint(layer::world, lamp));
+    const auto held = lanternWorld();
+    actors.move(lantern, held);
+    lanternAnchor = glm::vec3(held[3]);
+    actors.move(lanternGlass, held);
+    actors.style(lanternGlass, paint(layer::world, .8f * lamp));
+    // Two soft lights for eyes. They blink, and curve into a smile when the line is clear.
+    const bool happy = tally.clip() == clips.cheer;
+    const float beat = std::fmod(time + .4f, 3.7f);
+    const float open = 1 - .93f * glm::smoothstep(0.f, .05f, beat) * (1 - glm::smoothstep(.08f, .17f, beat));
+    const auto visor = anim::attachment(robot, tally.joints(), int(props::robot::head));
+    constexpr glm::vec3 gaze{0, .034f, 0};
+    actors.move(eyes, visor * props::at(gaze) * props::scaled({1, open, 1}) * props::at(-gaze));
+    actors.move(smile, visor);
+    actors.style(eyes, paint(happy ? 0 : layer::world, robotGlow));
+    actors.style(smile, paint(happy ? layer::world : 0, robotGlow));
 
-    const auto skin = clerkMotion.matrices(time);
-    for (std::size_t i = 0; i < uniform.size(); ++i)
-        actors.move(uniform[i], skin[i]);
+    const auto frame = clerkMotion.frame(time);
+    const auto& skin = frame.parts;
+    // The other joints only mark where the cloth is. Tools and tests read them.
+    for (std::size_t i = 0; i < skin.size(); ++i)
+        if (i != props::clerk::head && i != props::clerk::chest)
+            station.scene.nodes[station.props.uniform[i]].local = skin[i];
+    const auto& headWorld = skin[props::clerk::head];
+    actors.move(clerkHead, headWorld);
+    actors.move(clerkChest, skin[props::clerk::chest]);
+    const float shut = clerkMotion.blink(time);
+    for (std::size_t i = 0; i < clerkEye.size(); ++i) {
+        const float side = i ? -1.f : 1.f;
+        const auto centre = props::clerk::eyeCentre * glm::vec3(side, 1, 1);
+        const auto look = clerkMotion.pupil(headWorld, side);
+        const auto about = [&](const glm::mat4& turn) { return headWorld * props::at(centre) * turn * props::at(-centre); };
+        actors.move(clerkEye[i], about(props::turnY(look.x) * props::turnX(-look.y)));
+        // The lids follow the gaze a little, as skin does.
+        const auto socket = props::turnY(side * props::clerk::eyeOut);
+        const auto lid = [&](float angle) { return about(socket * props::turnX(angle) * glm::inverse(socket)); };
+        actors.move(upperLid[i], lid(-props::clerk::lidOpen * (1 - shut) - .35f * look.y * (1 - shut)));
+        actors.move(lowerLid[i], lid(props::clerk::lidLow * (1 - shut)));
+    }
+    const float tick = std::floor(4 * time) + glm::smoothstep(0.f, .45f, glm::fract(4 * time));
+    actors.move(winder, skin[props::clerk::chest] * props::at({0, 1.06f, 0}) * props::turnZ(.16f * tick) *
+                            props::at({0, -1.06f, 0}));
+    actors.move(clerkCloth, frame.root);
+    if (!clerkPose.drive(clerkJoints.pose(station.clerk.rig, frame), clerkJoints.folds(frame)) ||
+        !anim::skinRange(station.scene, station.clerk, clerkPose, pipelineView))
+        throw std::logic_error("The clerk's uniform cannot be skinned");
     const auto shadow = [&](game::Actor shade, glm::vec3 centre, float lift) {
         centre.y = contacts::actorHeight;
         actors.move(shade, props::at(centre) * props::turnY(clerkMotion.facing));
@@ -1210,15 +1522,31 @@ inline void Game::place() {
         const auto& p = parcels[i];
         if (!p.actor)
             continue;
-        actors.move(*p.actor, props::at(p.position) * props::turnY(p.yaw));
+        // It leaves the hands a little tilted and has levelled out when it lands.
+        const float tilt = std::max(0.f, 1 - p.age / .38f);
+        actors.move(*p.actor, props::at(p.position) * props::turnY(p.yaw) * props::turnX(-.30f * tilt * tilt) *
+                                  props::turnZ(.16f * tilt * tilt));
         actors.style(*p.actor, {.tint = p.tint,
                                 .flash = aimedParcel == i ? glm::vec3(.16f, .04f, .02f) : glm::vec3(0),
                                 .layers = layer::parcel});
     }
+    if (leavingAge < leaveTime) {
+        const float t = leavingAge / leaveTime, pull = t * t * (3 - 2 * t);
+        const auto hands = props::at(pose.eye + .34f * direction(pose.yaw, 0) - glm::vec3(0, .55f, 0)) *
+                           props::turnY(-pose.yaw) * props::scaled(glm::vec3(.35f));
+        actors.move(leaving, props::at({0, .10f * std::sin(props::pi * t), 0}) * blend(leavingFrom, hands, pull));
+        actors.style(leaving, {.tint = leavingTint, .layers = layer::parcel});
+    } else
+        actors.style(leaving, paint(0));
     for (const auto& s : sparks)
-        if (s.actor)
-            actors.move(*s.actor,
-                        props::at(s.position) * props::scaled(glm::vec3(std::max(.05f, 1 - s.age / s.life))));
+        if (s.actor) { // A streak along its flight that cools from gold to ember.
+            const float left = std::max(.05f, 1 - s.age / s.life), speed = glm::length(s.velocity);
+            const auto x = speed > 1e-3f ? s.velocity / speed : glm::vec3(1, 0, 0);
+            const auto z = glm::normalize(glm::cross(x, std::abs(x.y) < .9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0)));
+            actors.move(*s.actor, glm::mat4{glm::vec4(x, 0), glm::vec4(glm::cross(z, x), 0), glm::vec4(z, 0), glm::vec4(s.position, 1)} *
+                                      props::scaled({left * std::min(.5f + .7f * speed, 2.6f), .30f * left, .30f * left}));
+            actors.style(*s.actor, paint(layer::effect, glm::mix(glm::vec3(.5f, .03f, 0), glm::vec3(5.f, 2.1f, .35f), left)));
+        }
 
     // The hall keeps its own clock hand. It is not an actor.
     if (station.secondHand)
@@ -1280,16 +1608,16 @@ inline render::Perspective Game::feedCamera() {
 
 inline engine::gpu::Lighting Game::lighting() const {
     engine::gpu::Lighting l;
-    l.clear = {.055f, .114f, .212f, 1};
+    l.clear = {.022f, .055f, .150f, 1};
     l.ambient = {.18f, .20f, .26f};
     l.exposure = 1.15f;
     l.direction = glm::normalize(glm::vec3(.25f, .85f, .55f));
     l.radiance = glm::vec3(1.6f, 1.34f, 1.f) * (won() ? 1.2f : 1.f);
-    if (status_.flashlight) {
+    if (torch > 0) {
         const auto& owner = status_.frozen ? resume.pose : pose;
         const auto beam = direction(owner.yaw, owner.pitch);
         l.pointPosition = owner.eye + .15f * beam - glm::vec3(0, .08f, 0);
-        l.pointIntensity = {30, 28, 23};
+        l.pointIntensity = torch * glm::vec3(30, 28, 23);
         l.spotDirection = beam;
         l.spotInnerCos = std::cos(glm::radians(13.f));
         l.spotOuterCos = std::cos(glm::radians(25.f));
@@ -1308,38 +1636,49 @@ inline engine::gpu::Lighting Game::lighting() const {
 // their light sources use the same poses and the same route signal clock.
 inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighting& light) const {
     using render::lights::Light;
-    std::array<Light, 16> bulbs;
+    std::array<Light, 24> bulbs;
     size_t count = 0;
     const auto point = [&](glm::vec3 p, glm::vec3 cd, float range, float radius) {
         bulbs.at(count++) = Light{p, range, cd, radius};
     };
     for (float x : {-4.8f, -1.64f, 1.64f, 4.8f})
-        point({x, 3.78f, 1.08f}, {10.5f, 6.65f, 3.2f}, 5.6f, .27f);
+        point({x, 3.78f, 1.08f}, {9.f, 5.8f, 3.f}, 5.f, .20f);
     for (float x : {-3.63f, 3.63f}) {
-        point({x, 4.1f, 3.5f}, {6.5f, 4.4f, 2.6f}, 5.4f, .32f);
-        point({x, 2.65f, 5.18f}, {2.4f, 6.6f, 11.6f}, 5.6f, .32f);
+        point({x, 4.1f, 3.5f}, {17.f, 11.2f, 6.f}, 5.8f, .24f);
+        point({x, 2.75f, 7.05f}, {7.2f, 4.5f, 2.2f}, 4.2f, .16f); // Tubes on the piers.
+        point({x * .689f, 3.95f, 6.40f}, {15.f, 9.9f, 5.2f}, 5.6f, .30f); // Opal saucers by the platform.
     }
     // Pendants sit inside their opaque globes, so only free-standing spots cast.
     render::shadows::Options casting{.divisions = 1};
     const auto cast = [&] { casting.lights.push_back(static_cast<std::uint32_t>(count)); };
-    // A downward wash from the marquee picks out the clerk and the key.
-    // A cone past 60 degrees needs six cube faces, so trim its faint rim when casting.
+    // The key light. It comes over the visitor's left shoulder and models the clerk's face.
     cast();
-    const float wash = glm::radians(localShadows ? 59.5f : 61.f);
-    bulbs.at(count++) = {{-.85f, 2.9f, .64f}, 4.2f, {10.5f, 7.3f, 4.4f}, .16f,
-                         {.36f, -.86f, .62f}, wash, glm::radians(26.f)};
-    // Cool spill from the ticket grille crosses the amber pendant wash.
+    bulbs.at(count++) = {{1.95f, 2.50f, .92f}, 4.8f, {44.f, 32.f, 20.5f}, .09f,
+                         glm::normalize(glm::vec3(-1.62f, -1.02f, .92f)), glm::radians(38.f), glm::radians(20.f)};
+    // Moonlight through the great window draws a cool rim down his other side.
     cast();
-    bulbs.at(count++) = {{1.02f, 2.24f, .42f}, 3.6f, {.86f, 2.7f, 5.2f}, .27f,
-                         {-.52f, -.34f, 1.f}, glm::radians(41.f), glm::radians(19.f)};
-    point({1.9f, 2.18f, 3.85f}, {.62f, 2.3f, 4.35f}, 3.7f, .28f);
+    bulbs.at(count++) = {{-1.9f, 2.9f, 4.2f}, 5.f, {5.f, 11.f, 25.f}, .20f,
+                         glm::normalize(glm::vec3(2.1f, -1.45f, -2.2f)), glm::radians(34.f), glm::radians(16.f)};
+    // Bulbs under the marquee light the grille, the counter and what stands on it.
+    for (float x : {-.55f, .45f, 1.45f})
+        point({x, 2.30f, 1.02f}, {4.6f, 3.2f, 1.8f}, 2.6f, .10f);
+    point({-.30f, 1.60f, .02f}, {.62f, .42f, .20f}, 1.5f, .08f); // The clerk's reading lamp behind the bars.
     point(layout::monitor + glm::vec3(0, .28f, .18f), {.009f, .08f, .094f}, .78f, .17f);
-    const auto signal = routing >= lampTime ? glm::vec3(.04f, 1, .34f) : glm::vec3(1, .07f, .022f);
-    point(lanternAnchor + glm::vec3(0, -.046f, .03f), .015f * signal, .43f, .055f);
-    point(layout::lever + glm::vec3(.03f, .21f, .07f), .026f * signal, .54f, .065f);
+    const auto lamp = signalColor();
+    point(lanternAnchor + glm::vec3(0, -.052f, .03f), .018f * lamp, .5f, .05f);
+    point(layout::signal + glm::vec3(0, .095f, .09f), .10f * lamp, .9f, .05f);
+    // A narrow lamp above the counter shows what to use next. It glides from the key to the lock.
+    if (status_.step != Step::clear) {
+        const float slide = glm::smoothstep(0.f, 1.f, status_.step == Step::findKey ? 0.f : taken);
+        const auto aim = glm::mix(layout::key + glm::vec3(.03f, 0, 0), glm::vec3(leverWorld()[3]) + glm::vec3(0, .09f, .05f), slide);
+        const glm::vec3 from{aim.x + .10f, 2.46f, aim.z + .16f};
+        const float dim = status_.step == Step::routing ? 1 - glm::smoothstep(1.f, finish, routing) : 1.f;
+        bulbs.at(count++) = {from, 2.2f, dim * glm::vec3(13.f, 9.4f, 5.6f), .05f, glm::normalize(aim - from),
+                             glm::radians(9.5f), glm::radians(3.5f)};
+    }
     const float t = std::clamp(routing - 2.6f, 0.f, 11.f);
     point({.34f * t * t, 1.9f, skyline::trackCentre - .9f}, {6, 3.1f, 1.4f}, 5.f, .52f);
-    if (status_.flashlight) {
+    if (torch > 0) {
         cast();
         bulbs.at(count++) = {light.pointPosition, 13.f, light.pointIntensity, .08f, light.spotDirection,
                              glm::radians(25.f), glm::radians(13.f)};
@@ -1347,7 +1686,7 @@ inline void Game::lightRoom(engine::gpu::Pipeline& pipeline, engine::gpu::Lighti
     light.pointIntensity = glm::vec3(0);
     light.spotOuterCos = -1;
     light.spotInnerCos = -1;
-    light.radiance = glm::vec3(1.34f, 2.12f, 3.74f);
+    light.radiance = glm::vec3(.62f, 1.05f, 2.3f);
     light.exposure = pipelineExposure;
     pipeline.setLights(std::span(bulbs).first(count));
     if (localShadows)
@@ -1369,10 +1708,11 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     const bool retain = physical && keepRequested;
     const bool split = status_.split && width >= 64;
     const unsigned mainWidth = split ? width / 2 : width;
-    const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split);
-    const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true)
+    const auto mainImage = viewImage<Display>(mainWidth, height, renderScale, split, simpler);
+    const auto sideImage = split ? viewImage<Display>(width - mainWidth, height, renderScale, true, simpler)
                                  : engine::gpu::RenderTarget{};
-    const bool resize = display != &device || pipelineView != physical || shownWidth != width || shownHeight != height;
+    const bool resize = display != &device || pipelineView != physical || shownWidth != width ||
+                        shownHeight != height || (physical && shownSimple != simpler);
     const bool viewChanged = resize || shownScale != renderScale || shownSplit != split;
     if (viewChanged || shownKeep != retain) {
         const auto clear = lighting().clear;
@@ -1388,7 +1728,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                                   (!autoKeep || smallViews(width, height, shownScale));
                 const Scales scales{pair && split ? shownScale : renderScale,
                                     pair && !split ? shownScale : renderScale};
-                if (auto views = splitTargets(width, height, scales)) {
+                if (auto views = splitTargets(width, height, scales, simpler)) {
                     (*views)[feedTarget].material = station.props.feedMaterial;
                     for (auto& target : *views)
                         target.clearHint = clear;
@@ -1432,12 +1772,15 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
         shownHeight = height;
         shownSplit = split;
         shownScale = renderScale;
-        renderedWidth = mainImage.width;
-        renderedHeight = mainImage.height;
+        shownSimple = simpler;
+        // As the player asked for it. smoothing() has the size of the scene behind it.
+        const float larger = physical ? detail(width, height, simpler) : 1.f;
+        renderedWidth = unsigned(std::lround(mainImage.width / larger));
+        renderedHeight = unsigned(std::lround(mainImage.height / larger));
         cut = cut || viewChanged || previous != changedLayouts;
     }
     if (reportKeep) {
-        say(!retain ? "SPARE VIEWS OFF" : keptScales ? "BOTH VIEWS READY" : "ACTIVE VIEWS ONLY");
+        note(!retain ? "SPARE VIEWS OFF" : keptScales ? "BOTH VIEWS READY" : "ACTIVE VIEWS ONLY");
         reportKeep = false;
     }
     const View playerTarget = keptScales && split ? splitPlayerTarget : mainTarget;
@@ -1451,8 +1794,15 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     auto light = lighting();
     if constexpr (physical)
         lightRoom(device, light);
-    if (showCounts)
-        counts = {};
+    // New images and camera cuts start with a new picture on the monitor too.
+    const bool feed = cut || !feedWait;
+    feedWait = feed ? feedInterval - 1 : feedWait - 1;
+    if (showCounts) {
+        counts[0] = counts[2] = {};
+        if (feed)
+            counts[1] = {};
+    }
+    (void)fonts.beginFrame();
     const auto drawView = [&](View target, [[maybe_unused]] render::Renderer<>& renderer, const render::Perspective& lens,
                               unsigned viewWidth, unsigned viewHeight, std::uint32_t mask) {
         render::ViewInput view{
@@ -1470,9 +1820,15 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
                 grading.finish.debug = engine::gpu::Finish::layers;
             if (target != playerTarget || inspect)
                 grading.finish.shutter = grading.finish.defocus = 0;
+            if (target == feedTarget) // Too small on the monitor to see either.
+                grading.reflections = 0, grading.ambientOcclusion.enabled = false;
             if (grading.finish.defocus > 0)
                 grading.finish.focusDistance = focusDistance();
             device.renderTo(target, view, light, grading, policy, report);
+            if (target == playerTarget) {
+                shownFloor = engine::gpu::reflectionName(device.reflectionState().technique);
+                shownSmoothing = device.temporalState();
+            }
         } else {
             const auto policy = render::weather::Policy(station.scene, visible, nullptr, &station.dust.quads());
             const auto& packet = renderer.prepare(view, {}, policy);
@@ -1484,14 +1840,11 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             }
         }
     };
-    // The monitor shows this frame's feed because the feed draws first.
-    drawView(feedTarget, feedView, feedCamera(), feedWidth, feedHeight, layer::outside);
+    // The feed draws first, so the monitor shows it in the same frame. It keeps it until the next.
+    if (feed)
+        drawView(feedTarget, feedView, feedCamera(), feedWidth, feedHeight, layer::outside);
     const auto lens = playerCamera(mainWidth, height);
-    // Hide the body while the free camera crosses the brim on takeoff and return.
-    const auto relative = pose.eye - clerkMotion.anchor;
-    const bool outside = status_.fly && (std::hypot(relative.x, relative.z) > .38f || relative.y > 2.05f);
-    drawView(playerTarget, mainView, lens, mainImage.width, mainImage.height,
-             layer::firstPerson | (outside ? layer::clerk : 0));
+    drawView(playerTarget, mainView, lens, mainImage.width, mainImage.height, playerLayers());
     if (split)
         drawView(sideTarget, sideView, tallyCamera(width - mainWidth, height), sideImage.width,
                  sideImage.height, layer::outside);
@@ -1505,9 +1858,7 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
             std::max(1.f, std::min(std::floor(h / 300), std::floor(w / 65) / 2)); // As in overlay.
         hud.target(sideTarget, {w, 0, float(width) - w, h});
         hud.rect({w - 1, 0, 2, h}, {0, 0, 0, 1});
-        hud.rect({w + 3 * scale, 5 * scale, font::width("COUNTER CAM", scale) + 10 * scale, 13 * scale},
-                 {.02f, .03f, .045f, .75f});
-        label("COUNTER CAM", w + 8 * scale, 8 * scale, scale, {.6f, .95f, .85f, 1});
+        label("COUNTER CAMERA", w + 8 * scale, 8 * scale, .8f * scale, {.96f, .93f, .86f, .9f}, .14f);
     }
     if (volumes) {
         outlines.clear();
@@ -1522,298 +1873,16 @@ inline void Game::draw(Display& device, unsigned width, unsigned height, float r
     device.present(hud, {0, 0, 0, 1});
 }
 
-inline void Game::label(std::string_view text, float x, float y, float scale, glm::vec4 color) {
-    const glm::vec2 cell{font::cellWidth * scale, font::cellHeight * scale};
-    hud.text(station.props.font, text, {x + scale, y + scale}, cell, {0, 0, 0, .75f * color.a});
-    hud.text(station.props.font, text, {x, y}, cell, color);
-}
-
-inline void Game::centred(std::string_view text, float x, float y, float scale, glm::vec4 color) {
-    label(text, x - .5f * font::width(text, scale), y, scale, color);
-}
-
-inline void Game::overlay(const render::Perspective& lens, float width, float height) {
-    using namespace std::string_view_literals;
-    // Height sets the HUD unit. Narrow views lower it in half steps so the cards fit.
-    const float s = std::max(1.f, std::min(std::floor(height / 300), std::floor(width / 65) / 2));
-    const float pad = 8 * s, row = 10 * s;
-    const float cx = .5f * width, cy = .5f * height;
-    const glm::vec4 gold{.98f, .78f, .36f, 1}, ivory{.96f, .93f, .86f, 1}, dim{.82f, .82f, .8f, .85f};
-    const auto fit = [&](std::string_view text, float scale,
-                         float inset = 0) { // Inset is the plate padding per side.
-        const float most = (width - 2 * (pad + inset)) /
-                           (float(font::cellWidth) * float(std::max<std::size_t>(text.size(), 1)));
-        return std::max(.5f, std::min(scale, most));
-    };
-    const auto cramped = [&](std::string_view text) {
-        return fit(text, s, pad) < .7f * s;
-    }; // Use shorter words.
-    const auto plate = [&](float x, float y, float w, float h, float alpha) {
-        const float edge = std::max(1.f, std::floor(.5f * s));
-        hud.rect({x, y, w, h}, {.018f, .079f, .084f, .74f * alpha});
-        hud.rect({x + edge, y + h, w - edge, edge}, {.015f, .025f, .025f, .65f * alpha});
-        hud.rect({x, y, w, edge}, {.86f, .69f, .39f, .58f * alpha});
-    };
-
-    // The inspection key replaces the temporary tutorial, even during frozen flight.
-    // Swatches are display values. Label each count so the key also works in grayscale.
-    if (layersEnabled() && height >= 180 && width >= 80) {
-        constexpr std::array names{"0"sv, "1"sv, "2"sv, "3"sv, "4"sv, "8"sv, "16"sv, "32"sv, "64+"sv};
-        constexpr std::array colors{0x000000, 0x2a3252, 0x365090, 0x26689e, 0x0e82a0,
-                                    0x2eac9c, 0xf0b24e, 0xffda8c, 0xfffaf2};
-        const float k = std::min(s, (width - 2 * pad) / 276);
-        const float y = height - pad - 15 * s;
-        if (k >= .75f) {
-            hud.rect({pad, y, 276 * k, 15 * k}, {.02f, .04f, .06f, .97f});
-            label("I LAYERS", pad + 5 * k, y + 4 * k, k, ivory);
-            for (std::size_t i = 0; i < names.size(); ++i) {
-                const float x = pad + (58 + 23 * float(i)) * k;
-                const auto rgb = colors[i];
-                hud.rect({x - k, y + 3 * k, 9 * k, 9 * k}, {.45f, .46f, .48f, 1});
-                hud.rect({x, y + 4 * k, 7 * k, 7 * k},
-                         {float(rgb >> 16) / 255, float((rgb >> 8) & 255) / 255, float(rgb & 255) / 255, 1});
-                label(names[i], x + 10 * k, y + 4 * k, k, ivory);
-            }
-        } else {
-            label("I LAYERS", pad, y + 4 * s, 1, ivory);
-        }
-    }
-
-    // The inspection card replaces the objective. Keep the centre clear in flight.
-    float headerBottom = pad + 2 * row + 10 * s;
-    if (showCounts || status_.frozen) {
-        const auto title = status_.frozen ? "FROZEN   P RESUME"sv : "CAMERAS   G HIDE"sv;
-        const unsigned n = showCounts ? (counts[2].views ? 3u : 2u) : 0u;
-        const float room = width - 2 * pad - 11 * s;
-        const bool compact = n && room < font::width("123.4 ACTIVE 123.4 IDLE 123.4 TOTAL", 1);
-        const auto widest = compact ? "SPLIT 123 DRAWS 123456 PX"sv
-                          : n ? "123.4 ACTIVE 123.4 IDLE 123.4 TOTAL"sv : title;
-        const unsigned rows = 1 + n + (n ? (charges[0] ? 2 : 1) : 0);
-        const auto mode = !pipelineView ? "K N/A"sv : !keepRequested ? "K OFF"sv :
-                          splitReady() ? "K ON"sv : "K ACTIVE ONLY"sv;
-        // Avoid crossing the split or the bottom edge in a tiny window.
-        const float k = std::min({s, room / font::width(widest, 1), (height - 2 * pad - 7 * s) / (10 * rows)});
-        if (k < .5f) {
-            const auto shortText = status_.frozen ? "P RESUME"sv : mode;
-            if (width > 10 && height >= 14)
-                label(shortText, 3, 2, std::min(1.f, (width - 7) / font::width(shortText, 1)), gold);
-            return;
-        }
-        const float span = font::width(widest, k);
-        headerBottom = pad + rows * 10 * k + 6 * s;
-        plate(pad, pad, span + 10 * s, headerBottom - pad, 1.15f);
-        label(title, pad + 5 * s, pad + 4 * s, k, gold);
-        constexpr std::array names{"MAIN"sv, "MONITOR"sv, "SPLIT"sv};
-        for (unsigned i = 0; i < n; ++i) {
-            const auto& t = counts[i];
-            std::array<char, 80> line{};
-            const auto written = t.views && compact
-                ? std::format_to_n(line.begin(), line.size(), "{} {} DRAWS {} PX", i == 1 ? "FEED"sv : names[i],
-                                   t.opaque.calls + t.transparent.calls, t.pixels).out
-                : t.views
-                ? std::format_to_n(line.begin(), line.size(), "{:7}  {:5} DRAWS  {:8} PX", names[i],
-                                   t.opaque.calls + t.transparent.calls, t.pixels).out
-                : std::format_to_n(line.begin(), line.size(), "{}  UNAVAILABLE", names[i]).out;
-            const std::string_view text(line.data(), std::size_t(written - line.begin()));
-            const float size = std::min(k, span / font::width(text, 1));
-            label(text, pad + 5 * s, pad + 4 * s + (i + 1) * 10 * k, size, ivory);
-        }
-        if (n) {
-            const float x = pad + 5 * s, y = pad + 4 * s + (n + 1) * 10 * k;
-            if (charges[0]) {
-#ifdef __EMSCRIPTEN__
-                const auto unit = compact ? "WEB MIB"sv : "WEB PAYLOAD MIB"sv;
-#else
-                const auto unit = compact ? "D3D MIB"sv : "D3D12 ALLOC MIB"sv;
-#endif
-                label(mode, x, y, k, gold);
-                label(unit, x + span - font::width(unit, k), y, k, dim);
-                constexpr double mib = 1024. * 1024.;
-                std::array<char, 64> line{};
-                const auto end = compact
-                    ? std::format_to_n(line.begin(), line.size(), "{:.1f} ACTIVE {:.1f} IDLE",
-                                       targetBytes(0) / mib, targetBytes(1) / mib).out
-                    : std::format_to_n(line.begin(), line.size(), "{:.1f} ACTIVE {:.1f} IDLE {:.1f} TOTAL",
-                                                  targetBytes(0) / mib, targetBytes(1) / mib, targetBytes(2) / mib).out;
-                label({line.data(), std::size_t(end - line.begin())}, x, y + 10 * k, k, ivory);
-            } else {
-                label(pipelineView ? "TARGET BYTES UNAVAILABLE"sv : "FORWARD   K UNAVAILABLE"sv, x, y, k, dim);
-            }
-        }
-        if (status_.frozen || height < 180)
-            return;
-    }
-
-    // Objective card.
-    auto goal = status_.step == Step::findKey      ? "\x01 TAKE THE BRASS KEY FROM THE COUNTER"sv
-                : status_.step == Step::throwLever ? "\x01 UNLOCK THE ROUTE LEVER"sv
-                : status_.step == Step::routing    ? "\x09 SETTING THE ROUTE"sv
-                                                   : "\x09 LINE CLEAR"sv;
-    if (cramped(goal))
-        goal = status_.step == Step::findKey      ? "\x01 TAKE THE KEY"sv
-               : status_.step == Step::throwLever ? "\x01 USE THE LEVER"sv
-               : status_.step == Step::routing    ? "\x09 SETTING ROUTE"sv
-                                                  : goal;
-    const auto part = status_.step == Step::findKey ? "NIGHT SHIFT  1/2"sv
-                      : won()                       ? "NIGHT SHIFT  DONE"sv
-                                                    : "NIGHT SHIFT  2/2"sv;
-    const float goalScale = fit(goal, s, pad), partScale = fit(part, s, pad);
-    const float card = std::max(font::width(goal, goalScale), font::width(part, partScale)) + 2 * pad;
-    if (!showCounts) {
-        plate(pad, pad, card, 2 * row + 10 * s, 1);
-        hud.rect({pad, pad, 2 * s, 2 * row + 10 * s}, gold);
-        const auto signal = won() ? glm::vec4(.34f, .96f, .76f, 1) : gold;
-        for (int stop = 0; stop < 2; ++stop) {
-            const auto lit = stop == 0 ? status_.step != Step::findKey : won();
-            const float span = (card - 3 * s) / 2;
-            hud.rect({pad + 2 * s + stop * (span + s), headerBottom - s, span, s},
-                     lit ? signal : glm::vec4(.5f, .63f, .62f, .48f));
-        }
-        label(part, 2 * pad, pad + 5 * s, partScale, signal);
-        label(goal, 2 * pad, pad + 6 * s + row, goalScale, ivory);
-    }
-
-    // Active modes, right aligned. They move below the card when both do not fit.
-    std::array<char, 64> modes{};
-    auto end = modes.begin();
-    const auto add = [&](std::string_view text) {
-        const auto room = std::size_t(modes.end() - end);
-        end = std::copy_n(text.begin(), std::min(text.size(), room), end);
-    };
-    if (status_.flashlight)
-        add("\x02 ");
-    if (status_.fly)
-        add("FLY  C RETURN ");
-    if (status_.weather)
-        add(dusty() ? "DUST " : "WEATHER ");
-    if (status_.parcels)
-        end = std::format_to_n(end, modes.end() - end, "\x03{}/{} ", status_.parcels, parcelSlots).out;
-    if (std::string_view line(modes.data(), std::size_t(end - modes.begin())); !line.empty()) {
-        line.remove_suffix(1); // Every entry ends with a space.
-        const float scale = fit(line, s, 5 * s), w = font::width(line, scale) + 10 * s, x = width - pad - w;
-        float y = pad + 2 * s;
-        if (x < 2 * pad + (showCounts ? 215 * s : card)) {
-            y = headerBottom + 4 * s;
-            headerBottom = y + row + 3 * s;
-        }
-        plate(x, y, w, row + 3 * s, 1.25f); // Denser than the cards. Signs behind it are bright.
-        label(line, x + 5 * s, y + 3 * s, scale, dim);
-    }
-
-    // Crosshair. It opens and turns gold over something usable.
-    const bool hot = status_.target != Target::none;
-    if (!status_.inspecting && (hot || clerkMotion.notice == 0)) {
-        const float gap = (hot ? 5 : 3) * s, arm = 4 * s, thick = std::max(1.f, std::floor(.8f * s));
-        const auto color = hot ? gold : ivory;
-        const auto bar = [&](float x, float y, float w, float h) {
-            hud.rect({x - 1, y - 1, w + 2, h + 2}, {0, 0, 0, .6f});
-            hud.rect({x, y, w, h}, color);
-        };
-        const float o = .5f * thick;
-        bar(cx - gap - arm, cy - o, arm, thick);
-        bar(cx + gap, cy - o, arm, thick);
-        bar(cx - o, cy - gap - arm, thick, arm);
-        bar(cx - o, cy + gap, thick, arm);
-        bar(cx - o, cy - o, thick, thick);
-    }
-
-    // Reserve the centre of the frame for the character and the key.
-    auto prompt = ""sv;
-    if (status_.inspecting)
-        prompt = "LOOK TURNS THE KEY  E STOWS IT"sv;
-    else if (status_.target == Target::key)
-        prompt = "E  TAKE THE KEY"sv;
-    else if (status_.target == Target::lever && status_.step == Step::throwLever)
-        prompt = "E  UNLOCK AND THROW"sv;
-    else if (status_.target == Target::lever && status_.step == Step::findKey)
-        prompt = "E  TRY THE ROUTE LEVER"sv;
-    else if (status_.target == Target::robot)
-        prompt = "E  GREET TALLY"sv;
-    else if (status_.target == Target::monitor)
-        prompt = "E  SECURITY FEED"sv;
-    else if (status_.holding && !hot)
-        prompt = "E  INSPECT THE KEY"sv;
-    // Stack both interaction rows above the toast, leaving 2 * s between plates.
-    const float toastY = .8f * height;
-    float promptY = toastY - 16 * s - (status_.parcelAimed && !prompt.empty() ? row + 5 * s : 0);
-    const auto hint = [&](std::string_view text, glm::vec4 color) {
-        const float scale = fit(text, s), w = font::width(text, scale) + 10 * s;
-        plate(cx - .5f * w, promptY - 3 * s, w, row + 3 * s, 1);
-        for (auto sign : {-1.f, 1.f})
-            hud.rect({cx + sign * (.5f * w - 1.5f * s) - .5f * s, promptY + s, s, 5 * s}, color);
-        centred(text, cx, promptY, scale, color);
-        promptY += row + 5 * s;
-    };
-    if (!prompt.empty())
-        hint(prompt, hot ? gold : ivory);
-    if (status_.parcelAimed)
-        hint("X  REMOVE PARCEL"sv, ivory);
-
-    // Point toward the objective, on screen or from the edge.
-    const auto wanted = status_.step == Step::findKey ? Target::key : Target::lever;
-    if (!status_.inspecting && (status_.step == Step::findKey || status_.step == Step::throwLever) &&
-        status_.target != wanted) {
-        const auto point = objective() + glm::vec3(0, .09f, 0);
-        const auto p = lens.project(point);
-        if (p && p->inside) {
-            const float lift = 10 * s + 2 * s * std::sin(5 * time);
-            centred(std::string_view(&font::iconDown, 1), p->uv.x * width, p->uv.y * height - lift, 1.5f * s,
-                    gold);
-        } else {
-            const auto to = point - lens.eye;
-            const auto r = glm::normalize(glm::cross(lens.forward, lens.up)), u = glm::cross(r, lens.forward);
-            glm::vec2 d{glm::dot(to, r), -glm::dot(to, u)};
-            if (glm::dot(to, lens.forward) < 0 && std::abs(d.x) < .2f)
-                d.x = d.x < 0 ? -1.f : 1.f;
-            d = glm::normalize(glm::length(d) > 1e-4f ? d : glm::vec2(1, 0));
-            const char* icon = std::abs(d.x) > std::abs(d.y) ? (d.x > 0 ? &font::iconRight : &font::iconLeft)
-                                                             : (d.y > 0 ? &font::iconDown : &font::iconUp);
-            const float ring = .36f * std::min(width, height);
-            centred(std::string_view(icon, 1), cx + ring * d.x, cy + ring * d.y - 6 * s, 1.5f * s, gold);
-        }
-    }
-
-    if (won() && !status_.fly && routing < finish + 3.f) {
-        const float a = std::clamp((routing - finish) / .35f, 0.f, 1.f) *
-                        (1 - glm::smoothstep(finish + 2.5f, finish + 3.f, routing));
-        auto title = "LINE CLEAR"sv, news = "THE 23:07 TO NORTH END LEAVES FROM PLATFORM 7"sv,
-             again = "R  STARTS ANOTHER SHIFT"sv;
-        if (cramped(news)) {
-            news = "23:07 FROM PLATFORM 7"sv;
-            again = "R  NEW SHIFT"sv;
-        }
-        const float big = fit(title, 2 * s, pad), small = fit(news, s, pad);
-        const float w =
-            std::max({font::width(title, big), font::width(news, small), font::width(again, small)}) +
-            4 * pad;
-        const float top = std::max(.16f * height, headerBottom + 2 * s), tall = 8 * big + 2 * row + 5 * pad;
-        plate(cx - .5f * w, top, w, tall, a);
-        hud.rect({cx - .5f * w, top, w, 2 * s}, {gold.x, gold.y, gold.z, a});
-        centred(title, cx, top + pad + 2 * s, big, {gold.x, gold.y, gold.z, a});
-        centred(news, cx, top + 2 * pad + 8 * big, small, {ivory.x, ivory.y, ivory.z, a});
-        centred(again, cx, top + 3 * pad + 8 * big + row, small, {dim.x, dim.y, dim.z, .85f * a});
-    }
-
-    if (!status_.message.empty()) {
-        const float a = std::clamp(toastLeft / .4f, 0.f, 1.f), scale = fit(status_.message, s);
-        const float w = font::width(status_.message, scale) + 12 * s;
-        plate(cx - .5f * w, toastY - 4 * s, w, row + 6 * s, a);
-        centred(status_.message, cx, toastY, scale, {ivory.x, ivory.y, ivory.z, a});
-    }
-
-    // Controls for the first moments of a shift.
-    const auto brief = showCounts && width < 345;
-    const auto first = brief ? "WASD MOVE E USE F LIGHT"sv : "WASD MOVE  MOUSE LOOK  E USE  F LIGHT  ` FLY  C CLERK"sv;
-    const auto second = brief ? "K KEEP V SPLIT P FREEZE"sv : weatherHook ? "N PARCEL  X REMOVE  V SPLIT  T WEATHER  R RESET"sv
-                                    : "N PARCEL  X REMOVE  V SPLIT  T DUST  R RESET"sv;
-    const float fade = std::clamp((14 - time) / 2, 0.f, 1.f);
-    if (fade > 0 && !layersEnabled()) {
-        const float scale = std::min(fit(first, s), fit(second, s));
-        const auto span = std::max(font::width(first, scale), font::width(second, scale));
-        plate(pad - 3 * s, height - pad - 2 * row - 3 * s, span + 6 * s, 2 * row + 4 * s, .83f * fade);
-        label(first, pad, height - pad - 2 * row, scale, {dim.x, dim.y, dim.z, dim.a * fade});
-        label(second, pad, height - pad - row, scale, {dim.x, dim.y, dim.z, dim.a * fade});
-    }
+inline Input Game::steer(glm::vec2 feet, glm::vec3 look) const {
+    Input in;
+    const auto to = look - pose.eye;
+    in.yaw = std::clamp(.16f * std::remainder(std::atan2(to.x, -to.z) - pose.yaw, 2 * props::pi), -.05f, .05f);
+    in.pitch = std::clamp(.16f * (std::atan2(to.y, std::hypot(to.x, to.z)) - pose.pitch), -.05f, .05f);
+    const glm::vec3 way{feet.x - pose.eye.x, 0, feet.y - pose.eye.z};
+    const auto wish = 5.f * way / std::max(1.f, 5 * glm::length(way));
+    in.forward = glm::dot(wish, direction(pose.yaw, 0));
+    in.right = glm::dot(wish, rightward());
+    return in;
 }
 
 // Turn toward the objective at a fixed rate and press E once it is targeted.
@@ -1841,3 +1910,5 @@ inline Input Game::autopilot() const {
     return in;
 }
 } // namespace shift
+
+#include "overlay.hpp"

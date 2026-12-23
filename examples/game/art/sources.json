@@ -1,0 +1,243 @@
+{
+  "about": "Where the textures of the clerk, Tally, the counter and the station finishes come from. author/textures.py turns the source files into the maps in this folder. Maps that are not named under used_in, such as wool.jpg and glass-orm.png, are drawn by that script alone.",
+  "scans": [
+    {
+      "asset": "ambientCG Leather033A",
+      "address": "https://ambientcg.com/view?id=Leather033A",
+      "download": "https://ambientcg.com/get?file=Leather033A_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Leather033A_Color.jpg": "26cb8c3c8b7d38fb921a6f985e5a549ab3d29853b7ec23441f92239cfa17c15a",
+        "Leather033A_Roughness.jpg": "506dd91a157b7ab972ff5ddd772c1cde1605bca3fb9e894962a3f7226e204632"
+      },
+      "used_in": [
+        "leather.jpg",
+        "leather-orm.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Leather037",
+      "address": "https://ambientcg.com/view?id=Leather037",
+      "download": "https://ambientcg.com/get?file=Leather037_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Leather037_NormalGL.jpg": "b0684254670e067d88fa89d04b1dabb832e4652246c7e3878604c713eecd50f7"
+      },
+      "used_in": [
+        "leather-normal.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Metal048C",
+      "address": "https://ambientcg.com/view?id=Metal048C",
+      "download": "https://ambientcg.com/get?file=Metal048C_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Metal048C_Color.jpg": "35ad052e3e29aa63523e63e2dd6b62e2466c56e8a77a5dbee4947199e459e58c",
+        "Metal048C_Roughness.jpg": "f8e84de90c62ce0a7f5c59a3b1af4a3a1c23905ea4707a635646437639b1a21d"
+      },
+      "used_in": [
+        "brass.jpg",
+        "brass-orm.jpg",
+        "../surfaces.bin"
+      ]
+    },
+    {
+      "asset": "ambientCG Metal052C",
+      "address": "https://ambientcg.com/view?id=Metal052C",
+      "download": "https://ambientcg.com/get?file=Metal052C_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Metal052C_Color.jpg": "4372543ee44f15e7899facdffb23a612a5942c6ff7f764de0f3bc71e1fa25015"
+      },
+      "used_in": [
+        "iron.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Metal060C",
+      "address": "https://ambientcg.com/view?id=Metal060C",
+      "download": "https://ambientcg.com/get?file=Metal060C_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Metal060C_Roughness.jpg": "7a43a69eac2aadf3eeb1c5979d4fbc27e88e4c85da70eaab23a206419cc98ecc"
+      },
+      "used_in": [
+        "iron-orm.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Fingerprints002",
+      "address": "https://ambientcg.com/view?id=Fingerprints002",
+      "download": "https://ambientcg.com/get?file=Fingerprints002_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Fingerprints002_Roughness.jpg": "d266aebb62c2f79b7ca6f033105153ecc2e362317fc051e93bb95bb5be6763b0"
+      },
+      "used_in": [
+        "brass-orm.jpg",
+        "walnut-orm.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Scratches003",
+      "address": "https://ambientcg.com/view?id=Scratches003",
+      "download": "https://ambientcg.com/get?file=Scratches003_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Scratches003_Color.jpg": "2a9ec8c50b9f9359d3453e28efa1a67f969a4eea37ac47fc764c459bd5aa7e61"
+      },
+      "used_in": [
+        "brass-orm.jpg",
+        "brass-normal.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Paper005",
+      "address": "https://ambientcg.com/view?id=Paper005",
+      "download": "https://ambientcg.com/get?file=Paper005_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Paper005_Color.jpg": "128d5ba17844798610b14e66f98970edc575afde388dccec33e1ff1c082abfe1",
+        "Paper005_NormalGL.jpg": "30e5f8f5c11c3ca028729f27ea79443c4342996ed033285642ebafb009e955fa"
+      },
+      "used_in": [
+        "paper.jpg",
+        "paper-normal.jpg"
+      ]
+    },
+    {
+      "asset": "ambientCG Marble012",
+      "address": "https://ambientcg.com/view?id=Marble012",
+      "download": "https://ambientcg.com/get?file=Marble012_1K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0-1.0",
+      "files": {
+        "Marble012_Color.jpg": "a34b55c889c6b3819d2c351b6409bfd0baf0a0a55b073441850627dfebcdcd1e"
+      },
+      "used_in": [
+        "../surfaces.bin"
+      ]
+    }
+  ],
+  "generated": [
+    {
+      "file": "porcelain.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "9a7fb28bfe7b9046910ed0e4e0fe668a265db196b86ddc1a2b615985f6f4769c",
+      "prompt": "A flat, evenly lit, seamless tileable orthographic scan of aged ivory porcelain glaze, square. Warm off-white, very fine hairline craquelure network in pale brown, irregular cells from 5 to 30 mm, a few slightly darker tea-stained cracks, faint cloudy tone variation. No objects, no shading, no vignette, no highlights, no text.",
+      "used_in": [
+        "porcelain.jpg",
+        "porcelain-normal.jpg"
+      ]
+    },
+    {
+      "file": "iris.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "9b4dad83f49f2e057831f06ac6a954896b3650df5e22503e69e110dc59815d95",
+      "prompt": "A perfectly frontal, centred, circular glass doll eye iris filling the whole square picture edge to edge, on a plain black background. Luminous turquoise and cyan fibres radiating from a small round black pupil, darker teal limbal ring at the rim, fine crisp radial filaments, a paler ring close to the pupil. Flat even light, no reflections, no highlights, no eyelid, no text.",
+      "used_in": [
+        "iris.jpg",
+        "iris-orm.png"
+      ]
+    },
+    {
+      "file": "ticket.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "6b99ea3ad5be18981e48a3fb2f868c542e11a801e3e0eecd3d32e77bbbd2f56d",
+      "prompt": "A flat orthographic scan of a blank vintage 1930s railway ticket design, landscape 2:1, cream buff card filling the whole picture edge to edge. Fine dark brown engraved double border line with ornate art nouveau corner flourishes, faint guilloche pattern inside the border, empty centre. Absolutely no letters, no numbers, no words. Flat even light, no shadow, no perspective, no holes.",
+      "used_in": [
+        "ticket.jpg"
+      ]
+    },
+    {
+      "file": "stamp.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "c8732a756c13b64cba87a0635792225906bd3be24e4a6efa40d71b07c69cbe55",
+      "prompt": "A flat orthographic scan of one square vintage 1930s postage stamp design with a perforated edge on a plain white background: an engraved steam locomotive at night under a crescent moon, printed in a single deep blue-green ink on cream paper, fine engraving lines, ornamental frame. Absolutely no letters, no numbers, no words. Flat even light.",
+      "used_in": [
+        "stamp.jpg"
+      ]
+    },
+    {
+      "file": "walnut.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "a7d16e81a028d74953e273e0d8cb78154cc4b70a51123c9ce27b8b395791ca62",
+      "prompt": "A flat, evenly lit, seamless tileable orthographic scan of a polished dark walnut wood veneer, square, grain running horizontally. Rich reddish chocolate brown with long flowing darker cathedral grain lines, fine pores, satin. No planks, no joints, no knots, no highlights, no shading, no vignette, no text.",
+      "used_in": [
+        "walnut.jpg",
+        "walnut-orm.jpg",
+        "walnut-normal.jpg",
+        "../surfaces.bin"
+      ]
+    },
+    {
+      "file": "verde.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "ec01c143858930249b73d8b8f6197522df39c700550306737ff90f51587b2493",
+      "prompt": "A flat, evenly lit, seamless tileable orthographic scan of polished dark green verde marble, square. Very deep bottle green ground with soft darker clouds, sparse thin crisp white and pale mint veins that branch like lightning, a few hairline secondary veins. No tiles, no joints, no reflections, no shading, no vignette, no text.",
+      "used_in": [
+        "../surfaces.bin"
+      ]
+    }
+  ],
+  "fonts": [
+    {
+      "file": "../fonts/NightShift-SemiBold.ttf",
+      "name": "Night Shift Sans, a subset of Josefin Sans SemiBold under a new name",
+      "address": "https://github.com/google/fonts/tree/main/ofl/josefinsans",
+      "date": "2026-12-22",
+      "licence": "OFL-1.1, in ../fonts/OFL.txt",
+      "copyright": "Copyright 2010 The Josefin Sans Project Authors",
+      "sha256": "f5dd03493dc0b329263be1706bbaeea79c1c6347ac056a3761746700eab25d1e"
+    }
+  ],
+  "maps": {
+    "brass-normal.jpg": "da34024a5d2405729da78a909050bf53c1a290d6ce608475aa1bcf983e4f667a",
+    "brass-orm.jpg": "9d6df7e1be5c8c4613771afc95c425c32685a8d3e4347d2a9802584dbe0519d6",
+    "brass.jpg": "e7dc8ab0db745fabbed01b090248d5d3484154c3f90b7920b9a223ec7577d4da",
+    "glass-orm.png": "5f520516213bb6c1f189098bf09296c5eb6aba9ef9914f65b20e2c6e0522e141",
+    "iris-orm.png": "d0b09bc5d4dfdda89553fb517d3d4551ec9200f97eadf36b9f6f5cb6479ebe40",
+    "iris.jpg": "236f01d3d440193608d0dcdd6af36b5b55f4785b4883a787d82d5f60c55be5eb",
+    "iron-normal.jpg": "09a90036c75df2043a183c497f91f2cb8be69e01cfd0169d62a24751a224a1a0",
+    "iron-orm.jpg": "a12f71c4e42f2523aa2b8f1318d070708d51d3144d74d323ff02736ab7b44d2d",
+    "iron.jpg": "1ca4877132f029a4d78c999923dec4dcebb40a0b9aaf3338c478f0374f1a0f1b",
+    "leather-normal.jpg": "94682420688e69fa2a9e85c0a22d381f5c225d3662bc113496940c573658df29",
+    "leather-orm.jpg": "d706c29d610ca195686f47b0cf67bdab26873e6c22386e3a83832d665a90a72d",
+    "leather.jpg": "03e4d568b43838486fdf86243d3a3cafe82da5c3d22f60d97a3f882e4b576044",
+    "paper-normal.jpg": "bf4b00f4d4165f4bb8e8f49daf455e7f27c13f35bf2e54ded973b5168ac3ca38",
+    "paper.jpg": "5d961504cd6681facccca84c596447ea2446595761d898a2e3a48a0896042599",
+    "porcelain-normal.jpg": "a7207f267d3a51f8c5f99166a83f89c3c7695e593f6f45d39a14dd7bfb8d5d50",
+    "porcelain.jpg": "7ffbdc7d5962f03db452d6f8a18adfc20b6cc89ca6529bff39a3c75f10574d59",
+    "stamp.jpg": "29e15c0a14450f499ceed08cf123bc5c53340d98d6ee4c03a3db31049aa01fa4",
+    "ticket.jpg": "41b61464023ce175fe1cff176ee426d663c8953c3b9255c2f54ad28f2d40c55b",
+    "walnut-normal.jpg": "25c53ae3b837ee3788f461a95a42bc94870c2e242b89143284a3045aa3a7a8a3",
+    "walnut-orm.jpg": "0d75e17969492aae72df61af4500e623cd9cea49519c175025a0bcbb90a33c29",
+    "walnut.jpg": "1f8fa755b89cdad2f8a0a54a03ea9f7d7cb1a75be75a47b6feb97be292e24b38",
+    "wool-normal.jpg": "c7a4503646e2ce9ae468ac1493716d9d7b43cd10bb33c78c9df7a797319e82a2",
+    "wool.jpg": "f527d69b767d3a980164136ae55f0abc0948c6bba071ab036ca987a0757045d2"
+  },
+  "swatches": {
+    "../surfaces.bin": "1a3a989d36f3291fe868692edf0e51d6ffcece7edfba89e03c189e47821e95f5"
+  }
+}

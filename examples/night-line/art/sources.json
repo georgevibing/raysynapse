@@ -1,0 +1,17 @@
+{
+  "about": "Where the texture of the counter and the panels of the hall comes from.",
+  "generated": [
+    {
+      "file": "walnut.png",
+      "origin": "Generated for this project with an image model (gpt-6.3-astra)",
+      "date": "2026-12-22",
+      "licence": "MIT with this repository",
+      "sha256": "a7d16e81a028d74953e273e0d8cb78154cc4b70a51123c9ce27b8b395791ca62",
+      "prompt": "A flat, evenly lit, seamless tileable orthographic scan of a polished dark walnut wood veneer, square, grain running horizontally. Rich reddish chocolate brown with long flowing darker cathedral grain lines, fine pores, satin. No planks, no joints, no knots, no highlights, no shading, no vignette, no text.",
+      "used_in": [
+        "walnut.png"
+      ],
+      "sha256_in_git": "d1cf2cfcbf2ecfe09c8ad04683d29a929b8c2c9dbe1c27d72778319f34149a8e"
+    }
+  ]
+}

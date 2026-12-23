@@ -32,8 +32,8 @@ namespace fs = std::filesystem;
 constexpr unsigned minExtent = 16, maxExtent = 8192, maxSmoke = 100000, scoringSmoke = 900;
 constexpr std::uint32_t defaultSeed = 0x71de1;
 
-// Shared with web/orbit.mjs. Steer is held. All other bits are press edges.
-enum Press : unsigned { dash = 1, start = 2, restart = 4, pause = 8, fly = 16, steer = 32 };
+// Shared with web/orbit.mjs. Steer is held and touch lasts. All other bits are press edges.
+enum Press : unsigned { dash = 1, start = 2, restart = 4, pause = 8, fly = 16, steer = 32, touch = 64 };
 
 float finite(float v, float fallback = 0) {
     return std::isfinite(v) ? v : fallback;
@@ -47,6 +47,7 @@ tidal::Controls makeControls(glm::vec2 move, float rise, glm::vec2 look, glm::ve
     out.input.pause = (bits & pause) != 0;
     out.fly = (bits & fly) != 0;
     out.steer = (bits & steer) != 0;
+    out.touch = (bits & touch) != 0;
     out.rise = std::clamp(finite(rise), -1.f, 1.f);
     out.look = {std::clamp(finite(look.x), -3.f, 3.f), std::clamp(finite(look.y), -3.f, 3.f)};
     out.cursor = {std::clamp(finite(cursor.x, .5f), 0.f, 1.f), std::clamp(finite(cursor.y, .5f), 0.f, 1.f)};
@@ -114,7 +115,7 @@ tidal::Game& active() {
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned seed, int flex, int msaa4) {
+EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned seed, int flex, int samples) {
     game.reset();
     failure.clear();
     summary.clear();
@@ -122,7 +123,8 @@ EMSCRIPTEN_KEEPALIVE int startOrbit(unsigned width, unsigned height, unsigned se
     return guarded([&] {
         host::checkExtent(width, height);
         game = std::make_unique<tidal::Game>(host::makeConfig(width, height, "/shaders", nullptr, true, false),
-                                             seed ? seed : host::defaultSeed, flex != 0, msaa4 != 0);
+                                             seed ? seed : host::defaultSeed,
+                                             tidal::Setup{"/assets", flex != 0, samples == 1 ? 1u : 4u});
         return 0;
     });
 }
@@ -195,7 +197,8 @@ constexpr std::string_view usage = R"(Tidal Relay for Windows D3D12
   --soak SECONDS  Stream at up to 60 Hz for 1 to 1800 s, offscreen, then print JSON
   --capture FILE  Save the last smoke frame as PNG. Uses --smoke 600 if absent
   --flex          Bend marked manta wings while the reef streams
-  --msaa4         Use four coverage samples per pixel instead of one
+  --msaa4         Use four coverage samples per pixel, the default
+  --msaa1         Use one sample. Faster, but rails and ropes show steps
   --no-vsync      Present without waiting for vertical sync
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --help          Show this text
@@ -224,16 +227,17 @@ std::wstring widen(std::string_view value) {
         MultiByteToWideChar(CP_UTF8, 0, value.data(), int(value.size()), out.data(), count);
     return out;
 }
-fs::path shaderDirectory() {
+fs::path playerDirectory() {
     std::wstring buffer(32768, L'\0');
     const DWORD size = GetModuleFileNameW(nullptr, buffer.data(), DWORD(buffer.size()));
     if (!size || size >= buffer.size())
         throw std::runtime_error("Cannot locate orbit.exe");
     buffer.resize(size);
-    auto path = fs::path(buffer).parent_path() / "shaders";
-    if (!fs::is_directory(path))
-        throw std::runtime_error("Missing the shaders folder beside orbit.exe. "
-                                 "Rebuild the orbit target");
+    auto path = fs::path(buffer).parent_path();
+    for (const auto* folder : {"shaders", "assets"})
+        if (!fs::is_directory(path / folder))
+            throw std::runtime_error(std::string("Missing the ") + folder + " folder beside orbit.exe. "
+                                     "Rebuild the orbit target");
     return path;
 }
 
@@ -241,7 +245,8 @@ struct Options {
     fs::path capture;
     unsigned width = 1280, height = 720, smoke = 0, soak = 0;
     std::uint32_t seed = defaultSeed;
-    bool vsync = true, debug = false, help = false, flex = false, msaa4 = false;
+    bool vsync = true, debug = false, help = false, flex = false;
+    unsigned samples = 4;
 };
 std::uint32_t parseCount(std::wstring_view value, std::wstring_view option) {
     const auto digits = narrow(value);
@@ -266,7 +271,9 @@ Options parse(const std::vector<std::wstring>& args) {
         else if (arg == L"--flex")
             out.flex = true;
         else if (arg == L"--msaa4")
-            out.msaa4 = true;
+            out.samples = 4;
+        else if (arg == L"--msaa1")
+            out.samples = 1;
         else if (arg == L"--no-vsync")
             out.vsync = false;
         else if (arg == L"--debug")
@@ -309,9 +316,13 @@ Options parse(const std::vector<std::wstring>& args) {
     return out;
 }
 
+tidal::Setup makeSetup(const Options& options) {
+    return {playerDirectory() / "assets", options.flex, options.samples};
+}
+
 int runSoak(const Options& options) {
-    tidal::Game game(makeConfig(options.width, options.height, shaderDirectory(), nullptr, false, options.debug),
-                     options.seed, options.flex, options.msaa4);
+    tidal::Game game(makeConfig(options.width, options.height, playerDirectory() / "shaders", nullptr, false, options.debug),
+                     options.seed, makeSetup(options));
     std::cerr << "Adapter " << game.adapter() << '\n';
     game.stress(true);
     Soak run(options.soak, options.width, options.height);
@@ -327,8 +338,8 @@ int runSmoke(const Options& options) {
     if (options.capture.has_parent_path())
         fs::create_directories(options.capture.parent_path());
     tidal::Game game(
-        makeConfig(options.width, options.height, shaderDirectory(), nullptr, options.vsync, options.debug),
-        options.seed, options.flex, options.msaa4);
+        makeConfig(options.width, options.height, playerDirectory() / "shaders", nullptr, options.vsync, options.debug),
+        options.seed, makeSetup(options));
     const auto begin = Clock::now();
     for (unsigned i = 0; i < options.smoke; ++i)
         smokeFrame(game, i, options.width, options.height);
@@ -469,7 +480,7 @@ LRESULT CALLBACK events(HWND handle, UINT message, WPARAM key, LPARAM data) {
 }
 
 void play(const Options& options) {
-    const auto shaders = shaderDirectory();
+    const auto shaders = playerDirectory() / "shaders";
     Window window;
     WNDCLASSW type{};
     type.hInstance = GetModuleHandleW(nullptr);
@@ -498,7 +509,7 @@ void play(const Options& options) {
     const auto build = [&](unsigned width, unsigned height) {
         game.reset();
         game = std::make_unique<tidal::Game>(
-            makeConfig(width, height, shaders, window.handle, options.vsync, options.debug), options.seed, options.flex, options.msaa4);
+            makeConfig(width, height, shaders, window.handle, options.vsync, options.debug), options.seed, makeSetup(options));
         std::cout << "Adapter " << game->adapter() << '\n';
     };
     build(options.width, options.height);

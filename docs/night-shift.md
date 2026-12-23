@@ -4,7 +4,7 @@ Night Shift is a short first-person game at a railway ticket counter. Finish one
 
 ## Keep the signal visible at a distance
 
-[Play with Pipeline](https://raysynapse.com/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the original sphere fits between sample locations.
+[Play with Pipeline](https://raysynapse.com/night-shift/?pipeline) or run `./dev.cmd game -- --pipeline`. Look for the small red light by the lever. Walk backward with **S**, then move sideways. The glass turns green when you set the route. At a distance the player spreads its emission over the pixels it covers, even if the glass fits between sample locations.
 
 For a deliberately small image use `?pipeline&scale=0.25` or add `--scale 0.25`. Compare with `&no-emitter-filter` in the browser or `--no-emitter-filter` on Windows. The brass arm can still cover the light. The original mesh remains in close views, the security feed and the forward renderer. See [the motion comparison](progress.md#keep-the-route-signal-visible).
 
@@ -25,7 +25,8 @@ In PowerShell use `./dev.cmd game`. Add `--web` for the browser player.
 3. In [the game](../examples/game/game.hpp), find `lightRoom`. Halve the first pendant’s candela values, rebuild and look at the brass under the sign. Watch Tally’s lantern change colour with the signal. Each frame updates the small light list once.
 4. Follow `draw` from the monitor through the player camera and optional side view. Each [target](display.md) keeps its own history. `present` composes their display images and draws the interface at full resolution. Use `--lines` for [debug geometry](draw-tools.md).
 5. For a fixed comparison, run `out/game/player/night-shift.exe --pipeline --smoke 225 --capture out/clerk.png` on Windows. The clerk salutes. Add `--lens` to see [focus and motion blur](game-optics.md). During flight, `Game::focusDistance` tracks the distance to the clerk’s face along the camera axis and returns to counter focus as you turn away. Inspecting the key sets focus to 45 cm. The [measurement tool](../examples/game/measure/README.md) compares longer runs.
-6. Add `--local-shadows`, or `?pipeline&local-shadows` in the browser. Press **N**, look down and the parcel gets a contact shadow from the marquee. Press **V** to see the same shadows from the counter camera. `lightRoom` picks the three spotlights that cast. The pendants stay out because they sit inside opaque globes. Swap in `--compact-shadows` or `--hard-shadows` for [cheaper edges](progress.md#cast-spotlight-shadows-in-every-view). Remove the option to restore the original image.
+6. Look down at the polished floor. It shows the live hall and the clerk. Add `--no-mirror`, or `?pipeline&no-mirror` in the browser, for the room bake alone. The browser page makes that change by itself [on a slow device](#play-on-a-slow-device).
+7. Add `--local-shadows`, or `?pipeline&local-shadows` in the browser. Press **N**, look down and the parcel gets a contact shadow from the marquee. Press **V** to see the same shadows from the counter camera. `lightRoom` picks the three spotlights that cast. The pendants stay out because they sit inside opaque globes. Swap in `--compact-shadows` or `--hard-shadows` for [cheaper edges](progress.md#cast-spotlight-shadows-in-every-view). Remove the option to restore the original image.
 
 Run `./dev game` for the simpler forward version. A failed Pipeline request never silently switches to it.
 
@@ -33,7 +34,7 @@ Run `./dev game` for the simpler forward version. A failed Pipeline request neve
 2. Press **E** to take the key.
 3. Follow the gold arrow to the red and brass lever, then press **E** again.
 
-The key turns, the lever drops and sparks fly from its pivot. Tally, the small robot, cheers while the signal lamp turns green. The shift is complete when **LINE CLEAR** appears and a gold route emblem shows on the floor. Turn around to see the lit dining car and the last sleeper pull out of **Platform 7**. Press **R** to bring the train back and start another shift.
+You lift the key to the light, carry it to the lock and turn it. The lever comes free of its notch, swings over and settles in the next one while sparks fly from its pivot. Tally, the small robot, cheers while the signal lamp turns green. The shift is complete when **LINE CLEAR** appears and a gold route emblem shows on the floor. Turn around to see the lit dining car and the last sleeper pull out of **Platform 7**. Press **R** to bring the train back and start another shift.
 
 Then try the rest.
 
@@ -46,10 +47,10 @@ Then try the rest.
 
 ![The clockwork clerk saluting in front of the Night Meridian](../examples/game/salute.png)
 
-1. Press **C** from the walking camera and wait a second. The clerk salutes. Back up with **S** to see his boots stay on the floor, then fly up with **Space**. Press **C** or **backtick** to return.
+1. Press **C** from the walking camera and wait a second. The clerk salutes. Watch the wool pull into folds from his armpit to the buttons and fall back when the arm comes down. Back up with **S** to see his boots stay on the floor, then fly up with **Space**. Press **C** or **backtick** to return.
 2. Open **V** and walk sideways. The clerk takes a step for each stretch of ground he covers. Stop at a bench and he settles into a gentle weight shift. The overhead view cuts away columns between you and the clerk.
-3. Look at Tally, the little robot on the desk. He waves back. Watch his lantern change when you unlock the route.
-4. To change the walk, [open the uniform in Blender](../examples/game/README.md#edit-the-clerk-in-blender). You can change the actions without installing the motion generator.
+3. Look at Tally, the little robot on the desk. He waves back, then points at what to do next. Watch his lantern change when you unlock the route.
+4. To change the walk, [open the uniform in Blender](../examples/game/README.md#edit-the-clerk-in-blender). You can change the actions without installing the motion generator. To change the models, [edit their scripts](../examples/game/README.md#change-the-clerk-tally-and-the-counter).
 
 ![The overhead camera beside a first-person view of the ticket counter](../examples/game/counter.png)
 
@@ -57,9 +58,19 @@ Then try the rest.
 
 Take the key, tilt up to the grille and hold **Z**. The scene magnifies to 2× while the key stays in reach and the HUD stays the same size. Press **1** for fewer pixels or **3** for finer edges. Press **V** to check that only your camera zooms. Release **Z** and press **0** to restore your launch setting. Check the main target size in the Windows title or the browser's **H** panel.
 
-For a 3840 × 2160 Pipeline window, request `--scale 2` or `?pipeline&scale=2`. The main view fits at about **1.505×**. Both players show the effective scale beside the request when capped. Press **V** to split, then shrink to 1920 × 1080. The uncapped request returns automatically. The scale refers to the current viewport within the fitted drawing buffer. The browser also limits the canvas itself to 3840 × 2160 pixels in total.
+For a 1280 × 720 Pipeline window, request `--scale 2` or `?pipeline&scale=2`. The main view fits at about **1.63×**. Both players show the effective scale beside the request when capped. The scale refers to the current viewport within the fitted drawing buffer. The browser also limits the canvas itself to 3840 × 2160 pixels in total.
+
+### Keep outlines smooth
+
+Pipeline draws the scene at 67% of an image and [rebuilds the rest](lighting-motion.md) from earlier frames. The image is up to 1.5 times as wide and high as the window, so up to 1920 × 1080 the scene keeps the window's own size. It stops at 5.6 million pixels, where the mirrored floor still fits in memory. A larger window therefore costs little more. Both players use the same rule. `--smoke` prints the active technique and the scene's size after `Smoothing`. The browser has them in `window.nightShift.quality`. To change the image, edit `imagePixels` and `detail` in [`game.hpp`](../examples/game/game.hpp).
 
 The [player guide](../examples/game/README.md#controls) lists every control and [render scale limit](../examples/game/README.md#render-scale).
+
+### Play on a slow device
+
+The browser page draws fewer pixels when frames come late and goes back up when there is room. From the third step on it also draws a lighter look: the floor and the brass reflect the room bake instead of the live hall, contact shade is off and the scene stops at about 1280 × 720. The lamps, the models and the smooth outlines stay. Add `&simple` to see it on any device, or `--simple` on Windows. Add `?scale=1` to keep full size. Read `window.nightShift.quality` in the developer tools for the active step, the look and the reason. The [player guide](../examples/game/README.md#the-lighter-look) compares both looks and what they cost.
+
+To give your own game such a step, change `Effects` and the size of the images, then release what the lighter look does not need with `Pipeline::selectViews`. `Game::simplify` and `Game::views` in [`game.hpp`](../examples/game/game.hpp) do that here.
 
 ### Share a colour grade
 
@@ -81,7 +92,7 @@ Use Pipeline. Invalid browser parameters leave the original grade in place with 
 
 ### Switch cameras without rebuilding targets
 
-On a fresh Windows build, start Night Shift with `--pipeline`. It prepares both camera layouts when the window and full rendered view each fit within 2,073,600 pixels. At 1920×1080 with scale 1 this costs about 84 MiB extra. Only visible cameras draw. Above that limit, with `--low-power` or in the browser, the game starts with the active layout alone.
+On a fresh Windows build, start Night Shift with `--pipeline`. It prepares both camera layouts when the window and full view each fit within 2,073,600 pixels. At 1920×1080 with scale 1 this costs about 320 MiB extra. Only visible cameras draw. At 1920×1080 the floor in the split view then reflects only what is on the screen, because a second mirror does not fit beside the spare images. Above that limit, with `--low-power` or in the browser, the game starts with the active layout alone. Opening or closing the split view then creates its images again, and at 3840 × 2160 the picture stops for a few frames.
 
 Press **K** to override the automatic choice until you quit. Use `--pipeline --active-only` on Windows to save memory or `--pipeline --keep-split` to request both layouts at any size. Use `?pipeline&keep-split` in the browser. An existing CMake cache keeps its ON or OFF preference. Reconfigure with `-DGAME_KEEP_SPLIT_TARGETS:STRING=AUTO` for automatic selection.
 
@@ -95,7 +106,7 @@ The first reservation, a resize or an unmatched resolution can still pause the g
 
 1. Press **G** for per-camera counts. Tap **N**, then **P** while the parcel is falling. Use **WASD**, **Space** and **Q** to fly around it. Look with the mouse or arrows and hold **Z** to zoom. The clerk, train, particles and parcel stay at the same simulation time. Camera-facing dust still turns toward you.
 2. Tap **P** or **backtick** to return to the saved viewpoint and resume. This works from either walk or live flight. **R** starts a new shift. Use **P** again during the departing train to inspect another instant. Rendering and temporal history continue during inspection.
-3. In live play, press **V**, then **1**. Each half of a 1280 × 720 window now renders 480 × 540 pixels. The monitor remains at 320 × 240. **0** restores the starting scale. **G** hides the panel and stops counting.
+3. In live play, press **V**, then **1**. The count for each half of a 1280 × 720 window falls from 960 × 1080 to 720 × 810 image pixels. The monitor remains at 320 × 240. **0** restores the starting scale. **G** hides the panel and stops counting.
 
 The [camera counts](frame-stats.md#inspect-one-camera-in-pipeline) measure indexed draws and target area. They help separate geometry changes from resolution changes. To measure a slowdown use the [frame cost test](../examples/game/measure/README.md).
 
@@ -115,13 +126,13 @@ Each covered sample counts once per rasterized triangle surviving its material c
 
 ## Change a prop
 
-Open [`props.hpp`](../examples/game/props.hpp) and find `parcel`. Add a red band before `return s;`.
+Open [`props.py`](../examples/game/author/props.py) and find `def parcel`. Add a red band before `return m`.
 
-```cpp
-s.add(f.red, render::box(.328f, .03f, .248f));
+```python
+m.add(RED, box(2 * hx + .003, .030, 2 * hz + .003, .0015, 2))
 ```
 
-Run `./dev game` again and press **N**. All eight parcels have the band because they share one baked shape, as a [gameplay pool](gameplay.md#create-pools) requires. If you change the height of the box, update `parcelHalfHeight` below it so parcels still rest on the floor.
+Run `./dev game` again and press **N**. Blender models the props again, which takes about a minute. All eight parcels have the band because they share one baked shape, as a [gameplay pool](gameplay.md#create-pools) requires. If you change the height of the box, update `parcelHalfHeight` in [`props.hpp`](../examples/game/props.hpp) so parcels still rest on the floor.
 
 Positions, walking bounds and reach are in `layout` in [`scene.hpp`](../examples/game/scene.hpp). Run the [play tests](#run-the-play-tests) after moving the key or lever, since they must stay reachable.
 
@@ -213,13 +224,13 @@ The hook replaces the dust. Call `game.onWeather({})` to restore it. Either call
 | **E** ignores parcels and **X** sees only parcels | `layer` and `aim` in `game.hpp` | [Picking](gameplay.md#pick-actors) |
 | Lantern in Tally's hand | `place` in `game.hpp` | [Attachments](gameplay.md#attach-an-item-to-a-joint) |
 | Monitor, split view and HUD | `draw` and `overlay` in `game.hpp` | [Display](display.md) |
-| Clerk, gait and greeting | [Pose blending](../examples/game/clerk.hpp) and [uniform](../examples/game/props.hpp) | [Blender actions](../examples/game/README.md#edit-the-clerk-in-blender) |
+| Clerk, gait and greeting | [Pose blending](../examples/game/clerk.hpp), [skinning](../examples/game/crew.hpp) and [models](../examples/game/author/clerk.py) | [Blender actions](../examples/game/README.md#edit-the-clerk-in-blender) |
 | Platform and train | [Concourse](../examples/game/concourse.hpp), [skyline](../examples/game/skyline.hpp) and [express](../examples/game/express.hpp) | [Drawing](drawing.md) |
 | Flashlight and haze | `lighting` in `game.hpp` | [Forward lighting](forward.md) |
 | Emblem clipped to the floor tiles | `projectEmblem` in `scene.hpp` | [Effects](fx.md) |
-| Bitmap letters and icons | [`font.hpp`](../examples/game/font.hpp) | [HUD text](display.md#hud-coordinates-and-colour) |
+| Prompts, cards and icons | [`overlay.hpp`](../examples/game/overlay.hpp) and [`icons.hpp`](../examples/game/icons.hpp) | [Text and fonts](text.md) |
 
-Each step handles input, picks against the last committed frame, simulates, then commits every transform once. Each draw renders the security feed first so the monitor shows the current frame.
+Each step handles input, picks against the last committed frame, simulates, then commits every transform once. Every third draw renders the security feed first, so the monitor shows that frame. It [keeps the picture](display.md) for the next two, like a real security camera.
 
 ## Run the play tests
 
@@ -252,7 +263,7 @@ The first four appear in `game.notes()` or as an exception when the game loads. 
 ## Know the limits
 
 - The forward Device has one local light. The flashlight replaces the counter light while it is on. [Soft contact patches](../examples/game/contacts.hpp) anchor the boots and furnishings. They do not respond to light direction.
-- Normal and roughness maps are off because several views need `materialMaps = false`.
+- The forward player draws without normal and roughness maps because several views need `materialMaps = false`.
 - Dust quads face the player, so they can look thin on the monitor and in Tally's view.
 - Parcels fall and stack without rotating. They do not block walking.
 - Walking bounds are written for the Night Line hall. Another hall loads, but its walls do not stop the player.

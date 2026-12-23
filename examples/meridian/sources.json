@@ -1,0 +1,296 @@
+{
+  "generated": {
+    "tool": "Codex image generation",
+    "date": "2026-12-22",
+    "license": "Generated for this project, distributed under the repository licence",
+    "pictures": [
+      {
+        "originalSha256": "d099adf9d987c3765a7fb77335d68060cda02dc2e07fb56e79e491c56749472f",
+        "prompt": "a flat, evenly lit, seamless tileable orthographic surface scan of honed warm travertine limestone, about one square metre, seen exactly from above. Pale honey and cream stone with soft horizontal sediment bands, small irregular pores and pits partly filled, a few hairline cracks, faint grey weathering and dust in the pores. Even fine detail across the whole square, no large features that would show repetition. No joints, no tiles, no edges, no shadows, no gradient of light, no highlights, no perspective. Photographic material scan, no text, no watermark. Square.",
+        "changes": "Borders blended so that it tiles, slow brightness drift removed, scaled. The normal and ORM maps are computed from it",
+        "files": [
+          {
+            "file": "textures/travertine-colour.jpg",
+            "sha256": "551a2929aa2d6236944ada85a248743a2ccca88ff39ab86d657fb0822c539e63"
+          },
+          {
+            "file": "textures/travertine-normal.jpg",
+            "sha256": "bfa1363a6c5f73c8d60a5a31600ffbe83999be767e57293cb915116243313005"
+          },
+          {
+            "file": "textures/travertine-orm.jpg",
+            "sha256": "ff365490b5c8736dd3d0f32c03f525d32b7e5713dca55e14147479647dde7f2b"
+          }
+        ]
+      },
+      {
+        "originalSha256": "8e4c11f38a4473c8e200b8a3ee6ef544d4ba9b5f6065de3d9932b072a3ac560c",
+        "prompt": "a flat, evenly lit, seamless tileable orthographic surface scan of an old copper roof sheet with natural verdigris, about one square metre, seen exactly from the front. Mostly matte blue green patina in several tones from pale mint to deep teal, with irregular vertical rain streaks where dark brown oxidised copper and a little warm bare copper show through, mottled fine crystals and mineral stains. Even detail across the whole square, no large features that would show repetition. No seams, no rivets, no sheet edges, no shadows, no gradient of light, no highlights, no perspective. Photographic material scan, no text, no watermark. Square.",
+        "changes": "Borders blended so that it tiles, slow brightness drift removed, scaled. The normal and ORM maps are computed from it. Colours made lighter",
+        "files": [
+          {
+            "file": "textures/verdigris-colour.jpg",
+            "sha256": "c3cb54b05004b4801c197179854117c442f12bb43f08e6fc434672d39d3b1eb5"
+          },
+          {
+            "file": "textures/verdigris-normal.jpg",
+            "sha256": "359b9315f8afde0ac9d77dcf5cd3d64ef4895d0498536839ba5b3049c9463ab7"
+          },
+          {
+            "file": "textures/verdigris-orm.jpg",
+            "sha256": "fbcbeb772238df9196634a401970f017c5d543c2803d47dc72f7e8fe2db1af34"
+          }
+        ]
+      },
+      {
+        "originalSha256": "f309bf56d9ad65ad5ae84954b80f7f6f678d016d33ffe2adc5940a4471774eeb",
+        "prompt": "a flat, evenly lit, seamless tileable orthographic surface scan of an old smooth lime plaster and fine sandstone wall in warm terracotta sand colour, about two square metres, seen exactly from the front. Subtle mottled trowel marks, slightly lighter worn patches, tiny chips, faint vertical water stains, fine grain. Even detail across the whole square, no large features that would show repetition. No bricks, no joints, no shadows, no gradient of light, no highlights, no perspective. Photographic material scan, no text, no watermark. Square.",
+        "changes": "Borders blended so that it tiles, slow brightness drift removed, scaled. The normal map is computed from it",
+        "files": [
+          {
+            "file": "textures/plaster-colour.jpg",
+            "sha256": "bbc0a9a869eefa7dccd3bb4e0cd4b1c2426acc275badc2a35ea3ab13dffd1ac8"
+          },
+          {
+            "file": "textures/plaster-normal.jpg",
+            "sha256": "2dede344bdf50d5b8bed821085c4f388fb89fbf846714fece615346cdd2d5300"
+          }
+        ]
+      }
+    ]
+  },
+  "scans": [
+    {
+      "name": "marble_cliff_05",
+      "page": "https://polyhaven.com/a/marble_cliff_05",
+      "license": "CC0 1.0, https://polyhaven.com/license",
+      "date": "2026-12-22",
+      "downloads": [
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_cliff_05/marble_cliff_05_diff_1k.jpg",
+          "sha256": "06d39eeb7243e5dd1aa8a5e2f4acb6e62fc3457ceb066bfa73743c977336baa4"
+        },
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_cliff_05/marble_cliff_05_nor_gl_1k.jpg",
+          "sha256": "9ab8f503f45331a9ff9c25270a04cde988d2e0e2d1374f8378d915ca5af0d934"
+        },
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/marble_cliff_05/marble_cliff_05_arm_1k.jpg",
+          "sha256": "b7586751ee1742b12b1611c22241b8cd0ee33e61f0b403cf0e5b2cd5d6da0ef7"
+        }
+      ],
+      "changes": "Scaled to 512 and smaller",
+      "files": [
+        {
+          "file": "textures/rock-colour.jpg",
+          "sha256": "12482b227393f44c465c9f3eaff6d97db2e40393ede7bea3f87b48d16b66e39b"
+        },
+        {
+          "file": "textures/rock-normal.jpg",
+          "sha256": "7d5524188171cc57107ccb7456be159f1d79ef9047e1c7544de96dee671be441"
+        },
+        {
+          "file": "textures/rock-orm.jpg",
+          "sha256": "5aa5f44840a14906800ff34559ce17b16f31152e5bcd6c9cb9722c1bd6183642"
+        }
+      ]
+    },
+    {
+      "name": "aerial_grass_rock",
+      "page": "https://polyhaven.com/a/aerial_grass_rock",
+      "license": "CC0 1.0, https://polyhaven.com/license",
+      "date": "2026-12-22",
+      "downloads": [
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_diff_1k.jpg",
+          "sha256": "57b8041bfe0d0f01430e4dbaad45e7ddddf0a9fc97317f90dbc51f7b0d9e1b5d"
+        },
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_nor_gl_1k.jpg",
+          "sha256": "1aa3e23bff453f152e089b9f83aa36b4901651e019f7e2ca01d5331a9bbbda78"
+        },
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/aerial_grass_rock/aerial_grass_rock_arm_1k.jpg",
+          "sha256": "95d8f5180bafaab3f76c394cee3dca9b4f8ca6531281c00c4a06e4485d0ab956"
+        }
+      ],
+      "changes": "Scaled to 512 and smaller",
+      "files": [
+        {
+          "file": "textures/grass-colour.jpg",
+          "sha256": "8938ae943f1168da5ab5b6c102497644c168f3e437cf2064f544c80f8f686a9e"
+        },
+        {
+          "file": "textures/grass-normal.jpg",
+          "sha256": "1febc3c9c891205ff7c67e23cc91a8f2730c5d5e576376713dee010de9493a99"
+        },
+        {
+          "file": "textures/grass-orm.jpg",
+          "sha256": "e33370b2137455d1a99f060d31c09f0b09f9bccca604d798e397acd59c69ca70"
+        }
+      ]
+    },
+    {
+      "name": "velour_velvet",
+      "page": "https://polyhaven.com/a/velour_velvet",
+      "license": "CC0 1.0, https://polyhaven.com/license",
+      "date": "2026-12-22",
+      "downloads": [
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/velour_velvet/velour_velvet_diff_1k.jpg",
+          "sha256": "e6e92d808b3456deb892ff17905f3b44717fcfbcbce9fcf03ad7abcabda799df"
+        },
+        {
+          "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/velour_velvet/velour_velvet_nor_gl_1k.jpg",
+          "sha256": "046c92c48c1cb36656d394addf21dea9582f563479b73f2c0b16f356128e872b"
+        }
+      ],
+      "changes": "Colour reduced to its fine grey pattern, scaled to 256",
+      "files": [
+        {
+          "file": "textures/velvet-colour.jpg",
+          "sha256": "92500956473d3af9fb6ce9bdc40074059bc094e0adffccd04c6090be7e6c3ce0"
+        },
+        {
+          "file": "textures/velvet-normal.jpg",
+          "sha256": "a9c73a03f9ef8551a5f6301dfbae324b38455542d4dae6db956de2bc47ab8b4b"
+        }
+      ]
+    }
+  ],
+  "backdrop": {
+    "changes": "The mountains are our own Blender render of the elevation data with our own colours, forest and snow. The clouds lie behind them, turned and graded. sky-light.npy holds the same picture, coarse and linear",
+    "files": [
+      {
+        "file": "textures/horizon-a-colour.jpg",
+        "sha256": "0c3b664ebc397bd5dba9422e2548a91377435fc3290f6946c747dc3db088940f"
+      },
+      {
+        "file": "textures/horizon-b-colour.jpg",
+        "sha256": "88a2a1d17a2cfa6d605cbc40cdaffb0212b5d4c8a368a6b1b89675a83d52a44d"
+      },
+      {
+        "file": "textures/horizon-c-colour.jpg",
+        "sha256": "8363ec2111651c4a95d28c314c64b04f73e7b891debcffc17d09e55b78a3abda"
+      },
+      {
+        "file": "textures/zenith-colour.jpg",
+        "sha256": "1bf82abcdca462497dfbd5235fdc0127303170aa1223bc800ab0a6ac39b1c1a4"
+      },
+      {
+        "file": "textures/valley-colour.jpg",
+        "sha256": "f1eb215616a9392f8dbf1f63fbb90dd87467dec0aa2ae03ae6a76b1ad34732d6"
+      },
+      {
+        "file": "textures/sky-light.npy",
+        "sha256": "e6998ea37ad75acde823ec3f49b93e03a354738400b23944d262e3a24de81f8c"
+      }
+    ],
+    "clouds": {
+      "name": "kloofendal_48d_partly_cloudy_puresky",
+      "page": "https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky",
+      "license": "CC0 1.0, https://polyhaven.com/license",
+      "date": "2026-12-22",
+      "source": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/kloofendal_48d_partly_cloudy_puresky_4k.hdr",
+      "sha256": "3061c00a16ecae748e84fd6c44c04804f539c118bb66325db858bad87b11bf88"
+    },
+    "elevation": {
+      "name": "USGS National Elevation Dataset (now 3DEP), North Cascades, Washington. 1/3 arc-second imgn49w122_13.tif, and 1/9 arc-second ned19_n48x75_w121x75_wa_northpugetsound_2006.tif and ned19_n49x00_w121x75_wa_northpugetsound_2006.tif in 10 of the 49 tiles",
+      "page": "https://registry.opendata.aws/terrain-tiles/",
+      "license": "Public domain. USGS asks for a credit line, https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+      "sourceRecord": "The x-amz-meta-x-imagery-sources header of each tile",
+      "credit": "3DEP data courtesy of the U.S. Geological Survey",
+      "date": "2026-12-22",
+      "source": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/13/{x}/{y}.png",
+      "sha256": {
+        "1325/2816": "a501308cd840d16adc69e7bfbd548859a36084c21a6f74f96cb66c343cb05368",
+        "1325/2817": "441721b6a2ffe4f38b3daeeb337f4fb8602cbefdff1193e0d2699f6aa6384c78",
+        "1325/2818": "f13ae2159a383f7e5953ab0e93e93feee33c43872f6b4547bb54c5073d0210d6",
+        "1325/2819": "e31be5f67f352b6d3514c62199e8bc83821aad9a33dd72e7e6b2cbe52e655b0f",
+        "1325/2820": "6e90457393b12e379f222f0064430c3a2a46497356c18313531d36344dce7c51",
+        "1325/2821": "0fcf49a0632bde3e8d0e53350b1def3d01cb225f24b1113d6f346d8023a5e95d",
+        "1325/2822": "338cb3aac6370996a810d3bd81e69d1873aa47fdce93d779bf84964d092777c6",
+        "1326/2816": "4fddd3e095e2d974eed4700c1f7b8f20e527fba1d99572ba0e861a6a97d61ff6",
+        "1326/2817": "3a1a00f89c1cfcdbe7cb6e4f8d7494d0e776a03c0327c6cd0fcc1182b7fc3140",
+        "1326/2818": "7585abe88489be0338088858da6f8ebc763c22f4f801db1b325db6295bfc16a6",
+        "1326/2819": "ebf079ed73387460bd0057009316a43ba2fda6ef4e6b2c9601cdb29c60dc8bf9",
+        "1326/2820": "38a7390b1307cf032efa5b74601ecc8d0db07b91cfccb6d2c91c2308171ff665",
+        "1326/2821": "64fdd318717c4e4808223a4fdacdeaab4d84bba771b78e5a451428f5aabf331a",
+        "1326/2822": "63b21f3ba5610f6de6446aa432240a74585ba7777d0bd6107e0eb0637531d4a3",
+        "1327/2816": "15c354bcb677751e1688b397d0fc42abb4290ccc1781ce564fe1b9dcde68cdc6",
+        "1327/2817": "2407cccff21d8f0a95fbf7ab4b453efdaec1bb57dee34c50bca67488df243835",
+        "1327/2818": "4d1ab2b2c448d6c51f65938369879e787b3563e9d69cc709883043b24f753545",
+        "1327/2819": "3869218b0a0c641d2c213cb407bce3aed4c841453dc575a9986fa8cd95d7c7ae",
+        "1327/2820": "fbb3688bab241ea66940a40929cc3e4c8356ad4dc93333a991b4936e0ff8ff99",
+        "1327/2821": "df99e2c2cd6a8f0b687ab3e881434ca3da7f8dc4e9a2e59b381f5e4ef2e9946f",
+        "1327/2822": "4547f737babf113d3218f945e0230e99757cd1c2a776aca273effc76f1a5472d",
+        "1328/2816": "796f7e1c9fecf474b6e6527170c146ac083c4adaafdec35298effe2c622699de",
+        "1328/2817": "130dcbee290f0f86869388418690a614c4fe8c207a3e37f95b2af01794bb44bc",
+        "1328/2818": "21dd54c1686f93573822961d7c440a4ba1fda630d6809adb554641c9625c3e0c",
+        "1328/2819": "c2e5331996bc4512997b6b1fcaaea0a6261d363a33288d52996c582af7ed3781",
+        "1328/2820": "a7589bef293f38f0294b9939aef33d31c7f3c5579c5571a188501285f17415f4",
+        "1328/2821": "71b745209f370a45c34187bdff9068b49f93aecd109c3704185fb654fad96257",
+        "1328/2822": "f0d03b64b1314d9fe4d953394993d94e6703b3cbdb9e0a6d791c92700c65ad4e",
+        "1329/2816": "f7e34723fc2604f3f872077ff8446aa52796d43808f24b80472135762607d689",
+        "1329/2817": "5e8ad219cfe52be686461ace206b8dfa829112d482c9bbadfc8a6109f00ba5ba",
+        "1329/2818": "bfc70007babf7532ec11cdbe49b44fe5742b83cb4f619b08fb95d1e4910fbef7",
+        "1329/2819": "4a718b61d7c37c9dd39a69e4c47af834008abd6cb8b90e226c6dab64cffae7fe",
+        "1329/2820": "4da6fe4a2f3b3acbdd84446102dc2f61d85ba44bff4b2c3f116029754ca608a7",
+        "1329/2821": "558a19a5014d5e8baa90117c945bcfa930b6a248a19d7ba2154f5b567a59372d",
+        "1329/2822": "d0d3a6f81e1713c4bf9493fb014073616923d5a9eade93537fc0d2092959bc92",
+        "1330/2816": "ab830d81a44403c16158d09a7fe0d3b02c0e4ce94a71564b276bb6947311c3b5",
+        "1330/2817": "851b4acad0b917f171831dda5c6f0148915a0b0aa3687ab57ca942c5c76f3d8d",
+        "1330/2818": "9737a5fb630e4ddfd072cbd0914c0c78302013e6aab68663f54696a4508ab340",
+        "1330/2819": "c069be37a4275af1968fd3747af4615bcf6c07e4e901fc5ccfc8a4eb30819ecd",
+        "1330/2820": "3ff28f03a0e4301d944eda14286d4fec6e981fae48ec5928256f30cf75e18605",
+        "1330/2821": "915ccd756a3e6958093e15113ee47757128340eb3072f6452437b020ab8f2121",
+        "1330/2822": "d196b9826b53dcf566ab8df97e7a50fa1cc467c9d1d0b98b44c81182cb0b776f",
+        "1331/2816": "44639d12359a032207035d66e92a9d53f5fd0e088d1a5a4c903696eafed468b3",
+        "1331/2817": "e6fc1cdf165ba1a73efb39d10963e7454136a52f0dab4063ba35db50e8a0fc85",
+        "1331/2818": "df24be0c0343f62d3e610281fea6f44512761c36892f1d168fae05d1d4f788e9",
+        "1331/2819": "d6deef0f2cf4c1994ca59033eab00ebaba3df1944837ba5c4021fe723b9bf723",
+        "1331/2820": "19ed950d28da8392bad2a3f5b112d161b94546165478899a58b6de4fd50a8146",
+        "1331/2821": "1ea74fa01565b4d620bdbb34da72f4cbea24289301ae09a90cc5c5dfe71bc51f",
+        "1331/2822": "f76792a0151fecd4010f55d227d0c7ce6dea8e8d76d622d672aff0babe4d8ea0"
+      }
+    }
+  },
+  "own": {
+    "license": "MIT, made for this project without input pictures",
+    "changes": "Computed in Python or rendered in Blender",
+    "files": [
+      {
+        "file": "textures/brass-colour.jpg",
+        "sha256": "ef26516c1cb4ba8a20978431699ac55d04fcef8a32e7a97d0a7f5920b0e54397"
+      },
+      {
+        "file": "textures/brass-normal.jpg",
+        "sha256": "b91a61baf5c50340e49880f2d7b61ecdb4e4736c0b33fde6dba59b005a14e051"
+      },
+      {
+        "file": "textures/brass-orm.jpg",
+        "sha256": "904dee74efdb79dc21d261156bc1e54258047c3811fe41720d46c55589e73bd5"
+      },
+      {
+        "file": "textures/branch-colour.png",
+        "sha256": "86451a39d0f42feb94d9d53a6ecb788f0673b1680106cc878b32ea0e19757446"
+      },
+      {
+        "file": "textures/leaf-colour.png",
+        "sha256": "b8d5f087aec76bb9093cb08bb91e1817cc23bb67a55ffb2042f5a5bf9c9c5dfb"
+      },
+      {
+        "file": "textures/lantern-glow.png",
+        "sha256": "3cf2a4a5a2b51b7d7acc86c45d19389eac107a8f8de96b2457a2dd08f5ffab13"
+      },
+      {
+        "file": "textures/conifer-colour.png",
+        "sha256": "39af4512de3d812650d764c0856a0e43b2d48c572935eb4fba917367ad31bb94"
+      },
+      {
+        "file": "textures/conifer-normal.jpg",
+        "sha256": "0d119272e2341ec300da1aac111b9fe97977c4421c81257d23c9bc19a1344736"
+      }
+    ]
+  }
+}

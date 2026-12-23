@@ -16,7 +16,7 @@ Each choice is one value in a row of [raster.hpp](../examples/starter/template/r
 
 F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
 
-**What does High cost?** At 1920 × 1080 on an RTX 4090, [Meridian](../examples/meridian/README.md#compare-the-tiers) took 1.85 ms median through submission on Windows and 2.00 ms in Chromium. First draws took 62.1 and 30 ms. The level uses 94 m reach. A new game's cost depends on its content. Individual GPU figures below are indicative D3D12 measurements at 1672 × 941 on that card. Workloads differ, so do not sum them.
+**What does High cost?** At 1920 × 1080 on an RTX 4090, [Meridian](../examples/meridian/README.md#compare-the-tiers) took 2.35 ms median through submission on Windows and 2.4 ms in Chromium. First draws took 68 and 55 ms. The level uses 94 m reach. A new game's cost depends on its content. Individual GPU figures below are indicative D3D12 measurements at 1672 × 941 on that card. Workloads differ, so do not sum them.
 
 ## Choose a capability
 

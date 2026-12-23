@@ -26,6 +26,7 @@ endif()
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_BUILD_TEXT ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
@@ -62,9 +63,46 @@ if(GAME_SURFACES)
     endif()
     target_compile_definitions(game-surfaces INTERFACE SHIFT_SURFACES=1)
 endif()
+
+# The HUD font travels inside the player, so there is no second download to wait for.
+set(font "${CMAKE_CURRENT_SOURCE_DIR}/fonts/NightShift-SemiBold.ttf")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${font}")
+file(READ "${font}" face HEX)
+string(REGEX REPLACE "(..)" "0x\\1," face "${face}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/font/night-shift-font.inc" CONTENT "${face}\n")
+target_include_directories(game-surfaces INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/font")
+target_compile_definitions(game-surfaces INTERFACE SHIFT_FONT=1)
+
+# The clerk, Tally and the counter props come from Blender scripts in author/. Set
+# BLENDER in the environment, or GAME_MODELS to a folder that author/build.mjs made.
+set(GAME_MODELS "" CACHE PATH "Folder with night-shift.pack and clerk.rig. Empty builds them with Blender")
+find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+if(GAME_MODELS)
+    cmake_path(ABSOLUTE_PATH GAME_MODELS OUTPUT_VARIABLE models)
+    foreach(file night-shift.pack clerk.rig)
+        if(NOT EXISTS "${models}/${file}")
+            message(FATAL_ERROR "Missing ${models}/${file}. Run: node examples/game/author/build.mjs --out <folder>")
+        endif()
+    endforeach()
+else()
+    set(models "${CMAKE_CURRENT_BINARY_DIR}/models")
+    file(GLOB model_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/art/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/art/*.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/author/*.py" "${CMAKE_CURRENT_SOURCE_DIR}/author/build.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/author/salute.json" "${CMAKE_CURRENT_SOURCE_DIR}/author/cloth.bin")
+    # These two are tools. They edit the clerk's actions and make the pictures in art/.
+    list(REMOVE_ITEM model_sources "${CMAKE_CURRENT_SOURCE_DIR}/author/rig.py" "${CMAKE_CURRENT_SOURCE_DIR}/author/textures.py")
+    add_custom_command(OUTPUT "${models}/night-shift.pack" "${models}/clerk.rig"
+        COMMAND "${GAME_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/author/build.mjs" --out "${models}"
+        DEPENDS ${model_sources}
+        COMMENT "Modelling the clerk and the counter props in Blender"
+        VERBATIM)
+endif()
+set(model_files "${models}/night-shift.pack" "${models}/clerk.rig")
+add_custom_target(game-models DEPENDS ${model_files})
+
 add_executable(game main.cpp)
+add_dependencies(game game-models)
 target_link_libraries(game PRIVATE game-surfaces)
-target_link_libraries(game PRIVATE engine::render engine::animation engine::assets engine::device)
+target_link_libraries(game PRIVATE engine::render engine::animation engine::assets engine::text engine::device)
 target_compile_features(game PRIVATE cxx_std_23)
 set_target_properties(game PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${player}"
@@ -76,9 +114,11 @@ engine_stage_forward(game)
 engine_stage_pipeline(game)
 engine_stage_photometric(game)
 engine_stage_page_filters(game)
+engine_stage_reflections(game)
+engine_stage_ambient_occlusion(game)
+engine_stage_hud(game)
 
 if(EMSCRIPTEN)
-    find_program(GAME_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
     set(web_pack "${STATION_PACK}")
     if(GAME_SURFACES AND GAME_BAKE_WEB_SURFACES)
         set(bake "${CMAKE_CURRENT_SOURCE_DIR}/bake-surfaces.mjs")
@@ -94,16 +134,41 @@ if(EMSCRIPTEN)
         add_custom_target(web-station DEPENDS "${web_pack}")
         add_dependencies(game web-station)
     endif()
-    # Classic script with a global Module, as in the engine studio, so the page
-    # installs Module.preinitializedWebGPUDevice before the runtime starts.
+    # The page downloads copies with fewer digits. See slim.mjs.
+    set(slim "${CMAKE_CURRENT_SOURCE_DIR}/slim.mjs")
+    set(web_files)
+    foreach(source "${web_pack}" "${models}/night-shift.pack" "${models}/clerk.rig")
+        get_filename_component(kind "${source}" EXT)
+        list(LENGTH web_files number)
+        set(small "${CMAKE_CURRENT_BINARY_DIR}/web-${number}${kind}")
+        add_custom_command(OUTPUT "${small}"
+            COMMAND "${GAME_NODE}" "${slim}" "${source}" "${small}"
+            DEPENDS "${source}" "${slim}" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs"
+            COMMENT "Preparing web file ${number}"
+            VERBATIM)
+        list(APPEND web_files "${small}")
+    endforeach()
+    list(GET web_files 0 web_station)
+    list(GET web_files 1 web_props)
+    list(GET web_files 2 web_clerk)
+    add_custom_target(web-files DEPENDS ${web_files})
+    add_dependencies(game web-files)
+    # Automatic resolution of Tidal Relay, with the frame check of the starter. Both become
+    # exports of game.js.
+    set(pace "${RAYSYNAPSE_ROOT}/examples/orbit/pace.mjs")
+    set(support "${RAYSYNAPSE_ROOT}/examples/starter/template/host/web/support.js")
     set_target_properties(game PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF)
-    target_link_options(game PRIVATE
+    target_link_options(game PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createNightShift
+        "SHELL:--extern-post-js \"${pace}\""
+        "SHELL:--extern-post-js \"${support}\""
         -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 --no-entry
         -sEXPORTED_RUNTIME_METHODS=UTF8ToString
-        "SHELL:--preload-file \"${web_pack}@/night-line.pack\"")
-    set_property(TARGET game APPEND PROPERTY LINK_DEPENDS "${web_pack}")
+        "SHELL:--preload-file \"${web_station}@/night-line.pack\""
+        "SHELL:--preload-file \"${web_props}@/night-shift.pack\""
+        "SHELL:--preload-file \"${web_clerk}@/clerk.rig\"")
+    set_property(TARGET game APPEND PROPERTY LINK_DEPENDS ${web_files})
     set_property(TARGET game APPEND PROPERTY LINK_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs")
+        "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${slim}" "${CMAKE_CURRENT_SOURCE_DIR}/station.mjs" "${pace}" "${support}")
     add_custom_command(TARGET game POST_BUILD
         COMMAND "${GAME_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/compress.mjs" "${player}/game.data"
         VERBATIM)
@@ -127,7 +192,14 @@ else()
         DEPENDS "${STATION_PACK}"
         COMMENT "Staging the Night Line station pack"
         VERBATIM)
-    add_custom_target(game-pack DEPENDS "${staged_pack}")
+    set(staged_models "${player}/night-shift.pack" "${player}/clerk.rig")
+    add_custom_command(OUTPUT ${staged_models}
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${player}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${model_files} "${player}"
+        DEPENDS ${model_files}
+        COMMENT "Staging the Night Shift models"
+        VERBATIM)
+    add_custom_target(game-pack DEPENDS "${staged_pack}" ${staged_models})
     add_dependencies(game game-pack)
 endif()
 
@@ -136,13 +208,14 @@ endif()
 if(WIN32 AND NOT EMSCRIPTEN)
     enable_testing()
     add_executable(game-play-tests play-tests.cpp)
+    add_dependencies(game-play-tests game-models)
     target_link_libraries(game-play-tests PRIVATE game-surfaces)
     target_link_libraries(game-play-tests PRIVATE
-        engine::render engine::animation engine::assets engine::device user32)
+        engine::render engine::animation engine::assets engine::text engine::device user32)
     target_compile_features(game-play-tests PRIVATE cxx_std_23)
     target_compile_definitions(game-play-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     if(MSVC)
         target_compile_options(game-play-tests PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /EHsc)
     endif()
-    add_test(NAME game-play-tests COMMAND game-play-tests "${STATION_PACK}")
+    add_test(NAME game-play-tests COMMAND game-play-tests "${STATION_PACK}" "${models}")
 endif()

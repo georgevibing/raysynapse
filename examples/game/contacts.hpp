@@ -55,8 +55,8 @@ inline constexpr float bootOpacity = .7f, bodyOpacity = .42f;
 
 // Where the counter props stand, as (x, z) and yaw. These repeat
 // shift::layout, which is declared after this header is included.
-inline constexpr glm::vec2 tally{-.72f, .66f}, lever{.45f, .66f}, monitor{1.28f, .6f};
-inline constexpr float leverYaw = -.25f, monitorYaw = -.5f;
+inline constexpr glm::vec2 tally{.70f, .60f}, lever{.36f, .60f}, monitor{1.09f, .47f}, signal{-.27f, .55f};
+inline constexpr float leverYaw = -.10f, monitorYaw = -.34f;
 
 // Films are cut at these (x, z) limits, so none hangs over the counter edge or
 // runs through the skirting.
@@ -249,11 +249,11 @@ inline void lay(render::Geometry& out, const Patch& patch, const Area& area, flo
 [[nodiscard]] inline render::Geometry counterFilms() {
     render::Geometry g;
     const glm::vec4 shade{0, 0, 0, .62f};
-    lay(g, {.centre = tally, .feather = {.18f, .18f}, .color = {0, 0, 0, .8f}}, counterArea, counterHeight);
-    lay(g, {.centre = lever, .core = {.07f, .09f}, .feather = {.11f, .11f}, .yaw = leverYaw, .color = shade},
+    lay(g, {.centre = tally, .core = {.03f, .02f}, .feather = {.09f, .08f}, .color = shade}, counterArea, counterHeight);
+    lay(g, {.centre = lever, .core = {.16f, .07f}, .feather = {.10f, .09f}, .yaw = leverYaw, .color = shade},
         counterArea, counterHeight);
-    lay(g,
-        {.centre = monitor, .core = {.2f, .07f}, .feather = {.13f, .13f}, .yaw = monitorYaw, .color = shade},
+    lay(g, {.centre = signal, .core = {.04f, .04f}, .feather = {.11f, .10f}, .color = shade}, counterArea, counterHeight);
+    lay(g, {.centre = monitor, .core = {.2f, .13f}, .feather = {.13f, .12f}, .yaw = monitorYaw, .color = shade},
         counterArea, counterHeight);
     return g;
 }

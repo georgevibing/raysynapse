@@ -71,6 +71,7 @@ enum Press : unsigned {
     pressKeep = 1u << 16,
     pressGrade = 1u << 17,
     pressLayers = 1u << 18,
+    pressHelp = 1u << 19, // The browser page shows its own list.
 };
 constexpr unsigned scaleMask = pressLow | pressNative | pressHigh | pressStartup;
 
@@ -101,6 +102,7 @@ shift::Input makeInput(float forward, float right, float up, float yaw, float pi
     input.keep = (buttons & pressKeep) != 0;
     input.grade = (buttons & pressGrade) != 0;
     input.layers = (buttons & pressLayers) != 0;
+    input.help = (buttons & pressHelp) != 0;
     if (buttons & pressLow)
         input.resolution = shift::Resolution::low;
     else if (buttons & pressNative)
@@ -119,34 +121,37 @@ float clampStep(double seconds) {
 }
 
 // Deterministic smoke input, shared by native and browser runs. Frame 0 shows
-// the untouched start view. The autopilot then plays the shift with ordinary
+// the untouched start view. The first second walks up to the counter and looks
+// over it through the zoom. The autopilot then plays the shift with ordinary
 // look and E input. F, V and T each switch on and back off at fixed frames, so
 // a shorter run is a prefix of a longer one. All three are off again before the
-// win near frame 110, which leaves the last message and final view to the game.
+// win near frame 175, which leaves the last message and final view to the game.
+constexpr unsigned counterFrames = 57, splitOpen = 90, splitClose = 126;
 shift::Input scripted(const shift::Game& game, unsigned frame, bool ticketRun = false) {
     if (frame == 0)
         return {};
-    // Spend the first 60 ticks following a real parcel. Preserve the counter
-    // switch at 36 and the original win deadline, then rejoin the ordinary run.
-    if (ticketRun && frame < 60) {
+    // Follow a real parcel instead, then rejoin the ordinary run in time for the win.
+    if (ticketRun && frame < counterFrames) {
         shift::Input in;
         in.spawn = frame == 1;
         in.pitch = frame >= 9 && frame < 32 ? -.03f : 0.f;
         in.zoom = frame >= 34;
         in.flashlight = frame == 12 || frame == 28;
-        in.split = frame == 36;
+        return in;
+    }
+    if (frame < counterFrames) {
+        auto in = game.steer({.36f, 1.90f}, {.455f, 1.325f, .60f});
+        in.zoom = frame >= 22;
+        in.flashlight = frame == 8 || frame == 24;
         return in;
     }
     auto input = game.autopilot();
-    if (ticketRun && frame == 60)
-        input.pitch = .69f;
-    input.flashlight = frame == 8 || frame == 24;
-    input.split = frame == 36 || frame == 72;
-    input.weather = frame == 76 || frame == 100;
+    input.split = frame == splitOpen || frame == splitClose;
+    input.weather = frame == 130 || frame == 154;
     // Longer takes visit the clerk, then turn to see the last sleeper depart.
     input.portrait = frame == 180 || frame == 282;
     if (frame >= 283 && frame < 343) {
-        const auto lever = shift::layout::lever - shift::layout::start;
+        const auto lever = shift::layout::lever - game.eye();
         input.yaw = (pi - std::atan2(lever.x, -lever.z)) / 60;
         input.pitch = .005f;
     }
@@ -201,12 +206,14 @@ struct Display {
     bool localShadows = false;
     gpu::PageFilter shadowFilter = gpu::PageFilter::soft;
     bool emitterFilter = true, activeOnly = false;
+    bool mirror = true; // The floor mirrors the hall. Without it the floor shows the room bake.
+    bool simple = false; // The lighter look that the page picks on a slow device.
 };
 class Session {
   public:
-    Session(const fs::path& pack, const gpu::Config& config, float scale, Display display,
+    Session(const fs::path& pack, const fs::path& models, const gpu::Config& config, float scale, Display display,
             [[maybe_unused]] bool gpuProbe = false)
-        : game_(pack, display.varnish), width_(config.width), height_(config.height), scale_(scale), startupScale_(scale),
+        : game_(pack, models, display.varnish), width_(config.width), height_(config.height), scale_(scale), startupScale_(scale),
           ticketRun_(display.ticketRun) {
         game_.showVolumes(display.volumes);
         if (!display.pipeline) {
@@ -227,13 +234,22 @@ class Session {
 #if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
         quality.benchmark = gpuProbe;
 #endif
+        // The polished floor mirrors the hall. Contact shade needs the soft page filter.
+        quality.screenReflections = display.mirror;
+        if (display.mirror)
+            quality.reflectionPlanes = shift::Game::mirrors;
+        // Smooth edges. The scene draws at two thirds of the image and earlier frames fill in the
+        // rest. A full-size scene cannot be rebuilt together with a mirror, and four samples per
+        // pixel do not fit in memory at 3840 x 2160. Game::detail gives the pixels back.
+        quality.temporalScale = gpu::TemporalScale::percent67;
+        quality.ambientOcclusion = quality.pageFilter == gpu::PageFilter::soft;
         engine::materials::Environment atlas;
         if (display.probes) {
             atlas = night_probe::bake();
             quality.environment = &atlas;
         }
         game_.configureLighting(display.probes, display.lens, display.layers, display.localShadows,
-                                display.emitterFilter);
+                                display.emitterFilter, quality.screenReflections, quality.ambientOcclusion);
         if (display.grade && !game_.setGrade(*display.grade))
             throw std::invalid_argument("Invalid colour grade. See night-shift.exe --help for ranges");
         if (display.activeOnly)
@@ -245,6 +261,7 @@ class Session {
             game_.prepareSmallViews();
 #endif
         pipeline_ = std::make_unique<gpu::Pipeline>(game_.scene(), config, quality);
+        simplify(display.simple);
     }
     const char* renderer() const { return pipeline_ ? "pipeline" : "forward"; }
 #if defined(ENGINE_STUDIO_BENCHMARK) && !defined(__EMSCRIPTEN__)
@@ -296,7 +313,7 @@ class Session {
             index -= warmupFrames;
         auto input = scripted(game_, index, ticketRun_);
         if (switchScale && input.split)
-            input.resolution = index == 36 ? shift::Resolution::low : shift::Resolution::native;
+            input.resolution = index == splitOpen ? shift::Resolution::low : shift::Resolution::native;
         return frame(input, smokeStep, width, height);
     }
     [[nodiscard]] std::string adapter() const { return pipeline_ ? pipeline_->adapter() : device_->adapter(); }
@@ -325,12 +342,36 @@ class Session {
     // Resident local shadow pages after the last view. Zero with the option off.
     [[nodiscard]] unsigned shadowPages() const { return pipeline_ ? pipeline_->shadowStats().pages : 0; }
     [[nodiscard]] bool emitterFilter() const { return game_.emitterFilter(); }
+    void simplify(bool enabled) {
+        if (!pipeline_ || game_.simple() == enabled)
+            return;
+        game_.simplify(enabled);
+        pipeline_->selectViews(game_.views());
+    }
+    [[nodiscard]] const char* shade() const { return game_.shade(); }
+    [[nodiscard]] const char* floorTechnique() const { return game_.floorTechnique(); }
     bool toggleGrade() { return game_.toggleGrade(); }
     [[nodiscard]] bool splitReady() const { return pipeline_ && game_.splitReady(); }
     [[nodiscard]] double targetBytes(unsigned index) const { return game_.targetBytes(index); }
     [[nodiscard]] unsigned layoutChanges() const { return game_.layoutChanges(); }
     [[nodiscard]] unsigned viewWidth() const { return game_.viewWidth(); }
     [[nodiscard]] unsigned viewHeight() const { return game_.viewHeight(); }
+    // How the last main view smoothed its edges, and the size its scene was drawn at.
+    [[nodiscard]] const gpu::TemporalState& smoothing() const { return game_.smoothing(); }
+    [[nodiscard]] const char* smoothingName() const {
+        if (!pipeline_)
+            return "off";
+        switch (smoothing().technique) {
+        case gpu::TemporalTechnique::supersampled:
+            return "supersampled";
+        case gpu::TemporalTechnique::shared:
+            return "shared";
+        case gpu::TemporalTechnique::stock:
+            return "stock";
+        default:
+            return "off";
+        }
+    }
     [[nodiscard]] float zoom() const { return game_.zoom(); }
     [[nodiscard]] bool frozen() const { return game_.status().frozen; }
     [[nodiscard]] bool counting() const { return game_.counting(); }
@@ -357,9 +398,10 @@ class Session {
     // an odd half-window alone does not mean that a resource limit was hit.
     [[nodiscard]] std::optional<double> limitedScale() const {
         const unsigned mainWidth = game_.status().split && width_ >= 64 ? width_ / 2 : width_;
-        if (!viewWidth() || !viewHeight() ||
-            (viewWidth() == std::round(mainWidth * double(scale_)) &&
-             viewHeight() == std::round(height_ * double(scale_))))
+        const auto asked = [&](unsigned shown, unsigned size) {
+            return std::abs(shown - size * double(scale_)) <= 1 + size * .001;
+        };
+        if (!viewWidth() || !viewHeight() || (asked(viewWidth(), mainWidth) && asked(viewHeight(), height_)))
             return {};
         return std::sqrt((double(viewWidth()) * viewHeight()) / (double(mainWidth) * height_));
     }
@@ -368,6 +410,7 @@ class Session {
 #endif
 
   private:
+
     shift::Game game_;
     std::unique_ptr<gpu::Device> device_;
     std::unique_ptr<gpu::Pipeline> pipeline_;
@@ -423,7 +466,7 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
         if (!host::fs::exists(pack))
             throw std::runtime_error("The page is missing night-line.pack. Rebuild with -DSTATION_PACK");
         session = std::make_unique<host::Session>(
-            pack, host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
+            pack, "/", host::makeConfig(width, height, "/shaders", nullptr, true, false), renderScale,
             host::Display{.pipeline = bool(flags & 1), .probes = !(flags & 2), .lens = bool(flags & 4),
                           .volumes = bool(flags & 8), .varnish = bool(flags & 16), .ticketRun = bool(flags & 32),
                           .layers = bool(flags & 64),
@@ -431,7 +474,7 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, double scale
                           .shadowFilter = flags & 512   ? engine::gpu::PageFilter::hard
                                           : flags & 256 ? engine::gpu::PageFilter::compact
                                                         : engine::gpu::PageFilter::soft,
-                          .emitterFilter = !(flags & 1024)});
+                          .emitterFilter = !(flags & 1024), .mirror = !(flags & 2048), .simple = bool(flags & 4096)});
         adapterText = session->adapter();
         for (const auto& note : session->notes())
             notesText += (notesText.empty() ? "" : "\n") + note;
@@ -466,6 +509,19 @@ EMSCRIPTEN_KEEPALIVE unsigned gameShadowPages() { return session ? session->shad
 EMSCRIPTEN_KEEPALIVE int gameGradeEnabled() { return session && session->gradeEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameLayers() { return session && session->layersEnabled(); }
 EMSCRIPTEN_KEEPALIVE int gameEmitterFilter() { return session && session->emitterFilter(); }
+// The page picks the lighter look on a slow device. gameFloor names what the floor shows and
+// gameShade how finely contact shade is sampled.
+EMSCRIPTEN_KEEPALIVE void gameSimplify(int enabled) {
+    if (session)
+        session->simplify(enabled != 0);
+}
+EMSCRIPTEN_KEEPALIVE const char* gameShade() { return session ? session->shade() : "off"; }
+EMSCRIPTEN_KEEPALIVE const char* gameFloor() { return session ? session->floorTechnique() : "off"; }
+// How edges are smoothed, and how wide or high the scene behind the main view is.
+EMSCRIPTEN_KEEPALIVE const char* gameSmoothing() { return session ? session->smoothingName() : "off"; }
+EMSCRIPTEN_KEEPALIVE unsigned gameSceneSize(int high) {
+    return !session ? 0 : high ? session->smoothing().height : session->smoothing().width;
+}
 EMSCRIPTEN_KEEPALIVE int gameToggleGrade() { return session && session->toggleGrade(); }
 EMSCRIPTEN_KEEPALIVE int gameSplitReady() { return session && session->splitReady(); }
 EMSCRIPTEN_KEEPALIVE double gameTargetBytes(unsigned index) {
@@ -551,6 +607,7 @@ enum Scan : unsigned {
     scanD = 0x20,
     scanF = 0x21,
     scanG = 0x22,
+    scanH = 0x23,
     scanJ = 0x24,
     scanK = 0x25,
     scanBacktick = 0x29,
@@ -592,6 +649,8 @@ unsigned edgeFor(unsigned code) {
         return pressPortrait;
     case scanP:
         return pressFreeze;
+    case scanH:
+        return pressHelp;
     case scanG:
         return pressStats;
     case scanI:
@@ -674,6 +733,10 @@ Options
   --low-power      Prefer a low-power GPU. Check the printed adapter name
   --forward        Simple forward rendering (default)
   --no-probes      Disable the room bake with --pipeline
+  --no-mirror      Reflect the room bake in the floor instead of the live hall
+                   with --pipeline. Faster on a small graphics card
+  --simple         Draw the lighter look that the browser page picks on a slow
+                   device, with --pipeline
   --varnish        Give the printed ink on spawned tickets a glossy finish
   --lines          Show debug bounds, axes and Tally’s lantern
   --lens           Focus falloff and shutter blur with --pipeline
@@ -695,7 +758,7 @@ Options
   --measure        Warm up, restart at tick 191 and report per-frame samples
                    Defaults to 912 frames. Use --smoke N for a shorter prefix
   --ticket-run     Start a smoke run looking at a parcel. Pair with --varnish to compare
-  --measure-switch Run --measure with V+1 at tick 36 and V+2 at tick 72
+  --measure-switch Run --measure with V+1 at tick 90 and V+2 at tick 126
   --gpu-probe      Serialize Pipeline timestamps with --measure (GAME_GPU_PROBE build)
   --capture FILE   Save the last smoke frame as PNG. Uses --smoke 120 if absent
   --visible        Show the window during --smoke. Cannot be combined with --capture
@@ -704,7 +767,7 @@ Options
 
 Controls
   WASD move, mouse or arrow keys look, Space up, Q down
-  E interact, F flashlight, N spawn, X remove, backtick fly, C face the clerk or return
+  E interact, H all keys, F flashlight, N spawn, X remove, backtick fly, C face the clerk or return
   R reset, V overhead counter camera, T evening dust
   P freeze and fly or resume, G camera counts and storage
   K keep or release the spare camera layout with --pipeline
@@ -777,6 +840,10 @@ Options parse(const std::vector<std::wstring>& args) {
                 arg == L"--hard-shadows" ? gpu::PageFilter::hard : gpu::PageFilter::compact;
         } else if (arg == L"--no-probes")
             options.display.probes = false;
+        else if (arg == L"--no-mirror")
+            options.display.mirror = false;
+        else if (arg == L"--simple")
+            options.display.simple = true;
         else if (arg == L"--pack")
             options.pack = fs::path(next());
         else if (arg == L"--capture")
@@ -868,8 +935,10 @@ Options parse(const std::vector<std::wstring>& args) {
     if (!options.display.pipeline && options.display.grade)
         throw std::invalid_argument("Add --pipeline to apply a colour grade");
     if (!options.display.pipeline &&
-        (!options.display.probes || options.display.lens || options.display.localShadows))
-        throw std::invalid_argument("Add --pipeline to select --lens, a shadow option or --no-probes");
+        (!options.display.probes || !options.display.mirror || options.display.simple || options.display.lens ||
+         options.display.localShadows))
+        throw std::invalid_argument(
+            "Add --pipeline to select --lens, a shadow option, --no-probes, --no-mirror or --simple");
     return options;
 }
 
@@ -1138,13 +1207,13 @@ class FrameWait {
 };
 
 struct Paths {
-    fs::path pack, shaders;
+    fs::path pack, shaders, models;
 };
 
 Paths locate(const Options& options) {
     const auto directory = executableDirectory();
     Paths paths{options.pack.empty() ? directory / "night-line.pack" : fs::absolute(options.pack),
-                directory / "shaders"};
+                directory / "shaders", directory};
     if (!fs::is_regular_file(paths.pack))
         throw std::runtime_error(
             "Missing station pack " + text(paths.pack) +
@@ -1206,7 +1275,7 @@ int runSmoke(const Options& options) {
     double cpu = 0;
     auto scaleReport = scaleText(options.scale);
     {
-        Session session(paths.pack,
+        Session session(paths.pack, paths.models,
                         makeConfig(options.width, options.height, paths.shaders, window.handle, options.vsync,
                                    options.debug, options.lowPower),
                         options.scale, options.display, options.gpuProbe);
@@ -1248,6 +1317,10 @@ int runSmoke(const Options& options) {
         }
         if (options.display.layers)
             std::cout << "Layers " << int(session.layersEnabled()) << '\n';
+        if (options.display.pipeline)
+            std::cout << "Floor " << session.floorTechnique() << "\nShade " << session.shade() << "\nSmoothing "
+                      << session.smoothingName() << ' '
+                      << session.smoothing().width << 'x' << session.smoothing().height << '\n';
         samples.write(std::cout);
         if (const auto effective = session.limitedScale())
             scaleReport = std::format(" | scale {} (effective {:.5g}, main {}x{})", session.scale(),
@@ -1338,7 +1411,7 @@ class Player {
     void build(unsigned width, unsigned height) {
         session_.reset();
         session_ = std::make_unique<Session>(
-            paths_.pack,
+            paths_.pack, paths_.models,
             makeConfig(width, height, paths_.shaders, window_.handle, options_.vsync, options_.debug, options_.lowPower),
             options_.scale, options_.display);
         const auto name = session_->adapter();

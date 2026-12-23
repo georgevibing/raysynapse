@@ -2,6 +2,42 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rebuild the three demo games
+
+23 December 2026 · D3D12 and WebGPU · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12 · no change under `engine/`
+
+**Outcome.** [Meridian](../examples/meridian/README.md), [Night Shift](night-shift.md) and [Tidal Relay](../examples/orbit/README.md) have new models, materials, light and interactions. Rules, controls and options stayed. All of it uses the public API.
+
+**Before.** Characters and props were joined basic shapes with plain colours. Outlines in Night Shift were stepped on both players, because a view with one sample and a mirrored plane fell back to the older filter.
+
+**Change.** Blender scripts in each example make the models. Textures are CC0 scans, pictures generated for the project or drawn by scripts, all listed in a `sources.json`. Night Shift draws 67% of a larger image and rebuilds the rest. The clerk's coat carries folds from a stored cloth simulation. Night Shift and Tidal Relay choose their resolution from measured frame times in the browser.
+
+**Download.** Meridian 15.1 MB, was 5.2. Night Shift 24.5 MB, was 16.3. Tidal Relay 6.2 MB.
+
+**Cost.** GPU milliseconds on Direct3D 12, alone on the card.
+
+| View | Size | Before | Now |
+|---|---|---:|---:|
+| Night Shift, counter | 1920 × 1080 | 2.29 | 6.65 |
+| Night Shift, split view | 1920 × 1080 | 2.65 | 7.12 |
+| Night Shift, setting for slow devices, counter | 1905 × 1076 | | 1.84 |
+| Night Shift, counter, monitor drawn every frame | 3840 × 2160 | 6.12 | 8.45 |
+| Night Shift, split view, monitor drawn every frame | 3840 × 2160 | 6.91 | 8.92 |
+| Meridian High, terrace | 3840 × 2160 | 4.28 | 3.49 |
+| Meridian High, hall with the lens lit | 3840 × 2160 | 4.23 | 5.38 |
+
+In the browser at 1920 × 1080 the counter takes 6.09 ms and 1.52 ms with the setting for slow devices.
+
+Contact shade and screen reflections take 4.5 to 5 of the 7 ms in Night Shift at 1920 × 1080. All 23 lamps, materials and glass take 0.62. From the third step the browser page draws neither and limits the image to 1920 × 1080. The setting starts with one visible change of about 4% in brightness.
+
+**A lighting change every frame restarts the history.** Meridian eased sun and exposure in its hall and showed stepped edges there, while the state still said `supersampled`. `Effects::continuousLighting` fixed it: hard steps on edges fell from 0.32 to 0.12 of the outline pixels, and from 0.34 to 0.10 with the lens lit.
+
+**Repeat timings alone.** Four of six browser circuits of Meridian had frames of 0.7 to 1.2 seconds while builds and other tests kept the PC busy, at different places of the scripted route in each run. Six repeats alone had none over 23 ms, and the game created no shader, pipeline or texture after frame 21.
+
+**Linux build.** Night Shift's models build in 76 s on four cores under Linux. Their bytes differ from the Windows build by rounding. Both README frames differ by at most three codes.
+
+**Not checked.** Safari, Apple and integrated GPUs, HDR displays.
+
 ## Find a pixel's lamps with less work
 
 23 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

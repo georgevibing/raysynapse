@@ -16,7 +16,7 @@ const plays = [
   ['night-shift/?pipeline', 'media/night-shift-salute.png', 'A clockwork clerk salutes in a station hall as a night train leaves', 'Night Shift', 'Find the key. Clear the line. Catch the 23:07.', 'A game'],
   ['last-coal/?hearth&amp;scatter&amp;refraction&amp;water&amp;shore', 'media/last-coal.webp', 'A wood fire in an iron bowl, reflected in water between cobbles', 'The Last Coal', 'Fire, smoke and wet stone.', 'Experimental'],
   ['viewer/', 'media/viewer.webp', 'A rangefinder camera in the model viewer', 'Model viewer', 'Drop in your own model.', 'A tool'],
-  ['tidal-relay/', 'media/tidal-relay.webp', 'A tug tows glowing buoys across a bright reef, seen from above', 'Tidal Relay', 'Tow the buoys home before the tide turns.', 'A game'],
+  ['tidal-relay/', 'media/tidal-relay.webp', 'A tug tows buoys past a lighthouse on a bright reef, seen from above', 'Tidal Relay', 'Tow the buoys home before the tide turns.', 'A game'],
 ];
 
 // Each word of the headline rises from behind its own baseline when the page opens.

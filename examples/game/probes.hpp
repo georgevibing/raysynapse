@@ -32,7 +32,8 @@ struct Lamp {
     float radius;
     vec3 glass; // The emissive colour of the visible shade.
 };
-inline constexpr vec3 pendant{4.9f, 2.1f, .62f}, opal{3.15f, 1.65f, .56f};
+// Brighter than the glass itself: polished brass needs lamps to mirror.
+inline constexpr vec3 pendant{15.f, 8.2f, 3.1f}, opal{11.f, 6.2f, 2.3f};
 inline constexpr std::array lamps{
     Lamp{{-4.8f, 3.87f, 1.08f}, .225f, pendant},  Lamp{{4.8f, 3.87f, 1.08f}, .225f, pendant},
     Lamp{{-1.64f, 3.91f, 1.08f}, .225f, pendant}, Lamp{{1.64f, 3.91f, 1.08f}, .225f, pendant},
@@ -75,25 +76,25 @@ inline constexpr std::array lamps{
 [[nodiscard]] inline vec3 pier(float u, float y, float middle) {
     const float x = std::abs(u - middle), h = std::abs(y - 2.84f);
     if (x < .12f && h < .54f)
-        return .9f * opal;
+        return .8f * opal;
     const float beyond = std::max(0.f, h - .5f);
-    return vec3(.34f, .18f, .062f) * std::exp(-3.f * (x * x + beyond * beyond));
+    return vec3(.62f, .34f, .12f) * std::exp(-3.f * (x * x + beyond * beyond));
 }
 
 [[nodiscard]] inline vec3 wall(vec3 p, vec3 d, int axis) {
     const bool front = axis == 2 && d.z < 0, rear = axis == 2 && !front;
     const vec3 normal = axis == 0 ? vec3(d.x < 0 ? 1 : -1, 0, 0) : vec3(0, 0, front ? 1 : -1);
-    vec3 paint(.065f, .15f, .145f); // Peacock tile and enamel.
+    vec3 paint(.022f, .070f, .064f); // Peacock tile and enamel.
     if (p.y < .7f)
-        paint = {.05f, .078f, .068f};
+        paint = {.020f, .045f, .038f};
     else if (p.y > 4.95f)
-        paint = {.42f, .23f, .075f};
+        paint = {.50f, .29f, .10f}; // Brass cornice.
     const vec3 lit = paint * received(p, normal);
     if (front) {
         // The glowing fanlight above the service window, dimmed by its ribs.
         const vec2 fan(p.x, p.y - 2.42f);
         if (fan.y > 0 && glm::dot(fan, fan) < 2.01f * 2.01f)
-            return vec3(.040f, .20f, .30f) + .3f * lit;
+            return vec3(.02f, .075f, .17f) + .3f * lit;
         return lit;
     }
     const float u = rear ? p.x : p.z;
@@ -110,10 +111,13 @@ inline constexpr std::array lamps{
     if (axis != 1)
         return wall(p, d, axis);
     if (d.y < 0)
-        return vec3(.08f, .138f, .184f) * received(p, {0, 1, 0});
-    vec3 roof = vec3(.074f, .106f, .16f) * received(p, {0, -1, 0});
+        { // Dark verde and grey marble in squares, dim enough to keep polished metal contrasty.
+        const bool dark = (int(std::floor(p.x / .62f)) + int(std::floor(p.z / .62f))) % 2 != 0;
+        return (dark ? vec3(.014f, .036f, .032f) : vec3(.105f, .100f, .092f)) * received(p, {0, 1, 0});
+    }
+    vec3 roof = vec3(.030f, .050f, .066f) * received(p, {0, -1, 0});
     if (p.z > 5.55f && p.z < 7.37f)
-        roof += vec3(.018f, .14f, .18f); // Skylights over the platform bay.
+        roof += vec3(.012f, .06f, .16f); // Skylights over the platform bay.
     return roof;
 }
 
@@ -148,10 +152,16 @@ inline constexpr std::array lamps{
         }
         leave = std::min(leave, std::max(a, b));
     }
+    // Inside the front wall, a warm row of bulbs under the sign.
+    if (axis == 2 && d.z < 0) {
+        const vec3 p = from + d * nearest;
+        if (std::abs(p.x) < 2.1f && std::abs(p.y - 2.55f) < .045f)
+            colour = vec3(6.5f, 3.6f, 1.35f);
+    }
     if (face >= 0 && enter <= leave) {
         vec3 normal(0);
         normal[face] = d[face] < 0 ? 1.f : -1.f;
-        const vec3 paint = face == 1 ? vec3(.52f, .30f, .11f) : vec3(.20f, .085f, .036f); // Brass on walnut.
+        const vec3 paint = face == 1 ? vec3(.115f, .044f, .019f) : vec3(.020f, .055f, .050f); // Walnut on enamel.
         nearest = enter;
         colour = paint * received(from + d * enter, normal);
     }
@@ -171,10 +181,9 @@ inline constexpr std::array lamps{
 }
 } // namespace detail
 
-// A 128 x 96 RGBA16F atlas, 96 KiB. The smallest tile keeps startup short. The
-// hall's brass and enamel are rough enough to hide its resolution.
+// A 256 x 192 RGBA16F atlas, 384 KiB. Polished brass shows lamps and windows in it.
 [[nodiscard]] inline engine::materials::Environment bake() {
-    return engine::materials::captureEnvironment(detail::centre, detail::radiance, 128, 64, 32, 32);
+    return engine::materials::captureEnvironment(detail::centre, detail::radiance, 256, 128, 64, 48);
 }
 
 // The fade ends at the outer face of the hall, before the open platform. The

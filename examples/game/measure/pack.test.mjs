@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 import {strict as assert} from "node:assert"
+import {createHash} from "node:crypto"
 import {mkdtempSync, readFileSync, rmdirSync, unlinkSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
+import {gzipSync} from "node:zlib"
 import {writePack} from "../../../engine/assets/pack.mjs"
 import {bakeSurfaces} from "../bake-surfaces.mjs"
+import {slim, sort} from "../slim.mjs"
+import {decodePackage} from "../station.mjs"
 
 const palette = readFileSync(new URL("../surfaces.bin", import.meta.url))
 
@@ -58,4 +62,40 @@ test("shared inputs survive, malformed staging inputs fail", t => {
     assert.throws(() => bakeSurfaces(Buffer.concat([source, Buffer.alloc(4)]), palette), /Unexpected/)
     source[0] |= 0x80
     assert.throws(() => bakeSurfaces(source, palette), /SCENE001/)
+})
+
+test("the web copy rounds numbers and keeps the layout", t => {
+    const source = pack(t, false), result = slim(source)
+    assert.equal(result.length, source.length)
+    const changed = [...source.keys()].filter(i => source[i] !== result[i])
+    // The two pictures hold 77 and 33 in every byte. Everything else in this pack is exact already.
+    assert.equal(changed.length, 40)
+    assert.deepEqual([...new Set(changed.map(i => [source[i], result[i]].join()))].sort(), ["33,34", "77,78"])
+    assert.deepEqual(slim(result), result)
+    assert.throws(() => slim(source.subarray(0, -1)), /Truncated/)
+    assert.throws(() => slim(Buffer.concat([source, Buffer.alloc(4)])), /Unexpected/)
+})
+
+test("the page gets back the exact bytes of every pack", async t => {
+    const joined = Buffer.concat([pack(t, false), pack(t, true), Buffer.from("shaders follow the packs")])
+    const sorted = sort(joined), copy = data => data.buffer.slice(data.byteOffset, data.byteOffset + data.length)
+    assert.notDeepEqual(sorted.subarray(-joined.length), joined)
+    for (const data of [sorted, gzipSync(sorted)])
+        assert.deepEqual(Buffer.from(await decodePackage(copy(data))), joined)
+    assert.throws(() => sort(Buffer.from("no pack here")), /station pack/)
+    const broken = Buffer.from(sorted)
+    broken.writeUInt32LE(0x7fffffff, 16) // The record count of the first rule
+    await assert.rejects(decodePackage(copy(broken)), /rule/)
+    broken.writeUInt32LE(0x7fffffff, 8)
+    await assert.rejects(decodePackage(copy(broken)), /rules/)
+    await assert.rejects(decodePackage(copy(sorted.subarray(0, 40))), /rule/)
+})
+
+test("the stored cloth of the clerk belongs to the scripts beside it", () => {
+    const author = new URL("../author/", import.meta.url)
+    const sum = createHash("sha256") // As recipe() in coat.py counts it.
+    for (const file of ["cloth.py", "coat.py", "kit.py", "salute.json", "sleeve.py"])
+        sum.update(readFileSync(new URL(file, author), "utf8").replaceAll("\r\n", "\n"))
+    const line = readFileSync(new URL("cloth.bin", author)).subarray(0, 65).toString("latin1")
+    assert.equal(line, sum.digest("hex") + "\n", "Run node examples/game/author/build.mjs --out <folder> --cloth")
 })

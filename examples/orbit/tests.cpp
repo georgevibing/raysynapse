@@ -3,6 +3,8 @@
 #include "gardens.hpp"
 #include "reef.hpp"
 #include "rules.hpp"
+#include "wake.hpp"
+#include "water.hpp"
 
 #include <engine/render/gameplay.hpp>
 
@@ -10,9 +12,11 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <map>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -329,12 +333,77 @@ void flex() {
             "The live garden stream publishes the whole wing pair and markings after a page update");
 }
 
+// The moving surface: it answers a push, whips up foam, keeps its bounds and comes to rest.
+void water() {
+    Water still([](glm::vec2) { return false; });
+    still.step(1);
+    require(still.peak() == glm::vec2(0), "Water that nobody touches stays flat");
+    const auto run = [] {
+        Water pool([](glm::vec2 p) { return glm::length(p) < 2; });
+        for (int i = 0; i < 240; ++i) {
+            const glm::vec2 p(-8 + float(i) * .05f, 4);
+            pool.hull(p, {12, 0}, .6f, 1.5f, 4, 1.f / 60);
+            pool.splash({5, -5}, .8f, .4f, 1);
+            pool.ring({0, 5}, float(i) * .03f, .4f, .3f, 2, 1.f / 60);
+            pool.step(1.f / 60);
+        }
+        return pool;
+    };
+    auto a = run(), b = run();
+    const auto wild = a.peak();
+    require(wild.x > .02f && wild.x <= .34f && wild.y > .2f && wild.y <= 1.25f, "Waves and foam rise within their limits");
+    const auto first = a.mesh(), second = b.mesh();
+    require(first.size() == second.size() && std::memcmp(first.data(), second.data(), first.size_bytes()) == 0,
+            "Equal pushes give equal water");
+    for (const auto& v : first)
+        require(std::isfinite(v.position.y) && v.normal.y > 0 && v.color.r >= 0 && v.color.r <= 1 && v.color.g >= 0 && v.color.g <= 1,
+                "Every vertex of the surface stays valid");
+    require(a.surface({0, 0}) == 0, "Rock holds the water down");
+    a.hull({std::numeric_limits<float>::quiet_NaN(), 0}, {1, 1}, 1, 1, 1, .1f);
+    a.step(20);
+    const auto calm = a.peak();
+    require(calm.x < .01f && calm.y == 0, "The lagoon comes to rest");
+}
+
+// The ribbon behind the tug: hidden at rest, continuous under way, gone after its life.
+void wake() {
+    Wake trail;
+    const auto flat = [](glm::vec2) { return 0.f; };
+    const auto open = [](glm::vec2) { return 1.f; };
+    const auto shown = [&] {
+        float sum = 0;
+        for (const auto& v : trail.vertices())
+            sum += v.color.r;
+        return sum;
+    };
+    trail.follow({0, 0}, {0, 1}, 3, 0, 0, 1.f / 60, flat, open);
+    require(shown() == 0, "A tug at rest leaves no wake");
+    for (int i = 0; i < 120; ++i)
+        trail.follow({float(i) * .14f, 0}, {0, 1}, 3, 1, 0, 1.f / 60, flat, open);
+    require(shown() > 100, "A tug under way draws two arms");
+    const auto rows = trail.vertices();
+    for (std::size_t j = 0; j + 1 < std::size_t(Wake::prints); ++j) {
+        const auto& p = rows[j * Wake::across + Wake::across / 2];
+        const auto& q = rows[(j + 1) * Wake::across + Wake::across / 2];
+        require(p.position.x >= q.position.x && p.position.x - q.position.x < 1 && p.uv.y <= q.uv.y, "The ribbon has no gap");
+    }
+    trail.follow({-14, 5}, {0, 1}, 3, 1, 0, 1.f / 60, flat, open);
+    for (const auto& v : trail.vertices())
+        require(glm::length(glm::vec2(v.position.x + 14, v.position.z - 5)) < 1, "A jump starts a new track");
+    for (int i = 0; i < 120; ++i)
+        trail.follow({-14 + float(i) * .14f, 5}, {0, 1}, 3, 1, 3, 1.f / 60, flat, open);
+    float inner = 0, outer = 0;
+    for (const auto& v : trail.vertices())
+        (v.uv.x > .1f ? inner : outer) += v.uv.x < -.1f || v.uv.x > .1f ? v.color.r : 0;
+    require(inner == 0 && outer > 100, "The arm inside a tight turn stays hidden");
+}
+
 void scenery() {
     namespace play = engine::render::game;
     auto scenery = art::build();
     auto& scene = scenery.scene;
-    require(scenery.font < scene.textures.size() && scenery.dockMaterial < scene.materials.size() &&
-                scenery.beacon < scene.nodes.size(),
+    require(scenery.lensMaterial < scene.materials.size() && scenery.dockMaterial < scene.materials.size() &&
+                scenery.waterMaterial < scene.materials.size() && scenery.lens < scene.nodes.size(),
             "The scenery indices are valid");
     require(scenery.buoys.size() == maxBuoys && scenery.mantas.size() == maxMantas &&
                 scenery.pulses.size() == maxPulses && scenery.ropes.size() == maxTow,
@@ -342,10 +411,32 @@ void scenery() {
     for (const auto& t : scene.textures)
         engine::render::mesh_detail::texture(t);
 
+    // The fixed scene, without pooled actors. A phone or a small laptop draws it every frame.
+    std::set<std::uint32_t> pooled;
+    for (const auto* roots : {&scenery.tug, &scenery.buoys, &scenery.mantas, &scenery.pulses, &scenery.ropes, &scenery.fish,
+                              &scenery.motes, &scenery.guests, &scenery.steam, &scenery.collars})
+        pooled.insert(roots->begin(), roots->end());
+    std::size_t fixed = 0, moving = 0;
+    for (const auto& draw : scene.draws) {
+        auto node = int(draw.node);
+        while (node >= 0 && !pooled.contains(std::uint32_t(node)))
+            node = scene.nodes[std::size_t(node)].parent;
+        (node < 0 ? fixed : moving) += draw.indexCount / 3;
+    }
+    std::cout << "Fixed scene " << fixed << " triangles, every pool at once " << moving << '\n';
+    require(fixed > 100'000 && fixed < 420'000, "The fixed scene keeps its triangle budget");
+
+    // Rock stands in the water where the rules have it, and the arena between stays open.
+    for (const auto& reef : reefs)
+        require(scenery.water->surface(reef.at) == 0, "Water stays under the reefs");
+    art::pour(scenery);
+    require(scene.vertices.size() == scenery.firstVertex + scenery.water->vertices().size() + scenery.trail.vertices().size(),
+            "The moving surface ends the vertex range that the game publishes");
+
     play::World world(scene);
     std::vector<play::Actor> actors;
     for (const auto* roots : {&scenery.tug, &scenery.buoys, &scenery.mantas, &scenery.pulses, &scenery.ropes,
-                              &scenery.fish, &scenery.motes}) {
+                              &scenery.fish, &scenery.motes, &scenery.guests, &scenery.steam, &scenery.collars}) {
         const auto pool = world.pool(*roots);
         while (const auto actor = world.trySpawn(pool, glm::mat4(1)))
             actors.push_back(*actor);
@@ -364,6 +455,7 @@ void scenery() {
 
 int main() {
     try {
+        art::open(std::filesystem::path(ORBIT_ASSETS) / "lagoon.pack");
         delivery();
         hazards();
         progression();
@@ -371,6 +463,8 @@ int main() {
         soak();
         gardens();
         flex();
+        water();
+        wake();
         scenery();
         std::cout << "Tidal Relay checks passed\n";
         return 0;

@@ -26,15 +26,15 @@ node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode che
 node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --mode check --keep-split --out out/game-measure/keep
 ```
 
-The two split images should match on each API. Compare `trials[].targets` in `report.json`. Look for `requested` and `ready` both true in the second run. The three entries in `bytes` are active, spare and total target image storage, in that order, on the last tick. D3D12 includes allocation padding. WebGPU uses 40 bytes per pixel in this single-sample player. Shared textures, the window and overlap during replacement are separate.
+The two split images should match on each API. Compare `trials[].targets` in `report.json`. Look for `requested` and `ready` both true in the second run. The three entries in `bytes` are active, spare and total target image storage, in that order, on the last tick. D3D12 includes allocation padding. Every image takes 40 bytes per pixel. Reflections, the mirrored floor and the smoothing history add up to 140 more, as far as they fit. Shared textures, the window and overlap during replacement are separate.
 
-At 1080p expect one layout request with reuse enabled and four for the short check with it disabled. During the full route expect one or five. The runner rejects `--keep-split` if reuse did not take effect. For timing, use `--mode time` with new folders and compare ticks 36 and 72. Choose `--backend web` or `--backend native` to isolate one player.
+At 1080p expect one layout request with reuse enabled and four for the short check with it disabled. During the full route expect one or five. The runner rejects `--keep-split` if reuse did not take effect. For timing, use `--mode time` with new folders and compare ticks 90 and 126. Choose `--backend web` or `--backend native` to isolate one player.
 
-To change resolution on the same tick as the camera switch, add `--switch-scale` to the measurement command. The scripted route presses **V + 1** at tick 36 and **V + 2** at 72. At 1080p the player view changes from 1920 × 1080 to 720 × 810 per half and back. The HUD stays at the window size. The native player accepts `--measure-switch` and the browser accepts `?pipeline&measure=switch` for direct runs. The ordinary route still uses scale 1 throughout.
+To change resolution on the same tick as the camera switch, add `--switch-scale` to the measurement command. The scripted route presses **V + 1** at tick 90 and **V + 2** at 126. At 1080p the player view changes from 1920 × 1080 to 720 × 810 per half and back. The HUD stays at the window size. The native player accepts `--measure-switch` and the browser accepts `?pipeline&measure=switch` for direct runs. The ordinary route still uses scale 1 throughout.
 
 With reuse enabled the first new size replaces the set once. The player remembers the outgoing size for the return. Expect two layout requests including startup if the sizes fit. Check the first switch separately in the warmup samples. The second pass through the same cuts measures reuse. With reuse off expect five requests over a full run.
 
-The monitor, player, split player and counter must all fit the 720 MiB estimate. The player keeps 48 MiB of headroom under the 768 MiB target limit. If the set is too large or the adapter rejects its size, the original layout draws only the views needed for that frame. Resizing can allocate again. Turn the option off to save memory.
+The monitor, player, split player and counter must all fit the 768 MiB target limit at 78 bytes per pixel. Every view but the monitor draws an image 1.5 times as wide and high at this size. If the set is too large or the adapter rejects its size, the original layout draws only the views needed for that frame. Resizing can allocate again. Turn the option off to save memory.
 
 ## Run a short comparison
 
@@ -51,7 +51,7 @@ node examples/game/measure/run.mjs --adapter 4090 --mode check --out out/game-me
 
 Replace `4090` with part of the actual adapter name. The check rejects an unexpected adapter or a software fallback. Add `--low-power` to request the other adapter, for example `--adapter NAME --low-power --backend native`. The OS or browser may ignore that preference. A mismatch fails the run. On Windows choose the high-performance device for the two applications in Graphics settings before testing if necessary. See the [Playwright setup](../review.md#run-it). The native-only run has no Playwright dependency.
 
-Check the saved split images at tick 251. Look for the key, monitor, clerk, HUD and counter camera. Verify that lighting and shadows actually change between renderers. The check verifies the renderer, split dimensions and win/reset sequence, records PNG hashes and rejects identical controls. The web check also validates the final render pass labels. Inspect the images before spending GPU time. A difference in hashes alone cannot tell you whether the image improved.
+Check the saved split images at tick 291. Look for the key, monitor, clerk, HUD and counter camera. Verify that lighting and shadows actually change between renderers. The check verifies the renderer, split dimensions and win/reset sequence, records PNG hashes and rejects identical controls. The web check also validates the final render pass labels. Inspect the images before spending GPU time. A difference in hashes alone cannot tell you whether the image improved.
 
 With exclusive use of the GPU, run the two commands sequentially.
 
@@ -81,7 +81,7 @@ Check the legend and both camera images. In `report.json`, `settings.layers` rec
 
 ## Compare printed finishes
 
-Run both commands after the builds above. The first 60 ticks drop a parcel, sweep the flashlight, zoom and switch to split at tick 36. At 60 the player looks up and rejoins the shift. Both routes still need to win by the original deadline.
+Run both commands after the builds above. The first 57 ticks drop a parcel, sweep the flashlight and zoom. At 57 the player looks up and rejoins the shift. Split opens at tick 90. Both routes still need to win by the original deadline.
 
 ```powershell
 node examples/game/measure/run.mjs --adapter 4090 --renderer pipeline --ticket matte --mode check --out out/game-measure/paper
@@ -109,15 +109,15 @@ The player steps exactly 1/60 s per tick. The first 191 ticks visit the counter,
 
 | Ticks | What to inspect |
 | --- | --- |
-| 0–35 | Counter and flashlight |
-| 36–71 | Split into two 960 × 1080 views, or 720 × 810 each with `--switch-scale` |
-| 72–109 | Return to one view, dust on and off |
-| 110–179 | Win and first movement of the train |
+| 0–89 | Counter, flashlight, the key |
+| 90–125 | Split into two 960 × 1080 views, or 720 × 810 each with `--switch-scale` |
+| 126–159 | Return to one view, dust on and off, the lever |
+| 160–179 | Win and first movement of the train |
 | 180–281 | Portrait and salute |
 | 282–342 | Turn toward the platform |
 | 343–719 | Train exit and the revealed skyline |
 
-Use `night-shift.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 252` or `&smoke=252` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
+Use `night-shift.exe --pipeline --measure --size 1920x1080` or `?pipeline&measure` to run a player directly. Use `--forward` or `?forward&measure` for the control. Append `--smoke 292` or `&smoke=292` for the same warm split prefix. A prefix can have 1–912 ticks. The win check restarts with the game. Ordinary smoke commands retain their original route and length limits.
 
 ## Compare spotlight shadows
 
@@ -125,7 +125,7 @@ Add `--local-shadows`, `--compact-shadows` or `--hard-shadows` to a `--renderer 
 
 ## Budget for this route
 
-The provisional GPU allocations below apply to **all views together** at native scale, including the 320 × 240 monitor. They total 16.67 ms. Report sums per tick, then take percentiles across ticks. Adding the p95 values from different passes would mix frames.
+The provisional GPU allocations below apply to **all views together** at native scale, including the 320 × 240 monitor. They total 16.67 ms. The monitor draws every third tick, so compare averages over whole groups of three. Report sums per tick, then take percentiles across ticks. Adding the p95 values from different passes would mix frames.
 
 | Group | p95 target | Included work |
 | --- | ---: | --- |

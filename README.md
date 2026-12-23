@@ -88,7 +88,7 @@ Every image is a real-time frame from RaySynapse. Select one to run it in your b
   </tr>
   <tr>
     <td width="33%"><a href="https://raysynapse.com/night-shift/?pipeline"><img src="examples/game/salute.png" alt="Night Shift. A clockwork clerk salutes in a station hall as a night train leaves."></a><br><sub><b>Night Shift</b> · a game you can play</sub></td>
-    <td width="33%"><a href="https://raysynapse.com/tidal-relay/"><img src="website/media/tidal-relay.webp" alt="Tidal Relay. A boat tows glowing buoys across a bright reef seen from above."></a><br><sub><b>Tidal Relay</b> · an arcade game</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/tidal-relay/"><img src="website/media/tidal-relay.webp" alt="Tidal Relay. A tug tows buoys past a lighthouse on a bright reef seen from above."></a><br><sub><b>Tidal Relay</b> · an arcade game</sub></td>
     <td width="33%"><a href="https://raysynapse.com/viewer/?orrery"><img src="examples/model-viewer/cosmos.png" alt="A brass orrery with a banded planet in the model viewer."></a><br><sub><b>Model viewer</b> · drop in your own glTF</sub></td>
   </tr>
 </table>

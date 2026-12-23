@@ -74,7 +74,7 @@ Drop a self-contained `.glb` up to 32 MiB into the viewer to inspect your own mo
 
 ## Play Night Shift
 
-[Play in your browser](https://raysynapse.com/night-shift/?pipeline) · [Use the lighter renderer](https://raysynapse.com/night-shift/) · Desktop WebGPU, about 17 MB to load
+[Play in your browser](https://raysynapse.com/night-shift/?pipeline) · [Use the lighter renderer](https://raysynapse.com/night-shift/) · Desktop WebGPU, about 25 MB to load
 
 The 23:07 is waiting. Press **C** to meet the clockwork clerk, then **C** again to step into his shoes. Take the brass key with **E**, unlock the route lever and turn around. The sleeper rolls past the arched windows on its way to North End.
 
@@ -93,7 +93,7 @@ Use a checkout of `main`. On Windows, `./dev.cmd game -- --pipeline` launches Di
 
 ## Race the tide
 
-[![A tug threads the reef carrying two rescued lights](../website/media/tidal-relay.webp)](https://raysynapse.com/tidal-relay/)
+[![A tug tows two rescued buoys past the lighthouse on the reef](../website/media/tidal-relay.webp)](https://raysynapse.com/tidal-relay/)
 
 [Play Tidal Relay](https://raysynapse.com/tidal-relay/) or run `./dev orbit`. Steer with the arrow keys, tow buoys home and press **Space** to dash through a wave. Each new buoy makes the line worth more and harder to defend.
 

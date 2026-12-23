@@ -64,20 +64,20 @@ struct Palette {
     Finish enamel, jade, brass, bronze, steel, opal, blue, marble, stone, glow;
 
     Palette(props::Builder& b, const props::Builder::TextureId& grain)
-        : enamel(b.material(props::finish("Platform enamel", {.014f, .079f, .082f}, .28f, .2f),
+        : enamel(b.material(props::finish("Platform enamel", {.0045f, .029f, .030f}, .20f, .1f),
                             {.albedo = grain})),
-          jade(b.material(props::finish("Peacock faience", {.034f, .21f, .20f}, .31f, .13f))),
+          jade(b.material(props::finish("Peacock faience", {.020f, .15f, .14f}, .22f, .1f))),
           brass(b.material(
-              props::finish("Burnished brass", {.82f, .45f, .145f}, .29f, .74f, {.06f, .029f, .007f}))),
+              props::finish("Burnished brass", {.93f, .60f, .23f}, .19f, 1.f))),
           bronze(b.material(
-              props::finish("Cast bronze", {.46f, .20f, .055f}, .39f, .62f, {.016f, .007f, .002f}))),
-          steel(b.material(props::finish("Midnight iron", {.019f, .032f, .042f}, .32f, .42f))),
+              props::finish("Cast bronze", {.72f, .42f, .15f}, .28f, 1.f))),
+          steel(b.material(props::finish("Midnight iron", {.014f, .022f, .029f}, .30f, .3f))),
           opal(b.material(
               props::finish("Gallery milk glass", {.75f, .47f, .18f}, .42f, 0, {3.15f, 1.65f, .56f}))),
           blue(b.material(
-              props::finish("Clerestory glass", {.027f, .13f, .15f}, .3f, .16f, {.022f, .175f, .225f}))),
-          marble(b.material(props::finish("Platform verde", {.031f, .066f, .057f}, .29f), {.albedo = grain})),
-          stone(b.material(props::finish("Platform ash", {.12f, .12f, .11f}, .35f), {.albedo = grain})),
+              props::finish("Clerestory glass", {.012f, .05f, .10f}, .2f, .1f, {.010f, .055f, .17f}))),
+          marble(b.material(props::finish("Platform verde", {.031f, .066f, .057f}, .17f), {.albedo = grain})),
+          stone(b.material(props::finish("Platform ash", {.12f, .12f, .11f}, .21f), {.albedo = grain})),
           glow(b.material(contacts::film("Platform lamplight", {1, .62f, .3f, 1}))) {}
 };
 
@@ -152,7 +152,7 @@ class Elevation {
             disk(p.steel, x, y, .178f, .097f, .09f);
             disk(p.brass, x, y, .226f, .066f, .026f);
         }
-        light(1.34f, 2.37f, .29f, at({x, 2.84f, .293f}));
+        light(1.10f, 2.10f, .15f, at({x, 2.84f, .293f}));
     }
 
     // A flared sign with the same five-by-seven letterforms as the route board.
@@ -250,9 +250,9 @@ class Elevation {
         block(p.brass, x, spring, .101f, 2 * radius, .023f, .027f);
         disk(p.bronze, x, spring + rise + .054f, .093f, .143f, .087f);
         disk(p.opal, x, spring + rise + .054f, .145f, .068f, .035f);
-        if (!board.empty())
-            sign(x, spring, board);
-        else {
+        if (!board.empty()) // On the sill rail, where it reads below the train.
+            sign(x, .98f, board);
+        {
             disk(p.bronze, x, spring, .057f, .204f, .119f);
             disk(p.brass, x, spring, .129f, .157f, .042f);
             disk(p.blue, x, spring, .156f, .115f, .026f);
@@ -359,7 +359,7 @@ class Elevation {
         for (float z : {5.62f, 5.702f, 7.28f, 7.362f})
             block(p.bronze, 0, .001f, z, 15.6f, .0028f, .028f);
         for (float s : {-1.f, 1.f}) {
-            light(2.42f, 2.06f, .16f, at({s * 2.5f, contacts::floorHeight, 6.46f}) * turnX(-pi / 2));
+            light(2.42f, 2.06f, .08f, at({s * 2.5f, contacts::floorHeight, 6.46f}) * turnX(-pi / 2));
             for (float x : {6.86f, 6.94f})
                 block(p.brass, s * x, .0016f, 2.82f, .028f, .003f, 5.60f);
         }

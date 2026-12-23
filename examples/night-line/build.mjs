@@ -73,11 +73,13 @@ export function buildNightLine({
   if (!isInside(join(root, 'out'), targetOut)) throw new Error(`--out must be inside out/: ${targetOut}`);
   assertNoLinks(targetOut, root);
 
+  const art = join(root, 'examples', 'night-line', 'art');
+  const pictures = existsSync(art) ? readdirSync(art).filter((f) => f.endsWith('.png')).sort().map((f) => join(art, f)) : [];
   const [blend, glb, pack, hashFile] = ['night-line.blend', 'night-line.glb', 'night-line.pack', 'night-line.sha256'].map((f) => join(targetOut, f));
   const [stBlend, stGlb, stPack, stHash] = [blend, glb, pack, hashFile].map(assertFileOrMissing);
   // The compiler and source both affect the generated pack. Do not silently
   // reuse a truncated pack or disguise local edits by rebuilding over them.
-  const sourceHash = createHash('sha256').update(readFileSync(station)).update(readFileSync(compiler)).digest('hex');
+  const sourceHash = [station, ...pictures, compiler].reduce((h, f) => h.update(readFileSync(f)), createHash('sha256')).digest('hex');
   const signature = () => sourceHash + ' ' + createHash('sha256').update(readFileSync(pack)).digest('hex');
   const reused = Boolean(stPack?.size && stHash && readFileSync(hashFile, 'utf8').trim() === signature());
   if (!reused && (stBlend || stGlb || stPack || stHash)) {

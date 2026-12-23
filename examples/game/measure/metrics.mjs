@@ -5,16 +5,16 @@ import {strict as assert} from "node:assert"
 
 export const warmup = 192
 export const duration = 720
-export const prefix = warmup + 60 // The counter camera is visible at this tick.
+export const prefix = warmup + 100 // The counter camera is visible at this tick.
 export const budgetMs = {setup: 1.17, light: 3, scene: 9, resolve: 3.5, gpu: 16.67}
 const ranges = {
-    all: [0, duration], counter: [0, 36], split: [36, 72], dust: [72, 110],
-    lever: [110, 180], portrait: [180, 282], turn: [282, 343], departure: [343, duration]
+    all: [0, duration], counter: [0, 90], split: [90, 126], dust: [126, 160],
+    lever: [160, 180], portrait: [180, 282], turn: [282, 343], departure: [343, duration]
 }
 
 export function counterVisible(index) {
     const tick = index >= warmup ? index - warmup : index
-    return tick >= 36 && tick < 72
+    return tick >= 90 && tick < 126
 }
 
 export function stats(values) {

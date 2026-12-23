@@ -21,6 +21,7 @@ class Gardens {
         bool open{};
     };
     Stream pages;
+    int finish = -1;
     std::array<Bed, sectors> sites{};
     double clock{};
     std::uint64_t added{}, removed{}, replaced{}, published{}, mapUploads{}, retries{};
@@ -68,7 +69,8 @@ class Gardens {
                             .base = glm::vec4(tint, 1),
                             .emissive = .09f * tint,
                             .roughness = dice(.25f, .48f),
-                            .coat = .55f};
+                            .coat = .55f,
+                            .shader = finish};
         if (pages.alive(bed.mesh)) {
             pages.replace(bed.mesh, shape);
             pages.material(bed.mesh, look);
@@ -83,8 +85,9 @@ class Gardens {
 
   public:
     static constexpr std::size_t budget = 64 * 1024;
-    explicit Gardens(engine::render::Scene& scene, Stream::Prefix prefix = {})
-        : pages(scene, {beds, pageTriangles, mapLimit}, prefix) {}
+    // shader is the Material::shader of the petals, or -1 for the stock surface.
+    explicit Gardens(engine::render::Scene& scene, Stream::Prefix prefix = {}, int shader = -1)
+        : pages(scene, {beds, pageTriangles, mapLimit}, prefix), finish(shader) {}
     void publishVertices(std::span<const engine::render::Vertex> wings) { pages.publishVertices(wings); }
     auto policy(auto base) const { return pages.policy(std::move(base)); }
 

@@ -91,7 +91,7 @@ The project records this checkout in `raysynapse.local.json` and the commit to s
 
 ### Try a game
 
-Use `./dev game -- --pipeline` for the lit station or `./dev game --web -- pipeline` for the browser. The plain `game` command keeps the forward path. Try `./dev orbit` or `./dev orbit --web` for a smaller game that builds without Blender. On Windows substitute `./dev.cmd`. To replay the same rescue unattended run `./dev orbit -- --smoke 900` or `./dev orbit --web -- smoke=900`.
+Use `./dev game -- --pipeline` for the lit station or `./dev game --web -- pipeline` for the browser. The plain `game` command keeps the forward path. Try `./dev orbit` or `./dev orbit --web` for a smaller game that builds without Blender after one `pnpm install --frozen-lockfile`. On Windows substitute `./dev.cmd`. To replay the same rescue unattended run `./dev orbit -- --smoke 900` or `./dev orbit --web -- smoke=900`.
 
 ### Prepare the Blender packs
 
@@ -104,7 +104,7 @@ The first build of `night-line`, `game` or `relay` needs Blender 5.1 and one `pn
 ./dev relay
 ```
 
-Night Line and Night Shift share `out/night-line/night-line.pack`. Relay keeps two rigs in `out/relay-models`. Later builds reuse matching files without Blender.
+Night Line and Night Shift share `out/night-line/night-line.pack`. After an update that changes the station, the build stops to protect your old `night-line.blend`. Move the `out/night-line` folder away and run it again. Night Shift also models its clerk and counter props. Each player keeps its own copy in a `models` folder of its build. Relay keeps two rigs in `out/relay-models`. Later builds reuse matching files without Blender.
 
 ### Offline builds and the Basis Universal cache
 

@@ -40,34 +40,40 @@ def mat(name, rgb, rough=.42, metal=0, emission=None):
     return name
 
 
-gold = mat('Brushed brass', (.72,.39,.115), .31,.77)
+gold = mat('Brushed brass', (.90,.57,.21), .21,1)
 # Solid castings. A back-facing rim can otherwise win a coverage sample
 # at grazing angles and reflect light through the outside wall.
 materials[gold].use_backface_culling=True
-amber = mat('Bronze fillet', (.4,.19,.059), .35,.66)
+amber = mat('Bronze fillet', (.66,.38,.135), .28,1)
+gilt = mat('Gilt lettering', (.60,.39,.12), .42)
+aged = mat('Aged bronze', (.30,.18,.07), .52,1)
 black = mat('Blued steel', (.03,.043,.05), .3,.62)
 ink = mat('Black lacquer', (.013,.018,.022), .28,.2)
 iron = mat('Gunmetal', (.067,.082,.08), .29,.53)
-blue = mat('Peacock enamel', (.018,.16,.149), .2,.2)
-deep = mat('Bottle enamel', (.009,.062,.060), .23,.24)
+blue = mat('Peacock enamel', (.005,.038,.036), .2,.1)
+deep = mat('Bottle enamel', (.004,.026,.026), .2,.1)
 cream = mat('Ivory porcelain', (.71,.59,.395), .31)
 clay = mat('Sienna', (.35,.061,.021), .34)
 paper = mat('Vellum', (.67,.49,.25), .71)
 wall = mat('Stone joints', (.10,.13,.115),.78)
 sign = mat('Satin enamel', (.009,.061,.071), .49,.16)
 leather = mat('Chestnut hide', (.22,.048,.012), .55)
+cover = mat('Navy cloth', (.022,.040,.090),.6)
 thread = mat('Waxed linen', (.53,.28,.086), .72)
-marble = mat('Green marble', (.023,.049,.043),.26)
-wood = mat('Walnut', (.214,.059,.022),.41)
+marble = mat('Green marble', (.023,.049,.043),.17)
+wood = mat('Walnut', (.214,.059,.022),.34)
+worktop = mat('Counter walnut', (.205,.098,.046),.24)
 red = mat('Oxide red', (.31,.032,.017),.27)
 glass = mat('Night panes', (.007,.021,.033),.12,.42)
+hide = mat('Black hide', (.016,.017,.020),.46)
+shade = mat('Green glass', (.008,.19,.055),.1,0,(.012,.23,.055))
 light = mat('Opal glass', (.87,.62,.3), .32,0,(4.9,2.1,.62))
 pearl = mat('Lit dial', (.7,.55,.3), .42,0,(1.48,.93,.45))
 orange = mat('Incandescent type', (.69,.19,.026),.27,0,(2.7,.63,.084))
 mint = mat('Neon', (.046,.53,.42),.2,0,(.11,4.2,3.55))
-cool = mat('Platform skylight', (.042,.19,.28),.3,0,(.052,.32,.49))
+cool = mat('Platform skylight', (.042,.19,.28),.3,0,(.016,.085,.25))
 tiles = [mat('Glaze %d' % i, (.017+i*.002,.111+i*.012,.113+i*.009),.18+i*.033) for i in range(6)]
-floor = [mat('Terrazzo %d' % i, (.077+i*.009,.077+i*.009,.071+i*.009), .23+i*.02) for i in range(4)]
+floor = [mat('Terrazzo %d' % i, (.077+i*.009,.077+i*.009,.071+i*.009), .19+i*.014) for i in range(4)]
 
 
 def geo(m, vs, fs, bevel=0, smooth=False, name=''):
@@ -264,39 +270,103 @@ for i in range(14):
     a=pi*(i+.5)/14
     ring(amber,1.58*cos(a),-.166,2.42+1.58*sin(a),.161,.012,0,tau,28)
 
+books=random.Random(23)
+def parcel(x,y,z,w,d,h):
+    box(paper,x,y,z+h/2,w,d,h,.006)
+    box(thread,x,y,z+h/2,.0045,d+.004,h+.004,0)
+    box(thread,x,y,z+h/2,w+.004,.0045,h+.004,0)
+    # A flat bow at the front knot.
+    for s in (-1,1):
+        rod(thread,(x,y-d/2-.004,z+h*.62),(x+s*.026,y-d/2-.006,z+h*.62+.012),.0028,6)
+        rod(thread,(x,y-d/2-.004,z+h*.62),(x+s*.017,y-d/2-.006,z+h*.62-.018),.0022,6)
+
+
+def shelf(left,right,z,front,room):
+    """Fill one shelf from left to right with bound volumes, ledgers lying flat and parcels."""
+    x=left+.01
+    while x<right-.05:
+        kind=books.random()
+        if kind<.58:
+            cloth=books.choice([red,deep,cover,leather])
+            for _ in range(books.randint(3,7)):
+                w,h=books.uniform(.024,.043),room*books.uniform(.62,.92)
+                if x+w>right:
+                    break
+                y=front+books.uniform(.0,.012)
+                box(cloth,x+w/2,y+.07,z+h/2,w-.0012,.14,h,.005)
+                for k,band in ((.13,.0050),(.21,.0022),(.80,.0060)):
+                    box(gilt,x+w/2,y+.069,z+h*k,w-.0006,.1408,band,0)
+                x+=w
+            x+=.012
+        elif kind<.80:
+            w,h=books.uniform(.17,.24),0
+            for _ in range(books.randint(2,4)):
+                t=books.uniform(.018,.034)
+                box(books.choice([red,paper,cover,leather]),x+w/2,front+.08,z+h+t/2,w-books.uniform(0,.03),.15,t-.001,.003)
+                h+=t
+            x+=w+.02
+        else:
+            w=books.uniform(.15,.21)
+            if x+w<right:
+                parcel(x+w/2,front+.08,z,w,.15,room*books.uniform(.45,.68))
+            x+=w+.02
+
+
+def lamp(x,y,z):
+    """A banker's lamp. The shade is green glass over a lit bowl."""
+    lathe(gold,x,y,[(z,.076),(z+.010,.078),(z+.016,.070),(z+.030,.030),(z+.046,.017),(z+.070,.020),(z+.082,.013),
+                    (z+.150,.010),(z+.163,.017),(z+.176,.011),(z+.228,.010)],32)
+    lathe(shade,x,y,[(z+.216,.150),(z+.219,.153),(z+.236,.150),(z+.262,.136),(z+.285,.110),(z+.301,.074),(z+.309,.034)],40)
+    lathe(gold,x,y,[(z+.306,.034),(z+.313,.036),(z+.318,.022),(z+.326,.012),(z+.338,.014),(z+.346,.004)],24)
+    post(light,x,y,z+.212,z+.222,.140,32)
+    ring_=[(x+.151*cos(tau*i/40),y+.151*sin(tau*i/40),z+.217) for i in range(40)]
+    for a,b in zip(ring_,ring_[1:]+ring_[:1]):
+        rod(gold,a,b,.0032,6)
+    # Pull chain.
+    for k in range(12):
+        lathe(gold,x+.075,y-.05,[(z+.206-k*.0085+.003*sin(a),max(.003*cos(a),.0004)) for a in (-pi/2,-.6,.6,pi/2)],6)
+
+
+def rest(x,half):
+    """A padded leather roll on a brass stand with a shallow tray."""
+    for side in (-1,1):
+        box(aged,x+side*half,-.425,1.163,.014,.120,.110,.005)
+    box(hide,x,-.425,1.221,2*half+.030,.110,.038,.017)
+    box(gold,x,-.425,1.112,2*half+.036,.150,.008,.0025)
+    box(aged,x,-.495,1.117,2*half+.030,.014,.014,.006)
+
+
 # Oak ticket office. Three bays, black inset shutters, grille, slot and fluted pilasters.
 box(wood,0,-.134,.665,4.21,.22,1.33,.012)
-for side in [-1,1]:
-    box(wood,side*1.374,-.134,1.885,1.444,.22,1.113,.012)
+box(wood,-1.374,-.134,1.885,1.444,.22,1.113,.012)
+# The right bay is open to a shallow case of shelves.
+box(wood,1.374,.026,1.885,1.444,.024,1.113)
+for x in [.70,2.075]:
+    box(wood,x,-.134,1.885,.05,.22,1.113,.006)
 box(wood,0,-.134,2.56,4.21,.22,.24,.012)
 for x in [-1.34,0,1.34]:
     panel(x,1.236,-.253,.51,.89,deep)
     panel(x,.986,-.342,.51,.68,blue)
     if x == 0:
-        # A half-closed night window with paper files, sorting cubbies and a desk lamp.
+        # A night window with files, parcels and a desk lamp.
         box(wood,0,.604,1.87,1.3,.04,1.32)
         for side in (-1,1):
             box(wood,side*.634,.096,1.87,.05,1.016,1.32)
-        for z in [1.32,1.59,1.83,2.1,2.34]:
-            box(amber,0,.42,z,1.225,.323,.023,.003)
-        for i in range(5):
-            box(wood,(i-2)*.24,.42,1.836,.024,.319,1.027,.001)
-        for a in range(4):
-            for b in range(4):
-                for i in range((a*5+b*3)%11):
-                    box(paper if i%4 else red,(a-1.5)*.24+.004*(i%3),.39+i%3*.01,
-                        [1.342,1.612,1.852,2.122][b]+i*.012,.187,.219,.011,.001)
-        post(black,-.304,-.129,1.33,1.41,.115,28,.067)
-        post(amber,-.304,-.129,1.408,1.881,.014,14)
-        lathe(deep,-.304,-.129,[(1.783,.165),(1.799,.173),(1.925,.054),(1.947,.029)])
-        post(gold,-.304,-.129,1.773,1.789,.167,32)
-        post(light,-.304,-.129,1.757,1.773,.138,32)
-        for k in range(9):
-            box(paper,.28+.006*k,-.05,1.368+k*.005,.258,.28,.004,.001)
+        for z in [1.32,1.62,1.91,2.2]:
+            box(wood,0,.42,z,1.225,.323,.024,.003)
+        for z in [1.332,1.632,1.922]:
+            shelf(-.60,.60,z,.27,.25)
+        lamp(-.33,-.10,1.361)
         box(marble,0,.047,1.324,1.215,.71,.075,.005)
+    elif x > 0:
+        for z in [1.345,1.655,1.94,2.2]:
+            box(wood,x,-.10,z,1.31,.21,.022,.003)
+        for z in [1.356,1.666,1.951]:
+            shelf(x-.61,x+.61,z,-.19,.24)
     else:
         box(glass,x,-.253,1.888,1.24,.037,1.527,.009)
-    for i in range(0 if x else 9,12):
+    # Slatted shutters. Two are half raised.
+    for i in range(0 if x<0 else 9,12):
         box(iron if i%4 else black,x,-.29,1.374+i*.105,1.164,.043,.091,.009)
     for h in [1.32,2.505]:
         box(amber,x,-.36,h,1.207,.08,.055,.006)
@@ -310,11 +380,11 @@ for x in [-1.34,0,1.34]:
     for i in range(-4,5):
         h=math.sqrt(.157**2-(i*.034)**2)
         box(gold,x+i*.034,-.474,1.865,.012,.02,h*2)
-    box(black,x,-.33,1.204,.64,.169,.154,.016)
-    box(ink,x,-.419,1.196,.532,.02,.079,.006)
-    box(gold,x,-.466,1.145,.664,.234,.018)
-    for side in (-1,1):
-        post(amber,x+side*.299,-.467,1.15,1.256,.014,12)
+    # Under the grille, a pass-through behind a padded rest. The monitor stands before the right one.
+    box(black,x,-.31,1.196,.64,.10,.140,.016)
+    box(ink,x,-.363,1.190,.56,.012,.085,.004)
+    if x<=0:
+        rest(x+(.02 if x==0 else 0),.215 if x==0 else .30)
 for i in range(4):
     x=(i-1.5)*1.34
     box(deep,x,-.367,1.861,.137,.175,1.51,.018)
@@ -323,8 +393,14 @@ for i in range(4):
     for z in [1.175,2.517]:
         box(amber,x,-.37,z,.176,.222,.068,.008)
 for z,h,w,d,m in [(.977,.083,4.23,.7,amber),(1.05,.085,4.27,.85,marble),
-                   (1.097,.022,4.29,.87,gold),(2.552,.126,4.25,.68,black),(2.627,.037,4.31,.72,gold)]:
+                   (1.097,.022,4.29,.866,worktop),(2.552,.126,4.25,.68,black),(2.627,.037,4.31,.72,gold)]:
     box(m,0,-d*.5,z,w,d,h,.008)
+
+# A brass nosing guards the walnut edge, with a fine bead below it.
+for y,z,r in [(-.8655,1.0962,.0126),(-.859,1.0775,.0052)]:
+    rod(gold,(-2.152,y,z),(2.152,y,z),r,20)
+for x in (-2.145,2.145):
+    rod(gold,(x,-.8655,1.0962),(x,-.012,1.0962),.0126,20)
 
 # Enamel fascia and winged station clock.
 panel(0,4.3,-.481,2.882,.515,deep)
@@ -340,7 +416,10 @@ for side in [-1,1]:
 for z,d in [(3.17,.72),(3.22,.66)]:
     box(amber,0,-d/2,z,4.32,d,.049,.009)
 for i in range(35):
-    dial(light,-2.037+i*.1198,-.69,2.554,.027,.039,12)
+    x=-2.037+i*.1198
+    dial(gold,x,-.688,2.556,.020,.026,12)
+    # The bulbs hang a little below their caps.
+    lathe(light,x,-.712,[(2.552+.030*sin(a),max(.030*cos(a),.001)) for a in [-pi/2+pi*j/7 for j in range(8)]],12)
 for x in (-1,1):
     for i in range(4):
         width=.68-i*.107
@@ -494,10 +573,6 @@ for x in (-1.51,-1.17):
     rod(amber,(x,-.511,1.596),(-1.34,-.487,1.76),.004,8)
 box(red,-1.34,-.51,1.542,.479,.03,.146,.011,-.038)
 text(cream,'CLOSED',-1.34,-.538,1.546,.094,.405)
-# Small reservation slips on the marble.
-for i in range(4):
-    box(paper,.744+i*.018,-.63,1.111+i*.002,.216,.135,.002,0)
-
 # Group static objects by material. Keep glass and edge profiles intact.
 for (key, bevel, smooth, name), (pts, faces) in parts.items():
     mesh=bpy.data.meshes.new(key)
@@ -516,12 +591,12 @@ for (key, bevel, smooth, name), (pts, faces) in parts.items():
     if bevel:
         b=obj.modifiers.new('Rolled edge','BEVEL')
         b.width=bevel
-        b.segments=8 if name.startswith("CaseBody") else 2
+        b.segments=8 if name.startswith('CaseBody') else 1 if key in (*tiles,*floor,marble,cream) else 2
         b.use_clamp_overlap=True
         b.harden_normals=True
         n=obj.modifiers.new('Face normals','WEIGHTED_NORMAL')
         n.keep_sharp=True
-    if key in (gold,iron,blue,marble,wood,red,leather,deep,*tiles,*floor):
+    if key in (gold,iron,blue,marble,wood,worktop,red,leather,deep,*tiles,*floor):
         # Box projection in physical units. No shared grain aligned to screen space.
         uv=mesh.uv_layers.new(name='Surface')
         for p in mesh.polygons:
@@ -529,7 +604,7 @@ for (key, bevel, smooth, name), (pts, faces) in parts.items():
             for index in p.loop_indices:
                 a=mesh.vertices[mesh.loops[index].vertex_index].co
                 u,v=[(a.y,a.z),(a.x,a.z),(a.x,a.y)][axis]
-                uv.data[index].uv=(u/.85,v/.85)
+                uv.data[index].uv=(u/1.1,v/1.1) if key==worktop else (u/.85,v/.85)
 
 # Macro and micro variation from original periodic Blender-authored maps.
 import numpy as np
@@ -594,6 +669,16 @@ attach([gold,iron],'Foundry',metal,.105)
 attach([deep,blue,*tiles],'Glaze',.063*field(9)+.035*field(94)+.04*field(512),.17)
 grain=np.sin(np.arange(512)[:,None]*tau/512*29+field(6)*2.1+field(51)*.46)
 attach([red,leather],'Hide',.065*field(56)+.1*field(260)+.075*field(512),.42)
+# The counter is seen from arm's length, so its veneer is a picture. See art/sources.json.
+def veneer(m,name):
+    nodes=materials[m].node_tree.nodes
+    image=nodes.new('ShaderNodeTexImage')
+    image.image=bpy.data.images.load(str(Path(__file__).resolve().parent/'art'/name))
+    image.location=(-520,300)
+    materials[m].node_tree.links.new(image.outputs[0],nodes.get('Principled BSDF').inputs['Base Color'])
+
+
+veneer(worktop,'walnut.png')
 attach([wood],'Oak',.154*grain+.07*field(150)+.06*field(512),.16)
 # Back wall toward +Y. Camera at negative Y matches the public +Z viewer.
 bpy.ops.object.camera_add(location=(.29,-6.47,2.03),rotation=(pi/2+.033,0,.043))

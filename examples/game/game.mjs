@@ -13,13 +13,17 @@ const modeButtons = BUTTONS.freeze | BUTTONS.stats | BUTTONS.fly | BUTTONS.reset
 // Public status for automated checks. state is loading, ready, playing,
 // smoke, smoke-done or failed. notes lists fallbacks taken while loading. scale,
 // effectiveScale, viewWidth, viewHeight and zoom describe the main view.
+// quality is the size the page draws at, chosen for this device while you play. simple is
+// the lighter look. floor is what the polished floor shows: planar is the live hall, screen
+// what is in the picture, off the room bake. shade is the contact shade: high or off.
+// smoothing names how edges are smoothed and scene is the drawn size.
 // Both scales are relative to its canvas viewport, after fitting the canvas.
 // keepSplit is the request. splitReady reports actual reuse after drawing.
 // The canvas and HUD keep their own resolution.
 const status = window.nightShift = {
     state: "loading", adapter: "", error: "", notes: [], won: false, frames: 0,
     scale: 1, effectiveScale: 1, varnish: false, viewWidth: 0, viewHeight: 0, zoom: 1, frozen: false, stats: false,
-    keepSplit: false, splitReady: false, layers: false, emitterFilter: false
+    keepSplit: false, splitReady: false, layers: false, emitterFilter: false, quality: null
 }
 
 class PlayerError extends Error {
@@ -30,6 +34,7 @@ class PlayerError extends Error {
 }
 
 let runtime = null
+let kit = null // game.js. It also carries pace.mjs of Tidal Relay and the starter's support.js.
 let stopped = false
 
 function fail(title, detail) {
@@ -74,7 +79,7 @@ async function openDevice() {
     if (info.isFallbackAdapter) notes.push("software adapter, expect a low frame rate")
     if (!requiredFeatures.length) notes.push("no BC textures")
     $("#driver").textContent = "WebGPU · " + name + (notes.length ? " · " + notes.join(" · ") : "")
-    return {device, limit: device.limits.maxTextureDimension2D}
+    return {device, info, limits: adapter.limits, limit: device.limits.maxTextureDimension2D}
 }
 
 // Emscripten's asynchronous .data fetch can leave a run dependency pending
@@ -115,8 +120,6 @@ async function downloadStation() {
     }
 }
 
-// Classic script with a global Module, as in the engine studio. The device
-// must be installed before the runtime starts.
 async function loadRuntime(device) {
     let station = await downloadStation()
     progress("Unpacking station")
@@ -136,10 +139,15 @@ async function loadRuntime(device) {
         retry.hidden = false
         progress(stage + " is taking longer than usual. Wait or reload to try again.")
     }, 30_000)
-    return new Promise((resolve, reject) => {
+    try {
+        kit ??= await import("./game.js").catch(() => {
+            throw new PlayerError("Missing game.js", "Rebuild the WebGPU target and serve the whole player folder.")
+        })
+        stage = "Starting the game"
+        if (retry.hidden) progress(stage)
         const log = []
-        window.Module = {
-            preinitializedWebGPUDevice: device,
+        return await new Promise((resolve, reject) => kit.default({
+            canvas, preinitializedWebGPUDevice: device,
             getPreloadedPackage(_name, size) {
                 const data = station
                 station = null
@@ -154,23 +162,13 @@ async function loadRuntime(device) {
                 if (log.length > 8) log.shift()
             },
             setStatus: text => { if (text && retry.hidden) progress(text) },
-            onRuntimeInitialized: () => resolve(window.Module),
             onAbort: what => reject(new PlayerError("The game stopped while loading",
                 String(what ?? "") + (log.length ? " " + log.at(-1) : "")))
-        }
-        const script = document.createElement("script")
-        script.src = new URL("game.js", import.meta.url).href
-        script.onload = () => {
-            stage = "Starting the game"
-            if (retry.hidden) progress(stage)
-        }
-        script.onerror = () => reject(new PlayerError("Missing game.js",
-            "Rebuild the WebGPU target and serve the whole player folder."))
-        document.head.append(script)
-    }).finally(() => {
+        }).then(resolve, reject))
+    } finally {
         clearTimeout(timer)
         station = null
-    })
+    }
 }
 
 const message = pointer => pointer ? runtime.UTF8ToString(pointer) : ""
@@ -178,17 +176,86 @@ const message = pointer => pointer ? runtime.UTF8ToString(pointer) : ""
 // Match the drawing buffer to the displayed size in device pixels, bounded by
 // the device limit and a 4K pixel budget.
 let limit = 8192, observed = null
+// The page draws fewer pixels when frames come late and stretches them over the same area.
+// The third step also takes the lighter look of Game::simplify, which costs several times less.
+const SIMPLE_STEP = 2
+const EARLY = 6 // Milliseconds. A graphics card done by then has room for the full look.
+const REASONS = {
+    slow: "frames came late",
+    room: "the graphics card has room",
+    limited: "fewer pixels did not help, so something else sets the pace"
+}
+let pace = null, steps = [], full = 0, reason = "full size", simple = false
+const lightest = () => Math.min(SIMPLE_STEP, steps.length - 1)
+// A small window may have a single size. The lighter look is a step of its own there.
+function setSteps(pixels) {
+    steps = kit.ladder(full = pixels)
+    if (steps.length === 1) steps.push(steps[0])
+}
 function measure() {
     const box = canvas.getBoundingClientRect()
     const ratio = Math.min(window.devicePixelRatio || 1, 2)
     return observed ?? [box.width * ratio, box.height * ratio]
 }
 function fitCanvas() {
-    const [width, height] = sizedCanvas(...measure(), limit)
+    const size = sizedCanvas(...measure(), limit), pixels = size[0] * size[1]
+    if (pace && Math.abs(pixels - full) > full * .02) {
+        setSteps(pixels)
+        pace.resize(steps)
+    }
+    const share = pace ? Math.min(1, Math.sqrt(steps[pace.step] / pixels)) : 1
+    const [width, height] = size.map(side => Math.max(16, Math.round(side * share)))
     if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width
         canvas.height = height
     }
+    if (pace && runtime) {
+        const light = pace.step >= lightest()
+        if (light !== simple) runtime._gameSimplify(Number(simple = light))
+    }
+    status.quality = {mode: pace ? "auto" : "fixed", step: pace?.step ?? 0, steps: pace ? steps.length : 1,
+        scale: +share.toFixed(3), width, height, reason, simple, floor: "off", shade: "off", smoothing: "off",
+        scene: [0, 0]}
+    showTechniques()
+}
+// What draws right now: the floor, how edges are smoothed and the size of the scene behind it.
+function showTechniques() {
+    if (!runtime) return
+    status.quality.floor = message(runtime._gameFloor())
+    status.quality.shade = message(runtime._gameShade())
+    status.quality.smoothing = message(runtime._gameSmoothing())
+    status.quality.scene = [runtime._gameSceneSize(0), runtime._gameSceneSize(1)]
+}
+// Automatic resolution, by the rules of the starter. The first step is a guess for this device.
+function startPace({info, limits}) {
+    const touch = matchMedia("(pointer: coarse)").matches
+    const {tier} = kit.startTier({fallback: info.isFallbackAdapter, limits, cores: navigator.hardwareConcurrency,
+        memory: navigator.deviceMemory, touch})
+    const shared = /^(apple|intel|qualcomm|arm|img)/.test(info.vendor ?? "") // These share memory with the processor.
+    const budget = tier === "high" ? shared ? kit.TIERS.medium.pixels : Infinity : kit.TIERS[tier].pixels
+    const [width, height] = sizedCanvas(...measure(), limit)
+    setSteps(width * height)
+    // Start light unless the device looks fast. Climbing back takes a few smooth seconds.
+    const first = budget === Infinity ? 0 : Math.max(lightest(), kit.firstStep(steps, budget))
+    pace = kit.pacer({tuner: kit.tuner, steps, step: first})
+    reason = "first guess for this device"
+}
+let queue = null, waiting = false, wait = 0, waits = []
+function keepPace(interval) {
+    const change = pace.frame(interval, wait)
+    if (wait > 0 && waits.push(wait) > 60) waits.shift()
+    wait = 0
+    if (change?.reason === "room" && change.step === lightest() - 1) {
+        // The full look costs several times as much, which the pixel counts do not say. Stay
+        // on the lighter one unless the graphics card is done early.
+        const usual = [...waits].sort((a, b) => a - b)[waits.length >> 1] ?? 0
+        if (usual > EARLY) pace = kit.pacer({tuner: kit.tuner, steps, step: change.step + 1})
+        else reason = REASONS.room
+    } else if (change) reason = REASONS[change.reason]
+    if (waiting) return
+    waiting = true
+    const sent = performance.now()
+    queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false }, () => {})
 }
 new ResizeObserver(([entry]) => {
     const device = entry.devicePixelContentBoxSize?.[0]
@@ -255,7 +322,10 @@ window.addEventListener("keydown", event => {
 })
 window.addEventListener("keyup", event => { if (input.keyUp(event.code)) event.preventDefault() })
 window.addEventListener("blur", () => input.release())
-document.addEventListener("visibilitychange", () => { if (document.hidden) input.release() })
+document.addEventListener("visibilitychange", () => {
+    pace?.pause()
+    if (document.hidden) input.release()
+})
 for (const button of [$("#reload"), $("#retry")])
     button.addEventListener("click", () => location.reload())
 $("#start").addEventListener("click", () => {
@@ -373,7 +443,8 @@ function syncView(buttons = 0) {
 let last = 0, rateStart = 0, rateFrames = 0, cpu = 0
 function frame(now) {
     if (stopped) return
-    const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0
+    const interval = last ? Math.max(0, now - last) : 0
+    const dt = Math.min(0.1, interval / 1000)
     last = now
     fitCanvas()
     // Behind the start panel the station renders with time held at zero.
@@ -401,6 +472,7 @@ function frame(now) {
     }
     syncView(step.buttons)
     setWon(code === 1)
+    if (pace && interval) keepPace(interval)
     status.frames++
     cpu += end - start
     rateFrames++
@@ -437,6 +509,7 @@ function smoke(total, measuring) {
         setWon(won)
         status.frames = ++index
         if (index < total) return requestAnimationFrame(tick)
+        showTechniques()
         status.smoke = {frames: total, width, height, won, meanCpuMs: cpuTotal / total}
         status.state = "smoke-done"
         $("#rate").textContent = "Smoke " + total + " frames · " + (cpuTotal / total).toFixed(1) + " ms"
@@ -472,17 +545,29 @@ async function boot() {
     if (params.has("ticket-run") && !smokeFrames)
         throw new PlayerError("Scripted parcel requires a smoke run", "Use ?varnish to play or add &smoke=60.")
     status.varnish = params.has("varnish")
+    const reflect = pipeline && !params.has("no-mirror")
+    // ?simple keeps the lighter look at full size, to see what a slow device draws.
+    if (params.has("simple") && !pipeline)
+        throw new PlayerError("Pipeline required", "Use ?pipeline&simple to draw the lighter look.")
+    simple = params.has("simple")
+    if (params.has("no-mirror") && !pipeline)
+        throw new PlayerError("Pipeline required", "Use ?pipeline&no-mirror to reflect the room bake in the floor.")
     const flags = Number(pipeline) | Number(!probes) << 1 | Number(lens) << 2
         | Number(params.has("lines")) << 3 | Number(status.varnish) << 4 | Number(params.has("ticket-run")) << 5
         | Number(inspectLayers) << 6
         | Number(localShadows) << 7 | Number(shadows === "compact") << 8 | Number(shadows === "hard") << 9
-        | Number(params.has("no-emitter-filter")) << 10
+        | Number(params.has("no-emitter-filter")) << 10 | Number(!reflect) << 11 | Number(simple) << 12
     status.scale = scale
     const opened = await openDevice()
     limit = Math.min(8192, opened.limit)
-    runtime = await loadRuntime(opened.device)
+    queue = opened.device.queue
+    const loaded = await loadRuntime(opened.device)
     if (stopped) return
+    // ?scale=1 keeps the full size. Scripted runs always draw at the size of the window.
+    if (!smokeFrames && !params.has("scale") && !simple) startPace(opened)
+    else if (params.has("scale") || simple) reason = "set in the address"
     fitCanvas()
+    window.Module = runtime = loaded // Automated checks read counters from it.
     if (runtime._startGame(canvas.width, canvas.height, scale, flags) < 0)
         throw new PlayerError("The station failed to load", message(runtime._gameFailure()))
     status.emitterFilter = pipeline && Boolean(runtime._gameEmitterFilter())

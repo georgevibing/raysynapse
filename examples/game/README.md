@@ -32,7 +32,7 @@ Use a Windows x64 developer prompt with GNU Make, CMake 3.28 or newer, Ninja, No
 ./dev game
 ```
 
-In PowerShell use `./dev.cmd game`. This builds the player, runs its play tests and opens the window. Put player options after `--`, for example `./dev game -- --limit 60 --scale 0.75`. See the [launcher guide](../../docs/dev.md) for previews and reusing a build.
+In PowerShell use `./dev.cmd game`. This models the clerk and the counter in Blender, builds the player, runs its play tests and opens the window. Put player options after `--`, for example `./dev game -- --limit 60 --scale 0.75`. See the [launcher guide](../../docs/dev.md) for previews and reusing a build.
 
 For the browser activate Emscripten first. The command serves the page on 127.0.0.1 until you press Ctrl+C.
 
@@ -40,9 +40,11 @@ For the browser activate Emscripten first. The command serves the page on 127.0.
 ./dev game --web
 ```
 
-Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. `?scale=0.75` renders fewer pixels and `?scale=1.5` renders more. Join several with `&`, for example `?play&scale=0.75`.
+Open the printed address in desktop Chrome or Edge and press **Start shift**. Add `?play` to skip the start panel or `?drag` to look by dragging without pointer lock. Join several with `&`, for example `?play&pipeline`.
 
-The web build [prepares the station finishes](surfaces.md) before linking and [compresses the station and shaders](compress.mjs) after linking. It verifies the complete decoded body against the original before replacing `game.data`. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed station transfer, 30 seconds without a new chunk of station data or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
+The page picks its resolution by itself. It starts with a size that suits the device, draws fewer pixels when frames come late and returns to full size when there is room. Text and prompts stay readable at the smallest size. From the third step on it also draws [the lighter look](#the-lighter-look). In a small window that is the last step. Read the active step in `window.nightShift.quality`. It holds `mode`, `step`, `steps`, `scale`, `width`, `height`, the `reason` for the last change, `simple` for the lighter look, what the `floor` shows, whether contact `shade` is on, how edges are smoothed (`smoothing`) and the size of the drawn `scene`. Add `?scale=1` to keep full size and the full look, or another number from 0.25 to 2. Scripted runs always use full size. [pace.mjs](../orbit/pace.mjs) of Tidal Relay makes the decision with the frame check of the [starter](../../docs/reach.md). The Windows player always draws at the window's size.
+
+The web build [prepares the station finishes](surfaces.md) and [rounds the numbers in its copies of the models](slim.mjs) before linking. Afterwards it [compresses the models and shaders](compress.mjs) and verifies the complete decoded body against the linked one before replacing `game.data`. The Windows player reads the unrounded models. Keep that file beside the scripts and serve it as binary. The [loader](station.mjs) accepts raw or gzip bytes, checks the expanded size and limits either representation to 256 MiB. A failed station transfer, 30 seconds without a new chunk of station data or a mismatched bundle shows an error. Check that the host published all the player files together, then use **Reload**.
 
 If the player script or WebAssembly takes over 30 seconds after the station unpacks, the game keeps loading and offers **Reload**. Wait to keep the current download, or press **Tab** to focus **Reload** and **Enter** to start a fresh page. If loading finishes while the button has focus, focus moves to **Start shift**. [Check both routes](review.md).
 
@@ -54,7 +56,7 @@ If the player script or WebAssembly takes over 30 seconds after the station unpa
 | `make game-web` | Builds the WebGPU page into `out/game-web/player` |
 | `make game-serve` | Builds the page if needed and serves it on 127.0.0.1. Set `PORT=8081` to change the default 8080 |
 
-Each player includes the station and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `night-shift.exe` to try another compiled station without rebuilding.
+Each player includes the station, the clerk with the counter props and both sets of shaders. The web player includes only the final colour maps. Rebuild after changing the pack. Pass `--pack PATH` to `night-shift.exe` to try another compiled station without rebuilding.
 
 To configure with CMake yourself, pass the absolute path of a compiled pack.
 
@@ -100,7 +102,7 @@ Press **N** and tap **P** as the parcel falls. Fly around the suspended ticket w
 
 With Pipeline, a fresh Windows build prepares both views up to 1080p pixel count by default, except with `--low-power`. Use `--pipeline --active-only` to save memory. Use `--pipeline --keep-split` on Windows or `?pipeline&keep-split` on the web to request both at startup. [Check available layouts and recover](../../docs/night-shift.md#switch-cameras-without-rebuilding-targets) if the status says **K ACTIVE ONLY**. Use **K** again to give back the extra memory.
 
-Press **G** to see draws and target pixels for the main camera and the counter monitor. During play, press **V** to add the overhead camera. Compare **2** at native resolution with **1** at 0.75×. The main and overhead pixel counts fall while the monitor stays at 320 × 240. **0** restores the starting scale. Pixel counts measure target area, so they cannot tell you how many times a pixel was shaded or how long a frame took. Press **G** again to stop counting.
+Press **G** to see draws and target pixels for the main camera and the counter monitor. With Pipeline the target is [larger than the view](../../docs/night-shift.md#keep-outlines-smooth). During play, press **V** to add the overhead camera. Compare **2** at native resolution with **1** at 0.75×. The main and overhead pixel counts fall while the monitor stays at 320 × 240. **0** restores the starting scale. Pixel counts measure target area, so they cannot tell you how many times a pixel was shaded or how long a frame took. Press **G** again to stop counting.
 
 ## Inspect a parcel
 
@@ -108,13 +110,15 @@ Add `--varnish` or `?pipeline&varnish` for [glossier printing](../../docs/fx.md#
 
 Press **N** to drop a parcel. Look down and hold **Z** to see the red Track 7 panel on the left and the arrow pointing right. For a closer look, press **backtick** and descend with **Q**. Aim at the parcel and press **X**. Turn and press **N** again. The ticket turns with the next parcel and leaves no copy on the floor.
 
-The [dispatch ticket, folded paper and striped flax binding](parcel-label.hpp) are original MIT artwork drawn in code. The print uses the [Night Shift typeface](font.hpp) and a decorative barcode. The [parcel builder](props.hpp) projects the print onto the paper triangles once in local space. All eight slots share the mesh and textures, with each ticket attached to its own parcel.
+The parcel, its folds, string and stamp come from [props.py](author/props.py). The [dispatch ticket](parcel-label.hpp) is original MIT artwork drawn in code with the [Night Shift typeface](font.hpp) and a decorative barcode. [props.hpp](props.hpp) projects the print onto the paper once in local space. All eight slots share the mesh and textures, with each ticket attached to its own parcel.
 
 ## Meet the clerk
 
 Press **C**. The clerk will put his right glove to the brim of his cap. Back away with **S** for a full-length view or circle him with **A** or **D** and the mouse. He notices a sustained look in free flight. Look away and come back after a few seconds for another salute. Press **C** or **backtick** to resume where you were walking.
 
 Press **V** and walk to either end of the hall. The split camera tracks the clerk and cuts away a column when it blocks him. The little monitor on the counter stays fixed. Look at Tally on the desk for a wave, then take the key and unlock the red lever with **E**. Turn around as soon as the signal turns green. The Night Meridian leaves through the lit arches behind you.
+
+His coat is one skinned mesh with 13 extra shapes. They hold wool that was simulated while the arm goes up and comes down, so folds run from the armpit to the buttons during the salute and settle afterwards. Both players skin it on the processor.
 
 ![Split view of the counter and the clerk](counter.png)
 
@@ -124,7 +128,7 @@ Press **V** and walk to either end of the hall. The split camera tracks the cler
 
 ```powershell
 out/game/player/night-shift.exe --smoke 180
-out/game/player/night-shift.exe --smoke 60 --capture out/game-split.png --size 1600x900
+out/game/player/night-shift.exe --smoke 100 --capture out/game-split.png --size 1600x900
 out/game/player/night-shift.exe --smoke 300 --visible --no-vsync
 ```
 
@@ -133,11 +137,12 @@ Frames count from 0 and follow the same schedule for every N, so choose N to sto
 | Frame | Script |
 |---|---|
 | 0 | Untouched start view. This is all `--smoke 1` draws |
-| 1 onward | Autopilot looks and presses E until the line is clear |
+| 1–56 | Step back and look over the counter. `--smoke 55` is the view above |
 | 8 and 24 | F on and off |
-| 36 and 72 | V opens and closes the overhead camera. `--smoke 60` ends with it open |
-| 76 and 100 | T turns evening dust on and off. The game shows a message if dust is unavailable |
-| About 110 | Shift cleared. The clerk salutes and the express starts to move after a short pause |
+| 57 onward | Autopilot looks and presses E until the line is clear |
+| 90 and 126 | V opens and closes the overhead camera. `--smoke 100` ends with it open |
+| 130 and 154 | T turns evening dust on and off. The game shows a message if dust is unavailable |
+| About 175 | Shift cleared. The clerk salutes and the express starts to move after a short pause |
 | 180 and 282 | C frames the clerk and returns. Use `--pipeline --smoke 225` for the portrait above |
 | 283–342 | Turn to the platform. Try `--smoke 360` for the dining car or `--smoke 600` for the end of the train |
 
@@ -162,6 +167,8 @@ In interactive play, `window.nightShift.frozen` and `window.nightShift.stats` re
 | `--layers` | Start the camera coverage view with Pipeline. Use `?pipeline&layers` in Chromium. Press I to restore shading. Omit the option for regular play. |
 | `--no-emitter-filter` | Compare the distant red or green route signal with its original mesh. Use `?pipeline&no-emitter-filter` in Chromium. Pipeline filters the tiny lamp by default in the main and split views. The monitor feed, layer inspection and forward renderer always use the mesh. |
 | `--varnish` | Change roughness over printed ink only. Works with either renderer. |
+| `--no-mirror` | Show the room bake in the polished floor instead of the live hall. It saves drawing the hall a second time. Requires `--pipeline`. Use `?pipeline&no-mirror` in the browser. |
+| `--simple` | Draw [the lighter look](#the-lighter-look) that the browser page picks on a slow device. Requires `--pipeline`. Use `?pipeline&simple` in the browser. |
 | `--ticket-run` | Start a smoke test with a [parcel inspection](measure/README.md#compare-printed-finishes). |
 | `--scale S` | Render the 3D views at 0.25 to 2 times the window size, in play and smoke runs. Defaults to 1 |
 | `--limit HZ` | Cap interactive play at a whole number from 1 to 1000 frames per second. Defaults to uncapped. Smoke runs print a warning and ignore it |
@@ -181,13 +188,37 @@ Try **1**, **2** and **3** while looking at the ticket grille. Press **0** to re
 
 The scale changes the pixel count for your view and the overhead camera. The window, HUD, captures and lens framing keep their size, and the monitor feed stays at 320 × 240. Try 0.75 when the GPU is the bottleneck and 1.5 or 2 for smoother edges. A scale of 1.5 draws 2.25 times as many pixels before limits.
 
-Each view is limited to 8192 pixels per side. The forward Device allows 33,554,432 pixels across all targets. Night Shift's single-sample HDR Pipeline budgets 18,874,368 pixels at 40 bytes per pixel, leaving 48 MiB of the [768 MiB target limit](../../docs/display.md#memory-and-speed) for allocation padding. Both paths reserve the monitor first, then divide the remaining pixels equally in split view. A view over a limit shrinks to fit and keeps its proportions.
+Each view is limited to 8192 pixels per side. The forward Device allows 33,554,432 pixels across all targets. Night Shift's Pipeline draws into images of up to 5,600,000 pixels in total, so that the mirrored floor and the smoothing history fit the [768 MiB target limit](../../docs/display.md#memory-and-speed). Both paths reserve the monitor first, then divide the remaining pixels equally in split view. A view over a limit shrinks to fit and keeps its proportions.
 
-At 3840 × 2160 the forward renderer fits 2×. The Pipeline fits 1.5× and caps a 2× request at about 1.51×. At 1920 × 1080 both fit 2×. Check the Windows title or press **H** in the browser for the main target and the effective scale when capped. In `window.nightShift`, `scale` is the request. After a draw, `effectiveScale` refers to the main viewport in the fitted canvas. A capped value uses the square root of the pixel area ratio. Ordinary nearest-pixel rounding keeps the requested value. `viewWidth` and `viewHeight` are zero until the first draw.
+At 3840 × 2160 the forward renderer fits 2×. The Pipeline [draws an image larger than the view](../../docs/night-shift.md#keep-outlines-smooth) at scale 1 already. It fits 1.5× at 1280 × 720 and caps a 2× request at about 1.63×. At 1920 × 1080 it caps at about 1.09×. From 2560 × 1440 up a higher scale changes nothing, and 0.75× still saves time. Check the Windows title or press **H** in the browser for the main target and the effective scale when capped. In `window.nightShift`, `scale` is the request. After a draw, `effectiveScale` refers to the main viewport in the fitted canvas. A capped value uses the square root of the pixel area ratio. Ordinary nearest-pixel rounding keeps the requested value. `viewWidth` and `viewHeight` are zero until the first draw.
 
 The browser fits the canvas uniformly inside the device side limit, 8192 per axis and 8,294,400 total pixels. Windows also fits oversized clients uniformly within 8192 per side. Resizing back restores the requested scale when it fits. The existing monitor and split-view budgets still apply.
 
 Holding **Z** changes the player's field of view over 0.18 seconds. It leaves the overhead lens, monitor and interaction reach alone. Inspecting the key eases the lens back to 1×. If you keep holding **Z**, zoom returns when you stow the key.
+
+### The lighter look
+
+On a slow device the browser page leaves out what costs the most and keeps the lamps, the models, the train and the smooth outlines. Look at it with `--pipeline --simple` or `?pipeline&simple`.
+
+| | Full look | Lighter look |
+|---|---|---|
+| Polished floor | The live hall | The room bake |
+| Reflections on the counter, brass and wood | The live picture and the room bake | The room bake |
+| Contact shade behind books and under props | On | Off. The painted patches under boots and furniture stay |
+| Scene behind a 1920 × 1080 window | 1930 × 1086 | 1287 × 724, never more in a larger window |
+
+Milliseconds of the graphics card per frame at 1920 × 1080, measured on an RTX 4090 with nothing else running on 23 December 2026. Each number is the best of three runs of [the scripted route](measure/README.md).
+
+| | Counter | Split view | Salute |
+|---|---:|---:|---:|
+| Browser, full look | 6.09 | 7.66 | 5.87 |
+| Browser, lighter look | 1.52 | 1.99 | 1.46 |
+| Windows, full look | 6.65 | 7.12 | 5.22 |
+| Windows, lighter look | 1.84 | 2.37 | 1.83 |
+
+The Windows row of the lighter look was measured at 1905 × 1076. At 3840 × 2160 the full look takes 6.1 to 8.7 ms on Windows, because its scene stops at 2099 × 1182. In the browser contact shade and the tracing of screen reflections take more than half of the full look. The mirrored hall takes 0.4 to 0.6 ms and the monitor 0.1 on average. Opening or closing the split view at 3840 × 2160 creates the images again and holds the picture once for about 60 ms.
+
+The change of look shows once, as a slightly brighter picture and a floor that turns from mirror to satin. In a very fast turn a bright line one pixel wide can break into dashes. The monitor on the counter takes a new picture every third frame in both looks.
 
 ### Frame cap
 
@@ -199,20 +230,53 @@ The player sleeps between frames and wakes for input, so a cap also lowers CPU a
 - While you drag or resize the window, Windows drives drawing at about 60 Hz or less and the cap can pace unevenly.
 - The browser has no cap. It draws once per animation frame.
 
-## Edit the clerk in Blender
+## Change the clerk, Tally and the counter
 
-The game uses the [baked pose samples](clerk-clips.hpp). To edit them, start in a Windows x64 developer PowerShell at the repo root after `make game`. Put Blender 5.1 on PATH. The following commands export the actual unposed C++ mesh and bind each rigid shell to its joint. They work from the checked-in clips without downloading a model.
+Blender 5.1 models them from scripts during the build, without a graphics card or a window. Building twice on one computer gives identical files.
 
-```powershell
-cl.exe /nologo /EHsc /O2 /DNDEBUG /std:c++latest /MD /permissive- /Zc:__cplusplus /utf-8 /I. /external:Iout/game/_deps/glm-src /external:W0 examples/game/author/uniform.cpp /Foout/uniform.obj /Feout/uniform.exe
-./out/uniform.exe out/uniform.txt
-blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt examples/game/clerk-clips.hpp out/clerk.blend
+| To change | Edit |
+|---|---|
+| Clerk's head, uniform, belt, boots and gloves | [clerk.py](author/clerk.py) |
+| Cut of the coat and its folds | [coat.py](author/coat.py), with the [cloth solver](author/cloth.py) and the [sleeve round the elbow](author/sleeve.py). Then store the cloth as shown below |
+| Tally, key, lever, signal, monitor, ticket, parcel and camera | [props.py](author/props.py) |
+| Colours and materials | [finishes.py](author/finishes.py) |
+| Textures in `art` | [textures.py](author/textures.py). [sources.json](art/sources.json) lists where each one comes from |
+
+Change a number, build and look. To compile the models alone, run
+
+```sh
+node examples/game/author/build.mjs --out out/crew
 ```
 
-Open `out/clerk.blend`. Select **Clerk** in the Outliner and pick **Idle**, **Walk** or **Salute** in the Action Editor. Try adjusting the head nod during Salute at frame 41. Key the bone's quaternion rotation and save. The exporter reads local quaternion keys and pelvis location at 30 Hz scene time, with fewer samples for slowly changing poses. Keep the names, pivots, object transform, FPS and action lengths intact. The game replaces the mesh from C++ on each build. Edit [uniform](props.hpp) to change its shape.
+It takes about a minute and writes `night-shift.pack` and `clerk.rig`. Pass the folder to CMake as `-DGAME_MODELS=PATH` to use it without another Blender run.
+
+The folds of the coat come from a cloth simulation. Its result is stored in `author/cloth.bin`, so a build only reads it. After a change to `coat.py`, `cloth.py`, `sleeve.py`, `kit.py` or `salute.json`, simulate and store it again.
+
+```sh
+node examples/game/author/build.mjs --out out/crew --cloth
+```
+
+This takes two minutes more. It stops with an error if a sleeve of the coat cuts through itself in any shape or half-way between two. Without `--cloth` a build after such a change still works. It simulates each time and says so. `make check` fails until the stored file matches.
+
+After a new salute or other pivots, write the arm motion that the cloth follows first.
 
 ```powershell
-blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt out/edited.hpp out/clerk.blend --rebake
+out/game/game-play-tests.exe --salute examples/game/author/salute.json
+```
+
+## Edit the clerk in Blender
+
+The game uses the [baked pose samples](clerk-clips.hpp). To edit them, put Blender 5.1 on PATH and bind the models to a rig. The commands work from the checked-in clips without downloading a model.
+
+```sh
+node examples/game/author/build.mjs --out out/crew --keep
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/crew examples/game/clerk-clips.hpp out/clerk.blend
+```
+
+Open `out/clerk.blend`. Select **Clerk** in the Outliner and pick **Idle**, **Walk** or **Salute** in the Action Editor. Try adjusting the head nod during Salute at frame 41. Key the bone's quaternion rotation and save. The exporter reads local quaternion keys and pelvis location at 30 Hz scene time, with fewer samples for slowly changing poses. Keep the names, pivots, object transform, FPS and action lengths intact. The rig shows the coat without its simulated folds. The game derives the fingers and the half-way joints of shoulders, elbows and knees.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/crew out/edited.hpp out/clerk.blend --rebake
 ```
 
 Review `out/edited.hpp` before copying it over `examples/game/clerk-clips.hpp`. Rebuild both players and check a walk, a stop and the glove against the visor. If Blender cannot find an action, check its spelling and first slot, or regenerate the file from the original header. A round trip through Blender can change the last bit of a normalized quaternion.
@@ -220,7 +284,7 @@ Review `out/edited.hpp` before copying it over `examples/game/clerk-clips.hpp`. 
 For a new performance, [generate Kimodo takes](author/kimodo/README.md) first. From the repository root with the three selected JSON files in `out/clerk-takes`, run
 
 ```powershell
-blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/uniform.txt out/new-clips.hpp out/new-clerk.blend --takes out/clerk-takes --contact 88
+blender -b --factory-startup --python-exit-code 1 --python examples/game/author/rig.py -- out/crew out/new-clips.hpp out/new-clerk.blend --takes out/clerk-takes --contact 88
 ```
 
 [rig.py](author/rig.py) maps world-space landmarks onto the shorter limbs, uses a two-link solve to hold the planted foot and guides the glove to the brim. [clerk.hpp](clerk.hpp) blends the 15 local rotations, advances a full walk cycle per 1.13 m of travel and seats the lower boot on the floor. [game.hpp](game.hpp) applies one pose to all cameras. No inference runs in the game.
@@ -229,7 +293,8 @@ blender -b --factory-startup --python-exit-code 1 --python examples/game/author/
 
 - **Configure stops at STATION_PACK.** Build the pack with `node examples/night-line/build.mjs --out out/night-line` and pass its absolute path.
 - **The Windows window stops for several seconds right after it opens.** You may be running an older build called `game.exe`. Windows starts its Game Bar for that name and can hold up the window for about 12 s. Run `make game` and start `out/game/player/night-shift.exe`. See the [measurements](../../docs/progress.md#start-without-a-twelve-second-pause).
-- **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages both beside the executable. Running a copied `night-shift.exe` needs the `shaders` folder and pack next to it, or `--pack`.
+- **Missing station pack or shader folder at startup.** Rebuild the `game` target. It stages them beside the executable. Running a copied `night-shift.exe` needs the `shaders` folder, `night-shift.pack`, `clerk.rig` and the station pack next to it, or `--pack` for the station.
+- **Blender could not build the Night Shift models.** Read the lines above the message. Set `BLENDER` to Blender 5.1 if another version is on PATH.
 - **A Night Shift warning appears at startup.** The station loaded with a fallback, such as a clock hand that stays still. The game remains playable. Rebuild the Night Line pack if the warning is unexpected. The browser also lists these in `window.nightShift.notes`.
 - **The scripted shift was not cleared.** Repeat with `--visible` to watch the run, or add `--capture` to save its last frame. A custom `--pack` can block the view of the key or lever.
 - **Keys do nothing.** Click the view to give it focus. In the browser, focus leaves the game while a menu or button is selected.
@@ -237,7 +302,7 @@ blender -b --factory-startup --python-exit-code 1 --python examples/game/author/
 - **The cursor stays hidden on Windows.** Press Escape or switch windows to release it.
 - **The browser reports WebGPU unavailable or a software adapter.** Use a current desktop Chrome or Edge, enable hardware acceleration and update the graphics driver. Serve from `127.0.0.1` or https, since WebGPU requires a secure page.
 - **Graphics device lost or Rendering stopped.** The page stops drawing and shows the message. Reload to rebuild the station. On Windows the player rebuilds the device and restarts the shift up to two times, then exits with the error.
-- **Low frame rate.** The browser caps the drawing buffer at 2× device pixels and 3840 × 2160 pixels in total. Press **1** or try `?scale=0.75` or `--scale 0.75`, shrink the window, or compare `--no-vsync` on Windows. Check that no `--limit` is set. Report the adapter line with any timing.
+- **Low frame rate.** The browser caps the drawing buffer at 2× device pixels and 3840 × 2160 pixels in total. Within that size it lowers its resolution by itself. `window.nightShift.quality` shows the step and the reason. On Windows try `--simple`, press **1**, shrink the window, or compare `--no-vsync`. Check that no `--limit` is set. Report the adapter line with any timing.
 
 ## Limits
 

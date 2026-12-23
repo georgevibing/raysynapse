@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Build a playable Blender armature for the actual Night Shift mesh.
+"""Build a playable Blender armature for the clerk that clerk.py models.
 See the player guide for the offline generation and inspection commands.
 Coordinates in all input and output files are metres, +Y up, +Z forward.
 """
@@ -17,13 +17,13 @@ tau = math.tau
 up, forward, right = v((0, 1, 0)), v((0, 0, 1)), v((-1, 0, 0))
 to_z = Matrix.Rotation(math.pi / 2, 4, 'X')
 bones = {
-    # Name, parent, pivot, tail. Rigid shells overlap at the pivots.
+    # Name, parent, pivot, tail.
     'Pelvis': (None, (0, .808, 0), (0, .843, 0)),
     'Chest': ('Pelvis', (0, .843, 0), (0, 1.32, 0)),
     'Head': ('Chest', (0, 1.32, 0), (0, 1.58, 0)),
 }
 for side, sign in [('L', 1), ('R', -1)]:
-    x, hip = sign * .19, sign * .088
+    x, hip = sign * .205, sign * .088
     bones.update({
         'Arm.' + side: ('Chest', (x, 1.18, 0), (x, .96, 0)),
         'Forearm.' + side: ('Arm.' + side, (x, .96, 0), (x, .8, 0)),
@@ -34,7 +34,19 @@ for side, sign in [('L', 1), ('R', -1)]:
     })
 
 
-def bind(uniform):
+# clerk.py has more joints than the clips. The game derives those from the bones above.
+between = {'Deltoid': ('Chest', 'Arm'), 'Shoulder': ('Arm',), 'Elbow': ('Arm', 'Forearm'), 'Knee': ('Thigh', 'Shin')}
+
+
+def owners(joint):
+    """The bones that move a joint of the model."""
+    if joint in bones:
+        return [joint]
+    name, side = joint.split('.')
+    return [bone if bone in bones else f'{bone}.{side}' for bone in between.get(name, ('Glove',))]
+
+
+def bind(models):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = 30
@@ -51,36 +63,39 @@ def bind(uniform):
             bone.parent = data.edit_bones[parent]
     bpy.ops.object.mode_set(mode='OBJECT')
     data.display_type = 'STICK'
-    vertices, faces, material_ids = [], [], []
-    groups = {name: set() for name in bones}
-    colors = {}
-    for line in uniform.read_text().splitlines():
-        op, *fields = line.split()
-        if op == 'v':
-            vertices.append(to_z @ v(tuple(map(float, fields))))
-        elif op == 'g':
-            group, slot = fields[:2]
-            colors[slot] = tuple(map(float, fields[2:])) + (1.,)
-        elif op == 'f':
-            face = tuple(map(int, fields))
-            faces.append(face)
-            groups[group].update(face)
-            material_ids.append(list(colors).index(slot))
-    assert sum(map(len, groups.values())) == len(vertices)
-    mesh = bpy.data.meshes.new('Uniform')
-    mesh.from_pydata(vertices, [], faces)
-    obj = bpy.data.objects.new(mesh.name, mesh)
-    scene.collection.objects.link(obj)
-    for slot, color in colors.items():
-        mat = bpy.data.materials.new('Finish ' + slot)
-        mat.diffuse_color = color
-        mesh.materials.append(mat)
-    mesh.polygons.foreach_set('material_index', material_ids)
-    for name, indices in groups.items():
-        assert indices
-        obj.vertex_groups.new(name=name).add(list(indices), 1., 'REPLACE')
-    obj.modifiers.new(name='Clockwork joints', type='ARMATURE').object = rig
-    obj.parent = rig
+    for source in ('clerk.glb', 'props.glb'):
+        path = models / source
+        if not path.exists():
+            sys.exit(f'{path} is missing. Build it with node examples/game/author/build.mjs --out {models} --keep')
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=str(path.resolve()))
+        for obj in set(bpy.data.objects) - before:
+            joint = obj.name.split('.')[0].removeprefix('Clerk ')
+            if obj.type != 'MESH' or source == 'props.glb' and not obj.name.startswith('Clerk '):
+                continue
+            mesh = obj.data
+            weights = {}
+            for point in mesh.vertices:
+                named = [(obj.vertex_groups[g.group].name, g.weight) for g in point.groups]
+                for name, weight in named or [('Chest' if joint in ('Chest', 'Winder') else 'Head', 1.)]:
+                    shared = owners(name)
+                    for bone in shared:
+                        slot = weights.setdefault(bone, {})
+                        slot[point.index] = slot.get(point.index, 0) + weight / len(shared)
+            body = bpy.data.objects.new('Uniform' if source == 'clerk.glb' else 'Clerk ' + joint, mesh)
+            mesh.transform(obj.matrix_world)
+            scene.collection.objects.link(body)
+            for bone, points in weights.items():
+                group = body.vertex_groups.new(name=bone)
+                for index, weight in points.items():
+                    group.add([index], weight, 'REPLACE')
+            body.modifiers.new(name='Clockwork joints', type='ARMATURE').object = rig
+            body.parent = rig
+            if mesh.shape_keys:
+                body.shape_key_clear()
+        for obj in set(bpy.data.objects) - before:
+            if obj.parent is not rig:
+                bpy.data.objects.remove(obj)
     return rig
 
 
@@ -168,7 +183,7 @@ def pose(rows, action, frame, cycle):
     head = chest + rot['Chest'] @ v((0,.477,0))
     soles = []
     for side, sign in (('.L',1),('.R',-1)):
-        shoulder = chest + rot['Chest'] @ v((sign*.19,.337,0))
+        shoulder = chest + rot['Chest'] @ v((sign*.205,.337,0))
         upper = f['Elbow'+side] - f['Shoulder'+side]
         lower = f['Wrist'+side] - f['Elbow'+side]
         to_hand = upper.normalized()*.22 + lower.normalized()*.16
@@ -292,7 +307,7 @@ def read_keys(header, name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('uniform',type=Path)
+    parser.add_argument('models',type=Path)
     parser.add_argument('header',type=Path)
     parser.add_argument('blend',type=Path)
     parser.add_argument('--takes',type=Path)
@@ -305,7 +320,7 @@ def main():
         bpy.ops.wm.open_mainfile(filepath=str(args.blend.resolve()))
         rig = bpy.data.objects['Clerk']
     else:
-        rig = bind(args.uniform)
+        rig = bind(args.models)
     clips = {}
     cycle = (args.contact,args.contact+32)
     for name,duration,step in [('idle',120,4),('walk',32,1),('salute',87,2)]:

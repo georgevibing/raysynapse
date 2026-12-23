@@ -49,7 +49,7 @@ test("layers require an explicit Pipeline run on both APIs in every measurement 
 })
 
 test("the layers result requires unambiguous end-of-run activation", () => {
-    assert(nativeLayers("Renderer pipeline\r\nLayers 1\r\nSmoke frames 252 of 252\r\n"))
+    assert(nativeLayers("Renderer pipeline\r\nLayers 1\r\nSmoke frames 292 of 292\r\n"))
     for (const stdout of ["", "Layers 0", "Layers 10", "Layers 1\nLayers 0", "Requested Layers 1"])
         assert.equal(nativeLayers(stdout), false)
     assert(browserLayers({layers: true}, 1))
@@ -125,20 +125,20 @@ test("a grade requires Pipeline and a single bounded decimal per control", () =>
 function route() {
     return Array.from({length: warmup + duration}, (_, i) => {
         const tick = i < warmup ? i : i - warmup
-        return [100 + 16 * i, i < warmup ? 10 : 2, tick >= 36 && tick < 72 ? 960 : 1920, 1080,
-            Number(i !== warmup - 1 && tick >= 110)]
+        return [100 + 16 * i, i < warmup ? 10 : 2, tick >= 90 && tick < 126 ? 960 : 1920, 1080,
+            Number(i !== warmup - 1 && tick >= 170)]
     })
 }
 
 test("changing resolution with the camera checks both extents in warmup and play", () => {
     const rows = route()
     for (const start of [0, warmup]) {
-        for (let tick = 36; tick < 72; tick++) rows[start + tick].splice(2, 2, 720, 810)
+        for (let tick = 90; tick < 126; tick++) rows[start + tick].splice(2, 2, 720, 810)
     }
     assert.throws(() => summarize(rows, "time"), /Main view/)
     assert.deepEqual(summarize(rows.slice(0, prefix), "check", true).view, [720, 810])
     summarize(rows, "time", true)
-    rows[warmup + 72][3] = 810
+    rows[warmup + 126][3] = 810
     assert.throws(() => summarize(rows, "time", true), /height/)
 })
 
@@ -159,21 +159,21 @@ test("aligned elapsed time includes exactly 720 end-to-end intervals", () => {
     assert.equal(split.wall.frames, 36)
     assert.equal(all.wall.mean * 720, 16 * 720 - 8)
     assert.deepEqual(misses, [])
-    for (let i = warmup + 50; i < rows.length; i++) rows[i][0] += 60
+    for (let i = warmup + 100; i < rows.length; i++) rows[i][0] += 60
     const late = summarize(rows, "time")
-    assert.deepEqual(late.windows.split.wall.over33, [{tick: 50, ms: 76}])
-    assert.equal(late.windows.all.wall.worstTick, 50)
+    assert.deepEqual(late.windows.split.wall.over33, [{tick: 100, ms: 76}])
+    assert.equal(late.windows.all.wall.worstTick, 100)
 })
 
 test("the shorter image check excludes timing results", () => {
     const rows = route().slice(0, prefix)
-    assert.deepEqual(summarize(rows, "check"), {lastFrame: 251, view: [960, 1080]})
+    assert.deepEqual(summarize(rows, "check"), {lastFrame: 291, view: [960, 1080]})
     assert.throws(() => summarize(rows, "time"), /frame count/)
 })
 
 test("invalid inputs, missing restart, missing win and wrong split fail closed", () => {
     for (const [tick, column, value] of [[0, 0, NaN], [8, 0, 0], [1, 1, -1], [190, 4, 0],
-        [191, 4, 1], [192, 4, 1], [228, 2, 1920], [264, 2, 960], [400, 4, 0]]) {
+        [191, 4, 1], [192, 4, 1], [282, 2, 1920], [318, 2, 960], [400, 4, 0]]) {
         const rows = route()
         rows[tick][column] = value
         assert.throws(() => summarize(rows, "time"))
@@ -197,7 +197,12 @@ test("count every graphics view, reject a missing target and include the HUD", (
     const view = [["Reflective shadow map", .5], ["Opaque and transparent", 2], ["Temporal resolve", .25]]
     const passes = [...view, ...view, ["HUD", .5], ["Cull", .25]]
     assert.deepEqual(passTimes(passes, "pipeline", false), [1, 4, 1, 6.25, null])
-    assert.throws(() => passTimes(passes, "pipeline", true), /passes/)
+    // Two of three frames keep the monitor's last picture and have one view less.
+    assert.deepEqual(passTimes(passes.slice(3), "pipeline", false), [.5, 2, .75, 3.5, null])
+    assert.deepEqual(passTimes(passes, "pipeline", true), [1, 4, 1, 6.25, null])
+    assert.throws(() => passTimes(passes.slice(3), "pipeline", true), /passes/)
+    assert.throws(() => passTimes(passes.slice(1), "pipeline", false), /passes/)
+    assert.throws(() => passTimes([...view, ...passes], "pipeline", false), /passes/)
     assert.throws(() => passTimes(passes, "forward", false), /passes/)
     const forward = [["Display target", 1], ["Display target", 3], ["HUD", .25]]
     assert.deepEqual(passTimes(forward, "forward", false), [0, 4, .25, 4.25, null])

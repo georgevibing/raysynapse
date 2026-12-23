@@ -129,10 +129,13 @@ export function passTimes(passes, renderer, split) {
         if (["Opaque and transparent", "Display target", "Forward"].includes(label)) scene += ms
         if (["Temporal resolve", "HUD"].includes(label)) resolve += ms
     }
+    // The monitor draws every third frame. The other frames have one view less.
     const views = split ? 3 : 2
     const required = renderer === "pipeline"
         ? ["Reflective shadow map", "Opaque and transparent", "Temporal resolve"] : ["Display target"]
-    for (const name of required) assert.equal(counts[name], views, "Missing or extra " + name + " passes")
+    const drawn = counts[required[0]]
+    assert(drawn === views || drawn === views - 1, "Missing or extra " + required[0] + " passes")
+    for (const name of required) assert.equal(counts[name], drawn, "Missing or extra " + name + " passes")
     assert.equal(counts.HUD, 1, "Missing or extra composite")
     return [light, scene, resolve, gpu, null]
 }

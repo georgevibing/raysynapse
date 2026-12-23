@@ -11,8 +11,10 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -53,23 +55,22 @@ void renderScale() {
     check(Game::targetCharges({11, 222, 130, 0}, true, true) == Charge{} &&
               Game::targetCharges({}, false, false) == Charge{},
           "A missing configured target must invalidate the report");
-    constexpr std::uint64_t feedPixels = 320 * 240;
-    constexpr std::uint64_t safeBytes = std::uint64_t(720) << 20;
+    constexpr auto feedPixels = Game::feedPixels;
     check(Game::smallViews(1920, 1080, 1) && Game::smallViews(1280, 720, 1.5f),
           "Prepare both layouts within one 1080p image per layout");
     check(!Game::smallViews(1920, 1080, 1.5f) && !Game::smallViews(2560, 1440, .75f) &&
               !Game::smallViews(63, 720, 1) && !Game::smallViews(1280, 0, 1),
           "No automatic spare on oversized or invalid windows and render images");
     const auto full = Game::splitTargets(1920, 1080, {1, 1});
-    check(full && (*full)[1].width == 1920 && (*full)[2].width == 960 && (*full)[3].width == 960,
-          "Both camera layouts should fit at 1080p");
+    check(full && (*full)[1].width == 2880 && (*full)[2].width == 1440 && (*full)[3].width == 1440,
+          "Both camera layouts should fit at 1080p, at 1.5 times its size");
     const auto paired = Game::splitTargets(1920, 1080, {1, .75f});
-    check(paired && (*paired)[1].width == 1920 && (*paired)[1].height == 1080 &&
-              (*paired)[2].width == 720 && (*paired)[3].width == 720 && (*paired)[3].height == 810,
+    check(paired && (*paired)[1].width == 2880 && (*paired)[1].height == 1620 &&
+              (*paired)[2].width == 1080 && (*paired)[3].width == 1080 && (*paired)[3].height == 1215,
           "Retain the full camera when split views request a different resolution");
-    check(!Game::splitTargets(3840, 2160, {1, 1.5f}), "Count the larger split views against the limit");
-    const auto odd = Game::splitTargets(1921, 1080, {1, 1});
-    check(odd && (*odd)[2].width == 961 && (*odd)[3].width == 960, "Keep the extra pixel on the right");
+    check(!Game::splitTargets(3840, 2160, {1, 1}), "Count every image of both layouts against the limit");
+    const auto odd = Game::splitTargets(1601, 900, {1, 1});
+    check(odd && (*odd)[2].width > (*odd)[3].width && (*odd)[3].width == 1200, "Keep the extra pixel on the right");
     check(!Game::splitTargets(63, 1080, {1, 1}) && !Game::splitTargets(1920, 0, {1, 1}) &&
               !Game::splitTargets(3840, 2160, {1.5f, 1.5f}),
           "Refuse a spare view if split is unavailable or both layouts exceed the budget");
@@ -78,16 +79,32 @@ void renderScale() {
         const unsigned width = 3840 / views;
         const auto forward = Game::viewImage<Device>(width, 2160, 2, split);
         check(forward.width == width * 2 && forward.height == 4320, "Forward 4K should keep 2x scale");
-        const auto high = Game::viewImage<Pipeline>(width, 2160, 1.5f, split);
-        check(high.width == width * 3 / 2 && high.height == 3240, "Pipeline 4K should keep 1.5x scale");
-        const auto capped = Game::viewImage<Pipeline>(width, 2160, 2, split);
-        const auto pixels = feedPixels + std::uint64_t(views) * capped.width * capped.height;
-        check(pixels * 40 <= safeBytes && capped.width >= high.width && capped.height >= high.height,
-              "Pipeline targets including the monitor must fit with allocation headroom");
-        check(std::abs(double(capped.width) - double(capped.height) * width / 2160) < 2,
-              "Pipeline cap must preserve each viewport's aspect");
-        const auto normal = Game::viewImage<Pipeline>(width / 2, 1080, 2, split);
-        check(normal.width == width && normal.height == 2160, "Pipeline 1080p should keep 2x scale");
+        // The scene draws at two thirds of the image. Up to 1080p it keeps the window's own size.
+        const auto normal = Game::viewImage<Pipeline>(width / 2, 1080, 1, split);
+        check(normal.width == width / 2 * 3 / 2 && normal.height == 1620, "Pipeline 1080p should draw a 1.5x image");
+        const auto high = Game::viewImage<Pipeline>(1280 / views, 720, 1.5f, split);
+        check(high.width == 2880 / views && high.height == 1620, "Pipeline 720p should keep 1.5x scale");
+        for (const unsigned height : {1440u, 2160u, 2880u, 4320u})
+            for (const float scale : {1.f, 2.f}) {
+                const unsigned side = height * 16 / 9 / views;
+                const auto capped = Game::viewImage<Pipeline>(side, height, scale, split);
+                const auto pixels = feedPixels + std::uint64_t(views) * capped.width * capped.height;
+                check(pixels <= Game::imagePixels && pixels > Game::imagePixels * 99 / 100,
+                      "Large windows should use the whole image budget and stay inside the mirror's limit");
+                check(std::abs(double(capped.width) - double(capped.height) * side / height) < 1e-3 * capped.width,
+                      "Pipeline cap must preserve each viewport's aspect");
+            }
+        // The lighter look keeps a 1.5x image up to 1280 x 720 and never draws more than that one.
+        const auto small = Game::viewImage<Pipeline>(1280 / views, 720, 1, split, true);
+        check(small.width == 1920 / views && small.height == 1080, "The lighter look should keep 720p smooth");
+        for (const unsigned height : {1077u, 1440u, 2160u}) {
+            const auto light = Game::viewImage<Pipeline>(height * 16 / 9 / views, height, 1, split, true);
+            const auto pixels = std::uint64_t(views) * light.width * light.height;
+            check(pixels <= 1920 * 1080 && pixels > 1920 * 1080 * 99 / 100, "The lighter look should stop at 1080p");
+        }
+        const auto less = Game::viewImage<Pipeline>(width, 2160, .75f, split);
+        const auto whole = Game::viewImage<Pipeline>(width, 2160, 1, split);
+        check(std::abs(less.height - .75 * whole.height) < 2, "A lower scale should draw fewer pixels at 4K too");
     }
 }
 
@@ -435,8 +452,8 @@ std::vector<int> ticketRoots(const render::Scene& scene, unsigned expected) {
     return active;
 }
 
-void ticketFinish() {
-    shift::Game matte(render::Scene{}), gloss(render::Scene{}, true);
+void ticketFinish(const shift::Crew& crew) {
+    shift::Game matte(render::Scene{}, crew), gloss(render::Scene{}, crew, true);
     const auto material = [](const render::Scene& scene) -> const render::Material& {
         for (const auto& draw : scene.draws)
             if (scene.materials[draw.material].name == "Night Shift parcel label")
@@ -484,6 +501,12 @@ void layersAndPools(shift::Game& game) {
     check(status.holding && status.step == shift::Step::throwLever, "E takes the key");
     game.step({}, tick);
     check(status.target != Target::key, "A held key must not be pickable");
+    namespace layer = shift::layer;
+    check(game.playerLayers() == layer::firstPerson, "The visitor should see the key in the hand");
+    game.step(press(&shift::Input::portrait), tick);
+    check(status.fly && game.playerLayers() == layer::outside, "The view of the clerk should not show the held key");
+    game.step(press(&shift::Input::portrait), tick);
+    check(!status.fly && status.holding && game.playerLayers() == layer::firstPerson, "The key should return to the hand");
 
     // Eight parcels fit, a ninth is refused with a message, X removes them.
     ticketRoots(game.scene(), 0);
@@ -663,6 +686,7 @@ void zoom(shift::Game& game) {
     };
     game.step(press(&shift::Input::interact), tick);
     check(status.holding, "E takes the key");
+    repeat({}, 30, tick); // It travels from the counter to the hand.
     const auto normal = onScreen();
     repeat(held, 12, tick);
     check(game.zoom() == 2 && glm::length(onScreen() - normal) < .05f,
@@ -901,9 +925,9 @@ void modes(shift::Game& game) {
     check(status.weather && status.step == shift::Step::findKey, "Reset keeps view and weather choices");
 }
 
-void play(const char* name, render::Scene hall, bool projected) {
+void play(const char* name, render::Scene hall, const shift::Crew& crew, bool projected) {
     std::cout << name << '\n';
-    shift::Game game(std::move(hall));
+    shift::Game game(std::move(hall), crew);
     check(mentions(game, "No floor tiles") != projected, "Unexpected emblem path");
     check(game.scene().draws.size() > 40 && game.scene().textures.size() >= 2, "Props are missing");
     clerkAndCamera(game);
@@ -914,35 +938,76 @@ void play(const char* name, render::Scene hall, bool projected) {
     modes(game);
     keepPreference(game);
 }
+
+// The joints of both arms through one salute, which author/coat.py uses to move the cloth.
+void writeSalute(const char* path) {
+    namespace c = shift::props::clerk;
+    constexpr std::array arms{c::upperR, c::foreR, c::gloveR, c::upperL, c::foreL, c::gloveL};
+    c::Motion clerk;
+    clerk.greet = 4;
+    for (int i = 0; i < 60; ++i) // Stand still first.
+        clerk.advance({0, 0, 0}, 0, 1 / 60.f, {0, 1.5f, 2}, {0, 0, -1}, true, false);
+    std::ofstream out(path);
+    out << "{\n\"about\": \"The clerk's arms through one salute, written by game-play-tests --salute. Each row holds "
+           "the time in seconds, how far the hand is raised, then a quaternion (x, y, z, w) and the joint position "
+           "in metres for every name, in the frame of the chest.\",\n"
+           "\"names\": [\"Arm.R\", \"Forearm.R\", \"Glove.R\", \"Arm.L\", \"Forearm.L\", \"Glove.L\"],\n\"rows\": [\n";
+    const auto number = [&](double value) { out << ',' << std::round(value * 1e4) / 1e4; };
+    constexpr int last = 87;
+    for (int i = 0; i <= last; ++i) {
+        clerk.greet = float(i) / 30;
+        const auto frame = clerk.frame(2);
+        const auto chest = glm::inverse(frame.parts[c::chest]);
+        out << '[' << std::round(clerk.greet * 1e4) / 1e4;
+        out << ',' << std::round(frame.salute * 1e3) / 1e3;
+        for (const auto joint : arms) {
+            const auto place = chest * frame.parts[joint];
+            auto turn = glm::normalize(glm::quat_cast(place));
+            turn = turn.w < 0 ? -turn : turn;
+            const glm::vec3 at = place * glm::vec4(c::pivots[joint], 1);
+            for (const double value : {turn.x, turn.y, turn.z, turn.w, at.x, at.y, at.z})
+                number(value);
+        }
+        out << (i < last ? "],\n" : "]\n");
+    }
+    out << "]\n}\n";
+    if (!out.flush())
+        throw std::runtime_error(std::string("Cannot write ") + path);
+}
 } // namespace
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--salute") {
+            writeSalute(argv[2]);
+            return 0;
+        }
+        if (argc != 3)
+            throw std::invalid_argument("Usage: game-play-tests night-line.pack folder-with-night-shift.pack, or --salute FILE.json");
+        const auto crew = shift::loadCrew(argv[2]);
         renderScale();
         gradeControls();
-        ticketFinish();
+        ticketFinish(crew);
         cutaway();
-        play("Stub hall with terrazzo", stubHall("Terrazzo 0"), true);
-        play("Stub hall with plain floor", stubHall("Concrete"), false);
-        play("Empty hall", {}, false);
-        if (argc > 1) {
-            const std::filesystem::path pack = argv[1];
-            std::cout << "Night Line pack\n";
-            shift::Game game(pack);
-            for (const auto& note : game.notes())
-                std::cout << "  note " << note << '\n';
-            check(!mentions(game, "No floor tiles"), "The emblem should project onto the hall floor");
+        play("Stub hall with terrazzo", stubHall("Terrazzo 0"), crew, true);
+        play("Stub hall with plain floor", stubHall("Concrete"), crew, false);
+        play("Empty hall", {}, crew, false);
+        const std::filesystem::path pack = argv[1];
+        std::cout << "Night Line pack\n";
+        shift::Game game(pack, argv[2]);
+        for (const auto& note : game.notes())
+            std::cout << "  note " << note << '\n';
+        check(!mentions(game, "No floor tiles"), "The emblem should project onto the hall floor");
 #ifdef SHIFT_SURFACES
-            checkFinishes(game.scene());
+        checkFinishes(game.scene());
 #endif
-            clerkAndCamera(game);
-            shiftAndRestart(game);
-            layersAndPools(game);
-            inspectAndFly(game);
-            zoom(game);
-            modes(game);
-            keepPreference(game);
-        }
+        clerkAndCamera(game);
+        shiftAndRestart(game);
+        layersAndPools(game);
+        inspectAndFly(game);
+        zoom(game);
+        modes(game);
+        keepPreference(game);
     } catch (const std::exception& error) {
         std::cerr << "Night Shift play failed. " << error.what() << '\n';
         return 1;

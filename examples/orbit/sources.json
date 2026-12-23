@@ -1,0 +1,40 @@
+{
+  "font": {
+    "name": "Fredoka SemiBold",
+    "file": "fonts/Fredoka-SemiBold.ttf",
+    "source": "https://github.com/google/fonts/raw/main/ofl/fredoka/Fredoka%5Bwdth%2Cwght%5D.ttf",
+    "copyright": "Copyright 2016 The Fredoka Project Authors",
+    "license": "SIL Open Font License 1.1, see fonts/OFL.txt",
+    "date": "2026-12-22",
+    "sourceSha256": "2ba02e68b152868aef9ba28e24b3648c7d457fe6f25c761f2c2c53fb61a73fc8",
+    "sha256": "d29297885008b6a3e311aaa0a261a6b7da5388f8738f1c7c35db5a22838f4a2b",
+    "changes": "One weight (560) and the Latin letters that the game writes"
+  },
+  "generated": {
+    "tool": "Codex image generation",
+    "date": "2026-12-22",
+    "license": "Generated for this project, distributed under the repository licence",
+    "changes": "Cropped square, scaled to 1024 or 640 pixels and stored as WebP. author/textures.py makes the maps from them",
+    "files": [
+      {
+        "file": "author/scans/limestone.webp",
+        "originalSha256": "2b2dec3b74e2ad1377233afcfa5d9f0e71f0ef186ae155a9bf55a3c82676a916",
+        "sha256": "b96ce7ba77fe8d921eda8f250f30fe0ba98bee337a6e9e45e2dc18ff88048ee8",
+        "prompt": "Square seamless tileable texture scan of pale weathered karst limestone sea rock, orthographic straight-on view, perfectly flat even diffuse light with no shadows direction and no highlights. Cream and light warm grey stone, many small dark erosion pits and holes of different sizes, thin cracks, a little ochre lichen and faint green algae in hollows, fine grain. Photographic, sharp, uniform exposure edge to edge, no large features, no text, no border."
+      },
+      {
+        "file": "author/scans/planks.webp",
+        "originalSha256": "bce3b57e244d87022d41cce7250add1e485434db714608f4b1a154b53286cf4c",
+        "sha256": "ea5f3562230d66504e03b0925ee584035bdee847a516b2c0a7b1755c47d88144",
+        "prompt": "Square seamless tileable texture scan of a small wooden boat deck, orthographic straight-on view, flat even diffuse light. Twelve narrow parallel teak planks running left to right, warm honey brown, dark tar caulking lines between the planks, staggered plank ends, small bronze screw heads near the ends, slightly worn and salt bleached. Photographic, sharp, uniform exposure edge to edge, no shadows, no text, no border."
+      },
+      {
+        "file": "author/scans/coral.webp",
+        "originalSha256": "0c1711f620d87cb9c3a17473b59a6a4d08cc5811cfcd7528eda4fc1d72be2347",
+        "sha256": "bff45cedcf02452f88e9cea577bd036a8b1ec42e4ccc1ade0dc933e54476b0f3",
+        "prompt": "Square seamless tileable texture scan of a living stony coral surface, orthographic straight-on view, flat even diffuse light. Dense small round polyp cups with pale rims and darker centres, in neutral light grey and off-white only, no colour. Photographic macro, sharp, uniform exposure edge to edge, no shadows, no text, no border."
+      }
+    ]
+  },
+  "own": "Every model, and the maps for sand, paint, rope, foam, ripples and caustics, come from author/lagoon.py, author/shapes.py and author/textures.py. No outside models."
+}

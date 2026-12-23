@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Tidal Relay art. Every mesh, texture and material is generated here from
-// code. CPU only, so the tests can build the same scene without a GPU.
+// The scene of Tidal Relay. Places the models of lagoon.pack, gives them their materials and
+// lays out the pools that the rules fill. CPU only, so the tests can build the same scene
+// without a GPU.
 #pragma once
 
-#include "../game/font.hpp"
 #include "manta.hpp"
+#include "models.hpp"
 #include "rules.hpp"
+#include "wake.hpp"
+#include "water.hpp"
 
 #include <engine/render/mesh.hpp>
 #include <engine/render/primitives.hpp>
@@ -20,6 +23,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -30,8 +34,14 @@ using glm::mat4;
 using glm::vec3;
 using glm::vec4;
 
-inline constexpr float seabed = -.6f;
-inline constexpr std::size_t moteCount = 420, fishCount = 40;
+// The lighthouse stands on a ledge of its rock. Same numbers as author/lagoon.py.
+inline constexpr float ledge = .42f, tower = 1.14f, lensHeight = ledge + tower * 2.905f;
+inline constexpr float seabed = -.62f; // The ledge of the reefs where anemones open.
+inline constexpr std::size_t moteCount = 420, fishCount = 40, steamCount = 48, guestCount = maxTow,
+                             collarCount = maxBuoys + ventSites.size() + 1;
+// Quality::shaders in the order that Material::shader uses.
+enum Shader : int { lagoon, sheet, surge, puff, rope, collar, wake };
+inline const std::vector<std::string> shaders{"lagoon", "water", "surge", "puff", "rope", "collar", "wake"};
 
 // sRGB hex to the linear colours used by materials, vertices and tints.
 inline vec3 rgb(std::uint32_t hex) {
@@ -43,8 +53,8 @@ inline vec3 rgb(std::uint32_t hex) {
 }
 struct Palette {
     vec3 coral = rgb(0xFF6650), orange = rgb(0xFF9A36), cream = rgb(0xFFF0D2), turquoise = rgb(0x1FC9BD),
-         deep = rgb(0x0B5866), navy = rgb(0x102C3C), plum = rgb(0x57307F), pink = rgb(0xFF8DA6),
-         yellow = rgb(0xFFD25A), rock = rgb(0x4C7480), moss = rgb(0x3FB08F);
+         deep = rgb(0x0B5866), pink = rgb(0xFF8DA6), yellow = rgb(0xFFD25A), violet = rgb(0x9A3CFF), amber = rgb(0xFF9A2A),
+         foam = rgb(0xEAF6F4);
 };
 inline const Palette& palette() {
     static const Palette p;
@@ -60,33 +70,6 @@ struct Dice {
         return low + (high - low) * (float(state >> 8) * (1.f / 16777216.f));
     }
 };
-
-inline float lattice(int x, int y, int z) {
-    auto h = std::uint32_t(x) * 374761393u + std::uint32_t(y) * 668265263u + std::uint32_t(z) * 2147483647u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return float((h ^ (h >> 16)) & 0xFFFFu) / 65535.f;
-}
-// Value noise in [0, 1]. A positive period wraps x and y for tiling textures.
-inline float noise(vec3 p, int period = 0) {
-    const auto cell = glm::floor(p);
-    auto f = p - cell;
-    f = f * f * (3.f - 2.f * f);
-    const int x = int(cell.x), y = int(cell.y), z = int(cell.z);
-    const auto wrap = [&](int v) { return period > 0 ? ((v % period) + period) % period : v; };
-    const auto at = [&](int i, int j, int k) { return lattice(wrap(x + i), wrap(y + j), z + k); };
-    const auto row = [&](int j, int k) { return glm::mix(at(0, j, k), at(1, j, k), f.x); };
-    return glm::mix(glm::mix(row(0, 0), row(1, 0), f.y), glm::mix(row(0, 1), row(1, 1), f.y), f.z);
-}
-inline float fbm(vec3 p, int period = 0) {
-    float sum = 0, gain = .5333f;
-    for (int i = 0; i < 4; ++i) {
-        sum += gain * noise(p, period);
-        p = p * 2.f + vec3(0, 0, 17.3f);
-        period *= 2;
-        gain *= .5f;
-    }
-    return std::clamp(sum, 0.f, 1.f);
-}
 
 // Area-weighted normals shared by coincident positions, so displaced shapes
 // stay smooth across UV seams and poles. Collapsed pole faces add nothing.
@@ -122,28 +105,6 @@ inline void orthogonal(Geometry& g) {
     }
 }
 
-template <class F> Geometry displaced(Geometry g, F&& edit) {
-    for (auto& v : g.vertices)
-        edit(v);
-    smooth(g);
-    orthogonal(g);
-    return g;
-}
-inline void append(Geometry& out, const Geometry& part, const mat4& m = mat4(1), vec3 tint = vec3(1)) {
-    const auto base = std::uint32_t(out.vertices.size());
-    const auto turn = glm::transpose(glm::inverse(glm::mat3(m)));
-    Geometry moved = part;
-    for (auto& v : moved.vertices) {
-        v.position = vec3(m * vec4(v.position, 1));
-        v.normal = glm::normalize(turn * v.normal);
-        v.tangent = vec4(glm::mat3(m) * vec3(v.tangent), v.tangent.w);
-        v.color = vec4(glm::clamp(vec3(v.color) * tint, vec3(0), vec3(1)), v.color.w);
-    }
-    orthogonal(moved);
-    out.vertices.insert(out.vertices.end(), moved.vertices.begin(), moved.vertices.end());
-    for (const auto i : moved.indices)
-        out.indices.push_back(base + i);
-}
 inline mat4 at(vec3 p) {
     return glm::translate(mat4(1), p);
 }
@@ -179,323 +140,6 @@ Geometry lathe(const std::vector<glm::vec2>& profile, unsigned segments, Tint&& 
     orthogonal(g);
     return g;
 }
-inline Geometry lathe(const std::vector<glm::vec2>& profile, unsigned segments, vec3 tint) {
-    return lathe(profile, segments, [tint](float) { return tint; });
-}
-
-// A tapered limb with a round tip from a to b.
-inline void limb(Geometry& out, vec3 a, vec3 b, float ra, float rb, vec3 from, vec3 to, unsigned sides = 8) {
-    const auto axis = b - a;
-    const float size = glm::length(axis);
-    if (!(size > 1e-4f))
-        return;
-    const auto shape = lathe(
-        {{0, size + rb}, {rb * .72f, size + rb * .7f}, {rb, size}, {glm::mix(ra, rb, .5f), size * .5f}, {ra, 0}},
-        sides, [&](float y) { return glm::mix(from, to, std::clamp(y / size, 0.f, 1.f)); });
-    const auto up = axis / size;
-    const auto side = glm::normalize(glm::cross(std::abs(up.x) < .9f ? vec3(1, 0, 0) : vec3(0, 0, 1), up));
-    const mat4 frame(vec4(side, 0), vec4(up, 0), vec4(glm::cross(side, up), 0), vec4(a, 1));
-    append(out, shape, frame);
-}
-inline const Geometry& ball() {
-    static const Geometry g = sphere(1, 20, 12);
-    return g;
-}
-inline const Geometry& bead() {
-    static const Geometry g = sphere(1, 10, 6);
-    return g;
-}
-inline Geometry hoop(float radius, float tube, unsigned segments = 40, unsigned sides = 10) {
-    Geometry g;
-    append(g, torus(radius, tube, segments, sides), glm::rotate(mat4(1), -pi / 2, vec3(1, 0, 0)));
-    return g;
-}
-
-// Coral species. Each adds to one merged reef mesh.
-inline void branch(Geometry& out, Dice& dice, vec3 from, vec3 direction, float size, int depth, vec3 low, vec3 high) {
-    const auto to = from + direction * size;
-    const float tone = float(depth) / 3.f;
-    limb(out, from, to, size * .22f, size * .16f, glm::mix(high, low, tone), glm::mix(high, low, tone * .6f), 7);
-    if (depth <= 0)
-        return;
-    const float spin = dice(0, 2 * pi);
-    for (int i = 0; i < 3; ++i) {
-        const float angle = spin + 2 * pi * float(i) / 3 + dice(-.3f, .3f);
-        const auto next = glm::normalize(direction * 1.1f +
-                                         vec3(std::cos(angle), dice(.1f, .5f), std::sin(angle)) * .85f);
-        branch(out, dice, to, next, size * dice(.62f, .78f), depth - 1, low, high);
-    }
-}
-inline void brain(Geometry& out, Dice& dice, vec3 p, float size, vec3 tint) {
-    const float seed = dice(0, 50);
-    append(out, displaced(sphere(1, 32, 18),
-                          [&](Vertex& v) {
-                              const float n = fbm(v.position * 1.6f + seed);
-                              const float ridge = .5f + .5f * std::sin(n * 46);
-                              v.color = vec4(glm::mix(tint * .45f, glm::min(tint * 1.15f, vec3(1)), ridge), 1);
-                              v.position *= 1 + .07f * ridge;
-                          }),
-           at(p, vec3(size, size * .72f, size)));
-}
-inline void sponge(Geometry& out, Dice& dice, vec3 p, float size, vec3 tint) {
-    const int count = int(dice(3, 6));
-    for (int i = 0; i < count; ++i) {
-        const float angle = dice(0, 2 * pi), r = size * dice(.1f, .55f), h = size * dice(.7f, 1.5f);
-        const auto shape = lathe({{.1f, .35f}, {.62f, .55f}, {.72f, .96f}, {.86f, 1.03f}, {1, .95f}, {.8f, .5f}, {.7f, 0}},
-                                 12, [&](float y) { return glm::mix(tint * .5f, tint, y); });
-        append(out, shape, at(p + vec3(std::cos(angle) * r, 0, std::sin(angle) * r), vec3(size * .3f, h, size * .3f)));
-    }
-}
-inline void anemone(Geometry& out, Dice& dice, vec3 p, float size, vec3 tint, vec3 tip) {
-    append(out, ball(), at(p, vec3(size * .55f, size * .35f, size * .55f)), tint * .6f);
-    for (int ring = 0; ring < 2; ++ring)
-        for (int i = 0; i < 9; ++i) {
-            const float angle = 2 * pi * (float(i) + .5f * float(ring)) / 9 + dice(-.1f, .1f);
-            const float lean = ring ? .35f : .9f;
-            const vec3 way = glm::normalize(vec3(std::cos(angle) * lean, 1, std::sin(angle) * lean));
-            limb(out, p + way * size * .2f, p + way * size * dice(.85f, 1.1f), size * .085f, size * .06f, tint, tip, 6);
-        }
-}
-inline void star(Geometry& out, vec3 p, float size, float spin, vec3 tint) {
-    for (int i = 0; i < 5; ++i) {
-        const float angle = spin + 2 * pi * float(i) / 5;
-        limb(out, p, p + vec3(std::cos(angle), 0, std::sin(angle)) * size, size * .3f, size * .12f, tint,
-             glm::mix(tint, palette().cream, .5f), 7);
-    }
-}
-
-struct ReefMesh {
-    Geometry stone, glow;
-};
-// One rounded bank dressed with coral. The footprint matches the collider.
-inline ReefMesh bank(float radius, float height, std::uint32_t seed, int growth, float clear = 0) {
-    const auto& c = palette();
-    Dice dice{seed | 1u};
-    ReefMesh out;
-    const float shift = dice(0, 90);
-    const auto lift = [&](float r) {
-        return seabed + (height - seabed) * std::sqrt(std::max(0.f, 1 - std::pow(r / radius, 2.4f)));
-    };
-    append(out.stone, displaced(sphere(1, 48, 24), [&](Vertex& v) {
-               const auto p = v.position;
-               const float n = fbm(p * 2.4f + shift), bump = 1 + .22f * (n - .5f);
-               const float moss = glm::smoothstep(.35f, .85f, p.y + .6f * (n - .5f));
-               v.color = vec4(glm::mix(glm::mix(c.deep, c.rock, n), glm::mix(c.moss, c.turquoise, n), moss), 1);
-               v.position = {p.x * radius * bump, seabed + p.y * (height - seabed) * bump, p.z * radius * bump};
-           }));
-    const std::array tints{c.coral, c.orange, c.pink, c.yellow, c.cream, c.turquoise};
-    for (int i = 0; i < growth; ++i) {
-        const float angle = 2 * pi * (float(i) + dice(-.3f, .3f)) / float(growth);
-        const float r = radius * glm::mix(std::max(clear, .12f), .9f, std::sqrt(dice(0, 1)));
-        const vec3 p(std::cos(angle) * r, lift(r) - .06f, std::sin(angle) * r);
-        const float size = dice(.3f, .5f) * std::min(1.2f, .55f + radius * .35f);
-        const auto tint = tints[std::size_t(dice(0, 5.999f))];
-        switch (i % 5) {
-        case 0:
-            branch(out.stone, dice, p, vec3(0, 1, 0), size * .85f, 2, tint * .7f, glm::mix(tint, c.cream, .35f));
-            break;
-        case 1:
-            brain(out.stone, dice, p, size * .95f, tint);
-            break;
-        case 2:
-            sponge(out.stone, dice, p, size * 1.2f, tint);
-            break;
-        case 3:
-            anemone(out.stone, dice, p, size * 1.2f, tint, c.cream);
-            break;
-        default:
-            star(out.stone, p + vec3(0, .1f, 0), size * .75f, dice(0, 6), c.orange);
-        }
-    }
-    for (int i = 0; i < growth * 3; ++i) {
-        const float angle = dice(0, 2 * pi), r = radius * dice(std::max(clear, .2f), .98f);
-        append(out.glow, bead(), at({std::cos(angle) * r, lift(r) + .05f, std::sin(angle) * r}, vec3(dice(.035f, .085f))));
-    }
-    return out;
-}
-
-inline Geometry tugBody() {
-    const auto& c = palette();
-    Geometry g;
-    append(g, displaced(sphere(1, 40, 24), [&](Vertex& v) {
-               auto p = v.position;
-               const float deck = .4f;
-               v.color = vec4(p.y > deck - .02f ? c.cream : p.y > -.25f ? c.coral : c.turquoise, 1);
-               if (p.y > deck)
-                   p.y = deck + (p.y - deck) * .12f;
-               v.position = {p.x * .9f, p.y * .46f, p.z * (.58f - .12f * std::max(0.f, p.x))};
-           }));
-    append(g, hoop(1, .1f, 48, 10), at({0, .1f, 0}, vec3(.88f, .8f, .56f)), c.orange);
-    for (int side = -1; side <= 1; side += 2)
-        for (int i = 0; i < 3; ++i)
-            append(g, hoop(.1f, .042f, 16, 8),
-                   turned({-.42f + .36f * float(i), .08f, .6f * float(side) * (i == 2 ? .95f : 1.f)}, pi / 2, {1, 0, 0}),
-                   c.navy);
-    append(g, lathe({{0, .52f}, {.2f, .52f}, {.27f, .47f}, {.3f, .36f}, {.3f, 0}}, 24,
-                    [&](float y) { return y > .12f && y < .34f ? c.cream : c.turquoise; }),
-           at({-.1f, .17f, 0}));
-    append(g, lathe({{0, .17f}, {.14f, .155f}, {.27f, .1f}, {.36f, .02f}, {.35f, -.03f}, {0, -.03f}}, 28, c.coral),
-           at({-.1f, .7f, 0}));
-    append(g, ball(), at({-.1f, .88f, 0}, vec3(.07f)), c.cream);
-    for (int i = -2; i <= 2; ++i) {
-        const float angle = float(i) * .62f;
-        append(g, bead(), at({-.1f + std::cos(angle) * .285f, .5f, std::sin(angle) * .285f}, vec3(.07f)), c.navy);
-    }
-    append(g, lathe({{.06f, .3f}, {.1f, .46f}, {.14f, .48f}, {.15f, .42f}, {.11f, .34f}, {.11f, 0}}, 18,
-                    [&](float y) { return y > .2f && y < .37f ? c.cream : c.orange; }),
-           at({-.54f, .17f, 0}));
-    for (int side = -1; side <= 1; side += 2) { // Eyes that read from straight above.
-        const float z = .2f * float(side);
-        append(g, ball(), at({.46f, .31f, z}, vec3(.17f)), c.cream);
-        append(g, ball(), at({.535f, .385f, z * .96f}, vec3(.1f)), c.navy);
-        append(g, bead(), at({.545f, .475f, z * .78f}, vec3(.032f)), vec3(1));
-    }
-    return g;
-}
-// Turns about its local X axis behind the tug.
-inline Geometry tugKey() {
-    const auto& c = palette();
-    Geometry g;
-    limb(g, {.12f, 0, 0}, {-.3f, 0, 0}, .05f, .05f, c.yellow, c.yellow);
-    for (int side = -1; side <= 1; side += 2)
-        append(g, hoop(.17f, .055f, 24, 10), at({-.38f, 0, .19f * float(side)}), c.yellow);
-    append(g, ball(), at({-.36f, 0, 0}, vec3(.1f)), c.orange);
-    return g;
-}
-inline Geometry buoyBody() {
-    const auto& c = palette();
-    Geometry g;
-    append(g, displaced(sphere(1, 28, 16), [&](Vertex& v) {
-               const int panel = int(std::floor(v.uv.x * 8 + .01f)) & 1;
-               v.color = vec4(panel ? c.coral : c.cream, 1);
-               v.position *= vec3(.42f, .27f, .42f);
-           }));
-    append(g, hoop(.4f, .075f, 32, 10), mat4(1), c.orange);
-    for (int i = 0; i < 4; ++i) {
-        const float angle = pi / 4 + pi / 2 * float(i);
-        const vec3 way(std::cos(angle), 0, std::sin(angle));
-        limb(g, way * .3f + vec3(0, .12f, 0), way * .2f + vec3(0, .58f, 0), .035f, .03f, c.navy, c.navy, 6);
-    }
-    append(g, hoop(.2f, .035f, 24, 8), at({0, .58f, 0}), c.navy);
-    return g;
-}
-inline Geometry mantaBody() {
-    const auto& c = palette();
-    Geometry g;
-    append(g, displaced(sphere(1, 24, 14), [&](Vertex& v) {
-               const auto p = v.position;
-               const float stripe = .5f + .5f * std::sin(p.x * 11);
-               v.color = vec4(p.y < -.1f ? c.pink : glm::mix(c.plum * .7f, c.plum * 1.25f, stripe), 1);
-               v.position = {p.x * .52f, p.y * .16f, p.z * (.25f - .07f * p.x)};
-           }));
-    limb(g, {-.4f, 0, 0}, {-1.15f, .04f, 0}, .06f, .02f, c.plum, c.coral, 7);
-    for (int side = -1; side <= 1; side += 2)
-        limb(g, {.4f, 0, .13f * float(side)}, {.68f, -.02f, .17f * float(side)}, .055f, .035f, c.plum, c.coral, 7);
-    return g;
-}
-// side is +1 or -1. The root lies on the body axis so the node can flap.
-inline Geometry mantaWing(float side) {
-    const auto& c = palette();
-    auto g = displaced(sphere(1, 28, 14), [&](Vertex& v) {
-        const auto p = v.position;
-        const float s = (p.z + 1) * .5f;
-        const float spot = noise(vec3(p.x * 4, 3, p.z * 5));
-        const auto skin = s > .82f ? c.coral : spot > .68f ? c.turquoise : glm::mix(c.plum * 1.15f, c.plum * .75f, s);
-        v.color = vec4(p.y < -.2f ? c.pink : skin, 1);
-        v.position = {p.x * .46f * (1 - .72f * s) - .42f * s * s + .06f, p.y * .1f * (1 - .7f * s), side * (.04f + s * .98f)};
-    });
-    if (side < 0) { // The reflection reverses winding.
-        for (std::size_t i = 0; i + 2 < g.indices.size(); i += 3)
-            std::swap(g.indices[i + 1], g.indices[i + 2]);
-        smooth(g);
-        orthogonal(g);
-    }
-    return g;
-}
-inline MantaWings flexWings() {
-    const auto& c = palette();
-    return {mantaWing(-1), mantaWing(1), glm::mix(c.turquoise, c.cream, .16f), c.cream};
-}
-
-inline Geometry fishBody() {
-    const auto& c = palette();
-    Geometry g;
-    append(g, bead(), at({0, 0, 0}, vec3(.17f, .07f, .075f)), c.yellow);
-    append(g, bead(), at({-.19f, 0, 0}, vec3(.07f, .02f, .09f)), c.orange);
-    return g;
-}
-inline Geometry tower() {
-    const auto& c = palette();
-    Geometry g;
-    append(g, lathe({{.72f, 1.5f}, {.78f, 1.1f}, {.84f, .7f}, {.9f, .4f}, {1.02f, .1f}, {1.15f, -.3f}}, 36, [&](float y) {
-               return (y > .2f && y < .65f) || y > 1.2f ? c.coral : c.cream;
-           }));
-    append(g, lathe({{0, .08f}, {.95f, .08f}, {1.02f, .02f}, {.95f, -.06f}, {.7f, -.1f}}, 36, c.orange), at({0, 1.5f, 0}));
-    append(g, hoop(.96f, .04f, 40, 8), at({0, 1.82f, 0}), c.cream);
-    for (int i = 0; i < 12; ++i) {
-        const float angle = 2 * pi * float(i) / 12;
-        const vec3 p(std::cos(angle) * .96f, 1.55f, std::sin(angle) * .96f);
-        limb(g, p, p + vec3(0, .27f, 0), .025f, .025f, c.cream, c.cream, 6);
-    }
-    append(g, lathe({{0, .52f}, {.06f, .44f}, {.2f, .3f}, {.5f, .1f}, {.62f, 0}, {.55f, -.05f}, {0, -.05f}}, 32, c.coral),
-           at({0, 2.35f, 0}));
-    append(g, ball(), at({0, 2.9f, 0}, vec3(.1f)), c.yellow);
-    return g;
-}
-inline Geometry pot() {
-    const auto& c = palette();
-    return lathe({{0, .02f}, {.2f, .04f}, {.26f, .34f}, {.34f, .46f}, {.46f, .42f}, {.42f, .28f}, {.58f, .08f}, {.62f, -.2f}, {.5f, -.5f}},
-                 28, [&](float y) { return y > .3f ? c.orange : y > -.02f ? c.plum : c.deep; });
-}
-// A flat light wedge along +X that fades with distance through vertex alpha.
-inline Geometry beam() {
-    Geometry g;
-    constexpr unsigned rows = 14;
-    for (unsigned i = 0; i <= rows; ++i) {
-        const float t = float(i) / rows, x = .5f + 8.5f * t;
-        for (int j = 0; j < 5; ++j) {
-            const float w = float(j - 2) * .5f;
-            g.vertices.push_back({{x, 0, w * (.22f + 1.5f * t)}, {0, 1, 0}, {t, float(j) / 4}, {1, 0, 0, -1},
-                                  vec4(1, 1, 1, (1 - t) * (1 - t) * (1 - w * w))});
-        }
-    }
-    for (std::uint32_t i = 0; i < rows; ++i)
-        for (std::uint32_t j = 0; j < 4; ++j) {
-            const auto a = i * 5 + j, b = a + 5;
-            g.indices.insert(g.indices.end(), {a, a + 1, b + 1, a, b + 1, b});
-        }
-    return g;
-}
-inline Geometry sand() {
-    const auto& c = palette();
-    constexpr unsigned nx = 120, nz = 90;
-    constexpr float width = 108, depth = 80;
-    Geometry g;
-    for (unsigned j = 0; j <= nz; ++j)
-        for (unsigned i = 0; i <= nx; ++i) {
-            const float x = (float(i) / nx - .5f) * width, z = (float(j) / nz - .5f) * depth;
-            const float n = fbm(vec3(x * .16f, z * .16f, 4));
-            const float edge = glm::smoothstep(.75f, 1.7f, glm::length(vec2(x / arena.x, z / arena.y)) * .8f);
-            const auto shade = glm::mix(glm::mix(rgb(0x3FD9C6), rgb(0x1FA9B4), n), c.deep, edge);
-            g.vertices.push_back({{x, seabed - .16f * n, z}, {0, 1, 0}, {x / 8, z / 8}, {1, 0, 0, -1}, vec4(shade, 1)});
-        }
-    for (std::uint32_t j = 0; j < nz; ++j)
-        for (std::uint32_t i = 0; i < nx; ++i) {
-            const auto a = j * (nx + 1) + i, b = a + nx + 1;
-            g.indices.insert(g.indices.end(), {a, b, b + 1, a, b + 1, a + 1});
-        }
-    smooth(g);
-    orthogonal(g);
-    return g;
-}
-inline Geometry sheet(float tile) { // Horizontal quad for the moving caustics.
-    Geometry g;
-    for (const auto p : {vec2(-54, -40), vec2(-54, 40), vec2(54, 40), vec2(54, -40)})
-        g.vertices.push_back({{p.x, 0, p.y}, {0, 1, 0}, p / tile, {1, 0, 0, -1}, vec4(1)});
-    g.indices = {0, 1, 2, 0, 2, 3};
-    return g;
-}
-
 // Appends a box-filtered mip chain to the RGBA8 base level.
 inline void mipmap(Texture& t, bool normals = false) {
     std::size_t from = 0;
@@ -538,32 +182,106 @@ template <class F> Texture paint(std::string name, unsigned size, Format format,
     mipmap(t, normals);
     return t;
 }
-// Tiling sand height with bent ripples and coarse grains.
-inline float sandHeight(float u, float v) {
-    const float bend = fbm(vec3(u * 4, v * 4, 1), 4);
-    const float ripple = .5f + .5f * std::sin(2 * pi * (9 * v + 2 * u + 1.6f * bend));
-    return .62f * ripple * (.5f + .5f * bend) + .38f * fbm(vec3(u * 24, v * 24, 7), 24);
-}
-inline float causticLine(float u, float v) { // Tiling distance to a cell border.
-    constexpr int cells = 7;
-    const float warp = .35f * (fbm(vec3(u * 4, v * 4, 11), 4) - .5f);
-    const vec2 p((u + warp / cells) * cells, (v - warp / cells) * cells);
-    const auto cell = glm::floor(p);
-    float first = 9, second = 9;
-    for (int j = -1; j <= 1; ++j)
-        for (int i = -1; i <= 1; ++i) {
-            const int x = int(cell.x) + i, y = int(cell.y) + j;
-            const int wx = ((x % cells) + cells) % cells, wy = ((y % cells) + cells) % cells;
-            const vec2 q(float(x) + .15f + .7f * lattice(wx, wy, 21), float(y) + .15f + .7f * lattice(wx, wy, 22));
-            const float d = glm::length(q - p);
-            if (d < first) {
-                second = first;
-                first = d;
-            } else
-                second = std::min(second, d);
+// Distance to the shore and depth of the water, seen from above. The surface shader draws foam
+// along the rock with it and the wave simulation takes its walls from it.
+class Shore {
+    static constexpr int width = 1200, height = 900;
+    std::vector<float> ground = std::vector<float>(std::size_t(width) * height, -3.f);
+    std::vector<float> away;
+
+  public:
+    static constexpr float reach = 1.6f;
+    static constexpr vec2 extent{48, 36}; // Holds every shore rock. Same as in water.slang.
+    void add(const Geometry& g, const mat4& m) {
+        const vec2 scale = vec2(width, height) / extent;
+        for (std::size_t i = 0; i + 2 < g.indices.size(); i += 3) {
+            std::array<vec3, 3> p;
+            for (std::size_t k = 0; k < 3; ++k) {
+                const auto q = vec3(m * vec4(g.vertices[g.indices[i + k]].position, 1));
+                p[k] = {(q.x + extent.x * .5f) * scale.x - .5f, (q.z + extent.y * .5f) * scale.y - .5f, q.y};
+            }
+            const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+            if (std::abs(area) < 1e-6f)
+                continue;
+            const int x0 = std::max(0, int(std::ceil(std::min({p[0].x, p[1].x, p[2].x})))),
+                      x1 = std::min(width - 1, int(std::floor(std::max({p[0].x, p[1].x, p[2].x})))),
+                      y0 = std::max(0, int(std::ceil(std::min({p[0].y, p[1].y, p[2].y})))),
+                      y1 = std::min(height - 1, int(std::floor(std::max({p[0].y, p[1].y, p[2].y}))));
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    const vec2 q{float(x), float(y)};
+                    const float b = ((q.x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (q.y - p[0].y)) / area,
+                                c = ((p[1].x - p[0].x) * (q.y - p[0].y) - (q.x - p[0].x) * (p[1].y - p[0].y)) / area;
+                    if (b < -1e-3f || c < -1e-3f || b + c > 1.002f)
+                        continue;
+                    auto& top = ground[std::size_t(y) * width + std::size_t(x)];
+                    top = std::max(top, p[0].z + b * (p[1].z - p[0].z) + c * (p[2].z - p[0].z));
+                }
         }
-    return std::exp(-(second - first) * 9);
-}
+    }
+    // Two sweeps carry the offset to the nearest rock through the grid.
+    void finish() {
+        const auto count = std::size_t(width) * height;
+        std::vector<glm::ivec2> near(count, glm::ivec2(4000));
+        for (std::size_t i = 0; i < count; ++i)
+            if (ground[i] >= 0)
+                near[i] = {0, 0};
+        const auto look = [&](int x, int y, int dx, int dy) {
+            const int a = x + dx, b = y + dy;
+            if (a < 0 || b < 0 || a >= width || b >= height)
+                return;
+            const auto q = near[std::size_t(b) * width + std::size_t(a)] + glm::ivec2(dx, dy);
+            auto& p = near[std::size_t(y) * width + std::size_t(x)];
+            if (q.x * q.x + q.y * q.y < p.x * p.x + p.y * p.y)
+                p = q;
+        };
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x)
+                for (const auto d : {glm::ivec2(-1, 0), glm::ivec2(-1, -1), glm::ivec2(0, -1), glm::ivec2(1, -1)})
+                    look(x, y, d.x, d.y);
+            for (int x = width - 1; x >= 0; --x)
+                look(x, y, 1, 0);
+        }
+        for (int y = height - 1; y >= 0; --y) {
+            for (int x = width - 1; x >= 0; --x)
+                for (const auto d : {glm::ivec2(1, 0), glm::ivec2(1, 1), glm::ivec2(0, 1), glm::ivec2(-1, 1)})
+                    look(x, y, d.x, d.y);
+            for (int x = 0; x < width; ++x)
+                look(x, y, -1, 0);
+        }
+        away.resize(count);
+        for (std::size_t i = 0; i < count; ++i)
+            away[i] = glm::length(vec2(near[i])) * extent.x / float(width);
+    }
+    [[nodiscard]] bool rock(vec2 p) const {
+        const auto q = glm::ivec2((p / extent + .5f) * vec2(width, height));
+        if (q.x < 0 || q.y < 0 || q.x >= width || q.y >= height)
+            return false;
+        return ground[std::size_t(q.y) * width + std::size_t(q.x)] >= 0;
+    }
+    // Height of the ground at p.
+    [[nodiscard]] float floor(vec2 p) const {
+        const auto q = glm::clamp(glm::ivec2((p / extent + .5f) * vec2(width, height)), glm::ivec2(0), glm::ivec2(width - 1, height - 1));
+        return ground[std::size_t(q.y) * width + std::size_t(q.x)];
+    }
+    [[nodiscard]] Texture map() const {
+        Texture t{"Shore", std::uint32_t(width), std::uint32_t(height), 1, Format::srgb8, {}};
+        t.bytes.resize(ground.size() * 4);
+        // The surface samples this map as colour, so store what decodes to the linear value.
+        const auto code = [](float v) {
+            v = std::clamp(v, 0.f, 1.f);
+            return std::uint8_t((v <= .0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - .055f) * 255 + .5f);
+        };
+        for (std::size_t i = 0; i < ground.size(); ++i) {
+            t.bytes[4 * i] = code(away[i] / reach);
+            t.bytes[4 * i + 1] = code(-ground[i] / 3.f);
+            t.bytes[4 * i + 2] = 0;
+            t.bytes[4 * i + 3] = 255;
+        }
+        mipmap(t);
+        return t;
+    }
+};
 
 // One alpha stencil for both marks. The first square is a tapered, bowed
 // brushstroke, the second is a slightly pinched teardrop and two satellites.
@@ -594,158 +312,218 @@ inline Texture mantaStencil() {
     });
 }
 
+inline Geometry mantaWing(float side) {
+    return models().model(side > 0 ? "Manta wing right" : "Manta wing left").shape;
+}
+inline MantaWings flexWings() {
+    const auto& c = palette();
+    return MantaWings(mantaWing(-1), mantaWing(1), c.cream, c.orange);
+}
+
 // Where the game finds things in the finished scene. A pool lists slot roots.
 // Children follow their root directly in the order given beside each pool.
 struct Scenery {
     Scene scene;
-    unsigned font = 0;
-    unsigned beacon = 0, caustics[2]{}; // Nodes
-    std::array<unsigned, ventSites.size()> ventGlow{};
-    unsigned dockMaterial = 0, polypMaterial = 0;
-    std::vector<std::uint32_t> tug;    // body, key, lamp
-    std::vector<std::uint32_t> buoys;  // body, lamp, halo
-    std::vector<std::uint32_t> mantas; // body, left wing, right wing, eyes
-    std::vector<std::uint32_t> pulses, ropes, motes, fish;
+    unsigned lens = 0, dock = 0; // Nodes
+    unsigned lensMaterial = 0, dockMaterial = 0, waterMaterial = 0, wakeMaterial = 0, puffMaterial = 0;
+    unsigned floorDraw = 0;
+    std::vector<unsigned> timed; // Materials whose parameters.x is the clock.
+    std::array<unsigned, ventSites.size()> mines{}, mineEyes{}; // Group node and material of each mine
+    std::vector<std::uint32_t> tug;            // body, key, lamp
+    std::vector<std::uint32_t> buoys, guests;  // body, lamp
+    std::vector<std::uint32_t> mantas;         // body, left wing, right wing, eyes
+    std::vector<std::uint32_t> pulses, ropes, motes, fish, steam, collars;
     std::optional<MantaWings> wings;
+    std::optional<Water> water;
+    Wake trail;
     std::uint32_t firstDraw{}, firstVertex{};
 };
 
 inline Scenery build(bool flex = false) {
     const auto& c = palette();
+    const auto& source = models();
     Scenery out;
     MeshBuilder b;
     b.reserve(2048, 2048);
 
-    const auto font = b.texture(shift::font::atlas());
-    out.font = font.index();
-    constexpr int grid = 512; // Evaluate the costly height once and share it.
-    std::vector<float> heights(std::size_t(grid) * grid);
-    for (int y = 0; y < grid; ++y)
-        for (int x = 0; x < grid; ++x)
-            heights[std::size_t(y) * grid + std::size_t(x)] =
-                sandHeight((float(x) + .5f) / grid, (float(y) + .5f) / grid);
-    const auto height = [&heights](float u, float v, int dx, int dy) {
-        const int x = (int(u * float(grid)) + dx + grid) % grid, y = (int(v * float(grid)) + dy + grid) % grid;
-        return heights[std::size_t(y) * grid + std::size_t(x)];
+    std::map<std::string, MeshBuilder::TextureId> held;
+    const auto map = [&](const char* name) {
+        const auto found = held.find(name);
+        return found != held.end() ? found->second : held.emplace(name, b.texture(source.texture(name))).first->second;
     };
-    const auto sandColor = b.texture(paint("Sand colour", grid, Format::srgb8, [&](float u, float v) {
-        const float tone = .7f + .3f * height(u, v, 0, 0);
-        return vec4(tone, tone, tone * .985f, 1);
-    }));
-    const auto sandNormal = b.texture(paint(
-        "Sand normal", grid, Format::rgba8,
-        [&](float u, float v) {
-            const float dx = height(u, v, 1, 0) - height(u, v, -1, 0);
-            const float dy = height(u, v, 0, 1) - height(u, v, 0, -1);
-            return vec4(glm::normalize(vec3(-dx * 5, -dy * 5, 1)) * .5f + .5f, 1);
-        },
-        true));
-    const auto caustic = b.texture(paint("Caustics", 512, Format::srgb8, [](float u, float v) {
-        return vec4(1, 1, 1, causticLine(u, v));
-    }));
-    const auto grain = b.texture(paint(
-        "Reef normal", 256, Format::rgba8,
-        [](float u, float v) {
-            constexpr float e = 1.f / 256;
-            const auto h = [](float x, float y) { return fbm(vec3(x * 16, y * 16, 3), 16); };
-            return vec4(glm::normalize(vec3(h(u - e, v) - h(u + e, v), h(u, v - e) - h(u, v + e), .28f)) * .5f + .5f, 1);
-        },
-        true));
-
-    const auto floor = b.material({.name = "Sand", .roughness = .85f, .normalScale = .8f},
-                                  {.albedo = sandColor, .normal = sandNormal});
-    const auto stone = b.material({.name = "Coral", .roughness = .62f, .normalScale = .55f}, {.normal = grain});
-    const auto toy = b.material({.name = "Toy enamel", .roughness = .3f, .coat = .6f});
-    const auto skin = b.material({.name = "Manta skin", .roughness = .42f});
-    const auto lit = [&](const char* name, vec3 tint, float power) {
-        return b.material({.name = name, .base = vec4(tint * .4f, 1), .emissive = tint * power, .roughness = .5f});
+    const auto look = [&](Material m, MeshBuilder::Maps maps = {}, float light = 0, float sway = 0, float wet = 0) {
+        m.shader = lagoon;
+        m.parameters = {0, light, sway, wet};
+        m.displacement = .1f + sway;
+        const auto id = b.material(std::move(m), maps);
+        out.timed.push_back(id.index());
+        return id;
     };
-    const auto amber = lit("Amber lamp", c.orange, 3.2f);
-    const auto eyes = lit("Manta eyes", c.coral, 3.f);
-    const auto polyp = lit("Glowing polyps", c.turquoise, 2.2f);
-    const auto dock = lit("Dock ring", c.turquoise, 1.2f);
-    const auto vent = lit("Vent core", c.pink, 2.4f);
-    const auto wave = b.material({.name = "Wake pulse", .base = vec4(c.pink, 1), .emissive = c.coral * 1.6f, .unlit = true});
-    const auto mote = b.material({.name = "Mote", .base = vec4(1), .unlit = true});
-    const auto light = b.material({.name = "Beacon beam", .base = vec4(c.yellow, .3f), .emissive = vec3(0), .blend = true,
-                                   .doubleSided = true, .unlit = true});
-    const auto shimmer = b.material({.name = "Caustic light", .base = vec4(rgb(0xC9FFF0), .3f), .blend = true, .unlit = true},
-                                    {.albedo = caustic});
-    out.dockMaterial = dock.index();
-    out.polypMaterial = polyp.index();
+    const auto lit = [&](std::string name, vec3 tint, float power) {
+        return look({.name = std::move(name), .base = vec4(tint * .5f, 1), .emissive = tint * power, .roughness = .25f});
+    };
+    std::map<std::string, MeshBuilder::MaterialId> finish;
+    const auto add = [&](const char* name, MeshBuilder::MaterialId id) { finish.emplace(name, id); };
+    add("Paint", look({.name = "Paint", .coat = .35f},
+                      {.albedo = map("paint"), .normal = map("paint_normal"), .orm = map("paint_data")}));
+    add("Brass", look({.name = "Brass", .roughness = .62f, .metallic = 1, .normalScale = .5f}, {.normal = map("paint_normal")}));
+    add("Rubber", look({.name = "Rubber", .roughness = .62f, .normalScale = .5f}, {.normal = map("paint_normal")}));
+    add("Deck", look({.name = "Deck", .roughness = .68f}, {.albedo = map("deck"), .normal = map("deck_normal")}));
+    add("Rope", look({.name = "Rope", .roughness = .92f}, {.albedo = map("rope"), .normal = map("rope_normal")}));
+    add("Gloss", look({.name = "Glass", .roughness = .08f}));
+    add("Rock", look({.name = "Limestone", .normalScale = 1.25f},
+                     {.albedo = map("rock"), .normal = map("rock_normal"), .orm = map("rock_data")}, 1, 0, 1));
+    add("Coral", look({.name = "Coral", .roughness = .55f}, {.albedo = map("coral"), .normal = map("coral_normal")}));
+    add("Leaf", look({.name = "Sea grass", .roughness = .5f, .doubleSided = true}, {}, 0, .05f));
+    add("Skin", look({.name = "Skin", .roughness = .34f, .doubleSided = true}));
+    add("Sand", look({.name = "Sand", .normalScale = .8f},
+                     {.albedo = map("sand"), .normal = map("sand_normal"), .orm = map("sand_data")}, 1));
+    add("Buoy lamp", lit("Buoy lamp", vec3(1, .50f, .10f), 3.4f));
+    const auto lensGlass = lit("Relay lens", c.yellow, 1.7f);
+    out.lensMaterial = lensGlass.index();
 
-    b.mesh(sand(), floor, mat4(1), {}, "Seabed");
-    const auto veil = b.geometry(sheet(7));
-    out.caustics[0] = b.mesh(veil, shimmer, at({0, seabed + .05f, 0}), {}, "Caustics A").index();
-    out.caustics[1] = b.mesh(veil, shimmer, at({3.1f, seabed + .08f, 1.7f}), {}, "Caustics B").index();
+    struct Part {
+        MeshBuilder::GeometryId shape;
+        std::vector<MeshBuilder::MaterialId> looks;
+    };
+    const auto part = [&](Model m, std::optional<MeshBuilder::MaterialId> lamp = {}) {
+        std::vector<MeshBuilder::MaterialId> looks;
+        for (const auto& name : m.finishes)
+            looks.push_back(name == "Lamp" && lamp ? *lamp : finish.at(name == "Lamp" ? "Buoy lamp" : name));
+        return Part{b.geometry(std::move(m.shape), m.sections), std::move(looks)};
+    };
+    const auto put = [&](const Part& p, const mat4& m, std::optional<MeshBuilder::NodeId> parent = {}, std::string name = {}) {
+        return b.mesh(p.shape, p.looks, m, parent, std::move(name));
+    };
 
+    // Rock that stands in the water also shapes the shore.
+    Shore shore;
+    const auto stand = [&](const Model& m, const mat4& place) { shore.add(m.shape, place); };
+    {
+        auto sand = source.model("Seabed");
+        stand(sand, mat4(1));
+        put(part(std::move(sand)), mat4(1), {}, "Seabed");
+    }
     for (std::size_t i = 0; i < reefs.size(); ++i) {
-        const auto& r = reefs[i];
-        auto mesh = bank(r.radius, i ? .5f : .65f, std::uint32_t(101 + i * 37), i ? 13 : 18, i ? 0.f : .68f);
-        const auto place = at({r.at.x, 0, r.at.y});
-        b.mesh(std::move(mesh.stone), stone, place, {}, "Reef " + std::to_string(i));
-        b.mesh(std::move(mesh.glow), polyp, place, {}, "Polyps " + std::to_string(i));
+        const auto name = "Island " + std::to_string(i);
+        auto m = source.model(name);
+        const auto place = at({reefs[i].at.x, 0, reefs[i].at.y});
+        stand(m, place);
+        put(part(std::move(m)), place, {}, name);
     }
-    // A coral frame outside the playable rectangle. Four shared variants.
-    struct Variant {
-        MeshBuilder::GeometryId stone, glow;
-    };
-    std::vector<Variant> variants;
-    for (std::uint32_t i = 0; i < 4; ++i) {
-        auto mesh = bank(1.7f + .25f * float(i), .35f, 900 + i * 53, 12);
-        auto solid = b.geometry(std::move(mesh.stone));
-        auto shine = b.geometry(std::move(mesh.glow));
-        variants.push_back({solid, shine});
+    // A rocky shore outside the playable rectangle. Every rock keeps its foot off the arena, but
+    // sizes, heights and gaps differ, so the line breaks and water runs in between.
+    std::vector<Model> rocks;
+    std::vector<Part> cliffs;
+    for (int i = 0; i < 4; ++i) {
+        rocks.push_back(source.model("Shore " + std::to_string(i)));
+        cliffs.push_back(part(rocks.back()));
     }
+    constexpr std::array girth{1.55f, 2.05f, 2.35f, 1.75f}, rise{.62f, 1.25f, .85f, 1.6f};
     Dice dice{4242};
-    const auto frame = [&](vec2 p, std::size_t i) {
+    std::size_t last = 0;
+    // p lies on the rim of the arena, out points away from it. Returns how much rim the rock takes.
+    const auto frame = [&](vec2 p, vec2 out2, bool small) {
         // Keep the seed reproducible across C++ argument evaluation orders.
-        const float scale = dice(.8f, 1.15f);
-        const float angle = dice(0, 2 * pi);
-        const auto m = glm::scale(turned({p.x, 0, p.y}, angle, {0, 1, 0}), vec3(scale));
-        b.mesh(variants[i % 4].stone, stone, m, {}, "Frame reef");
-        b.mesh(variants[i % 4].glow, polyp, m, {}, "Frame polyps");
+        const auto step = std::size_t(dice(1, 3.99f));
+        const float scale = small ? dice(.34f, .55f) : dice(.78f, 1.22f), angle = dice(0, 2 * pi);
+        const float back = small ? dice(.1f, 1.5f) : dice(-.1f, 1.f), sink = dice(-.22f, .03f);
+        last = (last + step) % 4;
+        const float foot = girth[last] * scale;
+        // Rock below the camera hides water behind it, so tall ones stand further out.
+        const auto q = p + out2 * (foot * 1.06f + back + (out2.y > 0 ? .55f * rise[last] * scale : 0.f));
+        const auto m = glm::scale(turned({q.x, sink, q.y}, angle, {0, 1, 0}), vec3(scale));
+        stand(rocks[last], m);
+        put(cliffs[last], m, {}, "Shore rock");
+        return foot;
     };
-    for (int i = 0; i < 12; ++i) {
-        const float x = -19.5f + 39.f * float(i) / 11;
-        frame({x + dice(-.6f, .6f), -arena.y - 2.6f + dice(-.4f, .3f)}, std::size_t(i));
-        frame({x + dice(-.6f, .6f), arena.y + 2.6f + dice(-.3f, .4f)}, std::size_t(i + 2));
-    }
-    for (int i = 0; i < 5; ++i) {
-        const float z = -7.6f + 15.2f * float(i) / 4;
-        frame({-arena.x - 2.9f + dice(-.5f, .2f), z}, std::size_t(i + 1));
-        frame({arena.x + 2.9f + dice(-.2f, .5f), z}, std::size_t(i + 3));
+    const auto side = [&](vec2 from, vec2 along, vec2 out2, float length) {
+        for (float x = 0; x < length;) {
+            const bool inlet = dice(0, 1) < .30f;
+            if (inlet) {
+                const float gap = dice(1.1f, 2.1f), at2 = dice(.3f, .7f);
+                frame(from + along * (x + gap * at2), out2, true);
+                x += gap;
+            } else {
+                const float lead = 1.45f;
+                const float foot = frame(from + along * (x + lead), out2, false);
+                x += foot * dice(1.6f, 2.05f);
+            }
+        }
+    };
+    side({-19.5f, -arena.y}, {1, 0}, {0, -1}, 39);
+    side({-19.5f, arena.y}, {1, 0}, {0, 1}, 39);
+    side({-arena.x, -7.5f}, {0, 1}, {-1, 0}, 14.5f);
+    side({arena.x, -7.5f}, {0, 1}, {1, 0}, 14.5f);
+    {
+        const std::array stones{part(source.model("Boulder 0")), part(source.model("Boulder 1"))};
+        for (std::size_t i = 0; i < 46; ++i) {
+            const float x = dice(-17, 17), z = dice(-9.5f, 9.5f), size = dice(.5f, 1.7f), turn = dice(0, 2 * pi);
+            const auto& r = reefs[i % reefs.size()];
+            const float angle = dice(0, 2 * pi), away = r.radius * dice(1.25f, 1.9f);
+            const vec2 p = i % 2 ? vec2(x, z) : r.at + vec2(std::cos(angle), std::sin(angle)) * away;
+            put(stones[i / 2 % 2], glm::scale(turned({p.x, std::min(shore.floor(p) + .12f * size, -.45f * size), p.y}, turn, {0, 1, 0}), vec3(size)), {}, "Boulder");
+        }
     }
 
-    b.mesh(tower(), toy, at({0, .7f, 0}), {}, "Relay tower");
-    b.mesh(lathe({{.44f, .62f}, {.5f, .5f}, {.5f, .12f}, {.44f, 0}}, 28, vec3(1)), amber, at({0, 2.35f, 0}), {}, "Relay lamp");
-    out.beacon = b.mesh(beam(), light, at({0, 3.f, 0}), {}, "Relay beam").index();
-    b.mesh(hoop(dockRadius, .055f, 96, 8), dock, at({0, seabed + .14f, 0}), {}, "Dock ring");
-    const auto potShape = b.geometry(pot());
-    const auto core = b.geometry(sphere(.24f, 18, 10));
+    put(part(source.model("Lighthouse")), at({0, ledge, 0}, vec3(tower)), {}, "Lighthouse");
+    out.lens = put(part(source.model("Lens"), lensGlass), at({0, lensHeight, 0}, vec3(tower)), {}, "Relay lens").index();
+
+    const auto pattern = MeshBuilder::Maps{.orm = map("water_data")};
+    const auto band = [&](const char* name, vec3 tint, float alpha, vec3 glow, vec4 parameters) {
+        const auto id = b.material({.name = name, .base = vec4(tint, alpha), .emissive = glow, .blend = true, .doubleSided = true,
+                                    .shader = surge, .parameters = parameters, .displacement = 1},
+                                   pattern);
+        out.timed.push_back(id.index());
+        return id;
+    };
+    Geometry flat; // A band of radius 1 that the shader widens.
+    constexpr unsigned around = 128, across = 8;
+    for (unsigned j = 0; j <= across; ++j)
+        for (unsigned i = 0; i <= around; ++i) {
+            const float a = 2 * pi * float(i % around) / float(around);
+            flat.vertices.push_back({{std::cos(a), 0, std::sin(a)}, {0, 1, 0}, {float(i) / around * 24, float(j) / across}, {1, 0, 0, -1}, vec4(1)});
+        }
+    for (unsigned j = 0; j < across; ++j)
+        for (unsigned i = 0; i < around; ++i) {
+            const auto p = j * (around + 1) + i, q = p + around + 1;
+            flat.indices.insert(flat.indices.end(), {p, q, q + 1, p, q + 1, p + 1});
+        }
+    const auto ring = b.geometry(std::move(flat));
+    const auto harbour = band("Harbour light", c.yellow, .5f, vec3(1, .80f, .42f), {0, .5f, 0, 0});
+    out.dockMaterial = harbour.index();
+    out.dock = b.mesh(ring, harbour, at({0, .03f, 0}, vec3(dockRadius)), {}, "Harbour").index();
+
+    const auto mineBody = part(source.model("Mine"));
     for (std::size_t i = 0; i < ventSites.size(); ++i) {
-        const vec3 p(ventSites[i].x, 0, ventSites[i].y);
-        b.mesh(potShape, toy, at(p + vec3(0, -.1f, 0)), {}, "Vent " + std::to_string(i));
-        out.ventGlow[i] = b.mesh(core, vent, at(p + vec3(0, .2f, 0)), {}, "Vent core " + std::to_string(i)).index();
+        const auto root = b.group(at({ventSites[i].x, 0, ventSites[i].y}), {}, "Mine " + std::to_string(i));
+        out.mines[i] = root.index();
+        put(mineBody, mat4(1), root, "Mine body");
+        const auto eye = lit("Mine eye " + std::to_string(i), c.violet, 1);
+        out.mineEyes[i] = eye.index();
+        put(part(source.model("Mine eye"), eye), at({0, .56f, 0}), root, "Mine eye");
     }
 
-    const auto tugShape = b.geometry(tugBody()), keyShape = b.geometry(tugKey());
-    const auto lamp = b.geometry(sphere(1, 18, 10));
+    const auto headlight = lit("Tug lamp", c.yellow, 3.5f);
     auto root = b.group(mat4(1), {}, "Tug");
     out.tug.push_back(root.index());
-    b.mesh(tugShape, toy, mat4(1), root, "Tug body");
-    b.mesh(keyShape, toy, at({-.86f, .22f, 0}), root, "Tug key");
-    b.mesh(lamp, amber, at({.88f, .2f, 0}, vec3(.1f)), root, "Tug lamp");
+    put(part(source.model("Tug"), headlight), mat4(1), root, "Tug body");
+    put(part(source.model("Tug key")), mat4(1), root, "Tug key");
 
-    const auto buoyShape = b.geometry(buoyBody()), halo = b.geometry(hoop(.62f, .028f, 36, 6));
-    for (std::size_t i = 0; i < maxBuoys; ++i) {
-        root = b.group(mat4(1), {}, "Buoy");
-        out.buoys.push_back(root.index());
-        b.mesh(buoyShape, toy, mat4(1), root);
-        b.mesh(lamp, amber, at({0, .42f, 0}, vec3(.2f)), root);
-        b.mesh(halo, amber, at({0, -.12f, 0}), root);
-    }
-    const auto mantaShape = b.geometry(mantaBody());
+    const auto buoyBody = part(source.model("Buoy")), buoyLamp = part(source.model("Buoy lamp"));
+    const auto buoy = [&](std::vector<std::uint32_t>& pool, const char* name) {
+        root = b.group(mat4(1), {}, name);
+        pool.push_back(root.index());
+        put(buoyBody, mat4(1), root);
+        put(buoyLamp, mat4(1), root);
+    };
+    for (std::size_t i = 0; i < maxBuoys; ++i)
+        buoy(out.buoys, "Buoy");
+    for (std::size_t i = 0; i < guestCount; ++i)
+        buoy(out.guests, "Delivered buoy");
+
+    const auto mantaBody = part(source.model("Manta body"));
+    const auto eyes = part(source.model("Manta eyes"), lit("Manta eyes", c.yellow, 2.f));
     if (flex) {
         try {
             out.wings.emplace(flexWings());
@@ -754,50 +532,92 @@ inline Scenery build(bool flex = false) {
             // rigid geometry and expose the effective mode through the game.
         }
     }
-    std::optional<MeshBuilder::GeometryId> left, right;
+    std::optional<Part> left, right;
+    const auto skin = finish.at("Skin");
     auto patterned = skin;
     if (out.wings) {
-        patterned = b.material({.name = "Manta skin with markings", .roughness = .42f, .cutoff = .45f},
-                               {.albedo = b.texture(mantaStencil())});
+        patterned = look({.name = "Skin with markings", .roughness = .34f, .cutoff = .45f}, {.albedo = b.texture(mantaStencil())});
     } else {
-        left = b.geometry(mantaWing(-1));
-        right = b.geometry(mantaWing(1));
+        left = part(source.model("Manta wing left"));
+        right = part(source.model("Manta wing right"));
     }
-    Geometry pair;
-    for (int side = -1; side <= 1; side += 2)
-        append(pair, bead(), at({.36f, .1f, .16f * float(side)}, vec3(.055f)));
-    const auto eyeShape = b.geometry(std::move(pair));
     for (std::size_t i = 0; i < maxMantas; ++i) {
         root = b.group(mat4(1), {}, "Manta");
         out.mantas.push_back(root.index());
-        b.mesh(mantaShape, skin, mat4(1), root);
+        put(mantaBody, mat4(1), root);
         if (out.wings) {
             // Preserve the node slots. The two wing draws go into the
             // deformation range after the remaining static art.
             b.group(mat4(1), root);
             b.group(mat4(1), root);
         } else {
-            b.mesh(*left, skin, mat4(1), root);
-            b.mesh(*right, skin, mat4(1), root);
+            put(*left, mat4(1), root);
+            put(*right, mat4(1), root);
         }
-        b.mesh(eyeShape, eyes, mat4(1), root);
+        put(eyes, mat4(1), root);
     }
-    const auto ring = b.geometry(hoop(1, .03f, 96, 8));
+    const auto wave = band("Shock wave", c.violet, .95f, c.violet * .9f, {0, .5f, .1f, 1});
     for (std::size_t i = 0; i < maxPulses; ++i)
         out.pulses.push_back(b.mesh(ring, wave, mat4(1), {}, "Pulse").index());
-    Geometry cord; // Unit length along X.
-    append(cord, cylinder(.045f, .045f, 1, 8), glm::rotate(mat4(1), -pi / 2, vec3(0, 0, 1)), c.cream);
-    const auto rope = b.geometry(std::move(cord));
+
+    Geometry cord; // Unit length along X. The shader lets it hang.
+    constexpr unsigned links = 14, sides = 8;
+    for (unsigned j = 0; j <= links; ++j)
+        for (unsigned i = 0; i <= sides; ++i) {
+            const float a = 2 * pi * float(i % sides) / float(sides);
+            const vec3 n(0, std::cos(a), std::sin(a));
+            cord.vertices.push_back({n * .052f + vec3(float(j) / links - .5f, 0, 0), n, {float(i) / sides, float(j) / links * 2.4f},
+                                     {0, -std::sin(a), std::cos(a), 1}, vec4(rgb(0xC98A44), 1)});
+        }
+    for (unsigned j = 0; j < links; ++j)
+        for (unsigned i = 0; i < sides; ++i) {
+            const auto p = j * (sides + 1) + i, q = p + sides + 1;
+            cord.indices.insert(cord.indices.end(), {p, p + 1, q + 1, p, q + 1, q});
+        }
+    const auto line = b.material({.name = "Tow rope", .roughness = .95f, .shader = rope, .displacement = 1},
+                                 {.albedo = map("rope"), .normal = map("rope_normal")});
+    const auto cable = b.geometry(std::move(cord));
     for (std::size_t i = 0; i < maxTow; ++i)
-        out.ropes.push_back(b.mesh(rope, toy, mat4(1), {}, "Tow rope").index());
-    const auto fishShape = b.geometry(fishBody());
+        out.ropes.push_back(b.mesh(cable, line, mat4(1), {}, "Tow rope").index());
+    const auto fish = part(source.model("Fish"));
     for (std::size_t i = 0; i < fishCount; ++i)
-        out.fish.push_back(b.mesh(fishShape, toy, mat4(1), {}, "Fish").index());
+        out.fish.push_back(put(fish, mat4(1), {}, "Fish").index());
+    const auto drop = b.material({.name = "Drop", .base = vec4(1), .unlit = true});
     const auto speck = b.geometry(sphere(1, 8, 5));
     for (std::size_t i = 0; i < moteCount; ++i)
-        out.motes.push_back(b.mesh(speck, mote, mat4(1), {}, "Mote").index());
+        out.motes.push_back(b.mesh(speck, drop, mat4(1), {}, "Drop").index());
+    const auto cloud = b.material({.name = "Steam", .base = vec4(.96f, .97f, .97f, 1), .blend = true, .shader = puff}, pattern);
+    out.puffMaterial = cloud.index();
+    const auto bubble = b.geometry(sphere(1, 16, 10));
+    for (std::size_t i = 0; i < steamCount; ++i)
+        out.steam.push_back(b.mesh(bubble, cloud, mat4(1), {}, "Steam").index());
+
+    // Shade, foam and ripples round everything that floats.
+    Geometry square;
+    for (const auto p : {vec2(-1, -1), vec2(1, -1), vec2(1, 1), vec2(-1, 1)})
+        square.vertices.push_back({{p.x, 0, p.y}, {0, 1, 0}, p * .5f + .5f, {1, 0, 0, -1}, vec4(1)});
+    square.indices = {0, 2, 1, 0, 3, 2};
+    const auto lap = b.material({.name = "Waterline", .base = vec4(1), .blend = true, .doubleSided = true, .shader = collar,
+                                 .parameters = {0, .5f, 1, 0}},
+                                pattern);
+    const auto patch = b.geometry(std::move(square));
+    for (std::size_t i = 0; i < collarCount; ++i)
+        out.collars.push_back(b.mesh(patch, lap, mat4(1), {}, "Waterline").index());
+
+    shore.finish();
+    out.water.emplace([&](vec2 p) { return shore.rock(p); });
+    const auto surface = b.material({.name = "Water", .base = vec4(1), .roughness = .2f, .normalScale = 0, .blend = true,
+                                     .doubleSided = true, .shader = sheet, .parameters = {0, 1, 1, 0}},
+                                    {.albedo = b.texture(shore.map()), .normal = map("water_normal"), .orm = map("water_data")});
+    out.waterMaterial = surface.index();
+    const auto track = b.material({.name = "Wake", .base = vec4(1), .blend = true, .doubleSided = true, .shader = wake}, pattern);
+    out.wakeMaterial = track.index();
+    out.timed.push_back(track.index());
+    out.timed.push_back(surface.index());
 
     out.scene = b.finish();
+    while (out.scene.nodes[std::size_t(out.scene.draws.at(out.floorDraw).node)].name != "Seabed")
+        ++out.floorDraw;
     if (out.wings) {
         out.firstDraw = static_cast<std::uint32_t>(out.scene.draws.size());
         out.firstVertex = static_cast<std::uint32_t>(out.scene.vertices.size());
@@ -805,5 +625,31 @@ inline Scenery build(bool flex = false) {
     }
     out.scene.instanceRuns = true; // Pool slots are adjacent copies of one mesh.
     return out;
+}
+
+// Appends the moving surface behind the wings, so one published range covers both.
+inline void pour(Scenery& s) {
+    auto& scene = s.scene;
+    if (!s.wings) {
+        s.firstDraw = std::uint32_t(scene.draws.size());
+        s.firstVertex = std::uint32_t(scene.vertices.size());
+    }
+    const auto node = std::uint32_t(scene.nodes.size());
+    scene.nodes.push_back({"Water", -1, mat4(1), mat4(1), true});
+    const auto base = std::uint32_t(scene.vertices.size()), first = std::uint32_t(scene.indices.size());
+    const auto sheet = s.water->vertices();
+    scene.vertices.insert(scene.vertices.end(), sheet.begin(), sheet.end());
+    for (const auto i : s.water->indices())
+        scene.indices.push_back(base + i);
+    // Transparent draws go from far to near by their bounds. The deep box puts the sheet first,
+    // below the foam, the steam and the rings that lie on it.
+    scene.draws.push_back({node, s.waterMaterial, first, std::uint32_t(s.water->indices().size()), {-90, -80, -80}, {90, 1, 80}});
+    // The wake lies on the sheet and under everything else.
+    const auto ribbon = s.trail.vertices();
+    const auto after = std::uint32_t(scene.vertices.size()), start = std::uint32_t(scene.indices.size());
+    scene.vertices.insert(scene.vertices.end(), ribbon.begin(), ribbon.end());
+    for (const auto i : s.trail.indices())
+        scene.indices.push_back(after + i);
+    scene.draws.push_back({node, s.wakeMaterial, start, std::uint32_t(s.trail.indices().size()), {-90, -60, -80}, {90, 1, 80}});
 }
 } // namespace tidal::art

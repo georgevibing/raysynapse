@@ -503,9 +503,9 @@ function scripted({smoke: frames, smokeScale, viewport, limit, keepSplit}) {
             `The smoke run drew ${status.frames} of ${frames} frames`)
         check(near(status.smoke.width, viewport.width) && near(status.smoke.height, viewport.height),
             `The smoke canvas is ${status.smoke.width}x${status.smoke.height} in a ${viewport.width}x${viewport.height} view`)
-        // scripted() in main.cpp toggles split on zero-based frames 36 and 72.
+        // scripted() in main.cpp toggles split on zero-based frames 90 and 126.
         // Our maximum viewport at 2x fits the target budget including the feed.
-        const split = frames > 36 && frames <= 72
+        const split = frames > 90 && frames <= 126
         const width = split ? Math.floor(status.smoke.width / 2) : status.smoke.width
         const scale = Math.fround(smokeScale)
         const expectedWidth = Math.round(width * scale)
@@ -600,8 +600,10 @@ function interactive({viewport, pipeline}) {
         const {enabled, frozen, views, size} = stage.splitCounts
         check(enabled && frozen && views.every(row => row.every(x => Number.isSafeInteger(x) && x > 0)),
             "Missing split camera counts or paused mode")
-        check(views[0][0] === size[0] * size[1] && views[1][0] === 320 * 240 &&
-            views[2][0] === (size[2] - size[0]) * size[1], "Wrong camera target areas")
+        // The Pipeline draws an image larger than the view, 1.5 times per side up to 1080p.
+        const larger = [views[0][0] / (size[0] * size[1]), views[2][0] / ((size[2] - size[0]) * size[1])]
+        const expected = pipeline ? Math.min(2.25, 5.52e6 / (size[2] * size[1])) : 1
+        check(views[1][0] === 320 * 240 && larger.every(x => Math.abs(x / expected - 1) < .01), "Wrong camera target areas")
         await inspect("frozen")
         await press("fly")
         await press("split")
@@ -657,13 +659,18 @@ function interactive({viewport, pipeline}) {
                 }))
                 const {enabled, size: [main, h, w], views} = await counters()
                 stage.targets.push({label, width: w, height: h, ...sample})
-                const active = 40 * (w * h + 320 * 240), idle = keep ? 40 * w * h : 0
-                const [used, spare, total] = sample.bytes
+                // An image has 1.5 times the view's width and height at these sizes. The base images
+                // take 40 bytes per pixel. Reflections, the mirror and the smoothing history add up
+                // to 140 more, as far as they fit.
+                const image = 2.25 * w * h, [used, spare, total] = sample.bytes
+                const plausible = (bytes, pixels) => bytes >= 40 * pixels && bytes <= 190 * pixels
                 check(sample.layouts > 0 && sample.requested === keep && sample.ready === keep &&
-                    used === active && spare === idle && total === active + idle,
+                    plausible(used, image + 320 * 240) && (keep ? plausible(spare, image) : spare === 0) &&
+                    total === used + spare,
                     "Wrong layout or target bytes at " + label + ". Got " + JSON.stringify(sample))
-                check(enabled && main === (split ? Math.floor(w / 2) : w) && views[0][0] === main * h &&
-                    views[1][0] === 320 * 240 && views[2][0] === (split ? (w - main) * h : -1),
+                const area = (seen, width) => Math.abs(seen / (2.25 * width * h) - 1) < .01
+                check(enabled && main === (split ? Math.floor(w / 2) : w) && area(views[0][0], main) &&
+                    views[1][0] === 320 * 240 && (split ? area(views[2][0], w - main) : views[2][0] === -1),
                     "Wrong active camera areas at " + label)
                 return sample.layouts
             }

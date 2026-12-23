@@ -3,6 +3,7 @@
 // game props after it and projects the route emblem onto its floor tiles.
 #pragma once
 
+#include "icons.hpp"
 #include "air.hpp"
 #include "cutaway.hpp"
 #include "props.hpp"
@@ -12,6 +13,7 @@
 #include "skyline.hpp"
 #include "surfaces.hpp"
 
+#include <engine/animation/import.hpp>
 #include <engine/assets/pack.hpp>
 #include <engine/render/append.hpp>
 #include <engine/render/fx.hpp>
@@ -35,11 +37,14 @@ namespace render = engine::render;
 namespace layout {
 inline constexpr float counterTop = 1.108f, counterDepth = .87f, counterHalfWidth = 2.14f;
 inline constexpr float eyeHeight = 1.62f, reach = 2.2f, bodyRadius = .25f;
+inline constexpr float hallDepth = 7.75f; // From the counter to the great window.
 inline constexpr glm::vec3 start{0, eyeHeight, 2.3f};
-inline constexpr glm::vec3 key{-.15f, counterTop + .0075f, .7f}, lever{.45f, counterTop, .66f},
-    robot{-.72f, counterTop, .66f}, monitor{1.28f, counterTop, .6f}, camera{-3.48f, 3.2f, 4.26f},
-    cameraTarget{-.1f, .85f, 1.f}, emblem{0, 0, 1.45f};
-inline constexpr float keyYaw = .5f, leverYaw = -.25f, robotYaw = .4f, monitorYaw = -.5f, emblemRadius = .6f;
+inline constexpr glm::vec3 key{.155f, counterTop + .0101f, .752f}, lever{.36f, counterTop, .60f},
+    robot{.70f, counterTop, .60f}, monitor{1.09f, counterTop, .47f}, signal{-.27f, counterTop, .55f},
+    ticket{.60f, counterTop, .765f}, camera{-3.48f, 3.2f, 4.26f}, cameraTarget{-.1f, .85f, 1.f},
+    emblem{0, 0, 1.45f};
+inline constexpr float keyYaw = 3.02f, leverYaw = -.10f, robotYaw = -.12f, monitorYaw = -.34f, signalYaw = .35f,
+                       ticketYaw = .16f, emblemRadius = .6f;
 
 // Walkable floor in front of the counter and the wider free flight volume.
 inline constexpr glm::vec2 walkMin{-5.6f, 1.1f}, walkMax{5.6f, 5.f};
@@ -58,20 +63,23 @@ inline constexpr std::size_t parcelSlots = 8, sparkSlots = 24;
 
 // Node, material and texture indices in the assembled scene.
 struct Props {
-    std::uint32_t key{}, lever{}, leverArm{}, signalArm{}, signalLamp{}, monitor{}, camera{}, lantern{},
-        train{}, emblem{}, dust{};
+    std::uint32_t key{}, fob{}, lever{}, leverArm{}, leverCatch{}, signalLamp{}, signal{}, signalLens{},
+        ticket{}, monitor{}, camera{}, lantern{}, lanternGlass{}, eyes{}, smile{}, leaving{}, train{}, emblem{}, dust{};
+    std::array<std::uint32_t, 2> eye{}, upperLid{}, lowerLid{}; // Left, then right.
+    std::uint32_t winder{};
     contacts::Set contact{};
     std::array<std::uint32_t, props::clerk::count> uniform{};
     std::array<std::uint32_t, props::robot::count> robot{};
     std::array<std::uint32_t, parcelSlots> parcels{};
     std::array<std::uint32_t, sparkSlots> sparks{};
-    std::uint32_t feedMaterial{}, font{};
+    std::uint32_t feedMaterial{}, signs{};
 };
 
 struct Station {
     render::Scene scene;
     Props props;
     Cutaway cutaway;
+    engine::animation::SkinnedMesh<engine::animation::Rig> clerk; // Uniform, gloves and boots.
     air::Dust dust;                          // Not ready when attaching failed. The reason is in notes.
     std::optional<std::uint32_t> secondHand; // The clock hand baked into the hall pack.
     glm::mat4 secondHandRest{1};
@@ -137,9 +145,9 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     return projected;
 }
 
-// Append the props, then rebase every stored index into the combined scene.
+// Append the models and effects, then rebase every stored index into the combined scene.
 // Topology is final on return, so create the world, renderers and device after.
-[[nodiscard]] inline Station assemble(render::Scene hall, bool varnish = false) {
+[[nodiscard]] inline Station assemble(render::Scene hall, const Crew& crew, bool varnish = false) {
     Station station;
     if (hall.nodes.empty())
         station.notes.push_back("Empty hall. The booking counter is missing");
@@ -150,32 +158,54 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
         }
 
     props::Builder b;
-    const auto fontMap = b.texture(font::atlas());
+    const auto signs = b.texture(icons::atlas());
     const auto emblemMap = b.texture(props::emblem());
     const auto finishes = props::finishes(b, emblemMap, varnish);
+    props::Models models(b, crew.models);
     auto& p = station.props;
-    const auto place = [&](props::Shape shape, const std::string& name) {
-        return shape.bake(b).place(b, name).index();
+    const auto place = [&](std::string_view model, const std::string& name) {
+        return props::Model{models.parts(model)}.place(b, name).index();
     };
-    p.key = place(props::key(finishes), "Night Shift key");
-    p.lever = place(props::leverFrame(finishes), "Night Shift route lever");
-    p.leverArm = place(props::leverArm(finishes), "Night Shift lever arm");
-    p.signalArm = place(props::signalArm(finishes), "Night Shift signal arm");
-    p.signalLamp = place(props::signalLamp(finishes), "Night Shift signal lamp");
-    p.monitor = place(props::monitor(finishes), "Night Shift monitor");
-    p.camera = place(props::securityCamera(finishes), "Night Shift camera");
-    p.lantern = place(props::lantern(finishes), "Tally lantern");
-    auto uniform = props::uniform(finishes);
-    for (std::size_t i = 0; i < uniform.size(); ++i)
-        p.uniform[i] = place(std::move(uniform[i]), std::string("Clerk ") + props::clerk::names[i]);
+    p.key = place("Key", "Night Shift key");
+    p.fob = place("Fob", "Night Shift key fob");
+    p.lever = place("Lever frame", "Night Shift route lever");
+    p.leverArm = place("Lever arm", "Night Shift lever arm");
+    p.leverCatch = place("Lever latch", "Night Shift lever catch");
+    p.signalLamp = place("Pilot", "Night Shift signal lamp");
+    p.signal = place("Signal", "Night Shift signal");
+    p.signalLens = place("Signal lens", "Night Shift signal lens");
+    p.ticket = place("Ticket", "Night Shift ticket");
+    p.monitor = place("Monitor", "Night Shift monitor");
+    p.camera = place("Camera", "Night Shift camera");
+    p.lantern = place("Lantern", "Tally lantern");
+    p.lanternGlass = place("Lantern glass", "Tally lantern glass");
+    p.eyes = place("Tally eyes", "Tally eyes");
+    p.smile = place("Tally smile", "Tally smile");
+    // The clerk's head and buttoned tunic are rigid. A skin covers the joints.
+    for (std::size_t i = 0; i < p.uniform.size(); ++i) {
+        const auto name = std::string("Clerk ") + props::clerk::names[i];
+        const bool solid = i == props::clerk::chest || i == props::clerk::head;
+        p.uniform[i] = solid ? place(name, name) : b.group(glm::mat4(1), {}, name).index();
+    }
+    p.winder = place("Clerk Winder", "Clerk Winder");
+    for (std::size_t i = 0; i < 2; ++i) {
+        const std::string side = i ? ".R" : ".L";
+        p.eye[i] = place("Clerk Eye" + side, "Clerk Eye" + side);
+        p.upperLid[i] = place("Clerk LidTop" + side, "Clerk LidTop" + side);
+        p.lowerLid[i] = place("Clerk LidLow" + side, "Clerk LidLow" + side);
+    }
     concourse::build(b);
     skyline::build(b);
     p.train = express::build(b);
     p.contact = contacts::build(b);
-    auto parts = props::robotParts(finishes);
-    for (std::size_t i = 0; i < parts.size(); ++i)
-        p.robot[i] = place(std::move(parts[i]), std::string("Tally ") + props::robot::names[i]);
-    const auto parcel = props::parcel(finishes).bake(b), spark = props::spark(finishes).bake(b);
+    for (std::size_t i = 0; i < p.robot.size(); ++i) {
+        const auto name = std::string("Tally ") + props::robot::names[i];
+        p.robot[i] = place(name, name);
+    }
+    const auto spark = props::spark(finishes).bake(b);
+    auto parcel = props::Model{models.parts("Parcel")}, leaving = parcel;
+    parcel.with(props::parcelTicket(), finishes.label, b);
+    p.leaving = leaving.with(props::parcelTicket(), finishes.leaving, b).place(b, "Night Shift lifted parcel").index();
     for (auto& node : p.parcels)
         node = parcel.place(b, "Night Shift parcel").index();
     for (auto& node : p.sparks)
@@ -189,16 +219,19 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
     surfaces::apply(hall, range);
     station.cutaway.prepare(hall, range.firstDraw);
     const auto rebase = [&](std::uint32_t& node) { node += range.firstNode; };
-    for (auto* node : {&p.key, &p.lever, &p.leverArm, &p.signalArm, &p.signalLamp, &p.monitor, &p.camera,
-                       &p.lantern, &p.train, &p.contact.left, &p.contact.right, &p.contact.body,
-                       &p.contact.scenery, &p.emblem, &p.dust})
+    for (auto* node : {&p.key, &p.fob, &p.lever, &p.leverArm, &p.leverCatch, &p.signalLamp, &p.signal, &p.signalLens,
+                       &p.ticket, &p.monitor, &p.camera, &p.lantern, &p.lanternGlass, &p.eyes, &p.smile, &p.leaving, &p.winder,
+                       &p.train, &p.contact.left, &p.contact.right, &p.contact.body, &p.contact.scenery, &p.emblem,
+                       &p.dust})
         rebase(*node);
+    for (auto* pair : {&p.eye, &p.upperLid, &p.lowerLid})
+        std::ranges::for_each(*pair, rebase);
     std::ranges::for_each(p.uniform, rebase);
     std::ranges::for_each(p.robot, rebase);
     std::ranges::for_each(p.parcels, rebase);
     std::ranges::for_each(p.sparks, rebase);
-    p.feedMaterial = finishes.screen.index() + range.firstMaterial;
-    p.font = fontMap.index() + range.firstTexture;
+    p.feedMaterial = models.material("Night Shift security feed").index() + range.firstMaterial;
+    p.signs = signs.index() + range.firstTexture;
     station.emblemProjected =
         projectEmblem(hall, p.emblem, finishes.decal.index() + range.firstMaterial, station.notes);
     // Last, because static geometry cannot follow a deformation range.
@@ -206,6 +239,18 @@ inline bool projectEmblem(render::Scene& scene, std::uint32_t node, std::uint32_
         station.dust.attach(hall, p.dust, moteFinish.index() + range.firstMaterial);
     } catch (const std::exception& error) {
         station.notes.push_back(std::string("Dust is unavailable. ") + error.what());
+    }
+    // The rig names its finishes. Draw them with the maps the other models use.
+    const auto rigMaterials = hall.materials.size();
+    station.clerk = engine::animation::appendActor(hall, crew.clerk);
+    for (std::uint32_t i = 0; i < station.clerk.drawCount; ++i) {
+        auto& draw = hall.draws[station.clerk.firstDraw + i];
+        const auto& name = hall.materials[draw.material].name;
+        for (std::size_t k = range.firstMaterial; k < rigMaterials; ++k)
+            if (hall.materials[k].name == name) {
+                draw.material = static_cast<std::uint32_t>(k);
+                break;
+            }
     }
     station.scene = std::move(hall);
     return station;
