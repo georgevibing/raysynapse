@@ -124,8 +124,10 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/convert.mjs"
         "${engine}/engine/assets/pictures.mjs"
         "${engine}/packages/readers/index.mjs"
+        "${engine}/packages/readers/usd.mjs"
         "${engine}/packages/readers/scene.wasm"
         "${engine}/engine/assets/geometry.mjs"
+        "${engine}/engine/assets/tangents.mjs"
         "${engine}/engine/assets/formats.mjs"
         "${engine}/engine/assets/levels.mjs"
         "${engine}/engine/assets/simpler.mjs"
@@ -143,12 +145,12 @@ else()
     set(tool_revision_digest "none")
 endif()
 # Remove a kind that you keep in models/ only as a source. ./dev reads this line too.
-set(MODEL_KINDS glb gltf vrm fbx obj stl ply)
+set(MODEL_KINDS glb gltf vrm fbx obj stl ply usdz usd usda usdc)
 list(TRANSFORM MODEL_KINDS PREPEND "models/*." OUTPUT_VARIABLE model_files)
 file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" ${model_files})
-# The pictures and material files that a model can name. A .glb holds its own.
+# The pictures, material files and USD layers that a model can name. A .glb holds its own.
 file(GLOB_RECURSE model_parts CONFIGURE_DEPENDS "models/*")
-list(FILTER model_parts EXCLUDE REGEX "\\.(glb|gltf|vrm|fbx|obj|stl|ply)$|/\\.[^/]*$")
+list(FILTER model_parts EXCLUDE REGEX "\\.(glb|gltf|vrm|fbx|obj|stl|ply|usdz)$|/\\.[^/]*$")
 string(SHA256 model_part_names "${model_parts}")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")
 # Compile into the build tree. Never change the working player at configure time.

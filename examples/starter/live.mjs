@@ -18,7 +18,7 @@ import { builtProgram } from './package.mjs';
 //   null       nothing to do
 export function classify(path) {
   if (/^(out|dist|\.raysynapse|\.git|node_modules)(\/|$)/.test(path) || /(^|\/)[.~#][^/]*$|~$|\.(tmp|swp|bak|blend1?)$/i.test(path)) return null;
-  if (path === 'game.json' || (/^models\/[^/]+$/.test(path) && isModel(path)) || /^models\/.+\.(png|jpe?g|webp|avif|tga|bmp|ktx2|mtl|bin)$/i.test(path) || /^levels\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
+  if (path === 'game.json' || (/^models\/[^/]+$/.test(path) && isModel(path)) || /^models\/.+\.(png|jpe?g|webp|avif|tga|bmp|ktx2|mtl|bin|usd[ac]?)$/i.test(path) || /^levels\/[^/]+\.glb$/i.test(path) || /^shaders\/[^/]+\.slang$/i.test(path)) return 'content';
   if (/\.(cpp|hpp|h|c|cc|cxx|ixx)$/i.test(path) || /^host\//.test(path) || /^fonts\//.test(path) || path === 'CMakeLists.txt' || path === 'raysynapse.json') return 'code';
   return null;
 }

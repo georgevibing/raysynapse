@@ -1247,7 +1247,7 @@ test('a page foresees a skipped glow texture exactly when the import skips it', 
 });
 
 test('a saved file is taken by the running game, restarts it or is ignored', () => {
-  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'models/tree.fbx', 'models/textures/bark.png', 'levels/yard.glb', 'shaders/toon.slang'])
+  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'models/tree.fbx', 'models/tree.usdz', 'models/parts/leaf.usdc', 'models/textures/bark.png', 'levels/yard.glb', 'shaders/toon.slang'])
     assert.equal(classify(path), 'content', path);
   for (const path of ['main.cpp', 'raster.hpp', 'host/world.hpp', 'host/web/host.js', 'host/web/index.html', 'fonts/NotoSans.ttf', 'CMakeLists.txt', 'src/enemy.cpp', 'raysynapse.json'])
     assert.equal(classify(path), 'code', path);

@@ -8,3 +8,4 @@ tests/fixtures/golden/** -text
 packaging/web/*.txt -text
 # The file readers. CI builds them again and compares the bytes.
 packages/readers/*.wasm binary
+packages/readers/three/** -text

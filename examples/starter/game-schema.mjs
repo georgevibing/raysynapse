@@ -3,7 +3,7 @@
 // Both import.mjs and examples/starter/template/game.schema.json derive from GAME_RULES.
 
 export const GAME_RULES = Object.freeze({
-  modelPattern: '^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY])$',
+  modelPattern: '^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY]|[uU][sS][dD][aAcCzZ]?)$',
   levelPattern: '^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$',
   actionPattern: '^[A-Za-z0-9_-]{1,32}$',
   singleLinePattern: '^[^\\t\\r\\n]+$',
@@ -67,7 +67,7 @@ export function buildGameSchema() {
           model: {
             type: 'string',
             pattern: R.modelPattern,
-            description: 'File name of a model in models/ that the player controls, for example robot.glb. Also .gltf, .vrm, .fbx, .obj, .stl and .ply.',
+            description: 'File name of a model in models/ that the player controls, for example robot.glb. Also .gltf, .vrm, .fbx, .obj, .stl, .ply and .usdz.',
           },
           actions: {
             type: 'object',

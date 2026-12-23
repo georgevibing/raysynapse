@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Import one GLB for a game. The model import itself is the renderer's, shared with the
 // viewer. See engine/animation/model.mjs. This file adds the game's own rules.
-//   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply
+//   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply .usdz .usd
 //   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.

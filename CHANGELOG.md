@@ -7,7 +7,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [Use the renderer from TypeScript](docs/typescript.md). The new `raysynapse` package for npm draws in the browser from TypeScript or JavaScript. It loads models while the page runs, animated ones too, and has every option of the renderer with its type. It is made from the C++ headers at every release. `make npm` builds it from a checkout and `./dev typescript` plays the example.
-- [FBX, OBJ, STL, PLY and VRM models](docs/import-support.md), beside glTF, in the starter, the import commands and the TypeScript package. FBX keeps its skins and clips. Pictures can also be AVIF, TGA and BMP. A project made before this keeps taking `.glb` only until you copy the lines around `MODEL_KINDS` from the new [CMakeLists.txt](examples/starter/template/CMakeLists.txt).
+- [FBX, OBJ, USD, STL, PLY and VRM models](docs/import-support.md), beside glTF, in the starter, the import commands and the TypeScript package. FBX and USD keep their skins and clips. Pictures can also be AVIF, TGA and BMP. A project made before this keeps taking `.glb` only until you copy the lines around `MODEL_KINDS` from the new [CMakeLists.txt](examples/starter/template/CMakeLists.txt).
 - OpenEXR [skies](docs/sky.md). TypeScript loads them. For a C++ game run `node engine/assets/exr.mjs dusk.exr dusk.hdr`.
 - `Stage::pick(ray)` finds the [copy under the pointer](docs/stage.md#change-a-copy), in the pose it shows.
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
@@ -21,6 +21,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- A second pipeline with `Quality::lobes`, made while the first one draws a `Stage`, no longer makes the first refuse the next edit with "List every appended texture in the edit".
+- A model with a mesh of nothing but flat triangles imports. It stopped with "unreachable".
 - Large objects that move in [probe light](docs/indirect-light.md#light-a-level-with-probes) no longer show dark specks and stripes. [Cause and check](docs/progress.md#take-the-specks-off-moving-objects-in-probe-light).
 
 ## [0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · 2026-12-23

@@ -14,7 +14,8 @@ import { failure, glbJson, report } from '../engine/animation/model-report.mjs';
 import { beside, isModel, modelKind, places, toGlb } from '../engine/assets/convert.mjs';
 import { writeHdr } from '../engine/assets/exr.mjs';
 import { pictureType, readBmp, readTga } from '../engine/assets/pictures.mjs';
-import { corners, exr, fbx, ply, png, quad, text } from './format-fixtures.mjs';
+import { generateTangents } from '../engine/assets/tangents.mjs';
+import { corners, exr, fbx, ply, png, quad, text, usda, usdz } from './format-fixtures.mjs';
 
 const nothing = async () => null;
 const among = (files) => async (path) => files[path] ?? null;
@@ -169,6 +170,199 @@ test('a VRM avatar of either version faces the same way', async () => {
   assert.deepEqual([old.json.extensionsUsed, current.json.extensionsUsed], [undefined, undefined]);
 });
 
+const usd = async (body, { files = {}, head } = {}) => {
+  const { glb, notes } = await toGlb(usda(body, head), 'scene.usda', among(files)), doc = await io.readBinary(glb), root = doc.getRoot();
+  return { root, notes, bounds: getBounds(root.getDefaultScene()), json: glbJson(glb) };
+};
+const card = (more = '', name = 'Card') => `def Mesh "${name}"
+{
+  int[] faceVertexCounts = [4]
+  int[] faceVertexIndices = [0, 1, 2, 3]
+  point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+  texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (interpolation = "vertex")
+  uniform token subdivisionScheme = "none"
+  ${more}
+}
+`;
+
+test('USD keeps its size in metres, its up axis and its colour', async () => {
+  const { bounds, root } = await usd(card('color3f[] primvars:displayColor = [(0.2, 0.4, 0.6)]\n  double3 xformOp:translate = (0, 200, 300)\n  uniform token[] xformOpOrder = ["xformOp:translate"]'), { head: 'metersPerUnit = 0.01\n  upAxis = "Z"' });
+  close(bounds.min, [0, 3, -2.01]);
+  close(bounds.max, [0.01, 3, -2]);
+  close(root.listMaterials()[0].getBaseColorFactor(), [0.2, 0.4, 0.6, 1]);
+  close([...root.listMeshes()[0].listPrimitives()[0].getAttribute('TEXCOORD_0').getArray()], [0, 1, 1, 1, 1, 0, 0, 0]);
+});
+
+test('USD is composed of files, references and variants', async () => {
+  const files = { 'parts/leaf.usda': usda(card(), 'defaultPrim = "Card"\n  metersPerUnit = 1'), 'over.usda': usda('over "Tree"\n{\n  over "A"\n  {\n    double3 xformOp:translate = (9, 0, 0)\n  }\n}\n') };
+  const { bounds, notes, root } = await usd(`def Xform "Tree" (
+  variants = { string look = "tall" }
+  prepend variantSets = "look"
+)
+{
+  def "A" (prepend references = @./parts/leaf.usda@)
+  {
+    double3 xformOp:translate = (5, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+  }
+  def "B" (inherits = </_class_leaf>)
+  {
+  }
+  def "Gone" (active = false references = @./parts/leaf.usda@)
+  {
+  }
+  variantSet "look" = {
+    "short" {
+    }
+    "tall" {
+      over "A"
+      {
+        float3 xformOp:scale = (1, 4, 1)
+      }
+      def "C" (references = @./parts/leaf.usda@)
+      {
+      }
+    }
+  }
+}
+class "_class_leaf" (references = @./parts/leaf.usda@)
+{
+  double3 xformOp:translate = (1, 2, 3)
+  uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+def "Lost" (references = @lost.usda@)
+{
+}
+`, { files, head: 'metersPerUnit = 1\n  subLayers = [@over.usda@]' });
+  // The scene itself moves A by 5, which is stronger than the 9 of the layer below it.
+  close(bounds.min, [0, 0, 0]);
+  close(bounds.max, [6, 4, 3]);
+  assert.equal(root.listNodes().filter((node) => node.getMesh()).length, 3);
+  assert.ok(notes.includes('It has the look variants short, tall. tall is used.'), notes.join('\n'));
+  assert.ok(notes.some((note) => note.includes('lost.usda is missing')), notes.join('\n'));
+});
+
+test('USD materials keep their pictures, whichever channel holds a map', async () => {
+  const map = (name, file) => `  def Shader "${name}"\n  {\n    uniform token info:id = "UsdUVTexture"\n    asset inputs:file = @${file}@\n    token inputs:wrapS = "clamp"\n    float2 inputs:st.connect = </M/Uv.outputs:result>\n  }\n`;
+  const body = `${card('rel material:binding = </M>')}def Material "M"
+{
+  token outputs:surface.connect = </M/Old.outputs:surface>
+  token outputs:mtlx:surface.connect = </M/S.outputs:surface>
+  def Shader "Old" (active = false)
+  {
+    color3f inputs:diffuseColor = (1, 0, 0)
+  }
+  def Shader "S"
+  {
+    uniform token info:id = "UsdPreviewSurface"
+    color3f inputs:diffuseColor.connect = </M/Colour.outputs:rgb>
+    float inputs:opacity.connect = </M/Colour.outputs:a>
+    float inputs:opacityThreshold = 0.4
+    float inputs:roughness.connect = </M/Pack.outputs:r>
+    float inputs:metallic.connect = </M/Pack.outputs:g>
+    float inputs:occlusion.connect = </M/Pack.outputs:b>
+    normal3f inputs:normal.connect = </M/Bumps.outputs:rgb>
+  }
+  def Shader "Uv"
+  {
+    uniform token info:id = "UsdPrimvarReader_float2"
+    token inputs:varname = "st"
+  }
+${map('Colour', 'colour.png')}${map('Pack', 'pack.png')}${map('Bumps', 'bumps.png')}}
+`;
+  const files = { 'colour.png': png(2, 1, (x) => [200, 100, 50, x ? 255 : 0]), 'pack.png': png(1, 1, () => [10, 20, 30, 255]), 'bumps.png': png(1, 1, () => [128, 128, 255, 255]) };
+  const [m] = (await usd(body, { files })).root.listMaterials();
+  assert.deepEqual([m.getAlphaMode(), m.getBaseColorTextureInfo().getWrapS()], ['MASK', 33071]);
+  close([m.getAlphaCutoff(), ...m.getBaseColorFactor()], [0.4, 1, 1, 1, 1]);
+  assert.deepEqual([...pixelsOf(m.getBaseColorTexture())], [200, 100, 50, 0, 200, 100, 50, 255]);
+  assert.deepEqual([...pixelsOf(m.getMetallicRoughnessTexture())], [255, 10, 20, 255]);
+  assert.equal(pixelsOf(m.getOcclusionTexture())[0], 30);
+  assert.ok(m.getNormalTexture());
+});
+
+test('a USD character becomes a rig with its clip, also from a .usdz', async (t) => {
+  const scene = usda(`def SkelRoot "Hero"
+{
+  def Skeleton "Bones" (prepend apiSchemas = ["SkelBindingAPI"])
+  {
+    uniform token[] joints = ["Hip", "Hip/Head"]
+    uniform matrix4d[] bindTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 1))]
+    uniform matrix4d[] restTransforms = [((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)), ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1, 0, 1))]
+    rel skel:animationSource = </Hero/Nod>
+  }
+  def SkelAnimation "Nod"
+  {
+    uniform token[] joints = ["Hip/Head"]
+    float3[] translations = [(0, 1, 0)]
+    half3[] scales = [(1, 1, 1)]
+    quatf[] rotations.timeSamples = { 1: [(1, 0, 0, 0)], 25: [(0.70710678, 0, 0, 0.70710678)] }
+    uniform token[] blendShapes = ["Smile"]
+    float[] blendShapeWeights.timeSamples = { 1: [0], 25: [1] }
+  }
+  ${card('int[] primvars:skel:jointIndices = [0, 0, 1, 1] (elementSize = 1 interpolation = "vertex")\n  float[] primvars:skel:jointWeights = [1, 1, 1, 1] (elementSize = 1 interpolation = "vertex")\n  rel skel:skeleton = </Hero/Bones>\n  uniform token[] skel:blendShapes = ["Smile"]\n  rel skel:blendShapeTargets = </Hero/Card/Smile>\n  def BlendShape "Smile"\n  {\n    vector3f[] offsets = [(0, 0, 0.5)]\n    int[] pointIndices = [2]\n  }')}
+}
+`, 'metersPerUnit = 1\n  startTimeCode = 1\n  endTimeCode = 25\n  timeCodesPerSecond = 24');
+  const folder = mkdtempSync(join(tmpdir(), 'usd-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'hero.usdz'), usdz({ 'hero.usda': scene }));
+  const { glb, notes } = await toGlb(new Uint8Array(readFileSync(join(folder, 'hero.usdz'))), 'hero.usdz', nothing), root = (await io.readBinary(glb)).getRoot(), [clip] = root.listAnimations();
+  assert.deepEqual([clip.getName(), notes, root.listSkins()[0].listJoints().map((joint) => joint.getName())], ['Nod', [], ['Hip', 'Head']]);
+  const track = (path) => clip.listChannels().find((channel) => channel.getTargetPath() === path).getSampler();
+  close([...track('rotation').getInput().getArray()], [0, 1]);
+  close([...track('rotation').getOutput().getArray()], [0, 0, 0, 1, 0, 0, Math.SQRT1_2, Math.SQRT1_2]);
+  close([...track('weights').getOutput().getArray()], [0, 1]);
+  close([...root.listMeshes()[0].listPrimitives()[0].listTargets()[0].getAttribute('POSITION').getArray()].filter(Boolean), [0.5]);
+  const result = await importModel(join(folder, 'hero.usdz'), join(folder, 'hero.pack'), {});
+  assert.match(report('hero.usdz', result).join('\n'), /Nod/);
+});
+
+test('USD moving parts, copies and shapes', async () => {
+  const { root, bounds, notes } = await usd(`def Xform "Wheel"
+{
+  float xformOp:rotateZ.timeSamples = { 0: 0, 24: 360 }
+  uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+  def Cube "Box"
+  {
+    double size = 2
+  }
+}
+def PointInstancer "Yard"
+{
+  int[] protoIndices = [0, 0]
+  point3f[] positions = [(10, 0, 0), (20, 0, 0)]
+  rel prototypes = </Yard/Ball>
+  def Sphere "Ball"
+  {
+    double radius = 1
+  }
+}
+def Xform "Mirror"
+{
+  double3 xformOp:scale = (-1, 1, 1)
+  double3 xformOp:translate = (30, 0, 0)
+  uniform token[] xformOpOrder = ["xformOp:scale", "xformOp:translate"]
+  ${card()}
+}
+def SphereLight "Lamp"
+{
+}
+`);
+  const [clip] = root.listAnimations(), [turn] = clip.listChannels(), keys = turn.getSampler().getOutput().getArray();
+  assert.ok(keys.length / 4 >= 7, 'A whole turn needs steps, or it would stand still');
+  close([...keys.slice(4, 8)].map(Math.abs), [0, 0, Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)]);
+  close(bounds.max, [21, 1, 1], 1e-4);
+  close([bounds.min[0]], [-31]);
+  const card_ = root.listMeshes().find((mesh) => mesh.getName() === 'Card').listPrimitives()[0];
+  const facing = [0, 1, 2].map((i) => card_.getAttribute('POSITION').getElement(card_.getIndices().getScalar(i), []));
+  assert.ok((facing[1][0] - facing[0][0]) * (facing[2][1] - facing[0][1]) - (facing[1][1] - facing[0][1]) * (facing[2][0] - facing[0][0]) > 0, 'A mirrored mesh keeps its front');
+  assert.ok(notes.includes('Its lights and cameras are left out.'));
+});
+
+test('a mesh of nothing but flat triangles imports', () => {
+  const flat = Float32Array.from([0, 0, 0, 0, 0, 0, 0, 1, 0]), up = Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]), uvs = new Float32Array(6);
+  assert.deepEqual([...generateTangents(flat, up, uvs)].slice(0, 4), [1, 0, 0, 1]);
+});
+
 test('AVIF pictures import', async (t) => {
   // Eight by eight pixels of one red.
   const avif = Buffer.from('AAAAHGZ0eXBhdmlmAAAAAG1pZjFhdmlmbWlhZgAAANZtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAACJpbG9jAAAAAERAAAEAAQAAAAAA+gABAAAAAAAAACYAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABhdjAxAAAAAA5waXRtAAAAAAABAAAAVmlwcnAAAAA4aXBjbwAAAAxhdjFDgSACAAAAABRpc3BlAAAAAAAAAAgAAAAIAAAAEHBpeGkAAAAAAwgICAAAABZpcG1hAAAAAAAAAAEAAQOBAgMAAAAubWRhdBIACgg4CL9pAQ0GkDIYF4JjBMAAMoAAAABIVDZhrGiI9SsKf1nB', 'base64');
@@ -197,7 +391,9 @@ test('a file that cannot be used says what to do', async (t) => {
   };
   assert.match(await says('a.fbx', fbx().subarray(0, 900)), /a\.fbx was not imported\. .+export it again/);
   assert.match(await says('a.obj', text('v 0 0 0\n')), /no mesh with triangles/);
-  assert.match(await says('a.usdc', text('PXR-USDC')), /USD files cannot be read yet\. Use \.glb/);
+  assert.match(await says('a.usdc', text('PXR-USDC')), /a\.usdc: It is cut off or damaged/);
+  assert.match(await says('a.usda', text('#usda 1.0\ndef Mesh "A"\n{\n  point3f[] points = [(0, 0, 0)\n}\n')), /a\.usda: Line \d+ cannot be read/);
+  assert.match(await says('a.usda', text('#usda 1.0\ndef Xform "A"\n{\n}\n')), /It holds no mesh with triangles/);
   assert.match(await says('a.txt', text('hello')), /format is not known/);
 });
 

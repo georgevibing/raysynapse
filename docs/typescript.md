@@ -32,7 +32,7 @@ Lengths are in metres, angles in radians and colours in linear light. +Y is up. 
 
 ### Load models and place copies
 
-`load` takes the address or the bytes of a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply` file. It finds pictures beside the address by itself. [What imports](import-support.md) says what each format keeps. Load a model once and `spawn` it many times.
+`load` takes the address or the bytes of a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` file. It finds pictures beside the address by itself. [What imports](import-support.md) says what each format keeps. Load a model once and `spawn` it many times.
 
 ```ts
 const crate = renderer.createShape('box', { size: [1, 1, 1], material: { roughness: 0.7 } });
@@ -91,9 +91,9 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.7-
 
 ## Cost
 
-A first visit downloads about 0.6 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.2 MB more. The first FBX or OBJ adds 0.12 MB and the first OpenEXR sky 0.05 MB. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.6 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.2 MB more, which reads USD too. The first FBX or OBJ adds 0.12 MB and the first OpenEXR sky 0.05 MB. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
-A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
+A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more, and one with five pictures of 4096 pixels about three. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
 Every renderer has its own memory. Call `dispose()` when its page closes. Two on one page share their downloads.
 

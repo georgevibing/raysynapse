@@ -296,7 +296,7 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           make npm
 
-      - name: Compile the FBX, OBJ and OpenEXR readers again and compare them with the repository
+      - name: Make the FBX, OBJ, USD and OpenEXR readers again and compare them with the repository
         shell: bash
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"

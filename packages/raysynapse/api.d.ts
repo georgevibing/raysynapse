@@ -439,7 +439,7 @@ export declare class Renderer {
     readonly ready: Promise<void>;
     private constructor();
     /**
-     * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply`,
+     * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
     load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, signal }?: LoadOptions): Promise<Model>;

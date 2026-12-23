@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Compile the file readers to WebAssembly. Only a maintainer runs this: scene.wasm and sky.wasm
-// are in the repository, so importing a model needs Node and nothing else.
-//   node packages/readers/build.mjs            Write scene.wasm and sky.wasm beside this file.
+// Compile the file readers to WebAssembly and fetch the USD parser of three.js. Only a maintainer
+// runs this: the results are in the repository, so importing a model needs Node and nothing else.
+//   node packages/readers/build.mjs            Write scene.wasm, sky.wasm and three/USDCParser.js here.
 //   node packages/readers/build.mjs --check    Build elsewhere and compare the bytes.
 // Needs Emscripten 7.0.5 on the PATH. The sources are pinned and checked, and stay in out/tools.
 import { execFileSync } from 'node:child_process';
@@ -19,6 +19,9 @@ export const SOURCES = Object.freeze({
   } },
   openexr: { version: '3.4.19', base: 'https://codeload.github.com/AcademySoftwareFoundation/openexr/tar.gz/refs/tags/', files: {
     'v3.4.19': 'edcab6ca8ccdf69ee8d3efe93f7e31744716c03102aa7497a000a1f22a250754',
+  } },
+  three: { version: '0.188.0', base: 'https://raw.githubusercontent.com/mrdoob/three.js/r188/examples/jsm/loaders/usd/', files: {
+    'USDCParser.js': 'f3c2bf3ba4fb8764222f8d4fd341079b7015efc0b39d283d09759fd8ef2714ac',
   } },
 });
 
@@ -44,6 +47,8 @@ export async function build(out) {
   const version = execFileSync('emcc', ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' });
   if (!version.includes(` ${EMSCRIPTEN} `)) throw new Error(`Build the readers with Emscripten ${EMSCRIPTEN}, not ${version.split('\n')[0]}`);
   mkdirSync(out, { recursive: true });
+  mkdirSync(join(out, 'three'), { recursive: true });
+  writeFileSync(join(out, 'three/USDCParser.js'), readFileSync(join(await fetchSource('three'), 'USDCParser.js')));
   const ufbx = await fetchSource('ufbx'), object = join(tools, 'ufbx.o');
   const leaveOut = ['STDIO', 'SUBDIVISION', 'TESSELLATION', 'GEOMETRY_CACHE', 'ERROR_STACK'].map((part) => '-DUFBX_NO_' + part);
   compile('emcc', ['-Oz', '-DNDEBUG', ...leaveOut, '-c', join(ufbx, 'ufbx.c'), '-o', object]);
@@ -65,7 +70,7 @@ export async function build(out) {
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const check = process.argv.includes('--check'), out = check ? join(tools, 'check') : here;
   await build(out);
-  for (const file of ['scene.wasm', 'sky.wasm']) {
+  for (const file of ['scene.wasm', 'sky.wasm', 'three/USDCParser.js']) {
     const made = readFileSync(join(out, file));
     if (check && !made.equals(readFileSync(join(here, file)))) throw new Error(`${file} is not what its sources give. Run node packages/readers/build.mjs`);
     console.log(file, made.length, 'bytes', createHash('sha256').update(made).digest('hex'));

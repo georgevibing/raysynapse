@@ -183,7 +183,7 @@ Projects created before the pin stored a path as `"root"` and start with `node r
 
 ## Use your own model
 
-Put your model in `models/` and name it in `game.json`. It can be a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply` file, with its pictures beside it or in `models/textures/`. [What each format keeps](../../docs/import-support.md). A source such as `hero.fbx` beside `hero.glb` is ignored. That file says which model you play and which clip each action uses.
+Put your model in `models/` and name it in `game.json`. It can be a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` file, with its pictures beside it or in `models/textures/`. [What each format keeps](../../docs/import-support.md). A source such as `hero.fbx` beside `hero.glb` is ignored. That file says which model you play and which clip each action uses.
 
 ```json
 {

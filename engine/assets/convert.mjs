@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { glbJson, ImportError } from '../animation/model-report.mjs';
 import { pictureType, readBmp, readTga } from './pictures.mjs';
 
-export const MODEL_FILES = Object.freeze(['.glb', '.gltf', '.vrm', '.fbx', '.obj', '.stl', '.ply']);
+export const MODEL_FILES = Object.freeze(['.glb', '.gltf', '.vrm', '.fbx', '.obj', '.stl', '.ply', '.usdz', '.usd', '.usda', '.usdc']);
 export const isModel = (name) => MODEL_FILES.includes(name.match(/\.\w+$/)?.[0].toLowerCase());
 
 /** The format of a model by its content, and by its name where the content does not say. */
@@ -23,7 +23,7 @@ export function modelKind(bytes, name = '') {
   if (bytes.length >= 84 && new DataView(bytes.buffer, bytes.byteOffset).getUint32(80, true) * 50 + 84 === bytes.length) return 'stl';
   if (/^\s*solid\b/.test(head) && /\bfacet\b|\bendsolid\b/.test(head)) return 'stl';
   if (/^(?:[ \t]*(?:#[^\n]*)?\r?\n)*[ \t]*(?:mtllib|usemtl|[og]|v[tn]?)[ \t]/.test(head)) return 'obj';
-  return MODEL_FILES.includes('.' + named) ? named : null;
+  return MODEL_FILES.includes('.' + named) ? (named.startsWith('usd') ? 'usd' : named) : null;
 }
 
 const plain = (path) => path.replaceAll('\\', '/');
@@ -96,7 +96,7 @@ class Pictures {
     if (!bytes) return this.note(`The picture ${label} is missing. Put it in the same folder as the model.`);
     const same = this.found.find((other) => other.source.length === bytes.length && other.source.every((byte, i) => byte === bytes[i]));
     if (same) return same;
-    const picture = { source: bytes, bytes, type: pictureType(bytes, label), label };
+    const type = pictureType(bytes, label), picture = { source: bytes, bytes: type === 'image/png' ? pngOnly(bytes) : bytes, type, label };
     try {
       if (picture.type === 'image/x-tga') picture.pixels = readTga(bytes);
       if (picture.type === 'image/bmp') picture.pixels = readBmp(bytes);
@@ -159,6 +159,13 @@ class Pictures {
   }
 }
 
+/** Some tools write more behind the end of a PNG, which its readers refuse. */
+function pngOnly(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let at = 8; at + 12 <= bytes.length; at += 12 + view.getUint32(at)) if (view.getUint32(at + 4) === 0x49454e44) return bytes.subarray(0, at + 12);
+  return bytes;
+}
+
 // A picture at another size, bilinear and repeating.
 function resized(image, width, height) {
   if (image.width === width && image.height === height) return image.data;
@@ -182,8 +189,10 @@ function combined(images, fill) {
   return { width, height, data };
 }
 const luma = (data, at) => Math.round(data[at] * 0.2126 + data[at + 1] * 0.7152 + data[at + 2] * 0.0722);
+/** One number of a picture: the channel that the model names, or its brightness. */
+const grey = ({ channel }) => (channel ? (data, at) => data[at + 'rgba'.indexOf(channel)] : luma);
 
-// The materials that scene.cpp describes, as glTF materials.
+// The materials that scene.cpp and usd.mjs describe, as glTF materials.
 async function finish(json, bin, name, read) {
   const { materials, pictures: maps, notes } = json.extras;
   delete json.extras;
@@ -204,13 +213,14 @@ async function finish(json, bin, name, read) {
     if (cut !== null && (base === null || alike(base, cut))) {
       const mask = await pictures.pixels(found[cut]), pixels = picture && (await pictures.pixels(picture));
       // The mask is in the alpha of its picture, or in its brightness.
+      const { channel } = maps[cut], value = grey(maps[cut]);
       let own = false;
-      for (let i = 3; i < mask.data.length && !own; i += 4) own = mask.data[i] < 250;
-      if (own || cut !== base && found[cut] !== picture) {
+      for (let i = 3; i < mask.data.length && !own && (channel ?? 'a') === 'a'; i += 4) own = mask.data[i] < 250;
+      if (own || (channel ? channel !== 'a' : cut !== base && found[cut] !== picture)) {
         const colour = m.base.map((c) => Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.min(c, 1) ** (1 / 2.4) - 0.055)));
-        picture = await once(`${picture?.label ?? colour} with ${found[cut].label}${m.whiteIsClear ? ' inverted' : ''}`, () => combined([pixels, mask], (data, at, rgb, a) => {
+        picture = await once(`${picture?.label ?? colour} with ${found[cut].label}${m.whiteIsClear ? ' inverted' : ''}${channel ?? ''}`, () => combined([pixels, mask], (data, at, rgb, a) => {
           for (let c = 0; c < 3; ++c) data[at + c] = rgb ? rgb[at + c] : colour[c];
-          data[at + 3] = own ? a[at + 3] : m.whiteIsClear ? 255 - luma(a, at) : luma(a, at);
+          data[at + 3] = own ? a[at + 3] : m.whiteIsClear ? 255 - value(a, at) : value(a, at);
         }));
         let clear = 0, soft = 0;
         for (let i = 3; i < picture.pixels.data.length; i += 4) {
@@ -218,28 +228,29 @@ async function finish(json, bin, name, read) {
           clear += a < 250;
           soft += a > 25 && a < 230;
         }
-        if (clear) out.alphaMode = soft * 80 > picture.pixels.data.length ? 'BLEND' : 'MASK'; // More than one pixel in twenty.
+        if (clear && m.cutoff > 0) Object.assign(out, { alphaMode: 'MASK', alphaCutoff: m.cutoff });
+        else if (clear) out.alphaMode = soft * 80 > picture.pixels.data.length ? 'BLEND' : 'MASK'; // More than one pixel in twenty.
         alpha = 1;
       }
     } else if (cut !== null) pictures.note(`${title}: The opacity map is placed differently from the colour map, so it is left out.`);
     if (alpha < 1) out.alphaMode = 'BLEND';
     if (picture) surface.baseColorTexture = pictures.use(picture, maps[base ?? cut]);
-    surface.baseColorFactor = [...(picture ? [1, 1, 1] : m.base), alpha];
+    surface.baseColorFactor = [...(picture ? (m.tint ?? [1, 1, 1]).map((x) => Math.min(Math.max(x, 0), 1)) : m.base), alpha];
 
     // glTF keeps roughness in green and metal in blue of one picture.
     const rough = map('roughnessMap'), gloss = rough === null ? map('glossMap') : null, metal = map('metalMap'), main = rough ?? gloss ?? metal;
     if (main !== null) {
       let packed;
-      if (rough !== null && found[rough] === found[metal]) packed = found[rough];
+      if (rough !== null && found[rough] === found[metal] && (maps[rough].channel ?? 'g') === 'g' && (maps[metal].channel ?? 'b') === 'b') packed = found[rough];
       else {
         const with_ = metal !== null && alike(main, metal) ? found[metal] : null;
         if (metal !== null && !with_) pictures.note(`${title}: The metal map is placed differently from the roughness map, so it is left out.`);
-        const first = rough ?? gloss;
-        packed = await once(`${first === null ? '' : found[first].label}${gloss === null ? '' : ' inverted'} and ${with_?.label ?? m.metal}`, async () =>
+        const first = rough ?? gloss, value = first === null ? luma : grey(maps[first]), shine = with_ ? grey(maps[metal]) : luma;
+        packed = await once(`${first === null ? '' : found[first].label}${gloss === null ? '' : ' inverted'} and ${with_?.label ?? m.metal} ${[maps[first]?.channel, maps[metal]?.channel]}`, async () =>
           combined([first === null ? null : await pictures.pixels(found[first]), with_ && (await pictures.pixels(with_))], (data, at, r, b) => {
             data[at] = data[at + 3] = 255;
-            data[at + 1] = r ? (gloss === null ? luma(r, at) : 255 - luma(r, at)) : 255;
-            data[at + 2] = b ? luma(b, at) : 255;
+            data[at + 1] = r ? (gloss === null ? value(r, at) : 255 - value(r, at)) : 255;
+            data[at + 2] = b ? shine(b, at) : 255;
           }));
       }
       surface.metallicRoughnessTexture = pictures.use(packed, maps[main]);
@@ -249,16 +260,21 @@ async function finish(json, bin, name, read) {
     const bumps = map('normalMap');
     if (bumps !== null) {
       // Older files put a height map here. A normal map points up on average, so it is blue.
-      const { data } = await pictures.pixels(found[bumps]);
+      const { data } = m.normals ? { data: [] } : await pictures.pixels(found[bumps]);
       let red = 0, blue = 0;
       for (let i = 0; i < data.length; i += 4 * 7) {
         red += data[i];
         blue += data[i + 2];
       }
-      if (blue > red * 1.2) out.normalTexture = pictures.use(found[bumps], maps[bumps]);
+      if (m.normals || blue > red * 1.2) out.normalTexture = pictures.use(found[bumps], maps[bumps]);
       else pictures.note(`${title}: ${found[bumps].label} is a height map, which is left out. Bake it to a normal map to keep it.`);
     }
-    if (map('occlusionMap') !== null) out.occlusionTexture = pictures.use(found[m.occlusionMap], maps[m.occlusionMap]);
+    const shade = map('occlusionMap');
+    if (shade !== null) {
+      // glTF reads it from red.
+      const value = grey(maps[shade]), elsewhere = 'gba'.includes(maps[shade].channel ?? 'r');
+      out.occlusionTexture = pictures.use(elsewhere ? await once(`${found[shade].label} ${maps[shade].channel}`, async () => combined([await pictures.pixels(found[shade])], (data, at, a) => data.fill(value(a, at), at, at + 3).fill(255, at + 3, at + 4))) : found[shade], maps[shade]);
+    }
     const glow = map('glowMap') === null ? m.glow : [m.glowFactor, m.glowFactor, m.glowFactor], strongest = Math.max(1, ...glow);
     if (Math.max(...glow) > 0) {
       out.emissiveFactor = glow.map((x) => x / strongest);
@@ -291,7 +307,7 @@ async function finish(json, bin, name, read) {
 
 const fix = 'Open the model in the program that made it, or in Blender, and export it again.';
 async function scene(kind, bytes, name, read) {
-  const { readScene } = await import('raysynapse-readers'), notes = [], options = {};
+  const { readScene, readUsd } = await import('raysynapse-readers'), notes = [], options = {};
   if (kind === 'obj') {
     const files = new Set([...new TextDecoder().decode(bytes).matchAll(/^[ \t]*mtllib[ \t]+(.+?)[ \t\r]*$/gm)].map((match) => match[1]));
     const texts = [];
@@ -306,7 +322,7 @@ async function scene(kind, bytes, name, read) {
   }
   let made;
   try {
-    made = await readScene(bytes, options);
+    made = kind === 'usd' ? await readUsd(bytes, { name: last(name), read }) : await readScene(bytes, options);
   } catch (error) {
     if (error.code) throw error;
     throw new ImportError(`${error.message}.`, fix);
@@ -497,6 +513,6 @@ export async function toGlb(bytes, name, read) {
   if (kind === 'gltf') return null;
   if (kind === 'stl') return mesh(readStl(bytes), name, read);
   if (kind === 'ply') return mesh(readPly(bytes), name, read);
-  if (kind === 'fbx' || kind === 'obj') return scene(kind, bytes, name, read);
-  throw new ImportError(kind === 'usd' ? 'USD files cannot be read yet.' : 'Its format is not known.', `Use ${MODEL_FILES.slice(0, -1).join(', ')} or ${MODEL_FILES.at(-1)}.`);
+  if (kind === 'fbx' || kind === 'obj' || kind === 'usd') return scene(kind, bytes, name, read);
+  throw new ImportError('Its format is not known.', `Use ${MODEL_FILES.slice(0, -1).join(', ')} or ${MODEL_FILES.at(-1)}.`);
 }

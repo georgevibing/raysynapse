@@ -190,3 +190,18 @@ export function exr(width, height, pixel) {
   }
   return new Uint8Array(Buffer.concat(parts));
 }
+
+// A USD scene as text, and an archive of files as .usdz: stored, never compressed.
+export const usda = (body, head = 'metersPerUnit = 1') => text(`#usda 1.0\n(\n  ${head}\n)\n${body}`);
+export function usdz(files) {
+  const parts = [], index = [], field = (size, value) => Uint8Array.from({ length: size }, (_, i) => (value >>> (i * 8)) & 255);
+  let at = 0;
+  for (const [name, bytes] of Object.entries(files)) {
+    const sizes = [...field(4, 0), ...field(4, bytes.length), ...field(4, bytes.length), ...field(2, name.length), ...field(2, 0)], label = text(name);
+    index.push(Uint8Array.from([...field(4, 0x02014b50), ...field(4, 0), ...field(8, 0), ...sizes, ...field(10, 0), ...field(4, at), ...label]));
+    parts.push(Uint8Array.from([...field(4, 0x04034b50), ...field(10, 0), ...sizes, ...label]), bytes);
+    at += 30 + name.length + bytes.length;
+  }
+  const size = index.reduce((sum, part) => sum + part.length, 0), count = index.length;
+  return new Uint8Array(Buffer.concat([...parts, ...index, Uint8Array.from([...field(4, 0x06054b50), ...field(4, 0), ...field(2, count), ...field(2, count), ...field(4, size), ...field(4, at), 0, 0])]));
+}

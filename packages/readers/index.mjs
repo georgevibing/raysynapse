@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 // The compiled readers as two functions. build.mjs makes the .wasm files from scene.cpp and sky.c.
 //   readScene(bytes, { materials, linear })   FBX or OBJ as { json, bin }, see scene.cpp
+//   readUsd(bytes, { name, read })            USD as { json, bin }, see usd.mjs
 //   readSky(bytes)                            OpenEXR as { width, height, data }, linear RGB floats
 import { wasm } from './wasm.mjs';
+
+export { readUsd } from './usd.mjs';
 
 const compiled = new Map();
 // Files are read from memory, so the calls for files on a disk always fail.

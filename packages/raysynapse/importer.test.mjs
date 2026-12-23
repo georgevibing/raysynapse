@@ -15,7 +15,7 @@ import { MeshoptEncoder } from 'meshoptimizer';
 import { PNG } from 'pngjs';
 import { importModel } from '../../engine/animation/model.mjs';
 import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../engine/assets/basis.mjs';
-import { exr, fbx, ply, png, quad, text } from '../../tools/format-fixtures.mjs';
+import { exr, fbx, ply, png, quad, text, usda } from '../../tools/format-fixtures.mjs';
 import { bundleImporter } from './importer/bundle.mjs';
 
 const root = resolve(import.meta.dirname, '../..'), folder = mkdtempSync(join(tmpdir(), 'raysynapse-importer-'));
@@ -94,13 +94,14 @@ test('KTX2 pictures are decoded to the same bytes', { skip: basisTestSkipReason(
 // The parts lie in one folder. A page gives them as an address, or as files that a person dropped.
 test('models of other programs import to the same bytes, with the files beside them', async () => {
   const place = mkdtempSync(join(folder, 'other-')), parts = {
-    'hero.fbx': fbx({ walk: true, picture: 'C:\\art\\Bark.png' }), 'part.stl': text('solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n'),
+    'hero.fbx': fbx({ walk: true, picture: 'C:\\art\\bark.png' }), 'part.stl': text('solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n'),
     'scan.ply': ply('binary_big_endian'), 'card.obj': text(`mtllib card.mtl\n${quad}usemtl Leaf\nf 1/1 2/2 3/3 4/4\n`), 'card.mtl': text('newmtl Leaf\nmap_Kd bark.png\nmap_d mask.png\n'),
+    'yard.usda': usda('def Xform "Yard"\n{\n  def "Leaf" (references = @./leaf.usda@)\n  {\n  }\n}\n'), 'leaf.usda': usda('def Mesh "Leaf"\n{\n  int[] faceVertexCounts = [3]\n  int[] faceVertexIndices = [0, 1, 2]\n  point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n  uniform token subdivisionScheme = "none"\n}\n', 'defaultPrim = "Leaf"'),
     'bark.png': png(4, 4, (x, y) => [x * 60, y * 60, 9, 255]), 'mask.png': png(4, 4, (x) => (x < 2 ? [0, 0, 0, 255] : [255, 255, 255, 255])),
   };
   for (const [name, bytes] of Object.entries(parts)) writeFileSync(join(place, name), bytes);
   const dropped = Object.entries(parts).map(([name, bytes]) => [name, new Blob([bytes])]);
-  for (const name of ['hero.fbx', 'part.stl', 'scan.ply', 'card.obj'])
+  for (const name of ['hero.fbx', 'part.stl', 'scan.ply', 'card.obj', 'yard.usda'])
     for (const options of [{ address: pathToFileURL(join(place, name)).href }, { files: dropped }]) assert.deepEqual((await compare(join(place, name), options)).expected.converted, [], name);
   const { notes } = await importFile(parts['card.obj'], 'card.obj', {});
   assert.ok(notes.some((note) => /card\.mtl is missing/.test(note)), notes.join('\n'));

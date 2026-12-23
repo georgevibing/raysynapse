@@ -208,7 +208,7 @@ export const CODES = Object.freeze({
   'RS-IMPORT-MODEL-INVALID': {
     category: 'Import',
     summary: 'GLB file is damaged or uses an unsupported feature',
-    cause: 'The file in models/ is not a .glb, .gltf, .vrm, .fbx, .obj, .stl or .ply model, is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
+    cause: 'The file in models/ is not a .glb, .gltf, .vrm, .fbx, .obj, .stl, .ply or .usdz model, is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
     fix: 'Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes.',
   },
   'RS-LEVEL-INVALID': {
@@ -573,7 +573,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i].trim();
     if (!line) continue;
-    const importMatch = /^((?:models|levels)\/[^\s]+\.(?:glb|gltf|vrm|fbx|obj|stl|ply))\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
+    const importMatch = /^((?:models|levels)\/[^\s]+\.(?:glb|gltf|vrm|fbx|obj|stl|ply|usd[acz]?))\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
     if (importMatch) {
       const modelFile = resolveProjectFile(project, importMatch[1]);
       const follow = [];

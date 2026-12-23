@@ -1,6 +1,6 @@
 # raysynapse
 
-Real-time 3D in the browser with WebGPU, for TypeScript and JavaScript. Animated models from glTF, FBX and other files, soft sun shadows, many lamps, reflections, fog, bloom and automatic quality, with every option typed. It is the [RaySynapse](https://raysynapse.com/) renderer, compiled from C++ to WebAssembly.
+Real-time 3D in the browser with WebGPU, for TypeScript and JavaScript. Animated models from glTF, FBX, USD and other files, soft sun shadows, many lamps, reflections, fog, bloom and automatic quality, with every option typed. It is the [RaySynapse](https://raysynapse.com/) renderer, compiled from C++ to WebAssembly.
 
 ```sh
 npm install raysynapse

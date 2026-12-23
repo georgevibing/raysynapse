@@ -23,8 +23,8 @@
       "properties": {
         "model": {
           "type": "string",
-          "pattern": "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY])$",
-          "description": "File name of a model in models/ that the player controls, for example robot.glb. Also .gltf, .vrm, .fbx, .obj, .stl and .ply."
+          "pattern": "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY]|[uU][sS][dD][aAcCzZ]?)$",
+          "description": "File name of a model in models/ that the player controls, for example robot.glb. Also .gltf, .vrm, .fbx, .obj, .stl, .ply and .usdz."
         },
         "actions": {
           "type": "object",
@@ -166,7 +166,7 @@
             "properties": {
               "model": {
                 "type": "string",
-                "pattern": "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY])$",
+                "pattern": "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY]|[uU][sS][dD][aAcCzZ]?)$",
                 "description": "File name of a model in models/."
               },
               "at": {
@@ -210,7 +210,7 @@
       "default": {},
       "additionalProperties": false,
       "patternProperties": {
-        "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY])$": {
+        "^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY]|[uU][sS][dD][aAcCzZ]?)$": {
           "type": "object",
           "description": "Material overrides keyed by exact material name from the model.",
           "additionalProperties": false,

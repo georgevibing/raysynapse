@@ -2,6 +2,24 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Import USD scenes
+
+23 December 2026 · adoption P0.1 · USDZ, USDA and USDC · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** USD goes the same way as FBX: joined to one scene, turned into a GLB in memory and imported. The parser of the binary form is one unchanged file of three.js r188. The text form, the joining of layers, references and variants, and the conversion are ours, because the scene builder of three.js reads no layers, inherits or point instancers and knows clips by name only. TinyUSDZ 0.9.1 was the alternative. It is 439 kB with Brotli, this is 18 kB.
+
+**Against glTF.** `CesiumMan`, `BrainStem` and `RiggedFigure` of the USD working group have a glTF twin from Khronos. Posed at five or more moments, no point is further from the twin's surface than 0.0003% of the size of the model.
+
+**Against Apple's tools.** 20 sample files, 12 of them from Apple. The scene that `usdcat --flatten` joins gives the same nodes, meshes, skins and clips as ours in every file. Beside pictures of `usdrecord`, 15 of them look the same in shape, pose and material in Chromium and WebKit. Our reader of the text form gives the same values as the binary one for all 20, to the digits that text holds.
+
+**Pictures of 4096 pixels.** Several samples have them, and they took 27 s to import in a page. A plain `.glb` with such pictures took 18 s, so this was not new. The importer packed and unpacked each picture as PNG between its steps. In the page it now hands the pixels on. The same two files load in 3.4 s and 3.1 s in Chromium and in 3.7 s and 3.3 s in WebKit, and the longest frame meanwhile was 172 ms. The game data keeps every byte.
+
+**Two defects the samples found.** A clear coat loaded into a running page made the first pipeline refuse an edit. A mesh of one flat triangle stopped the tangent library. Both are fixed for every format.
+
+**Not equal, by design.** Smooth surfaces draw their cage. The steps between blend shapes, curves, points, volumes, lights and cameras are left out, and the report names them. A reference to a part of another scene does not bring the variants that were chosen above that part.
+
+**Left to check.** The starter with USD files on Windows, and files that people send. No sample has blend shapes or a point instancer, so only small test files cover them.
+
 ## Import models that are not glTF
 
 23 December 2026 · adoption P0.1 · FBX, OBJ, STL, PLY, VRM and OpenEXR · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
