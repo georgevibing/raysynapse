@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Trace contact from light points
+
+24 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, 10-core GPU, macOS 26.6, mains power, Playwright’s Chromium, WebGPU · Direct3D 12 not built or run
+
+**Outcome.** Traced contact takes a quarter of its former time or less, with nearly the same picture. It is still too much for 60 frames a second in District on this machine.
+
+| Whole frame on the GPU, 1920 × 1080, median ms (95th percentile) | Light room | District’s walk, Medium |
+|---|---:|---:|
+| Traced, before | 20.3 (21.3) | 30.4 (33.6) |
+| Traced, from light points | 6.5 (6.9) | 16.3 (19.6) |
+| Probes alone | 3.5 (3.6) | 11.7 (16.1) |
+| No indirect light | Not timed | 6.6 (7.2) |
+
+The builds took turns: 8 rounds of 40 frames in the light room and 6 rounds of 75 in District. The new one was faster in every round, by 13.6 ± 0.7 and 13.8 ± 1.5 ms. These times include the two changes to probe light beside this one.
+
+**How.** The rays start at the [light points](engineering/how-it-works.md#probes) that probe light already uses, one or two for each block of 4 × 4 pixels. One step averages neighbouring points. Then each pixel mixes the points around it by distance, plane and direction, as the camera does for probes, and joins the history that was there before. Traced contact still arrives one frame late.
+
+| Against a ray at every pixel | Result |
+|---|---|
+| Light room from its four cameras at 1920 × 1080, mean difference | 0.44 to 0.68% of the light |
+| `kit-check --indirect`, 1280 × 720, pixels off by more than 4 codes | 0.98%, limit 1%, worst 47 codes |
+| Still view, change between frames, worst 0.1% of the pixels | 0.6 codes, before 0.4 |
+| Camera moving 1 cm a frame, mean change | 0.123 codes, before 0.124 |
+| The same, pixels that change by more than one code | 0.98%, before 0.94% |
+
+**Small views.** At 320 × 180 the points are too far apart: the mean error on the floor of the light room rose from 0.04 to 0.11 and soft shadows blurred. A view of up to 640 × 360 pixels therefore traces at every pixel. `Pipeline::lightPoints().occlusion` tells which one ran, and `LightPoints::everyPixel` still asks for a ray at every pixel.
+
+**Known limit.** The kit-check comparison passes close to its limit. The pixels that differ lie in the soft shadows at the feet of the blocks and the sphere.
+
+**Left to check.** Direct3D 12, which has the same change and was not compiled here.
+
 ## Keep open places bright under traced contact
 
 23 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not built or run

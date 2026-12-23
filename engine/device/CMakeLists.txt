@@ -393,8 +393,15 @@ foreach(suffix IN ITEMS "" 4)
                   -DFILTER=1 ${flags})
     engine_shader(traced "${dir}" ambient-occlusion-traced${suffix} "${occlusion}" horizonPass compute
                   -DHORIZON=1 -DRELIGHT=1 ${flags})
-    list(APPEND occlusions "${horizon}" "${traced}" "${filter}")
+    engine_shader(pointRays "${dir}" ambient-occlusion-point-rays${suffix} "${occlusion}" horizonPass compute
+                  -DHORIZON=1 -DRELIGHT=1 -DAT_POINTS=1 ${flags})
+    engine_shader(pointFilter "${dir}" ambient-occlusion-point-filter${suffix} "${occlusion}" filterPass compute
+                  -DFILTER=1 -DAT_POINTS=1 ${flags})
+    list(APPEND occlusions "${horizon}" "${traced}" "${filter}" "${pointRays}" "${pointFilter}")
 endforeach()
+engine_shader(raySmooth "${dir}" ambient-occlusion-point-smooth "${occlusion}" smoothPass compute
+              -DSMOOTH=1 -DAT_POINTS=1)
+list(APPEND occlusions "${raySmooth}")
 # Camera programs that read the field. Quality::ambientOcclusion selects them instead of the
 # stock ones, which stay unchanged.
 foreach(profile IN ITEMS physical atmosphere)

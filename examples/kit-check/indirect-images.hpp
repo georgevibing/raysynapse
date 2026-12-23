@@ -15,6 +15,7 @@ struct Shot {
     bool traced = false; // Probes with OcclusionQuality::traced.
     unsigned samples = 1;
     gpu::LightPoints points = gpu::LightPoints::automatic;
+    unsigned scale = 1; // Of width and height.
 };
 
 inline render::Scene yardScene() {
@@ -72,7 +73,7 @@ struct Images {
     render::Scene yard = yardScene();
     render::Scene* current = nullptr;
     bool traced = false; // The current pipeline reserves occlusion.
-    unsigned samples = 1;
+    unsigned samples = 1, scale = 1;
     std::unique_ptr<gpu::Pipeline> pipeline;
 
     Images(const std::filesystem::path& shaders, bool debug)
@@ -143,6 +144,9 @@ struct Images {
                 for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
                     shots.push_back({"room-probes-" + std::to_string(count) + "x-" + pose + "-" + read, Mode::probes, v, -1, 0,
                                      60, false, count, points});
+        // Rays from light points draw what a ray at every pixel draws.
+        for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
+            shots.push_back({std::string("room-traced-large-") + read, Mode::probes, View::front, -1, 0, 150, true, 1, points, 4});
     }
 
     const char* draw(std::size_t index) {
@@ -155,7 +159,8 @@ struct Images {
         const bool opening = v == View::doorway || v == View::removed || v == View::window ||
                              v == View::sealed || v == View::merged;
         const float shift = v == View::pan ? .015f * (10.f - std::abs(float(shot.tick) - 10.f)) : 0;
-        render::ViewInput view{.camera = camera(opening, shift), .width = width, .height = height,
+        render::ViewInput view{.camera = camera(opening, shift),
+                               .width = width * shot.scale, .height = height * shot.scale,
                                .time = float(shot.tick) / 60, .jitter = false};
         auto light = lighting();
         if (closed) {
@@ -169,16 +174,20 @@ struct Images {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);
         }
-        if (current != &next || traced != shot.traced || samples != shot.samples) {
+        if (current != &next || traced != shot.traced || samples != shot.samples || scale != shot.scale) {
             pipeline.reset();
             gpu::Quality q{.photometric = true};
             q.diffuseGrid = true;
             q.ambientOcclusion = shot.traced;
             q.sceneSamples = shot.samples;
-            pipeline = std::make_unique<gpu::Pipeline>(next, config, q);
+            auto sized = config;
+            sized.width *= shot.scale;
+            sized.height *= shot.scale;
+            pipeline = std::make_unique<gpu::Pipeline>(next, sized, q);
             current = &next;
             traced = shot.traced;
             samples = shot.samples;
+            scale = shot.scale;
         }
         gpu::Effects fx;
         fx.diffuseLight = shot.mode;
@@ -214,6 +223,9 @@ struct Images {
         if (pipeline->lightPoints().probes && !points) // Direct3D 12 needs shadow pages for them.
 #endif
             throw std::runtime_error("Unexpected light points in " + shot.file);
+        // Rays start at light points in a large view and at every pixel in a small one.
+        if (pipeline->lightPoints().occlusion != (shot.traced && points && pipeline->lightPoints().probes && shot.scale > 1))
+            throw std::runtime_error("Unexpected points for rays in " + shot.file);
         const auto technique = pipeline->diffuseLight();
         const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off
                               : shot.mode == Mode::probes ? gpu::DiffuseTechnique::probes : gpu::DiffuseTechnique::surface;

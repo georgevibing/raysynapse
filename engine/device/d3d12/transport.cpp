@@ -2004,12 +2004,17 @@ struct Pipeline::Impl {
         if (effects.lightPoints == LightPoints::automatic && lightPoints.created() && !rays && states.paged &&
             !effects.jointFiltering && effects.finish.debug != Finish::layers) {
             atPoints.probes = packet.diffuseField != 0;
-            atPoints.occlusion = occlude.enabled && occlude.quality != OcclusionQuality::traced && occlusion.ready() &&
+            atPoints.occlusion = occlude.enabled && occlusion.ready() &&
+                                 (occlude.quality != OcclusionQuality::traced ||
+                                  detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
                                  depthHolds(states, packet.opaque, !effects.disableLobes);
             if (atPoints.probes || atPoints.occlusion)
                 reservePoints(samples, packet.temporal.width, packet.temporal.height);
         }
-        if (atPoints.occlusion) {
+        // Rays start at the points after the camera pass and keep a history. The horizon needs neither.
+        const bool raysAtPoints = atPoints.occlusion && occlude.quality == OcclusionQuality::traced;
+        const bool shadeAtPoints = atPoints.occlusion && !raysAtPoints;
+        if (shadeAtPoints) {
             // Nothing from the frames before, so their fields can go.
             if (occlusion.bytes(outputSlot)) {
                 context.drain();
@@ -2136,7 +2141,7 @@ struct Pipeline::Impl {
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
         if (occlusion.ready()) {
-            cameraField = frame.occlusion.x > 0 && !atPoints.occlusion ? occlusion.field(outputSlot)
+            cameraField = frame.occlusion.x > 0 && !shadeAtPoints ? occlusion.field(outputSlot)
                                                                        : localData->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
         }
@@ -2405,7 +2410,7 @@ struct Pipeline::Impl {
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, diffuseBegin / 4,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
-                               atPoints);
+                               {.probes = atPoints.probes, .occlusion = shadeAtPoints});
             // Every table must lie in the heap that is set.
             list.SetDescriptorHeaps(1, heaps);
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -2534,7 +2539,7 @@ struct Pipeline::Impl {
             auto& targetMirror = offscreen ? offscreen->mirror : windowReflection.mirror;
             transition(list, *targetMirror.motion.Get(), READ, DRAWING);
         }
-        if (!atPoints.occlusion && occlusion.ready() && occlusion.running()) {
+        if (!shadeAtPoints && occlusion.ready() && occlusion.running()) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
             auto lens = detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
                                                packet.temporal.width, packet.temporal.height, occlude,
@@ -2543,6 +2548,8 @@ struct Pipeline::Impl {
                 lens.control.y = packet.lampMoved ? 5.f : 15.f; // The longest memory, as a stored count.
                 lens.control.z = float(occlusion.frame());
                 lens.depth.w = -frame.bounce.w; // The grid, as the camera pass finds it.
+                if (raysAtPoints)
+                    lens.eye.w = float(pointsBegin / 4);
             }
             occlusion.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), depth,
                              *surface(*raster, MOTION, offscreen).Get(),

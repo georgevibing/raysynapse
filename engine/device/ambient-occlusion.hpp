@@ -72,13 +72,19 @@ struct alignas(16) OcclusionFrame {
     glm::vec4 control;   // Slices, steps, noise frame, farthest sample in pixels.
     glm::vec4 depth;     // Inverse axial depth (axial if parallel) = x * depth value + y. Clear depth in z. Traced: the
                          // offset of the mesh trees in the light words in w.
-    glm::vec4 eye;       // The eye in the world. FILTER copies it into the field's header.
+    glm::vec4 eye;       // The eye in the world. FILTER copies it into the field's header. Traced at light points:
+                         // their first word in the light words in w.
 };
 static_assert(sizeof(OcclusionFrame) == 192);
 // After a view's field of width * height values: the matrix from eye-relative positions to
 // the clip space its depth was drawn in (16 floats), the eye (3) and forward (3). The camera
 // pass reprojects with it when the renderer reset its motion. ambient-occlusion.slang, FILTER.
 inline constexpr unsigned occlusionHeader = 32;
+// Words of the buffer between the passes: one a pixel, or three for each of the two light points in a
+// block of 4x4 pixels. The second counts more only for a view a few pixels wide.
+constexpr std::uint64_t occlusionRaw(unsigned width, unsigned height) {
+    return std::max(std::uint64_t(width) * height, 6 * std::uint64_t((width + 3) / 4) * ((height + 3) / 4));
+}
 
 // viewProjection is the jittered matrix the depth was drawn with, reversed or not.
 inline OcclusionFrame occlusionFrame(const glm::mat4& viewProjection, glm::vec3 eye, glm::vec2 jitterChange,

@@ -3,6 +3,7 @@
 // PLACE picks the points. PROBES gives each the light of the probes around it. SHADE searches the
 // horizon around each and SMOOTH evens out the noise of that search. A frame runs those it needs.
 #define LIGHT_POINTS 1
+#define POINT_PLACE 1
 #include "horizon.slang"
 #include "points.slang"
 [[vk::binding(3,0)]] RWStructuredBuffer<uint> pointData : register(u0);
@@ -11,23 +12,10 @@ uint pointWord(int3 id) {
     uint3 layout=occlusion.layout.xyz;
     return layout.x+pointStride*((uint(id.z)*layout.z+uint(id.y))*layout.y+uint(id.x));
 }
-struct Place {
-    int2 pixel;
-    float3 p,n; // From the eye.
-};
 bool placeAt(int3 id,out Place place) {
     uint at=pointWord(id);
-    float key=asfloat(pointData[at]);
-    place.pixel=0;
-    place.p=place.n=0.;
-    if(key<=0.) return false;
-    uint bits=pointData[at+1u];
-    place.pixel=4*id.xy+int2(int((bits>>16u)&3u),int((bits>>18u)&3u));
-    place.p=positionAt(float2(place.pixel)+.5,(key-occlusion.depth.y)/occlusion.depth.x);
-    place.n=decodeNormal(bits);
-    return true;
+    return placeFrom(uint2(pointData[at],pointData[at+1u]),id.xy,place);
 }
-float3 toEye(float3 p) { return parallelView()?-occlusion.forward.xyz:-normalize(p); }
 
 #ifdef PLACE
 float3 faceAt(int2 px,float3 p) {
@@ -140,19 +128,13 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     int2 blocks=int2(occlusion.layout.yz);
     Place place;
     if(any(id.xy>=blocks) || !placeAt(id,place)) return;
-    // Weights 1 2 2 2 1 on each axis give every cell of the 4 x 4 noise pattern the same total.
-    static const float taps[5]={1.,2.,2.,2.,1.};
     float sum=0.,weights=0.;
     [loop] for(int k=0;k<50;++k) {
         int2 d=int2((k>>1)%5,(k>>1)/5)-2;
         int3 other=int3(id.xy+d,k&1);
         Place near;
         if(any(other.xy<0) || any(other.xy>=blocks) || !placeAt(other,near)) continue;
-        float w=taps[d.x+2]*taps[d.y+2]*saturate(1.-abs(dot(near.p-place.p,place.n))/(.1*occlusion.right.w));
-        float facing=saturate(dot(place.n,near.n));
-        facing*=facing;
-        facing*=facing;
-        w*=facing*facing;
+        float w=pointBeside(place,near,d);
         sum+=w*float(pointData[pointWord(other)+1u]>>20u);
         weights+=w;
     }

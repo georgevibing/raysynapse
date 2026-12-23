@@ -175,6 +175,8 @@ The [sequence](indirect-images.hpp) and [grader](indirect-images.mjs) cover the 
 
 **Specks.** Ten frames after the short block jumps, at most 0.5% of the pixels may be more than a quarter away from the settled light, for `probes` and `traced`.
 
+**Rays from light points.** The pair `room-traced-large-` draws the front at 1280 × 720 with [traced contact](../../docs/ambient-occlusion.md#contact-shadows-for-probes), once with a ray at every pixel and once from light points. At most 1% of the pixels may differ by more than 4 codes. The small views must trace at every pixel.
+
 **Light points.** The `room-probes-1x-` and `room-probes-4x-` pairs draw the front, the doorway and the yard with settled probes, once read at every pixel and once at [light points](../../docs/indirect-light.md#light-a-level-with-probes), with one and four samples. At most 1% of the pixels may differ by more than 4 steps. The same view without probes must fail that. In the browser the check also stops if `Pipeline::lightPoints()` reports the wrong one.
 
 The supplemental cases are **observational**. Their existing presence checks catch a missing contribution, and `room.json` reports the peak SDR code difference against the same view with diffuse off. Compare `room-shared-closed.png` with `room-off-closed.png` for the room with a front wall, seen from inside. In `sealed` the second room should be dark. The `window` control opens the shutter above a 90 cm sill in the same 6 cm partition. The `yard` pair places a sphere under a sunlit overhang. Repeat with `room-automatic-` and `room-enhanced-`. These cases have no separate Cycles error thresholds.
