@@ -18,7 +18,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
 }
 ```
 
-3. Save this as `vcpkg-configuration.json`. The baseline pins the [commit that registered this version](https://github.com/georgevibing/raysynapse/commit/6588dba610c3c89a0a0cfa39a43364bc418857ef).
+3. Save this as `vcpkg-configuration.json`. The baseline pins the [commit that registered this version](https://github.com/georgevibing/raysynapse/commit/770a5996ee41eacd534ed4def3130a5ae8377db7).
 
 ```json
 {
@@ -26,7 +26,7 @@ Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_start
     {
       "kind": "git",
       "repository": "https://github.com/georgevibing/raysynapse.git",
-      "baseline": "6588dba610c3c89a0a0cfa39a43364bc418857ef",
+      "baseline": "770a5996ee41eacd534ed4def3130a5ae8377db7",
       "packages": ["raysynapse"]
     }
   ]
