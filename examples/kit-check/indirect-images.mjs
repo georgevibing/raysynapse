@@ -210,6 +210,16 @@ export function checkRoom(out, failures) {
       report.motion[prefix + edit] = { frames, limit, history };
       console.log(prefix + edit, 'settle frames', frames);
       test(edit + ' settle', Math.max(...history.slice(limit)), .05, history[0]);
+      if (edit === 'block' && /^(probes|traced)$/.test(mode)) {
+        // Rays that still see the block at its old place draw specks. An average misses them.
+        const grey = (image, i) => .2126 * image[3 * i] + .7152 * image[3 * i + 1] + .0722 * image[3 * i + 2];
+        const specks = image => {
+          let n = 0;
+          for (let i = 0; i < size; ++i) if (Math.abs(grey(image, i) - grey(settled, i)) > .25 * Math.max(grey(settled, i), .02)) ++n;
+          return n / size;
+        };
+        test('block specks', specks(frame(10)), .005, specks(initial));
+      }
     }
 
     const closed = read(prefix + 'closed'), sealed = read(prefix + 'sealed');

@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Take the specks off moving objects in probe light
+
+23 December 2026 · rendering P4.1 · `DiffuseLight::probes` · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A block that slides through the light room keeps smooth faces. Before, dark specks and stripes covered it and the floor and wall beside it until about half a second after it stopped.
+
+**Cause.** A probe renews 32 of its 256 rays per update. While something large moves, its picture of the room mixes up to eight moments. Where an old ray still sees the block at its old place, the surface behind that place counts as hidden.
+
+**Change.** Rays that point at a moving draw, at its place now or in the last 16 frames, go on every update. This covers the four nearest moving draws over 0.2 m and probes within two spacings of them. [How it works](engineering/how-it-works.md#probes).
+
+| `kit-check --indirect`, D3D12 | Before | Now |
+|---|---:|---:|
+| Pixels over 25% wrong ten frames after the block jumped, probes | 1.00% | 0.00% |
+| The same with traced contact | 1.18% | 0.18% |
+| Frames until the whole picture is within 5%, probes and traced | 4, 6 | 2, 4 |
+
+The first row is a new check with a limit of 0.5%. The averages that the check used before could not see the specks. Every other reading of the room stays where it was.
+
+**Cost.** Whole frame of the light room on the GPU at 1920 × 1080, Direct3D 12, median and 95th percentile of 434 frames. A still scene costs the same.
+
+| Block sliding back and forth | Median | 95th percentile |
+|---|---:|---:|
+| Before | 0.478 ms | 0.501 ms |
+| Every lane tests its own rays | 0.540 ms | 0.703 ms |
+| Lanes share the rays, now | 0.488 ms | 0.638 ms |
+
+The MacBook Air was not timed. There the probe update is a larger part of the frame, so look at the 95th percentile while something moves.
 ## Rest the page behind an open world
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause on the landing page · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`

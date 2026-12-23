@@ -154,6 +154,7 @@ groupshared float4 fieldHits[fieldRays];
 groupshared float3 fieldEmitted[fieldRays],fieldTowards[fieldRays];
 groupshared float3 fieldWays[fieldRays];
 groupshared uint fieldBacks[fieldRays];
+groupshared uint fieldAsked[fieldRays]; // Texels of each block that need a ray besides its turn.
 // Three 9-bit mantissas and a shared exponent.
 uint fieldPack(float3 v) {
     v=clamp(v,0.,65000.);
@@ -165,6 +166,27 @@ uint fieldPack(float3 v) {
     return m.x|(m.y<<9u)|(m.z<<18u)|(uint(e)<<27u);
 }
 uint2 halves(float4 v) { return uint2(f32tof16(v.x)|(f32tof16(v.y)<<16u),f32tof16(v.z)|(f32tof16(v.w)<<16u)); }
+// Things that moved lately, as boxes around all the places they had. The words behind word 23 of the
+// header hold them from word 31 on: how many, then two corners of four words each.
+uint fieldMovers(uint base,float3 p,float s) {
+    uint info=diffuseData[base+23u],near=0u;
+    [loop] for(uint i=0u;i<diffuseData[info+31u];++i) {
+        float3 lo=gridRGB(info+32u+8u*i),hi=gridRGB(info+36u+8u*i);
+        if(all(p>lo-2.*s) && all(p<hi+2.*s)) near|=1u<<i;
+    }
+    return near;
+}
+bool fieldMeets(uint base,uint movers,float3 p,float3 d) {
+    uint info=diffuseData[base+23u];
+    float3 inv=inverseDirection(d);
+    [loop] while(movers!=0u) {
+        uint i=uint(firstbitlow(movers));
+        movers&=movers-1u;
+        float start;
+        if(interval(p,inv,gridRGB(info+32u+8u*i),gridRGB(info+36u+8u*i),1.e5,start)) return true;
+    }
+    return false;
+}
 [numthreads(fieldRays,1,1)]
 void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     uint base=uint(-frame.bounce.w);
@@ -181,13 +203,36 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
 
     // Each update renews one ray in every block of 4x2 texels, in an order that spreads them out.
     static const uint2 turns[8]={uint2(0,0),uint2(2,1),uint2(1,1),uint2(3,0),uint2(2,0),uint2(0,1),uint2(3,1),uint2(1,0)};
-    uint2 texel=uint2((lane&3u)*4u,(lane>>2u)*2u)+turns[(age+level)&7u];
-    uint ray=texel.x+16u*texel.y;
-    float3 d=octahedron((float2(texel)+.5)/16.);
-    float distance=1.e5;
-    float3 n,light=0.;
-    bool back;
     uint emitters=diffuseData[base+3u];
+    float3 d,n,light;
+    float distance;
+    bool back;
+    // Rays at something that moves go every time. Beside new ones, old ones would still see it where
+    // it was and draw specks. The lanes share these rays, then each takes its own turn.
+    uint movers=known?fieldMovers(base,p,s):0u,asked=0u;
+    [loop] for(uint more=1u;movers!=0u && more<8u;++more) {
+        uint2 at=uint2((lane&3u)*4u,(lane>>2u)*2u)+turns[(age+level+more)&7u];
+        if(fieldMeets(base,movers,p,octahedron((float2(at)+.5)/16.))) asked|=1u<<more;
+    }
+    fieldAsked[lane]=asked;
+    GroupMemoryBarrierWithGroupSync();
+    uint extra=0u;
+    [loop] for(uint a=0u;movers!=0u && a<fieldRays;++a) extra+=countbits(fieldAsked[a]);
+    [loop] for(int left=int((extra+fieldRays-1u-lane)/fieldRays);left>=0;--left) {
+    uint block=lane,turn=0u;
+    if(left>0) {
+        uint item=lane+fieldRays*uint(left-1);
+        block=0u;
+        [loop] while(item>=countbits(fieldAsked[block])) item-=countbits(fieldAsked[block++]);
+        uint bits=fieldAsked[block];
+        [loop] while(item-->0u) bits&=bits-1u;
+        turn=uint(firstbitlow(bits));
+    }
+    uint2 texel=uint2((block&3u)*4u,(block>>2u)*2u)+turns[(age+level+turn)&7u];
+    uint ray=texel.x+16u*texel.y;
+    d=octahedron((float2(texel)+.5)/16.);
+    distance=1.e5;
+    light=0.;
     uint id=fieldTrace(base,p,d,distance,n,back);
     if(id!=miss && !back) {
         uint at=gridShape(base,id);
@@ -210,6 +255,10 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         [loop] for(uint k=0u;k<emitters;++k) sampled=sampled||diffuseData[base+12u+k]==id;
         if(!sampled) light+=gridRGB(at+20u);
     }
+    uint2 normal=uint2(octahedral(dot(n,d)>0.?-n:n)*255.+.5);
+    diffuseData[slot+10u+ray]=id==miss?fieldOpenSky:(f32tof16(distance)|(normal.x<<16u)|(normal.y<<24u));
+    diffuseData[slot+267u+ray]=fieldPack(light);
+    }
     fieldEmitted[lane]=0.;
     fieldTowards[lane]=d;
     if(emitters!=0u) {
@@ -223,12 +272,6 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     fieldHits[lane]=float4(light,distance);
     fieldWays[lane]=d;
     fieldBacks[lane]=back?1u:0u;
-    GroupMemoryBarrierWithGroupSync();
-
-    float2 facing=octahedral(dot(n,d)>0.?-n:n);
-    uint2 normal=uint2(facing*255.+.5);
-    diffuseData[slot+10u+ray]=id==miss?fieldOpenSky:(f32tof16(distance)|(normal.x<<16u)|(normal.y<<24u));
-    diffuseData[slot+267u+ray]=fieldPack(light);
     AllMemoryBarrierWithGroupSync();
 
     // Sum all 256 directions, eight in each lane. A new probe counts only those it has.

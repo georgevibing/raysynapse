@@ -885,6 +885,13 @@ class Pipeline final {
     unsigned fieldEpoch = 0, fieldStill = 0; // Updates in a row without a change.
     std::uint64_t fieldLamps = 0;            // Where the mesh lights are.
     unsigned fieldMoved = 0;
+    // A draw that moved, around all its places in this span of 8 frames and in the one before.
+    struct Mover {
+        unsigned draw = 0, age = 0; // Frames since it last moved.
+        glm::vec3 low[2], high[2];
+    };
+    std::vector<Mover> fieldMovers;
+    std::vector<std::pair<unsigned, std::array<glm::vec3, 2>>> fieldPlaces; // Each draw a frame ago.
     unsigned fieldHaste = 0;                 // Quick updates left after the light jumped.
     float fieldLight = 0;
     std::uint64_t fieldState = 0;

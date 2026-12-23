@@ -103,7 +103,7 @@ float3 emitterPoint(uint base,uint emitter,float3 p,float2 xi,out float3 d,out f
 // open sky), the 256 planes as a half distance and an octahedral normal, its step out of a nearby
 // surface, the 256 colours and the brightness and colour that come straight from emitters. Word 23 of the
 // header leads to 28 words: the centre and the inner spacing, then the distant sky's irradiance over
-// pi as a mean and three slopes, the sun, and the strengths that the traced occlusion pass needs.
+// pi as a mean and three slopes, the sun, and the strengths that the traced occlusion pass needs. Word 31 counts the boxes behind it, fieldMovers.
 // Probes start at word 27.
 static const int3 fieldSize=int3(16,8,16);
 static const uint fieldProbes=2048u,fieldStride=526u,fieldLevels=4u;

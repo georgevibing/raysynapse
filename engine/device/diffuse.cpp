@@ -354,6 +354,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     std::array<vec3, slots> sizes;
     std::array<bool, slots> round;
     std::array<Bounds, slots> bounds;
+    std::array<std::array<vec3, 2>, slots> places;
     unsigned emitters = 0, blockers = 0;
     std::array<std::pair<float, unsigned>, 4> nearestEmission;
     nearestEmission.fill({std::numeric_limits<float>::max(), 0});
@@ -384,6 +385,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             store(at + 4 + k * 4, {v / std::max(1.e-20f, scale), sizes[id][k]});
             store(at + 32 + k * 4, {inverse[k], halfSize[k]});
         }
+        places[id] = {center - extent, center + extent};
         const bool curved = round[id] = rounded(scene, draw, middle, halfSize);
         const auto kind = packet.masks[source] & 1 ? (curved ? 2.f : 1.f) : 3.f;
         // Non-casting draws still need their triangles for mesh emission.
@@ -456,7 +458,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         words[start + 23] = tiles;
         words[start + 27] = fieldBegin / 4;
         const auto info = unsigned(words.size());
-        words.resize(info + 32);
+        constexpr unsigned movers = 4;
+        words.resize(info + 32 + 8 * movers);
         put(words, info, fieldEye, std::bit_cast<Word>(.75f));
         for (unsigned k = 0; k < 4; ++k)
             put(words, info + 4 + 4 * k, distantLight[k], 0);
@@ -477,6 +480,55 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             if (!first && std::abs(now - fieldLight) > .25f * std::max(now, fieldLight))
                 fieldHaste = 24;
             fieldLight = now;
+        }
+        // Rays at something that moves go on every update, or old ones would draw specks on it.
+        // The nearest few that a probe can miss count. A posed character is not in the field.
+        if (leads) {
+            const bool turn = fieldUpdate % 8 == 0;
+            for (auto& m : fieldMovers) {
+                ++m.age;
+                if (turn)
+                    m.low[1] = m.low[0], m.high[1] = m.high[0], m.low[0] = vec3(1.e30f), m.high[0] = vec3(-1.e30f);
+            }
+            auto last = fieldPlaces.begin();
+            for (unsigned id = 0; id < count; ++id) {
+                const auto draw = chosen[id].draw;
+                while (last != fieldPlaces.end() && last->first < draw)
+                    ++last;
+                if (last == fieldPlaces.end() || last->first != draw || draw >= scene.deform.firstDraw)
+                    continue;
+                const auto [from, to] = places[id];
+                const auto step = glm::max(glm::abs(from - last->second[0]), glm::abs(to - last->second[1]));
+                const auto size = to - from;
+                if (std::max({step.x, step.y, step.z}) < .002f || std::max({size.x, size.y, size.z}) < .2f)
+                    continue;
+                auto m = std::ranges::find(fieldMovers, draw, &Mover::draw);
+                if (m == fieldMovers.end())
+                    m = fieldMovers.insert(m, {draw, 0, {vec3(1.e30f), vec3(1.e30f)}, {vec3(-1.e30f), vec3(-1.e30f)}});
+                m->age = 0;
+                m->low[0] = glm::min(m->low[0], glm::min(from, last->second[0]));
+                m->high[0] = glm::max(m->high[0], glm::max(to, last->second[1]));
+            }
+            std::erase_if(fieldMovers, [](const Mover& m) { return m.age > 16; });
+            const auto far = [&](const Mover& m) {
+                const auto from = glm::min(m.low[0], m.low[1]), to = glm::max(m.high[0], m.high[1]);
+                return glm::distance(glm::clamp(fieldEye, from, to), fieldEye);
+            };
+            std::ranges::sort(fieldMovers, {}, far);
+            fieldPlaces.resize(count);
+            for (unsigned id = 0; id < count; ++id)
+                fieldPlaces[id] = {chosen[id].draw, places[id]};
+        }
+        for (const auto& m : fieldMovers) {
+            const auto from = glm::min(m.low[0], m.low[1]), to = glm::max(m.high[0], m.high[1]);
+            const auto k = words[info + 31];
+            if (k == movers)
+                break;
+            if (from.x > to.x)
+                continue;
+            put(words, info + 32 + 8 * k, from - .02f, 0);
+            put(words, info + 36 + 8 * k, to + .02f, 0);
+            ++words[info + 31];
         }
         const bool all = settle || fieldHaste;
         fieldHaste -= leads && fieldHaste;

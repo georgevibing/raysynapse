@@ -12,6 +12,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - [Shade under characters](docs/body-shade.md) follows glowing surfaces in probe light. A ceiling panel now throws a soft shadow away from itself instead of an even dark patch. [Pictures and cost](docs/progress.md#give-characters-a-shadow-from-glowing-surfaces).
 
+### Fixed
+
+- Large objects that move in [probe light](docs/indirect-light.md#light-a-level-with-probes) no longer show dark specks and stripes. [Cause and check](docs/progress.md#take-the-specks-off-moving-objects-in-probe-light).
+
 ## [0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · 2026-12-23
 
 This is a developer prerelease. See the [changes since alpha 6](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...v0.1.0-alpha.7).
