@@ -28,12 +28,34 @@ test('a file that was not packed stays as it is, a damaged one is refused', asyn
   await assert.rejects(unpack(packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.length)), /damaged/);
 });
 
-test('the automatic quality only ever gets cheaper, and keeps a readable size', async () => {
-  // The page finds these two files beside player.mjs. Here they still lie in their own folders.
+// The page finds these two files beside player.mjs. Here they still lie in their own folders.
+async function player() {
   const places = { './pace.mjs': '../orbit/pace.mjs', './support.js': '../starter/template/host/web/support.js' };
   const hooks = registerHooks({ resolve: (name, context, next) => next(places[name] && context.parentURL?.endsWith('player.mjs') ? new URL(places[name], import.meta.url).href : name, context) });
-  const { addressOptions, stepsFrom, worlds } = await import('./player.mjs');
+  const module = await import('./player.mjs');
   hooks.deregister();
+  return module;
+}
+
+test('loading reports its progress, also where the server packs the file once more', async () => {
+  const { receive, prepared } = await player();
+  const parts = [400, 350, 250].map((size, i) => new Uint8Array(size).fill(i + 1));
+  const answer = headers => new Response(new ReadableStream({ start(c) { parts.forEach(part => c.enqueue(part)); c.close(); } }), { headers });
+  for (const headers of [{ 'content-length': '1000' }, { 'content-length': '960', 'content-encoding': 'gzip' }]) {
+    const seen = [], whole = new Uint8Array(await receive(answer(headers), (share, stage) => seen.push(share) && assert.equal(stage, 'load')));
+    assert.deepEqual([whole.length, whole[399], whole[400], whole[999]], [1000, 1, 2, 3]);
+    assert.ok(seen.length === 4 && seen[0] > .3 && seen[0] < .5 && seen.at(-1) === 1);
+    seen.slice(1).forEach((share, i) => assert.ok(share >= seen[i] && share <= 1));
+  }
+  assert.equal((await receive(answer({}), () => assert.fail('No size, no progress'))).byteLength, 1000);
+  await assert.rejects(receive(answer({ 'content-length': '1200' }), () => {}), /whole scene/);
+  await assert.rejects(receive(new Response('', { status: 404 }), () => {}), /connection/);
+  const steps = [26, 10, 5, 1, 0].map(left => prepared(left, 26));
+  assert.ok(steps[0] === 0 && steps.at(-1) === 1 && steps.every((share, i) => !i || share > steps[i - 1]));
+});
+
+test('the automatic quality only ever gets cheaper, and keeps a readable size', async () => {
+  const { addressOptions, stepsFrom, worlds } = await player();
   for (const full of [1280 * 720, 1920 * 1080, 3840 * 2160])
     for (const tier of [0, 1, 2]) {
       const steps = stepsFrom(tier, full);

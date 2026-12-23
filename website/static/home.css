@@ -206,7 +206,7 @@ main>section.strip{padding:0}
 #flight:is(.immersive,.idle) button{pointer-events:none}
 #flight:is(.immersive,.idle) canvas{cursor:none}
 .hud,.flight-head,.touch{transition:opacity .32s ease}
-#status{top:45%;text-align:center;max-width:440px;margin:auto;padding:22px;font-size:16px}
+#status{top:45%;font-variant-numeric:tabular-nums;text-align:center;max-width:440px;margin:auto;padding:22px;font-size:16px}
 #status:empty{display:none}
 #status button{display:block;margin:16px auto 0}
 .touch{top:45%;display:flex;justify-content:space-between;pointer-events:none}

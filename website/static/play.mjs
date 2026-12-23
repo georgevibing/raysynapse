@@ -18,8 +18,10 @@ export async function play(id, signal, failed) {
   };
   resize();
   const status = $("#status"), preparing = status.textContent;
-  const progress = share => {
-    status.textContent = share < 1 ? "Loading " + Math.floor(share * 100) + " %" : preparing;
+  status.setAttribute("aria-live", "off"); // Nobody wants to hear every number.
+  const progress = (share, stage) => {
+    // One number for both: the scene arrives, then the graphics card gets it ready.
+    status.textContent = preparing + " " + Math.floor(stage === "load" ? share * 60 : 60 + share * 40) + " %";
   };
   const scene = await createWorld(c, id, failed, signal, {...addressOptions(), progress});
   if (signal.aborted) { scene.close(); return; }
@@ -194,6 +196,7 @@ export async function play(id, signal, failed) {
     }
     handle = requestAnimationFrame(frame);
   }
+  status.removeAttribute("aria-live");
   status.textContent = "";
   $(".hud").hidden = false;
   c.style.visibility = "visible";

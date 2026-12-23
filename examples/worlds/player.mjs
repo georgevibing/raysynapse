@@ -2,7 +2,7 @@
 // The page side of the worlds player. The page gives a canvas and calls draw() once a frame.
 // The program, its shaders and its content are one folder for each world, loaded here and only here.
 //   const scene = await createWorld(canvas, 'choir', failed, signal, {...addressOptions(), progress});
-//   progress(share)          called while the scene loads, from 0 to 1. Then the graphics card prepares it
+//   progress(share, stage)   from 0 to 1 while the scene arrives ('load') and again while its shaders compile ('prepare')
 //   scene.camera(t, aspect)  the guided route at t seconds: {eye, target, fov, speed}
 //   scene.draw(t, pose)      one frame. Without a pose the camera follows the route
 //   scene.close()            stops and gives the device back
@@ -45,23 +45,27 @@ async function openDevice(signal) {
 }
 
 // The scene is one large file. Report how much of it has arrived.
-async function download(address, signal, progress) {
-  const response = await fetch(address, { signal });
+export async function receive(response, progress) {
   if (!response.ok) throw new Error('Could not load the scene. Check your connection.');
-  const size = Number(response.headers.get('content-length'));
-  if (!progress || !size || response.headers.get('content-encoding')) return response.arrayBuffer();
-  const whole = new Uint8Array(size), reader = response.body.getReader();
+  const size = Number(response.headers.get('content-length')), encoded = response.headers.has('content-encoding');
+  if (!progress || !size) return response.arrayBuffer();
+  const parts = [], reader = response.body.getReader();
   let at = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (at + value.length > size) throw new Error('The scene file is damaged. Reload the page.');
-    whole.set(value, at);
-    progress((at += value.length) / size);
+    parts.push(value);
+    at += value.length;
+    // A server that packs the file once more states that smaller size. The scene is packed already, so the two are close.
+    progress(Math.min(.99, at / size), 'load');
   }
-  if (at !== size) throw new Error('Could not load the whole scene. Check your connection.');
-  return whole.buffer;
+  if (!encoded && at !== size) throw new Error('Could not load the whole scene. Check your connection.');
+  progress(1, 'load');
+  return new Blob(parts).arrayBuffer();
 }
+
+// How far the shaders are. Small ones are done first and the few large ones take most of the time.
+export const prepared = (left, all) => all ? 1 - Math.sqrt(Math.min(1, left / all)) : 1;
 
 export async function createWorld(canvas, id, onFailure = console.error, signal, options = addressOptions()) {
   if (!worlds.includes(id)) throw new Error('Unknown world');
@@ -86,7 +90,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     const folder = new URL(id + '/', import.meta.url);
     const [{ default: start }, data] = await Promise.all([
       import(new URL('world.js', folder)),
-      download(new URL('world.data', folder), signal, options.progress).then(unpack),
+      fetch(new URL('world.data', folder), { signal }).then(response => receive(response, options.progress)).then(unpack),
     ]);
     signal?.throwIfAborted();
     // The program finds its canvas by id. Leave the id that the page gave it.
@@ -134,7 +138,10 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     check(runtime._startWorld(name, place, canvas.width, canvas.height, tier));
     // The browser compiles the programs side by side while the page keeps running. A frame that is drawn
     // earlier compiles what it needs again, one after another, and the whole page stands still.
-    while (runtime._preparingWorld()) {
+    let all = 0;
+    for (let left; (left = runtime._preparingWorld());) {
+      all = Math.max(all, left);
+      options.progress?.(prepared(left, all), 'prepare');
       await new Promise(resolve => setTimeout(resolve, 16));
       signal?.throwIfAborted();
       if (closed) throw new Error('The graphics device was lost');
