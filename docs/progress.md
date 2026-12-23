@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Skip the shadow filter in plain light and shade: tried and dropped
+
+23 December 2026 · rendering P1.1 · Soft page filter · MacBook Air M5, Chromium WebGPU · measured in a patched page, no change under `engine/`
+
+**Outcome.** No gain, so the filter stays as it is. It reads 36 samples at every pixel, and for 96% of them all 36 agree. A small map can say so in advance and keeps the shadow the same, but drawing that map takes as long as it saves.
+
+**Count.** Eleven frames of the starter and District at Medium, 1920 × 1080. The map keeps one entry for each 8 × 8 texels of a shadow page.
+
+| Share of the filter calls | Starter | District |
+|---|---:|---:|
+| All 36 samples agree | 96% | 96% |
+| Known from the lowest and highest depth | 2% | 47% |
+| Known with a tilted plane and the distance to it as well | 79% | 87% |
+
+The lowest and highest depth fail on sunlit ground, because it is tilted toward the sun. The plane allows for that.
+
+**Cost.** Whole frame on the GPU at Medium, 2027 × 1023, median of three rounds with the versions taking turns. The two rows of today belong to the versions below them. The bound has one comparison in place of the filter, which looks worse and only shows how much there is to win.
+
+| | Starter, walk | Starter, turn | District, walk | District, 120 more robots |
+|---|---:|---:|---:|---:|
+| Today | 4.41 ms | 3.96 ms | 4.77 ms | 10.60 ms |
+| Bound | 3.81 ms | 3.53 ms | 3.85 ms | 9.57 ms |
+| First map, 8 × 8 texels | 4.60 ms | 4.11 ms | 5.19 ms | 10.54 ms |
+| Today, second set | 4.46 ms | 4.09 ms | 4.78 ms | 9.99 ms |
+| Leaner map, 8 × 8 texels | 4.47 ms | 4.05 ms | 4.96 ms | 9.55 ms |
+| Leaner map, 16 × 16 texels | 4.55 ms | 4.02 ms | 4.83 ms | 9.78 ms |
+
+The camera pass took 0.3 to 1.6 ms less, and the map 0.3 to 1.3 ms. While the camera moves, nearly every page is drawn again in every frame, and the map with it. The turn in District varied by more than the difference and is left out.
+
+**Picture.** With the first map no pixel of the sun's shadow differs in the eleven frames. With the leaner ones 10 of 22.8 million do, by one rounding step.
+
+**Reopen when** pages are drawn again less often than the camera moves, or many more pixels share a page than at Medium. High was not measured, and neither was Direct3D 12.
+
 ## Work out the shadow from glowing surfaces at light points
 
 23 December 2026 · rendering P4.1, row 4 · `Pipeline::setBodyShade` with probes · MacBook Air M5, Chromium WebGPU · RTX 4090, Windows D3D12, pictures only
