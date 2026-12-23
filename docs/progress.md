@@ -58,7 +58,15 @@ Late frames rise as the Mac warms up. The first two runs had none. In the four p
 
 **Checked on the RTX 4090.** Ten blurs were active with the Choir open, now none. The panels look the same but for a trace of the film in their ground. After closing, the page shows again at the same place with the focus on its button.
 
-**Not checked.** Both changes on the MacBook Air.
+**On the MacBook Air.** The released page with both changes, 25 s from the first picture, on mains power for the last eight runs. All of them started and ended at Low 1663 × 935.
+
+| World | Runs | Measured | Frames over 25 ms | Longest | Before |
+|---|---|---|---|---|---|
+| Heliopause | 3 | 12.2 to 12.4 ms | 0 of 4,500 | 18 ms | 0 to 51 of about 1,460 a run, 267 ms |
+| The Drowned Choir | 9 | 11.9 to 12.0 ms | 0 of 13,499 | 18 ms | 16 to 90 of about 1,450 a run, 34 ms |
+| Blue Meridian | 2 | 10.4 ms | 0 of 3,000 | 18 ms | 0, 18 ms |
+
+Six of the nine runs of the Choir came straight after each other. One more run ended when the laptop was closed and does not count. The step down after late frames has not been seen there, because no frame was late.
 
 ## Keep a world at the level it measured
 
@@ -82,7 +90,7 @@ Late frames rise as the Mac warms up. The first two runs had none. In the four p
 
 **The Choir's late frames are another matter.** [The page behind it](#rest-the-page-behind-an-open-world) had a part in them. Late means one refresh missed, 34 ms. In 72 s of the film on a bare page the M5 dropped none at the same size. There it needs 12.2 to 13.8 ms for the dearest moment in all three worlds when cool and 14.7 to 15.7 ms when warm. A stricter limit would shrink Blue Meridian too, which drops nothing.
 
-**Not checked.** This change on the MacBook Air.
+**Later on the MacBook Air.** [Three runs of Heliopause](#rest-the-page-behind-an-open-world) kept their level and dropped no frame.
 
 ## Give characters a shadow from glowing surfaces
 
