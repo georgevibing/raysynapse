@@ -2,6 +2,7 @@
 
 #include "../device.hpp"
 #include "../frame-stats.hpp"
+#include "../transport.hpp"
 #include "../../render/bindings.hpp"
 #include "../../render/frame.hpp"
 #include <webgpu/webgpu_cpp.h>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -75,10 +77,10 @@ class Versions {
     Versions(std::function<Sides(unsigned, Drawn)> create, bool wait) : make(std::move(create)), wait(wait) {
         made[ALL] = {make(ALL, {true, true}), {true, true}};
     }
-    const Sides& whole() const { return made[ALL].sides; }
+    const Sides& whole() const { return made.at(ALL).sides; }
     // `drawn` holds the sides of the surfaces that this program is about to draw.
     const Sides& pick(unsigned parts, Drawn drawn) {
-        auto& version = made.at(parts);
+        auto& version = made[parts];
         if (!version.sides[0]) // Until a side is made, the whole program stands in for it.
             version.sides = whole();
         const Drawn missing{drawn[0] && !version.made[0], drawn[1] && !version.made[1]};
@@ -95,13 +97,13 @@ class Versions {
     }
 
   private:
-    static constexpr unsigned ALL = 255; // detail::PART_ALL.
+    static constexpr unsigned ALL = gpu::detail::PART_ALL;
     std::function<Sides(unsigned, Drawn)> make;
     struct Version {
         Sides sides;
         Drawn made{};
     };
-    std::array<Version, ALL + 1> made;
+    std::map<unsigned, Version> made; // By their parts. A game uses few of the combinations.
     bool wait;
 };
 using render::MaterialMaps;

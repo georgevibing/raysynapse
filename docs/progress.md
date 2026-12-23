@@ -2,6 +2,35 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Leave more out of the browser's camera program
+
+23 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** The camera pass of a browser game takes 8 to 15% less time in the starter and District. A whole frame gains 0.1 to 0.3 ms at 1080p. The picture stays the same and nothing has to change in a game.
+
+**Cause.** As [before](#leave-out-of-the-camera-program-what-a-frame-does-not-use): code that a frame never runs still takes registers from every pixel. Several features were left in because each of them alone gained less than the noise. Together they do not.
+
+**Change.** Three more parts of the program stay out when nothing uses them: clear coat with brushed grain, fog with ambient occlusion and the reflection box of a room, and what the resolve reads to rebuild fine detail. Filtered normals joined the rare ones. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, six rounds. Middle of the rounds, GPU ms, and the camera pass of the middle round:
+
+| | Before | After | Camera pass before | After |
+|---|---|---|---|---|
+| Starter, Medium | 5.29 | 4.98 | 2.49 | 2.24 |
+| Starter, High | 9.18 | 8.84 | 3.13 | 2.67 |
+| District, Medium | 6.20 | 6.11 | 2.53 | 2.34 |
+| District, High | 8.38 | 8.30 | 2.58 | 2.36 |
+
+The starter's rounds at Medium run from 4.65 to 6.12 ms, because the machine warms up. High is steady.
+
+**Picture.** Every mode of the [kit check](../examples/kit-check/README.md) gives the same verdicts as before. Most frames are identical to the bit. In the views that store exact light values, up to 26 of 518,400 pixels differ in the last digit of a half float. `--indirect` cannot tell, because two runs of one build differ there too.
+
+**With a clear coat.** The starter at High with a coated player costs what it did: 9.09 ms before and 9.04 after, middle of six rounds. When the coat appears during play, the browser compiles the version in 34 to 36 ms behind the game, and the longest gap between two frames stays at 18 ms, as before. The driver had seen those shaders, so a first visit takes longer to compile them.
+
+**Limits.** A game gets the gain of a part only while no surface has a coat or grain, or no such effect is on. The first coated surface adds that part for good.
+
+**Direct3D 12.** It keeps every part. 552 of its 566 program files are the same bytes, and the other seven programs, each stored twice, hold the same instructions. On an RTX 4090 all 243 frames of `--lobes` and all 30 of `--shade` are identical, and 105 of 106 of `--options`. The last one is one step off, as it can be between two runs of one build. Not timed.
+
 ## Rebuild the three worlds of the landing page
 
 23 December 2026 · D3D12 and WebGPU · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12 · no change under `engine/`

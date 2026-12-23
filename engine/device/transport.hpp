@@ -508,12 +508,17 @@ enum CameraPart : unsigned {
     PART_BODIES = 32,    // Shade behind characters. See body-shade.slang.
     PART_SUN_PAGES = 64, // Sun cascades that are nested or refined.
     PART_LAMP_LISTS = 128, // Lamp lists that need more than their tiles. See lights::detail::general.
-    PART_ALL = 255
+    PART_COATS = 256,      // Clear coat and brushed grain.
+    PART_EFFECTS = 512,    // Fog, ambient occlusion and the reflection box of a room.
+    PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
+    PART_ALL = 2047
 };
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
-// `lamps` is lights::detail::general of the list it reads.
-inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps) {
+// `lamps` is lights::detail::general of the list it reads. `coats` says that a surface of the scene
+// has a clear coat or grain, `fog` that the frame may have volumetric fog.
+inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps,
+                            bool coats, bool fog) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
     const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
@@ -521,12 +526,14 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
                       point || (pages && !sun);
     const bool reflect = frame.occlusion.y < 0 || frame.occlusion.y >= 2;
     const bool bounce = frame.bounce.x > 0 && frame.bounce.y > 0 && frame.bounce.w >= 0;
+    const bool effects = fog || frame.fog.w > 0 || frame.occlusion.x > 0 || frame.probes.center.w > 0;
     // A mirrored eye reads every lamp. A receiver moved to its triangle's plane may be in another slice.
     const bool lists = lamps || frame.occlusion.y == -2 || frame.reserved[3].z > 0;
     return (rare ? PART_RARE : 0u) | (reflect ? PART_REFLECT : 0u) |
            (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) | (sun && !wholeSun(*pages) ? PART_SUN_PAGES : 0u) |
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
-           (lists ? PART_LAMP_LISTS : 0u);
+           (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
+           (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

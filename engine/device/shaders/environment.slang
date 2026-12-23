@@ -43,7 +43,7 @@ EnvReceiver envDistant() {
 // Uniform ABI and CPU counterparts in materials/probes.hpp.
 EnvReceiver envLocal(float3 position) {
     EnvReceiver q=envDistant();
-    [branch] if(frame.probeCenter.w>0) {
+    [branch] if(holds(PART_EFFECTS) && frame.probeCenter.w>0) {
         q.position=clamp(position,frame.probeLower.xyz,frame.probeUpper.xyz);
         float outside=length(position-q.position);
         q.weight=frame.probeCenter.w*(1-smoothstep(0.,frame.probeLower.w,outside));

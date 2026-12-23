@@ -753,6 +753,9 @@ class Pipeline final {
         bool effectCut = false; // AO, fog and reflections also restart with shared colour history.
         std::span<const uint32_t> lightWords;
         bool generalLamps = true; // See render::lights::detail::general. True always draws the right picture.
+        // Whether a surface has had a clear coat or grain. It stays set, so that a surface that
+        // comes and goes does not change the camera program each time.
+        bool coated = false;
         unsigned shadeOffset = 0; // First word of the body shade behind the lights, 0 for none.
         unsigned patchOffset = 0;
         unsigned diffuseOffset = 0, diffuseCells = 0;
@@ -796,6 +799,8 @@ class Pipeline final {
             // A moving surface stays bounded by its padding. prepareShadows stamps it with the time.
             const bool switched = temporal.scale != TemporalScale::off && motion.switched(id, material.shader);
             (void)motion.update(id, material, style, restart, instances[id]);
+            // An emitter keeps its own values in these, and never draws with a leaner program.
+            coated = coated || (style.detail.w != 2 && glm::vec3(style.detail) != glm::vec3(0));
             // Validate every draw, including off-screen casters. A changing
             // pose, replacement, blend or custom displacement precludes a hold.
             if (unchangedSurfaces && ((restart && !view.reset) || style.blend || material.shader >= 0 ||

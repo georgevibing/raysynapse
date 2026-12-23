@@ -19,10 +19,13 @@ static const uint PART_SPOTS=8u;      // The short loop for spots without shadow
 static const uint PART_BOUNCE=16u;    // One bounce from the light's own map.
 static const uint PART_SUN_PAGES=64u; // Sun cascades that are nested or refined. See fittedSun.
 static const uint PART_LAMP_LISTS=128u; // Lamp lists that localLights cannot read tile by tile.
+static const uint PART_COATS=256u;    // Clear coat and brushed grain. See Packet::coated.
+static const uint PART_EFFECTS=512u;  // Fog, ambient occlusion and the reflection box of a room.
+static const uint PART_DETAIL=1024u;  // What the resolve reads to rebuild fine detail, and the tint of widened views.
 #ifdef WEB
-[[vk::constant_id(14)]] const uint cameraParts = 223u;
+[[vk::constant_id(14)]] const uint cameraParts = 2015u;
 #else
-static const uint cameraParts = 223u;
+static const uint cameraParts = 2015u;
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.

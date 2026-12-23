@@ -197,7 +197,7 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
 #endif
 #ifdef PHOTOMETRIC
     float variation=0;
-    [branch] if(frame.reserved[1].z>0 && a.surface.z>0) {
+    [branch] if(holds(PART_RARE) && frame.reserved[1].z>0 && a.surface.z>0) {
         uint w,h;
         normalMap.GetDimensions(w,h);
         float2 pixels=float2(w,h);

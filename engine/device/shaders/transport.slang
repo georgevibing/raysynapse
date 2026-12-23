@@ -526,6 +526,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float occlusionSlope=fwidth(i.previous.w);
 #endif
     Instance a=instances[i.id];
+#ifdef WEB
+    if(!holds(PART_COATS)) a.detail.xyz=0.;
+#endif
     // Estimate the triangle plane while derivatives are still uniform.
     float3 facePlane=cross(ddx(i.position),ddy(i.position));
     bool parallel=holds(PART_RARE) && parallelProjection();
@@ -546,7 +549,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
     float4 tint=i.color;
 #ifdef PHOTOMETRIC
-    if(frame.reserved[3].w>0) tint=i.coveredTint;
+    if(holds(PART_DETAIL) && frame.reserved[3].w>0) tint=i.coveredTint;
 #endif
     Surface s=readSurface(i.uv,tint,i.normal,i.tangent,front,a);
 #ifdef SURFACE_SAMPLES
@@ -826,7 +829,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 // Lobed programs (-DLOBES) have no screen occlusion term.
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
-    [branch] if(frame.occlusion.x>0.)
+    [branch] if(holds(PART_EFFECTS) && frame.occlusion.x>0.)
     {
         float3 scale=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
 #ifdef DIFFUSE_GRID
@@ -940,7 +943,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     #define APPLY_OCCLUSION true
 #endif
 #ifdef OCCLUSION_APPLY
-    #define ANY_OCCLUSION (nearBody || frame.occlusion.x>0.)
+    #define ANY_OCCLUSION (nearBody || (holds(PART_EFFECTS) && frame.occlusion.x>0.))
 #else
     #define ANY_OCCLUSION nearBody
 #endif
@@ -985,7 +988,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef MATERIAL
     light=max(materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light),0.);
 #endif
-    [branch] if(frame.fog.w>0 && !meter) {
+    [branch] if(holds(PART_EFFECTS) && frame.fog.w>0 && !meter) {
         float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
         light=lerp(frame.fog.rgb*frame.reserved[1].x,light,exp(-frame.fog.w*path));
     }
@@ -994,9 +997,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The fog in front of this surface, transparent or not: blending keeps the order right.
     float4 volume=float4(0,0,0,1);
 #ifdef REFLECT
-    [branch] if(!meter && frame.occlusion.y!=-2. && fogOn()) {
+    [branch] if(holds(PART_EFFECTS) && !meter && frame.occlusion.y!=-2. && fogOn()) {
 #else
-    [branch] if(!meter && fogOn()) {
+    [branch] if(holds(PART_EFFECTS) && !meter && fogOn()) {
 #endif
         volume=fogIntegrated(cameraPixel,axialDepth);
         light=light*volume.a+volume.rgb;
@@ -1113,7 +1116,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
     // Negative previous depth rejects on this frame and seeds a fresh opaque
     // surface for the next. Blending clears xyz to zero and never seeds one.
-    if(frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.)
+    if(holds(PART_DETAIL) && frame.finishBloom.w>=4. && !(o.motion.z>0. && o.motion.z<=65504.)
 #ifdef REFLECT
        && !currentReflection
 #endif
@@ -1153,7 +1156,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The main opaque draw is also the input pass for the temporal resolve.
     // Store a positive normal half in the otherwise unused coverage lane.
     // The provoking vertex works on both APIs, including indexed WebGPU.
-    if(frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0. && i.leadingVertex!=0xffffffffu) {
+    if(holds(PART_DETAIL) && frame.finishBloom.w>=28. && frame.occlusion.y>=0. && o.motion.w>0. && i.leadingVertex!=0xffffffffu) {
         uint key=(i.id*2654435761u)^(i.leadingVertex*2246822519u);
         key^=key>>16u;
         o.hdr.a=f16tof32(1024u+key%30720u);

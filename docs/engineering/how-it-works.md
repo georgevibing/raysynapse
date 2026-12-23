@@ -399,7 +399,7 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws opaque surfaces twi
 
 **Why not a program without `discard`.** It is faster still, but it changes the picture. The shadow lookup takes the direction of a triangle from the difference between neighbouring pixels. Without a `discard` those differences change at triangle edges when the scene has one sample, and kit-check's `--receiver` counts more dark specks: 126 instead of 5 with soft cascades. A WebGPU pipeline constant does not remove a `discard` either.
 
-**Only what the frame uses.** Code behind a branch that is never taken still takes registers from every pixel. Two pipeline constants of the camera program, 13 for the shade behind characters and 14 for seven more parts, therefore leave out what a frame does not use:
+**Only what the frame uses.** Code behind a branch that is never taken still takes registers from every pixel. Two pipeline constants of the camera program, 13 for the shade behind characters and 14 for ten more parts, therefore leave out what a frame does not use:
 
 - reflections
 - shadows of lamps
@@ -407,9 +407,12 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws opaque surfaces twi
 - the bounce map
 - the general lookup of sun shadow pages, see below
 - the general walk through the lamps, see below
+- clear coat and brushed grain
+- fog, ambient occlusion and the [reflection box of a room](../local-probes.md), together
+- what the resolve reads to [rebuild fine detail](../lighting-motion.md), and the tint of a view with widened thin features
 - the rare ones together: inspection views, the light meter, a parallel camera, filtered normals, widened thin features, the built-in point light, and a sun without shadow pages
 
-`detail::cameraParts` picks them from the frame's constants. The whole program is ready from the start. The browser compiles another version in the background when a frame first asks for it, and the whole program draws until then, so a first character or a first reflection causes no wait. The one-sided and the two-sided program of a version are made apart, each when a frame first draws such a surface. `compiling()` does not count these. A version can round the last bit of a colour differently.
+`detail::cameraParts` picks them from the frame's constants. Coat and grain follow the materials: once a surface of the scene has had one, its view keeps that part, so an object that comes and goes does not ask for another version. The effects share one part because each version takes the browser a second or two to compile. The whole program is ready from the start. The browser compiles another version in the background when a frame first asks for it, and the whole program draws until then, so a first character or a first reflection causes no wait. The one-sided and the two-sided program of a version are made apart, each when a frame first draws such a surface. `compiling()` does not count these. A version can round the last bit of a colour differently.
 
 **What compiles first.** A camera program of your own shader takes the browser about two seconds to compile, and each shader has an opaque and a blended one, both one-sided and two-sided. The Pipeline looks at the draws of the scene when it is made. The programs they use start at once, and `compiling()` counts them. The others wait in a queue and start one at a time when nothing counted is on its way. A draw of one triangle with its corners in one point shows nothing and does not count: a stage holds such draws for later models. If no draw shows anything, every program counts. The two-sided twin of a program waits for the one-sided one, because the browser then finds the shared part in its cache. Your own surfaces draw once until both programs of their depth-first pair are ready, with the same picture. If a frame needs a program from the queue, it is made on the spot and the page stands still.
 
@@ -421,7 +424,7 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws opaque surfaces twi
 
 **Shadow pages.** A stock caster without an alpha cutoff has no pixel stage.
 
-Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser), [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser) and [the parts a frame uses](../progress.md#leave-out-of-the-camera-program-what-a-frame-does-not-use).
+Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser), [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser) and the parts a frame uses, [the first](../progress.md#leave-out-of-the-camera-program-what-a-frame-does-not-use) and [three more](../progress.md#leave-more-out-of-the-browsers-camera-program).
 
 ### Frames that overlap in the browser
 
