@@ -227,6 +227,12 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
                 h.vec3(l.scatterDistance);
                 h.i32(maps[9]);
             }
+            // Nor an eye.
+            if (l.iris > 0) {
+                for (float f : {l.iris, l.irisCentre.x, l.irisCentre.y, l.irisDepth, l.pupilPainted, l.pupil, l.limbus})
+                    h.f32(f);
+                h.vec3(l.corneaShape);
+            }
         }
     }
     h.u32(static_cast<uint32_t>(s.vertices.size()));

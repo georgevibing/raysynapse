@@ -22,6 +22,15 @@ struct Lobes {
     bool coatMask,coatGloss,coatBumps; // The coat has a map of its strength, roughness, normal.
     float3 coatN;      // Normal of the coat, set by readSurface.
     bool coatMirror;   // Screen reflections follow the coat and not the base. Set by readSurface.
+    // An eye. Set by eyeSurface, lengths in radii of the iris.
+    float iris;        // Share of the pixel that shows the iris behind the cornea. Zero: none.
+    float limbus;      // Width of the soft ring around it.
+    float4 cornea;     // Depth of the iris below its top, then the shape.
+    float3 eyeX,eyeY,eyeZ; // The eye's axes in the world: along the texture and out of the eye.
+    float2 irisFrom;   // The point of the cornea at the pixel.
+    float2 irisAt;     // The point of the iris that it shows.
+    float3 relief;     // Normal of the iris there, in the eye's axes.
+    float irisSize;    // Metres in a radius.
 };
 
 float lobeLow(float word) { return f16tof32(asuint(word)); }
@@ -31,6 +40,20 @@ float3 lobeColour(float word) {
     uint c=asuint(word);
     float3 root=float3(float(c&1023u),float((c>>10)&1023u),float((c>>20)&1023u))/1023.;
     return root*root;
+}
+bool eyeStored(Transform normal) { return (asuint(normal.w.w)&0x8000u)!=0u; }
+// The middle and the radius of the iris in the texture of an eye.
+float3 irisPlace(Transform normal) {
+    uint first=asuint(normal.w.x);
+    return float3(float2(float(first&2047u),float((first>>11)&2047u))/2048.,float(asuint(normal.w.y)&2047u)*(.5/2047.));
+}
+float irisLimbus(Transform normal) { return float((asuint(normal.w.y)>>11)&15u)*(.5/15.); }
+// Share of the iris at a point of the texture, against the white around it. Zero for any other surface.
+float irisShare(Transform normal,float2 uv) {
+    if(!eyeStored(normal)) return 0;
+    float3 place=irisPlace(normal);
+    float away=length(uv-place.xy)/place.z;
+    return away<1 ? 1-smoothstep(1-max(irisLimbus(normal),1e-4),1.,away) : 0.;
 }
 // Seven words in the normal transform lanes that the stock programs never read.
 Lobes readLobes(Transform normal) {
@@ -59,6 +82,21 @@ Lobes readLobes(Transform normal) {
     l.specColour=lobeColour(normal.z.w);
     l.coatN=float3(0);
     l.coatMirror=false;
+    // An eye is stored in the place of the sheen, the tint of the reflection and the thickness.
+    [flatten] if(eyeStored(normal)) {
+        l.sheen=0;
+        l.sheenRough=0;
+        l.specColour=1;
+        l.thickness=0;
+        l.reach=0;
+    }
+    l.iris=0;
+    l.limbus=0;
+    l.cornea=0;
+    l.eyeX=l.eyeY=l.eyeZ=0;
+    l.irisFrom=l.irisAt=0;
+    l.relief=float3(0,0,1);
+    l.irisSize=0;
     return l;
 }
 
@@ -129,6 +167,75 @@ float mirrorLoss(float cosine,float alpha) {
 // Share of light the coat passes. Its reflectance at normal incidence is 4%.
 float coatTransmission(float cosine,float filmA2) { return .96*(1-fresnelFit(cosine,sqrt(filmA2))); }
 
+// An eye: a clear cornea above a flat iris, as render::lobes::irisSeen, irisLight and irisEven. Lengths
+// count in radii of the iris, in the eye's own axes. The iris lies in the plane z = 0.
+float corneaHeight(float4 cornea,float2 p) {
+    float r=dot(p,p);
+    return cornea.x-r*(cornea.y+r*(cornea.z+r*cornea.w));
+}
+float3 corneaNormal(float4 cornea,float2 p) {
+    float r=dot(p,p);
+    return unit(float3(p*(2*(cornea.y+r*(2*cornea.z+3*r*cornea.w))),1));
+}
+// Reflectance of a smooth surface at the cosine of the angle in air.
+float smoothFresnel(float cosine,float ior) {
+    float g=sqrt(ior*ior-1+cosine*cosine), a=(g-cosine)/(g+cosine);
+    return .5*a*a*(1+square((cosine*(g+cosine)-1)/(cosine*(g-cosine)+1)));
+}
+// Where a ray from the direction `from` that enters the cornea above `p` meets the plane of the iris.
+float2 throughCornea(float4 cornea,float ior,float2 p,float3 from,out float3 way,out float3 n) {
+    n=corneaNormal(cornea,p);
+    float cosine=dot(n,from), eta=1/ior;
+    way=n*(eta*cosine-sqrt(max(1-eta*eta*(1-cosine*cosine),0.)))-from*eta;
+    return p+way.xy*(max(corneaHeight(cornea,p),0.)/max(-way.z,.05));
+}
+// Where light from `from` comes in to reach the iris at irisAt: a first guess, for a flat cornea.
+float2 corneaEntry(Lobes l,float3 from) {
+    float2 slant=from.xy/l.ior;
+    float2 p=l.irisAt+slant*(max(corneaHeight(l.cornea,l.irisAt),.15)*rsqrt(max(1-dot(slant,slant),.01)));
+    return p*min(1.,.97/max(length(p),1e-6));
+}
+float3 eyeAxes(Lobes l,float3 world) { return float3(dot(l.eyeX,world),dot(l.eyeY,world),dot(l.eyeZ,world)); }
+// Share of the light from one direction that reaches the iris. The cornea gathers it like a lens: a
+// lamp at the side leaves a bright crescent on the other side. Newton's method finds where the light
+// came in, and how much closer neighbouring rays have come says how bright it is. Leaves that place in
+// irisEntry for the shadow of this light.
+static float2 irisEntry;
+float irisLight(Lobes l,float3 light) {
+    float3 from=eyeAxes(l,light);
+    irisEntry=l.irisFrom;
+    if(from.z<-.2) return 0;
+    const float step=.02;
+    float2 p=corneaEntry(l,from);
+    float share=0;
+    [loop] for(int i=0;i<3;++i) {
+        float3 way,n,unused,other;
+        float2 hit=throughCornea(l.cornea,l.ior,p,from,way,n);
+        float2 across=(throughCornea(l.cornea,l.ior,p+float2(step,0),from,unused,other)-hit)/step;
+        float2 along=(throughCornea(l.cornea,l.ior,p+float2(0,step),from,unused,other)-hit)/step;
+        float area=across.x*along.y-across.y*along.x;
+        float2 miss=l.irisAt-hit;
+        // The last round only measures.
+        irisEntry=p;
+        float open=1-smoothstep(1-max(l.limbus,.02),1.,length(p));
+        float cosine=saturate(dot(n,from));
+        share=open*saturate(2-20*length(miss))*(1-smoothFresnel(max(cosine,1e-3),l.ior))*cosine
+             /(n.z*max(abs(area),.15))*clamp(-dot(l.relief,way)/max(-way.z,.05),0.,3.);
+        float2 move=float2(miss.x*along.y-miss.y*along.x,miss.y*across.x-miss.x*across.y)/(abs(area)<.05?.05:area);
+        p+=move*min(1.,.5/max(length(move),1e-6));
+        p*=min(1.,1.08/max(length(p),1e-6));
+    }
+    return share;
+}
+// The same for even light from all sides, or one for any other surface. A curved cornea gathers up to
+// ior^2 times as much as a flat window.
+float irisEven(Lobes l) {
+    float bend=2*l.cornea.x*l.cornea.y;
+    bend*=bend*bend;
+    float even=lerp(.954,.98*l.ior*l.ior,bend/(bend+.0045))*(1-smoothstep(.55,1.08,length(l.irisAt)));
+    return lerp(1.,even,l.iris);
+}
+
 // Scattering, as render::lobes::scatterThrough, scatterKept, scatterCosine and scatterWidth.
 float3 scatterThrough(float3 distance,float metres) {
     return .25*exp(-metres/distance)+.75*exp(-metres/(3*distance));
@@ -181,6 +288,14 @@ void scatterReceiver(Lobes l,float3 light,inout float3 p,inout float3 n) {
 // far side, also at a slant, and a little aside, out of the rim of a sheet that points at the lamp. The
 // thickness map does not count, since one that is thinner than the mesh would leave the point inside.
 void scatterFar(Lobes l,float3 light,inout float3 p,inout float3 n) {
+    // Light on the iris came in elsewhere on the cornea, on the side of the lamp.
+    [branch] if(l.iris>0) {
+        float3 move=float3(irisEntry-l.irisFrom,corneaHeight(l.cornea,irisEntry)-corneaHeight(l.cornea,l.irisFrom))*l.irisSize;
+        float3 there=corneaNormal(l.cornea,irisEntry);
+        p+=l.eyeX*move.x+l.eyeY*move.y+l.eyeZ*move.z;
+        n=l.eyeX*there.x+l.eyeY*there.y+l.eyeZ*there.z;
+        return;
+    }
     float facing=dot(n,light);
     p+=l.reach*(3*light-n*max(1.1+3*facing,.5));
     // The far side slopes about as this one does, so a texel wider than the body is thin does not hide
@@ -229,6 +344,16 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
         // A thin body is round, so some of its far side is lit when this side stands edge on.
         if(x<.5 && lobe.depth>0) scatterBack=scatterThrough(lobe.sigma,lobe.depth)*scatterCosine(-x,float3(.5))*share;
     }
+    [branch] if(lobe.iris>0) {
+        // Behind the cornea lies the iris, lit by what the cornea lets in, from any side of it. That light
+        // has a shadow of its own, so it goes with the light from behind.
+        float3 matte=kept*(nl*lobe.iris);
+        soft-=pigment*matte;
+#ifdef SCATTER
+        scatterLit-=matte;
+#endif
+        scatterBack=pigment*(lobe.iris*(1-metal)*irisLight(lobe,l)*(1-smoothFresnel(nv,lobe.ior))/PI);
+    }
     [branch] if(max3(lobe.sheen)>0) {
         float clamped=max(nl,1e-5), scale=sheenScale(lobe,nv,nl);
         base=lobe.sheen*(sheenTerm(nv,clamped,nh,lobe.sheenRough)/clamped)+base*scale;
@@ -258,7 +383,7 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
 
 // Constant ambient and bounce on the base: the diffuse share left by transmission and sheen.
 float lobeDiffuseWeight(Lobes l,float nv) {
-    return (1-l.transmission)*max(0.,1-max3(l.sheen)*sheenAlbedoAt(nv,l.sheenRough));
+    return (1-l.transmission)*max(0.,1-max3(l.sheen)*sheenAlbedoAt(nv,l.sheenRough))*irisEven(l);
 }
 // Sheen lit by an even ambient radiance.
 float3 lobeSheenAmbient(Lobes l,float nv) {

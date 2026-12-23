@@ -41,6 +41,13 @@ Unreal Engine 5.9 is the shipped reference. It runs on the same machine with its
 
 If the reference cannot draw a row, the row says so and uses the best published result.
 
+The eye row in full, fixed on 23 December 2026 before the first line of its shader:
+
+- **The eye.** A ball of 12 mm radius with a cornea of 7.8 mm radius over an iris of 5.9 mm radius, 3.6 mm below the top. The index is 1.336. One texture, seen from the front, holds the white, the iris and the pupil.
+- **The edge.** The outer edge of the iris and the edge of the pupil at 0, 15, 30, 45, 60, 70 and 80 degrees from the axis. The eye is as tall as a 1080p view. The truth follows each view ray through the same mesh in double precision.
+- **The whole eye.** Lit by a sun from the front, from the side and from low beside the camera, and by even light. The truth is Cycles, where light also bends on its way in. Unreal draws the refraction of its MetaHuman eye, `MF_refractedUVs`, with its eye shading model. Its iris colour is scaled to match the truth from the front, because it leaves out the light that a cornea keeps in.
+- **The sun on the iris.** A path tracer hardly ever finds a small sun behind glass. So the truth takes the sun on the iris from a dense grid of rays through the same cornea. A second picture with Cycles’ own solver checks that map.
+
 ### 3. It holds in motion
 
 A camera orbit, a turning head and a light that circles both, for 120 frames each. Compare with Unreal on the same frames. No trail, crawl or flicker that the reference does not show as strongly. Hair keeps its coverage when the camera backs away.
@@ -81,7 +88,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 |---|---|---|
 | 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | [Done](../progress.md#give-clear-coat-a-surface-of-its-own) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 2 | Skin with a screen-space blur, two highlights and light through thin parts | [Done](../progress.md#spread-light-under-skin) on 23 December 2026. Motion, cost and the review come with stage 5 |
-| 3 | Eyes with a refracting cornea | Planned |
+| 3 | Eyes with a refracting cornea | [Done](../progress.md#an-iris-behind-a-cornea) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 4 | Hair with strand highlights and light from behind | Planned |
 | 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Planned |
 
@@ -93,6 +100,7 @@ Stage 5 also has to give these surfaces light points. A lobed surface makes the 
 - **The blur adds a difference.** Skin draws complete, in a pass of its own after the other opaque surfaces. That pass has two more images: the diffuse light and the colour it falls on. No stock pipeline changes its targets, and a view without skin has no such pass. The blur then adds only what scattering changes, before glass copies the scene. Without the blur the picture is still whole.
 - **Four images at most.** WebGPU guarantees 32 bytes of colour for each sample. The skin pass uses all of them.
 - **Skin takes the place of glass.** A material lets light through or scatters it, never both. So the scatter share, its three distances and the thickness use the values and the map that glass uses. Skin needs no new binding.
+- **An eye takes the place of sheen and thickness.** It reads the texture of the material at another point, so it needs no new binding, image or program. The shaders find the axis of the eye from the normal, the tangent and the shape of the cornea, which GPU skinning passes on anyway.
 - **The coat is the second highlight.** Skin has a soft highlight and a sharper one from its oil. The second one is a weak coat with a roughness of its own.
 - **A blur along two axes.** A processor study compared 17 samples in each direction with exact diffusion and with a disk of 64 samples. The two passes read about half as much, were closer on nearly every pattern and leave no noise to flicker.
 - **The binding limit.** WebGPU allows a stage 16 sampled textures and the lobed program already uses up to 16 with independent maps. New maps are packed into images that are bound today, never added beside them.

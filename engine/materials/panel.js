@@ -234,6 +234,7 @@ window.MaterialPanel = (() => {
           (['attenuationColour', 'attenuationDistance'].includes(id) && !values.transmission) ||
           (id === 'thickness' && !values.transmission && !values.scatter) ||
           (id === 'scatterDistance' && !values.scatter) ||
+          (['irisCentre', 'irisDepth', 'corneaShape', 'pupilPainted', 'pupil', 'limbus'].includes(id) && !values.iris) ||
           (id === 'sheenRoughness' && !values.sheenColour.some(Boolean)) ||
           (id === 'cutoff' && values.alpha !== 'mask');
         number.disabled = slider.disabled = locked;

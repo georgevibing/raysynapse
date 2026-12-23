@@ -2,6 +2,60 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## An iris behind a cornea
+
+23 December 2026 · Shading P4.2, stage 3 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** The iris of a painted eye lies behind a clear cornea. It stays inside the eye as the camera moves round it, and light from the side gathers on its far side. In the same four pictures it is closer to Blender Cycles than the eye of Unreal Engine 5.9 is. Shaders of scenes without lobes keep their bytes.
+
+**Try it.** The [eye recipe](recipes/eyes.md), the [guide](eyes.md), or `kit-check <new folder> --eyes` for the test eyes.
+
+**Against Cycles.** [The reference tools](../examples/kit-check/reference/README.md#eyes) draw the same ball, texture, light and camera in the renderer, in Cycles 5.1 and in Unreal 5.9. Unreal uses `MF_refractedUVs`, the refraction of a MetaHuman eye, with its eye shading model. Its iris is scaled to match Cycles from the front, and its one free number is the best of five. Mean error in steps of 255 after the same tone curve, over the cornea and in brackets over the whole eye.
+
+| Light | Ours | Unreal | Painted eye |
+|---|---:|---:|---:|
+| Sun from the front | 4.23 (3.82) | 9.47 (5.11) | 20.85 (8.29) |
+| Sun from the side | 4.33 (2.79) | 27.12 (6.64) | 52.00 (13.17) |
+| Low sun beside the camera | 4.40 (4.04) | 18.41 (6.57) | 39.62 (13.19) |
+| Even light | 2.89 (1.04) | 11.58 (4.78) | 19.58 (5.27) |
+
+The limit was an error no larger than Unreal's on the whole eye. A second Cycles picture with its own solver for light through glass is 2.97 from the first over the cornea, because it finds no path near the rim. Unreal's older shadow maps leave faint rings on the white, which count in its brackets only.
+
+**Where the iris lies.** A processor test follows rays through the same cornea in double precision at 0, 15, 30, 45, 60, 70 and 80 degrees. The limit was one pixel at 1080p.
+
+| Edge | Largest error | Painted eye |
+|---|---:|---:|
+| A ring at nine tenths of the iris | 0.31 px | 13 to 303 px |
+| The pupil | 0.19 px | 11 to 61 px |
+
+The ring stands in for the outer edge, which always lies in the last 2% of the cornea. The white covers nine tenths of the iris there. The test eye also bends from cornea to ball in that band, which the three numbers of `corneaShape` cannot follow. Counted there too, the outer edge misses the limit: 1.5 px at 30 degrees and 1.3 px at 45.
+
+**Checks on both backends.** `kit-check --eyes`, part of `--lobes`, compares five eyes with a cornea and a painted one with CPU copies in double precision. The largest value of any eye, in steps of 255:
+
+| Check | Limit | Direct3D 12 | WebGPU |
+|---|---:|---:|---:|
+| Sun map, shadow pages, cascades, lamp and spotlight, at 1× and 4×, after an edit, mean | 1 | 0.47 | 0.47 |
+| The same, 99 of 100 values | 6 | 2 | 2 |
+| Even light, mean | 1 | 0.22 | 0.22 |
+| Without lobes, against the stock surface, mean | 1 | 0.51 | 0.51 |
+| A board that shades half of each eye, mean | 2 | 0.68 | 0.68 |
+| Eyes posed on the GPU against the CPU, mean and worst | 0.25, 8 | 0.00, 1 | 0.00, 0 |
+
+The controls fail as they should: no cornea, a mirrored texture, one shadow for cornea and iris, and a posed figure without eyes.
+
+**What failed first.**
+
+- **Dots along the rim.** The shadow point slid along a straight line while the iris faded in, which runs below a curved cornea. It left up to 48 steps on single pixels.
+- **One shadow for two layers.** The highlight on the cornea took the shadow of the iris, up to 0.6 radii away. A board that shades half of each eye now checks it. One shadow for both is 5 to 17 steps off there, and two are 0.7 or less.
+- **What a code review found.** A read of the change by a second model listed 18 points and 17 are fixed. The last is that the recipe keeps half of its settings when a load fails. A pupil of 0.999 divided by zero. So did light along a cornea with an index of 1. A thickness of minus zero turned cloth into an eye. The fit accepted a dome that leaned over. Tests cover these, the refusals and the two shadows. The smooth cornea in front of a bumpy iris, the texture blur of a wide pupil and the back of a double-sided eye were only read. A second read of the fixes found nine loose ends, most of them fixed. These stay: beams and baked lamps fade at the pixel and not where the light came in, which shows only with a lamp a few centimetres away, a roughness map can still carry the relief of an imported normal map, and the outer edge above.
+- **Stock shaders that changed.** 17 programs without lobes had new bytes, because a helper copied the surface. They have the old bytes again.
+- **A posed eye that was none.** The robot of the skinning check has no texture coordinates, so it showed no iris. Its control caught that. A copy of the robot now has some.
+- **An unfair Unreal.** Its first pictures used a small copy of the texture, since a capture does not ask for the sharp one. Its error over the cornea fell from 19.33 to 16.65 with the sharp texture. The table has the fair run.
+
+**Known limits.** Cycles shows the rim as a hard line, and ours is soft. The white is a little darker than in Cycles where the light grazes it, as on any stock surface.
+
+**Open.** Motion, cost, the shade of the eyelid and the review beside Unreal belong to stage 5. The MacBook Air has not run this.
+
 ## Spread light under skin
 
 23 December 2026 · Shading P4.2, stage 2 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090

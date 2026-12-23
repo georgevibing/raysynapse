@@ -8,6 +8,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
 - [Skin, wax and marble](docs/skin.md). `MaterialLobes::scatter` lets light spread under a surface, so shadow edges on a face turn soft and red. `Stage::bakeThickness` works out where a face is thin, and its ears glow with a lamp behind them. `Quality::scatterBlur` spreads the light in the picture and a softer shadow edge draws without it.
+- [Eyes](docs/eyes.md). `MaterialLobes::iris` puts the iris of a painted eye behind a clear cornea that bends the view and the light. `Stage::fitCornea` reads the bulge from the model, and `pupil` widens the pupil.
 - `Stage::retexture` takes `Map::scatter`.
 
 ### Changed

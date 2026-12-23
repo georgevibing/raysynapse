@@ -2207,6 +2207,7 @@ void lobes() {
     forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
     forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
     forward([](auto& l) { l.scatter = .5f; }, "scatter");
+    forward([](auto& l) { l.iris = .2f, l.ior = 1.336f; }, "iris");
     forward([](auto& l) { l.anisotropy = .5f, l.anisotropyMap = 0; }, "anisotropyMap");
     forward([](auto& l) { l.coatRoughness = .1f, l.coatMap = 0; }, "coatMap");
     forward([](auto& l) { l.coatRoughness = .1f, l.coatNormalMap = 0; }, "coatNormalMap");

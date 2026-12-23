@@ -172,9 +172,13 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     float3 v=unit(view+n*max(0.,.001-dot(view,n)));
     float nv=saturate(dot(n,v)), rough=max(.072,s.rough);
     float3 pigment=saturate(s.base.rgb);
-    float3 diffuse=envTile(atlas,bilinear,invSize,10,envOctahedron(n),q.rowScale);
+    float3 matte=n;
+#ifdef LOBES
+    matte=matteNormal(s);
+#endif
+    float3 diffuse=envTile(atlas,bilinear,invSize,10,envOctahedron(matte),q.rowScale);
 #ifdef TRANSPORT
-    [branch] if(q.weight>0) diffuse=lerp(diffuse,envVolume(q.position,n),q.weight);
+    [branch] if(q.weight>0) diffuse=lerp(diffuse,envVolume(q.position,matte),q.weight);
 #endif
     float3 table=envIntegral(atlas,bilinear,invSize,nv,rough,q.rowScale);
     float3 specular=envReflected(atlas,bilinear,invSize,n,v,rough,table.z,s.brush,q);
@@ -194,7 +198,7 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     single=f0*(table.x-table.y)+lerp(s.lobe.specular,1.,s.metal)*table.y;
     float3 repeat=(1-table.x)*(f0+(1-f0)/21);
     multiple=single*repeat/max(float3(1e-5),1-repeat);
-    float3 transmission=saturate(1-single-multiple)*(1-s.metal)*(1-s.lobe.transmission);
+    float3 transmission=saturate(1-single-multiple)*((1-s.metal)*(1-s.lobe.transmission)*irisEven(s.lobe));
 #else
     envWeights(lerp(float3(.04),pigment,s.metal),table.xy,single,multiple);
     float3 transmission=saturate(1-single-multiple)*(1-s.metal);

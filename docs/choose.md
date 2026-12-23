@@ -38,6 +38,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Skin is a material choice.** Set `lobes.scatter` on the material of a face and it draws with a softer shadow edge on Medium and High. To spread its light in the picture too, add `engine_stage_scatter(game)` after `engine_stage_lobes(game)` in CMakeLists.txt. In `raster.hpp`, write `q.scatterBlur = lobes;` after `q.lobes = lobes;` in `prepared`. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
 
+### [Eyes](eyes.md)
+
+**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
+
 ### [Moving a surface](shaders.md)
 
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.

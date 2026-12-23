@@ -69,12 +69,27 @@ struct MaterialLobes {
     glm::vec3 scatterDistance{.001f};
     // Optional map (linear): scatter by red, thickness by green.
     int scatterMap = -1;
+    // An eye: a clear cornea above a flat iris. The base colour shows the iris as a round disc, seen from
+    // the front, around irisCentre. `iris` is its radius in UV, up to 0.5, and turns the eye on. The
+    // cornea then bends the view and every light on the way to the iris by `ior`, 1.336 for an eye.
+    // The lengths below count in radii of the iris, so they hold for a mesh of any size.
+    float iris = 0;
+    glm::vec2 irisCentre{.5f};
+    // From the top of the cornea down to the iris, up to 2.
+    float irisDepth = .61f;
+    // How far the mesh lies below that top at r radii from the middle: x r^2 + y r^4 + z r^6. These fit a
+    // human cornea. render::corneaShape reads them from a mesh.
+    glm::vec3 corneaShape{.3817f, .0356f, .0401f};
+    // Radius of the pupil in the texture, and the radius to draw. Zero draws it as painted.
+    float pupilPainted = .35f, pupil = 0;
+    // Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
+    float limbus = .1f;
 
     // True when any lobe differs from the stock surface.
     [[nodiscard]] bool active() const {
         return transmission > 0 || ior != 1.5f || glm::any(glm::notEqual(sheenColour, glm::vec3(0))) ||
                specular != 1 || glm::any(glm::notEqual(specularColour, glm::vec3(1))) || anisotropy > 0 ||
-               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0 || scatter > 0;
+               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0 || scatter > 0 || iris > 0;
     }
     static constexpr std::size_t mapCount = 10;
     [[nodiscard]] std::array<int, mapCount> maps() const {
@@ -95,6 +110,19 @@ struct MaterialLobes {
 namespace lobes {
 inline bool unit(float x) { return x >= 0 && x <= 1; }
 inline bool unit(glm::vec3 x) { return unit(x.x) && unit(x.y) && unit(x.z); }
+// How far a cornea of this shape falls below its top at most, between the middle and the edge of the iris.
+inline float corneaFall(glm::vec3 shape) {
+    const auto fall = [&](float r) { return r * (shape.x + r * (shape.y + r * shape.z)); }; // r squared.
+    float most = std::max(fall(1), 0.f);
+    // It turns where x + 2 y r + 3 z r^2 is zero. Written so that a vanishing z or y divides nothing.
+    if (const float under = shape.y * shape.y - 3 * shape.x * shape.z; under >= 0) {
+        const float q = -(shape.y + std::copysign(std::sqrt(under), shape.y));
+        for (const float r : {shape.z != 0 ? q / (3 * shape.z) : 0.f, q != 0 ? shape.x / q : 0.f})
+            if (r > 0 && r < 1)
+                most = std::max(most, fall(r));
+    }
+    return most;
+}
 
 // Throws std::invalid_argument naming the material and the field.
 inline void validate(const MaterialLobes& l, const std::string& material) {
@@ -138,6 +166,31 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
         fail("scatter (a material scatters light or transmits it: set scatter or transmission to 0)");
     if (l.scatterMap >= 0 && !(l.scatter > 0))
         fail("scatterMap (needs scatter above 0)");
+    if (!(l.iris >= 0 && l.iris <= .5f))
+        fail("iris (0-0.5, a radius in UV)");
+    if (!(l.irisCentre.x >= 0 && l.irisCentre.x <= 1 && l.irisCentre.y >= 0 && l.irisCentre.y <= 1))
+        fail("irisCentre (each 0-1)");
+    if (!(l.corneaShape.x >= 0 && l.corneaShape.x <= 1 && std::abs(l.corneaShape.y) <= 1 && std::abs(l.corneaShape.z) <= 1))
+        fail("corneaShape (0-1, then -1 to 1)");
+    if (!(l.irisDepth > 0 && l.irisDepth <= 2 && l.irisDepth >= corneaFall(l.corneaShape)))
+        fail("irisDepth (up to 2 radii of the iris, and nowhere above the cornea that corneaShape gives)");
+    if (!(l.pupilPainted > 0 && l.pupilPainted < 1))
+        fail("pupilPainted (between 0 and 1)");
+    if (!(l.pupil >= 0 && l.pupil < 1))
+        fail("pupil (below 1, or 0 as painted)");
+    if (!(l.limbus >= 0 && l.limbus <= .5f))
+        fail("limbus (0-0.5)");
+    if (l.iris > 0) {
+        // The eye is stored where these are.
+        const auto instead = [&](bool set, const char* field) {
+            if (set)
+                fail((std::string("iris (an eye has no ") + field + ": set iris or " + field + " to its default)").c_str());
+        };
+        instead(l.transmission > 0 || l.transmissionMap >= 0, "transmission");
+        instead(l.thickness > 0, "thickness");
+        instead(l.sheenColour != glm::vec3(0) || l.sheenColourMap >= 0 || l.sheenRoughnessMap >= 0, "sheenColour");
+        instead(l.specularColour != glm::vec3(1) || l.specularColourMap >= 0, "specularColour");
+    }
     const auto maps = l.maps();
     for (size_t i = 0; i < maps.size(); ++i)
         if (maps[i] < -1)
@@ -308,9 +361,25 @@ inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
     const float blue = std::copysign(sigma.b, l.coatNormalMap >= 0 ? -1.f : 1.f);
     // The shader draws every roughness below 0.072 alike. Keep zero out of the high half.
     const float coat = l.coatRoughness < 0 ? -1.f : std::max(l.coatRoughness, .001f);
-    return {{packColour(l.sheenColour), two(sheen, coat), two(scatters ? -share : l.transmission, ior),
-             two(l.thickness, specular), two(sigma.r, sigma.g), two(blue, l.coatNormalScale),
+    Packed packed{{packColour(l.sheenColour), two(sheen, coat), two(scatters ? -share : l.transmission, ior),
+             two(l.thickness > 0 ? l.thickness : 0.f, specular), two(sigma.r, sigma.g), two(blue, l.coatNormalScale),
              packColour(l.specularColour)}};
+    if (l.iris > 0) {
+        // An eye takes the place of the sheen, the tint of the reflection and the thickness, whose sign
+        // says so. No word holds a number that a stock program reads, or bits that are not a number.
+        const auto step = [](float x, float low, float high, unsigned steps) {
+            return std::uint32_t(std::lround(std::clamp((x - low) / (high - low), 0.f, 1.f) * float(steps)));
+        };
+        const auto low = [](std::uint32_t& word, std::uint32_t bits) { word = (word & 0xffff8000u) | bits; };
+        packed.words[0] = std::min(step(l.irisCentre.x, 0, 1, 2048), 2047u) | std::min(step(l.irisCentre.y, 0, 1, 2048), 2047u) << 11 |
+                          (l.pupil > 0 ? std::clamp(step(l.pupil, 0, 1, 255), 1u, 254u) << 22 : 0u);
+        packed.words[6] = step(l.corneaShape.x, 0, 1, 1023) | step(l.corneaShape.y, -1, 1, 1022) << 10 |
+                          step(l.corneaShape.z, -1, 1, 1022) << 20;
+        low(packed.words[1], std::max(step(l.iris, 0, .5f, 2047), 1u) | step(l.limbus, 0, .5f, 15) << 11);
+        low(packed.words[3], step(l.irisDepth, 0, 2, 511) | std::clamp(step(l.pupilPainted, 0, 1, 63), 1u, 62u) << 9);
+        packed.words[3] |= 0x8000u;
+    }
+    return packed;
 }
 
 // Instance lanes the stock programs never read: the affine column and the projective row
@@ -330,6 +399,9 @@ struct Decoded {
     unsigned scatterProfile = 0;
     double sheenRoughness = 0, transmission = 0, ior = 1.5, thickness = 0, specular = 1;
     double coatRoughness = -1, coatNormalScale = 1; // Below zero the coat follows the base.
+    double iris = 0, limbus = 0, pupil = 0, pupilPainted = .35; // An eye, as MaterialLobes. Zero: none.
+    glm::dvec2 irisCentre{.5};
+    glm::dvec4 cornea{0}; // The depth of the iris, then the shape.
     bool gltfAnisotropy = false, coatMapped = false, coatRoughnessMapped = false, coatNormalMapped = false;
 };
 inline Decoded decode(const Packed& p) {
@@ -352,6 +424,18 @@ inline Decoded decode(const Packed& p) {
     d.coatNormalMapped = std::signbit(lo(5));
     d.coatNormalScale = hi(5);
     d.specularColour = unpackColour(p.words[6]);
+    if (p.words[3] & 0x8000u) {
+        const auto bits = [&](int word, int first, unsigned mask) { return double((p.words[size_t(word)] >> first) & mask); };
+        d.sheen = glm::dvec3(0);
+        d.sheenRoughness = d.thickness = 0;
+        d.specularColour = glm::dvec3(1);
+        d.irisCentre = {bits(0, 0, 2047) / 2048, bits(0, 11, 2047) / 2048};
+        d.pupil = bits(0, 22, 255) / 255;
+        d.iris = bits(1, 0, 2047) * .5 / 2047;
+        d.limbus = bits(1, 11, 15) * .5 / 15;
+        d.cornea = {bits(3, 0, 511) * 2 / 511, bits(6, 0, 1023) / 1023, bits(6, 10, 1023) / 511 - 1, bits(6, 20, 1023) / 511 - 1};
+        d.pupilPainted = bits(3, 9, 63) / 63;
+    }
     return d;
 }
 
@@ -466,11 +550,124 @@ inline glm::dvec3 scatterWidth(glm::dvec3 distance, double curvature) {
     return distance * std::min(2.5 * curvature, .5 / std::max(max3(distance), 1e-9));
 }
 
+// An eye, as lobes.slang. Lengths count in radii of the iris, in a frame of the eye's own: x and y along
+// the texture and z out of it. The iris lies in the plane z = 0.
+inline double corneaHeight(const Decoded& e, glm::dvec2 p) {
+    const double r = glm::dot(p, p);
+    return e.cornea.x - r * (e.cornea.y + r * (e.cornea.z + r * e.cornea.w));
+}
+inline glm::dvec3 corneaNormal(const Decoded& e, glm::dvec2 p) {
+    const double r = glm::dot(p, p);
+    return glm::normalize(glm::dvec3(p * (2 * (e.cornea.y + r * (2 * e.cornea.z + 3 * r * e.cornea.w))), 1));
+}
+// Reflectance of a smooth surface at the cosine of the angle in air.
+inline double smoothFresnel(double cosine, double ior) {
+    const double g = std::sqrt(ior * ior - 1 + cosine * cosine), a = (g - cosine) / (g + cosine);
+    return .5 * a * a * (1 + square((cosine * (g + cosine) - 1) / (cosine * (g - cosine) + 1)));
+}
+struct Bent {
+    glm::dvec2 at;     // Where the ray meets the plane of the iris.
+    glm::dvec3 way, n; // Its direction inside, and the normal where it came in.
+    double cosine;     // Of the angle outside.
+};
+// A ray that comes from the direction `from` and enters the cornea above `p`.
+inline Bent throughCornea(const Decoded& e, glm::dvec2 p, glm::dvec3 from) {
+    Bent b;
+    b.n = corneaNormal(e, p);
+    b.cosine = glm::dot(b.n, from);
+    const double eta = 1 / e.ior;
+    b.way = b.n * (eta * b.cosine - std::sqrt(std::max(1 - eta * eta * (1 - b.cosine * b.cosine), 0.0))) - from * eta;
+    b.at = p + glm::dvec2(b.way) * (std::max(corneaHeight(e, p), 0.0) / std::max(-b.way.z, .05));
+    return b;
+}
+// Where on the cornea light from `from` comes in to reach the iris at `at`: the first guess, which
+// treats the cornea as flat.
+inline glm::dvec2 corneaEntry(const Decoded& e, glm::dvec2 at, glm::dvec3 from) {
+    const auto slant = glm::dvec2(from) / e.ior;
+    const auto p = at + slant * (std::max(corneaHeight(e, at), .15) / std::sqrt(std::max(1 - glm::dot(slant, slant), .01)));
+    return p * std::min(1.0, .97 / std::max(glm::length(p), 1e-6));
+}
+// Share of the light from one direction that reaches the iris at `at`, for a surface with the normal
+// `relief`. The cornea gathers light like a lens: a lamp at the side leaves a bright crescent on the
+// other side of the iris. Newton's method finds where the light came in, and how much closer
+// neighbouring rays have come says how bright it is. `entry` takes that place, where its shadow falls.
+inline double irisLight(const Decoded& e, glm::dvec2 at, glm::dvec3 relief, glm::dvec3 from, glm::dvec2* entry = nullptr) {
+    if (entry)
+        *entry = at;
+    if (from.z < -.2)
+        return 0;
+    constexpr double step = .02;
+    auto p = corneaEntry(e, at, from);
+    for (int i = 0;; ++i) {
+        const auto hit = throughCornea(e, p, from);
+        const auto across = (throughCornea(e, p + glm::dvec2(step, 0), from).at - hit.at) / step;
+        const auto along = (throughCornea(e, p + glm::dvec2(0, step), from).at - hit.at) / step;
+        const double area = across.x * along.y - across.y * along.x;
+        const auto miss = at - hit.at;
+        if (i == 2) {
+            if (entry)
+                *entry = p;
+            const double open = 1 - glm::smoothstep(1 - std::max(e.limbus, .02), 1.0, glm::length(p));
+            const double found = saturate(2 - 20 * glm::length(miss));
+            const double cosine = saturate(hit.cosine), slope = std::max(-hit.way.z, .05);
+            return open * found * (1 - smoothFresnel(std::max(cosine, 1e-3), e.ior)) * cosine /
+                   (hit.n.z * std::max(std::abs(area), .15)) * std::clamp(-glm::dot(relief, hit.way) / slope, 0.0, 3.0);
+        }
+        const double by = std::abs(area) < .05 ? .05 : area;
+        const auto move = glm::dvec2(miss.x * along.y - miss.y * along.x, miss.y * across.x - miss.x * across.y) / by;
+        p += move * std::min(1.0, .5 / std::max(glm::length(move), 1e-6));
+        p *= std::min(1.0, 1.08 / std::max(glm::length(p), 1e-6));
+    }
+}
+// The same for even light from all sides. A curved cornea gathers up to ior^2 times as much as a flat
+// window. A fit of rays traced out of the iris through five corneas, from flat to steep.
+inline double irisEven(const Decoded& e, glm::dvec2 at) {
+    const double bend = std::pow(2 * e.cornea.x * e.cornea.y, 3.0);
+    return glm::mix(.954, .98 * e.ior * e.ior, bend / (bend + .0045)) * (1 - glm::smoothstep(.55, 1.08, glm::length(at)));
+}
+// Where the texture shows what lies at `at` on the iris: a wider pupil pushes the iris together.
+inline glm::dvec2 irisTexture(const Decoded& e, glm::dvec2 at) {
+    const double r = glm::length(at);
+    if (e.pupil > 0 && r > 0)
+        at *= r < e.pupil ? e.pupilPainted / e.pupil
+                          : (e.pupilPainted + (r - e.pupil) * (1 - e.pupilPainted) / (1 - e.pupil)) / r;
+    return e.irisCentre + at * e.iris;
+}
+// What one pixel of an eye shows. x, y and z are the axes of its frame in the world.
+struct Iris {
+    glm::dvec3 x{0}, y{0}, z{0};
+    glm::dvec2 at{0};          // The point of the iris behind the cornea.
+    glm::dvec3 relief{0, 0, 1}; // Normal of the iris there, from the normal map.
+    double share = 0;          // Of the iris, against the white. Zero: no eye.
+};
+// The frame of the eye at a point of the mesh, from what survives skinning: the normal, the tangent
+// along the texture's u and `handed`, the side of the texture's v. `v` points to the viewer.
+inline Iris irisSeen(const Decoded& e, glm::dvec2 uv, glm::dvec3 n, glm::dvec3 t, double handed, glm::dvec3 v) {
+    Iris seen;
+    const auto p = (uv - e.irisCentre) / e.iris;
+    const double r = glm::length(p);
+    seen.share = r < 1 ? 1 - glm::smoothstep(1 - std::max(e.limbus, 1e-4), 1.0, r) : 0;
+    if (!(seen.share > 0))
+        return seen;
+    t = glm::normalize(t - n * glm::dot(n, t));
+    const auto b = glm::cross(n, t) * handed;
+    // The same three directions as the shape of the cornea has them.
+    const auto up = corneaNormal(e, p);
+    const auto side = glm::normalize(glm::dvec3(up.z, 0, -up.x)), other = glm::cross(up, side);
+    seen.x = t * side.x + n * up.x + b * other.x;
+    seen.y = t * side.y + n * up.y + b * other.y;
+    seen.z = t * side.z + n * up.z + b * other.z;
+    seen.at = throughCornea(e, p, {glm::dot(seen.x, v), glm::dot(seen.y, v), glm::dot(seen.z, v)}).at;
+    seen.at *= std::min(1.0, 1 / std::max(glm::length(seen.at), 1e-6));
+    return seen;
+}
+
 struct Frame {
     glm::dvec3 n, t, b;    // Shading normal and the brush axis pair. Ignored when stretch is 0.
     glm::dvec3 coat{0};    // Normal of a coat with its own surface. Zero: the shading normal.
     glm::dvec3 spread{0};  // scatterWidth of a scattering surface that is not blurred.
     double depth = 0;      // Metres of a scattering body that light from behind crosses. Zero: none.
+    Iris iris{};           // What the pixel shows of the iris of an eye.
 };
 // GGX alpha squared of the coat: its own roughness, or sharper than the base it follows.
 inline double coatAlpha2(const Decoded& l, double roughness) {
@@ -543,6 +740,13 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
         // lit when this side stands edge on.
         if (frame.depth > 0)
             back = scatterThrough(lobe.scatterDistance, frame.depth) * (share * scatterCosine(-x, .5));
+    }
+    if (frame.iris.share > 0) {
+        // Behind the cornea lies the iris, lit by what the cornea lets in, from any side of it.
+        const glm::dvec3 from(glm::dot(frame.iris.x, l), glm::dot(frame.iris.y, l), glm::dot(frame.iris.z, l));
+        const double seen = irisLight(lobe, frame.iris.at, frame.iris.relief, from) * (1 - smoothFresnel(nv, lobe.ior));
+        soft -= pigment * kept * (frame.iris.share * nl);
+        back = pigment * (frame.iris.share * (1 - metal) * seen / pi);
     }
     if (max3(lobe.sheen) > 0) {
         const double sheen =

@@ -47,6 +47,7 @@ const sources = [
   ["Features", "Materials", "meshes", "Meshes and materials", "docs/meshes.md", "Your own geometry, its paint and its textures."],
   ["Features", "Materials", "surfaces", "Glass, cloth and car paint", "docs/surfaces.md", "Bend light, soften cloth, brush metal and lay a clear coat."],
   ["Features", "Materials", "skin", "Skin, wax and marble", "docs/skin.md", "Soften faces and let light through ears."],
+  ["Features", "Materials", "eyes", "Eyes", "docs/eyes.md", "Put the iris behind a clear cornea."],
   ["Features", "Materials", "shaders", "Your own shaders", "docs/shaders.md", "Write surfaces and vertex motion in Slang."],
   ["Features", "Materials", "primitives", "Built-in shapes", "docs/primitives.md", "Boxes, spheres and other shapes without a model file."],
   ["Features", "Materials", "paths", "Paths and outlines", "docs/paths.md", "Lines, curves and outlines as geometry."],

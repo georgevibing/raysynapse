@@ -103,7 +103,7 @@ float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,b
         return holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,position,plane,frame.direction.xyz)
                                     :fittedSun(position,plane,frame.direction.xyz);
 #endif
-    [branch] if(s.lobe.scatter>0) return sunVisibility(position,plane);
+    [branch] if(far || s.lobe.scatter>0) return sunVisibility(position,plane);
     return surfaceSun(s,coat,position,surface,front);
 }
 #endif
@@ -565,6 +565,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float2 du=ddx(i.uv), dv=ddy(i.uv);
 #ifdef LOBES
     float bend=length(fwidth(unit(i.normal)))/max(length(fwidth(i.position)),1e-6);
+    float3 dx=ddx(i.position), dy=ddy(i.position);
 #endif
 #ifdef OCCLUSION_APPLY
     float occlusionSlope=fwidth(i.previous.w);
@@ -617,6 +618,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
 #ifdef LOBES
+    eyeSurface(s,a,tint,i.uv,du,dv,dx,dy,i.normal,i.tangent,front,v);
     lobeScatter(s.lobe,a,bend);
 #endif
 #ifdef REFLECT
@@ -651,7 +653,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #endif
 #ifdef BAKED_LIGHT
-    Baked baked=readBaked(i.baked,i.lamps,a,s.n);
+    Baked baked=readBaked(i.baked,i.lamps,a,matteNormal(s));
     bakedLamps=baked.lamps;
 #endif
     // Preserve material coverage and straight alpha. Bypass all lighting
@@ -673,6 +675,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
 #ifdef LOBES
     float3 directBack=frame.radiance.rgb*scatterBack, localBack=0;
+    float2 directEntry=irisEntry, localEntry=0;
 #endif
 #ifdef SCATTER
     // Every term of the light once more, diffuse and without the colour of the surface.
@@ -708,7 +711,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
     // A broad specular lobe does not guarantee a smooth diffuse response
     // at the terminator. Integrate both over the same normal footprint.
-    [branch] if(holds(PART_RARE) && frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
+    [branch] if(holds(PART_RARE)
+#ifdef LOBES
+                && s.lobe.iris<=0 // A cornea is smooth, and the iris behind it has a relief of its own.
+#endif
+                && frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
 #ifdef SAMPLE_CUTOUTS
         direct=frame.radiance.rgb*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
 #else
@@ -743,6 +750,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
 #ifdef LOBES
         localBack=frame.pointIntensity.rgb*scatterBack/max(.001,dot(d,d));
+        localEntry=irisEntry;
 #endif
 #ifdef SCATTER
         localLit=frame.pointIntensity.rgb*scatterLit/max(.001,dot(d,d));
@@ -764,8 +772,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     bool search=command.points==0;
 #endif
     [branch] if(useField) {
-        [branch] if(search) field=fieldLight(uint(-frame.bounce.w),i.position,s.n,v);
-        else field=fieldPoints(uint(-frame.bounce.w),pointView,s.n);
+        [branch] if(search) field=fieldLight(uint(-frame.bounce.w),i.position,matteNormal(s),v);
+        else field=fieldPoints(uint(-frame.bounce.w),pointView,matteNormal(s));
     }
     diffuse*=field.sky;
 #endif
@@ -867,6 +875,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         float open=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false);
         direct*=open;
+        irisEntry=directEntry;
         [branch] if(any(directBack>0)) directBack*=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,true);
 #ifdef SCATTER
         directLit*=open;
@@ -883,8 +892,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         }
         [branch] if(any(localBack>0)) {
             float3 at=i.position, facing=plane;
+            irisEntry=localEntry;
             scatterFar(s.lobe,unit(d),at,facing);
-            localBack*=pageVisibility(PAGE_POINT,at,facing,unit(d));
+            localBack*=pageVisibility(PAGE_POINT,at,facing,unit(frame.pointPosition.xyz-at));
         }
 #endif
 #else
@@ -914,21 +924,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #ifdef PHOTOMETRIC
 #ifdef INDIRECT_SURFACES
-        diffuse+=frame.bounce.x*patchLight(i.position,s.n);
+        diffuse+=frame.bounce.x*patchLight(i.position,matteNormal(s));
 #else
 #ifdef MATERIAL_PATCHES
         [branch] if(frame.bounce.w<0.)
-            diffuse+=frame.bounce.x*patchLight(i.position,s.n);
+            diffuse+=frame.bounce.x*patchLight(i.position,matteNormal(s));
         else {
 #elif defined(DIFFUSE_GRID)
         [branch] if(useField) diffuse+=frame.bounce.x*field.bounce*s.ao;
         else [branch] if(frame.bounce.w<0.)
-            diffuse+=frame.bounce.x*diffuseGrid(i.id,i.position,s.n);
+            diffuse+=frame.bounce.x*diffuseGrid(i.id,i.position,matteNormal(s));
         else {
 #endif
         // Flux already carries this frame's exposure from the light pass.
         [branch] if(holds(PART_BOUNCE))
-            exposedBounce=frame.bounce.x*indirectLight(i.position,s.n)*s.base.rgb*(1-s.metal);
+            exposedBounce=frame.bounce.x*indirectLight(i.position,matteNormal(s))*s.base.rgb*(1-s.metal);
 #ifdef LOBES
         exposedBounce*=lobeDiffuseWeight(s.lobe,max(dot(s.n,v),.001));
 #endif
