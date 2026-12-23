@@ -73,12 +73,13 @@ render::MaterialLobes lobes(const Surface& s) {
     return {.transmission = s.transmission, .ior = s.ior, .thickness = s.thickness,
             .attenuationColour = s.attenuationColour, .attenuationDistance = s.attenuationDistance,
             .sheenColour = s.sheenColour, .sheenRoughness = s.sheenRoughness, .specular = s.specular,
-            .specularColour = s.specularColour, .coatRoughness = s.coatRoughness};
+            .specularColour = s.specularColour, .coatRoughness = s.coatRoughness,
+            .scatter = s.scatter, .scatterDistance = s.scatterDistance};
 }
 
 bool Patch::hasLobes() const {
     return transmission || ior || thickness || attenuationColour || attenuationDistance || sheenColour ||
-           sheenRoughness || specular || specularColour || coatRoughness;
+           sheenRoughness || specular || specularColour || coatRoughness || scatter || scatterDistance;
 }
 
 glm::vec3 linearFromSrgb(glm::vec3 colour) {
@@ -129,6 +130,8 @@ Patch Patch::complete(const Surface& s) {
     differs(p.specular, s.specular, neutral.specular);
     differs(p.specularColour, s.specularColour, neutral.specularColour);
     differs(p.coatRoughness, s.coatRoughness, neutral.coatRoughness);
+    differs(p.scatter, s.scatter, neutral.scatter);
+    differs(p.scatterDistance, s.scatterDistance, neutral.scatterDistance);
     return p;
 }
 
@@ -177,6 +180,8 @@ Surface Patch::apply(Surface s) const {
     set(s.specular, specular);
     set(s.specularColour, specularColour);
     set(s.coatRoughness, coatRoughness);
+    set(s.scatter, scatter);
+    set(s.scatterDistance, scatterDistance);
     validate(s);
     return s;
 }
@@ -221,11 +226,46 @@ void Library::validateAll() const {
 struct Policy::Prepared {
     const Surface& surface;
     int albedo, normal, orm;
-    bool rebind(const render::Material& slot) const {
+    bool rebind(const render::Material& slot, const Extra& extension) const {
         return albedo != slot.albedo || normal != slot.normal || orm != slot.orm ||
-               surface.doubleSided != slot.doubleSided;
+               surface.doubleSided != slot.doubleSided || dressed(slot, extension).lobes.maps() != slot.lobes.maps();
+    }
+    struct Dressed {
+        render::MaterialLobes lobes;
+        std::array<int, 3> coatMaps;
+        float coatNormalScale;
+        int scatterMap;
+    };
+    // The lobes the slot gets, and the maps to keep for an undo.
+    Dressed dressed(const render::Material& slot, const Extra& extension) const {
+        // The brush is the stock anisotropy in Material detail, drawn the same with and
+        // without Quality::lobes. glTF anisotropy (strength, rotation and direction map) stays
+        // in Material::lobes unless the brush replaces all three.
+        const auto& gltf = slot.lobes;
+        Dressed next{lobes(surface), extension.coatMaps, extension.coatNormalScale, extension.scatterMap};
+        if (!(surface.anisotropy > 0)) {
+            next.lobes.anisotropy = gltf.anisotropy;
+            next.lobes.anisotropyRotation = gltf.anisotropyRotation;
+            next.lobes.anisotropyMap = gltf.anisotropyMap;
+        }
+        if (gltf.coatRoughness >= 0) {
+            next.coatMaps = {gltf.coatMap, gltf.coatRoughnessMap, gltf.coatNormalMap};
+            next.coatNormalScale = gltf.coatNormalScale;
+        }
+        if (surface.coatRoughness >= 0) {
+            next.lobes.coatMap = next.coatMaps[0];
+            next.lobes.coatRoughnessMap = next.coatMaps[1];
+            next.lobes.coatNormalMap = next.coatMaps[2];
+            next.lobes.coatNormalScale = next.coatNormalScale;
+        }
+        if (gltf.scatter > 0)
+            next.scatterMap = gltf.scatterMap;
+        if (surface.scatter > 0)
+            next.lobes.scatterMap = next.scatterMap;
+        return next;
     }
     void commit(render::Material& slot, Extra& extension) const {
+        const auto next = dressed(slot, extension);
         slot.base = surface.base;
         slot.emissive = surface.emissive;
         slot.roughness = surface.roughness;
@@ -238,36 +278,16 @@ struct Policy::Prepared {
         slot.albedo = albedo;
         slot.normal = normal;
         slot.orm = orm;
-        // The brush is the stock anisotropy in Material detail, drawn the same with and
-        // without Quality::lobes. glTF anisotropy (strength, rotation and direction map) stays
-        // in Material::lobes unless the brush replaces all three.
-        const auto gltf = slot.lobes;
-        slot.lobes = lobes(surface);
-        if (!(surface.anisotropy > 0)) {
-            slot.lobes.anisotropy = gltf.anisotropy;
-            slot.lobes.anisotropyRotation = gltf.anisotropyRotation;
-            slot.lobes.anisotropyMap = gltf.anisotropyMap;
-        }
-        auto coatMaps = extension.coatMaps;
-        auto coatNormalScale = extension.coatNormalScale;
-        if (gltf.coatRoughness >= 0) {
-            coatMaps = {gltf.coatMap, gltf.coatRoughnessMap, gltf.coatNormalMap};
-            coatNormalScale = gltf.coatNormalScale;
-        }
-        if (surface.coatRoughness >= 0) {
-            slot.lobes.coatMap = coatMaps[0];
-            slot.lobes.coatRoughnessMap = coatMaps[1];
-            slot.lobes.coatNormalMap = coatMaps[2];
-            slot.lobes.coatNormalScale = coatNormalScale;
-        }
+        slot.lobes = next.lobes;
         extension = {surface.anisotropy * glm::vec2(std::cos(surface.rotation), std::sin(surface.rotation)),
                      surface.anisotropy,
                      surface.rotation,
                      surface.cutoff,
                      surface.unlit,
                      surface.alpha == Alpha::mask,
-                     coatMaps,
-                     coatNormalScale};
+                     next.coatMaps,
+                     next.coatNormalScale,
+                     next.scatterMap};
     }
 };
 
@@ -322,6 +342,8 @@ Surface Policy::read(size_t slot) const {
     value.specular = l.specular;
     value.specularColour = l.specularColour;
     value.coatRoughness = l.coatRoughness;
+    value.scatter = l.scatter;
+    value.scatterDistance = l.scatterDistance;
     return value;
 }
 
@@ -329,7 +351,7 @@ void Policy::checkBindings() const {
     checkTopology();
     for (size_t i = 0; i < extra.size(); ++i) {
         const auto value = read(i);
-        if (prepare(value).rebind(source.materials[i]))
+        if (prepare(value).rebind(source.materials[i], extra[i]))
             throw std::invalid_argument("Invalid texture assignment");
     }
 }
@@ -338,7 +360,7 @@ bool Policy::apply(size_t slot, const Surface& value, bool permitRebind) {
     checkTopology();
     auto& target = source.materials.at(slot);
     const auto binding = prepare(value);
-    const auto changed = binding.rebind(target);
+    const auto changed = binding.rebind(target, extra[slot]);
     if (changed && !permitRebind)
         throw std::invalid_argument("This host locks texture and sidedness bindings");
     binding.commit(target, extra[slot]);
@@ -353,7 +375,7 @@ bool Policy::apply(std::span<const Surface> values, bool permitRebind) {
     bindings.reserve(values.size());
     bool changed = false;
     for (size_t i = 0; i < values.size(); ++i)
-        changed |= bindings.emplace_back(prepare(values[i])).rebind(source.materials[i]);
+        changed |= bindings.emplace_back(prepare(values[i])).rebind(source.materials[i], extra[i]);
     if (changed && !permitRebind)
         throw std::invalid_argument("This host locks texture and sidedness bindings");
     for (size_t i = 0; i < values.size(); ++i)

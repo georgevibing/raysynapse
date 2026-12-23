@@ -471,6 +471,16 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   assert(cmakeText.includes(lastMaterial));
   if (!cmakeText.includes('engine_stage_diffuse_grid(game)'))
     cmakeText = cmakeText.replace(lastMaterial, lastMaterial + '\nengine_stage_diffuse_grid(game)');
+  // The lines that docs/skin.md adds to a starter game, for the skin recipe.
+  const guide = readFileSync(join(root, 'docs/skin.md'), 'utf8');
+  const insert = (text, before, added) => {
+    assert(guide.includes(`\`${added}\` after \`${before}\``), `docs/skin.md no longer adds ${added}`);
+    assert(text.includes(before));
+    return text.replace(before, `${before}\n${added}`);
+  };
+  cmakeText = insert(cmakeText, 'engine_stage_lobes(game)', 'engine_stage_scatter(game)');
+  const rasterPath = join(project, 'raster.hpp');
+  writeFileSync(rasterPath, insert(readFileSync(rasterPath, 'utf8'), 'q.lobes = lobes;', 'q.scatterBlur = lobes;'), 'utf8');
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
   // Build one starter driver whose active recipe is selected at runtime so all 27
@@ -677,6 +687,16 @@ class RecipeHarness final : public host::Game {
             if (paint->coat != 1.f || !(paint->lobes.coatRoughness >= 0.f)) throw std::runtime_error("The paint has no coat of its own");
             showCoats(pipeline, tierControls, *world, config, sky);
             if (!pipeline->hasLobes()) throw std::runtime_error("The coat draws without its own finish");
+        } else if (mode == "skin" && !didOneShot) {
+            didOneShot = true;
+            const auto names = world->materials(player);
+            if (names.empty() || !makeSkin(*world, player, names.front().name)) throw std::runtime_error("No face to make skin");
+            const auto& skin = world->stage.material(player.model, names.front().name)->lobes;
+            if (!(skin.scatter > 0.f) || skin.scatterMap < 0 || !(skin.thickness > 0.f)) throw std::runtime_error("The skin has no thickness");
+            showSkin(pipeline, tierControls, *world, config, sky);
+            if (!pipeline->hasLobes()) throw std::runtime_error("The skin draws as a plain surface");
+        } else if (mode == "skin" && tick == 6) {
+            if (pipeline->scatterMode() != gpu::ScatterMode::blur) throw std::runtime_error("The guide's three lines do not spread the light");
         } else if (mode == "custom-surface-shader") {
             auto q = quality();
             enablePulseShader(q, *world, player, time, 1.5f);

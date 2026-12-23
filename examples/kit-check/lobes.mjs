@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
+import { scatter } from './scatter.mjs';
 
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
   'row-cascades', 'row-maps', 'row-exposure-dim', 'row-exposure-bright', 'row-hdr', 'row-resized'];
@@ -718,6 +719,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...ground(read, ref, references));
   lines.push(...skin(read, ref));
   lines.push(...aoLobes(read));
+  lines.push(...scatter(read, ref, dir, references));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;

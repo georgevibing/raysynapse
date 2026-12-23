@@ -25,7 +25,9 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     float cosine=dot(s.n,direction);
 #ifdef LOBES
     // A coat with its own normal can face a lamp that the bumps below it do not.
-    if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0)) return 0;
+    // A scattering surface takes light past its shadow edge, and through a thin body from behind.
+    if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0) &&
+       !(s.lobe.scatter>0 && (s.lobe.depth>0 || cosine>-s.lobe.spread.x))) return 0;
     cosine=max(0.,cosine);
 #else
     if(cosine<=0) return 0;
@@ -72,6 +74,22 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     // extend that observation to lights on the other side of the object.
     if(contact>0.) weight*=1.-contact*smoothstep(.5,.95,dot(direction,reflect(-view,mirrorNormal(s))));
 #endif
+#ifdef LOBES
+    float3 lit=litSurface(s,a,view,direction);
+    // Light through a thin body has a shadow of its own, on the far side.
+    float3 back=scatterBack;
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+    [branch] if(holds(PART_LAMP_PAGES) && !simple && any(back>0)) {
+        float3 at=position, facing=geometricNormal;
+        scatterFar(s.lobe,direction,at,facing);
+        back*=pageVisibility(id,at,facing,direction,true,frame.reserved[3].z>0 && lightSet[offset+14]!=0u,at-position-delta);
+    }
+#endif
+    back*=power.xyz*weight;
+    float3 receiver=position;
+    scatterReceiver(s.lobe,direction,position,geometricNormal);
+    receiver=position-receiver-delta;
+#endif
 #ifdef SHADOW_PAGES
 #ifdef SAMPLE_CUTOUTS
     // Opacity, cone and shadow must refer to the same covered site.
@@ -80,7 +98,11 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #elif !defined(BARE_CAMERA)
     if(holds(PART_LAMP_PAGES) && !simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
+#ifdef LOBES
+        weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,receiver);
+#else
         weight*=pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta);
+#endif
     }
 #endif
 #elif defined(RAY)
@@ -96,7 +118,14 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
         weight*=visibility(origin,unit(ray),length(ray));
     }
 #endif
+#ifdef LOBES
+#ifdef SCATTER
+    scatterLamps+=power.xyz*weight*scatterLit;
+#endif
+    return power.xyz*weight*lit+back;
+#else
     return power.xyz*weight*litSurface(s,a,view,direction);
+#endif
 }
 
 float3 localLights(Surface s,Instance a,float3 view,float3 position,float3 narrowOffset,float3 eye,

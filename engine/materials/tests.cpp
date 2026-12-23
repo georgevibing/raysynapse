@@ -131,6 +131,32 @@ void lobePolicy() {
             "An undo brings the coat's maps back");
     rejects([&] { (void)Patch{.coatRoughness = 1.1f}.apply(); });
     rejects([&] { (void)Patch{.coatRoughness = -.5f}.apply(); });
+
+    // Skin keeps its map in the same way, and cannot be glass too.
+    auto face = studio();
+    face.materials[0].lobes.scatter = 1;
+    face.materials[0].lobes.scatterMap = 0;
+    Policy flesh(face);
+    auto skin = flesh.read(0);
+    require(skin.scatter == 1 && skin.scatterDistance == glm::vec3(.001f), "Skin reads back");
+    skin.scatterDistance = {.0037f, .0014f, .0007f};
+    skin.thickness = .004f;
+    flesh.apply(0, skin);
+    require(face.materials[0].lobes.scatterMap == 0 && face.materials[0].lobes.scatterDistance == skin.scatterDistance &&
+                face.materials[0].lobes.thickness == .004f && flesh.read(0) == skin,
+            "An edit keeps the skin's map");
+    auto stone = skin;
+    stone.scatter = 0;
+    rejects([&] { flesh.apply(0, stone, false); });
+    require(face.materials[0].lobes.scatterMap == 0 && flesh.read(0) == skin, "A host with fixed maps keeps the skin");
+    require(flesh.apply(0, stone), "A map that goes away is reported");
+    require(face.materials[0].lobes.scatterMap == -1, "A surface that does not scatter has no scatter map");
+    require(flesh.apply(0, skin) && !flesh.apply(0, skin), "So is one that comes back");
+    require(face.materials[0].lobes.scatterMap == 0, "An undo brings the skin's map back");
+    skin.transmission = .5f;
+    rejects([&] { flesh.apply(0, skin); });
+    rejects([&] { (void)Patch{.scatter = 1.1f}.apply(); });
+    rejects([&] { (void)Patch{.scatterDistance = glm::vec3(0)}.apply(); });
 }
 
 void author() {
@@ -336,6 +362,7 @@ void lobeFields(const Scope& scope) {
     cloth.sheenRoughness = .5f;
     cloth.coatRoughness = .1f;
     glass.define("Velvet", cloth, "Window");
+    glass.define("Skin", Patch{.scatter = .9f, .scatterDistance = glm::vec3(.0037f, .0014f, .0007f)});
     Patch reset; // A child returns attenuation to infinite with 0 in JSON.
     reset.attenuationDistance = std::numeric_limits<float>::infinity();
     glass.define("Clear", reset, "Window");
@@ -348,6 +375,9 @@ void lobeFields(const Scope& scope) {
                 velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f &&
                 velvet.coatRoughness == .1f && decoded.resolve("Window").coatRoughness == -1,
             "Lobe inheritance");
+    const auto skin = decoded.resolve("Skin");
+    require(skin.scatter == .9f && skin.scatterDistance == glm::vec3(.0037f, .0014f, .0007f) && velvet.scatter == 0,
+            "Skin in a library");
     require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
     const auto asV1 = [](std::string text) {
         auto doc = Json::parse(text);

@@ -124,6 +124,7 @@ void checkForwardLobes(const render::Scene& scene) {
                             : l.ior != 1.5f                                            ? "ior"
                             : l.sheenColour != glm::vec3(0)                            ? "sheenColour"
                             : l.specular != 1 || l.specularColour != glm::vec3(1)      ? "specular"
+                            : l.scatter > 0                                            ? "scatter"
                                                                                        : nullptr;
         const auto maps = l.maps();
         for (size_t i = 0; i < maps.size() && !field; ++i)
@@ -401,7 +402,7 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
     if (spareRaster)
         charge(*spareRaster, spareRaster->sceneSamples != activeRaster.sceneSamples,
                spareRaster->shadowResolution != activeRaster.shadowResolution);
-    if (reconstruction || !planes.empty())
+    if (reconstruction || !planes.empty() || preparedOptions.active[unsigned(detail::Option::Quality_scatterBlur)])
         chargeViewStorage(out);
     if (activeViews.screenReflections)
         out.window += detail::reflectionBytes(width, height);
@@ -1147,6 +1148,8 @@ void validateQuality(const Quality& quality) {
             throw std::invalid_argument("Quality::lobes needs one of the 16 host shader slots. Use at most 15 "
                                         "host shaders");
     }
+    if (quality.scatterBlur && !quality.lobes)
+        throw std::invalid_argument("Quality::scatterBlur requires Quality::lobes");
     if (quality.shadowResolution < 32 || quality.shadowResolution > 8192)
         throw std::invalid_argument("Light map resolution must be 32 to 8192");
 }

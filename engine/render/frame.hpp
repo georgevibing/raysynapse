@@ -64,5 +64,7 @@ template <size_t Layers = 0> struct FramePacket {
     std::vector<unsigned> opaque, transparent;
     // Scene::draws with the triangles DrawStyle chose for this frame. Empty when every draw keeps its own.
     std::vector<Draw> ranges;
+    // The different scatterDistance values of this frame's scattering materials, for the blur.
+    std::vector<glm::vec3> scatter;
 };
 } // namespace engine::render

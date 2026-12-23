@@ -33,6 +33,7 @@ export interface NativeRenderer {
   animated(model: number): boolean;
   shareClips(model: number, library: number, scale: number): boolean;
   fitBodyShade(model: number, most: number): boolean;
+  bakeThickness(model: number, material: string, most: number, size: number): boolean;
   reshape(model: number, first: number, count: number, positions: number, normals: number): boolean;
   setTexture(model: number, material: string, map: number, width: number, height: number, pixels: number): boolean;
   bounds(model: number, clip: number, seconds: number): number;
@@ -66,6 +67,7 @@ export interface NativeRenderer {
   project(x: number, y: number, z: number): number;
   state(name: string): number;
   diffuseTechnique(): string;
+  scatterMode(): string;
   diffuseLimited(): boolean;
   diffuseBytes(): number;
   occlusionTraced(): boolean;

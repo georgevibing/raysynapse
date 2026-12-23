@@ -27,6 +27,55 @@
 
 **Left to check.** Chrome on Windows and a phone.
 
+## Spread light under skin
+
+23 December 2026 · Shading P4.2, stage 2 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** A face gets soft, reddish shadow edges and ears that glow with a lamp behind them. The same fields draw wax and marble. In the same five pictures it is closer to Blender Cycles than Unreal Engine 5.9 is. A default material draws as before.
+
+**Try it.** The [skin recipe](recipes/skin.md), the [guide](skin.md), or `kit-check <new folder> --scatter` for the test panels.
+
+**Against Cycles.** `examples/kit-check/reference` draws the same meshes, sun and camera in the renderer, in Cycles 5.1 and in Unreal 5.9 with its Substrate subsurface profile, the blur at full size and its older shadow maps. With virtual shadow maps, the default of a new project, Unreal's skin let no light through. Mean error over the bodies in steps of 255 after the same tone curve, and in brackets how much of it is too bright or too dark.
+
+| Picture | Blur | Softer edge | Unreal | No scattering |
+|---|---:|---:|---:|---:|
+| Edges of shadows on a slab | 4.54 (−0.8) | 21.42 | 7.98 (−5.1) | 21.09 |
+| Spheres of light skin, dark skin and marble | 6.15 (−3.7) | 9.98 | 9.88 (−6.9) | 15.27 |
+| A scanned head | 4.85 (+0.4) | 8.46 | 9.27 (−4.8) | 9.26 |
+| Bowls 2, 4 and 8 mm thick, lit from behind | 17.29 (+0.9) | 17.36 | 56.51 (−31.5) | 146.43 |
+| An ear with the sun behind it | 9.33 (−5.2) | 11.07 | 26.65 (−25.7) | 17.31 |
+
+The limit was an error no larger than Unreal's on each row. The first four use distances of 3.7, 1.4 and 0.7 mm, about three times those of skin, so the glow covers enough pixels to measure. The ear uses 1.1, 0.4 and 0.2 mm and a baked thickness.
+
+**Checks on both backends.** `kit-check --scatter`, part of `--lobes`, compares 12 panels with CPU copies in double precision. At one and four samples, with the single sun map, cascades, shadow pages, a lamp and a spotlight with a shadow, in render targets, after a resize and after a scene edit, behind glass, in fog and at 67%. The table gives the largest value of any of these at full size.
+
+| Check | Limit | Direct3D 12 | WebGPU |
+|---|---:|---:|---:|
+| Evenly lit skin, mean difference in steps of 255 | 0.5 | 0.46 | 0.46 |
+| Skin with a step of light across it, mean | 1 | 0.83 | 0.77 |
+| Light added or lost by the blur on any panel | 2% | passes | passes |
+| Light on dark skin 25 cm behind a lit strip, mean and worst | 0.5, 2 | 0.00, under 2 | 0.00, under 2 |
+| Thin parts lit from behind, with a map, and behind a board, mean | 0.5 | 0.33, 0.00 | 0.33, 0.00 |
+| Share of the blur that comes through fog, against 0.670 | ±5% | 0.681 | 0.682 |
+
+Four controls fail as they should: no blur, a glow half as wide again, a map with its channels swapped and an unshaded panel.
+
+**What failed first.**
+
+- **Light on the wrong face.** The smaller copies of the light mixed a lit edge with a dark surface behind it, 6 steps of 255 there. A cell that would mix two surfaces far apart now stays empty.
+- **Thin parts that shaded themselves.** A thickness map thinner than its mesh left the shadow point inside, 53 steps. The point ignores the map now.
+- **Dark holes in the ear.** One in six pixels of the ear was black. Folds that face the lamp are shaded by the ear itself, and the shadow point landed behind the next fold. Light from behind now has a lookup of its own, further towards the lamp. A processor study of 12 rules on the ear and on the rims of the bowls picked the distance. The first pick left black crescents on the rims.
+- **A division by zero.** With the blur on, a surface that faced away from the lamp looked up its shadow at an undefined point. It went unseen until the ear test, since such a surface is dark anyway.
+- **What a code review found.** A read of the whole change by a second model listed 15 points. 14 were real and are fixed, each with a check where one could fail. After a scene edit on Direct3D the blur read the wrong images, 22,000 pixels of the test. A spotlight shaded thin parts by themselves, up to 107 steps. The blur did not count against the memory of render targets. The baker never ended with texture coordinates far from zero, and measured parts of different scale wrongly. A model in centimetres got a hundredth of its thickness.
+- **Copies that did not line up.** A picture whose size does not halve evenly shifted each smaller copy of the light. With padded images the error fell from 5.04 to 4.54 on the edges and from 5.24 to 4.85 on the head.
+- **A comparison that flattered nobody.** The first Cycles picture sent light straight into the skin, too deep. A rough surface with a high index lets it in evenly.
+
+**Known limits.** At the outline of skin in front of skin with four samples, a pixel mixes the light of both before the blur. No panel shows it. Beyond two or three distances a deep shadow is slightly darker than in Cycles. Without antialiasing three pixels between the lips of the scan stay black. The softer edge does nothing for a shadow that falls on a flat surface.
+
+**One browser run stopped.** Chrome lost its graphics process in an older fog step while another program and a second check used the same card. Alone, the whole run passed.
+
+**Open.** Motion, cost, shaded creases and the review beside Unreal belong to stage 5. The MacBook Air has not run this.
+
 ## Skip the shadow filter in plain light and shade: tried and dropped
 
 23 December 2026 · rendering P1.1 · Soft page filter · MacBook Air M5, Chromium WebGPU · measured in a patched page, no change under `engine/`

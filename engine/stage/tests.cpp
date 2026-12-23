@@ -1,6 +1,8 @@
 // Stage contracts on the CPU. Pass one valid rig pack for the animated cases.
 #include "stage.hpp"
 #include "../animation/graph.hpp"
+#include "../render/mesh.hpp"
+#include "../render/primitives.hpp"
 
 #include <array>
 #include <bit>
@@ -301,6 +303,81 @@ void lobeMaps() {
         refused = std::string(e.what()).find("MaterialLobes") != std::string::npos;
     }
     check(refused, "A lobe map outside the mesh's textures is refused by name");
+}
+
+// The thickness of a model is measured in its own units, across its parts and in the resting pose.
+void thickness(std::span<const std::byte> rig) {
+    stage::Stage stage;
+    render::MeshBuilder b;
+    const auto skin = b.material({.name = "skin", .lobes = {.scatter = 1, .scatterDistance = {.002f, .001f, .001f}}});
+    const auto stone = b.material({.name = "stone"});
+    // The wide faces of a box, on one half of the map.
+    const auto half = [](float thick, float side) {
+        auto box = render::box(.2f, .2f, thick);
+        std::vector<std::uint32_t> wide;
+        for (std::size_t i = 0; i < box.indices.size(); i += 3)
+            if (std::abs(box.vertices[box.indices[i]].normal.z) > .5f)
+                wide.insert(wide.end(), box.indices.begin() + std::ptrdiff_t(i), box.indices.begin() + std::ptrdiff_t(i) + 3);
+        box.indices = std::move(wide);
+        for (auto& v : box.vertices)
+            v.uv.x = (v.uv.x + side) * .5f;
+        return box;
+    };
+    // A slab 10 mm thick in two halves. The second is a thinner box, stretched to fit.
+    b.mesh(b.geometry(half(.01f, 0)), skin, glm::translate(glm::mat4(1), glm::vec3(-.1f, 0, 0)));
+    b.mesh(b.geometry(half(.005f, 1)), skin,
+           glm::translate(glm::mat4(1), glm::vec3(.1f, 0, 0)) * glm::scale(glm::mat4(1), glm::vec3(1, 1, 2)));
+    b.mesh(b.geometry(render::box(1, 1, 1)), stone, glm::translate(glm::mat4(1), glm::vec3(0, 0, 3)));
+    const auto slab = stage.load(b.finish(), "slab");
+    check(stage.bakeThickness(slab, "skin", 0, 32), "Bake a slab");
+    const auto& lobes = stage.material(slab, "skin")->lobes;
+    check(std::abs(lobes.thickness - .04f) < 1e-6f && lobes.scatterMap >= 0, "Twenty times the widest distance counts");
+    const auto& map = stage.scene().textures[std::size_t(lobes.scatterMap)];
+    int found = 0;
+    for (std::size_t i = 0; i < map.bytes.size(); i += 4)
+        found += std::abs(int(map.bytes[i + 1]) - 64) <= 1; // 10 of 40 mm.
+    check(map.width == 32 && found > 32 * 32 * 3 / 8, "The first half of the slab is 10 mm thick");
+    // A shader scales by the cube root of what a part is stretched by.
+    found = 0;
+    for (std::size_t i = 0; i < map.bytes.size(); i += 4)
+        found += std::abs(float(map.bytes[i + 1]) * std::cbrt(2.f) - 64) <= 1.5f;
+    check(found > 32 * 32 * 3 / 8, "So is the stretched one, as its shader sees it");
+    // The same slab in centimetres, under a node that shrinks it.
+    render::MeshBuilder small;
+    const auto wax = small.material({.name = "wax", .lobes = {.scatter = 1, .scatterDistance = {.002f, .001f, .001f}}});
+    auto wide = half(.01f, 0);
+    for (auto& v : wide.vertices)
+        v.position *= 100;
+    small.mesh(small.geometry(wide), wax, glm::scale(glm::mat4(1), glm::vec3(.01f)));
+    const auto candle = stage.load(small.finish(), "candle");
+    check(stage.bakeThickness(candle, "wax", 0, 32), "Bake a model in centimetres");
+    const auto& waxed = stage.material(candle, "wax")->lobes;
+    const auto& tens = stage.scene().textures[std::size_t(waxed.scatterMap)];
+    found = 0;
+    for (std::size_t i = 0; i < tens.bytes.size(); i += 4)
+        found += std::abs(int(tens.bytes[i + 1]) - 64) <= 1;
+    check(std::abs(waxed.thickness - 4) < 1e-4f && found > 32 * 32 * 3 / 8, "Its thickness is 40 mm in its own units");
+    const auto kept = waxed;
+    bool deep = false;
+    try {
+        (void)stage.bakeThickness(candle, "wax", 11, 32); // 1100 units of the mesh.
+    } catch (const std::invalid_argument&) {
+        deep = true;
+    }
+    check(deep && stage.material(candle, "wax")->lobes == kept, "A thickness that no material may hold changes nothing");
+    bool refused = false;
+    try {
+        (void)stage.bakeThickness(slab, "stone");
+    } catch (const std::invalid_argument& error) {
+        refused = std::string_view(error.what()).contains("stone");
+    }
+    check(refused && stage.material(slab, "stone")->lobes.scatterMap == -1, "Stone lets no light through");
+    check(!stage.bakeThickness(slab, "glass") && !stage.bakeThickness({99, 0}, "skin"), "An unknown material or model is reported");
+    const auto ribbon = stage.load(rig, "ribbon");
+    auto& cloth = stage.materials(ribbon).front();
+    cloth.lobes.scatter = 1;
+    check(stage.bakeThickness(ribbon, std::string(cloth.name), .1f, 16) && cloth.lobes.scatterMap >= 0 && cloth.lobes.thickness == .1f,
+          "An animated model is measured at rest");
 }
 
 void budgets() {
@@ -793,6 +870,20 @@ void costumes(const std::vector<std::byte>& rig) {
               stage.material(plank, "part0")->normal >= 0,
           "A normal map is a linear image");
     (void)view.frame();
+    // Skin takes its thickness the same way, once the material scatters light.
+    bool early = false;
+    try {
+        (void)stage.retexture(plank, "part1", image(4, render::Format::rgba8), stage::Map::scatter);
+    } catch (const std::invalid_argument& error) {
+        early = std::string_view(error.what()).contains("part1");
+    }
+    auto& skin = stage.material(plank, "part1")->lobes;
+    check(early && skin.scatterMap == -1, "A scatter map needs a material that scatters");
+    skin.scatter = 1;
+    check(stage.retexture(plank, "part1", image(4, render::Format::rgba8), stage::Map::scatter) && skin.scatterMap >= 0 &&
+              skin.scatterMap != stage.material(plank, "part1")->albedo,
+          "Skin takes a scatter map");
+    (void)view.frame();
 
     // Refusals change nothing.
     const auto counted = stage.stats().textureBytes;
@@ -829,7 +920,7 @@ void costumes(const std::vector<std::byte>& rig) {
     check(stage.unload(plank) && stage.unload(ribbon), "Unload both");
     check(view.frame().empty() && stage.stats().textureBytes == 0, "Unloading returns the textures");
     const auto again = stage.load(strip(2, 1, 4, 0), "plank");
-    check(stage.retexture(again, "part0", image(8)) && scene.textures.size() <= textures + 4,
+    check(stage.retexture(again, "part0", image(8)) && scene.textures.size() <= textures + 5,
           "Returned textures are used again");
     (void)stage.spawn(again);
     (void)view.frame();
@@ -1404,6 +1495,7 @@ int main(int argc, char** argv) {
         owners();
         statics();
         lobeMaps();
+        thickness(rig);
         budgets();
         gpuTextureBudget();
         editBudget();

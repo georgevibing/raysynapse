@@ -9,6 +9,7 @@ export interface Packed { readonly format: number; readonly blocks: readonly str
 export const addresses = {
   base: () => new URL('./shaders/base.json', import.meta.url),
   lobes: () => new URL('./shaders/lobes.json', import.meta.url),
+  scatter: () => new URL('./shaders/scatter.json', import.meta.url),
   reflections: () => new URL('./shaders/reflections.json', import.meta.url),
   fog: () => new URL('./shaders/fog.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
@@ -21,6 +22,7 @@ export const addresses = {
   joint: () => new URL('./shaders/joint.json', import.meta.url),
   'grid-base': () => new URL('./shaders/grid-base.json', import.meta.url),
   'grid-lobes': () => new URL('./shaders/grid-lobes.json', import.meta.url),
+  'grid-scatter': () => new URL('./shaders/grid-scatter.json', import.meta.url),
   'grid-occlusion': () => new URL('./shaders/grid-occlusion.json', import.meta.url),
   'grid-filters': () => new URL('./shaders/grid-filters.json', import.meta.url),
   'grid-refinement': () => new URL('./shaders/grid-refinement.json', import.meta.url),
@@ -34,7 +36,7 @@ export type Group = keyof typeof addresses;
 export function groupsFor(quality: Quality): Group[] {
   const groups: Group[] = ['base'];
   const cameras: [boolean, Group][] = [
-    [quality.lobes, 'lobes'], [quality.ambientOcclusion, 'occlusion'], [quality.pageFilter !== 'soft', 'filters'],
+    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [quality.pageFilter !== 'soft', 'filters'],
     [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'],
   ];
   for (const [on, group] of cameras) if (on) groups.push(group);

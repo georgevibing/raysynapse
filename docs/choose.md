@@ -34,6 +34,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Glass, sheen, anisotropy and clear coat follow the model** on Medium and High. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
+### [Skin](skin.md)
+
+**Skin is a material choice.** Set `lobes.scatter` on the material of a face and it draws with a softer shadow edge on Medium and High. To spread its light in the picture too, add `engine_stage_scatter(game)` after `engine_stage_lobes(game)` in CMakeLists.txt. In `raster.hpp`, write `q.scatterBlur = lobes;` after `q.lobes = lobes;` in `prepared`. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
+
 ### [Moving a surface](shaders.md)
 
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.

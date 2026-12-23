@@ -297,7 +297,7 @@ struct CoatCheck {
                 glm::dvec3 c = lobes.coatRoughness >= 0 ? smooth : n;
                 if (mapped && fault != CoatFault::even) {
                     const auto at = [&](std::size_t k) { return texel(maps[k].bands[band < .5 ? 0 : 1]); };
-                    std::array<glm::vec4, 9> texels;
+                    std::array<glm::vec4, render::MaterialLobes::mapCount> texels;
                     texels.fill(glm::vec4(1));
                     texels[3] = {1, .5f, 1, 1};
                     texels[7] = glm::vec4(at(1), 1);

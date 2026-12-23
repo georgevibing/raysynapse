@@ -122,6 +122,13 @@ export interface Quality {
    */
   lobes: boolean;
   /**
+   * Reserve the blur of light under surfaces with `MaterialLobes.scatter`, for
+   * `Effects.scatterBlur`. Requires lobes and engine_stage_scatter. A view that draws such a surface
+   * takes 33 bytes a pixel, or 69 with four sceneSamples.
+   * @defaultValue false
+   */
+  scatterBlur: boolean;
+  /**
    * Reserve ambient occlusion for `Effects.ambientOcclusion`: readable camera depth, its compute
    * programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel
    * (`Pipeline.lightPoints`). Requires photometric raster and engine_stage_ambient_occlusion.
@@ -319,6 +326,11 @@ export interface Effects {
    * @defaultValue false
    */
   disableLobes: boolean;
+  /**
+   * Blur the light under scattering surfaces where `Quality.scatterBlur` reserved it.
+   * @defaultValue true
+   */
+  scatterBlur: boolean;
   /** @defaultValue 'off' */
   diffuseLight: DiffuseLight;
   /**
@@ -878,6 +890,18 @@ export interface MaterialLobes {
   coatRoughness: number;
   /** @defaultValue 1 */
   coatNormalScale: number;
+  /**
+   * Light that enters and leaves beside the point where it came in, as in skin, wax and marble.
+   * scatter is the share of the diffuse light that does so, 0-1. scatterDistance is how far red,
+   * green and blue spread, in metres: half of the light leaves within one and a half times that.
+   * With thickness above zero, light behind the surface also shines through it, less the thicker it
+   * is.
+   * @defaultValue 0
+   */
+  scatter: number;
+  /** @defaultValue [0.001, 0.001, 0.001] */
+  get scatterDistance(): Vector3Tuple;
+  set scatterDistance(value: Vec3);
 }
 
 /**
@@ -1268,6 +1292,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['fixedMaterials', 'bool'],
     ['outputPass', 'bool'],
     ['lobes', 'bool'],
+    ['scatterBlur', 'bool'],
     ['ambientOcclusion', 'bool'],
     ['fogTile', 'u32'],
     ['fogSlices', 'u32'],
@@ -1311,6 +1336,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['screenReflections', 'struct', 'ScreenReflections'],
     ['indirectGrid', 'u32'],
     ['disableLobes', 'bool'],
+    ['scatterBlur', 'bool'],
     ['diffuseLight', 'enum', 'DiffuseLight'],
     ['lightPoints', 'enum', 'LightPoints'],
     ['diffuseSamples', 'u32'],
@@ -1459,6 +1485,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['anisotropyRotation', 'f32'],
     ['coatRoughness', 'f32'],
     ['coatNormalScale', 'f32'],
+    ['scatter', 'f32'],
+    ['scatterDistance', 'vec3'],
   ]],
   ['Budget', [
     ['vertexBytes', 'u64'],

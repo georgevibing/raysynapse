@@ -71,7 +71,7 @@ export const MODULES = Object.freeze([
     id: 'render',
     title: 'Render Core, Camera, Materials and Textures',
     target: 'engine::render',
-    include: '#include <engine/render/camera.hpp> // + scene.hpp, material.hpp, frame.hpp, texture-format.hpp, mesh.hpp',
+    include: '#include <engine/render/camera.hpp> // + scene.hpp, material.hpp, frame.hpp, texture-format.hpp, mesh.hpp, thickness.hpp',
     summary: 'Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast.',
     headers: [
       'engine/render/camera.hpp',
@@ -80,6 +80,7 @@ export const MODULES = Object.freeze([
       'engine/render/scene.hpp',
       'engine/render/texture-format.hpp',
       'engine/render/mesh.hpp',
+      'engine/render/thickness.hpp',
     ],
     skipSymbols: new Set(['Instance', 'CutPolicy', 'FrameView', 'ShadowView', 'FramePacket', 'checkPoser', 'Deformation']),
     note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.',
@@ -142,7 +143,7 @@ export const MODULES = Object.freeze([
   },
 ]);
 
-const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail']);
+const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail']);
 
 function cleanSpaces(text) {
   return text

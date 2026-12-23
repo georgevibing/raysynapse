@@ -28,9 +28,9 @@ export interface SpawnOptions {
   /** Clip to start with. */
   readonly play?: string | number;
 }
-/** Which picture of a material: its colour, its normal map, or occlusion, roughness and metal in red, green and blue. */
-export type TextureSlot = 'colour' | 'normal' | 'surface';
-const slots: readonly TextureSlot[] = ['colour', 'normal', 'surface'];
+/** Which picture of a material: its colour, its normal map, occlusion, roughness and metal in red, green and blue, or what light does below its skin: scatter in red and thickness in green. */
+export type TextureSlot = 'colour' | 'normal' | 'surface' | 'scatter';
+const slots: readonly TextureSlot[] = ['colour', 'normal', 'surface', 'scatter'];
 
 /** A loaded model. Every copy made with {@link Renderer.spawn} shares its shape, materials and clips. */
 export class Model {
@@ -77,6 +77,17 @@ export class Model {
     const { width, height, data } = await readImage(image, slot === 'colour');
     const { native, touch } = this.#owner._inside;
     native.lend([data], (at) => native.run('setTexture', this._id, material, map, width, height, at!));
+    touch();
+  }
+  /**
+   * Let light through the thin parts of a material that scatters light, such as the ears of a face. Set
+   * `lobes.scatter` first. `most` is the thickest that counts, in metres, and `size` the pixels of the map.
+   * Takes about a second, so call it while the scene loads. Its texture coordinates must not overlap.
+   */
+  bakeThickness(material: string, { most = 0, size = 256 }: { most?: number; size?: number } = {}): void {
+    this.material(material);
+    const { native, touch } = this.#owner._inside;
+    native.run('bakeThickness', this._id, material, most, size);
     touch();
   }
   /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */

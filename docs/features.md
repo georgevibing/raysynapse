@@ -41,6 +41,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Light from the scene](indirect-light.md) | Probes, shared or DXR | Probes or shared | Opt-in | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples`, `Effects::lightPoints` | Up to 128 nearby draws, 32 MiB for grids, mesh trees and probes. Probes suit whole levels. Traced occlusion adds their small contact shadows. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
 | [Coat car paint and lacquer](surfaces.md#car-paint-and-lacquer) | Yes | Yes | Medium, High with data | See guide | One more highlight per light on coated surfaces. A browser draws the coat evenly when its maps cannot share a texture. |
+| [Spread light under skin](skin.md) | Blur or softer edge | Blur or softer edge | Medium, High with data. Blur opt-in | `Quality::scatterBlur`, `Effects::scatterBlur` | The blur takes 33 bytes a pixel and up to 15 small passes in a view that shows skin. Elsewhere the shadow edge softens instead. |
 | [Transmit glass, shade cloth and brush metal](surfaces.md#glass-cloth-and-brushed-metal) | Yes | Yes | Medium, High with data | `Quality::lobes`, `Effects::disableLobes` | Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion. |
 | [Displace a surface](shaders.md) | Yes | Yes | Opt-in, staged by starter | `Quality::shaders` | Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s. |
 | [Start later visits sooner](shaders.md) | No effect | Yes | Opt-in | `Quality::fixedMaterials` | Materials must keep their shader, blending and sides. A new combination can hold the page for seconds. |
@@ -114,6 +115,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::alternateRaster` | A distinct prepared window profile | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::computeBend`, `Quality::materialMaps`, `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::layerInspection`, `Quality::ambientOcclusion`, `Quality::sky`, `Quality::fogTile`, `Pipeline::setTargets`, `Quality::lobes` |
 | `Quality::outputPass` | Reserve display output and exposure | `Quality::resolve`, `Quality::field` |
 | `Quality::lobes` | Reserve material lobes and stage the scene copy | `Quality::atmosphere`, `Quality::sampleCutouts`, `Quality::directionalRefinement`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::separateCoverage`, `Quality::alternateRaster`, `Quality::pageFilter`, `Quality::materialMaps`, `Quality::computeBend` |
+| `Quality::scatterBlur` | Requires `Quality::lobes`. Reserve lobes, which draw the surface itself | — |
 | `Quality::ambientOcclusion` | Reserve horizons and stage occlusion | `Quality::alternateRaster`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::materialMaps`, `Quality::sampleCutouts`, `Quality::separateCoverage`, `Quality::directionalRefinement`, `Quality::pageFilter` |
 | `Quality::fogTile` | Reserve the fog grid | `Quality::indirectSurfaces`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion` |
 | `Quality::fogSlices` | Depth samples in that grid | — |
@@ -164,6 +166,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::fog` | Requires `Quality::fogTile`. Reserve the grid or disable fog | — |
 | `Effects::screenReflections` | Requires `Quality::screenReflections`. Reserve reflection history or use default settings | — |
 | `Effects::disableLobes` | Requires `Quality::lobes`. Leave disableLobes false on a plain pipeline | — |
+| `Effects::scatterBlur` | Quality::scatterBlur reserves it. False draws the softer shadow edge | — |
 | `Effects::diffuseLight` | Requires `Quality::diffuseGrid`. Reserve the grid programs and stage engine_stage_diffuse_grid | — |
 | `Effects::diffuseSamples` | 4, 8 or 16 area samples per emitter | — |
 | `Effects::lightPoints` | Work out probe light and occlusion at every pixel, to compare | — |

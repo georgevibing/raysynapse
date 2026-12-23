@@ -5,7 +5,7 @@
 import array, json, math, os
 import unreal
 
-folder = os.environ['COAT_SCENE']
+folder = os.environ['REFERENCE_SCENE']
 data = json.load(open(os.path.join(folder, 'scene.json')))
 place = lambda v: unreal.Vector(-100 * v[2], 100 * v[0], 100 * v[1])  # Metres, +Y up, to Unreal's axes.
 tools = unreal.AssetToolsHelpers.get_asset_tools()
@@ -179,7 +179,7 @@ def tick(_):
     out = array.array('f')
     for p in pixels:
         out.extend((p.r, p.g, p.b))
-    with open(os.path.join(folder, f"{os.environ.get('COAT_NAME', 'unreal')}-{name}.f32"), 'wb') as file:
+    with open(os.path.join(folder, f"{os.environ['REFERENCE_NAME']}-{name}.f32"), 'wb') as file:
         out.tofile(file)
     unreal.log(f'COAT wrote {name}, {len(pixels)} pixels, largest {max(out):.3f}')
     waited[0] = 0

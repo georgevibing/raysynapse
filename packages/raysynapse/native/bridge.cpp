@@ -211,6 +211,8 @@ class Renderer {
         const auto uses = [&](auto&& test) { return std::ranges::any_of(stage.scene().materials, test); };
         if (!have[Option::Quality_lobes] && uses([](const auto& m) { return m.lobes.active(); }))
             add("Quality::lobes");
+        if (!have[Option::Quality_scatterBlur] && effects.scatterBlur && !effects.disableLobes && uses([](const auto& m) { return m.lobes.scatter > 0; }))
+            add("Quality::scatterBlur");
         const float cutoff = effects.screenReflections.maxRoughness;
         if (reflections && !have[Option::Quality_screenReflections] && uses([&](const auto& m) {
                 const bool coated = m.coat > 0 && m.lobes.coatRoughness >= 0 && m.lobes.coatRoughness < cutoff;
@@ -327,6 +329,7 @@ class Renderer {
     bool setTexture(double id, const std::string& material, unsigned map, unsigned width, unsigned height, Address pixels) {
         return stage.retexture(model(id), material, picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
     }
+    bool bakeThickness(double id, const std::string& material, float most, unsigned size) { return stage.bakeThickness(model(id), material, most, size); }
     // Six floats, or 0. clip -1 asks for the model as it was made.
     Address bounds(double id, int clip, double seconds) {
         glm::vec3 low, high;
@@ -498,6 +501,10 @@ class Renderer {
         constexpr const char* names[]{"off", "surface", "rayTraced", "probes"};
         return active ? names[unsigned(active->diffuseLight())] : "off";
     }
+    std::string scatterMode() const {
+        constexpr const char* names[]{"none", "edge", "blur"};
+        return active ? names[unsigned(active->scatterMode())] : "none";
+    }
     bool diffuseLimited() const { return active && active->diffuseLimited(); }
     double diffuseBytes() const { return active ? double(active->diffuseBytes()) : 0; }
     bool occlusionTraced() const { return active && active->occlusionTraced(); }
@@ -645,11 +652,11 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
-        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bounds)
+        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(opacity)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
-        METHOD(state) METHOD(diffuseTechnique) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(coatMapsLimited);
+        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(coatMapsLimited);
 #undef METHOD
 }

@@ -12,6 +12,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::ShadowTechnique { raster, rayTraced }`
 - `enum class engine::gpu::DiffuseLight { off, low, shared, automatic, enhanced, probes }` — Scene-derived diffuse lighting, independent of the legacy full ray camera.
 - `enum class engine::gpu::DiffuseTechnique { off, surface, rayTraced, probes }`
+- `enum class engine::gpu::ScatterMode { none, edge, blur }` — Surfaces with MaterialLobes::scatter: none in view, a softer edge of the shadow, or their light blurred in the picture.
 - `enum class engine::gpu::PageFilter { soft, compact, hard }` — Edge filter for shadow pages, from best looking to cheapest.
 - `enum class engine::gpu::TemporalScale { off, native, percent67, percent50 }` — Shared photometric raster resolve.
 - `enum class engine::gpu::TemporalHistory { automatic, output, surface }`
@@ -132,6 +133,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
 - `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.
+- `bool scatterBlur = false` — Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel, or 69 with four sceneSamples.
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
@@ -212,6 +214,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
+- `bool scatterBlur = true` — Blur the light under scattering surfaces where Quality::scatterBlur reserved it.
 - `DiffuseLight diffuseLight = DiffuseLight::off`
 - `LightPoints lightPoints = LightPoints::automatic` — Where the view works out probe light and ambient occlusion.
 - `unsigned diffuseSamples = 8` — 4, 8 or 16 area samples and four times as many visibility rays.
@@ -257,6 +260,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
 - `bool coatMapsLimited() const noexcept` — True when this scene has a clear coat whose maps are not bound, so Quality::lobes draws it evenly with its own roughness.
+- `ScatterMode scatterMode() const noexcept` — How the last submitted view drew its surfaces with MaterialLobes::scatter.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
 - `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size. A change of size allocates them, redraws every page and restarts history. D3D12 waits for the GPU once.

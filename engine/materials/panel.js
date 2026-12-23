@@ -231,7 +231,9 @@ window.MaterialPanel = (() => {
         const locked =
           (id === 'normalScale' && !values.normal) ||
           (id === 'rotation' && !values.anisotropy) ||
-          (['thickness', 'attenuationColour', 'attenuationDistance'].includes(id) && !values.transmission) ||
+          (['attenuationColour', 'attenuationDistance'].includes(id) && !values.transmission) ||
+          (id === 'thickness' && !values.transmission && !values.scatter) ||
+          (id === 'scatterDistance' && !values.scatter) ||
           (id === 'sheenRoughness' && !values.sheenColour.some(Boolean)) ||
           (id === 'cutoff' && values.alpha !== 'mask');
         number.disabled = slider.disabled = locked;

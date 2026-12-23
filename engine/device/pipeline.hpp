@@ -120,6 +120,9 @@ enum class ShadowTechnique { raster, rayTraced };
 // with the share of the sky each place can see. Traced in compute on both backends.
 enum class DiffuseLight { off, low, shared, automatic, enhanced, probes };
 enum class DiffuseTechnique { off, surface, rayTraced, probes };
+// Surfaces with MaterialLobes::scatter: none in view, a softer edge of the shadow, or their light
+// blurred in the picture. Blended and mirrored ones always draw the edge.
+enum class ScatterMode { none, edge, blur };
 // Edge filter for shadow pages, from best looking to cheapest. Fixed when the pipeline
 // is created. Hard ignores emitter radius and penumbra on pages only.
 enum class PageFilter { soft, compact, hard };
@@ -268,6 +271,10 @@ struct Quality {
     // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
     // materials draw the stock surface. See docs/surfaces.md#glass-cloth-and-brushed-metal.
     bool lobes = false;
+    // Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur.
+    // Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel,
+    // or 69 with four sceneSamples. Without it they draw with a softer edge of the shadow. See docs/skin.md.
+    bool scatterBlur = false;
     // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute
     // programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every
     // pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
@@ -423,6 +430,9 @@ struct Effects {
     // Draw stock materials without their extra lobes on this view. Keeps the prepared programs
     // and copy allocation. Requires Quality::lobes. Reset view history when switching looks.
     bool disableLobes = false;
+    // Blur the light under scattering surfaces where Quality::scatterBlur reserved it. False draws the
+    // softer shadow edge instead, which costs no pass. See Pipeline::scatterMode.
+    bool scatterBlur = true;
     DiffuseLight diffuseLight = DiffuseLight::off;
     // Where the view works out probe light and ambient occlusion. See Pipeline::lightPoints.
     LightPoints lightPoints = LightPoints::automatic;
@@ -556,6 +566,8 @@ class Pipeline final {
     // runs out of textures for them: when a sheen or specular map pair of the scene cannot share one
     // texture, or the coat's strength and roughness maps cannot. Direct3D 12 always draws them.
     [[nodiscard]] bool coatMapsLimited() const noexcept;
+    // How the last submitted view drew its surfaces with MaterialLobes::scatter.
+    [[nodiscard]] ScatterMode scatterMode() const noexcept { return activeScatter; }
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);
@@ -899,6 +911,7 @@ class Pipeline final {
     std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
     bool activeDiffuseLimited = false, activeTraced = false;
     LightPointState activePoints;
+    ScatterMode activeScatter = ScatterMode::none;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;

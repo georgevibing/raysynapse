@@ -14,6 +14,7 @@
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
 #include "light-points.hpp"
+#include "scatter.hpp"
 #include "reflections.hpp"
 #include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
@@ -179,7 +180,7 @@ struct Pipeline::Impl final : MapScene {
     std::optional<Sides> otherLobeLayers;
     detail::ThinDraws thin;
     wgpu::Buffer widths, splitIndices;
-    std::vector<unsigned> held;
+    std::vector<unsigned> held, heldSkin; // Transmissive and scattering draws, for their own passes.
     // The terrain_layers host shader binds each material's layers as group 2.
     TerrainLayerSet terrainLayers;
     int terrainHost = -1;
@@ -228,6 +229,9 @@ struct Pipeline::Impl final : MapScene {
     std::uint64_t lastHistoryBytes = 0;
     bool lastSupersampled = false;
     LightPointState lastPoints;
+    webgpu::ScatterPass scatter; // Quality::scatterBlur.
+    Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
+    ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
     Camera::Surface otherLobes;
     std::optional<Camera> spareCamera;
@@ -1399,7 +1403,9 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             for (size_t i = 0; i < ids.size(); ++i)
                 if (ids[i] >= sceneViews.size() || !sceneViews[ids[i]])
                     throw std::invalid_argument("Material '" + scene.materials[m].name + "': MaterialLobes::" +
-                                                render::MaterialLobes::mapNames[i] + " needs a 2D texture");
+                                                (i == 0 && l.scatterMap >= 0 ? "scatterMap"
+                                                                             : render::MaterialLobes::mapNames[i]) +
+                                                " needs a 2D texture");
             if (pack) {
                 const auto sheen = pair(l.sheenColourMap, l.sheenRoughnessMap, ids[1]);
                 const auto specular = pair(l.specularColourMap, l.specularMap, ids[5]);
@@ -1478,6 +1484,16 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         };
         make(lobeLayout, "lobes-packed-", camera.surfaces.emplace_back(), set.layers);
         make(independentLayout, "lobes-", otherLobes, otherLobeLayers);
+        if (quality.scatterBlur) {
+            const auto shaders = pipelineLayout({sceneLayout, materialLayout, lobeLayout});
+            const auto surface = scenePixel(quality, "lobes-packed-scatter-" + pass + "-ps");
+            Program apart{shaders, vs, surface, webgpu::ScatterPass::TARGETS, "vsScene", "psScene"};
+            apart.bakedLight = bakedLight;
+            apart.reversed = reverse;
+            apart.samples = camera.samples;
+            scattering = pipelines(apart);
+            scatter.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, camera.samples);
+        }
         bindLobes();
         const auto mipVs = shader(shaderDirectory, "lobes-mip-vs"), mipPs = shader(shaderDirectory, "lobes-mip-ps");
         const auto copyPs = shader(shaderDirectory, camera.samples > 1 ? "lobes-copy-ms-ps" : "lobes-copy-ps");
@@ -1609,6 +1625,24 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
     }
 
+    // What a render target holds without the blur of scattered light.
+    std::uint64_t targetImages(std::size_t index) const {
+        const auto& item = display.items[index];
+        const auto mirror = item.scene.reflect.radiance.texture
+                                ? detail::mirrorBytes(item.shape.width, item.shape.height, camera.samples, temporalMirror) : 0;
+        return targetBytes(item.shape, camera.samples, profile.screenReflections) + item.scene.temporal.bytes +
+               item.scene.reflect.extraBytes + mirror;
+    }
+    // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
+    bool scatterFits(unsigned slot, unsigned w, unsigned h) const {
+        if (!slot || scatter.fits(slot, w, h))
+            return true;
+        std::uint64_t bytes = detail::scatterBytes(w, h, camera.samples);
+        for (unsigned i = 0; i < display.items.size(); ++i)
+            bytes += targetImages(i) + (1 + i == slot ? 0 : scatter.bytes(1 + i));
+        return bytes <= maxTargetBytes;
+    }
+
     void requireFixedMaps() const {
         if (mapsEnabled)
             throw std::logic_error("Display targets require Quality::materialMaps = false");
@@ -1723,6 +1757,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 occlusion.release(i);
             if (fog.ready())
                 fog.release(i);
+            scatter.release(i);
         }
         std::swap(display, next);
         // Release large attachments now instead of at the next garbage collection.
@@ -1963,7 +1998,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
-                              wgpu::Color clear, const SceneColour* copy = nullptr, bool drawnDepth = false) {
+                              wgpu::Color clear, bool keepDepth = false, bool drawnDepth = false) {
             std::array colors{attachment(a), attachment(b)};
             colors[0].clearValue = clear;
             colors[1].clearValue = {0, 0, 0, 0};
@@ -1971,9 +2006,9 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             const wgpu::RenderPassDepthStencilAttachment depthTarget{
                 .view = z,
                 .depthLoadOp = drawnDepth ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
-                // Quality::lobes keeps depth for the transmissive pass; ambient occlusion reads the
-                // camera depth after the scene.
-                .depthStoreOp = copy || (occluding && z.Get() == images.depth.view.Get()) ? wgpu::StoreOp::Store
+                // Quality::lobes keeps depth for its own passes; ambient occlusion reads the camera
+                // depth after the scene.
+                .depthStoreOp = keepDepth || (occluding && z.Get() == images.depth.view.Get()) ? wgpu::StoreOp::Store
                                                                                           : wgpu::StoreOp::Discard,
                 .depthClearValue = reverse && (z.Get() == images.depth.view.Get() ||
                                                z.Get() == images.reflect.depth.view.Get()) ? 0.f : 1.f};
@@ -1985,9 +2020,6 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             commands.SetBindGroup(0, bindings);
             emit(commands);
             commands.End();
-            if (copy)
-                copy->encode(encoder, reflections ? pairState : copyState, mipState,
-                             reflections ? images.history[images.write].view : wgpu::TextureView{});
         };
         const bool custom = !hosts.empty();
         pass("Reflective shadow map", light, sun.normals.view, sun.flux.view, sun.depth.view,
@@ -2098,6 +2130,13 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
         const bool needColour = !effects.disableLobes && images.colour && (detail::anyTransmissive(packet.opaque, scene) ||
                                                   detail::anyTransmissive(packet.transparent, scene));
+        const bool scatters = images.colour && !effects.disableLobes && detail::anyScattering(packet.opaque, scene);
+        const bool blurs = scatters && scatter.ready() && packedLobes && detail::scatterShown(effects) &&
+                           scatterFits(outputSlot, viewWidth, viewHeight);
+        lastScatter = blurs ? ScatterMode::blur
+                      : scatters || (images.colour && !effects.disableLobes &&
+                                     detail::anyScattering(packet.transparent, scene))
+                          ? ScatterMode::edge : ScatterMode::none;
         const bool inspect = effects.finish.debug == Finish::layers;
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
@@ -2220,7 +2259,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                                   occlude, packet.shadeOffset),
                                atPoints);
         }
-        pass(needColour ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
+        const bool split = needColour || blurs;
+        pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
                  viewport(cmds);
@@ -2236,10 +2276,9 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                               : once  ? plain(host, host.opaque, run)
                                                       : host.opaque;
                          const auto* const after = hostFirst(run, shader);
-                         if (shader == lobeProgram && needColour)
-                             detail::holdTransmissive(run, scene, held, [&](auto ids) {
-                                 draw(cmds, ids, chosen, nullptr, opaqueStats, true);
-                             });
+                         if (shader == lobeProgram && split)
+                             detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
+                                               [&](auto ids) { draw(cmds, ids, chosen, nullptr, opaqueStats, true); });
                          else if (after)
                              detail::drawOpaque(
                                  run, packet.instances, chosen, std::optional<Sides>{},
@@ -2267,11 +2306,25 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                      sky.draw(cmds, reverse);
                  if (fogged) // The background has no surface to carry the fog in front of it.
                      fog.background(cmds, reverse);
-                 if (!needColour)
+                 if (!split)
                      transparentDraws(cmds);
              },
-             {0, 0, 0, 0}, needColour ? images.colour.get() : nullptr, points);
-        if (needColour) {
+             {0, 0, 0, 0}, split, points);
+        if (blurs) {
+            scatter.reserve(outputSlot, {viewWidth, viewHeight, 1}, [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned levels, unsigned samples) {
+                return image(extent, format, ATTACH, levels, samples);
+            });
+            scatter.encode(queue, encoder, outputSlot, images.hdr, images.motion, images.depth.view, packet.scatter,
+                           uniforms.vp, {packet.temporal.width, packet.temporal.height}, [&](auto& cmds) {
+                               cmds.SetBindGroup(0, shading);
+                               draw(cmds, heldSkin, scattering, nullptr, opaqueStats, true);
+                           });
+            heldSkin.clear();
+        }
+        if (needColour)
+            images.colour->encode(encoder, reflections ? pairState : copyState, mipState,
+                                  reflections ? images.history[images.write].view : wgpu::TextureView{});
+        if (needColour || (blurs && !packet.transparent.empty())) {
             // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
             std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
             const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
@@ -2280,24 +2333,27 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                                                      .depthStoreOp = occluding ? wgpu::StoreOp::Store
                                                                                                : wgpu::StoreOp::Discard,
                                                                      .depthClearValue = 0}; // Unused, but must be finite.
-            const wgpu::RenderPassDescriptor desc{.label = "Transmissive and transparent",
+            const wgpu::RenderPassDescriptor desc{.label = needColour ? "Transmissive and transparent" : "Transparent",
                                                   .colorAttachmentCount = colors.size(),
                                                   .colorAttachments = colors.data(),
                                                   .depthStencilAttachment = &depthTarget};
             auto cmds = encoder.BeginRenderPass(&desc);
             if (packet.temporal.scale != TemporalScale::off)
                 cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-            // The copy is a scene input. Keep the same AO read field as the opaque pass.
-            const auto& copy = images.colour->image.view;
-            cmds.SetBindGroup(0, reflections
-                ? cachedGroup(images.colour->travel[images.write][readIndex], copy, images.history[images.write].view)
-                : cachedGroup(images.colour->samples[readIndex], copy, {}));
-            const auto index = size_t(lobeProgram);
-            draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
-                 opaqueStats, true);
-            held.clear();
-            if (reflections && !packet.transparent.empty())
-                cmds.SetBindGroup(0, cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected));
+            cmds.SetBindGroup(0, shading);
+            if (needColour) {
+                // The copy is a scene input. Keep the same AO read field as the opaque pass.
+                const auto& copy = images.colour->image.view;
+                cmds.SetBindGroup(0, reflections
+                    ? cachedGroup(images.colour->travel[images.write][readIndex], copy, images.history[images.write].view)
+                    : cachedGroup(images.colour->samples[readIndex], copy, {}));
+                const auto index = size_t(lobeProgram);
+                draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
+                     opaqueStats, true);
+                held.clear();
+                if (reflections && !packet.transparent.empty())
+                    cmds.SetBindGroup(0, cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected));
+            }
             transparentDraws(cmds);
             cmds.End();
         }
@@ -2477,16 +2533,14 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& items = impl_->display.items;
     if (index >= items.size())
         return 0;
-    return webgpu::targetBytes(items[index].shape, impl_->camera.samples, impl_->profile.screenReflections) +
-           items[index].scene.temporal.bytes + items[index].scene.reflect.extraBytes +
-           (mirrorAvailable(index) ? detail::mirrorBytes(items[index].shape.width, items[index].shape.height,
-                                                         impl_->camera.samples, impl_->temporalMirror) : 0);
+    return impl_->targetImages(index) + impl_->scatter.bytes(1 + index);
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
-    storage.window += impl_->camera.window.reflect.extraBytes;
+    storage.window += impl_->camera.window.reflect.extraBytes + impl_->scatter.bytes(0);
+    unsigned slot = 0;
     for (const auto& item : impl_->display.items)
-        storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes;
+        storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes + impl_->scatter.bytes(++slot);
 }
 void Pipeline::reportTemporal(TemporalState& state) const noexcept {
     state.splitCoverage &= !impl_->thin.features.empty();
@@ -2529,6 +2583,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = !packet.diffuseOffset ? DiffuseTechnique::off
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     activePoints = impl_->lastPoints;
+    activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->lastPointBytes;
     return true;
 }

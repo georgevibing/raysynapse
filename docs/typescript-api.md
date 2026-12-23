@@ -78,6 +78,8 @@ export interface RendererStats {
         readonly limited: boolean;
         readonly bytes: number;
     };
+    /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
+    readonly scatter: 'none' | 'edge' | 'blur';
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -324,8 +326,8 @@ export interface SpawnOptions {
     /** Clip to start with. */
     readonly play?: string | number;
 }
-/** Which picture of a material: its colour, its normal map, or occlusion, roughness and metal in red, green and blue. */
-export type TextureSlot = 'colour' | 'normal' | 'surface';
+/** Which picture of a material: its colour, its normal map, occlusion, roughness and metal in red, green and blue, or what light does below its skin: scatter in red and thickness in green. */
+export type TextureSlot = 'colour' | 'normal' | 'surface' | 'scatter';
 /** A loaded model. Every copy made with {@link Renderer.spawn} shares its shape, materials and clips. */
 export declare class Model {
     /** The name given to `load`, or the file name. */
@@ -343,6 +345,15 @@ export declare class Model {
     material(name: string): Material;
     /** Give a material another picture. The promise settles when the picture is in place. */
     setTexture(material: string, image: ImageSource, slot?: TextureSlot): Promise<void>;
+    /**
+     * Let light through the thin parts of a material that scatters light, such as the ears of a face. Set
+     * `lobes.scatter` first. `most` is the thickest that counts, in metres, and `size` the pixels of the map.
+     * Takes about a second, so call it while the scene loads. Its texture coordinates must not overlap.
+     */
+    bakeThickness(material: string, { most, size }?: {
+        most?: number;
+        size?: number;
+    }): void;
     /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
     bounds(clip?: string | number, seconds?: number): Box | null;
     /** Use the clips of another model with the same joints. Scale changes how far they travel. */
@@ -711,6 +722,13 @@ export interface Quality {
      */
     lobes: boolean;
     /**
+     * Reserve the blur of light under surfaces with `MaterialLobes.scatter`, for
+     * `Effects.scatterBlur`. Requires lobes and engine_stage_scatter. A view that draws such a surface
+     * takes 33 bytes a pixel, or 69 with four sceneSamples.
+     * @defaultValue false
+     */
+    scatterBlur: boolean;
+    /**
      * Reserve ambient occlusion for `Effects.ambientOcclusion`: readable camera depth, its compute
      * programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel
      * (`Pipeline.lightPoints`). Requires photometric raster and engine_stage_ambient_occlusion.
@@ -907,6 +925,11 @@ export interface Effects {
      * @defaultValue false
      */
     disableLobes: boolean;
+    /**
+     * Blur the light under scattering surfaces where `Quality.scatterBlur` reserved it.
+     * @defaultValue true
+     */
+    scatterBlur: boolean;
     /** @defaultValue 'off' */
     diffuseLight: DiffuseLight;
     /**
@@ -1450,6 +1473,18 @@ export interface MaterialLobes {
     coatRoughness: number;
     /** @defaultValue 1 */
     coatNormalScale: number;
+    /**
+     * Light that enters and leaves beside the point where it came in, as in skin, wax and marble.
+     * scatter is the share of the diffuse light that does so, 0-1. scatterDistance is how far red,
+     * green and blue spread, in metres: half of the light leaves within one and a half times that.
+     * With thickness above zero, light behind the surface also shines through it, less the thicker it
+     * is.
+     * @defaultValue 0
+     */
+    scatter: number;
+    /** @defaultValue [0.001, 0.001, 0.001] */
+    get scatterDistance(): Vector3Tuple;
+    set scatterDistance(value: Vec3);
 }
 /**
  * Upper bounds on what a stage holds at once. Loading or spawning past one throws Full, which

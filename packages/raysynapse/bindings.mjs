@@ -77,7 +77,7 @@ export const structs = [
   {
     name: 'MaterialLobes', cpp: 'engine::render::MaterialLobes', file: 'engine/render/lobes.hpp',
     skip: Object.fromEntries(['transmissionMap', 'sheenColourMap', 'sheenRoughnessMap', 'anisotropyMap', 'specularMap', 'specularColourMap', 'coatMap', 'coatRoughnessMap', 'coatNormalMap']
-      .map((name) => [name, 'comes with the model file'])),
+      .map((name) => [name, 'comes with the model file']).concat([['scatterMap', 'set with model.setTexture or model.bakeThickness']])),
   },
   { name: 'Budget', cpp: 'engine::stage::Budget', file: stage },
   { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
@@ -129,7 +129,7 @@ export const classes = [
       modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
       move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow',
       opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
-      materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', clip: 'SceneObject.play', clips: 'Model.clips',
+      materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', clip: 'SceneObject.play', clips: 'Model.clips',
       shareClips: 'Model.shareClips', fitBodyShade: 'Model.fitBodyShade', bodyShade: skipped('inside the frame loop'), duration: 'Model.duration',
       play: { to: 'SceneObject.play', overloads: 2 }, player: skipped('its calls are on SceneObject'), rig: skipped('for the C++ animation graph'),
       animated: 'Model.animated', bounds: { to: 'Model.bounds', overloads: 2 }, pick: 'Renderer.pick, Renderer.raycast', update: skipped('inside the frame loop'),
@@ -143,7 +143,7 @@ export const classes = [
       localMemoryHeadroom: skipped('no browser reports it'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats',
-      hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats',
+      hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
       setOutput: 'Renderer.output', output: 'Renderer.stats', exposure: { to: 'Renderer.stats', overloads: 2 },

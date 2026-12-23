@@ -140,8 +140,8 @@ export interface SpawnOptions {
     /** Clip to start with. */
     readonly play?: string | number;
 }
-/** Which picture of a material: its colour, its normal map, or occlusion, roughness and metal in red, green and blue. */
-export type TextureSlot = 'colour' | 'normal' | 'surface';
+/** Which picture of a material: its colour, its normal map, occlusion, roughness and metal in red, green and blue, or what light does below its skin: scatter in red and thickness in green. */
+export type TextureSlot = 'colour' | 'normal' | 'surface' | 'scatter';
 /** A loaded model. Every copy made with {@link Renderer.spawn} shares its shape, materials and clips. */
 export declare class Model {
     #private;
@@ -160,6 +160,15 @@ export declare class Model {
     material(name: string): Material;
     /** Give a material another picture. The promise settles when the picture is in place. */
     setTexture(material: string, image: ImageSource, slot?: TextureSlot): Promise<void>;
+    /**
+     * Let light through the thin parts of a material that scatters light, such as the ears of a face. Set
+     * `lobes.scatter` first. `most` is the thickest that counts, in metres, and `size` the pixels of the map.
+     * Takes about a second, so call it while the scene loads. Its texture coordinates must not overlap.
+     */
+    bakeThickness(material: string, { most, size }?: {
+        most?: number;
+        size?: number;
+    }): void;
     /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
     bounds(clip?: string | number, seconds?: number): Box | null;
     /** Use the clips of another model with the same joints. Scale changes how far they travel. */
@@ -308,6 +317,8 @@ export interface RendererStats {
         readonly limited: boolean;
         readonly bytes: number;
     };
+    /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
+    readonly scatter: 'none' | 'edge' | 'blur';
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {

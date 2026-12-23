@@ -18,6 +18,7 @@
 #include "ambient-occlusion.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
+#include "scatter.hpp"
 #include "terrain-layers.hpp"
 #include <algorithm>
 #include <bit>
@@ -127,7 +128,7 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
                                                bool occlusion, UINT* field, bool reflect = false) {
     const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
-        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(render::MaterialLobes::mapCount), 0, 2, 3}};
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(std::tuple_size_v<render::LobeMaps>), 0, 2, 3}};
     const auto& material = materialRanges[0];
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
@@ -214,6 +215,7 @@ struct TransportStates {
     UINT occlusionField = 0;                  // Root parameter of the ambient occlusion field, if reserved.
     Sides light, opaque, blended, caster;
     std::optional<Sides> masked, integrated, alternate, layers, maskedLayers, thin;
+    std::optional<Sides> scattering; // Quality::scatterBlur: lobed surfaces that keep their light apart.
     std::optional<Sides> emitters; // Blended draws that drop the history of what is behind them.
     // The stock camera program with shadow pages tests depth before it runs, so alpha tested draws
     // write theirs first with cutDepth. solidDepth does the same for the rest, where that pays.
@@ -599,6 +601,22 @@ struct TransportStates {
                 if (lobed.layers)
                     (*lobed.layers)[side] = build(ctx, countLayers(desc));
             }
+            if (quality.scatterBlur) {
+                const Shader apart(dir / (variant + "lobes-scatter-" + lobePass + "-ps.dxil"));
+                scattering.emplace();
+                for (size_t side = 0; side < 2; ++side) {
+                    auto desc = graphics(mesh.Get(), vs, apart.code(), side != 0);
+                    desc.InputLayout = cameraLayout;
+                    desc.NumRenderTargets = 4;
+                    desc.RTVFormats[0] = desc.RTVFormats[1] = desc.RTVFormats[2] = HDR_FORMAT;
+                    desc.RTVFormats[3] = ScatterPass::PIGMENT;
+                    desc.SampleDesc.Count = samples;
+                    if (quality.reversedDepth)
+                        desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+                    desc.RasterizerState.MultisampleEnable = samples > 1;
+                    (*scattering)[side] = build(ctx, desc);
+                }
+            }
         }
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
         const auto* program = quality.resolve;
@@ -750,6 +768,8 @@ struct Pipeline::Impl {
     d3d12::Resource environment, localData, atmosphere;
     d3d12::LightPointPass lightPoints; // Quality::diffuseGrid or ambientOcclusion.
     LightPointState lastPoints;
+    d3d12::ScatterPass scatter; // Quality::scatterBlur.
+    ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
     // Room for the light points of the largest view so far.
@@ -793,6 +813,7 @@ struct Pipeline::Impl {
     D3D12_INDEX_BUFFER_VIEW splitView{};
     D3D12_VERTEX_BUFFER_VIEW widthView{};
     std::vector<unsigned> held; // Transmissive draws waiting for the copy.
+    std::vector<unsigned> heldSkin; // Scattering draws waiting for their own pass.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
@@ -927,6 +948,10 @@ struct Pipeline::Impl {
             colour->srv = firstMaterial;
             firstMaterial += d3d12::SceneColour::VIEWS;
         }
+        if (quality.scatterBlur) {
+            scatter.srv = firstMaterial;
+            firstMaterial += d3d12::ScatterPass::VIEWS;
+        }
         if (quality.screenReflections) {
             reflectBase = firstMaterial;
             firstMaterial += 2;
@@ -1057,6 +1082,8 @@ struct Pipeline::Impl {
             colour->targets(context, rtvs);
             lobeProgram = int(primary.states.hosts.size()) - 1;
         }
+        if (quality.scatterBlur)
+            scatter.create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + quality.shadowPages);
         if (quality.shadowPages)
             allocatePages(quality.shadowPages, quality.pageSize);
@@ -1284,6 +1311,21 @@ struct Pipeline::Impl {
         if (terrainLayers)
             terrainLayers.views(*context.gpu.Get(), table);
     }
+    // Quality::alternateRaster and lobes exclude each other, so the window has one motion image.
+    void scatterViews(UINT slot, d3d12::TargetView* offscreen) {
+        if (scatter.ready())
+            scatter.views(context, slot, *surface(primary, d3d12::MOTION, offscreen).Get(),
+                          offscreen ? offscreen->heap : heap);
+    }
+    // The blur of a render target counts against what all of them may hold. Without room it draws the edge.
+    bool scatterFits(UINT slot, UINT w, UINT h) const {
+        if (!slot || scatter.fits(slot, w, h))
+            return true;
+        UINT64 bytes = detail::scatterBytes(w, h, primary.profile.sceneSamples);
+        for (UINT i = 0; i < views->targets.size(); ++i)
+            bytes += views->targets[i].imageBytes + (1 + i == slot ? 0 : scatter.bytes(1 + i));
+        return bytes <= d3d12::targetMemoryLimit;
+    }
     void targetTables(d3d12::TargetView& target, std::span<const UINT> materials) {
         using namespace d3d12;
         const auto albedo = feedView(true);
@@ -1321,6 +1363,7 @@ struct Pipeline::Impl {
         bound = geometry.maps;
         if (result.heapReplaced) {
             reservedViews(heap);
+            scatterViews(0, nullptr);
             if (alternate) {
                 for (UINT i = 0; i < COUNT; ++i)
                     if (surface(*alternate, i, nullptr))
@@ -1343,6 +1386,7 @@ struct Pipeline::Impl {
                 geometry.retired.push_back({serial, {}, std::move(target.heap), UINT32_MAX, 0});
                 target.heap = std::move(next);
                 reservedViews(target.heap, &target);
+                scatterViews(1 + UINT(&target - views->targets.data()), &target);
                 targetTables(target, all);
             }
             views->hud.refresh(context, geometry.textures, change.textures);
@@ -1606,6 +1650,7 @@ struct Pipeline::Impl {
         }
         windowViews(primary);
         growColour(w, h);
+        scatter.release(0); // It also reads the old motion image.
         // Display::resize drained the queue before releasing the old targets.
         // Spare tables get a fresh prefix on the next edit.
         if (sets && sets->budget.active())
@@ -1657,6 +1702,7 @@ struct Pipeline::Impl {
                         occlusion.release(i);
                     if (fog.ready())
                         fog.release(i);
+                    scatter.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
                     views->hud.setFeed(context, i, nullptr);
@@ -1722,6 +1768,7 @@ struct Pipeline::Impl {
                 occlusion.release(i);
             if (fog.ready())
                 fog.release(i);
+            scatter.release(i);
         }
         v.targets = std::move(next);
         v.drawn = std::move(drawn);
@@ -1975,6 +2022,17 @@ struct Pipeline::Impl {
                 context, outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
+        const bool scatters = colour && !effects.disableLobes && detail::anyScattering(packet.opaque, scene);
+        const bool blurs = scatters && scatter.ready() && detail::scatterShown(effects) &&
+                           scatterFits(outputSlot, viewWidth, viewHeight);
+        lastScatter = blurs ? ScatterMode::blur
+                      : scatters || (colour && !effects.disableLobes && detail::anyScattering(packet.transparent, scene))
+                          ? ScatterMode::edge : ScatterMode::none;
+        if (blurs && !scatter.fits(outputSlot, viewWidth, viewHeight)) {
+            context.drain();
+            scatter.allocate(context, outputSlot, viewWidth, viewHeight);
+            scatterViews(outputSlot, offscreen);
+        }
         const bool reflecting = reflect.ready() && profile.screenReflections && effects.reflections > 0 &&
                                 effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflecting)
@@ -2373,9 +2431,12 @@ struct Pipeline::Impl {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
-                if (shader == lobeProgram && needColour)
-                    detail::holdTransmissive(run, scene, held, [&](auto ids) { draw(ids, chosen, opaqueStats); });
-                else if (inspect)
+                if (shader == lobeProgram && (needColour || blurs)) {
+                    // Light points know the surfaces that wrote their depth first. These did not.
+                    list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
+                    detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
+                                      [&](auto ids) { draw(ids, chosen, opaqueStats); });
+                } else if (inspect)
                     layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
                 else
                     hostDraws(run, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
@@ -2410,6 +2471,19 @@ struct Pipeline::Impl {
             sky.draw(list, active, MATERIAL, DRAW, reverse);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
+        if (needColour || blurs)
+            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
+        if (blurs) {
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            scatter.record(list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), rtv(HDR),
+                           *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), z, packet.scatter, frame.vp,
+                           {packet.temporal.width, packet.temporal.height}, active, FRAME, MATERIAL,
+                           [&] { draw(heldSkin, *states.scattering, opaqueStats); });
+            heldSkin.clear();
+            const auto first = rtv(HDR);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            list.SetGraphicsRootConstantBufferView(FRAME, base);
+        }
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
@@ -2657,9 +2731,10 @@ void Pipeline::reportTemporal(TemporalState& state) const noexcept {
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->temporal.bytes;
+    storage.window += impl_->scatter.bytes(0);
     if (impl_->views)
-        for (const auto& view : impl_->views->targets)
-            storage.targets += view.temporal.bytes;
+        for (UINT i = 0; i < impl_->views->targets.size(); ++i)
+            storage.targets += impl_->views->targets[i].temporal.bytes + impl_->scatter.bytes(1 + i);
 }
 std::string Pipeline::adapter() const {
     return impl_->context.name;
@@ -2762,7 +2837,8 @@ bool Pipeline::mirrorAvailable(unsigned target) const noexcept {
 }
 std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
     const auto& configured = impl_->views;
-    return configured && index < configured->targets.size() ? configured->targets[index].imageBytes : 0;
+    return configured && index < configured->targets.size()
+               ? configured->targets[index].imageBytes + impl_->scatter.bytes(1 + index) : 0;
 }
 void Pipeline::presentTargets(const Hud& hud, glm::vec4 clear) {
     impl_->presentTargets(hud, clear);
@@ -2799,6 +2875,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
         return false;
     activeDiffuse = impl_->diffuse.active();
     activePoints = impl_->lastPoints;
+    activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }
