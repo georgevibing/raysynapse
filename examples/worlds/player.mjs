@@ -16,7 +16,8 @@ const TIERS = ['low', 'medium', 'high'];
 const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
 const SMALLEST = 640 * 360;
 const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
-const settled = new Map(); // The cost at which each world ran last. Gone when the page is closed.
+const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8 }; // The second of each film that costs the most.
+const settled = new Map(); // The step at which each world ran last. Gone when the page is closed.
 
 // Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.
 export function stepsFrom(tier, full) {
@@ -34,6 +35,13 @@ export function stepsFrom(tier, full) {
 export function fittingStep(steps, at, ms) {
   if (!(ms > 0)) return at;
   const found = steps.findIndex((step, i) => ms * step.cost / steps[at].cost <= (i === at ? KEEPS : FITS));
+  return found < 0 ? steps.length - 1 : found;
+}
+
+// The step of an earlier visit. In a window of another size, the first one that costs no more.
+export function sameStep(steps, known) {
+  const same = steps.findIndex(step => step.tier === known.tier && step.share === known.share);
+  const found = same < 0 ? steps.findIndex(step => step.cost <= known.cost * 1.01) : same;
   return found < 0 ? steps.length - 1 : found;
 }
 
@@ -125,8 +133,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     if (!fixed) {
       steps = stepsFrom(tier, measure());
       // Most of these devices need the simple level. A faster one leaves it before the film starts.
-      const first = steps.findIndex(step => known ? step.cost <= known * 1.01 : !shared || !step.tier);
-      begin(first < 0 ? steps.length - 1 : first);
+      begin(known ? sameStep(steps, known) : shared ? steps.findIndex(step => !step.tier) : 0);
       if (known) reason = 'the last visit ran at this level';
     }
     // The page sets the size it wants. A slower device draws fewer pixels over the same place.
@@ -168,9 +175,15 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     await compiled(0, guessed ? .9 : 1);
 
     let drawnTier = tier, last = null, called = 0, again = 0, waiting = false, wait = 0, frames = 0;
+    function change() {
+      if (tier === drawnTier) return;
+      check(runtime._selectWorld(drawnTier = tier));
+      // The program has set the canvas to its size at the start. Undo that, or it reads as a new window.
+      if (canvas.width !== own.width || canvas.height !== own.height) Object.assign(canvas, own);
+    }
     function render(t, seconds, pose) {
       fit();
-      if (tier !== drawnTier) check(runtime._selectWorld(drawnTier = tier));
+      change();
       if (pose) runtime.HEAPF64.set([...pose.eye, ...pose.target, pose.fov], numbers >> 3);
       check(runtime._drawWorld(t, seconds, canvas.width, canvas.height, pose ? numbers : 0, pose ? 0 : variant));
       ++frames;
@@ -179,12 +192,12 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       const sent = performance.now();
       device.queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false; }, () => {});
     }
-    // How long the graphics card needs for the first moment. The first frames still fill its memory, and
+    // How long the graphics card needs for the dearest moment. The first frames still fill its memory, and
     // another program can hold up some of the others, so the faster ones count.
     async function measured() {
       const times = [], begun = performance.now();
       for (let i = 0; i < 28 && (times.length < 4 || performance.now() - begun < 400); ++i) {
-        render(0, 0);
+        render(DEAREST[id], 0);
         const sent = performance.now();
         await device.queue.onSubmittedWorkDone();
         alive();
@@ -193,18 +206,25 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       return times.sort((a, b) => a - b)[times.length >> 2];
     }
     if (guessed) {
-      let ms = await measured();
-      // Look twice before giving up quality.
-      if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
-      const step = fittingStep(steps, pace.step, ms);
-      reason = 'measured before the start';
-      if (step !== pace.step) {
-        begin(step);
-        fit();
-        if (tier !== drawnTier) check(runtime._selectWorld(drawnTier = tier));
-        await compiled(.9, 1);
+      const shown = canvas.style.visibility;
+      canvas.style.visibility = 'hidden'; // Nobody should see that moment yet.
+      try {
+        let ms = await measured();
+        // Look twice before giving up quality.
+        if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
+        const step = fittingStep(steps, pace.step, ms);
+        reason = 'measured before the start';
+        if (step !== pace.step) {
+          begin(step);
+          fit();
+          change();
+          await compiled(.9, 1);
+        }
+        render(0, 0);
+        frames = 0;
+      } finally {
+        canvas.style.visibility = shown;
       }
-      frames = 0;
     }
     // After the page stops drawing, a few more frames of the same moment gather the fine detail.
     function settle() {
@@ -216,7 +236,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       }
       looping = requestAnimationFrame(settle);
     }
-    remember = () => { if (pace && frames > 300) settled.set(id, steps[pace.step].cost); };
+    remember = () => { if (pace && frames > 300) settled.set(id, steps[pace.step]); };
     return {
       camera(t, aspect = 16 / 9) {
         check(runtime._cameraWorld(t, aspect, variant, numbers));

@@ -2,6 +2,34 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Measure a world at its dearest moment
+
+23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** The level that a world picks before the film also holds for its dearest seconds. A change of level no longer shrinks the picture twice, and a second visit starts at the step of the first.
+
+**What the MacBook Air showed.** The released worlds with [the measured start](#start-a-world-at-a-level-that-fits), 25 s from the first picture, in a window of 1440 × 810 at 60 Hz with two device pixels each way, one run each. Cold is a new browser profile after 40 s of rest. Again is closed and opened on the same page. Warm is a reload.
+
+| World | Start | First picture | First level | Frames over 25 ms |
+|---|---|---|---|---|
+| Heliopause | cold, again, warm | 4.8, 1.4, 2.9 s | Medium 1244 × 700, Low 1663 × 935, Medium 1663 × 935 | 2, 33, 45 of about 1,470 |
+| Blue Meridian | cold, again, warm | 4.7, 2.4, 2.2 s | Medium 1244 × 700, Low 1663 × 935, Medium 1244 × 700 | 1, 1, 1 of about 1,500 |
+| The Drowned Choir | cold, again, warm | 4.6, 1.4, 2.1 s | Low 1663 × 935 in all three | 42, 93, 130 of about 1,410 |
+
+No frame took over 34 ms in the nine runs. Before the measured start, a change of level took up to 234.
+
+**Three faults in it.**
+
+- Medium at 1244 × 700 is not a step of the page. A new level makes a new pipeline, which set the canvas to its size at the start. The page read that as a smaller window and cut the picture again. It undoes that now. On the RTX 4090, posing as a device with shared memory, Heliopause went from 1663 to 1437, 1663 and 1244 pixels before. The Choir now stays at 1437.
+- The Choir dropped 3 to 9% of its frames, nearly all after the first 5 s. The page had measured the first moment. Of two laps on the RTX 4090 at 1152 × 648, the dearest second costs this much more than the first: 12% at Low and 5% at Medium in the Choir, 33 and 34% in Blue Meridian, 53 and 75% in Heliopause. The page measures that second now, with the canvas hidden.
+- A second visit looked for the cost of the last step and found another one at about the same cost. It looks for the step itself now.
+
+**Checked on the RTX 4090.** All three worlds start at High. With 9 ms added to each frame, a pretended shared-memory device starts Heliopause and the Choir at the last step of Low. The second visit starts at the step of the first in all of these runs. Closing a world during the measurement leaves the canvas visible for the next one.
+
+**With [the closed roof](#keep-the-sun-out-under-a-closed-roof).** In the Choir at Low, 1152 × 648, and at Medium, 1440 × 810, the bright patches on the pillars at 0 and 5 s are gone. So are the white dashes beside the left window that the MacBook Air showed at 5 s.
+
+**Not checked.** These three changes on the MacBook Air.
+
 ## Release alpha 7
 
 23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · [Release checklist](releases.md#maintain-a-release)
@@ -199,7 +227,7 @@ Once settled, the Choir shows 58 frames a second with 28 of 871 over 25 ms. Befo
 
 **Checked on the RTX 4090.** The Choir four ways: the card as it is starts at High, a pretended shared-memory device at Medium, and the same with 18 ms added to each frame at the last step of Low. Heliopause and Blue Meridian start there too with the added time. The second visit keeps the level each time. In the first 330 frames none took over 18 ms. Closing the world during the measurement leaves no error. In the first version one short measurement, probably beside another program on the same card, started the RTX 4090 at Medium. That is why the faster frames count and why it looks twice.
 
-**Not checked.** The new start on the MacBook Air. A model with its measured times expects no late frame in the Choir's first 25 s, and 166 with the old start.
+**Not checked at the time.** The new start on the MacBook Air. [A later entry](#measure-a-world-at-its-dearest-moment) has it. A model with its measured times expects no late frame in the Choir's first 25 s, and 166 with the old start.
 
 ## Share the neighbours of the plain resolve in the browser
 

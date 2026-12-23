@@ -71,6 +71,16 @@ test('the first level follows from a measured frame', async () => {
   }
 });
 
+test('a second visit starts at the step of the first', async () => {
+  const { sameStep, stepsFrom } = await player();
+  const steps = stepsFrom(1, 1920 * 1080), small = stepsFrom(1, 1280 * 720);
+  steps.forEach((step, i) => assert.equal(sameStep(steps, { ...step }), i));
+  // Another window: the same step where there is one, and never a dearer one.
+  steps.forEach(step => { const again = small[sameStep(small, step)]; assert.ok(again.cost <= step.cost * 1.01 || again === small.at(-1)); });
+  assert.equal(sameStep(steps, { tier: 2, share: 1, cost: 1920 * 1080 }), 0);
+  assert.equal(sameStep(steps, { tier: 0, share: .1, cost: 1 }), steps.length - 1);
+});
+
 test('the automatic quality only ever gets cheaper, and keeps a readable size', async () => {
   const { addressOptions, stepsFrom, worlds } = await player();
   for (const full of [1280 * 720, 1920 * 1080, 3840 * 2160])
