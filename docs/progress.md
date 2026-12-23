@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Release alpha 7
+
+23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `4396b88` | Result |
+| --- | --- |
+| `make check`, and the portable suite in the checkout and in the unpacked source archive | Pass |
+| `packaging/candidate.mjs` on Windows | Every step passes, vcpkg and Conan, with the device module |
+| Site, lint, boundary and packaging tests | Pass, except the download size of District, see below |
+| The packaged viewer in Chromium on an RTX 4090, and without WebGPU | Opens a dropped model. Explains itself before the download |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails as before |
+| The five published files, downloaded again | Match `SHA256SUMS.txt` |
+
+Kit-check ran on the renderer sources of `a3620c7`, which the release shares. On Direct3D 12 with the debug layer all 17 modes ran without a message. The parked checks of `--occlusion` and `--fog` and the shallow orthographic mirror of `--reflections` fail as in alpha 6, and nothing new does. In Chromium on a MacBook Air M5 all 17 modes ran with no new failure. Four of them ran in Chromium on the RTX 4090. There the shade of a rolling ball at light points has 134 pixels over the limit against a record of 124, and 62 against 60 while the camera pans. Those records come from the MacBook. On Direct3D 12 the same checks are at their records.
+
+**The first candidate failed.** The SDK with the device module could not be installed, because the new shader group for light points did not name its files. CI installs the SDK without that module, so only the Windows run found it.
+
+**District is close to its limit.** Its download may take 10 MiB. Built on Linux, as on the site, it has 45 KB left. Built on Windows it is 29 KB over, because 73,607 line endings take two bytes there.
+
 ## Keep the sun out under a closed roof
 
 23 December 2026 · Sun shadow lookup, Direct3D 12 and WebGPU · RTX 4090
