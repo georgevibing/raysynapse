@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Change the quality level without a pause
+
+23 December 2026 · WebGPU Pipeline start · RTX 4090, Chromium
+
+**Outcome.** A browser game that makes a new Pipeline for another quality level can do it with at most one skipped frame at 60 Hz, where it stood still for 0.2 to 0.27 s. The game [prepares its textures once](loading.md#compressed-textures-at-upload).
+
+**Cause.** A processor profile of one change in an older copy of the Heliopause flight. Of 237 ms, 188 went into transcoding the same UASTC textures to BC7 again and 37 into reading the shader files character by character. Compiling shaders was not the cause, as we had assumed.
+
+**Change.** Shader files are read in one piece. `gpu::compressionSupport(config)` tells which format the device takes before there is a Pipeline, so that `prepareSceneTextures` can run before the first one.
+
+**Method.** 1920 × 1080, empty profile, High to Medium after 3 s and Medium to Low after 20 s, two runs each. Longest frame at the two changes, ms:
+
+| | High to Medium | Medium to Low |
+|---|---|---|
+| Before | 250, 200 | 267, 217 |
+| Textures prepared once | 33, 17 | 17, 17 |
+
+Reading the files in one piece alone gives 217 to 233 ms where it was 233 to 250, three runs each. The later visits of that copy start after 1.4 s.
+
+**Pictures.** 5 of 5 frames identical.
+
+**Limits.** Measured in one flight. A level that needs shaders the browser has not compiled still waits for them. The first Pipeline takes as long as before.
+
 ## Tidy the three worlds after a first look on a MacBook Air
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`

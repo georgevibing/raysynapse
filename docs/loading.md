@@ -168,6 +168,15 @@ Packs compiled with `--textures compressed` store block-aligned images as **UAST
 
 To keep transcoding off the render thread, call `engine::gpu::prepareTexture(texture, support)` or `engine::gpu::prepareSceneTextures(scene, support)` (`engine/device/transcode.hpp`) inside your worker decoder with `pipeline.compressionSupport()`, as [District](../examples/district/main.cpp) does in `assets::Stream`.
 
+Every new Pipeline transcodes the scene's UASTC textures again. If your game makes a new one for another quality level, prepare the scene once before the first. `gpu::compressionSupport` gives the answer without a Pipeline:
+
+```cpp
+gpu::prepareSceneTextures(scene, gpu::compressionSupport(config)); // Once for each scene.
+pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
+```
+
+In a [world flight](../examples/worlds/README.md) this took the pause at such a change from about 230 ms to one skipped frame. [Measurements](progress.md#change-the-quality-level-without-a-pause).
+
 `Device::textureStats()` and `Pipeline::textureStats()` report `uploadedFormats()`, `preferredFormat`, `fallbackReason`, `compressedCount` and `gpuBytes`. `Stage` counts uncompressed bytes against `Budget::textureBytes` until `stage.setTextureSupport(pipeline.compressionSupport())` or `stage.sync(pipeline)`. [Compressed textures for every WebGPU device](../engine/assets/README.md#compressed-textures-for-every-webgpu-device) has the byte budgets.
 
 ### Browser builds

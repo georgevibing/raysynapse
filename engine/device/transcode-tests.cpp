@@ -150,6 +150,12 @@ int main() {
               "prepareSceneTextures converts UASTC textures off-thread");
         check(!resolveTexture(scene.textures[0], {.bc = true}, "render thread").transcoded,
               "Pre-prepared texture does zero transcode work on upload thread");
+        check(engine::gpu::prepareSceneTextures(scene, {.bc = true}) == 0, "A prepared scene has nothing left to convert");
+#ifdef _WIN32 // The other hosts of this test have no graphics device.
+        check(engine::gpu::compressionSupport() == CompressionSupport{.bc = true}, "Direct3D 12 reads BC7");
+        check(engine::gpu::compressionSupport({.forceUncompressedTextures = true}).forceUncompressed,
+              "compressionSupport follows the configuration");
+#endif
 
         // Security fix: measureResolvedMapSet charges resolved padded GPU bytes (not UASTC source bytes).
         // 30 MiB of UASTC (three 4096x2048 UASTC textures = 3 x 8 MiB = 24 MiB source, each 32 MiB RGBA8 = 96 MiB,

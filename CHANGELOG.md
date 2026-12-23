@@ -8,6 +8,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - `Pipeline::temporalState().historyFrames` counts the frames since the image history last restarted. The starter's state holds it as `rendering.historyFrames`. A 0 in every frame [means that something restarts it each time](docs/lighting-motion.md#when-it-fails).
 - `Quality::fixedMaterials` lets a browser game whose materials keep their shaders [start later visits sooner](docs/shaders.md#cost). [Measurements](docs/progress.md#start-a-later-visit-sooner).
+- `gpu::compressionSupport(config)` tells the texture format before there is a Pipeline. A game that prepares its textures once [changes its quality level without a pause](docs/loading.md#compressed-textures-at-upload). [Measurements](docs/progress.md#change-the-quality-level-without-a-pause).
 
 ### Changed
 

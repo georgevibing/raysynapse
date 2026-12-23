@@ -57,7 +57,7 @@ The camera uses the previous frame’s depth to find nearby objects. Each view r
 
 Each active view makes two extra passes and uses about 12 bytes per scene pixel. The first draw allocates the buffers. Higher quality takes more samples. A smaller scene saves both work and memory. On the test PC `traced` cost less than `high`. On a MacBook Air it [costs more than the rest of the frame](progress.md#time-indirect-light-on-a-macbook-air) and does not hold 60 frames a second. A size change can make the renderer wait for the GPU while it replaces the buffers.
 
-Disabling the effect skips both passes and keeps existing buffers. Remove the reservation from all tiers to release them on rebuild. Omitting the staging calls also reduces the browser download.
+Disabling the effect skips both passes and keeps existing buffers. If your game changes its quality level in play, set `Quality::ambientOcclusion` in every level and switch only the effect. The camera programs then stay the same. In a browser a level without it compiles others, and in one flight that held the page for 4 seconds. Remove the reservation from all tiers to release them on rebuild. Omitting the staging calls also reduces the browser download.
 
 ## Limits
 

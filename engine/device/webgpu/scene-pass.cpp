@@ -41,6 +41,12 @@ TextureFormat format(Format f) {
     throw std::invalid_argument("WebGPU does not support native texture format " + render::formatName(f));
 }
 
+render::CompressionSupport support(const Device& gpu, bool forceUncompressed) {
+    return {.bc = gpu.HasFeature(FeatureName::TextureCompressionBC),
+            .astc = gpu.HasFeature(FeatureName::TextureCompressionASTC),
+            .etc2 = gpu.HasFeature(FeatureName::TextureCompressionETC2),
+            .forceUncompressed = forceUncompressed};
+}
 } // namespace
 
 ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size_t frameBytes,
@@ -52,10 +58,7 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
         throw std::invalid_argument("Provide a WebGPU device and canvas selector");
     if (gpu.GetLimits(&limits) != Status::Success)
         throw std::runtime_error("WebGPU device limits unavailable");
-    compression.bc = gpu.HasFeature(FeatureName::TextureCompressionBC);
-    compression.astc = gpu.HasFeature(FeatureName::TextureCompressionASTC);
-    compression.etc2 = gpu.HasFeature(FeatureName::TextureCompressionETC2);
-    compression.forceUncompressed = forceUncompressed;
+    compression = support(gpu, forceUncompressed);
     if (draws.empty() || instanceCapacity < draws.size() ||
         instanceCapacity > std::numeric_limits<size_t>::max() / sizeof(render::Instance))
         throw std::invalid_argument("Invalid instance buffer extent");
@@ -130,10 +133,13 @@ void ScenePass::submit(const CommandEncoder& encoder) const {
 
 ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name) const {
     const auto path = directory / (std::string(name) + ".wgsl");
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file)
         throw std::runtime_error("Missing shader " + path.string());
-    const std::string source(std::istreambuf_iterator<char>{file}, {});
+    // In one piece. Character by character these files took a sixth of the time to make a Pipeline.
+    std::string source(static_cast<size_t>(file.tellg()), '\0');
+    if (!file.seekg(0).read(source.data(), static_cast<std::streamsize>(source.size())))
+        throw std::runtime_error("Cannot read shader " + path.string());
     ShaderSourceWGSL wgsl;
     wgsl.code = std::string_view(source);
     ShaderModuleDescriptor desc{.nextInChain = &wgsl, .label = name};
@@ -797,3 +803,12 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
 }
 
 } // namespace engine::webgpu
+
+namespace engine::gpu {
+render::CompressionSupport compressionSupport(const Config& config) {
+    const auto gpu = wgpu::Device::Acquire(emscripten_webgpu_get_device());
+    if (!gpu)
+        throw std::invalid_argument("Provide a WebGPU device before compressionSupport");
+    return webgpu::support(gpu, config.forceUncompressedTextures);
+}
+} // namespace engine::gpu

@@ -482,4 +482,8 @@ DisplayStats Device::displayStats() const {
 void Device::capture(const std::filesystem::path& path) const {
     d3d12::capture(impl_->context, impl_->display, impl_->rendered, path);
 }
+// Every Direct3D 12 adapter reads BC7.
+render::CompressionSupport compressionSupport(const Config& config) {
+    return {.bc = true, .forceUncompressed = config.forceUncompressedTextures};
+}
 } // namespace engine::gpu

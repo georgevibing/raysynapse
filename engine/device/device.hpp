@@ -79,6 +79,10 @@ struct TextureStats {
                                              std::string_view path = "prepareTexture");
 std::uint32_t prepareSceneTextures(render::Scene& scene, render::CompressionSupport support,
                                    std::string_view path = "prepareSceneTextures");
+// What a Device or Pipeline made with `config` will report, before there is one. A Pipeline transcodes
+// a universal texture every time it is made. Prepare the scene once with this and a new Pipeline, for
+// example for another quality level, uploads the finished blocks. In a browser the host's device must exist.
+[[nodiscard]] render::CompressionSupport compressionSupport(const Config& config = {});
 
 void validateLighting(const Lighting& lighting);
 
