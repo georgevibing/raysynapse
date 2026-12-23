@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the sun out under a closed roof
+
+23 December 2026 · Sun shadow lookup, Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** A surface that lies almost along the sun's rays no longer gets sun through a roof above it. That light showed as bright slivers on walls, pillars and wheels. It costs no measurable time.
+
+**Cause.** The [soft edge](sun-shadows.md) reads the shadow map around a pixel and follows the plane of the surface from sample to sample. The plane of a surface along the light rises without end, so a sample beside it passed above any roof.
+
+**Change.** The rise ends at 32 texels of the page. A blocker higher than that always counts. [How it works](engineering/how-it-works.md#sun-shadows).
+
+**Method.** `kit-check --receiver` has a new view with eight panels 0° to 8° off the rays of a sun 60° up, 10 m under a lid, in all 12 page settings. No pixel may see more than 2% of the sun.
+
+| Panel off the rays | Mean sun through the lid before | After |
+|---|---|---|
+| 0° | 0.56 | 0.00 |
+| 0.25° | 0.50 | 0.00 |
+| 0.5° | 0.38 | 0.00 |
+| 1° | 0.13 | 0.00 |
+
+Before the change the check reports 26 failures, after it none.
+
+**What it costs in the picture.** In the open, a panel up to 1° off the rays shades itself a little. It keeps at least 97% of the sun with cascades and 81% with nested pages, on average. Specks on the other surfaces of `--receiver` stay the same with cascades. With nested pages 7 more pixels of 19,225 have one.
+
+**Time.** 0.00 ± 0.02 ms of GPU time at 1920 × 1080 and 3840 × 2160 on the RTX 4090, in Chromium and on Direct3D 12. On a MacBook Air M5 at 3840 × 2160 two runs point in opposite directions, by up to 0.8 ms, so a few tenths of a millisecond cannot be ruled out there. Both players and both machines pass the check.
+
 ## Shade corners at a few points, without a trail
 
 23 December 2026 · Ambient occlusion, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
@@ -963,6 +988,7 @@ The second table compares `c1d8a49` with the change on top of it. The download g
 **Tried and left out.** A second camera program without `discard` was about 1 ms faster than this in District, but added dark specks to shadows on curved ground with one sample, 5 → 126 in kit-check's soft cascades. Falling back to the interpolated normal at triangle edges removed only part of them.
 
 **Limits.** One computer. The depth goes first on Apple GPUs alone. Other tile-based GPUs and desktop cards are not measured and keep one draw. A scene with little overlap and very many triangles gains less. Cut-outs keep the old cost. **Not run on Direct3D 12**, where the only change is a constant that is always on.
+
 ## Ground small things in probe light
 
 22 December 2026 · rendering P4.1 · `OcclusionQuality::traced` · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -1387,6 +1413,7 @@ The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came 
 | Taken clip name, rest angle off by 6 degrees, no matching joint, scale 0 | Refused by name, rig unchanged |
 
 **Limits.** Skeletons with other rest angles still need a retargeting tool. Clips are copied into each rig.
+
 ## Rebuild detail by default on a MacBook Air
 
 22 December 2026 · rendering P1.4, P4.1 and adoption P1.3 · Starter and District defaults · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 160.0.8195.19, WebGPU over Metal
@@ -3412,6 +3439,7 @@ Remaining: the API digest and recipe index (follow-up task G2), site `llms.txt`,
 | Cost, 10 x 100,489 vertices | No change in the camera pass or the sun map within 0.005 ms. Shadow pages 1.055 ms against 0.913 ms for the same surface without `materialVertex`, both redrawn every frame because their parameters change. Indicative only |
 
 District, stage-check, `make check`, the boundary test and lint passed. Picking and the forward Device use the rest shape. `Quality::computeBend` with a moving shader throws.
+
 ## Fog the view and show light shafts
 
 **20 December 2026 · rendering S5 · Opt-in.** Based on `4767ffd`, branch `baseline/surface`. Set `Quality::fogTile` and fill `Effects::fog` to draw [volumetric fog](fog.md) in a photometric Pipeline, on D3D12 and WebGPU. The starter's Medium (tile 16) and High (tile 8) presets use 0.01 /m. District takes `dusk,fog`.
@@ -4035,6 +4063,7 @@ At full scale, three paired GPU p95 ranges against `9b57d99` were 2.387–2.402 
 **19 December 2026 · P2.4, P2.5 · Experimental.** [Viewer](playback.md#reload-a-running-scene) tree `368178084a9f`, same engine. In the [existing animated export](#keep-the-last-animated-export), pause Close at 0.90 s and swap the first two actions before recompiling. **U** intentionally starts Open now. At 0.90 s the change exceeded two codes at 31,192 pixels. **Shift+U** selected Close at its new index and kept the browser frame identical. Give clips unique stable names. Unlike a [first-match lookup](https://github.com/mrdoob/three.js/blob/r181/src/animation/AnimationClip.js#L202), ambiguous replacements fail without changing the playing scene.
 
 Both Windows and Chromium retained the active action after a missing-name replacement, accepted the two-second bending ticket when its action was deliberately named Close and returned to the three-second original. Chromium reported 0.90 → 0.60 → 0.90 s while paused. The native window confirmed the action and transport state. Unit checks cover phase, half speed, looping, duplicate and empty names. A matching name cannot prove the actions have the same meaning. Reload is synchronous. Verify previous positions through a moving edit in a second game before qualifying continuity.
+
 ## Cast spotlight shadows in every view
 
 **19 December 2026 · P1.5, P2.1, P3.1 · Experimental.** From `c852a22`. `Pipeline::setTargets` used to reject a shadow page pool, so a game with a monitor or split view had no spotlight shadows. Now the window and all targets share one pool. Try `--pipeline --local-shadows` or `?pipeline&local-shadows` in [Night Shift](night-shift.md#turn-on-the-station-lights). The option is off by default.

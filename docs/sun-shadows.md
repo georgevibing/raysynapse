@@ -59,6 +59,7 @@ A cascade that is redrawn often [leaves out casters](engineering/how-it-works.md
 
 - **Raster pipelines only.** DXR traces the sun itself.
 - **Low draws one sun map** in a box around `Effects::center`, `Effects::extent` metres wide. So does a pipeline without pages. Shadows end at the edge of that box.
+- **A surface almost along the sun's rays** can shade itself a little, up to about 1° off them. A roof closer above it than 32 shadow texels, 3 m where a texel is 10 cm, can let some sun through. Use more cascades or a shorter `sunDistance`.
 - **A slight leak and a few specks remain**, mostly on curved terrain under a low sun, which can also leave a dashed pattern on a kerb. Give thin blockers a thickness and check contact in a grazing view.
 - **Edges show steps** of one texel where a caster touches the surface it shades, such as a belt on a body, and faintly under a low sun or on a page that is coarse for its distance.
 - **The sun's width follows the single map.** Soft edges use `Effects::penumbra` divided by the pipeline's `shadowResolution`, even when only the pages are read. If you make that map smaller, scale `penumbra` by the same factor or far shadows get softer. The starter does this in `raster::frame`.
