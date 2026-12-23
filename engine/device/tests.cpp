@@ -2046,6 +2046,23 @@ void lobes() {
         alpha.format = render::Format::rgba16f;
         require(!gpu::detail::packable(&tint, &alpha), "Do not quantize high precision maps");
     }
+    {
+        // A coat's strength in red and roughness in green share one texture.
+        render::Texture strength{"strength", 2, 1, 1, render::Format::rgba8, {10,1,2,3, 20,4,5,6}};
+        render::Texture gloss{"gloss", 2, 1, 1, render::Format::rgba8, {7,30,8,9, 7,40,8,9}};
+        require(gpu::detail::packCoatPair(strength, gloss).bytes == std::vector<std::uint8_t>{10,30,2,3, 20,40,5,6} &&
+                    strength.bytes[1] == 1,
+                "Packing the coat maps");
+        require(gpu::detail::coatPackable(&strength, nullptr) && gpu::detail::coatPackable(nullptr, &gloss) &&
+                    gpu::detail::coatPackable(&strength, &strength),
+                "One coat image binds as it is");
+        gloss.width = 1, gloss.height = 2;
+        require(!gpu::detail::coatPackable(&strength, &gloss), "Do not resample a coat map");
+        rejects([&] { (void)gpu::detail::packCoatPair(strength, gloss); });
+        gloss.width = 2, gloss.height = 1;
+        gloss.format = render::Format::bc7;
+        require(!gpu::detail::coatPackable(&strength, &gloss), "Do not decode a coat map");
+    }
     using gpu::detail::validateQuality;
     const auto refused = [](gpu::Quality q, const std::string& option) {
         q.lobes = true;
@@ -2149,6 +2166,8 @@ void lobes() {
     forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
     forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
     forward([](auto& l) { l.anisotropy = .5f, l.anisotropyMap = 0; }, "anisotropyMap");
+    forward([](auto& l) { l.coatRoughness = .1f, l.coatMap = 0; }, "coatMap");
+    forward([](auto& l) { l.coatRoughness = .1f, l.coatNormalMap = 0; }, "coatNormalMap");
     // Lobe maps bind white, or the direction fallback, where a material has none, and an
     // index outside the scene is refused naming the material and the map.
     {
@@ -2166,6 +2185,10 @@ void lobes() {
         require(direction.format == render::Format::rgba16f && direction.name == render::lobeDirectionName,
                 "The direction fallback is not the half-float map");
         require(maps[1][1] == 0 && maps[1][0] == maps[0][0] && maps[0][0] != 0, "Lobe maps bound out of order");
+        const auto& flat = scene.textures[maps[1][8]];
+        require(flat.bytes.size() >= 4 && flat.bytes[0] == 128 && flat.bytes[1] == 128 && flat.bytes[2] == 255 &&
+                    maps[1][6] == maps[0][0] && maps[1][7] == maps[0][0],
+                "A coat without maps binds white and a flat normal");
         scene.materials[1].lobes.sheenColourMap = int(size);
         try {
             (void)render::boundLobeMaps(scene);
@@ -2179,6 +2202,9 @@ void lobes() {
     render::Scene brushed;
     brushed.materials.resize(1);
     brushed.materials[0].lobes.anisotropy = .8f;
+    gpu::detail::checkForwardLobes(brushed);
+    // A coat with its own roughness draws there as the stock coat.
+    brushed.materials[0].lobes.coatRoughness = .1f;
     gpu::detail::checkForwardLobes(brushed);
 }
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { decodeJPEG, readGeometry, textureName } from './geometry.mjs';
+import { MATERIAL_MAPS } from './lobes.mjs';
 import { writePack } from './pack.mjs';
 import {
   compressMipsToUastc,
@@ -42,7 +43,7 @@ export async function compileScene(input, output, options = {}) {
       !albedo.has(maps[1]) && !albedo.has(maps[2]),
       'Split maps used for linear and sRGB sampling',
     );
-    for (const field of ['transmissionMap', 'anisotropyMap'])
+    for (const { field } of MATERIAL_MAPS.filter((map) => map.kind === 'linear'))
       assert(!albedo.has(lobes?.[field] ?? -1),
         `Material '${name}': MaterialLobes::${field} shares an image with a colour map. Give it its own image`);
   }

@@ -173,8 +173,9 @@ struct Pipeline::Impl final : MapScene {
     struct PackedPair {
         wgpu::TextureView rgb, alpha, map;
     };
-    std::map<std::pair<int, int>, PackedPair> packedPairs;
+    std::map<std::pair<int, int>, PackedPair> packedPairs, coatPairs;
     bool packedLobes = true;
+    bool coatMapsLimited = false; // Pipeline::coatMapsLimited.
     std::optional<Sides> otherLobeLayers;
     detail::ThinDraws thin;
     wgpu::Buffer widths, splitIndices;
@@ -1093,6 +1094,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         (void)detail::SkinUpload{scene};
         skins.follows(scene);
         const auto maps = render::boundMaterials(scene);
+        if (lobeLayout)
+            (void)render::boundLobeMaps(scene); // Refuse a wrong map before anything changes.
         const auto result = ScenePass::edit(scene, change, bound, maps, sceneViews);
         skin.rebind();
         skins.edited();
@@ -1326,6 +1329,12 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             return;
         const auto maps = render::boundLobeMaps(scene);
         const auto source = [&](int id) { return id < 0 ? nullptr : &scene.textures.at(size_t(id)); };
+        // Only the packed programs have room for the coat maps. A scene that needs the independent
+        // ones, or a material whose two coat maps cannot share a texture, draws the coat evenly.
+        const auto coatMapped = [](const render::MaterialLobes& l) {
+            return l.coatMap >= 0 || l.coatRoughnessMap >= 0 || l.coatNormalMap >= 0;
+        };
+        coatMapsLimited = false;
         const bool pack = std::ranges::all_of(scene.materials, [&](const auto& m) {
             const auto& l = m.lobes;
             return !l.active() || (detail::packable(source(l.sheenColourMap), source(l.sheenRoughnessMap)) &&
@@ -1338,7 +1347,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
         // Reuse a packed upload while both input views survive. An edit that replaces a
         // source view refreshes only the pairs reading it. Drop pairs no material uses.
-        std::map<std::pair<int, int>, PackedPair> next;
+        std::map<std::pair<int, int>, PackedPair> next, nextCoats;
         const auto pair = [&](int colour, int scalar, unsigned white) -> wgpu::TextureView {
             if (colour < 0 && scalar < 0)
                 return sceneViews.at(white);
@@ -1355,8 +1364,34 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             }
             return entry->second.map;
         };
+        // Null when a material's two maps cannot share a texture.
+        const auto coatPair = [&](const render::MaterialLobes& l) -> wgpu::TextureView {
+            const int strength = l.coatMap, roughness = l.coatRoughnessMap;
+            if (strength < 0 || roughness < 0 || strength == roughness)
+                return sceneViews.at(size_t(strength < 0 ? roughness : strength));
+            if (!detail::coatPackable(source(strength), source(roughness)))
+                return {};
+            const auto a = sceneViews.at(size_t(strength)), b = sceneViews.at(size_t(roughness));
+            auto [entry, added] = nextCoats.try_emplace({strength, roughness});
+            if (added) {
+                const auto old = coatPairs.find({strength, roughness});
+                if (old != coatPairs.end() && old->second.rgb.Get() == a.Get() && old->second.alpha.Get() == b.Get())
+                    entry->second = old->second;
+                else
+                    entry->second = {a, b, uploadMap(detail::packCoatPair(*source(strength), *source(roughness)))};
+            }
+            return entry->second.map;
+        };
+        // A host may give a plain material its first lobe between two edits. It draws from the next
+        // frame, with neutral maps until the scene is edited.
+        const auto none = render::plainLobeMaps(scene);
+        const auto neutral = [&](size_t i) { return sceneViews.at(none[i]); };
+        const auto plain = pack ? group(lobeLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(3)),
+                                                     bind(3, neutral(5)), bind(4, neutral(6)), bind(5, neutral(8))})
+                                : group(independentLayout, {bind(0, neutral(0)), bind(1, neutral(1)), bind(2, neutral(2)),
+                                                            bind(3, neutral(3)), bind(4, neutral(4)), bind(5, neutral(5))});
         for (size_t m = 0; m < materials.size(); ++m) {
-            materials[m].lobes = nullptr;
+            materials[m].lobes = plain;
             const auto& l = scene.materials[m].lobes;
             if (!l.active())
                 continue;
@@ -1368,9 +1403,14 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             if (pack) {
                 const auto sheen = pair(l.sheenColourMap, l.sheenRoughnessMap, ids[1]);
                 const auto specular = pair(l.specularColourMap, l.specularMap, ids[5]);
+                const auto coat = l.coatMap < 0 && l.coatRoughnessMap < 0 ? neutral(6) : coatPair(l);
+                coatMapsLimited = coatMapsLimited || !coat;
                 materials[m].lobes = group(lobeLayout, {bind(0, sceneViews[ids[0]]), bind(1, sheen),
-                                                        bind(2, sceneViews[ids[3]]), bind(3, specular)});
+                                                        bind(2, sceneViews[ids[3]]), bind(3, specular),
+                                                        bind(4, coat ? coat : neutral(6)),
+                                                        bind(5, coat ? sceneViews[ids[8]] : neutral(8))});
             } else {
+                coatMapsLimited = coatMapsLimited || coatMapped(l);
                 materials[m].lobes =
                     group(independentLayout, {bind(0, sceneViews[ids[0]]), bind(1, sceneViews[ids[1]]),
                                               bind(2, sceneViews[ids[2]]), bind(3, sceneViews[ids[3]]),
@@ -1378,11 +1418,12 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             }
         }
         packedPairs = std::move(next);
+        coatPairs = std::move(nextCoats);
     }
 
     void createLobes(const Quality& quality, const wgpu::ShaderModule& vs, std::span<const wgpu::TextureFormat> outputs) {
-        // Reserve both paths up front. Check the larger one including the copy in group 0.
-        lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3)});
+        // Reserve both paths up front. Both bind six maps. Count the copy in group 0 too.
+        lobeLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
         independentLayout = layout({sampled(0), sampled(1), sampled(2), sampled(3), sampled(4), sampled(5)});
         const std::array groups{sceneLayout, materialLayout, independentLayout};
         unsigned textures = 0, buffers = 0;
@@ -2362,6 +2403,9 @@ std::string Pipeline::adapter() const {
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->textureStats();
+}
+bool Pipeline::coatMapsLimited() const noexcept {
+    return impl_->coatMapsLimited;
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return std::nullopt;

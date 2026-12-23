@@ -182,6 +182,9 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     // Darken the distant fallback once. A screen hit already carries its own shading.
     diffuse*=reflectedVisibility;
     specular*=reflectedVisibility;
+#ifdef LOBES
+    if(!s.lobe.coatMirror)
+#endif
     specular=lerp(specular,reflectSpecular.rgb,reflectSpecular.a);
 #endif
     float3 single,multiple;
@@ -206,10 +209,26 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
 #endif
     [branch] if(a.detail.z>0) {
         float coatRough=max(.1432,rough*.76916);
+#ifdef LOBES
+        // A coat with its own surface reflects at its own normal and roughness.
+        bool own=s.lobe.coatRough>=0;
+        if(own) {
+            coatRough=max(.072,s.lobe.coatRough);
+            n=s.lobe.coatN;
+            v=unit(view+n*max(0.,.001-dot(view,n)));
+            nv=saturate(dot(n,v));
+        }
+#endif
         float3 film=envIntegral(atlas,bilinear,invSize,nv,coatRough,q.rowScale);
         float3 reflected=envReflected(atlas,bilinear,invSize,n,v,coatRough,film.z,float4(0),q);
 #ifdef REFLECT
         reflected*=reflectedVisibility;
+#ifdef LOBES
+        // The hit was traced for the coat, or for a base about as glossy that faces the same way.
+        if(own && (s.lobe.coatMirror || coatRough<1.33*rough))
+            reflected=lerp(reflected,reflectSpecular.rgb,
+                           reflectSpecular.a*(s.lobe.coatMirror ? 1. : smoothstep(.99,.999,dot(n,s.n))));
+#endif
 #endif
         envWeights(float3(.04),film.xy,single,multiple);
         base=lerp(base,base*saturate(1-single-multiple)+single*reflected+multiple*diffuse,saturate(a.detail.z));

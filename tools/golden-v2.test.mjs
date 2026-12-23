@@ -319,6 +319,25 @@ test('JavaScript pack readers read or skip the LOBE chunk, and refuse damaged ch
     writePack(file, scene);
     assert.equal(packed(file).textures.length, 1);
     assert.equal(decodeScenePack(readFileSync(file)).materials[0].lobes.sheenColourMap, 0);
+    // A clear coat beside the lobes of another material, and on one that has both.
+    const coat = { coat: 0.75, coatRoughness: 0.25, coatNormalScale: 0.5, coatMap: 0, coatRoughnessMap: -1, coatNormalMap: 0 };
+    scene.materials[0].lobes = { ...scene.materials[0].lobes, ...coat };
+    if (scene.materials[1]) scene.materials[1].lobes = { ...neutralLobes(), ...coat, coat: 0.5 };
+    const varnished = join(dir, 'coated.pack');
+    writePack(varnished, scene);
+    const coated = decodeScenePack(readFileSync(varnished));
+    assert.deepEqual(coated.extensions.map(({ tag }) => tag), ['LOBE', 'COAT']);
+    assert.equal(coated.skippedOptionalExtensions, 0);
+    assert.deepEqual({ ...coated.materials[0].lobes, ...coat }, coated.materials[0].lobes);
+    assert.equal(coated.materials[0].lobes.sheenColourMap, 0);
+    if (scene.materials[1]) assert.equal(coated.materials[1].lobes.coat, 0.5);
+    // A reader that does not know COAT skips it and keeps the other lobes.
+    const older = readFileSync(varnished);
+    older.write('XOAT', older.lastIndexOf('COAT'), 'latin1');
+    const uncoated = decodeScenePack(older);
+    assert.equal(uncoated.skippedOptionalExtensions, 1);
+    assert.equal(uncoated.materials[0].lobes.coat, undefined);
+    assert.equal(uncoated.materials[0].lobes.sheenColourMap, 0);
     // bake-surfaces passes a lobed pack through unchanged; the chunk is optional data. (It reads
     // uncompressed station packs only, so not the UASTC v2-lobed.pack.)
     const palette = Buffer.alloc(4 * (768 + (4 * 256 * 256 - 1) / 3), 0x40);

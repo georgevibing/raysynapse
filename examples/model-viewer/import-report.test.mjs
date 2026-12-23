@@ -428,7 +428,7 @@ describe('import-report: approximated features and actionable author fixes', () 
         asset: { version: '2.0' },
         extensionsUsed: [
           'KHR_materials_unlit',
-          'KHR_materials_clearcoat',
+          'KHR_materials_iridescence',
           'EXT_mesh_gpu_instancing',
           'KHR_lights_punctual',
         ],
@@ -445,7 +445,7 @@ describe('import-report: approximated features and actionable author fixes', () 
             pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 0 } },
             occlusionTexture: { index: 0, texCoord: 1 },
             emissiveTexture: { index: 0 },
-            extensions: { KHR_materials_unlit: {}, KHR_materials_clearcoat: { clearcoatFactor: 1 } },
+            extensions: { KHR_materials_unlit: {}, KHR_materials_iridescence: { iridescenceFactor: 1 } },
           },
         ],
         meshes: [

@@ -88,6 +88,69 @@ std::vector<std::byte> lobePayload(float transmission = 1.f, int32_t transmissio
     return out;
 }
 
+// A COAT chunk payload, version 1, for material 0. The layout is engine/assets/lobes.mjs coatSection.
+std::vector<std::byte> coatPayload(float coat = 1.f, float roughness = .25f, int32_t map = -1) {
+    std::vector<std::byte> out;
+    appendU32(out, 1u); // records
+    appendU32(out, 0u); // material
+    for (float f : {coat, roughness, .5f})
+        appendU32(out, std::bit_cast<uint32_t>(f));
+    appendU32(out, static_cast<uint32_t>(map));
+    appendU32(out, 0xffffffffu);
+    appendU32(out, 0xffffffffu);
+    return out;
+}
+// The COAT chunk (version 1) loads into Material::coat and MaterialLobes, before or after a LOBE
+// chunk. Another version is optional. A damaged chunk is refused by name.
+void testCoatChunk(const std::vector<std::byte>& bytes) {
+    const auto coat = coatPayload(), lobe = lobePayload();
+    PackInfo info;
+    const auto coated = loadScene(withExtension(bytes, "COAT", 1u, 0, coat), {.validateSurface = true, .info = &info});
+    check(info.skippedOptionalExtensions == 0 && coated.materials[0].coat == 1 &&
+              coated.materials[0].lobes.coatRoughness == .25f && coated.materials[0].lobes.coatNormalScale == .5f &&
+              coated.materials[0].lobes.active(),
+          "COAT v1 did not load");
+    const auto both = [&](std::string_view first, std::span<const std::byte> a, std::string_view second,
+                          std::span<const std::byte> b) {
+        auto pack = withExtension(bytes, first, 1u, 0, a);
+        writeU32(pack, bytes.size() - 4, 2u);
+        for (char c : second)
+            pack.push_back(static_cast<std::byte>(c));
+        appendU32(pack, 1u);
+        appendU32(pack, 0u);
+        appendU32(pack, static_cast<uint32_t>(b.size()));
+        pack.insert(pack.end(), b.begin(), b.end());
+        return pack;
+    };
+    const auto after = loadScene(both("LOBE", lobe, "COAT", coat)).materials[0];
+    const auto before = loadScene(both("COAT", coat, "LOBE", lobe)).materials[0];
+    check(after.lobes == before.lobes && after.coat == before.coat && after.lobes.transmission == 1 &&
+              after.lobes.coatRoughness == .25f,
+          "The order of LOBE and COAT must not matter");
+    PackInfo skipped;
+    const auto newer = loadScene(withExtension(bytes, "COAT", 2u, 0, coat), {.info = &skipped});
+    check(skipped.skippedOptionalExtensions == 1 && newer.materials[0].coat == -1, "Another version of COAT is optional");
+    const auto refused = [&](const std::vector<std::byte>& damaged, std::string_view why) {
+        const auto err = expectFailure([&] { (void)loadScene(damaged, {.sourceName = "car.pack"}); }, "COAT");
+        for (const auto needle : {std::string_view("car.pack"), std::string_view("'COAT' v1"), std::string_view("compile.mjs"), why})
+            checkContains(err, needle, "COAT");
+    };
+    const auto chunk = [&](std::span<const std::byte> payload) { return withExtension(bytes, "COAT", 1u, 0, payload); };
+    refused(chunk(std::span(coat).first(3)), "shorter than its record count");
+    refused(chunk(std::span(coat).first(coat.size() - 4)), "length does not match");
+    refused(chunk(coatPayload(0)), "Material::coat");
+    refused(chunk(coatPayload(std::numeric_limits<float>::quiet_NaN())), "Material::coat");
+    refused(chunk(coatPayload(1, 2)), "coatRoughness");
+    refused(chunk(coatPayload(1, -1)), "coatRoughness");
+    refused(chunk(coatPayload(1, .5f, static_cast<int32_t>(coated.textures.size()))), "past the texture count");
+    auto none = coat, far = coat;
+    writeU32(none, 0, 0u);
+    writeU32(far, 4, 4096u);
+    refused(chunk(none), "invalid record count");
+    refused(chunk(far), "past the material count");
+    refused(both("COAT", coat, "COAT", coat), "repeated chunk");
+}
+
 // The LODS chunk (version 1): simpler triangles for the first draw. Read, skipped as another version,
 // and refused by name when it is damaged.
 void testLevelChunk(const std::vector<std::byte>& bytes) {
@@ -423,6 +486,7 @@ int main(int argc, char** argv) try {
     const std::array<float, 4> lobes{0.5f, 0.2f, 0.3f, 0.1f};
     fuzzScenePack(withExtension(bytes, "LOBE", 2u, ExtensionFlag::none, std::as_bytes(std::span(lobes))));
     testLobeChunk(bytes);
+    testCoatChunk(bytes);
     testLevelChunk(bytes);
     fuzzScenePack(withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, lobePayload()));
     return 0;

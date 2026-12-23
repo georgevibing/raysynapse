@@ -211,8 +211,16 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
             h.vec3(l.attenuationColour);
             h.vec3(l.sheenColour);
             h.vec3(l.specularColour);
-            for (int map : l.maps())
-                h.i32(map);
+            // The maps of the LOBE chunk. A clear coat adds to the hash only where there is one.
+            const auto maps = l.maps();
+            for (std::size_t i = 0; i < 6; ++i)
+                h.i32(maps[i]);
+            if (l.coatRoughness >= 0) {
+                h.f32(l.coatRoughness);
+                h.f32(l.coatNormalScale);
+                for (std::size_t i = 6; i < maps.size(); ++i)
+                    h.i32(maps[i]);
+            }
         }
     }
     h.u32(static_cast<uint32_t>(s.vertices.size()));

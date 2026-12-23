@@ -14,7 +14,7 @@ import { generateTangents } from 'mikktspace';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
-import { gltfLobes, LOBE_MAPS } from './lobes.mjs';
+import { gltfLobes, MATERIAL_MAPS } from './lobes.mjs';
 import { simplerLevels, simplifierReady } from './simpler.mjs';
 import { orderMeshes } from './triangle-order.mjs';
 
@@ -22,10 +22,11 @@ const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
   e === EXTMeshoptCompression ? SurfaceMeshopt : e,
 );
 
-// glTF Transform accessors of each LOBE_MAPS texture: get<Name>Texture and get<Name>TextureInfo.
+// glTF Transform accessors of each MATERIAL_MAPS texture: get<Name>Texture and get<Name>TextureInfo.
 const LOBE_ACCESSORS = {
   transmissionMap: 'Transmission', sheenColourMap: 'SheenColor', sheenRoughnessMap: 'SheenRoughness',
   anisotropyMap: 'Anisotropy', specularMap: 'Specular', specularColourMap: 'SpecularColor',
+  coatMap: 'Clearcoat', coatRoughnessMap: 'ClearcoatRoughness', coatNormalMap: 'ClearcoatNormal',
 };
 // The lobe extensions of a glTF Transform material as glTF JSON, for gltfLobes.
 export function lobeExtensionJson(material) {
@@ -45,15 +46,19 @@ export function lobeExtensionJson(material) {
   if (sp) json.KHR_materials_specular = { specularFactor: sp.getSpecularFactor(), specularColorFactor: sp.getSpecularColorFactor() };
   const a = ext('KHR_materials_anisotropy');
   if (a) json.KHR_materials_anisotropy = { anisotropyStrength: a.getAnisotropyStrength(), anisotropyRotation: a.getAnisotropyRotation() };
+  const c = ext('KHR_materials_clearcoat');
+  if (c) json.KHR_materials_clearcoat = { clearcoatFactor: c.getClearcoatFactor(), clearcoatRoughnessFactor: c.getClearcoatRoughnessFactor() };
   // Each map present, as its texture info, so gltfLobes asks to resolve it.
-  for (const map of LOBE_MAPS) {
+  for (const map of MATERIAL_MAPS) {
     const info = ext(map.ext)?.[`get${LOBE_ACCESSORS[map.field]}TextureInfo`]?.();
     if (info && ext(map.ext)[`get${LOBE_ACCESSORS[map.field]}Texture`]()) json[map.ext][map.slot] = { texCoord: info.getTexCoord() };
   }
+  if (json.KHR_materials_clearcoat?.clearcoatNormalTexture)
+    json.KHR_materials_clearcoat.clearcoatNormalTexture.scale = c.getClearcoatNormalScale();
   return json;
 }
 
-// The glTF Transform texture and info of a LOBE_MAPS entry when it can be drawn, else null:
+// The glTF Transform texture and info of a MATERIAL_MAPS entry when it can be drawn, else null:
 // like the base colour, it must use UV0 without a transform. The import report lists it then.
 export function drawableLobeMap(material, map) {
   const ext = material.getExtension(map.ext);
@@ -102,7 +107,7 @@ function surface(material, textures, index, adjust, surfaceFiltering, file) {
   const blend = material.getAlphaMode() === 'BLEND';
   const both = material.getDoubleSided();
 
-  // Transmission, volume, ior, sheen, specular and anisotropy factors. Null when neutral.
+  // Transmission, volume, ior, sheen, specular, anisotropy and clear coat. Null when neutral.
   // Their maps too, except with surface filtering, which bakes its own images.
   const resolve = surfaceFiltering ? undefined : (_, map) => lobeMap(material, textures, map);
   const lobes = gltfLobes(lobeExtensionJson(material), name, file, resolve);
@@ -166,7 +171,7 @@ function frame(vertices, offset, normal, tangent, i) {
 // primitive before MikkTSpace, without rewriting shared accessors or authored
 // tangents. The filtered path has its own transform and material policy.
 export function selectUVs(primitives) {
-  const remapped = new Set();
+  const remapped = new Map(); // Texture info to its set in the finished mesh.
   for (const primitive of primitives) {
     const m = primitive.getMaterial();
     if (!m) continue;
@@ -198,10 +203,16 @@ export function selectUVs(primitives) {
     primitive.setAttribute('TEXCOORD_0', uv);
     for (const attr of primitive.listSemantics())
       if (attr.startsWith('TEXCOORD_') && attr !== 'TEXCOORD_0') primitive.setAttribute(attr, null);
-    for (const info of slots) remapped.add(info);
+    for (const info of slots) remapped.set(info, 0);
+    // A lobe or coat map on the chosen set moves with it. One on another set has lost its
+    // coordinates: any set but 0 leaves it undrawn (drawableLobeMap).
+    for (const map of MATERIAL_MAPS) {
+      const info = m.getExtension(map.ext)?.[`get${LOBE_ACCESSORS[map.field]}TextureInfo`]?.();
+      if (info) remapped.set(info, info.getTexCoord() === set ? 0 : Math.max(1, info.getTexCoord()));
+    }
   }
   // Another primitive may still need the same material's source index.
-  for (const info of remapped) info.setTexCoord(0);
+  for (const [info, to] of remapped) info.setTexCoord(to);
 }
 
 export function interleave(primitive, uvTransform) {

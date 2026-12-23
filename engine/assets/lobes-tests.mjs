@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Material lobe import: one GLB per extension and one with every lobe, through the engine
 // compiler (compileScene, compileRig's material path shares lobeExtensionJson) and the browser
-// importer (examples/model-viewer/web/pack-glb.mjs). Both must write the same LOBE chunk.
+// importer (examples/model-viewer/web/pack-glb.mjs). Both must write the same LOBE and COAT chunks.
 //   node engine/assets/lobes-tests.mjs <new directory>
 // Writes <name>.glb and <name>.pack for each fixture. all.glb is the viewer's glass, cloth and
 // brushed metal scene. engine-assets-tests --lobes reads the packs back.
@@ -12,15 +12,18 @@ import { Document, NodeIO } from '@gltf-transform/core';
 import {
   ALL_EXTENSIONS,
   KHRMaterialsAnisotropy,
+  KHRMaterialsClearcoat,
   KHRMaterialsIOR,
   KHRMaterialsSheen,
   KHRMaterialsSpecular,
   KHRMaterialsTransmission,
   KHRMaterialsVolume,
 } from '@gltf-transform/extensions';
+import { drawableLobeMap, selectUVs } from './geometry.mjs';
 import { compileScene } from './gltf.mjs';
 import {
-  gltfLobes, LOBE_MAPS, LOBE_RECORD_BYTES, LOBE_VERSION, lobeFloats, lobeSection, lobeTextures, readLobeChunk,
+  COAT_MAPS, coatSection, gltfLobes, LOBE_MAPS, LOBE_RECORD_BYTES, LOBE_VERSION, lobeFloats, lobeSection, lobeTextures,
+  neutralLobes, readCoatChunk, readLobeChunk,
 } from './lobes.mjs';
 import { PNG } from 'pngjs';
 import { foresee } from '../animation/model-report.mjs';
@@ -88,6 +91,8 @@ const lobe = {
     .setSpecularFactor(0.6).setSpecularColorFactor([1, 0.7, 0.4])),
   anisotropy: (m, d) => m.setExtension('KHR_materials_anisotropy', d.createExtension(KHRMaterialsAnisotropy)
     .createAnisotropy().setAnisotropyStrength(0.8).setAnisotropyRotation(0.5)),
+  clearcoat: (m, d) => m.setExtension('KHR_materials_clearcoat', d.createExtension(KHRMaterialsClearcoat)
+    .createClearcoat().setClearcoatFactor(0.75).setClearcoatRoughnessFactor(0.125)),
 };
 const fixtures = {
   transmission: [['Thin glass', [0.95, 0.97, 1, 1], 0.05, 0, [lobe.transmission]]],
@@ -128,13 +133,13 @@ async function write(name, materials) {
 
 // The payload of a pack's LOBE chunk (tag, version 1, flags 0, length), or null. The header
 // is found by its bytes: no fixture name contains them.
-const LOBE_HEADER = Buffer.from([0x4c, 0x4f, 0x42, 0x45, LOBE_VERSION, 0, 0, 0, 0, 0, 0, 0]);
-function section(bytes) {
-  const at = bytes.indexOf(LOBE_HEADER);
+function section(bytes, tag = 'LOBE') {
+  const header = Buffer.from([...Buffer.from(tag), LOBE_VERSION, 0, 0, 0, 0, 0, 0, 0]);
+  const at = bytes.indexOf(header);
   if (at < 0) return null;
-  assert.equal(bytes.indexOf(LOBE_HEADER, at + 1), -1, 'One LOBE chunk');
+  assert.equal(bytes.indexOf(header, at + 1), -1, `One ${tag} chunk`);
   const length = bytes.readUInt32LE(at + 12);
-  assert(at + 16 + length <= bytes.length, 'The LOBE chunk fits the file');
+  assert(at + 16 + length <= bytes.length, `The ${tag} chunk fits the file`);
   return bytes.subarray(at + 16, at + 16 + length);
 }
 // The map indices of each record of a LOBE payload.
@@ -173,6 +178,12 @@ for (const [name, materials] of Object.entries(fixtures)) {
   const web = section(Buffer.from(browser.bytes));
   assert(web, `${name}: the browser pack has a LOBE chunk`);
   assert.deepEqual(web, tail, `${name}: both importers write the same lobes`);
+  const coats = section(engine, 'COAT');
+  assert.equal(!!coats, name === 'all', `${name}: a clear coat has its chunk`);
+  assert.deepEqual(section(Buffer.from(browser.bytes), 'COAT'), coats, `${name}: both importers write the same coats`);
+  if (coats)
+    assert.deepEqual(readCoatChunk(coats, 64, 0).map(({ coat }) => coat),
+      [{ coat: 0.75, coatRoughness: 0.125, coatNormalScale: 1, coatMap: -1, coatRoughnessMap: -1, coatNormalMap: -1 }]);
   // The JavaScript reader decodes what both wrote.
   assert.equal(readLobeChunk(tail, 64, 0).length, records.length, `${name}: readLobeChunk`);
   // Marked drawn in both reports, not left out.
@@ -328,6 +339,131 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
     ['KHR_materials_anisotropy.anisotropyTexture']);
   // A map index the pack does not hold is refused by the reader (engine-assets-tests).
 }
+// Clear coat: a painted ball with all three maps, a plain one with roughness 0 and one whose coat
+// has strength 0, which draws nothing. A coat alone needs no LOBE record. Both importers agree.
+{
+  const png = (rgba) => {
+    const image = new PNG({ width: 4, height: 4 });
+    for (let i = 0; i < 16; ++i) image.data.set(rgba(i), i * 4);
+    return PNG.sync.write(image);
+  };
+  const doc = new Document();
+  const buffer = doc.createBuffer();
+  const scene = doc.createScene();
+  const texture = (name, rgba) => doc.createTexture(name).setImage(png(rgba)).setMimeType('image/png');
+  const strength = texture('Coat strength', (i) => [255 - i * 8, 0, 0, 255]);
+  const gloss = texture('Coat gloss', (i) => [0, 128 + i * 8, 0, 255]);
+  const peel = texture('Orange peel', (i) => [120 + i, 136 - i, 250, 255]);
+  const extension = doc.createExtension(KHRMaterialsClearcoat);
+  const paint = extension.createClearcoat().setClearcoatFactor(1).setClearcoatRoughnessFactor(0.25)
+    .setClearcoatNormalScale(0.5).setClearcoatTexture(strength).setClearcoatRoughnessTexture(gloss)
+    .setClearcoatNormalTexture(peel);
+  const bare = extension.createClearcoat().setClearcoatFactor(0).setClearcoatTexture(strength);
+  const coats = { Paint: paint, Varnish: extension.createClearcoat().setClearcoatFactor(0.5), Bare: bare };
+  for (const [i, [name, coat]] of Object.entries(coats).entries()) {
+    const m = doc.createMaterial(name).setBaseColorFactor([0.6, 0.05, 0.05, 1]).setRoughnessFactor(0.5)
+      .setMetallicFactor(0).setExtension('KHR_materials_clearcoat', coat);
+    scene.addChild(doc.createNode(name).setMesh(doc.createMesh().addPrimitive(sphere(doc, buffer).setMaterial(m)))
+      .setTranslation([i * 1.25, 0.5, 0]));
+  }
+  const glb = join(dir, 'paint.glb'), pack = join(dir, 'paint.pack');
+  await io.write(glb, doc);
+  const result = await compileScene(glb, pack, { textures: 'fast' });
+  const engine = readFileSync(pack), bytes = readFileSync(glb);
+  assert.equal(section(engine), null, 'A coat alone writes no LOBE chunk');
+  const records = readCoatChunk(section(engine, 'COAT'), 3, result.textures.length);
+  assert.deepEqual(records.map(({ material }) => material), [0, 1], 'A coat of strength 0 has no record');
+  const [painted, varnish] = records.map(({ coat }) => coat);
+  assert.deepEqual([painted.coat, painted.coatRoughness, painted.coatNormalScale], [1, 0.25, 0.5]);
+  assert.deepEqual([varnish.coat, varnish.coatRoughness, varnish.coatNormalScale, varnish.coatMap], [0.5, 0, 1, -1]);
+  assert.equal(new Set(COAT_MAPS.map(({ field }) => painted[field])).size, 3, 'Three maps, three textures');
+  for (const { field } of COAT_MAPS)
+    assert(!/srgb/.test(result.textures[painted[field]].storedFormat), `${field} is linear`);
+  // The browser importer, with pngjs for a decoder. Its texture order may differ, its values may not.
+  globalThis.createImageBitmap = async (blob) => {
+    const image = PNG.sync.read(Buffer.from(await blob.arrayBuffer()));
+    return { width: image.width, height: image.height, pixels: image.data, close() {} };
+  };
+  globalThis.OffscreenCanvas = class {
+    constructor(width, height) {
+      let stored;
+      this.getContext = () => ({
+        clearRect() {},
+        drawImage: (bitmap) => (stored = new Uint8ClampedArray(bitmap.pixels)),
+        getImageData: () => ({ width, height, data: stored }),
+      });
+    }
+  };
+  const browser = await packGlb(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  delete globalThis.createImageBitmap;
+  delete globalThis.OffscreenCanvas;
+  const web = readCoatChunk(section(Buffer.from(browser.bytes), 'COAT'), 3, browser.textures.length);
+  const named = (list, textures) => list.map(({ material, coat }) => ({ material, ...coat,
+    ...Object.fromEntries(COAT_MAPS.map(({ field }) => [field, coat[field] < 0 ? null : textures[coat[field]].name])) }));
+  assert.deepEqual(named(web, browser.textures), named(records, result.textures));
+  assert.equal(section(Buffer.from(browser.bytes)), null);
+  // Drawn, so neither report lists it. Control: a coat map on UV1 is listed by both.
+  const raw = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8'));
+  const inspect = (b) => JSON.stringify(inspectGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
+  assert(!JSON.stringify(foresee(raw).leftOut).includes('clear') && !inspect(bytes).includes('clearcoatTexture is not drawn'));
+  assert(inspect(bytes).includes('Material lobe (KHR_materials_clearcoat)'), 'The viewer report marks the coat drawn');
+  paint.getClearcoatNormalTextureInfo().setTexCoord(1);
+  const second = join(dir, 'paint-uv1.glb');
+  await io.write(second, doc);
+  const moved = readFileSync(second);
+  assert(inspect(moved).includes('KHR_materials_clearcoat.clearcoatNormalTexture is not drawn'));
+  assert(foresee(JSON.parse(moved.subarray(20, 20 + moved.readUInt32LE(12)).toString('utf8'))).leftOut
+    .some((x) => x.includes('KHR_materials_clearcoat.clearcoatNormalTexture')));
+  // A coat map that shares an image with a colour map is refused by name.
+  doc.getRoot().listMaterials()[0].setBaseColorTexture(strength);
+  const shared = join(dir, 'paint-shared.glb');
+  await io.write(shared, doc);
+  await assert.rejects(compileScene(shared, join(dir, 'paint-shared.pack')),
+    /Material 'Paint': MaterialLobes::coatMap shares an image with a colour map/);
+  // Damaged chunks and invalid values are refused by name.
+  const payload = section(engine, 'COAT');
+  const damaged = (patch, why) => {
+    const copy = Buffer.from(payload);
+    patch(copy);
+    assert.throws(() => readCoatChunk(copy, 3, result.textures.length), why);
+  };
+  assert.throws(() => readCoatChunk(payload.subarray(0, 3), 3, 9), /COAT v1: the chunk is shorter/);
+  assert.throws(() => readCoatChunk(payload.subarray(0, payload.length - 4), 3, 9), /length does not match/);
+  damaged((b) => b.writeUInt32LE(0, 0), /invalid record count/);
+  damaged((b) => b.writeUInt32LE(7, 4), /material index/);
+  damaged((b) => b.writeUInt32LE(0, 4 + 28), /repeated material/);
+  damaged((b) => b.writeFloatLE(0, 8), /Material::coat/);
+  damaged((b) => b.writeFloatLE(Number.NaN, 12), /coatRoughness/);
+  damaged((b) => b.writeInt32LE(result.textures.length, 20), /past the texture count/);
+  assert.throws(() => gltfLobes({ KHR_materials_clearcoat: { clearcoatFactor: 1, clearcoatRoughnessFactor: 2 } }, 'Bad'),
+    /Material 'Bad': invalid KHR_materials_clearcoat.clearcoatRoughnessFactor/);
+  assert.equal(gltfLobes({ KHR_materials_clearcoat: { clearcoatFactor: 0, clearcoatRoughnessFactor: 1 } }, 'None'), null);
+  assert.equal(coatSection([{ name: 'Plain' }]), null);
+  // The writer refuses a map that the reader would refuse, and one that would wrap to zero.
+  for (const index of [1, 2 ** 32])
+    assert.throws(() => coatSection([{ name: 'Lost', lobes: { ...neutralLobes(), coat: 1, coatRoughness: 0.1, coatNormalScale: 1, coatMap: index } }], 1),
+      /Material 'Lost': MaterialLobes::coatMap is not a scene texture/);
+  assert.throws(() => lobeSection([{ name: 'Lost', lobes: { ...neutralLobes(), transmission: 1, transmissionMap: 1 } }], 1),
+    /Material 'Lost': MaterialLobes::transmissionMap is not a scene texture/);
+}
+// The base maps choose the UV set. A coat map on that set moves with it. One on another set has no
+// coordinates left, so it is not drawn with the wrong ones.
+{
+  const doc = new Document(), buffer = doc.createBuffer();
+  const attribute = (type, data) => doc.createAccessor().setBuffer(buffer).setType(type).setArray(new Float32Array(data));
+  const texture = doc.createTexture('Any').setMimeType('image/png').setImage(PNG.sync.write(new PNG({ width: 1, height: 1 })));
+  const coat = doc.createExtension(KHRMaterialsClearcoat).createClearcoat().setClearcoatFactor(1)
+    .setClearcoatTexture(texture).setClearcoatNormalTexture(texture).setClearcoatRoughnessTexture(texture);
+  const material = doc.createMaterial('Two sets').setBaseColorTexture(texture).setExtension('KHR_materials_clearcoat', coat);
+  material.getBaseColorTextureInfo().setTexCoord(1);
+  coat.getClearcoatNormalTextureInfo().setTexCoord(1);
+  coat.getClearcoatRoughnessTextureInfo().setTexCoord(2);
+  const primitive = doc.createPrimitive().setMaterial(material).setAttribute('POSITION', attribute('VEC3', [0, 0, 0, 1, 0, 0, 0, 1, 0]))
+    .setAttribute('TEXCOORD_0', attribute('VEC2', [0, 0, 1, 0, 0, 1])).setAttribute('TEXCOORD_1', attribute('VEC2', [0, 0, 2, 0, 0, 2]));
+  selectUVs([primitive]);
+  const drawn = Object.fromEntries(COAT_MAPS.map((map) => [map.field, !!drawableLobeMap(material, map)]));
+  assert.deepEqual(drawn, { coatMap: false, coatRoughnessMap: false, coatNormalMap: true });
+}
 // Rigs (compileRig, the starter's importer) draw lobe maps on UV0 too: the starter's robot with a
 // sheen colour map, a sheen roughness map on UV1 and an anisotropy map. The colour map is sRGB.
 {
@@ -346,6 +482,8 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   silk.getSheenRoughnessTextureInfo().setTexCoord(1);
   shell.setExtension('KHR_materials_sheen', silk);
   cream.setExtension('KHR_materials_anisotropy', brushExt.createAnisotropy().setAnisotropyStrength(0.9).setAnisotropyTexture(turn));
+  cream.setExtension('KHR_materials_clearcoat', robot.createExtension(KHRMaterialsClearcoat).createClearcoat()
+    .setClearcoatFactor(1).setClearcoatRoughnessFactor(0.5).setClearcoatNormalTexture(turn));
   const glb = join(dir, 'cloth-robot.glb'), rig = join(dir, 'cloth-robot.rig');
   await io.write(glb, robot);
   await compileRig(glb, rig);
@@ -358,6 +496,9 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
   const brushRecord = maps.find((r) => r.maps[field('anisotropyMap')] >= 0);
   assert(silkRecord && brushRecord && silkRecord !== brushRecord, `rig maps: ${JSON.stringify(maps)}`);
   assert.equal(silkRecord.maps[field('sheenRoughnessMap')], -1, 'The UV1 sheen roughness map is not drawn');
+  const [varnish] = readCoatChunk(section(readFileSync(rig), 'COAT'), 64, 64);
+  assert.equal(varnish.material, brushRecord.material);
+  assert.deepEqual([varnish.coat.coatRoughness, varnish.coat.coatNormalMap], [0.5, brushRecord.maps[field('anisotropyMap')]]);
   // Negative control: the colour and direction maps are different textures, so the two kinds stay apart.
   assert.notEqual(silkRecord.maps[field('sheenColourMap')], brushRecord.maps[field('anisotropyMap')]);
   assert(foresee(JSON.parse(readFileSync(glb).subarray(20, 20 + readFileSync(glb).readUInt32LE(12)).toString('utf8')))
@@ -365,4 +506,4 @@ assert.equal(gltfLobes({ KHR_materials_ior: { ior: 0 } }, 'Mirror').ior, 5);
 }
 writeFileSync(join(dir, 'lobes.json'), JSON.stringify({ fixtures: Object.keys(fixtures), materials: checked }));
 console.log(`lobes: ${Object.keys(fixtures).length} fixtures, ${checked} lobed materials, both importers agree; ` +
-  'five lobe maps drawn uncompressed and as UASTC, one on UV1 listed');
+  'five lobe maps drawn uncompressed and as UASTC, one on UV1 listed; clear coats with their three maps');

@@ -3,7 +3,7 @@
 // assertions in tests. Node built-ins only: the portable golden test imports this without
 // installed packages, and the import matrix reuses it.
 import assert from 'node:assert/strict';
-import { LOBE_TAG, LOBE_VERSION, readLobeChunk } from '../engine/assets/lobes.mjs';
+import { COAT_TAG, COAT_VERSION, LOBE_TAG, LOBE_VERSION, neutralLobes, readCoatChunk, readLobeChunk } from '../engine/assets/lobes.mjs';
 
 // Decode a SCENE002 (or SCENE001) binary pack into plain JS objects for exact value assertions.
 export function decodeScenePack(buf, startOffset = 0) {
@@ -129,9 +129,10 @@ export function decodeScenePack(buf, startOffset = 0) {
     }
     textures.push({ name, width, height, format, levels, mips });
   }
-  // The extension table: the LOBE chunk (version 1) sets the material lobes, as the C++ reader
+  // The extension table: the LOBE and COAT chunks (version 1) set the material lobes, as the C++ reader
   // does. Other optional chunks are skipped and counted.
   const extensions = [];
+  const coats = [];
   let skippedOptionalExtensions = 0;
   if (version >= 2) {
     assert(pos + 4 <= bytes.byteLength, 'Truncated extension count');
@@ -153,12 +154,18 @@ export function decodeScenePack(buf, startOffset = 0) {
         assert(!extensions.slice(0, -1).some((e) => e.tag === LOBE_TAG && e.version === LOBE_VERSION), 'Repeated LOBE chunk');
         for (const { material, lobes } of readLobeChunk(payload, materials.length, textures.length))
           materials[material].lobes = lobes;
+      } else if (tag === COAT_TAG && chunkVersion === COAT_VERSION) {
+        assert(!extensions.slice(0, -1).some((e) => e.tag === COAT_TAG && e.version === COAT_VERSION), 'Repeated COAT chunk');
+        for (const { material, coat } of readCoatChunk(payload, materials.length, textures.length))
+          coats.push([material, coat]);
       } else {
         assert.equal(flags & 1, 0, `Required extension '${tag}' v${chunkVersion} is not supported`);
         ++skippedOptionalExtensions;
       }
     }
   }
+  // After the table: either chunk can come first.
+  for (const [material, coat] of coats) materials[material].lobes = { ...(materials[material].lobes ?? neutralLobes()), ...coat };
   assert.equal(pos, bytes.byteLength, 'Unexpected trailing bytes in decoded pack');
   return {
     magic,

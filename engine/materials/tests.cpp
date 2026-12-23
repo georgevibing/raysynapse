@@ -103,6 +103,34 @@ void lobePolicy() {
     require(packed.materials[0].lobes.anisotropy == 0 && packed.materials[0].lobes.anisotropyRotation == 0 &&
                 packed.materials[0].lobes.anisotropyMap == -1 && imported.read(0).anisotropy == .4f,
             "The brush replaces glTF anisotropy, its rotation and its direction map");
+
+    // A coat with its own roughness keeps the maps of an imported coat through an edit. Back at -1
+    // it follows the base without them, and an undo brings them back.
+    auto car = studio();
+    car.materials[0].coat = 1;
+    car.materials[0].lobes.coatRoughness = .1f;
+    car.materials[0].lobes.coatNormalScale = .5f;
+    car.materials[0].lobes.coatNormalMap = 0;
+    Policy paint(car);
+    auto finish = paint.read(0);
+    require(finish.coat == 1 && finish.coatRoughness == .1f, "The coat's roughness reads back");
+    finish.coatRoughness = .2f;
+    paint.apply(0, finish);
+    require(car.materials[0].lobes.coatRoughness == .2f && car.materials[0].lobes.coatNormalMap == 0 &&
+                car.materials[0].lobes.coatNormalScale == .5f,
+            "An edit keeps the coat's maps");
+    finish.coatRoughness = -1;
+    paint.apply(0, finish);
+    require(car.materials[0].lobes == render::MaterialLobes{} && car.materials[0].coat == 1, "The coat follows the base");
+    finish.roughness = .8f;
+    paint.apply(0, finish);
+    finish.coatRoughness = .1f;
+    paint.apply(0, finish);
+    require(car.materials[0].lobes.coatRoughness == .1f && car.materials[0].lobes.coatNormalMap == 0 &&
+                car.materials[0].lobes.coatNormalScale == .5f,
+            "An undo brings the coat's maps back");
+    rejects([&] { (void)Patch{.coatRoughness = 1.1f}.apply(); });
+    rejects([&] { (void)Patch{.coatRoughness = -.5f}.apply(); });
 }
 
 void author() {
@@ -306,6 +334,7 @@ void lobeFields(const Scope& scope) {
     Patch cloth;
     cloth.sheenColour = glm::vec3(.8f, .2f, .2f);
     cloth.sheenRoughness = .5f;
+    cloth.coatRoughness = .1f;
     glass.define("Velvet", cloth, "Window");
     Patch reset; // A child returns attenuation to infinite with 0 in JSON.
     reset.attenuationDistance = std::numeric_limits<float>::infinity();
@@ -316,7 +345,8 @@ void lobeFields(const Scope& scope) {
     require(serializeLibrary(decoded, scope) == v2, "Lobe round trip");
     const auto velvet = decoded.resolve("Velvet");
     require(velvet.transmission == 1 && velvet.ior == 1.45f && velvet.attenuationDistance == .5f &&
-                velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f,
+                velvet.sheenColour == glm::vec3(.8f, .2f, .2f) && velvet.sheenRoughness == .5f &&
+                velvet.coatRoughness == .1f && decoded.resolve("Window").coatRoughness == -1,
             "Lobe inheritance");
     require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
     const auto asV1 = [](std::string text) {

@@ -256,6 +256,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ReflectionState reflectionState() const noexcept`
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
+- `bool coatMapsLimited() const noexcept` — True when this scene has a clear coat whose maps are not bound, so Quality::lobes draws it evenly with its own roughness.
 - `RasterProfile rasterProfile() const noexcept`
 - `bool selectRaster(RasterProfile profile)` — Select between frames.
 - `void selectRaster(RasterProfile profile, unsigned cascades, float distance, unsigned pageSide = 0)` — Select a prepared profile and fit the shared page pool. Zero disables directional pages. Zero uses the reserved size. A change of size allocates them, redraws every page and restarts history. D3D12 waits for the GPU once.

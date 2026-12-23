@@ -184,6 +184,22 @@ static void verifyLobes(const std::filesystem::path& dir) {
     const auto& metal = find("Brushed metal").lobes;
     require(std::abs(metal.anisotropy - .8f) < 1e-6f && metal.anisotropyRotation == .5f, "Brushed lobes");
     require(!find("Floor").lobes.active(), "The floor is stock");
+    // The COAT chunk beside the LOBE chunk, and alone.
+    const auto& every = find("Every lobe");
+    require(every.coat == .75f && every.lobes.coatRoughness == .125f && every.lobes.transmission == 1 &&
+                every.lobes.sheenColour.r > 0,
+            "A coat over other lobes");
+    require(find("Glass").coat == -1 && glass.coatRoughness == -1, "Glass has no coat");
+    const auto painted = loadScene(dir / "paint.pack");
+    const auto& paint = painted.materials.at(0);
+    require(paint.name == "Paint" && paint.coat == 1 && paint.lobes.active() && paint.lobes.coatRoughness == .25f &&
+                paint.lobes.coatNormalScale == .5f && paint.lobes.coatMap >= 0 && paint.lobes.coatRoughnessMap >= 0 &&
+                paint.lobes.coatNormalMap >= 0,
+            "Paint coat");
+    require(painted.materials.at(1).coat == .5f && painted.materials.at(1).lobes.coatRoughness == 0 &&
+                painted.materials.at(1).lobes.coatMap == -1,
+            "Varnish coat");
+    require(painted.materials.at(2).coat == -1 && !painted.materials.at(2).lobes.active(), "A coat of strength 0");
     // The maps of the patterned materials, uncompressed and UASTC. The anisotropy map
     // is on UV1 and stays -1.
     for (const auto* name : {"maps-fast.pack", "maps-compressed.pack"}) {

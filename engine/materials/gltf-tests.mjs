@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
@@ -134,10 +134,19 @@ const tuned = JSON.parse(edited.serialize()).materials.Cover;
 assert.equal(tuned.roughness, 0.22);
 assert([tuned.albedo, tuned.normal, tuned.orm].includes('Twill'));
 assert.throws(() => collectMaterials({ ...scope, project: 'Invalid ID' }));
+// The coat's own roughness follows the coat. A coat map is refused: a material file holds factors.
+assert.equal(Cover.coatRoughness, 0);
+assert.equal(Paper.coatRoughness, undefined);
 coat.setClearcoatRoughnessFactor(0.35);
+await io.write(input, doc);
+cli();
+assert.equal(JSON.parse(readFileSync(json, 'utf8')).materials.Cover.coatRoughness, 0.35);
+writeFileSync(json, plain);
+coat.setClearcoatRoughnessTexture(orm);
 await io.write(input, doc);
 assert.throws(cli, /scalar coat/);
 assert.equal(readFileSync(json, 'utf8'), plain);
+coat.setClearcoatRoughnessTexture(null);
 coat.setClearcoatRoughnessFactor(0);
 paper.setName('Cover');
 await io.write(input, doc);

@@ -19,7 +19,7 @@ import {
 } from './import-report.mjs';
 import { extractCamera } from './glb-camera.mjs';
 // A byte copy of engine/assets/lobes.mjs. pack-glb.test.mjs keeps them identical.
-import { gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
+import { coatSection, gltfLobes, LOBE_EXTENSIONS, lobeSection, lobeTextures } from './lobes.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
 export { buildImportReportFromError, formatImportReportText, formatImportSummary, inspectGlb };
@@ -1531,7 +1531,7 @@ function parseMaterial(json, matIndex, warn) {
     }
   }
 
-  // Transmission, volume, ior, sheen, specular and anisotropy, and their maps when they use the
+  // Transmission, volume, ior, sheen, specular, anisotropy and clear coat, and their maps when they use the
   // material's UV set and texture transform, or UV0 without a transform when the material has
   // no other map. Others are listed.
   const lobeBindings = {};
@@ -2417,9 +2417,9 @@ function serializeScene001({
   for (const name of encodedMatNames) totalBytes += 4 + name.byteLength + 11 * 4 + 5 * 4;
   totalBytes += vertexCount * 64;
   totalBytes += indexCount * 4;
-  // The optional LOBE chunk of the extension table, as in engine/assets/pack.mjs.
-  const lobes = lobeSection(materials);
-  if (lobes) totalBytes += 16 + lobes.bytes.byteLength;
+  // The optional LOBE and COAT chunks of the extension table, as in engine/assets/pack.mjs.
+  const chunks = [lobeSection(materials), coatSection(materials)].filter(Boolean);
+  for (const chunk of chunks) totalBytes += 16 + chunk.bytes.byteLength;
   for (let i = 0; i < textures.length; i++) {
     const tex = textures[i];
     totalBytes += 4 + encodedTexNames[i].byteLength + 16;
@@ -2532,14 +2532,14 @@ function serializeScene001({
     writeU32(t.mips.length);
     for (const mip of t.mips) writeBytes(mip);
   }
-  // Extension table: the optional LOBE chunk when a material has lobes (lobes.mjs).
-  writeU32(lobes ? 1 : 0); // extensionCount
-  if (lobes) {
-    for (let i = 0; i < 4; ++i) out[pos++] = lobes.tag.charCodeAt(i);
-    writeU32(lobes.version);
-    writeU32(lobes.flags);
-    writeU32(lobes.bytes.byteLength);
-    writeBytes(lobes.bytes);
+  // Extension table: the optional chunks of materials with lobes or a clear coat (lobes.mjs).
+  writeU32(chunks.length); // extensionCount
+  for (const chunk of chunks) {
+    for (let i = 0; i < 4; ++i) out[pos++] = chunk.tag.charCodeAt(i);
+    writeU32(chunk.version);
+    writeU32(chunk.flags);
+    writeU32(chunk.bytes.byteLength);
+    writeBytes(chunk.bytes);
   }
 
   if (pos !== totalBytes) {

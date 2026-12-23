@@ -36,6 +36,7 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Finish", "roughness", "Roughness");
     add("Finish", "metallic", "Metallic");
     add("Finish", "coat", "Clear coat");
+    add("Finish", "coatRoughness", "Clear coat roughness (-1 as the base)", -1, 1);
     add("Finish", "anisotropy", "Anisotropy");
     add("Finish", "rotation", "Brush angle (rad)", -3.141593f, 3.141593f, .001f);
     add("Finish", "normalScale", "Normal strength", 0, 8);

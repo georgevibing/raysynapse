@@ -166,7 +166,7 @@ Call [writePack(output, scene, options)](pack.mjs) directly from a Node script. 
 
 ### Material lobes: the LOBE chunk
 
-Material lobes ([glass, cloth and brushed metal](../../docs/meshes.md#glass-cloth-and-brushed-metal)) are one optional chunk in the extension table, written by `writePack` and the model viewer's packer from `materials[i].lobes` (see [lobes.mjs](lobes.mjs) `lobeSection`). It is absent when no material has lobes, so other packs keep their bytes, and a `SCENE001` writer refuses lobes. A rig carries it in its embedded `SCENE002`.
+Material lobes ([glass, cloth and brushed metal](../../docs/surfaces.md#glass-cloth-and-brushed-metal)) are one optional chunk in the extension table, written by `writePack` and the model viewer's packer from `materials[i].lobes` (see [lobes.mjs](lobes.mjs) `lobeSection`). It is absent when no material has lobes, so other packs keep their bytes, and a `SCENE001` writer refuses lobes. A rig carries it in its embedded `SCENE002`.
 
 | Field | Value |
 |---|---|
@@ -174,6 +174,17 @@ Material lobes ([glass, cloth and brushed metal](../../docs/meshes.md#glass-clot
 | Payload | `uint32` record count (1 to the material count), then per record: `uint32` material index, 17 floats (transmission, ior, thickness, attenuation colour RGB, attenuation distance with 0 for infinite, sheen colour RGB, sheen roughness, specular, specular colour RGB, anisotropy, anisotropy rotation), six `int32` texture indices (transmission, sheen colour, sheen roughness, anisotropy, specular, specular colour; −1 for none) |
 
 Version 1 is the first released layout; the branch-only trailers before it never shipped and are not read. The reader requires the exact length, material indices without repeats, map indices below the texture count and factors inside `render::lobes::validate`. A damaged chunk is refused naming the file, `'LOBE' v1`, the problem and the rebuild command. A second `LOBE` v1 chunk is refused. A `LOBE` chunk of another version is optional data this reader cannot draw: it is skipped, counted in `PackInfo::skippedOptionalExtensions` and the base material drawn, unless it is marked required, which is refused by name. A writer that changes the layout so that the base material would be wrong sets the `required` flag.
+
+### Clear coat: the COAT chunk
+
+The [clear coat](../../docs/surfaces.md#car-paint-and-lacquer) of a material is one optional chunk, written from the same `materials[i].lobes` when its `coat` is above 0 (`coatSection` in [lobes.mjs](lobes.mjs)). It stands apart from `LOBE`, whose version 1 keeps its layout, and either may come first.
+
+| Field | Value |
+|---|---|
+| Header | `tag = "COAT"`, `version = 1`, `flags = 0` (optional), `byteLength = 4 + 28 × records` |
+| Payload | `uint32` record count (1 to the material count), then per record: `uint32` material index, 3 floats (strength above 0, roughness, normal scale) and three `int32` texture indices (strength, roughness, normal; −1 for none) |
+
+It follows the rules of the `LOBE` chunk for lengths, repeats, damaged data and other versions. A reader without it draws the material uncoated.
 
 ### Simpler versions: the LODS chunk
 

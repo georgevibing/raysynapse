@@ -96,7 +96,7 @@ The stream takes 12 bytes per vertex on the card. Each camera program also gets 
 - **Detail follows the mesh.** A shadow edge is as sharp as the vertices are close. Cut a large wall or floor about once a metre, or finer where a shadow must read.
 - **It does not follow changes.** A door that opens or a wall that falls keeps the old light until you edit it. Use [indirect light](indirect-light.md) for a small scene that changes and [room probes](local-probes.md) for sharp reflections of a room.
 - **One value lights the whole object.** A long vehicle half in a tunnel is lit alike at both ends. Split it into draws. The light leans to one side and cannot hold two bright sides with a dark front.
-- **Glass, cloth and brushed metal** with [active lobes](meshes.md#glass-cloth-and-brushed-metal) use their vertices' values and ignore `DrawStyle::baked` and `bakedLean`.
+- **Glass, cloth and brushed metal** with [active lobes](surfaces.md#glass-cloth-and-brushed-metal) use their vertices' values and ignore `DrawStyle::baked` and `bakedLean`.
 - **Fog and shadow maps** do not read the bake. A lamp's fog still passes through walls that its baked shadow respects.
 - **It works the same on Windows and in the browser.** There is no fallback to choose. Without the setting, the same scene draws with the full sky and unshadowed lamps, so check `Quality::bakedLight` before you judge a picture.
 

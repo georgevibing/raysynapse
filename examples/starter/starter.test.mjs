@@ -1162,12 +1162,12 @@ test('the same words say what an import will do before it runs', converter, asyn
   assert.deepEqual(foresee(swing).clips, (await importModel(join(folder, 'swing.glb'), join(folder, 'swing.pack'))).clips);
 
   const json = { scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, skin: 0 }], meshes: [{ primitives: [{ attributes: {}, targets: [{}] }] }],
-    extensionsUsed: ['KHR_materials_clearcoat', 'KHR_materials_transmission', 'KHR_lights_punctual'],
+    extensionsUsed: ['KHR_materials_clearcoat', 'KHR_materials_iridescence', 'KHR_materials_transmission', 'KHR_lights_punctual'],
     materials: [{ emissiveTexture: { index: 0 } }] };
-  // Transmission is drawn (Quality::lobes). Clear coat and lights are not.
-  assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['clear coat', 'lights'] });
+  // Transmission and clear coat are drawn (Quality::lobes). Iridescence and lights are not.
+  assert.deepEqual(foresee(json), { clips: [], refused: [], notes: ['skeleton', 'shapes'], leftOut: ['iridescence', 'lights'] });
   assert.deepEqual(foreseeLines('vase.glb', json).slice(-2), ['vase.glb: Its glow texture is kept as a pattern in one colour.',
-    'vase.glb: It also asks for clear coat, lights. Those are not shown.']);
+    'vase.glb: It also asks for iridescence, lights. Those are not shown.']);
   // Lobe maps on UV0 without a transform are drawn and not listed. One on UV1, one with a
   // transform and the volume's thickness map are listed.
   const cloth = { materials: [{ extensions: {

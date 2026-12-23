@@ -33,6 +33,9 @@ struct Surface {
     glm::vec3 sheenColour{0};
     float sheenRoughness = 0, specular = 1;
     glm::vec3 specularColour{1};
+    // Roughness of the clear coat, or -1 to follow `roughness`. Set it for a smooth coat over a rough
+    // or bumpy base. The maps of an imported coat stay while it has its own roughness.
+    float coatRoughness = -1;
     bool operator==(const Surface&) const = default;
 };
 // The surface's lobes, brush included.
@@ -53,6 +56,7 @@ struct Patch {
     std::optional<glm::vec3> sheenColour;
     std::optional<float> sheenRoughness, specular;
     std::optional<glm::vec3> specularColour;
+    std::optional<float> coatRoughness;
     [[nodiscard]] bool hasLobes() const; // Any field beyond engine.materials.v1.
     [[nodiscard]] Surface apply(Surface inherited = {}) const;
     [[nodiscard]] static Patch complete(const Surface&);
@@ -85,6 +89,9 @@ class Policy : public render::ScenePolicy {
         glm::vec2 axis{};
         float strength = 0, rotation = 0, cutoff = .5f;
         bool unlit = false, masked = false;
+        // An imported coat's maps, kept while the coat follows its base, so an undo brings them back.
+        std::array<int, 3> coatMaps{-1, -1, -1};
+        float coatNormalScale = 1;
     };
     render::Scene& source;
     std::vector<Extra> extra;

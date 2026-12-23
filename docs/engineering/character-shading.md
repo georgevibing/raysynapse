@@ -79,14 +79,20 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 
 | Stage | Delivers | State |
 |---|---|---|
-| 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | Started |
+| 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | [Done](../progress.md#give-clear-coat-a-surface-of-its-own) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 2 | Skin with a screen-space blur, two highlights and light through thin parts | Planned |
 | 3 | Eyes with a refracting cornea | Planned |
 | 4 | Hair with strand highlights and light from behind | Planned |
 | 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Planned |
 
+Stage 5 also has to give these surfaces light points. A lobed surface makes the whole view look at every pixel for its [shade](how-it-works.md#shade-at-light-points), and it looks for probes itself. A character with such materials would cost the starter about a third of what light points save.
+
 ## How it is built
 
 - **One camera path.** The four surfaces extend the lobed camera program. A tag in the material picks the model, so an unused model costs a branch and no program change.
-- **The blur adds a difference.** Skin draws complete in the camera pass. A second image keeps its diffuse light apart. The blur then adds only what scattering changes, before glass copies the scene. Without the blur the picture is still whole.
+- **The blur adds a difference.** Skin draws complete, in a pass of its own after the other opaque surfaces. That pass has two more images: the diffuse light and the colour it falls on. No stock pipeline changes its targets, and a view without skin has no such pass. The blur then adds only what scattering changes, before glass copies the scene. Without the blur the picture is still whole.
+- **Four images at most.** WebGPU guarantees 32 bytes of colour for each sample. The skin pass uses all of them.
+- **Skin takes the place of glass.** A material lets light through or scatters it, never both. So the scatter share, its three distances and the thickness use the values and the map that glass uses. Skin needs no new binding.
+- **The coat is the second highlight.** Skin has a soft highlight and a sharper one from its oil. The second one is a weak coat with a roughness of its own.
+- **A blur along two axes.** A processor study compared 17 samples in each direction with exact diffusion and with a disk of 64 samples. The two passes read about half as much, were closer on nearly every pattern and leave no noise to flicker.
 - **The binding limit.** WebGPU allows a stage 16 sampled textures and the lobed program already uses up to 16 with independent maps. New maps are packed into images that are bound today, never added beside them.

@@ -300,8 +300,13 @@ set_property(TARGET engine-indirect-shaders PROPERTY FILES "${indirectPrograms}"
 # Material lobes: transmission, sheen, specular, ior and glTF anisotropy. Separate programs
 # for lobed materials only, plus the scene-colour mip chain. Staged by engine_stage_lobes.
 set(lobeOptions -DPHOTOMETRIC=1 -DLOBES=1)
-engine_shader(lobeScene "${dir}" lobes-scene-ps "${advanced}" psScene fragment ${lobeOptions})
-engine_shader(lobePages "${dir}" lobes-center-pages-ps "${advanced}" psScene fragment ${lobeOptions}
+# WebGPU allows 16 textures a stage. The clear coat maps fit beside the packed lobe maps only.
+set(independentLobes ${lobeOptions})
+if(EMSCRIPTEN)
+    list(APPEND independentLobes -DLOBE_NO_COAT=1)
+endif()
+engine_shader(lobeScene "${dir}" lobes-scene-ps "${advanced}" psScene fragment ${independentLobes})
+engine_shader(lobePages "${dir}" lobes-center-pages-ps "${advanced}" psScene fragment ${independentLobes}
               -DSHADOW_PAGES=1 -DCENTER_PAGES=1)
 # Transmissive lobed casters: the sun map and shadow pages keep 1 - transmission x (1 - metal).
 engine_shader(lobeLight "${dir}" lobes-light-ps "${advanced}" psLight fragment -DPHOTOMETRIC=1 -DLOBE_SHADOW=1)

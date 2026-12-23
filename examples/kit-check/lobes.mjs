@@ -590,6 +590,87 @@ function aoLobes(read) {
   return lines;
 }
 
+// Clear coat with its own surface (lobe-coat.hpp). Limits frozen before the first run: every
+// sphere within TIGHT codes of the CPU model on average and no black pixels; the furnace at most
+// 1.02 times the background; a coat over a black, rough, tilted base within TIGHT codes of the
+// polished stock sphere it must look like, with its screen reflections. In a browser that has no
+// room for the coat's maps (coat-limited), or cannot join a pair of them (coat-pair), the coat draws evenly and Pipeline says so. Plain spheres
+// that get a coat without maps after the first frame draw it at once (coat-late).
+// A bumpy base turned away from the sun is measured in coat-lamp alone. Elsewhere its bumps still face
+// the sun and show what the shadow map lets through, with or without a coat. There the coat must not
+// show more of it than the bare sphere does (coat-none, coat-none-pages).
+// Controls that must miss TIGHT: the model without a coat, with a coat that follows its base, with
+// a coat on the bumps of its base; the strength and roughness maps swapped; the mirrors with the
+// coat tilted and without reflections, on the three glossiest spheres.
+const COATS = ['follows', 'smooth', 'flakes', 'mapped', 'brushed', 'cloth', 'glass'];
+const COAT_ROWS = ['coat', 'coat-4x', 'coat-pages', 'coat-cascades', 'coat-lamp', 'coat-limited', 'coat-pair', 'coat-late'];
+function coat(read, ref, dir, browser) {
+  const lines = [];
+  const limits = JSON.parse(readFileSync(join(dir, 'coat.json'), 'utf8'));
+  const mask = ref('coat.mask');
+  const part = (keep) => {
+    const rgb = Uint8Array.from(mask.rgb);
+    for (let i = 0; i < rgb.length; i += 3) if (!keep(rgb[i + 2])) rgb[i] = 0;
+    return { ...mask, rgb };
+  };
+  const sunny = part((away) => !away), away = part((away) => away);
+  const show = (results) => results.map((r) => `${r.ball} ${r.mean.toFixed(2)}`).join(', ');
+  const measure = (image, reference, where = mask) => {
+    const results = compare(image, reference, where).map((r, i) => ({ ...r, ball: COATS[i] }));
+    assert.equal(results.length, COATS.length, 'A coated sphere is missing from the mask');
+    return results;
+  };
+  for (const step of COAT_ROWS) {
+    assert.equal(limits[step], browser && ['coat-limited', 'coat-pair'].includes(step), `${step}: Pipeline::coatMapsLimited says ${limits[step]}`);
+    const lamp = step === 'coat-lamp';
+    const results = measure(read(step), ref(lamp ? step : limits[step] || step === 'coat-late' ? 'coat-even' : 'coat'), lamp ? mask : sunny);
+    lines.push(`${step}${limits[step] ? ' (drawn evenly)' : ''}: ${show(results)}`);
+    for (const r of results) {
+      assert(r.mean <= TIGHT, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from the CPU reference`);
+      assert.equal(r.black, 0, `${step}: ${r.ball} has ${r.black} black pixels where the reference is lit`);
+    }
+  }
+  for (const [step, bare] of [['coat', 'coat-none'], ['coat-pages', 'coat-none-pages']]) {
+    const leak = (name, reference) => compare(read(name), ref(reference), away).map((r) => r.mean);
+    const coated = leak(step, 'coat'), uncoated = leak(bare, 'coat-uncoated');
+    const list = (means) => means.map((x) => x.toFixed(2)).join(', ');
+    lines.push(`${step}, bumps turned away from the sun: ${list(coated)}, without a coat ${list(uncoated)}`);
+    assert.equal(coated.length, 3, 'A bumpy sphere is missing from the mask');
+    coated.forEach((x, i) => assert(x <= uncoated[i], `${step}: the coat shows more light through the shadow map than ${bare}`));
+  }
+  const drawn = read('coat');
+  const mapped = ['mapped', 'brushed', 'glass'];
+  const controls = {
+    'coat-uncoated': COATS, 'coat-follows': COATS.filter((x) => x !== 'follows'), 'coat-bumped': ['flakes', 'mapped', 'brushed', 'glass'],
+    'coat-even': mapped,
+  };
+  const missed = (name, results, names) => {
+    lines.push(`negative control, ${name}: ${show(results)}`);
+    for (const ball of names) assert(results.find((r) => r.ball === ball).mean > TIGHT, `negative control passed for ${ball}: ${name}`);
+  };
+  for (const [name, names] of Object.entries(controls)) missed(name, measure(drawn, ref(name)), names);
+  missed('coat-swapped', measure(read('coat-swapped'), ref('coat')), mapped);
+  let gain = 0;
+  const bright = read('coat-furnace');
+  for (let i = 0; i < mask.width * mask.height; ++i)
+    if (mask.rgb[i * 3]) for (let c = 0; c < 3; ++c) gain = Math.max(gain, linear(bright.rgb[i * 3 + c]) / 0.5);
+  lines.push(`coat-furnace: at most ${gain.toFixed(4)} of the background`);
+  assert(gain > 0.7 && gain <= 1.02, `coat-furnace: ${gain}`);
+  for (const [step, stock] of [['coat-mirror', 'coat-mirror-stock'], ['coat-mirror-bare', 'coat-mirror-bare-stock']]) {
+    const results = measure(read(step), read(stock));
+    lines.push(`${step} against a polished sphere: ${show(results)}`);
+    for (const r of results) assert(r.mean <= TIGHT, `${step}: ${r.ball} is ${r.mean.toFixed(2)} codes from ${stock}`);
+  }
+  for (const step of ['coat-mirror-tilted', 'coat-mirror-off'])
+    missed(step, measure(read(step), read('coat-mirror-stock')), COATS.slice(0, 3));
+  return lines;
+}
+
+export function checkCoats(dir) {
+  const lines = coat((name) => readImage(join(dir, `${name}.png`)), (name) => readPpm(join(dir, `${name}.ppm`)), dir, false);
+  console.log(lines.join('\n'));
+  console.log('coats: passed');
+}
 export function checkLobes(dir, references = dir) {
   const lines = [];
   const read = (name) => readImage(join(dir, `${name}.png`));
@@ -678,6 +759,7 @@ export function checkLobes(dir, references = dir) {
     lines.push(`${step}: ${kept} pixels off the reference (negative control, the post seen through the glass: ${shown})`);
     assert(kept <= 20 && shown > 100, `${step}: lookups onto the nearer post do not keep the unrefracted pixel`);
   }
+  lines.push(...coat(read, ref, dir, dir !== references));
   const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
   for (const { name, message } of refusals) {
     lines.push(`refused ${name}: ${message}`);

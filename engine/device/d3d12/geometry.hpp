@@ -76,8 +76,9 @@ struct Geometry {
     UINT tableFirst = 0, tableEnd = 0;            // Material tables occupy [tableFirst, tableEnd).
     std::vector<UINT> spareTables;
     std::vector<render::MaterialMaps> maps;       // Texture of every material slot.
-    std::vector<render::LobeMaps> lobeMaps;       // With Quality::lobes, its six lobe maps.
-    UINT stride = 3;                              // Descriptors per material table, 9 with lobes.
+    std::vector<render::LobeMaps> lobeMaps;       // With Quality::lobes, its lobe maps.
+    static constexpr UINT LOBED_STRIDE = 3 + UINT(render::MaterialLobes::mapCount);
+    UINT stride = 3;                              // Descriptors per material table, or LOBED_STRIDE.
     std::vector<Retired> retired;
     D3D12_VERTEX_BUFFER_VIEW vbv{};
     Resource baked; // With Quality::bakedLight, Scene::baked for every vertex.

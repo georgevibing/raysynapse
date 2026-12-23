@@ -82,7 +82,7 @@ Beyond `distance` the fog holds its last value. Increasing the distance makes fa
 
 ### Which features work together
 
-Use photometric raster with one or four scene samples. Perspective and orthographic cameras, render targets, [glass](meshes.md#glass-cloth-and-brushed-metal) and sun cascades can use fog. The [combined starter example](../examples/starter/README.md#check-the-combined-effects) uses contact shade and screen reflections with fog at 67%. Illuminance measurements skip fog.
+Use photometric raster with one or four scene samples. Perspective and orthographic cameras, render targets, [glass](surfaces.md#glass-cloth-and-brushed-metal) and sun cascades can use fog. The [combined starter example](../examples/starter/README.md#check-the-combined-effects) uses contact shade and screen reflections with fog at 67%. Illuminance measurements skip fog.
 
 ## When it fails
 

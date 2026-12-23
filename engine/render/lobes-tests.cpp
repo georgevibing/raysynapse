@@ -6,6 +6,9 @@
 #include "material.hpp"
 
 #include <cstdio>
+#include <array>
+#include <bit>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -36,6 +39,7 @@ struct Inputs {
     dvec3 pigment{1};
     double roughness = .5, metal = 0, coat = 0;
     double alphaX = 0, alphaY = 0; // Zero: isotropic from roughness.
+    dvec3 coatNormal{0};           // Of a coat with its own roughness (Decoded::coatRoughness).
     Decoded lobe;
 };
 
@@ -85,7 +89,14 @@ dvec3 reference(const Inputs& in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
     f0 = glm::min(f0, dvec3(1)) * o.specular;
     const double w = schlickWeight(lh);
     const dvec3 dielectricF = f0 * (1 - w) + o.specular * w;
-    const dvec3 metalF = in.pigment * (1 - w) + w;
+    dvec3 metalF = in.pigment * (1 - w) + w;
+    if (in.coat > 0 && o.coatRoughness >= 0) {
+        // What a rough metal loses to a second bounce comes back, tinted by that bounce.
+        const double q = std::min(ax, ay), t = q / (q + nv);
+        const double lost = 1.917 * q * q - .8962 * q * q * q - .1391 * q * nv + .1714 * t - 1.171 * q * t * t;
+        const double kept = 1 - std::clamp(lost, 0.0, .75);
+        metalF *= 1.0 + in.pigment * (std::min(1.0, 4 * in.coat) * in.metal * (1 / kept - 1));
+    }
     const dvec3 F = dielectricF * (1 - in.metal) + metalF * in.metal;
     const double peak = std::max({f0.x, f0.y, f0.z});
     const double c = std::min(nl, nv);
@@ -102,15 +113,23 @@ dvec3 reference(const Inputs& in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
         const double scale = std::max(0.0, 1 - sheenPeak * std::max(eV, eL));
         f = o.sheen * sheenF / std::max({1.0, eV, eL}) + f * scale;
     }
+    f *= nl;
     if (in.coat > 0) {
-        const double fa2 = std::max(.00042, .35 * alpha * alpha), fa = std::sqrt(fa2);
-        const double fD = ggxD(glm::dot(h, t), glm::dot(h, b), nh, fa, fa);
-        const double fV = smithV(glm::dot(v, t), glm::dot(v, b), nv, glm::dot(l, t), glm::dot(l, b), nl, fa, fa);
+        // The film is isotropic, so each direction lies in its own plane with the normal.
+        const bool own = o.coatRoughness >= 0;
+        const dvec3 m = own ? in.coatNormal : n;
+        const double ml = std::clamp(glm::dot(m, l), 0.0, 1.0), mv = std::max(glm::dot(m, v), .001);
+        const double mh = std::clamp(glm::dot(m, h), 0.0, 1.0);
+        const double fa = own ? std::pow(std::max(.072, o.coatRoughness), 2)
+                              : std::sqrt(std::max(.00042, .35 * alpha * alpha));
+        const auto flat = [](double x) { return std::sqrt(std::max(0.0, 1 - x * x)); };
+        const double fD = ggxD(flat(mh), 0, mh, fa, fa);
+        const double fV = smithV(flat(mv), 0, mv, flat(ml), 0, ml, fa, fa);
         const double fF = .04 + .96 * schlickWeight(lh);
-        const double fT = .96 * (1 - fit(c, fa));
-        f = f * (1 - in.coat) + (f * fT + fF * fD * fV) * in.coat;
+        const double fT = .96 * (1 - fit(own ? mv : std::min(ml, mv), fa));
+        f = f * (1 - in.coat) + (f * fT + fF * fD * fV * ml) * in.coat;
     }
-    return f * nl;
+    return f;
 }
 
 // What lobes.hpp evaluates for the same inputs.
@@ -121,7 +140,7 @@ dvec3 mirror(const Inputs& in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
         rough = std::sqrt(mean);
         stretch = std::sqrt(in.alphaX / in.alphaY);
     }
-    return lobes::brdf(in.pigment, rough, in.metal, {n, t, b}, v, l, in.coat, stretch, in.lobe);
+    return lobes::brdf(in.pigment, rough, in.metal, {n, t, b, in.coatNormal}, v, l, in.coat, stretch, in.lobe);
 }
 
 struct Frame3 {
@@ -160,6 +179,12 @@ std::vector<Decoded> lobeCases() {
     return out;
 }
 
+// No coat, a coat that follows the base, a smooth one and a duller one tilted like a coat normal map.
+struct CoatCase {
+    double strength, roughness, tilt;
+};
+constexpr std::array coats{CoatCase{0, -1, 0}, CoatCase{1, -1, 0}, CoatCase{1, 0, 0}, CoatCase{.6, .35, .3}};
+
 // Largest relative error between the mirror and the reference. Pass a broken mirror to
 // see the check fail.
 double independent(const std::function<dvec3(const Inputs&, dvec3, dvec3, dvec3, dvec3, dvec3)>& under) {
@@ -168,7 +193,7 @@ double independent(const std::function<dvec3(const Inputs&, dvec3, dvec3, dvec3,
     for (const auto& lobe : lobeCases())
         for (double r : {.05, .2, .45, .7, 1.0})
             for (int aniso = 0; aniso < 2; ++aniso)
-                for (double coat : {0.0, 1.0})
+                for (const auto& coat : coats)
                     for (double metal : {0.0, 1.0})
                         for (double tv : {.1, .6, 1.1, 1.45})
                             for (double tl : {.05, .5, 1.0, 1.5})
@@ -177,8 +202,10 @@ double independent(const std::function<dvec3(const Inputs&, dvec3, dvec3, dvec3,
                                     in.pigment = {.9, .6, .3};
                                     in.roughness = r;
                                     in.metal = metal;
-                                    in.coat = coat;
+                                    in.coat = coat.strength;
+                                    in.coatNormal = direction(coat.tilt, 2);
                                     in.lobe = lobe;
+                                    in.lobe.coatRoughness = coat.roughness;
                                     if (aniso) {
                                         const auto brush = lobes::gltfBrush(r, .8);
                                         in.alphaX = brush.alpha * brush.stretch;
@@ -245,11 +272,13 @@ struct FurnaceResult {
 FurnaceResult furnace(double gain) {
     FurnaceResult result;
     const Frame3 fr;
-    for (int mask = 0; mask < 32; ++mask)
-        for (double coat : {0.0, 1.0})
+    for (int mask = 0; mask < 48; ++mask) // From 32: metal, plain and brushed.
+        for (const auto& [coat, coatRough, tilt] : {CoatCase{0, -1, 0}, CoatCase{1, -1, 0}, CoatCase{1, 0, 0},
+                                                    CoatCase{1, .3, 0}})
             for (double r : {.05, .1, .25, .5, .75, 1.0})
                 for (double nv : {1.0, .7, .35, .1}) {
                     Decoded lobe;
+                    lobe.coatRoughness = coatRough;
                     if (mask & 1) {
                         lobe.sheen = dvec3(1);
                         lobe.sheenRoughness = r;
@@ -263,7 +292,10 @@ FurnaceResult furnace(double gain) {
                     }
                     if (mask & 8)
                         lobe.ior = 1.2;
-                    const bool aniso = mask & 16;
+                    const double metal = mask & 32 ? 1 : 0;
+                    if (metal > 0 && (mask & 7))
+                        continue; // A metal has no other base lobe.
+                    const bool aniso = mask & (metal > 0 ? 8 : 16);
                     double rough = r, stretch = 0, ax = std::pow(std::max(.072, r), 2), ay = ax;
                     if (aniso) {
                         const auto brush = lobes::gltfBrush(r, 1);
@@ -272,40 +304,46 @@ FurnaceResult furnace(double gain) {
                         ax = brush.alpha * brush.stretch;
                         ay = brush.alpha / brush.stretch;
                     }
-                    const double coatAlpha = coat > 0 ? std::sqrt(std::max(.00042, .35 * ax * ay)) : 0;
+                    const double coatAlpha = coat > 0 ? std::sqrt(lobes::coatAlpha2(lobe, rough)) : 0;
                     const auto f = [&](dvec3 v, dvec3 l) {
-                        return gain * lobes::brdf(dvec3(1), rough, 0, {fr.n, fr.t, fr.b}, v, l, coat, stretch, lobe);
+                        return gain * lobes::brdf(dvec3(1), rough, metal, {fr.n, fr.t, fr.b, fr.n}, v, l, coat, stretch,
+                                                  lobe);
                     };
                     const dvec3 v{std::sqrt(1 - nv * nv), 0, nv};
                     const double reflected = albedo(f, v, ax, ay, coatAlpha);
                     // A white background seen through the surface, as the shader adds it.
-                    const double passed = lobes::transmittedWeight(lobe, nv, rough, 0, coat);
+                    const double passed = lobes::transmittedWeight(lobe, nv, rough, metal, coat);
                     const double total = reflected + gain * passed;
                     if (total > result.worst) {
                         result.worst = total;
                         char text[160];
-                        std::snprintf(text, sizeof text, "lobes %d coat %.0f roughness %.2f nv %.2f", mask, coat, r,
-                                      nv);
+                        std::snprintf(text, sizeof text, "lobes %d coat %.0f (%.1f) roughness %.2f nv %.2f", mask, coat,
+                                      coatRough, r, nv);
                         result.where = text;
                     }
                 }
     return result;
 }
 
-// The core term without the light-side terminator softening, which is non-reciprocal by design.
-double reciprocity(bool broken, bool soften = false) {
+// The core term without the light-side terminator softening and without a coat that has its own
+// roughness, which passes light by the view alone. Both are non-reciprocal by design.
+double reciprocity(bool broken, bool soften = false, bool ownCoat = false) {
     double worst = 0;
     const Frame3 fr;
     for (const auto& lobe : lobeCases())
         for (double r : {.05, .3, .8})
-            for (double coat : {0.0, 1.0})
+            for (const auto& coat : coats) {
+                if ((coat.roughness >= 0) != ownCoat)
+                    continue;
                 for (double tv : {.2, .8, 1.3})
                     for (double tl : {.3, .9, 1.4})
                         for (double phi : {.5, 2.0, 3.5}) {
                             const dvec3 v = direction(tv, 0), l = direction(tl, phi);
+                            Decoded coated = lobe;
+                            coated.coatRoughness = coat.roughness;
                             auto eval = [&](dvec3 a, dvec3 b) {
-                                dvec3 value =
-                                    lobes::brdf({.8, .5, .3}, r, 0, {fr.n, fr.t, fr.b}, a, b, coat, 1.6, lobe, soften);
+                                dvec3 value = lobes::brdf({.8, .5, .3}, r, 0, {fr.n, fr.t, fr.b, fr.n}, a, b,
+                                                          coat.strength, 1.6, coated, soften);
                                 if (broken && lobe.sheen.x > 0) { // View-only albedo scaling, as glTF.
                                     const double c = lobes::max3(lobe.sheen);
                                     const double ev = lobes::sheenAlbedoAt(a.z, lobe.sheenRoughness);
@@ -318,6 +356,7 @@ double reciprocity(bool broken, bool soften = false) {
                             for (int c = 0; c < 3; ++c)
                                 worst = std::max(worst, std::abs(x[c] - y[c]) / std::max(std::abs(y[c]), 1e-9));
                         }
+            }
     return worst;
 }
 
@@ -449,6 +488,40 @@ void packing() {
     require(near(d.transmission, .75) && near(d.ior, 1.45) && d.gltfAnisotropy, "Transmission and index pack");
     require(near(d.thickness, 2.5) && near(d.specular, .6) && near(d.specularColour.y, .9), "Volume and specular pack");
     require(near(d.sigma.x, std::log(2.0) / 2) && near(d.sigma.z, 0), "Absorption packs");
+    require(d.coatRoughness == -1 && near(d.coatNormalScale, 1) && !d.coatMapped && !d.coatRoughnessMapped &&
+                !d.coatNormalMapped,
+            "A coat follows its base by default");
+    // Every coat map alone, so a flag cannot stand for another one.
+    for (int k = 0; k < 3; ++k) {
+        MaterialLobes coat;
+        require(!coat.active(), "Default lobes are inactive");
+        coat.coatRoughness = .1f;
+        coat.coatNormalScale = -.5f;
+        *coat.mapSlots()[size_t(6 + k)] = 0;
+        require(coat.active(), "A coat with its own roughness is a lobe");
+        const auto c = lobes::decode(lobes::pack(coat));
+        require(near(c.coatRoughness, .1) && near(c.coatNormalScale, -.5) && c.coatMapped == (k == 0) &&
+                    c.coatRoughnessMapped == (k == 1) && c.coatNormalMapped == (k == 2) && c.specular == 1 &&
+                    c.sheenRoughness == 0 && c.sigma == dvec3(0),
+                "Coat factors and map flags pack");
+    }
+    // The words travel as floats. None may be a NaN or a denormal, which a GPU can rewrite.
+    for (float r : {0.f, .02f, .5f, 1.f})
+        for (float g : {0.f, .3f, 1.f})
+            for (float b : {0.f, .001f, .24f, .26f, .97f, 1.f}) {
+                const auto word = lobes::packColour({r, g, b});
+                require(std::isnormal(std::bit_cast<float>(word)), "A packed colour is a normal float");
+                const auto c = lobes::unpackColour(word);
+                for (int i = 0; i < 3; ++i) {
+                    const double want = glm::vec3(r, g, b)[i];
+                    require(std::abs(c[i] - want) <= 1e-3 * std::sqrt(want) + 3e-7, "A packed colour keeps its value");
+                }
+            }
+    MaterialLobes lacquer;
+    lacquer.coatRoughness = 0;
+    require(std::isnormal(std::bit_cast<float>(lobes::pack(lacquer).words[1])) &&
+                lobes::decode(lobes::pack(lacquer)).coatRoughness >= 0,
+            "A mirror coat packs as a normal float");
     glm::mat4 m(1);
     lobes::store(lobes::pack(l), m);
     require(m[3][0] != 0 && m[0][3] != 0 && m[3][3] != 1, "Lanes are written");
@@ -484,7 +557,16 @@ void validation() {
     rejects([](auto& l) { l.specularColour.r = 3; }, "specularColour");
     rejects([](auto& l) { l.anisotropy = -.5f; }, "anisotropy");
     rejects([](auto& l) { l.anisotropyRotation = INFINITY; }, "anisotropyRotation");
+    rejects([](auto& l) { l.coatRoughness = 1.5f; }, "coatRoughness");
+    rejects([](auto& l) { l.coatRoughness = -.5f; }, "coatRoughness");
+    rejects([](auto& l) { l.coatRoughness = NAN; }, "coatRoughness");
+    rejects([](auto& l) { l.coatNormalScale = NAN; }, "coatNormalScale");
+    rejects([](auto& l) { l.coatMap = 0; }, "coatRoughness");
+    rejects([](auto& l) { l.coatNormalMap = 0; }, "coatRoughness");
+    rejects([](auto& l) { l.coatRoughness = .1f, l.coatMap = -2; }, "coatMap");
     MaterialLobes fine;
+    fine.coatRoughness = 0;
+    fine.coatMap = fine.coatRoughnessMap = fine.coatNormalMap = 3;
     fine.ior = 5;
     fine.thickness = 1000;
     lobes::validate(fine, "glass");
@@ -524,6 +606,15 @@ int main() try {
                 return mirror(in, n, b, -t, v, l);
             }), 1e-4);
 
+    control("coat roughness off by 1%", independent([](Inputs in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
+                in.lobe.coatRoughness *= in.lobe.coatRoughness > 0 ? 1.01 : 1;
+                return mirror(in, n, t, b, v, l);
+            }), 1e-4);
+    control("the coat on the bumps of its base", independent([](Inputs in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {
+                in.coatNormal = n;
+                return mirror(in, n, t, b, v, l);
+            }), 1e-4);
+
     const auto heat = furnace(1);
     std::cout << "worst furnace at " << heat.where << "\n";
     report("white furnace, reflected plus transmitted", heat.worst, 1.02);
@@ -532,6 +623,7 @@ int main() try {
     report("reciprocity of the core term, max relative error", reciprocity(false), 1e-4);
     control("view-only sheen albedo scaling", reciprocity(true), 1e-4);
     control("with the sheen terminator softening, which breaks reciprocity by design", reciprocity(false, true), 1e-4);
+    control("with a coat of its own roughness, which breaks it by design", reciprocity(false, false, true), 1e-4);
 
     report("refraction and normal-incidence Fresnel, max error", refraction(1), 1e-9);
     control("index off by 1%", refraction(1.01), 1e-9);

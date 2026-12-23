@@ -120,14 +120,14 @@ struct StudioTimestamps {
 };
 #endif
 
-// With Quality::lobes each material table also holds the six lobe maps, t0-t5 in space 2:
+// With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2:
 // the scene colour table (t10 on) is unbounded. With ambient occlusion the signature ends with
 // its field, at root parameter *field (t5 in space 1).
 ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
                                                bool occlusion, UINT* field, bool reflect = false) {
     const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
-        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 0, 2, 3}};
+        D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(render::MaterialLobes::mapCount), 0, 2, 3}};
     const auto& material = materialRanges[0];
     const D3D12_DESCRIPTOR_RANGE fields{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 4, 0, 0};
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
@@ -2666,6 +2666,9 @@ std::string Pipeline::adapter() const {
 }
 TextureStats Pipeline::textureStats() const {
     return impl_->geometry.textureStats();
+}
+bool Pipeline::coatMapsLimited() const noexcept {
+    return false; // The material table holds every map.
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return impl_->localHeadroom();

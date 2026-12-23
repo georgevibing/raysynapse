@@ -60,7 +60,7 @@ test('preserve the site addresses of moved pages', () => {
   assert.equal(new Set(pages.map(p=>p[1])).size,pages.length);
   assert(read('website/static/docs.mjs').includes("location.replace('tour/' + location.hash)"));
 });
-const guides = 'ambient-occlusion animation-graph cameras controls culling display draw-tools drawing exposure finish fog forward frame-stats fx-events fx-runtime fx game-optics gameplay hdr-display indirect-light levels lighting-motion loading local-probes lod many-lights meridian meshes night-shift optics particle-batch paths pipeline-cache playback primitives reach reflections shaders skin-ranges skinning stage-recovery stage streaming sun-shadows terrain text trails weather'.split(' ');
+const guides = 'ambient-occlusion animation-graph cameras controls culling display draw-tools drawing exposure finish fog forward frame-stats fx-events fx-runtime fx game-optics gameplay hdr-display indirect-light levels lighting-motion loading local-probes lod many-lights meridian meshes night-shift optics particle-batch paths pipeline-cache playback primitives reach reflections shaders skin-ranges skinning stage-recovery stage streaming sun-shadows surfaces terrain text trails weather'.split(' ');
 function checkGuide(s) {
   for(const name of ['Cost','Limits']) assert.equal(s.split('\n## '+name+'\n').length,2,name);
   assert.match(s,/\[Compiled example\]\([^)]+\)/);
@@ -87,7 +87,7 @@ test('the feature matrix accounts for every switch and the actual starter tiers'
   assert.throws(()=>featureMatrix(rules,pipeline.replace('struct Quality {','struct Quality {\n    bool mystery = false;')),/Missing option/);
   assert.throws(()=>featureMatrix(rules,pipeline,read('examples/starter/template/raster.hpp').replace('1024, 80','1024, 81')),/tiers changed/);
   const choose=read('docs/choose.md');
-  for (const name of ['fog','ambient-occlusion','reflections','indirect-light','meshes','terrain','shaders']) {
+  for (const name of ['fog','ambient-occlusion','reflections','indirect-light','meshes','surfaces','terrain','shaders']) {
     assert(activation(read('docs/'+name+'.md'), choose),name);
   }
 });

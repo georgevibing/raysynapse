@@ -35,4 +35,27 @@ inline render::Texture packLobePair(const render::Texture *colour,
   }
   return result;
 }
+
+// Clear coat strength in red and roughness in green. One image, or an image for one of the two,
+// binds as it is: the material says which channels to read. Two images share one when neither
+// has to be resampled or decoded.
+inline bool coatPackable(const render::Texture *strength,
+                         const render::Texture *roughness) {
+  return !strength || !roughness || strength == roughness ||
+         (strength->format == render::Format::rgba8 &&
+          roughness->format == render::Format::rgba8 &&
+          packable(strength, roughness));
+}
+inline render::Texture packCoatPair(const render::Texture &strength,
+                                    const render::Texture &roughness) {
+  if (!coatPackable(&strength, &roughness))
+    throw std::invalid_argument(
+        "Quality::lobes cannot put these two clear coat maps in one texture");
+  auto result = strength;
+  if (result.bytes.empty() || result.bytes.size() % 4)
+    throw std::invalid_argument("Quality::lobes needs complete RGBA texels");
+  for (size_t i = 0; i < result.bytes.size(); i += 4)
+    result.bytes[i + 1] = roughness.bytes[i + 1];
+  return result;
+}
 } // namespace engine::gpu::detail

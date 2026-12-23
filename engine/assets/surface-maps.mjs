@@ -220,7 +220,6 @@ export function bakeSurfaceUVs(doc, primitives, hasSidecar) {
         !extension.getClearcoatTexture?.() &&
           !extension.getClearcoatNormalTexture?.() &&
           !extension.getClearcoatRoughnessTexture?.() &&
-          !extension.getClearcoatRoughnessFactor?.() &&
           !extension.getAnisotropyTexture?.(),
         `${name}: bake coat and anisotropy to supported factors`,
       );

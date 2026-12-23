@@ -205,7 +205,7 @@ function geometry(root, bones, ids, preserveMaterial, file) {
       Number(m?.getAlphaMode() === 'BLEND'),
       Number(m?.getDoubleSided() ?? false),
     ];
-    // Transmission, volume, ior, sheen, specular and anisotropy factors and their maps on UV0
+    // Transmission, volume, ior, sheen, specular, anisotropy and clear coat, and their maps on UV0
     // without a transform. Null when neutral. The sheen and specular colours are sRGB images
     // ('base'), the others linear ('orm'). A map on another UV set stays -1 and is listed.
     const resolve = (_, entry) => {

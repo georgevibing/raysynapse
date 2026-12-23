@@ -69,7 +69,7 @@ Everything runs on both Direct3D 12 and WebGPU. A new game starts with the first
 |---|---|---|
 | **Light** | Physically based materials, image-based lighting, a sun with [cascaded shadows](docs/sun-shadows.md), [many local lights](docs/many-lights.md) | [Volumetric fog](docs/fog.md), [ambient occlusion](docs/ambient-occlusion.md), [screen reflections](docs/reflections.md), [indirect light](docs/indirect-light.md) |
 | **Image** | [Automatic exposure](docs/exposure.md), [HDR display output](docs/hdr-display.md), [bloom](docs/finish.md), temporal antialiasing | Four-sample geometry antialiasing |
-| **Materials** | glTF materials, compressed textures, [surface and vertex shaders in Slang](docs/shaders.md) | [Glass, cloth sheen and brushed metal](docs/meshes.md#glass-cloth-and-brushed-metal) |
+| **Materials** | glTF materials, compressed textures, [surface and vertex shaders in Slang](docs/shaders.md) | [Glass, cloth sheen and brushed metal](docs/surfaces.md#glass-cloth-and-brushed-metal) |
 | **Characters** | Skeletal animation and an [animation graph](docs/animation-graph.md) with blending and IK | [Skinning on the GPU](docs/skinning.md) for crowds |
 | **World** | [Blender levels](docs/levels.md) with instances, lights and cameras | [Terrain](docs/terrain.md), [level streaming](docs/streaming.md), [particles](docs/gpu-particles.md) |
 | **Game kit** | [Text](docs/text.md), input, [quality tiers picked per device](docs/reach.md), live reload, packaging | A second camera view, frame and pass timings |

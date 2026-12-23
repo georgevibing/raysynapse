@@ -545,7 +545,7 @@ class Viewer {
             quality.sceneSamples = 4;
         }
 #endif
-        // Glass, cloth and brushed metal from glTF (docs/meshes.md#glass-cloth-and-brushed-metal). Only
+        // Glass, cloth and brushed metal from glTF (docs/surfaces.md#glass-cloth-and-brushed-metal). Only
         // for a model that uses them, so other models build no lobe programs and no scene copy.
         // The other presets draw the stock surface: anisotropy as the brush, no transmission.
         quality.lobes = quality.photometric && std::ranges::any_of(targetScene.materials, [](const auto& m) {

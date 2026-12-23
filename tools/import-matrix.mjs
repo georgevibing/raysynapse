@@ -180,7 +180,7 @@ export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
   cameras: 'Preview with warning',
   'lights-punctual': 'Preview with warning',
   'emissive-strength': 'Supported',
-  clearcoat: 'Preview with warning',
+  clearcoat: 'Supported',
   'material-lobes': 'Supported',
   'unknown-required-extension': 'Stopped by name',
   'unknown-optional-extension': 'Preview with warning',
@@ -906,24 +906,29 @@ export const IMPORT_MATRIX = [
   {
     id: 'clearcoat',
     feature: '`KHR_materials_clearcoat`',
-    status: 'Listed, not drawn',
-    behavior: 'Base PBR imports cleanly; both viewer and game list `clear coat` as not shown (scalar coat is available through material sidecars).',
-    renderable: false,
+    status: 'Supported',
+    behavior: 'Drawn with `Quality::lobes`, with its own roughness and its three maps on the UV set of the other textures. Both importers write the same optional `COAT` chunk (version 1), and a reader without it draws the material uncoated.',
+    renderable: true,
     async buildGlb(dir) {
       const { doc, material } = makeQuadDoc('CoatPanel');
       material.setExtension(
         'KHR_materials_clearcoat',
-        doc.createExtension(KHRMaterialsClearcoat).createClearcoat().setClearcoatFactor(0.8),
+        doc.createExtension(KHRMaterialsClearcoat).createClearcoat().setClearcoatFactor(0.8).setClearcoatRoughnessFactor(0.25),
       );
       const file = join(dir, 'clearcoat.glb');
       await (await createIO()).write(file, doc);
       return file;
     },
-    verify({ result, foreseeResult, foreseeText, gameText }) {
-      assert.deepEqual(result.leftOut, ['clear coat']);
-      assert.deepEqual(foreseeResult.leftOut, ['clear coat']);
-      assert.ok(foreseeText.some((l) => l.includes('clear coat')));
-      assert.ok(gameText.some((l) => l.includes('clear coat')));
+    verify({ outPath, result, foreseeResult, viewerPack }) {
+      assert.deepEqual(result.leftOut, []);
+      assert.deepEqual(foreseeResult.leftOut, []);
+      for (const bytes of [readFileSync(outPath), Buffer.from(viewerPack.bytes)]) {
+        const pack = decodeScenePack(bytes);
+        assert.deepEqual(pack.extensions.map(({ tag, version, flags }) => [tag, version, flags]), [['COAT', 1, 0]]);
+        assert.equal(pack.skippedOptionalExtensions, 0);
+        const { coat, coatRoughness } = pack.materials[0].lobes;
+        assert.ok(Math.abs(coat - 0.8) < 1e-6 && coatRoughness === 0.25, `${coat} ${coatRoughness}`);
+      }
     },
   },
   {
@@ -1184,7 +1189,7 @@ export function renderSupportMarkdown(measured = null) {
     '- **Game vs browser viewer drop differences:** The browser viewer prints **In a game** at the top of its **Import report** using `foreseeLines` from `engine/animation/model-report.mjs`, which matches the game importer (`engine/animation/model.mjs`) on every row above (refusals, clips, notes, dropped items and left-out features). Its in-page static drop preview (`pack-glb.mjs`) does not bundle Draco, Meshopt or WebP decoders (refusing `KHR_draco_mesh_compression`, `EXT_meshopt_compression` and `EXT_texture_webp` by name), warns on `emissiveTexture` while drawing the constant `emissiveFactor`, and draws skins/morphs in rest pose. Compile with `node engine/animation/model.mjs` or the starter build to preview and ship those features.',
     '- **In a level:** The same file imported with `node engine/animation/level.mjs` (see [Build a level in Blender](levels.md)). A level keeps `KHR_lights_punctual` lights and cameras, so those rows are supported there. It refuses a skinned mesh by name: export characters as models. An animated node stands where the file puts it and the report names it.',
     '- **KTX2 offline builds:** KTX2 fixtures (`ktx2-etc1s`, `ktx2-uastc`) use the pinned Basis Universal `v1_50_0_2` Wasm transcoder cached under `out/tools/basis-1.50.0.2/` (or `RAYSYNAPSE_BASIS_DIR`). Run `node engine/assets/basis.mjs --fetch` once while online to exercise them locally; default builds and tests never require the network.',
-    '- **Material sidecars:** Scalar clear coat (`KHR_materials_clearcoat`), anisotropy (`KHR_materials_anisotropy`) and unlit mode (`KHR_materials_unlit`) are supported through [material sidecars](../engine/materials/README.md#gltf-sidecars) (`engine/materials/from-gltf.mjs`). Full shader lobes for transmission, sheen and anisotropy are tracked in a separate task and remain listed as not drawn in stock model packs.',
+    '- **Material sidecars:** Scalar clear coat (`KHR_materials_clearcoat`), anisotropy (`KHR_materials_anisotropy`) and unlit mode (`KHR_materials_unlit`) are supported through [material sidecars](../engine/materials/README.md#gltf-sidecars) (`engine/materials/from-gltf.mjs`). Stock model packs keep the coat with its maps, transmission, sheen and anisotropy, drawn with `Quality::lobes`.',
     '',
   );
   return lines.join('\n');

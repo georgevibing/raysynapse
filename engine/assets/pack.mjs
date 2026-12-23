@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { endianness } from 'node:os';
 import { dirname } from 'node:path';
-import { lobeSection } from './lobes.mjs';
+import { coatSection, lobeSection } from './lobes.mjs';
 import { levelSection } from './levels.mjs';
 import { TOOL_REVISION } from './tool-revision.mjs';
 
@@ -208,12 +208,14 @@ function emit(
   for (const source of textures) image(typeof source === 'function' ? source() : source);
   if (version >= 2) {
     assert(Array.isArray(extensions), 'Invalid extensions list');
-    // Material lobes travel as the optional LOBE chunk (engine/assets/lobes.mjs).
-    const lobes = lobeSection(materials);
+    // Material lobes and clear coats travel as the optional LOBE and COAT chunks (engine/assets/lobes.mjs).
+    const lobes = lobeSection(materials, textures.length);
     assert(!lobes || !extensions.some((ext) => ext.tag === 'LOBE'), 'The LOBE extension is written from materials');
+    const coats = coatSection(materials, textures.length);
+    assert(!coats || !extensions.some((ext) => ext.tag === coats.tag), 'The COAT extension is written from materials');
     const levels = levelSection(draws);
     assert(!levels || !extensions.some((ext) => ext.tag === levels.tag), 'The LODS extension is written from draws');
-    const chunks = [lobes, levels, ...extensions].filter(Boolean);
+    const chunks = [lobes, coats, levels, ...extensions].filter(Boolean);
     assert(chunks.length <= 64, 'Invalid extensions list');
     uints(chunks.length);
     for (const ext of chunks) {

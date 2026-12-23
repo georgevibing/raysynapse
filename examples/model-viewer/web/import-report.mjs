@@ -14,6 +14,7 @@ const LOBE_EXTENSIONS = Object.freeze({
   KHR_materials_sheen: 'cloth sheen',
   KHR_materials_specular: 'specular strength and tint',
   KHR_materials_anisotropy: 'brushed highlights',
+  KHR_materials_clearcoat: 'clear coat',
 });
 
 export const SUPPORTED_EXTENSIONS = Object.freeze([
@@ -98,7 +99,6 @@ export function checkTextureSampler(samplers, index) {
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const PBR_APPROX_EXTENSIONS = new Set([
-  'KHR_materials_clearcoat',
   'KHR_materials_iridescence',
   'KHR_materials_dispersion',
   'KHR_materials_pbrSpecularGlossiness',
@@ -222,7 +222,7 @@ const FIX_CATALOG = Object.freeze({
     category: 'extension',
     title: 'Approximate advanced material extensions in base PBR',
     action:
-      'Clearcoat, iridescence, unlit and similar extensions fall back to standard metallic-roughness PBR. Transmission, volume, IOR, sheen, specular and anisotropy factors draw at Cinematic. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
+      'Iridescence, unlit and similar extensions fall back to standard metallic-roughness PBR. Transmission, volume, IOR, sheen, specular, anisotropy and clear coat draw at Cinematic. Tune Principled BSDF Base Color, Metallic, Roughness, Normal, and Alpha sockets directly.',
   }),
   'realize-gpu-instances': Object.freeze({
     severity: 'approximated',
@@ -1388,7 +1388,7 @@ function classifyUnsupportedExtension(extName, isRequired, builder) {
       category: 'extension',
       title: 'Advanced PBR material extensions',
       detail:
-        'Optional PBR extensions (clearcoat, iridescence, dispersion, specular-glossiness) fall back to metallic-roughness PBR.',
+        'Optional PBR extensions (iridescence, dispersion, specular-glossiness) fall back to metallic-roughness PBR.',
       example: cleanName,
       fixId: 'simplify-pbr-extensions',
     });
@@ -1537,7 +1537,7 @@ function analyzeGltfJson(json, binChunk, builder, fileInfo, packStats, textureMo
       code: `extension.${name.slice('KHR_materials_'.length)}`,
       category: 'extension',
       title: `Material lobe (${name})`,
-      detail: `The ${what} factors are drawn. Their textures are not; the factor is used instead.`,
+      detail: `The ${what} factors are drawn, and so are maps on the UV set of the other textures.`,
     });
   }
   if (usedSet.has('KHR_texture_transform') || requiredSet.has('KHR_texture_transform')) {

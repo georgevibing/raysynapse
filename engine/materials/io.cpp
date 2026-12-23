@@ -136,6 +136,7 @@ Json fields(const Patch& p) {
     scalar(doc, "sheenRoughness", p.sheenRoughness);
     scalar(doc, "specular", p.specular);
     colour("specularColour", p.specularColour);
+    scalar(doc, "coatRoughness", p.coatRoughness);
     return doc;
 }
 
@@ -179,6 +180,7 @@ Json detail::values(const Surface& value) {
     p.sheenRoughness = value.sheenRoughness;
     p.specular = value.specular;
     p.specularColour = value.specularColour;
+    p.coatRoughness = value.coatRoughness;
     return fields(p);
 }
 
@@ -242,6 +244,8 @@ Patch detail::patch(const Json& value) {
             result.specular = number(v);
         else if (id == "specularColour")
             result.specularColour = vector<3>(v);
+        else if (id == "coatRoughness")
+            result.coatRoughness = number(v);
         else
             throw std::invalid_argument("Unknown material property: " + id);
     }

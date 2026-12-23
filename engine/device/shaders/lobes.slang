@@ -12,23 +12,41 @@ struct Lobes {
     float3 sigma;      // Absorption per metre.
     float3 specColour; // Linear F0 tint.
     bool gltfBrush;    // Instance::detail.xy carries glTF anisotropy.
+    float coatRough;   // Roughness of a coat with its own surface, or below zero: it follows the base.
+    float coatScale;   // Coat normal map scale.
+    bool coatMask,coatGloss,coatBumps; // The coat has a map of its strength, roughness, normal.
+    float3 coatN;      // Normal of the coat, set by readSurface.
+    bool coatMirror;   // Screen reflections follow the coat and not the base. Set by readSurface.
 };
 
 float lobeLow(float word) { return f16tof32(asuint(word)); }
 float lobeHigh(float word) { return f16tof32(asuint(word)>>16); }
+// Three 10-bit square roots.
+float3 lobeColour(float word) {
+    uint c=asuint(word);
+    float3 root=float3(float(c&1023u),float((c>>10)&1023u),float((c>>20)&1023u))/1023.;
+    return root*root;
+}
 // Seven words in the normal transform lanes that the stock programs never read.
 Lobes readLobes(Transform normal) {
     Lobes l;
-    l.sheen=float3(lobeLow(normal.w.x),lobeHigh(normal.w.x),lobeLow(normal.w.y));
-    l.sheenRough=lobeHigh(normal.w.y);
+    l.sheen=lobeColour(normal.w.x);
+    l.sheenRough=abs(lobeLow(normal.w.y));
+    l.coatMask=(asuint(normal.w.y)&0x8000u)!=0u;
+    l.coatRough=lobeHigh(normal.w.y);
     l.transmission=lobeLow(normal.w.z);
     float ior=lobeHigh(normal.w.z);
     l.ior=abs(ior);
     l.gltfBrush=ior<0;
     l.thickness=lobeLow(normal.w.w);
-    l.specular=lobeHigh(normal.w.w);
-    l.sigma=float3(lobeLow(normal.x.w),lobeHigh(normal.x.w),lobeLow(normal.y.w));
-    l.specColour=float3(lobeHigh(normal.y.w),lobeLow(normal.z.w),lobeHigh(normal.z.w));
+    l.specular=abs(lobeHigh(normal.w.w));
+    l.coatGloss=(asuint(normal.w.w)>>31)!=0u;
+    l.sigma=float3(lobeLow(normal.x.w),lobeHigh(normal.x.w),abs(lobeLow(normal.y.w)));
+    l.coatBumps=(asuint(normal.y.w)&0x8000u)!=0u;
+    l.coatScale=lobeHigh(normal.y.w);
+    l.specColour=lobeColour(normal.z.w);
+    l.coatN=float3(0);
+    l.coatMirror=false;
     return l;
 }
 
@@ -86,6 +104,19 @@ void lobeBrush(inout float rough,inout float4 brush,Lobes l,float4 detail) {
     rough=sqrt(sqrt(along*alpha));
 }
 
+// GGX alpha squared of the coat: its own roughness, or sharper than the base it follows.
+float coatAlpha2(Lobes l,float alpha) {
+    return l.coatRough>=0 ? square(square(max(.072,l.coatRough))) : max(.00042,.35*alpha*alpha);
+}
+// Share of the light that a rough mirror loses because one bounce of it hits the surface again. A
+// fit of the GGX albedo, at most 1.2% too bright and 6% too dark. The bounces that follow give the light back, tinted.
+float mirrorLoss(float cosine,float alpha) {
+    float t=alpha/(alpha+cosine);
+    return clamp(alpha*(alpha*(1.917-.8962*alpha)-.1391*cosine)+t*(.1714-1.171*alpha*t),0.,.75);
+}
+// Share of light the coat passes. Its reflectance at normal incidence is 4%.
+float coatTransmission(float cosine,float filmA2) { return .96*(1-fresnelFit(cosine,sqrt(filmA2))); }
+
 float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 l,float coat,float4 brush,Lobes lobe) {
     float3 h=unit(l+v);
     float nl=saturate(dot(n,l)), nv=max(dot(n,v),.001), nh=saturate(dot(n,h));
@@ -100,6 +131,11 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
     float3 f0=lobeF0(lobe);
     float w=pow5(1-lh);
     float3 f=lerp(f0+(lobe.specular-f0)*w,pigment+(1-pigment)*w,metal);
+    [branch] if(coat>0 && lobe.coatRough>=0 && metal>0) {
+        // A brushed metal loses less: count its smoother direction.
+        float lost=mirrorLoss(nv,alpha/max(brush.w,1.));
+        f*=1+saturate(4*coat)*metal*pigment*(lost/(1-lost));
+    }
     float cosine=min(nl,nv);
     float peak=max3(f0);
     float remainder=(1-peak)-(lobe.specular-peak)*fresnelFit(cosine,alpha);
@@ -108,17 +144,20 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
         float clamped=max(nl,1e-5);
         base=lobe.sheen*(sheenTerm(nv,clamped,nh,lobe.sheenRough)/clamped)+base*sheenScale(lobe,nv,nl);
     }
-    if(coat>0) {
-        float filmA2=max(.00042,.35*a2);
-        float filmD=filmA2/(PI*square((1-nh2)+nh2*filmA2));
-        float filmV=.5/max(.00001,nl*sqrt(nv*nv*(1-filmA2)+filmA2)+nv*sqrt(nl*nl*(1-filmA2)+filmA2));
+    base*=nl;
+    [branch] if(coat>0) {
+        // The coat reflects at its own normal and passes what is left to the base below.
+        float3 c=lobe.coatRough>=0 ? lobe.coatN : n;
+        float cl=saturate(dot(c,l)), cv=max(dot(c,v),.001), ch=saturate(dot(c,h));
+        float filmA2=coatAlpha2(lobe,alpha);
+        float filmD=filmA2/(PI*square((1-ch*ch)+ch*ch*filmA2));
+        float filmV=.5/max(.00001,cl*sqrt(cv*cv*(1-filmA2)+filmA2)+cv*sqrt(cl*cl*(1-filmA2)+filmA2));
         float filmF=.04+.96*pow5(1-lh);
-        float edge=pow5(1-cosine);
-        float filmAlpha=sqrt(filmA2), filmSpan=cosine+3.5*filmAlpha;
-        float filmT=.96*(1-edge*filmSpan/(filmSpan+filmA2*(12+38*(edge+filmAlpha))));
-        base=lerp(base,base*filmT+filmF*filmD*filmV,saturate(coat));
+        // A coat with its own roughness passes what its reflection leaves at the view.
+        float passed=coatTransmission(lobe.coatRough>=0 ? cv : min(cl,cv),filmA2);
+        base=lerp(base,base*passed+filmF*filmD*filmV*cl,saturate(coat));
     }
-    return base*nl;
+    return base;
 }
 
 // Constant ambient and bounce on the base: the diffuse share left by transmission and sheen.
@@ -147,11 +186,9 @@ float3 lobeTransmission(Lobes l,Instance a,float3 pigment,float rough,float meta
     float weight=l.transmission*(1-metal)*dielectricRemainder(l,nv,alpha)
                 *max(0.,1-max3(l.sheen)*sheenAlbedoAt(nv,l.sheenRough));
     [branch] if(a.detail.z>0) {
-        // The clear coat passes what it does not reflect, as in brdf().
-        float filmA2=max(.00042,.35*alpha*alpha), filmAlpha=sqrt(filmA2);
-        float edge=pow5(1-nv), span=nv+3.5*filmAlpha;
-        float filmT=.96*(1-edge*span/(span+filmA2*(12+38*(edge+filmAlpha))));
-        weight*=lerp(1.,filmT,saturate(a.detail.z));
+        // The clear coat passes what it does not reflect.
+        float cv=l.coatRough>=0 ? max(dot(l.coatN,v),.001) : nv;
+        weight*=lerp(1.,coatTransmission(cv,coatAlpha2(l,alpha)),saturate(a.detail.z));
     }
     float3 ray=0;
     [branch] if(l.thickness>0) {

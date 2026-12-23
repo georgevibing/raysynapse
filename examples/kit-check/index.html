@@ -134,6 +134,7 @@ window.ready = (async () => {
             if (window.errors.length) throw Error(window.errors.join('\n'));
         },
         refused: () => mod.UTF8ToString(mod._lobeRefusals()),
+        coats: () => mod.UTF8ToString(mod._lobeCoats()),
     };
     // Ambient occlusion: occlusion.mjs draws each step frame by frame and captures what it measures.
     window.occlusionDescribe = () => JSON.parse(mod.UTF8ToString(mod._occlusionDescribe()));

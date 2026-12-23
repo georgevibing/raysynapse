@@ -73,12 +73,12 @@ render::MaterialLobes lobes(const Surface& s) {
     return {.transmission = s.transmission, .ior = s.ior, .thickness = s.thickness,
             .attenuationColour = s.attenuationColour, .attenuationDistance = s.attenuationDistance,
             .sheenColour = s.sheenColour, .sheenRoughness = s.sheenRoughness, .specular = s.specular,
-            .specularColour = s.specularColour};
+            .specularColour = s.specularColour, .coatRoughness = s.coatRoughness};
 }
 
 bool Patch::hasLobes() const {
     return transmission || ior || thickness || attenuationColour || attenuationDistance || sheenColour ||
-           sheenRoughness || specular || specularColour;
+           sheenRoughness || specular || specularColour || coatRoughness;
 }
 
 glm::vec3 linearFromSrgb(glm::vec3 colour) {
@@ -128,6 +128,7 @@ Patch Patch::complete(const Surface& s) {
     differs(p.sheenRoughness, s.sheenRoughness, neutral.sheenRoughness);
     differs(p.specular, s.specular, neutral.specular);
     differs(p.specularColour, s.specularColour, neutral.specularColour);
+    differs(p.coatRoughness, s.coatRoughness, neutral.coatRoughness);
     return p;
 }
 
@@ -175,6 +176,7 @@ Surface Patch::apply(Surface s) const {
     set(s.sheenRoughness, sheenRoughness);
     set(s.specular, specular);
     set(s.specularColour, specularColour);
+    set(s.coatRoughness, coatRoughness);
     validate(s);
     return s;
 }
@@ -246,12 +248,26 @@ struct Policy::Prepared {
             slot.lobes.anisotropyRotation = gltf.anisotropyRotation;
             slot.lobes.anisotropyMap = gltf.anisotropyMap;
         }
+        auto coatMaps = extension.coatMaps;
+        auto coatNormalScale = extension.coatNormalScale;
+        if (gltf.coatRoughness >= 0) {
+            coatMaps = {gltf.coatMap, gltf.coatRoughnessMap, gltf.coatNormalMap};
+            coatNormalScale = gltf.coatNormalScale;
+        }
+        if (surface.coatRoughness >= 0) {
+            slot.lobes.coatMap = coatMaps[0];
+            slot.lobes.coatRoughnessMap = coatMaps[1];
+            slot.lobes.coatNormalMap = coatMaps[2];
+            slot.lobes.coatNormalScale = coatNormalScale;
+        }
         extension = {surface.anisotropy * glm::vec2(std::cos(surface.rotation), std::sin(surface.rotation)),
                      surface.anisotropy,
                      surface.rotation,
                      surface.cutoff,
                      surface.unlit,
-                     surface.alpha == Alpha::mask};
+                     surface.alpha == Alpha::mask,
+                     coatMaps,
+                     coatNormalScale};
     }
 };
 
@@ -305,6 +321,7 @@ Surface Policy::read(size_t slot) const {
     value.sheenRoughness = l.sheenRoughness;
     value.specular = l.specular;
     value.specularColour = l.specularColour;
+    value.coatRoughness = l.coatRoughness;
     return value;
 }
 

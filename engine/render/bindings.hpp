@@ -68,16 +68,17 @@ inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
 
 // MaterialLobes maps for Quality::lobes, in MaterialLobes::maps() order. A missing map binds
 // white, except the anisotropy direction, which binds a 1 x 1 half-float (1, 0.5, 1, 1): the
-// tangent direction at full strength, so the factors draw unchanged.
-using LobeMaps = std::array<unsigned, 6>;
+// tangent direction at full strength, and the coat normal, which binds the flat normal map. The
+// factors then draw unchanged.
+using LobeMaps = std::array<unsigned, MaterialLobes::mapCount>;
 inline constexpr const char* lobeDirectionName = "lobe direction";
 inline std::vector<std::uint8_t> lobeDirectionBytes() {
     // IEEE halves: 1 = 0x3c00, 0.5 = 0x3800, little endian.
     return {0x00, 0x3c, 0x00, 0x38, 0x00, 0x3c, 0x00, 0x3c};
 }
-// The same bindings for a scene that already has the white map and the direction fallback.
-// Throws naming the material and the map for an index outside the scene.
-inline std::vector<LobeMaps> boundLobeMaps(const Scene& scene) {
+// The bindings of a material without lobe maps, in a scene that already has the white, flat and
+// direction fallbacks.
+inline LobeMaps plainLobeMaps(const Scene& scene) {
     const auto& images = scene.textures;
     const auto find = [&](Format format, const std::vector<std::uint8_t>& bytes) {
         for (unsigned i = 0; i < images.size(); ++i) {
@@ -85,20 +86,30 @@ inline std::vector<LobeMaps> boundLobeMaps(const Scene& scene) {
             if (t.format == format && t.width == 1 && t.height == 1 && t.levels == 1 && t.bytes == bytes)
                 return i;
         }
-        throw std::invalid_argument("Keep the white and lobe direction maps the device appended");
+        throw std::invalid_argument("Keep the white, flat and lobe direction maps the device appended");
     };
-    const unsigned white = find(Format::rgba8, {255, 255, 255, 255});
-    const unsigned direction = find(Format::rgba16f, lobeDirectionBytes());
+    LobeMaps maps{};
+    maps.fill(find(Format::rgba8, {255, 255, 255, 255}));
+    maps[3] = find(Format::rgba16f, lobeDirectionBytes());
+    maps[8] = find(Format::rgba8, {128, 128, 255, 255});
+    return maps;
+}
+// The same bindings for every material. Throws naming the material and the map for an index outside
+// the scene.
+inline std::vector<LobeMaps> boundLobeMaps(const Scene& scene) {
+    const auto plain = plainLobeMaps(scene);
+    const auto& images = scene.textures;
     std::vector<LobeMaps> maps;
     maps.reserve(scene.materials.size());
     for (const auto& m : scene.materials) {
         const auto given = m.lobes.maps();
-        LobeMaps bound{};
+        auto bound = plain;
         for (size_t i = 0; i < given.size(); ++i) {
             if (given[i] < -1 || (given[i] >= 0 && static_cast<size_t>(given[i]) >= images.size()))
                 throw std::invalid_argument("Material '" + m.name + "': MaterialLobes::" +
                                             MaterialLobes::mapNames[i] + " is not a scene texture");
-            bound[i] = given[i] >= 0 ? static_cast<unsigned>(given[i]) : i == 3 ? direction : white;
+            if (given[i] >= 0)
+                bound[i] = static_cast<unsigned>(given[i]);
         }
         maps.push_back(bound);
     }

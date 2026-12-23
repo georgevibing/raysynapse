@@ -145,9 +145,11 @@ inline bool usesMap(std::size_t ball, std::size_t map) {
     return uses[ball][map];
 }
 inline double srgbDecode(double c) { return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4); }
-// The linear texels a ball's pixel at sphere V samples, neutral where it uses no map.
-inline std::array<glm::vec4, 6> mapTexels(std::size_t ball, double v) {
-    std::array<glm::vec4, 6> out;
+// The linear texels a ball's pixel at sphere V samples, neutral where it uses no map. The coat
+// maps have their own check (lobe-coat.hpp).
+inline std::array<glm::vec4, 9> mapTexels(std::size_t ball, double v) {
+    std::array<glm::vec4, 9> out;
+    out.fill(glm::vec4(1));
     for (std::size_t i = 0; i < 6; ++i) {
         if (!usesMap(ball, i)) {
             out[i] = i == 3 ? glm::vec4(1, .5f, 1, 1) : glm::vec4(1);

@@ -23,7 +23,13 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     if(dist2<=0 || (point.w>0 && dist2>=point.w)) return 0;
     float3 direction=delta*rsqrt(dist2);
     float cosine=dot(s.n,direction);
+#ifdef LOBES
+    // A coat with its own normal can face a lamp that the bumps below it do not.
+    if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0)) return 0;
+    cosine=max(0.,cosine);
+#else
     if(cosine<=0) return 0;
+#endif
 #ifdef BAKED_LIGHT
     // A closed lamp costs nothing beyond this point.
     uint channel=lightSet[offset+15];
@@ -64,7 +70,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #ifdef REFLECT
     // A mirror sees a blocker only in the specular direction. Do not
     // extend that observation to lights on the other side of the object.
-    if(contact>0.) weight*=1.-contact*smoothstep(.5,.95,dot(direction,reflect(-view,s.n)));
+    if(contact>0.) weight*=1.-contact*smoothstep(.5,.95,dot(direction,reflect(-view,mirrorNormal(s))));
 #endif
 #ifdef SHADOW_PAGES
 #ifdef SAMPLE_CUTOUTS

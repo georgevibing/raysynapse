@@ -49,7 +49,7 @@ Close the first player before starting the next. In the browser open the loopbac
 | Long shadows on the terrace | [Sun cascades](../../docs/sun-shadows.md) |
 | A robot that leans, settles and reaches for a lever | [keeper.py](keeper.py) and [caretaker.hpp](caretaker.hpp) on [Stage](../../docs/stage.md) |
 | Turning rings, lens and beams | [orrery.py](orrery.py) and [orrery.hpp](orrery.hpp) |
-| Glass lens, velvet hangings, brushed brass | [Transmission, sheen and anisotropy](../../docs/meshes.md#glass-cloth-and-brushed-metal) |
+| Glass lens, velvet hangings, brushed brass | [Transmission, sheen and anisotropy](../../docs/surfaces.md#glass-cloth-and-brushed-metal) |
 | Pennants moving in the wind | [Vertex hook](../../docs/shaders.md) in [silk.slang](silk.slang) |
 | A dark hall that mirrors its own walls | [Local probes](../../docs/local-probes.md) in [hall.hpp](hall.hpp), [lights](../../docs/many-lights.md) and [exposure](../../docs/exposure.md) |
 | Title and key prompt | [Text](../../docs/text.md) |

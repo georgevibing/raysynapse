@@ -319,7 +319,7 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
     if (layout.reserved > limit || layout.images.size() > limit - layout.reserved)
         throw std::invalid_argument("Descriptor layout too large");
     const auto first = layout.reserved + static_cast<UINT>(layout.images.size());
-    stride = layout.lobes.empty() ? 3 : 9;
+    stride = layout.lobes.empty() ? 3 : LOBED_STRIDE;
     if (materials.empty() || materials.size() != scene.materials.size() ||
         (!layout.lobes.empty() && layout.lobes.size() != materials.size()) ||
         materials.size() > (limit - first) / stride)
@@ -377,7 +377,7 @@ void Geometry::upload(Context& context, Descriptors& heap, const render::Scene& 
         twoSided.push_back(scene.materials[i].doubleSided);
         for (const auto texture : materials[i])
             bind(next++, texture);
-        if (stride == 9)
+        if (stride == LOBED_STRIDE)
             for (const auto texture : layout.lobes[i])
                 bind(next++, texture);
     }
@@ -436,7 +436,7 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
         if (!replaced[id])
             throw std::invalid_argument("List every appended texture");
     const auto bindings = render::boundMaterials(scene);
-    const auto lobeBindings = stride == 9 ? render::boundLobeMaps(scene) : std::vector<render::LobeMaps>{};
+    const auto lobeBindings = stride == LOBED_STRIDE ? render::boundLobeMaps(scene) : std::vector<render::LobeMaps>{};
     const auto texture = [&](UINT m, UINT j) { return j < 3 ? bindings[m][j] : lobeBindings[m][j - 3]; };
 
     // Allocate everything that can fail first. Nothing the frames read has changed yet.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// glTF material lobes (render::MaterialLobes) from extension JSON, and their optional
-// LOBE pack chunk. No dependencies, so a browser importer can share the same rules.
+// glTF material lobes (render::MaterialLobes) and clear coat from extension JSON, and their
+// optional LOBE and COAT pack chunks. No dependencies, so a browser importer can share the rules.
 //
 // Factors, and the lobe textures an importer resolves to pack textures (LOBE_MAPS). The
 // thickness texture is not drawn: lobeTextures() names it, and any map an importer could not
@@ -13,6 +13,7 @@ export const LOBE_EXTENSIONS = [
   'KHR_materials_sheen',
   'KHR_materials_specular',
   'KHR_materials_anisotropy',
+  'KHR_materials_clearcoat',
 ];
 
 // Wire order after the material index, 17 floats. attenuationDistance 0 means infinite.
@@ -34,6 +35,19 @@ export const LOBE_MAPS = [
   { field: 'specularMap', ext: 'KHR_materials_specular', slot: 'specularTexture', kind: 'alpha' },
   { field: 'specularColourMap', ext: 'KHR_materials_specular', slot: 'specularColorTexture', kind: 'srgb' },
 ];
+// The optional COAT chunk, version 1: the clear coat of materials that have one. Three floats after
+// the material index (Material::coat, MaterialLobes::coatRoughness and coatNormalScale), then
+// the three COAT_MAPS. A reader without it draws the material uncoated.
+export const COAT_TAG = 'COAT';
+export const COAT_VERSION = 1;
+export const COAT_MAPS = [
+  { field: 'coatMap', ext: 'KHR_materials_clearcoat', slot: 'clearcoatTexture', kind: 'linear' },
+  { field: 'coatRoughnessMap', ext: 'KHR_materials_clearcoat', slot: 'clearcoatRoughnessTexture', kind: 'linear' },
+  { field: 'coatNormalMap', ext: 'KHR_materials_clearcoat', slot: 'clearcoatNormalTexture', kind: 'linear' },
+];
+export const COAT_RECORD_BYTES = 4 + 3 * 4 + 3 * 4;
+// Every map an importer resolves for a material.
+export const MATERIAL_MAPS = [...LOBE_MAPS, ...COAT_MAPS];
 
 export function neutralLobes() {
   return {
@@ -45,7 +59,10 @@ export function neutralLobes() {
 }
 const mapOf = (l, field) => l[field] ?? -1;
 
-// Mirrors MaterialLobes::active() in engine/render/lobes.hpp.
+// A lobe record carries a clear coat as coat (0-1), coatRoughness, coatNormalScale and its maps,
+// only when the material has one.
+export const coatActive = (l) => (l?.coat ?? 0) > 0;
+// Mirrors MaterialLobes::active() in engine/render/lobes.hpp, the coat apart.
 export function lobesActive(l) {
   return l.transmission > 0 || l.ior !== 1.5 || l.sheenColour.some((x) => x !== 0) || l.specular !== 1 ||
     l.specularColour.some((x) => x !== 1) || l.anisotropy > 0 || mapOf(l, 'specularMap') >= 0 ||
@@ -72,12 +89,23 @@ export function validateLobes(l, material) {
   if (!unit(l.anisotropy)) fail('anisotropy (0-1)');
   if (!Number.isFinite(l.anisotropyRotation)) fail('anisotropyRotation (finite radians)');
   for (const { field } of LOBE_MAPS) if (!Number.isInteger(mapOf(l, field)) || mapOf(l, field) < -1) fail(`${field} (-1 or a texture)`);
+  return coatActive(l) ? validateCoat(l, material) : l;
+}
+export function validateCoat(l, material) {
+  const fail = (field) => {
+    throw new Error(`Material '${material}': invalid ${field}`);
+  };
+  if (!unit(l.coat) || l.coat === 0) fail('Material::coat (above 0, at most 1)');
+  if (!unit(l.coatRoughness)) fail('MaterialLobes::coatRoughness (0-1)');
+  if (!(Math.abs(l.coatNormalScale) <= 1000)) fail('MaterialLobes::coatNormalScale (-1000 to 1000)');
+  for (const { field } of COAT_MAPS)
+    if (!Number.isInteger(mapOf(l, field)) || mapOf(l, field) < -1) fail(`MaterialLobes::${field} (-1 or a texture)`);
   return l;
 }
 
 // glTF material extensions to lobes, or null when every lobe is neutral. Invalid values
 // throw naming the file when given, the material and the glTF property. `resolve(info, map)`
-// returns the pack texture of a glTF textureInfo for a LOBE_MAPS entry, or -1 to leave it
+// returns the pack texture of a glTF textureInfo for a MATERIAL_MAPS entry, or -1 to leave it
 // undrawn. Without it no map is resolved.
 export function gltfLobes(extensions, material, file, resolve) {
   if (!isObject(extensions)) return null;
@@ -125,16 +153,28 @@ export function gltfLobes(extensions, material, file, resolve) {
     l.anisotropyRotation = read('KHR_materials_anisotropy', 'anisotropyRotation', 0, number);
     any = true;
   }
+  if (isObject(extensions.KHR_materials_clearcoat)) {
+    const strength = read('KHR_materials_clearcoat', 'clearcoatFactor', 0, unit);
+    const roughness = read('KHR_materials_clearcoat', 'clearcoatRoughnessFactor', 0, unit);
+    if (strength > 0) {
+      const scale = extensions.KHR_materials_clearcoat.clearcoatNormalTexture?.scale ?? 1;
+      if (!number(scale) || Math.abs(scale) > 1000)
+        throw new Error(`${file ? `${file}: ` : ''}Material '${material}': invalid KHR_materials_clearcoat.clearcoatNormalTexture.scale`);
+      Object.assign(l, { coat: strength, coatRoughness: roughness, coatNormalScale: scale });
+      for (const { field } of COAT_MAPS) l[field] = -1;
+      any = true;
+    }
+  }
   if (resolve)
-    for (const map of LOBE_MAPS) {
+    for (const map of coatActive(l) ? MATERIAL_MAPS : LOBE_MAPS) {
       const info = isObject(extensions[map.ext]) ? extensions[map.ext][map.slot] : undefined;
       if (info !== undefined) l[map.field] = resolve(info, map);
     }
-  return any && lobesActive(l) ? validateLobes(l, material) : null;
+  return any && (lobesActive(l) || coatActive(l)) ? validateLobes(l, material) : null;
 }
 // The glTF slots of the maps a lobe record draws, for an import report.
 export function drawnLobeMaps(l) {
-  return l ? LOBE_MAPS.filter(({ field }) => mapOf(l, field) >= 0).map(({ ext, slot }) => `${ext}.${slot}`) : [];
+  return l ? MATERIAL_MAPS.filter(({ field }) => mapOf(l, field) >= 0).map(({ ext, slot }) => `${ext}.${slot}`) : [];
 }
 
 // The lobe texture slots a material sets, as 'extension.property' names. Pass the material's
@@ -148,6 +188,8 @@ export function lobeTextures(extensions, lobes) {
     KHR_materials_anisotropy: ['anisotropyTexture'],
   };
   if (!isObject(extensions)) return [];
+  // A coat of strength 0 draws nothing, with or without its maps.
+  if (extensions.KHR_materials_clearcoat?.clearcoatFactor > 0) slots.KHR_materials_clearcoat = COAT_MAPS.map((m) => m.slot);
   const out = [];
   const drawn = new Set(drawnLobeMaps(lobes));
   for (const [ext, names] of Object.entries(slots))
@@ -170,14 +212,19 @@ export function lobeFloats(l) {
 // their bytes. Optional (flags 0): a reader that does not know it draws the base material.
 // Payload, version 1: uint32 record count, then per record the uint32 material index, the 17
 // floats of lobeFloats and the six LOBE_MAPS texture indices (int32, -1 for none).
-export function lobeSection(materials) {
-  const records = materials.flatMap((m, i) => (m.lobes ? [[i, validateLobes(m.lobes, m.name)]] : []));
+export function lobeSection(materials, textureCount = Infinity) {
+  // A material with a coat alone has no record here.
+  const records = materials.flatMap((m, i) =>
+    (m.lobes && (lobesActive(m.lobes) || !coatActive(m.lobes)) ? [[i, validateLobes(m.lobes, m.name)]] : []));
   if (!records.length) return null;
   const bytes = new Uint8Array(4 + records.length * LOBE_RECORD_BYTES);
   const view = new DataView(bytes.buffer);
   view.setUint32(0, records.length, true);
   let at = 4;
   for (const [index, l] of records) {
+    for (const { field } of LOBE_MAPS)
+      if (mapOf(l, field) >= textureCount)
+        throw new Error(`Material '${materials[index].name}': MaterialLobes::${field} is not a scene texture`);
     view.setUint32(at, index, true);
     at += 4;
     for (const x of lobeFloats(l)) {
@@ -190,6 +237,28 @@ export function lobeSection(materials) {
     }
   }
   return { tag: LOBE_TAG, version: LOBE_VERSION, flags: 0, bytes };
+}
+
+// The COAT extension chunk, or null when no material has a clear coat. Optional like LOBE.
+// Payload, version 1: uint32 record count, then per record the uint32 material index, three
+// floats (strength, roughness, normal scale) and the three COAT_MAPS texture indices (int32,
+// -1 for none).
+export function coatSection(materials, textureCount = Infinity) {
+  const records = materials.flatMap((m, i) => (coatActive(m.lobes) ? [[i, validateCoat(m.lobes, m.name)]] : []));
+  if (!records.length) return null;
+  const bytes = new Uint8Array(4 + records.length * COAT_RECORD_BYTES);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, records.length, true);
+  records.forEach(([index, l], r) => {
+    for (const { field } of COAT_MAPS)
+      if (mapOf(l, field) >= textureCount)
+        throw new Error(`Material '${materials[index].name}': MaterialLobes::${field} is not a scene texture`);
+    const at = 4 + r * COAT_RECORD_BYTES;
+    view.setUint32(at, index, true);
+    [l.coat, l.coatRoughness, l.coatNormalScale].forEach((x, k) => view.setFloat32(at + 4 + k * 4, x, true));
+    COAT_MAPS.forEach(({ field }, k) => view.setInt32(at + 16 + k * 4, mapOf(l, field), true));
+  });
+  return { tag: COAT_TAG, version: COAT_VERSION, flags: 0, bytes };
 }
 
 // Reads a LOBE chunk payload of version 1 into [{ material, lobes }], validated as the C++
@@ -239,4 +308,32 @@ export function readLobeChunk(bytes, materialCount, textureCount) {
     out.push({ material, lobes: validateLobes(l, String(material)) });
   }
   return out;
+}
+
+// Reads a COAT chunk payload of version 1 into [{ material, coat }], as the C++ reader does.
+// `coat` holds the fields a lobe record adds for a clear coat.
+export function readCoatChunk(bytes, materialCount, textureCount) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const fail = (why) => {
+    throw new Error(`COAT v${COAT_VERSION}: ${why}`);
+  };
+  if (bytes.byteLength < 4) fail('the chunk is shorter than its record count');
+  const count = view.getUint32(0, true);
+  if (count < 1 || count > materialCount) fail('invalid record count');
+  if (bytes.byteLength !== 4 + count * COAT_RECORD_BYTES) fail('the chunk length does not match its records');
+  const seen = new Set();
+  return Array.from({ length: count }, (_, r) => {
+    const at = 4 + r * COAT_RECORD_BYTES;
+    const material = view.getUint32(at, true);
+    if (material >= materialCount) fail('material index past the material count');
+    if (seen.has(material)) fail('repeated material');
+    seen.add(material);
+    const [coat, coatRoughness, coatNormalScale] = [0, 1, 2].map((k) => view.getFloat32(at + 4 + k * 4, true));
+    const l = { coat, coatRoughness, coatNormalScale };
+    COAT_MAPS.forEach(({ field }, k) => {
+      l[field] = view.getInt32(at + 16 + k * 4, true);
+      if (l[field] < -1 || l[field] >= textureCount) fail('coat map index past the texture count');
+    });
+    return { material, coat: validateCoat(l, String(material)) };
+  });
 }

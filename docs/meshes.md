@@ -1,6 +1,6 @@
 # Give a mesh a material
 
-Build a surface from your own triangles, [a primitive](primitives.md) or [a path](paths.md), then give each placement its own material, transform, parent and visibility. Materials range from paint and textures to glass, cloth and brushed metal.
+Build a surface from your own triangles, [a primitive](primitives.md) or [a path](paths.md), then give each placement its own material, transform, parent and visibility. Materials hold paint, textures and the finer surfaces of [glass, cloth and car paint](surfaces.md).
 
 ## Use it
 
@@ -99,44 +99,7 @@ Supply tightly packed mips in descending size, one or more levels. The alpha of 
 
 ### Glass, cloth and brushed metal
 
-**Glass, sheen and anisotropy follow the model** on Medium and High. Leave `switchQuality = false` and load a GLB with transmission, sheen or anisotropy. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
-
-Supply the floor in `q.reflectionPlanes` to retain off-screen objects behind the glass. Check a lit lens in motion for bright flecks.
-
-In code, set `Material::lobes` ([MaterialLobes](../engine/render/lobes.hpp)) and draw in a photometric raster Pipeline with `Quality::lobes = true`. Every field starts neutral, so a material that leaves it alone draws exactly as before.
-
-```cpp
-auto glass = b.material({.name = "bottle", .base = {0.9f, 1, 0.95f, 1}, .roughness = .05f,
-                         .lobes = {.transmission = 1, .ior = 1.5f, .thickness = .02f,
-                                   .attenuationColour = {.4f, .8f, .5f}, .attenuationDistance = .05f}});
-auto velvet = b.material({.name = "cushion", .base = {.3f, .02f, .08f, 1}, .roughness = .9f,
-                          .lobes = {.sheenColour = {1, .4f, .6f}, .sheenRoughness = .4f}});
-auto steel = b.material({.name = "pot", .base = {.9f, .9f, .9f, 1}, .roughness = .35f, .metallic = 1,
-                         .lobes = {.anisotropy = .8f, .anisotropyRotation = 0}});
-```
-
-| Field | Default | Meaning |
-|---|---|---|
-| `transmission` | 0 | Fraction of the dielectric base that lets light through, 0–1. The base colour tints it |
-| `ior` | 1.5 | Index of refraction, 1–5. 1.5 is the stock 4% reflectance |
-| `thickness` | 0 | Mesh units along the normal, 0–1000, scaled by the node. 0 is a thin wall that does not bend the view |
-| `attenuationColour`, `attenuationDistance` | white, infinite | Light that travels the distance in metres inside turns to the linear colour (Beer–Lambert) |
-| `sheenColour`, `sheenRoughness` | black, 0 | Linear colour and roughness, each 0–1, of a soft rim on cloth |
-| `specular`, `specularColour` | 1, white | Strength and linear tint of the dielectric reflectance, each 0–1 |
-| `anisotropy`, `anisotropyRotation` | 0, 0 | Strength 0–1 and radians from the mesh tangent. Highlights stretch along the direction |
-
-Each lobe can also take a map: a scene texture index in `MaterialLobes`, `-1` for none, sampled with the material's UVs and multiplied into the factor as glTF defines it.
-
-| Map | Channels | Texture |
-|---|---|---|
-| `transmissionMap` | red | linear |
-| `sheenColourMap` | RGB | sRGB |
-| `sheenRoughnessMap` | alpha | linear |
-| `specularMap` | alpha | linear |
-| `specularColourMap` | RGB | sRGB |
-| `anisotropyMap` | red and green: direction in the tangent frame, 0.5 is zero. Blue: strength | linear |
-
-glTF files carry lobes as `KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular` and `_anisotropy`, and the [importers](engineering/import-report.md) read them. The library brush (`materials::Surface::anisotropy`) is not a lobe and stays the stock brush. The [model viewer](../examples/model-viewer/README.md) draws them at Cinematic when a model uses them.
+Glass, velvet, brushed metal and car paint are fields of the same material. A model brings them along. See [glass, cloth and car paint](surfaces.md).
 
 ### Keep a wire visible
 
@@ -174,9 +137,6 @@ engine::render::validateThinFeatures(scene);
 - **Copies are cheap.** Registration validates every vertex and index once. Each later placement costs one node and one draw per section, with no extra vertex or index storage. Call `b.reserve(nodes, draws)` to preallocate a large batch.
 - **Instance runs.** For adjacent copies of one geometry and material, try `scene.instanceRuns = true` before creating the renderer and device.
 - **Picking** tests every draw's bounds on the CPU. Use a spatial index for frequent queries in a large scene.
-- **Lobes keep a scene copy** of `8 × width × height × 4/3` bytes, about 10.7 bytes per pixel and 16 MiB at 1672 × 941, whether or not a surface is transmissive. Direct3D 12 shares one between views and WebGPU keeps one per view and display target. The copy runs only in frames that draw a transmissive surface. Sheen, specular and anisotropy cost no measurable time.
-- **Lobe maps** add up to six textures per material. On WebGPU the lobed pass uses three bind groups, up to 16 sampled textures and up to 5 storage buffers.
-- **First glass in a running game.** Saving the first lobed model into a running starter restarts its renderer once, as a shader save does.
 
 ## Limits
 
@@ -190,16 +150,6 @@ engine::render::validateThinFeatures(scene);
 
 - **Transforms** must be invertible, orientation-preserving affine matrices with a finite inverse and entries up to 10¹², including the composed world matrix. Bake reflections into vertices, winding and tangent frames.
 - **Picking** treats wireframes and alpha as solid and ignores shader displacement and custom visibility policies.
-- **Lobes draw only in a photometric raster Pipeline.** Elsewhere, and on Low, the stock surface draws: brushed metal keeps its stretched highlight, glass is opaque with a full shadow, and sheen and specular are ignored. Ray tracing does not see the lobes.
-- **Glass sees only the opaque scene** behind it, so smoke behind a window disappears. It bends the view by one screen offset of at most an eighth of the view (`lobes::maxScreenOffset`).
-- **Glass casts a full shadow or none.** Its strength is `1 − transmission × (1 − metallic)`. Below 0.5 it casts none. Shadows ignore colour, attenuation and maps. For a window that shadows its frame but not its pane, give the frame and the glass two materials.
-
-![Shadow pages (left) and sun cascades (right), 3× crops at the kit-check yard camera, about 10 m away. Top: the removed partial shadow of two casters of strength 0.5. Bottom: the binary rule, a caster of strength 0.55 (left) casts a full shadow and one of 0.45 (right) none](lobe-shadows.png)
-
-- **Incompatible settings.** Lobes require photometric raster without the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, live material maps or compute bends. [Supplied indirect light](indirect-light.md) can stay on. See the [compatibility table](game-api.md#which-features-work-together).
-- **Shader slots.** Lobes take one of the 16 host shader slots. A material with a host surface shader draws that shader without its lobes.
-- **Lobed surfaces skip [ambient occlusion](ambient-occlusion.md).** Stock surfaces beside them still darken in a crease.
-- **Lobe maps from files** draw on UV0 without a texture transform, except in the model viewer. The thickness map is not drawn.
 
 ## When it fails
 
@@ -207,16 +157,9 @@ engine::render::validateThinFeatures(scene);
 |---|---|
 | `std::invalid_argument` from the builder | Nothing was committed. Correct the data and retry with handles from the same builder since the last finish. Recreate any input you moved |
 | `recomputeFrames` throws | Remove zero-area faces, unreferenced vertices and normals that cancel |
-| `Material 'bottle': the forward Device does not draw MaterialLobes::transmission. Use a Pipeline with Quality::lobes` | Draw lobed materials in a photometric Pipeline |
-| `Material 'bottle': invalid MaterialLobes::ior` | Bring the named field into its range |
-| `Material 'Velvet': MaterialLobes::sheenColourMap is not a scene texture` | Use a scene texture index or -1 |
-| The scene compiler refuses a map, naming the material and the map | A transmission or direction map shares an image with a colour map. Give it its own image |
-| `Quality::lobes` throws naming another setting | Turn one of the two off |
-| A WebGPU device is refused, naming `Quality::lobes` and three limits | The device has fewer than 16 textures, 8 storage buffers or 4 bind groups |
 | A crisp edge shades as a streak | Duplicate vertices at sharp edges, UV seams and mirrored UV islands |
 | A hardware player has nothing to draw | An empty scene is valid for CPU assembly. Register visible geometry before creating a hardware player |
 
 - **Check the builder.** Run `make core` and `ctest --test-dir out/core -R engine-mesh-tests -V`.
-- **Turn lobes off.** Set `fx.disableLobes = true;` for a plain draw, or leave `Quality::lobes` off.
 
 [Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#meshes-154) · [How it works](engineering/how-it-works.md#meshes-and-materials)

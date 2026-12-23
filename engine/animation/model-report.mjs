@@ -41,7 +41,6 @@ export class ImportError extends Error {
 
 // Features a file can ask for that are read and then left out of the picture.
 const LEFT_OUT = {
-  KHR_materials_clearcoat: 'clear coat',
   KHR_materials_iridescence: 'iridescence', KHR_materials_dispersion: 'dispersion',
   KHR_materials_diffuse_transmission: 'light through thin surfaces', KHR_materials_variants: 'material variants',
   KHR_materials_pbrSpecularGlossiness: 'specular-glossiness materials', KHR_lights_punctual: 'lights',
@@ -51,7 +50,7 @@ const LEFT_OUT = {
 // Material lobes, drawn with gpu::Quality::lobes (engine/assets/lobes.mjs), with their maps on UV0
 // without a texture transform. The volume's thickness map and maps on other UV sets are not drawn.
 const LOBES = ['KHR_materials_transmission', 'KHR_materials_volume', 'KHR_materials_ior', 'KHR_materials_sheen',
-  'KHR_materials_specular', 'KHR_materials_anisotropy'];
+  'KHR_materials_specular', 'KHR_materials_anisotropy', 'KHR_materials_clearcoat'];
 const READ = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform',
   'EXT_texture_webp', 'KHR_texture_basisu', 'KHR_materials_emissive_strength', 'KHR_materials_unlit', ...LOBES,
   ...Object.keys(LEFT_OUT)];
@@ -158,14 +157,16 @@ export function foresee(json) {
     .map((name) => LEFT_OUT[name] ?? name);
   if (hasExtraUv) leftOut.push('extra UV maps');
   // Lobe textures the import cannot draw, by name, e.g. KHR_materials_sheen.sheenColorTexture
-  // on UV1. Their factors are drawn.
-  const drawable = (key, value) => key !== 'thicknessTexture' && (value?.texCoord ?? 0) === 0 &&
+  // on another UV set than the base colour. Their factors are drawn.
+  const baseSet = (m) => (m.pbrMetallicRoughness?.baseColorTexture ?? m.normalTexture ??
+    m.pbrMetallicRoughness?.metallicRoughnessTexture)?.texCoord ?? 0;
+  const drawable = (key, value, set) => key !== 'thicknessTexture' && (value?.texCoord ?? 0) === set &&
     !value?.extensions?.KHR_texture_transform;
   const slots = new Set();
   for (const material of json.materials ?? [])
     for (const name of LOBES)
       for (const [key, value] of Object.entries(material.extensions?.[name] ?? {}))
-        if (key.endsWith('Texture') && value !== undefined && !drawable(key, value)) slots.add(`${name}.${key}`);
+        if (key.endsWith('Texture') && value !== undefined && !drawable(key, value, baseSet(material))) slots.add(`${name}.${key}`);
   if (slots.size) leftOut.push(`the textures ${[...slots].join(', ')}`);
   if (meshes.length && [...shown].some((index) => Number.isInteger(nodes[index].camera))) leftOut.push('cameras');
   return { clips, refused, notes, leftOut };

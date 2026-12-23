@@ -88,7 +88,7 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
 }
 // Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
 // Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
-// about 10.7 bytes a pixel per view. See docs/meshes.md#glass-cloth-and-brushed-metal.
+// about 10.7 bytes a pixel per view. See docs/surfaces.md#glass-cloth-and-brushed-metal.
 inline bool wantsLobes(const engine::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
@@ -113,7 +113,8 @@ inline bool wantsReflections(const engine::render::Scene& scene) {
     const float cutoff = engine::gpu::ScreenReflections{}.maxRoughness;
     return !switchQuality && std::ranges::any_of(levels, &Level::reflections) &&
            std::ranges::any_of(scene.materials, [&](const auto& m) {
-               return !m.unlit && (m.orm >= 0 || m.roughness < cutoff);
+               const bool coated = m.coat > 0 && m.lobes.coatRoughness >= 0 && m.lobes.coatRoughness < cutoff;
+               return !m.unlit && (m.orm >= 0 || m.roughness < cutoff || coated);
            });
 }
 // Like needsLobes, for a material that a save has made glossy.

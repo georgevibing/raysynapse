@@ -266,7 +266,7 @@ struct Quality {
     bool outputPass = false;
     // Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with
     // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
-    // materials draw the stock surface. See docs/meshes.md#glass-cloth-and-brushed-metal.
+    // materials draw the stock surface. See docs/surfaces.md#glass-cloth-and-brushed-metal.
     bool lobes = false;
     // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute
     // programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every
@@ -551,6 +551,11 @@ class Pipeline final {
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
+    // True when this scene has a clear coat whose maps are not bound, so Quality::lobes draws it evenly
+    // with its own roughness. It changes with an edit, not with Effects::disableLobes. Only a browser
+    // runs out of textures for them: when a sheen or specular map pair of the scene cannot share one
+    // texture, or the coat's strength and roughness maps cannot. Direct3D 12 always draws them.
+    [[nodiscard]] bool coatMapsLimited() const noexcept;
     [[nodiscard]] RasterProfile rasterProfile() const noexcept { return activeRaster; }
     // Select between frames. False leaves the current profile and history intact.
     [[nodiscard]] bool selectRaster(RasterProfile profile);

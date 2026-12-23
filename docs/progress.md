@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Give clear coat a surface of its own
+
+23 December 2026 · Shading P4.2, stage 1 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** A game can lay a smooth coat over metal flakes, wood grain or cloth, with its own roughness, normal and maps. glTF files bring it as `KHR_materials_clearcoat`. In the same scene it is closer to Blender Cycles than Unreal Engine 5.9 is. A default material draws as before.
+
+**Try it.** The [car paint recipe](recipes/car-paint.md), or `kit-check <new folder> --coats` for the test spheres.
+
+**Against Cycles.** `examples/kit-check/reference` draws 32 coated spheres and three flaked panels in the renderer, in Cycles 5.1 and in Unreal 5.9 with Substrate and its clear coat normal. Mean error in steps of 255 after the same tone curve. The panels are compared in blocks of 8 × 8 pixels, because Cycles averages the flakes of a pixel in another way.
+
+| Scene | RaySynapse | Unreal | Limit |
+|---|---|---|---|
+| Spheres in the sun, mean and worst sphere | 0.82, 3.42 | 4.01, 10.37 | No larger than Unreal's |
+| Spheres in a studio, mean and worst sphere | 2.28, 5.04 | 5.96, 8.20 | No larger than Unreal's |
+| Panels in the sun, coat roughness 0.03, 0.15, 0.4 | 0.27, 1.06, 1.64 | 9.27, 9.24, 4.94 | No larger than Unreal's |
+| Panels in a studio | 3.82, 1.61, 1.86 | 8.54, 2.37, 5.27 | No larger than Unreal's |
+
+Unreal comes closer on single spheres. The worst case is rough silver under a coat: 3.42 in the sun against 9.94, and 5.04 in the studio against 4.90.
+
+**Against the CPU copy.** The largest mean difference of a sphere is 0.28 of 255 for a coat that follows its base and 0.13 for one with its own roughness, on both backends, at one and four samples, with shadow pages, cascades, the single sun map and a lamp. The limit was 0.5. A white coated sphere returns at most 0.996 of an even room on the GPU and 1.013 in double precision, for metal. The limit is 1.02. Seven controls with a wrong coat fail as they should.
+
+**What failed first.**
+
+- The first run missed the limit of 0.5: flakes 3.72 and mapped 5.16. The CPU copy ignored `coatRoughnessMap`, and the single sun map moved its lookup along the bumps. The coat now looks up at the smooth surface. The limit did not move.
+- Rough silver in the sun was up to 31 of 255 too dark. Direct light counted one bounce between the grooves of a metal and the environment counted all. A fit of the missing light fixed it, for metals under a coat with its own roughness only. Its first version made brushed metal 4.6% too bright, which the white room test caught.
+- The first Unreal run was unfair to Unreal. Its new level had a sky and a second sun. The script removes them now.
+
+**Known limits.** On `main` as before, the single sun map lets light behind the edge of the shadow on bumpy surfaces without a coat, up to 11.0 of 255 there. Shadow pages show up to 5.4. On a browser with maps that cannot be packed in pairs, the coat maps are left out and `coatMapsLimited()` says so.
+
+**Checks.** The C++ suite, 81 of 81. `kit-check --lobes` on Direct3D 12 with the debug layer and in Chromium. Of 289 stock shader programs 281 are the same bytes as in alpha 7, six lobed ones differ on purpose and two hold the same instructions. An independent review found 12 points, all dealt with.
+
+**Open.** Motion, cost and shaded creases on coated surfaces belong to stage 5. The MacBook Air has not run this.
+
 ## Update probes less often: tried and dropped
 
 23 December 2026 · Indirect light · WebGPU · MacBook Air M5, Chromium · no change to the renderer

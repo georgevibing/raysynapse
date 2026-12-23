@@ -115,8 +115,8 @@ std::vector<detail::FieldDispatch> detail::fieldSchedule(FieldProgram program, c
 
 
 namespace detail {
-// The forward Device draws the stock surface. It keeps glTF anisotropy as the stock brush
-// and refuses the lobes it would drop. See docs/meshes.md#glass-cloth-and-brushed-metal.
+// The forward Device draws the stock surface. It keeps glTF anisotropy as the stock brush and a
+// clear coat as the stock coat, which follows the base, and refuses the lobes it would drop. See docs/meshes.md#glass-cloth-and-brushed-metal.
 void checkForwardLobes(const render::Scene& scene) {
     for (const auto& m : scene.materials) {
         const auto& l = m.lobes;

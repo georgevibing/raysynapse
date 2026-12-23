@@ -25,7 +25,7 @@ For [floor reflections](reflections.md), add `mirror` to the first command. The 
 6. Hold the [exposure](exposure.md) down in the hall with `fx.exposure.minimum`. Otherwise the meter lifts the dark room to daylight and the lens has nothing to outshine.
 7. Drive the robot from the distance it really moved. [caretaker.hpp](../examples/meridian/caretaker.hpp) turns the wheels, leans the body and lets the head arrive last on top of the [clips](animation-graph.md).
 8. Make the lever an event. Roll to the mark, reach, pull, let go. Only the pull starts the rings, and the light comes when they are aligned. Any movement key gives control back at once.
-9. Assign [glass and cloth](meshes.md#glass-cloth-and-brushed-metal) before preparing the Pipeline. Attach [a vertex function](shaders.md) only to the pennants. Press 2 to see the hems lift.
+9. Assign [glass and cloth](surfaces.md#glass-cloth-and-brushed-metal) before preparing the Pipeline. Attach [a vertex function](shaders.md) only to the pennants. Press 2 to see the hems lift.
 
 ## Cost
 

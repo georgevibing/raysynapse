@@ -173,7 +173,7 @@ test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, gam
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 26 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 27 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -254,7 +254,7 @@ test('all 26 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 26 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 27 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -473,7 +473,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     cmakeText = cmakeText.replace(lastMaterial, lastMaterial + '\nengine_stage_diffuse_grid(game)');
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
-  // Build one starter driver whose active recipe is selected at runtime so all 26
+  // Build one starter driver whose active recipe is selected at runtime so all 27
   // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
   const driverCpp = `
 #include "host/game.hpp"
@@ -669,6 +669,14 @@ class RecipeHarness final : public host::Game {
             didOneShot = true;
             const auto names = listMaterialNames(*world, player);
             if (!names.empty()) repaintModel(*world, player, names.front());
+        } else if (mode == "car-paint" && !didOneShot) {
+            didOneShot = true;
+            const auto names = world->materials(player);
+            if (names.empty() || !paintCar(*world, player, names.front().name)) throw std::runtime_error("No paint to coat");
+            const auto* paint = world->stage.material(player.model, names.front().name);
+            if (paint->coat != 1.f || !(paint->lobes.coatRoughness >= 0.f)) throw std::runtime_error("The paint has no coat of its own");
+            showCoats(pipeline, tierControls, *world, config, sky);
+            if (!pipeline->hasLobes()) throw std::runtime_error("The coat draws without its own finish");
         } else if (mode == "custom-surface-shader") {
             auto q = quality();
             enablePulseShader(q, *world, player, time, 1.5f);
@@ -872,7 +880,7 @@ export async function playWebRecipes(project, allRecipes = loadRecipes()) {
   }
 }
 
-test('all recipes (26) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
+test('all recipes (27) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
   const project = join(temporary(t, 'recipes-all-web-'), 'game');
   createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
   const doc = await runDoctor(project, { root, pinned: false });
@@ -886,7 +894,7 @@ test('all recipes (26) run on hardware Chromium with the same HUD, problem and s
   await playWebRecipes(project);
 });
 
-test('all recipes (26) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
+test('all recipes (27) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;

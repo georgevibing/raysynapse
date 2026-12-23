@@ -14,7 +14,7 @@ const supported = new Set([
 ]);
 // Library names of the lobe fields other than the brush (anisotropy and rotation).
 const LOBE_KEYS = ['transmission', 'ior', 'thickness', 'attenuationColour', 'attenuationDistance', 'sheenColour',
-  'sheenRoughness', 'specular', 'specularColour'];
+  'sheenRoughness', 'specular', 'specularColour', 'coatRoughness'];
 const lobeTextureGetters = ['getTransmissionTexture', 'getThicknessTexture', 'getSheenColorTexture',
   'getSheenRoughnessTexture', 'getSpecularTexture', 'getSpecularColorTexture', 'getAnisotropyTexture'];
 
@@ -28,9 +28,8 @@ function extraFactors(source, name, surfaceFiltering) {
     !coat?.getClearcoatTexture() &&
       !coat?.getClearcoatRoughnessTexture() &&
       !coat?.getClearcoatNormalTexture() &&
-      !coat?.getClearcoatRoughnessFactor() &&
       !brush?.getAnisotropyTexture(),
-    `${name}: bake to scalar coat strength, anisotropy and rotation`,
+    `${name}: bake to scalar coat strength and roughness, anisotropy and rotation`,
   );
   for (const ext of source.listExtensions())
     for (const getter of lobeTextureGetters)

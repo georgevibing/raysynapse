@@ -44,6 +44,10 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
 #endif
+#include "lobe-coat.hpp"
+#ifndef __EMSCRIPTEN__
+#include "coat-scene.hpp" // Writes pictures to files.
+#endif
 #include "lobe-occlusion.hpp"
 #include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
@@ -997,14 +1001,17 @@ const std::vector<lobecheck::AoStep>& aoSteps() {
     return steps;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int lobeSteps() {
-    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size() + aoSteps().size());
+    return int(lobecheck::steps.size() + groundSteps().size() + skinSteps().size() + aoSteps().size() +
+               lobecheck::coatSteps.size());
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeStepName(int step) {
-    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size(),
+               c = k + aoSteps().size();
     return i < lobecheck::steps.size() ? lobecheck::steps[i].name
            : i < g                     ? groundSteps().at(i - lobecheck::steps.size()).name.c_str()
            : i < k                     ? skinSteps().at(i - g).name.c_str()
-                                       : aoSteps().at(i - k).name.c_str();
+           : i < c                     ? aoSteps().at(i - k).name.c_str()
+                                       : lobecheck::coatSteps.at(i - c).name;
 }
 lobecheck::Check& lobes() {
     static lobecheck::Check check("/", false);
@@ -1023,10 +1030,30 @@ lobecheck::OcclusionLobes& lobeOcclusion() {
     static lobecheck::OcclusionLobes check("/", false);
     return check;
 }
+lobecheck::CoatCheck& lobeCoat() {
+    static lobecheck::CoatCheck check("/", false);
+    return check;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeCoats() {
+    static std::string json;
+    json = lobeCoat().describe();
+    return json.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE int drawLobes(int step) try {
-    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size();
-    if (i < k)
+    const auto i = std::size_t(step), g = lobecheck::steps.size() + groundSteps().size(), k = g + skinSteps().size(),
+               c = k + aoSteps().size();
+    if (i < k || i >= c)
         lobeOcclusion().release();
+    if (i < c)
+        lobeCoat().release();
+    if (i >= c) {
+        lobes().pipeline.reset();
+        lobes().current.reset();
+        lobeGround().release(groundPipeline);
+        lobeSkin().release();
+        lobeCoat().draw(lobecheck::coatSteps.at(i - c));
+        return 1;
+    }
     if (i < lobecheck::steps.size()) {
         lobeGround().release(groundPipeline);
         lobeSkin().release();
@@ -1166,6 +1193,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeRefusals() {
     lobeGround().release(groundPipeline);
     lobeSkin().release();
     lobeOcclusion().release();
+    lobeCoat().release();
     json = lobes().refused();
     return json.c_str();
 }
@@ -1313,6 +1341,19 @@ int lobeSkinMain(const fs::path& root, const fs::path& out, bool debug) {
     return 0;
 }
 
+// The clear coats of --lobes alone (--coats), for a quick look while working on them.
+void coatsMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::CoatCheck coats(root, debug);
+    for (const auto& step : lobecheck::coatSteps) {
+        std::cout << step.name << std::flush;
+        coats.draw(step);
+        std::cout << ' ' << coats.pipeline->adapter() << std::endl;
+        coats.pipeline->capture(out / (std::string(step.name) + ".png"));
+    }
+    coats.release();
+    coats.references(out);
+    std::ofstream(out / "coat.json") << coats.describe();
+}
 // Each step's frame, the CPU reference and mask (PPM), the negative controls and refusals.
 int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::Check check(root, debug);
@@ -1372,6 +1413,7 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
         }
         ao.release();
     }
+    coatsMain(root, out, debug);
     std::ofstream(out / "refused.json") << check.refused();
     return 0;
 }
@@ -1542,6 +1584,8 @@ int main(int argc, char** argv) try {
     const bool debug = std::ranges::find(args, "--debug") != args.end();
     const bool exposure = std::ranges::find(args, "--exposure") != args.end();
     const bool lobes = std::ranges::find(args, "--lobes") != args.end();
+    const bool coats = std::ranges::find(args, "--coats") != args.end();
+    const bool coatScene = std::ranges::find(args, "--coat-scene") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
     const bool options = std::ranges::find(args, "--options") != args.end();
     const bool indirect = std::ranges::find(args, "--indirect") != args.end();
@@ -1562,12 +1606,16 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
 #endif
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + lobes + coats + coatScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + blended + sky ||
-        int(exposure) + lobes + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --occlusion | --options | --indirect | --fog [--games] | "
+        int(exposure) + lobes + coats + coatScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --coat-scene | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
     const fs::path out(argv[1]);
+    if (coatScene) {
+        lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
+        return 0;
+    }
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh capture directory");
     const auto root = fs::absolute(argv[0]).parent_path();
@@ -1575,6 +1623,10 @@ int main(int argc, char** argv) try {
         return exposureMain(root, out, debug);
     if (lobes)
         return lobesMain(root, out, debug);
+    if (coats) {
+        coatsMain(root, out, debug);
+        return 0;
+    }
     if (occlusion)
         return occlusionMain(root, out, debug);
     if (options) {

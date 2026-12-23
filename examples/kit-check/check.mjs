@@ -8,7 +8,7 @@
 //   node check.mjs --exposure --web <player folder> <new directory>
 //   node check.mjs --agree <exposure directory> <exposure directory>
 // Material lobes against the CPU references written by kit-check --lobes:
-//   node check.mjs --lobes <directory>
+//   node check.mjs --lobes <directory>        --coats <directory> for the clear coats alone
 //   node check.mjs --lobes --web <player folder> <new directory> <native lobes directory>
 // Thin detail in motion under temporal antialiasing against a converged reference. See temporal.mjs.
 //   node check.mjs --temporal <capture directory from kit-check --temporal>
@@ -43,7 +43,7 @@ import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
 import { checkTemporal, W, H, MARGIN, EVENT } from './temporal.mjs';
 import { reach } from './reach.mjs';
-import { checkLobes } from './lobes.mjs';
+import { checkCoats, checkLobes } from './lobes.mjs';
 import { checkReceiver } from './receiver.mjs';
 import * as vertex from './vertex.mjs';
 import * as fog from './fog.mjs';
@@ -222,6 +222,7 @@ async function captureLobes(player, out) {
       await page.evaluate((step) => window.lobes.draw(step), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
+    writeFileSync(join(out, 'coat.json'), await page.evaluate(() => window.lobes.coats()));
     writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
     const errors = await page.evaluate(() => window.errors);
     if (errors.length) throw Error(errors.join('\n'));
@@ -603,6 +604,7 @@ if (args[0] === '--vectors') {
   else if (args.length !== 2) throw Error('Usage: node check.mjs --options [--web <player folder>] <directory>');
   check(args.at(-1));
 } else if (args[0] === '--lobes' && args.length === 2) checkLobes(args[1]);
+else if (args[0] === '--coats' && args.length === 2) checkCoats(args[1]);
 else if (args[0] === '--lobes' && args[1] === '--web' && args.length === 5) {
   await captureLobes(args[2], args[3]);
   checkLobes(args[3], args[4]);

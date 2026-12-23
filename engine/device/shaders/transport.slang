@@ -71,6 +71,21 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #include "queries.slang"
 #else
 #include "bounce.slang"
+// The single sun map on a surface. Bumps move its lookup from pixel to pixel, and a smooth coat above
+// them would show the difference as hatching in its highlight. Such a coat looks up at the surface
+// itself, and the sun fades out where that turns away: bumps there would still catch leaked light.
+float surfaceSun(Surface s,float coat,float3 position,float3 surface,bool front) {
+#ifdef LOBES
+    bool own=s.lobe.coatRough>=0 && coat>0;
+    float3 n=own ? unit(surface)*(front?1.:-1.) : s.n;
+    float open=sunVisibility(position,n);
+    // A faint coat fades the sun less, and without a sun map nothing leaks.
+    if(own && frame.filterData.w>=0) open*=lerp(1.,saturate(1+10*dot(n,frame.direction.xyz)),saturate(4*coat));
+    return open;
+#else
+    return sunVisibility(position,s.n);
+#endif
+}
 #endif
 
 #ifdef PHOTOMETRIC
@@ -588,7 +603,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     if(holds(PART_REFLECT) && frame.occlusion.y==-1. && lobeLow(a.normal.w.z)>0.) discard;
 #endif
     // A blended surface too rough to reflect leaves the pixel to what stands behind it.
-    if(holds(PART_REFLECT) && frame.occlusion.y==-1. && a.surface.w<0. && s.rough>=f16tof32(asuint(frame.clear.w)>>16)) discard;
+    if(holds(PART_REFLECT) && frame.occlusion.y==-1. && a.surface.w<0. && mirrorRough(s)>=f16tof32(asuint(frame.clear.w)>>16)) discard;
     // Carry both halves of each position coordinate to the trace. An error along
     // the receiver plane shifts the reflected edge even on a perfectly flat floor.
     // Discard after the last implicit texture gradient. The virtual eye
@@ -599,7 +614,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(holds(PART_REFLECT) && frame.occlusion.y==-1.) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
-        float2 packed=encodeSurface(s.n,s.rough,transmitting(s));
+        float2 packed=encodeSurface(mirrorNormal(s),mirrorRough(s),transmitting(s));
         surface.hdr=float4(coarse,packed.x);
         surface.motion=float4(i.position-coarse,packed.y);
         return surface;
@@ -802,12 +817,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
                                          :fittedSun(hit,plane,frame.direction.xyz);
         } else
 #endif
-            direct*=sunVisibility(i.position,s.n);
+            direct*=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #ifndef BARE_CAMERA
         if(any(local>0)) local*=pageVisibility(PAGE_POINT,i.position,plane,unit(d));
 #endif
 #else
-        direct*=sunVisibility(i.position,s.n);
+        direct*=surfaceSun(s,a.detail.z,i.position,i.normal,front);
 #endif
 #ifdef PHOTOMETRIC
 #ifdef INDIRECT_SURFACES
@@ -924,8 +939,8 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             // planar light) but retain the probe/sky specular on the pane.
             if(frame.finishBloom.w<4.) {
                 int2 q;
-                traced=glassReflection(i.position,s.n,v,axialDepth,s.rough,cameraPixel,q);
-                traceGlass=s.rough<lobeHigh(frame.clear.w) && lobeLow(frame.clear.w)>0. && !parallelProjection();
+                traced=glassReflection(i.position,mirrorNormal(s),v,axialDepth,mirrorRough(s),cameraPixel,q);
+                traceGlass=mirrorRough(s)<lobeHigh(frame.clear.w) && lobeLow(frame.clear.w)>0. && !parallelProjection();
                 // The held draw binds opaque motion in place of reflection radiance.
                 // Blended draws invalidate motion regardless of these outputs.
                 if(traced.a>0.) opaqueMotion=reflectionImage.Load(int3(q,0));
@@ -941,8 +956,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         [branch] if(frame.reserved[0].w>0) reflectSpecular=float4(traced.rgb/frame.reserved[0].w,traced.a);
         else {
             float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
-            float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
-            light+=traced.a*traced.rgb*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)))*s.ao;
+            float3 n=mirrorNormal(s), w=unit(v+n*max(0.,.001-dot(v,n)));
+            float share=1.;
+#ifdef LOBES
+            if(s.lobe.coatMirror) { f0=.04; share=saturate(a.detail.z); }
+#endif
+            light+=traced.a*traced.rgb*reflectWeight(f0,max(.072,mirrorRough(s)),saturate(dot(n,w)))*s.ao*share;
         }
     }
 #endif
@@ -1127,7 +1146,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // has just crossed the previous eye plane.
     if(currentReflection) {
         bool carried=false;
-        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=6. && s.rough<.2 && !transmitting(s)) {
+        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=6. && mirrorRough(s)<.2 && !transmitting(s)) {
             float2 full=frame.screen.xy;
             float2 output=frame.finishBloom.w>=4. ? frame.reserved[2].zw : full;
             float2 crop=min(full,output-floor(.25*output));

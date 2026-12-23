@@ -18,17 +18,25 @@ float4 vertexColor(float4 packed) {
 #ifdef LOBES
 #include "lobes.slang"
 // MaterialLobes maps, bound per material. Missing maps are white, or for the direction
-// (1, 0.5, 1): the factors then draw unchanged.
+// (1, 0.5, 1): the factors then draw unchanged. The packed browser program also has the coat
+// maps, the strength and roughness in one. Its independent one has no room for them (LOBE_NO_COAT).
 [[vk::binding(0,2)]] Texture2D<float4> transmissionMap : register(t0,space2);
 [[vk::binding(1,2)]] Texture2D<float4> sheenColourMap : register(t1,space2);
 #ifdef LOBE_PACKED
 [[vk::binding(2,2)]] Texture2D<float4> anisotropyMap : register(t2,space2);
 [[vk::binding(3,2)]] Texture2D<float4> specularColourMap : register(t3,space2);
+[[vk::binding(4,2)]] Texture2D<float4> coatMap : register(t4,space2);
+[[vk::binding(5,2)]] Texture2D<float4> coatNormalMap : register(t5,space2);
 #else
 [[vk::binding(2,2)]] Texture2D<float4> sheenRoughnessMap : register(t2,space2);
 [[vk::binding(3,2)]] Texture2D<float4> anisotropyMap : register(t3,space2);
 [[vk::binding(4,2)]] Texture2D<float4> specularMap : register(t4,space2);
 [[vk::binding(5,2)]] Texture2D<float4> specularColourMap : register(t5,space2);
+#ifndef LOBE_NO_COAT
+[[vk::binding(6,2)]] Texture2D<float4> coatMap : register(t6,space2);
+[[vk::binding(7,2)]] Texture2D<float4> coatRoughnessMap : register(t7,space2);
+[[vk::binding(8,2)]] Texture2D<float4> coatNormalMap : register(t8,space2);
+#endif
 #endif
 // Factors times maps as glTF defines them. The glTF anisotropy direction (red, green in the
 // tangent frame) turns detail.xy, and blue scales its strength. Mirrored by
@@ -52,6 +60,28 @@ void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
     float2 d=turn.xy*2-1;
     d=dot(d,d)>1e-8 ? d*rsqrt(dot(d,d)) : float2(1,0);
     if(l.gltfBrush) detail.xy=float2(detail.x*d.x-detail.y*d.y,detail.x*d.y+detail.y*d.x)*turn.z;
+}
+// The surface of a coat with its own roughness: the smooth normal of the mesh, or its own map.
+// `rough` is the base below. Only the materials with coat maps pay for the lookups.
+void coatSurface(inout Lobes l,inout float coat,float rough,float3 n,float3 t,float3 b,float side,
+                 float2 uv,float2 du,float2 dv) {
+    l.coatN=n*side;
+    [branch] if(l.coatRough>=0 && coat>0) {
+#ifndef LOBE_NO_COAT
+        [branch] if(l.coatMask) coat*=coatMap.SampleGrad(wrap,uv,du,dv).r;
+#ifdef LOBE_PACKED
+        [branch] if(l.coatGloss) l.coatRough*=coatMap.SampleGrad(wrap,uv,du,dv).g;
+#else
+        [branch] if(l.coatGloss) l.coatRough*=coatRoughnessMap.SampleGrad(wrap,uv,du,dv).g;
+#endif
+        [branch] if(l.coatBumps) {
+            float3 m=coatNormalMap.SampleGrad(wrap,uv,du,dv).xyz*2-1;
+            l.coatN=unit(n*m.z+(m.x*t+m.y*b)*l.coatScale)*side;
+        }
+#endif
+        // One reflection is traced for each pixel. A clearly glossier coat shows it best.
+        l.coatMirror=coat>0 && l.coatRough<.75*rough;
+    }
 }
 #endif
 #ifdef LOBE_SHADOW
@@ -172,6 +202,19 @@ struct Surface {
     float3 baked; // Scale of the stored bounce. See MaterialSurface::baked.
 #endif
 };
+// The normal and roughness that a screen reflection of this surface follows.
+float3 mirrorNormal(Surface s) {
+#ifdef LOBES
+    if(s.lobe.coatMirror) return s.lobe.coatN;
+#endif
+    return s.n;
+}
+float mirrorRough(Surface s) {
+#ifdef LOBES
+    if(s.lobe.coatMirror) return max(.072,s.lobe.coatRough);
+#endif
+    return s.rough;
+}
 
 // Keep the entry point's interpolation attributes out of helper structures in WGSL.
 // The alpha of the ORM map scales the caller's copy of the emission, so a glow can follow a
@@ -242,6 +285,7 @@ Surface readSurface(float2 uv,float4 color,float3 normal,float4 tangent,bool fro
     s.brush=materialBrush(a.detail,s.n,t,tangent.w*(front?1:-1));
 #ifdef LOBES
     lobeBrush(s.rough,s.brush,s.lobe,a.detail);
+    coatSurface(s.lobe,a.detail.z,s.rough,n,t,b,front?1.:-1.,uv,du,dv);
 #endif
     return s;
 }
