@@ -169,6 +169,12 @@ export declare class Model {
         most?: number;
         size?: number;
     }): void;
+    /**
+     * Fit the clear cornea of an eye to the model. Set `lobes.iris` and `lobes.irisCentre` of the material
+     * first. Reads the shape where the texture coordinates lie in the iris and sets `lobes.corneaShape`,
+     * and `lobes.irisDepth` where the iris would stick out.
+     */
+    fitCornea(material: string): void;
     /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
     bounds(clip?: string | number, seconds?: number): Box | null;
     /** Use the clips of another model with the same joints. Scale changes how far they travel. */

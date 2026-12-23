@@ -389,6 +389,76 @@ void thickness(std::span<const std::byte> rig) {
           "An animated model is measured at rest");
 }
 
+// The cornea of a loaded eye, in the resting pose of its node.
+void cornea() {
+    stage::Stage stage;
+    render::MeshBuilder b;
+    const auto eye = b.material({.name = "eye", .lobes = {.ior = 1.336f, .iris = .25f}});
+    const auto stone = b.material({.name = "stone"});
+    render::Geometry dome;
+    constexpr int side = 24;
+    for (int y = 0; y <= side; ++y)
+        for (int x = 0; x <= side; ++x) {
+            const glm::vec2 uv(float(x) / side, float(y) / side), p = (uv - .5f) * 4.f; // Radii of the iris.
+            const float r = glm::dot(p, p);
+            render::Vertex v{};
+            v.position = {p.x, -p.y, -.3f * r - .02f * r * r};
+            v.normal = {0, 0, 1};
+            v.uv = uv;
+            v.tangent = {1, 0, 0, 1};
+            v.color = glm::vec4(1);
+            dome.vertices.push_back(v);
+            if (x < side && y < side) {
+                const auto i = std::uint32_t(y * (side + 1) + x), down = i + side + 1;
+                dome.indices.insert(dome.indices.end(), {i, down, i + 1, i + 1, down, down + 1});
+            }
+        }
+    b.mesh(b.geometry(dome), eye, glm::rotate(glm::scale(glm::mat4(1), glm::vec3(.006f)), .7f, glm::vec3(0, 1, 0)));
+    b.mesh(b.geometry(render::box(1, 1, 1)), stone, glm::mat4(1));
+    const auto face = stage.load(b.finish(), "face");
+    auto* lobes = &stage.material(face, "eye")->lobes;
+    lobes->irisDepth = .1f;
+    check(stage.fitCornea(face, "eye") && glm::distance(lobes->corneaShape, glm::vec3(.3f, .02f, 0)) < .01f, "The cornea has the shape of the mesh");
+    check(std::abs(lobes->irisDepth - .32f) < .01f, "The iris does not stick out of it");
+    const auto refused = [&](std::string_view material, std::string_view word) {
+        const auto kept = stage.material(face, material)->lobes;
+        try {
+            (void)stage.fitCornea(face, material);
+        } catch (const std::invalid_argument& e) {
+            const std::string_view text = e.what();
+            return text.contains(material) && text.contains(word) && stage.material(face, material)->lobes == kept;
+        }
+        return false;
+    };
+    check(refused("stone", "lobes.iris"), "A stone has no iris");
+    lobes->irisCentre = glm::vec2(0);
+    check(refused("eye", "irisCentre"), "An iris off the dome is refused, and nothing changes");
+    check(!stage.fitCornea(face, "glass") && !stage.fitCornea({99, 0}, "eye"), "An unknown material or model is reported");
+    lobes->irisCentre = glm::vec2(.5f);
+    lobes->scatter = 1;
+    try {
+        (void)stage.bakeThickness(face, "eye");
+        check(false, "An eye takes no thickness");
+    } catch (const std::invalid_argument& e) {
+        check(std::string_view(e.what()).contains("lobes.iris") && lobes->scatterMap < 0 && lobes->thickness == 0, "The refusal names the iris and changes nothing");
+    }
+    // A mesh far deeper than any eye: the iris would lie more than two radii down.
+    for (auto& v : dome.vertices) {
+        const float r = v.position.x * v.position.x + v.position.y * v.position.y;
+        v.position.z = -.8f * (r + r * r + r * r * r);
+    }
+    render::MeshBuilder d;
+    d.mesh(d.geometry(dome), d.material({.name = "horn", .lobes = {.ior = 1.336f, .iris = .25f}}), glm::mat4(1));
+    const auto horn = stage.load(d.finish(), "horn");
+    const auto before = stage.material(horn, "horn")->lobes;
+    try {
+        (void)stage.fitCornea(horn, "horn");
+        check(false, "A horn is no cornea");
+    } catch (const std::invalid_argument& e) {
+        check(std::string_view(e.what()).contains("bulges") && stage.material(horn, "horn")->lobes == before, "A cornea too deep to draw is refused");
+    }
+}
+
 void budgets() {
     stage::Budget small;
     small.vertexBytes = 20 * sizeof(render::Vertex);
@@ -1505,6 +1575,7 @@ int main(int argc, char** argv) {
         statics();
         lobeMaps();
         thickness(rig);
+        cornea();
         budgets();
         gpuTextureBudget();
         editBudget();

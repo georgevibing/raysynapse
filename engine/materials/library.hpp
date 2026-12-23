@@ -41,6 +41,13 @@ struct Surface {
     // of a material stays while it scatters.
     float scatter = 0;
     glm::vec3 scatterDistance{.001f};
+    // An eye, as render::MaterialLobes: the radius of the iris in the texture turns it on. The lengths
+    // after it count in radii of the iris.
+    float iris = 0;
+    glm::vec2 irisCentre{.5f};
+    float irisDepth = .61f;
+    glm::vec3 corneaShape{.3817f, .0356f, .0401f};
+    float pupilPainted = .35f, pupil = 0, limbus = .1f;
     bool operator==(const Surface&) const = default;
 };
 // The surface's lobes, brush included.
@@ -63,6 +70,11 @@ struct Patch {
     std::optional<glm::vec3> specularColour;
     std::optional<float> coatRoughness, scatter;
     std::optional<glm::vec3> scatterDistance;
+    std::optional<float> iris;
+    std::optional<glm::vec2> irisCentre;
+    std::optional<float> irisDepth;
+    std::optional<glm::vec3> corneaShape;
+    std::optional<float> pupilPainted, pupil, limbus;
     [[nodiscard]] bool hasLobes() const; // Any field beyond engine.materials.v1.
     [[nodiscard]] Surface apply(Surface inherited = {}) const;
     [[nodiscard]] static Patch complete(const Surface&);

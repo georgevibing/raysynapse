@@ -24,10 +24,12 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     float3 direction=delta*rsqrt(dist2);
     float cosine=dot(s.n,direction);
 #ifdef LOBES
-    // A coat with its own normal can face a lamp that the bumps below it do not.
+    // A coat with its own normal can face a lamp that the bumps below it do not. So can the far side of a
+    // cornea, through which light reaches the iris here.
     // A scattering surface takes light past its shadow edge, and through a thin body from behind.
     if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0) &&
-       !(s.lobe.scatter>0 && (s.lobe.depth>0 || cosine>-s.lobe.spread.x))) return 0;
+       !(s.lobe.scatter>0 && (s.lobe.depth>0 || cosine>-s.lobe.spread.x)) &&
+       !(s.lobe.iris>0 && dot(s.lobe.eyeZ,direction)>=-.2)) return 0;
     cosine=max(0.,cosine);
 #else
     if(cosine<=0) return 0;
@@ -82,7 +84,8 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     [branch] if(holds(PART_LAMP_PAGES) && !simple && any(back>0)) {
         float3 at=position, facing=geometricNormal;
         scatterFar(s.lobe,direction,at,facing);
-        back*=pageVisibility(id,at,facing,direction,true,frame.reserved[3].z>0 && lightSet[offset+14]!=0u,at-position-delta);
+        // Seen from there the lamp stands a little elsewhere.
+        back*=pageVisibility(id,at,facing,unit(delta-(at-position)),true,frame.reserved[3].z>0 && lightSet[offset+14]!=0u,at-position-delta);
     }
 #endif
     back*=power.xyz*weight;

@@ -121,6 +121,7 @@ void checkForwardLobes(const render::Scene& scene) {
     for (const auto& m : scene.materials) {
         const auto& l = m.lobes;
         const char* field = l.transmission > 0                                        ? "transmission"
+                            : l.iris > 0                                               ? "iris"
                             : l.ior != 1.5f                                            ? "ior"
                             : l.sheenColour != glm::vec3(0)                            ? "sheenColour"
                             : l.specular != 1 || l.specularColour != glm::vec3(1)      ? "specular"

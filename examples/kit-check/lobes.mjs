@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
+import { eyes } from './eye.mjs';
 import { scatter } from './scatter.mjs';
 
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
@@ -471,6 +472,13 @@ export function skin(read, ref) {
     assert(all.worst <= GROUND, `${name}: the GPU and CPU poses differ by ${all.worst} codes`);
   }
 
+  // An eye finds its axis from the posed normal and tangent. Limits frozen before the first run.
+  const seen = partMasks(read('skin-b1-mask'), 2), eyed = worstOn(read('skin-e'), read('skin-e-cpu'), seen);
+  const shown = worstOn(read('skin-e'), read('skin-b1-stock'), seen);
+  lines.push(`skin-e: eyes posed on the GPU against the CPU: ${eyed.mean.toFixed(3)} codes on average, ${eyed.worst} at most over ${eyed.count} px; from the stock parts ${shown.mean.toFixed(2)}`);
+  assert(eyed.mean <= 0.25 && eyed.worst <= 8, `skin-e: posed on the GPU an eye is ${eyed.mean.toFixed(3)} codes off, ${eyed.worst} at most`);
+  assert(shown.mean > 2, `skin-e: the eye parts are ${shown.mean.toFixed(2)} codes from stock`);
+
   for (const sun of SKIN_SUNS) {
     const name = `skin-c-${sun}`;
     const lobed = read(name), stock = read(`${name}-stock`), noShell = read(`${name}-no-shell`), noCream = read(`${name}-no-cream`);
@@ -720,6 +728,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...skin(read, ref));
   lines.push(...aoLobes(read));
   lines.push(...scatter(read, ref, dir, references));
+  lines.push(...eyes(read, ref, dir, references));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;

@@ -90,6 +90,17 @@ export class Model {
     native.run('bakeThickness', this._id, material, most, size);
     touch();
   }
+  /**
+   * Fit the clear cornea of an eye to the model. Set `lobes.iris` and `lobes.irisCentre` of the material
+   * first. Reads the shape where the texture coordinates lie in the iris and sets `lobes.corneaShape`,
+   * and `lobes.irisDepth` where the iris would stick out.
+   */
+  fitCornea(material: string): void {
+    this.material(material);
+    const { native, touch } = this.#owner._inside;
+    if (!native.run('fitCornea', this._id, material)) fail('option', `${this.name} has no triangles with the material ${material}`);
+    touch();
+  }
   /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
   bounds(clip?: string | number, seconds = 0): Box | null {
     const { native } = this.#owner._inside;

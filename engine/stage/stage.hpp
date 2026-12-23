@@ -13,6 +13,7 @@
 #include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
 #include "../render/bindings.hpp"
+#include "../render/cornea.hpp"
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/mesh.hpp"
@@ -1419,6 +1420,8 @@ class Stage {
         const auto index = std::uint32_t(target - scene_.materials.data());
         if (!(target->lobes.scatter > 0))
             throw std::invalid_argument("Material '" + std::string(material) + "': set lobes.scatter before you bake its thickness");
+        if (target->lobes.iris > 0)
+            throw std::invalid_argument("Material '" + std::string(material) + "': an eye has no thickness. Set lobes.iris to 0 or leave out bakeThickness");
         const auto& reach = target->lobes.scatterDistance;
         if (most == 0)
             most = 20 * std::max({reach.r, reach.g, reach.b});
@@ -1457,6 +1460,52 @@ class Stage {
         if (!retexture(model, material, render::thickness_detail::bake(vertices, indices, units, most, size), Map::scatter))
             return false;
         scene_.materials[index].lobes.thickness = most;
+        return true;
+    }
+
+    // Fit the cornea of an eye to a model: reads lobes.corneaShape of one material from the resting mesh
+    // where its texture coordinates lie in the iris. Set lobes.iris and irisCentre first. Where the mesh
+    // bulges so little or so much that the iris would stick out, lobes.irisDepth moves down to it. Runs
+    // on the CPU in well under a millisecond. Throws as render::corneaShape() does, and then changes
+    // nothing. False for a model that is gone or a material it does not have.
+    bool fitCornea(Model model, std::string_view material) {
+        const auto* asset = find(model);
+        auto* target = this->material(model, material);
+        if (!asset || !target)
+            return false;
+        const auto index = std::uint32_t(target - scene_.materials.data());
+        const auto named = "Material '" + std::string(material) + "': ";
+        if (!(target->lobes.iris > 0))
+            throw std::invalid_argument(named + "set lobes.iris before you fit its cornea");
+        std::vector<render::Vertex> resting;
+        if (asset->rig) {
+            animation::Player player;
+            resting.resize(asset->rig->vertices.size());
+            if (!player.bind(*asset->rig) || !player.skin(resting))
+                throw std::invalid_argument("The model cannot be posed");
+        }
+        std::vector<render::Vertex> vertices;
+        std::vector<std::uint32_t> indices;
+        for (const auto& part : asset->parts)
+            for (std::uint32_t i = 0; part.material == index && i < part.indexCount; ++i) {
+                auto v = asset->rig ? resting[asset->triangles[part.firstIndex + i]]
+                                    : scene_.vertices[scene_.indices[part.firstIndex + i]];
+                v.position = glm::vec3(part.rest * glm::vec4(v.position, 1));
+                indices.push_back(std::uint32_t(vertices.size()));
+                vertices.push_back(v);
+            }
+        if (indices.empty())
+            return false;
+        try {
+            const auto shape = render::corneaShape(vertices, indices, target->lobes);
+            const float depth = std::max(target->lobes.irisDepth, render::lobes::corneaFall(shape));
+            if (depth > 2)
+                throw std::invalid_argument("the mesh bulges by more than 2 radii of the iris. Check iris");
+            target->lobes.corneaShape = shape;
+            target->lobes.irisDepth = depth;
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(named + e.what());
+        }
         return true;
     }
 

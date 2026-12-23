@@ -74,12 +74,15 @@ render::MaterialLobes lobes(const Surface& s) {
             .attenuationColour = s.attenuationColour, .attenuationDistance = s.attenuationDistance,
             .sheenColour = s.sheenColour, .sheenRoughness = s.sheenRoughness, .specular = s.specular,
             .specularColour = s.specularColour, .coatRoughness = s.coatRoughness,
-            .scatter = s.scatter, .scatterDistance = s.scatterDistance};
+            .scatter = s.scatter, .scatterDistance = s.scatterDistance, .iris = s.iris, .irisCentre = s.irisCentre,
+            .irisDepth = s.irisDepth, .corneaShape = s.corneaShape, .pupilPainted = s.pupilPainted, .pupil = s.pupil,
+            .limbus = s.limbus};
 }
 
 bool Patch::hasLobes() const {
     return transmission || ior || thickness || attenuationColour || attenuationDistance || sheenColour ||
-           sheenRoughness || specular || specularColour || coatRoughness || scatter || scatterDistance;
+           sheenRoughness || specular || specularColour || coatRoughness || scatter || scatterDistance ||
+           iris || irisCentre || irisDepth || corneaShape || pupilPainted || pupil || limbus;
 }
 
 glm::vec3 linearFromSrgb(glm::vec3 colour) {
@@ -132,6 +135,13 @@ Patch Patch::complete(const Surface& s) {
     differs(p.coatRoughness, s.coatRoughness, neutral.coatRoughness);
     differs(p.scatter, s.scatter, neutral.scatter);
     differs(p.scatterDistance, s.scatterDistance, neutral.scatterDistance);
+    differs(p.iris, s.iris, neutral.iris);
+    differs(p.irisCentre, s.irisCentre, neutral.irisCentre);
+    differs(p.irisDepth, s.irisDepth, neutral.irisDepth);
+    differs(p.corneaShape, s.corneaShape, neutral.corneaShape);
+    differs(p.pupilPainted, s.pupilPainted, neutral.pupilPainted);
+    differs(p.pupil, s.pupil, neutral.pupil);
+    differs(p.limbus, s.limbus, neutral.limbus);
     return p;
 }
 
@@ -182,6 +192,13 @@ Surface Patch::apply(Surface s) const {
     set(s.coatRoughness, coatRoughness);
     set(s.scatter, scatter);
     set(s.scatterDistance, scatterDistance);
+    set(s.iris, iris);
+    set(s.irisCentre, irisCentre);
+    set(s.irisDepth, irisDepth);
+    set(s.corneaShape, corneaShape);
+    set(s.pupilPainted, pupilPainted);
+    set(s.pupil, pupil);
+    set(s.limbus, limbus);
     validate(s);
     return s;
 }
@@ -344,6 +361,13 @@ Surface Policy::read(size_t slot) const {
     value.coatRoughness = l.coatRoughness;
     value.scatter = l.scatter;
     value.scatterDistance = l.scatterDistance;
+    value.iris = l.iris;
+    value.irisCentre = l.irisCentre;
+    value.irisDepth = l.irisDepth;
+    value.corneaShape = l.corneaShape;
+    value.pupilPainted = l.pupilPainted;
+    value.pupil = l.pupil;
+    value.limbus = l.limbus;
     return value;
 }
 

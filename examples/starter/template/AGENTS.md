@@ -106,7 +106,7 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
 - Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`
-- Lighting & materials: `add-and-move-light`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `car-paint`, `skin`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
+- Lighting & materials: `add-and-move-light`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
 - HUD, input & cameras: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->

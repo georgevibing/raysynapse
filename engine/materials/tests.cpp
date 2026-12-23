@@ -362,6 +362,8 @@ void lobeFields(const Scope& scope) {
     cloth.sheenRoughness = .5f;
     cloth.coatRoughness = .1f;
     glass.define("Velvet", cloth, "Window");
+    glass.define("Eye", Patch{.ior = 1.336f, .iris = .2f, .irisCentre = glm::vec2(.4f, .55f), .irisDepth = .7f,
+                              .corneaShape = glm::vec3(.3f, .02f, .01f), .pupilPainted = .3f, .pupil = .5f, .limbus = .2f});
     glass.define("Skin", Patch{.scatter = .9f, .scatterDistance = glm::vec3(.0037f, .0014f, .0007f)});
     Patch reset; // A child returns attenuation to infinite with 0 in JSON.
     reset.attenuationDistance = std::numeric_limits<float>::infinity();
@@ -378,6 +380,12 @@ void lobeFields(const Scope& scope) {
     const auto skin = decoded.resolve("Skin");
     require(skin.scatter == .9f && skin.scatterDistance == glm::vec3(.0037f, .0014f, .0007f) && velvet.scatter == 0,
             "Skin in a library");
+    const auto eye = decoded.resolve("Eye");
+    require(eye.ior == 1.336f && eye.iris == .2f && eye.irisCentre == glm::vec2(.4f, .55f) && eye.irisDepth == .7f &&
+                eye.corneaShape == glm::vec3(.3f, .02f, .01f) && eye.pupilPainted == .3f && eye.pupil == .5f && eye.limbus == .2f &&
+                skin.iris == 0 && lobes(eye).active(),
+            "An eye in a library");
+    rejects([] { (void)Patch{.thickness = 1.f, .iris = .2f}.apply(); });
     require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
     const auto asV1 = [](std::string text) {
         auto doc = Json::parse(text);

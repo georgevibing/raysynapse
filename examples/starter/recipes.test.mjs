@@ -173,7 +173,7 @@ test('docs/recipes/ meets count (>= 25), <= 60 line budget, sections, index, gam
   assert.throws(() => readGame(jsonCheckDir));
 });
 
-test('all 27 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
+test('all 28 recipes compile as separate TUs on Windows (MSVC) + Slang with negative controls', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows MSVC recipe build runs on win32');
     return;
@@ -254,7 +254,7 @@ test('all 27 recipes compile as separate TUs on Windows (MSVC) + Slang with nega
   }
 });
 
-test('all 27 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
+test('all 28 recipes compile as separate TUs on Emscripten (WebGPU) + Slang with negative control', async (t) => {
   const emscripten = findEmscripten(process.env);
   if (!emscripten) {
     t.skip('Emscripten not found (set EMSDK to compile recipes for WebGPU)');
@@ -483,7 +483,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   writeFileSync(rasterPath, insert(readFileSync(rasterPath, 'utf8'), 'q.lobes = lobes;', 'q.scatterBlur = lobes;'), 'utf8');
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
-  // Build one starter driver whose active recipe is selected at runtime so all 27
+  // Build one starter driver whose active recipe is selected at runtime so all 28
   // recipes + 2 negative controls run on real GPU hardware through ./dev check --json with one build.
   const driverCpp = `
 #include "host/game.hpp"
@@ -554,6 +554,7 @@ class RecipeHarness final : public host::Game {
     text::Fonts::Id loadFont;
     gpu::Hud loadHud;
     stage::Object extraCopy{};
+    host::Model eyeball{};
     unsigned badgeTex = 0;
     bool pickedHit = false;
     bool sharedDaylight = false;
@@ -697,6 +698,31 @@ class RecipeHarness final : public host::Game {
             if (!pipeline->hasLobes()) throw std::runtime_error("The skin draws as a plain surface");
         } else if (mode == "skin" && tick == 6) {
             if (pipeline->scatterMode() != gpu::ScatterMode::blur) throw std::runtime_error("The guide's three lines do not spread the light");
+        } else if (mode == "eyes" && !didOneShot) {
+            didOneShot = true;
+            render::MeshBuilder b;
+            const auto wet = b.material({.name = "Eyes"});
+            render::Geometry dome; // An eye that looks along +Z, with an iris of radius 0.16 in its texture.
+            for (int y = 0; y <= 24; ++y)
+                for (int x = 0; x <= 24; ++x) {
+                    const vec2 uv(float(x) / 24.f, float(y) / 24.f), p = (uv - .5f) / .16f;
+                    const float r = glm::dot(p, p);
+                    dome.vertices.push_back({vec3(p.x, -p.y, -.25f * r - .01f * r * r) * .1f, {0, 0, 1}, uv, {1, 0, 0, 1}, vec4(1)});
+                    const auto i = std::uint32_t(y * 25 + x);
+                    if (x < 24 && y < 24) dome.indices.insert(dome.indices.end(), {i, i + 25, i + 1, i + 1, i + 25, i + 26});
+                }
+            render::recomputeFrames(dome);
+            b.mesh(b.geometry(dome), wet, glm::translate(glm::mat4(1), vec3(0, 1.6f, 0)));
+            eyeball.model = world->stage.load(b.finish(), "eyeball");
+            (void)world->stage.spawn(eyeball.model, glm::mat4(1));
+            if (!makeEyes(*world, eyeball, "Eyes", .16f)) throw std::runtime_error("No eyes to make");
+            if (std::abs(world->stage.material(eyeball.model, "Eyes")->lobes.corneaShape.x - .25f) > .02f) throw std::runtime_error("The cornea does not fit");
+            showEyes(pipeline, tierControls, *world, config, sky);
+            if (!pipeline->hasLobes()) throw std::runtime_error("The eyes draw as painted");
+        } else if (mode == "eyes") {
+            movePupils(*world, eyeball, "Eyes", 0.f, 1.f / 60.f);
+            const float pupil = world->stage.material(eyeball.model, "Eyes")->lobes.pupil;
+            if (!(pupil > .35f && pupil < .6f)) throw std::runtime_error("The pupils do not widen in the dark");
         } else if (mode == "custom-surface-shader") {
             auto q = quality();
             enablePulseShader(q, *world, player, time, 1.5f);
@@ -900,7 +926,7 @@ export async function playWebRecipes(project, allRecipes = loadRecipes()) {
   }
 }
 
-test('all recipes (27) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
+test('all recipes (28) run on hardware Chromium with the same HUD, problem and state checks', async (t) => {
   const project = join(temporary(t, 'recipes-all-web-'), 'game');
   createProject(project, { renderer: { repository: 'https://github.com/example/r.git', revision: 'a'.repeat(40) }, local: root });
   const doc = await runDoctor(project, { root, pinned: false });
@@ -914,7 +940,7 @@ test('all recipes (27) run on hardware Chromium with the same HUD, problem and s
   await playWebRecipes(project);
 });
 
-test('all recipes (27) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
+test('all recipes (28) run on Windows RTX 4090 via ./dev check --json keeping host HUD, problem channel and state snapshot, with negative controls (I4, M9, m-h, m-i)', async (t) => {
   if (process.platform !== 'win32') {
     t.skip('Windows hardware recipe check runs on win32');
     return;
