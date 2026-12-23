@@ -44,6 +44,14 @@ const PARKED = {
                 limit: `0 pixels over ${GHOST_CODES} codes` },
 };
 
+// Light points keep no history, so they have records of their own, first measured in the browser.
+const PARKED_POINTS = {
+  still: { entry: 'S2 · Ambient occlusion in a pan', pixels: 46, worst: 2.993, limit: PARKED.still.limit },
+  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 102, worst: 8, limit: PARKED.pan.limit },
+  roll: { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 124, worst: 6, limit: PARKED.roll.limit },
+  'roll-pan': { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 60, worst: 4, limit: PARKED.roll.limit },
+};
+
 const read = (dir, name) => {
   const png = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
   assert.deepEqual([png.width, png.height], [WIDTH, HEIGHT], name);
@@ -72,11 +80,14 @@ const unbounce = (scale, albedo) => {
   return (lo + hi) / 2;
 };
 
-export function occlusion(dir) {
-  const meta = JSON.parse(readFileSync(join(dir, 'occlusion.json'), 'utf8'));
+// Grades one technique. technique: '' for every pixel with its history, 'points-' for light points.
+// Both share the frames without occlusion.
+function grade(dir, meta, technique) {
   const { albedo, radius } = meta;
+  const points = technique === 'points-';
+  const drawn = (name) => read(dir, technique + name);
   const recordFor = (name) => {
-    const row = PARKED[name.replace('-centre', '')];
+    const row = (points ? PARKED_POINTS : PARKED)[name.replace('-centre', '')];
     return row && { ...row, pixels: meta.backend === 'webgpu' ? row.webPixels ?? row.pixels : row.pixels };
   };
   const failures = [], parked = [], results = {};
@@ -88,7 +99,7 @@ export function occlusion(dir) {
   };
   // Visibility per pixel from the exposed ratio of a step with and without occlusion.
   const visibility = (name) => {
-    const on = exposed(read(dir, `${name}-on`)), off = exposed(read(dir, `${name}-off`));
+    const on = exposed(drawn(`${name}-on`)), off = exposed(read(dir, `${name}-off`));
     return Float32Array.from(on, (v, i) => (off[i] > 0 ? unbounce(Math.min(1, v / off[i]), albedo) : NaN));
   };
 
@@ -134,7 +145,7 @@ export function occlusion(dir) {
 
   // 3. No dark halo on the far wall beside the thin post.
   {
-    const on = read(dir, 'post-on'), off = read(dir, 'post-off');
+    const on = drawn('post-on'), off = read(dir, 'post-off');
     let worst = 0, count = 0;
     for (let y = 0; y < WALL_ROWS; ++y)
       for (let x = 0; x < WIDTH; ++x) {
@@ -150,7 +161,7 @@ export function occlusion(dir) {
 
   // 4. Direct light alone is untouched.
   {
-    const on = read(dir, 'direct-on'), off = read(dir, 'direct-off');
+    const on = drawn('direct-on'), off = read(dir, 'direct-off');
     let count = 0;
     for (let i = 0; i < on.length; ++i) if (on[i] !== off[i]) ++count;
     let lit = 0;
@@ -161,11 +172,11 @@ export function occlusion(dir) {
 
   // 5. A still view does not flicker, with a fixed effects.center and with one following the player.
   // The largest standard deviation of the three channels.
-  const deviation = (name) => {
+  const deviation = (name, frame = (f) => read(dir, `${name}-${f}`)) => {
     const sum = new Float64Array(3 * WIDTH * HEIGHT), squares = new Float64Array(3 * WIDTH * HEIGHT);
     const n = 120 - FLICKER_FROM;
     for (let f = FLICKER_FROM; f < 120; ++f) {
-      const data = read(dir, `${name}-${f}`);
+      const data = frame(f);
       for (let i = 0; i < sum.length; ++i) {
         const c = data[4 * Math.floor(i / 3) + (i % 3)];
         sum[i] += c;
@@ -177,8 +188,8 @@ export function occlusion(dir) {
       out[Math.floor(i / 3)] = Math.max(out[Math.floor(i / 3)], Math.sqrt(Math.max(0, squares[i] / n - (sum[i] / n) ** 2)));
     return out;
   };
-  for (const run of ['still', 'still-centre']) {
-    const on = deviation(`${run}-on`), off = deviation(`${run}-off`);
+  for (const run of points ? ['still'] : ['still', 'still-centre']) {
+    const on = deviation(`${run}-on`, (f) => drawn(`${run}-on-${f}`)), off = deviation(`${run}-off`);
     let worst = 0, count = 0, measured = 0;
     for (let i = 0; i < on.length; ++i) {
       if (off[i] > STILL_EDGE) continue;
@@ -200,8 +211,8 @@ export function occlusion(dir) {
     const ghosts = {};
     let total = 0, worst = 0;
     for (const at of [20, 40, 60, 80, 100, 119]) {
-      const panOn = read(dir, `${moving}-on-${at}`), panOff = read(dir, `${moving}-off-${at}`);
-      const restOn = read(dir, `${settled}-${at}-on`), restOff = read(dir, `${settled}-${at}-off`);
+      const panOn = drawn(`${moving}-on-${at}`), panOff = read(dir, `${moving}-off-${at}`);
+      const restOn = drawn(`${settled}-${at}-on`), restOff = read(dir, `${settled}-${at}-off`);
       let count = 0;
       for (let i = 1; i < panOn.length; i += 4) {
         const x = ((i - 1) / 4) % WIDTH;
@@ -221,8 +232,8 @@ export function occlusion(dir) {
   const flicker = (moving) => {
     const changes = [];
     for (let f = 31; f < 120; ++f) {
-      const on0 = read(dir, `${moving}-on-${f - 1}`), off0 = read(dir, `${moving}-off-${f - 1}`);
-      const on1 = read(dir, `${moving}-on-${f}`), off1 = read(dir, `${moving}-off-${f}`);
+      const on0 = drawn(`${moving}-on-${f - 1}`), off0 = read(dir, `${moving}-off-${f - 1}`);
+      const on1 = drawn(`${moving}-on-${f}`), off1 = read(dir, `${moving}-off-${f}`);
       for (let i = 1; i < on1.length; i += 4 * 7) {
         const x = ((i - 1) / 4) % WIDTH;
         if (x < REACH || x >= WIDTH - REACH || Math.abs(off1[i] - off0[i]) > PAN_MOVED) continue;
@@ -236,6 +247,7 @@ export function occlusion(dir) {
   };
   for (const [moving, settled] of [['pan', 'settled'], ['pan-centre', 'settled-centre'], ['roll', 'rolled'],
                                    ['roll-centre', 'rolled-centre'], ['roll-pan', 'rolled-pan']]) {
+    if (points && moving.endsWith('-centre')) continue; // Without a history there is nothing to keep.
     const verdict = ghost(moving, settled, REACH, true);
     results[moving] = {
       ghosts: verdict.ghosts, total: verdict.total, worst: verdict.worst,
@@ -249,7 +261,7 @@ export function occlusion(dir) {
                             moving, verdict.total, verdict.worst);
   }
   // A centre that follows the player keeps history: the -centre steps measure as the others.
-  for (const name of ['still', 'pan', 'roll']) {
+  for (const name of points ? [] : ['still', 'pan', 'roll']) {
     const [a, b] = [results[name], results[`${name}-centre`]];
     const same = name === 'still' ? a.above === b.above && a.worst === b.worst : a.total === b.total && a.worst === b.worst;
     if (!same) fail(`${name}-centre: ${JSON.stringify(b)} against ${JSON.stringify(a)} with a fixed centre`);
@@ -257,7 +269,7 @@ export function occlusion(dir) {
 
   // 7. Every other supported path darkens the crease and never brightens.
   const darkening = (onName, offName) => {
-    const on = read(dir, onName), off = read(dir, offName);
+    const on = drawn(onName), off = read(dir, offName);
     let darker = 0, brighter = 0;
     for (let i = 0; i < on.length; i += 4) {
       const d = Math.max(off[i] - on[i], off[i + 1] - on[i + 1], off[i + 2] - on[i + 2]);
@@ -281,7 +293,7 @@ export function occlusion(dir) {
   // in the view is) are identical with occlusion on and off, while the wall and the ball beside it
   // are darkened as in the variants.
   {
-    const on = read(dir, 'layered-on'), off = read(dir, 'layered-off');
+    const on = drawn('layered-on'), off = read(dir, 'layered-off');
     let ground = 0, changed = 0, darker = 0, brighter = 0;
     for (let i = 0; i < on.length; i += 4) {
       const green = off[i + 1] > off[i] + 20 && off[i + 1] > off[i + 2] + 20;
@@ -296,7 +308,7 @@ export function occlusion(dir) {
   }
 
   // 8. Refusals name both settings.
-  {
+  if (!points) {
     const refusals = JSON.parse(readFileSync(join(dir, 'refused.json'), 'utf8'));
     const pair = (other) => ['Quality::ambientOcclusion', other];
     const wanted = {
@@ -316,7 +328,8 @@ export function occlusion(dir) {
     if (refusals.length !== Object.keys(wanted).length) fail(`refused: ${refusals.length} cases`);
   }
 
-  // 9. A real cut shows no occlusion on its own frame and occlusion again on the next.
+  // 9. A real cut shows no occlusion on its own frame and occlusion again on the next. Light points
+  // have no history to lose: the frame of the cut is the same as the one after it.
   {
     const differing = (a, b) => {
       let n = 0;
@@ -326,11 +339,11 @@ export function occlusion(dir) {
     results.cuts = {};
     for (const cut of ['teleport', 'turn', 'flag', 'reset', 'resize', 'target']) {
       const reference = cut === 'target' ? 'variant-target-off' : 'cut-off';
-      const atCut = differing(read(dir, `cut-${cut}-3`), read(dir, reference));
+      const atCut = differing(drawn(`cut-${cut}-3`), points ? drawn(`cut-${cut}-4`) : read(dir, reference));
       const after = darkening(`cut-${cut}-4`, reference);
       results.cuts[cut] = { atCut, after: after.darker };
       if (atCut || after.darker < VARIANT_DARKER || after.brighter)
-        fail(`cut-${cut}: ${atCut} bytes differ from no occlusion at the cut, ${after.darker} pixels darker after it`);
+        fail(`cut-${cut}: ${atCut} bytes differ from ${points ? 'the next frame' : 'no occlusion'} at the cut, ${after.darker} pixels darker after it`);
     }
   }
 
@@ -340,7 +353,7 @@ export function occlusion(dir) {
   // occlusion a mixed pixel lies between the two.
   const OUTLINE_CODES = 2;
   for (const [name, bareName] of [['contact', 'bare-off'], ['contact-4x', 'bare-4x-off']]) {
-    const on = read(dir, `${name}-on`), off = read(dir, `${name}-off`), bare = read(dir, bareName);
+    const on = drawn(`${name}-on`), off = read(dir, `${name}-off`), bare = read(dir, bareName);
     const ball = new Uint8Array(WIDTH * HEIGHT);
     for (let p = 0; p < ball.length; ++p)
       if ([0, 1, 2].some((c) => Math.abs(off[4 * p + c] - bare[4 * p + c]) > 2)) ball[p] = 1;
@@ -368,7 +381,7 @@ export function occlusion(dir) {
 
   // 11. Direct light stays the same at 4 x and with a local light.
   for (const name of ['direct-4x', 'direct-local']) {
-    const on = read(dir, `${name}-on`), off = read(dir, `${name}-off`);
+    const on = drawn(`${name}-on`), off = read(dir, `${name}-off`);
     let count = 0, lit = 0;
     for (let i = 0; i < on.length; ++i) if (on[i] !== off[i]) ++count;
     for (let i = 0; i < on.length; i += 4) if (on[i + 1] > 10) ++lit;
@@ -380,7 +393,7 @@ export function occlusion(dir) {
   // is drawn: like the same shape placed there, and unlike the shape where it was.
   const SHAPE_PIXELS = 20; // Pixels more than 2 codes apart outside the moved shape.
   const apart = (a, b, aOff, bOff) => {
-    const [x, y, xo, yo] = [a, b, aOff, bOff].map((n) => read(dir, n));
+    const [x, y] = [a, b].map(drawn), [xo, yo] = [aOff, bOff].map((n) => read(dir, n));
     let n = 0;
     for (let i = 0; i < x.length; i += 4) {
       if ([0, 1, 2].some((c) => Math.abs(xo[i + c] - yo[i + c]) > 2)) continue; // The shape itself.
@@ -410,6 +423,7 @@ export function occlusion(dir) {
   const report = [];
   for (const check of ['still', 'still-centre', 'pan', 'pan-centre', 'roll', 'roll-centre', 'roll-pan']) {
     const record = recordFor(check);
+    if (!record || (points && check.endsWith('-centre'))) continue;
     const found = parked.find((p) => p.check === check);
     const figure = found ? `${found.pixels} worst ${+found.worst.toFixed(3)}` : 'within the limit: unpark it';
     const status = !found ? 'passes' : found.regressed ? 'REGRESSED' :
@@ -417,9 +431,18 @@ export function occlusion(dir) {
     report.push(`  ${check}: ${figure}; recorded ${record.pixels} worst ${record.worst}; frozen limit ${record.limit}; ${status} (${record.entry})`);
   }
   results.parked = report.map((line) => line.trim());
+  return { results, report, parked, failures: failures.map((text) => technique + text) };
+}
+
+export function occlusion(dir) {
+  const meta = JSON.parse(readFileSync(join(dir, 'occlusion.json'), 'utf8'));
+  const pixels = grade(dir, meta, ''), points = grade(dir, meta, 'points-');
+  const results = { ...pixels.results, points: points.results };
   writeFileSync(join(dir, 'occlusion-results.json'), JSON.stringify(results, null, 1));
   console.log(JSON.stringify(results));
-  console.log(`occlusion: parked checks\n${report.join('\n')}`);
+  console.log(`occlusion: parked checks at every pixel\n${pixels.report.join('\n')}`);
+  console.log(`occlusion: parked checks at light points\n${points.report.join('\n')}`);
+  const failures = [...pixels.failures, ...points.failures], parked = [...pixels.parked, ...points.parked];
   const regressed = parked.filter((p) => p.regressed);
   if (failures.length || regressed.length)
     throw Error(`occlusion: ${failures.length} new failures, ${regressed.length} parked checks above their record\n` +

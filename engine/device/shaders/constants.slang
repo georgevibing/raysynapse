@@ -22,10 +22,11 @@ static const uint PART_LAMP_LISTS=128u; // Lamp lists that localLights cannot re
 static const uint PART_COATS=256u;    // Clear coat and brushed grain. See Packet::coated.
 static const uint PART_EFFECTS=512u;  // Fog, ambient occlusion and the reflection box of a room.
 static const uint PART_DETAIL=1024u;  // What the resolve reads to rebuild fine detail, and the tint of widened views.
+static const uint PART_PROBES=2048u;  // The search for probes at every pixel. Without it the light points are read.
 #ifdef WEB
-[[vk::constant_id(14)]] const uint cameraParts = 2015u;
+[[vk::constant_id(14)]] const uint cameraParts = 4063u;
 #else
-static const uint cameraParts = 2015u;
+static const uint cameraParts = 4063u;
 #endif
 bool holds(uint part) { return (cameraParts&part)!=0u; }
 // Mirrors Finish::inspectsSurface. The mode is uniform across a draw.

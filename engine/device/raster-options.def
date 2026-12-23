@@ -80,6 +80,7 @@ RS_OPTION(Effects, screenReflections, fx.screenReflections != ScreenReflections{
 RS_OPTION(Effects, disableLobes, fx.disableLobes, "Draw plain surfaces on a Quality::lobes pipeline")
 RS_OPTION(Effects, diffuseLight, fx.diffuseLight != DiffuseLight::off, "Scene-derived diffuse lighting on a raster camera")
 RS_OPTION(Effects, diffuseSamples, fx.diffuseSamples != 8, "4, 8 or 16 area samples per emitter")
+RS_OPTION(Effects, lightPoints, fx.lightPoints != LightPoints::automatic, "Read probes at every pixel, to compare")
 RS_OPTION(Effects, indirectGrid, fx.indirectGrid != 4, "One to eight cells per dimension")
 RS_OPTION(Effects, resolve, fx.resolve.enabled, "Run the custom pixel program")
 

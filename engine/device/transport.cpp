@@ -804,6 +804,8 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     detail::frameOptions(preparedOptions, effects, bool(shadowOptions.directional)).check();
     if (effects.diffuseLight < DiffuseLight::off || effects.diffuseLight > DiffuseLight::probes)
         throw std::invalid_argument("Unknown Effects::diffuseLight technique");
+    if (effects.lightPoints != LightPoints::automatic && effects.lightPoints != LightPoints::everyPixel)
+        throw std::invalid_argument("Unknown Effects::lightPoints value");
     if (effects.diffuseSamples != 4 && effects.diffuseSamples != 8 && effects.diffuseSamples != 16)
         throw std::invalid_argument("Effects::diffuseSamples must be 4, 8 or 16");
     if (effects.indirectGrid < 1 || effects.indirectGrid > 8)

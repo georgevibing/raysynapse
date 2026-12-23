@@ -8,7 +8,7 @@ A lit red wall can tint a white floor. A ceiling lamp can light a block after it
 
 ### Light a small scene
 
-Start with a source checkout containing the [light room](../examples/light-room/README.md#run). Releases before alpha 5 predate these shaders. Run the example, turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
+Run the [light room](../examples/light-room/README.md#run), turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
 
 [![The white sphere picks up red and green light from the walls and casts a soft shadow on the floor](indirect-room.png)](../examples/light-room/README.md)
 
@@ -25,7 +25,7 @@ engine_stage_photometric(game)
 engine_stage_diffuse_grid(game)
 ```
 
-Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. Choose the light setting on each draw. The [day and night recipe](recipes/day-and-night.md) shows the equivalent starter edits and how to save the selected technique in a shot.
+Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. Choose the light setting on each draw. The [day and night recipe](recipes/day-and-night.md) shows it in the starter.
 
 ```cpp
 namespace gpu = engine::gpu;
@@ -55,9 +55,9 @@ Read these values after a successful draw. For several cameras, read them after 
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
 | `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
 
-For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Setting the strength to zero at runtime retains the reserved buffers and shader variants. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
+For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Zero strength keeps the reserved memory. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
 
-Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts. The older `fx.samples`, `fx.bounceRadius` and `fx.indirectGrid` settings do not control the surface grid.
+Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts.
 
 ### Light a level with probes
 
@@ -67,11 +67,13 @@ For soft contact under small objects add [traced contact shadows](ambient-occlus
 
 Probes also shade `Lighting::ambient` and the environment, so an alley or a room darkens without a bake. One field serves every view and follows the largest one. After 400 frames without a change nearby the updates stop until something moves.
 
+To save time the renderer reads the probes at a few **light points** of the picture and spreads the result. Textures, normals and direct shadows keep every pixel. `pipeline.lightPoints()` tells whether the last view did so. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
+
 ### Follow a moving receiver
 
-Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. Repeat at [67% and 50%](lighting-motion.md) with the same camera. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
+Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. [67% and 50%](lighting-motion.md) work too. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
 
-A cut resets view history. Use `Sampling::single` for an unjittered comparison or leave indirect light off if contact flashes.
+A cut resets view history. Leave indirect light off if contact flashes.
 
 ### Check the energy
 
@@ -83,7 +85,7 @@ Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rect
 
 **To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Restore your material programs and follow [the scene setup](#in-your-own-loop). Compare the same camera at fixed exposure.
 
-The supplied list still has a [known contact failure](progress.md#bound-indirect-light-work). During the turn the floor strip jumped 64 codes against a limit of 4. The kit records this retired assertion and continues grading the other panel checks.
+Light from a supplied list can [jump at a contact](progress.md#bound-indirect-light-work) while the camera turns.
 
 ### Try it in District
 
@@ -130,9 +132,9 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 ## Cost
 
-The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes beside the light list. Uploads, CPU copies and shader preparation come on top. `pipeline.diffuseBytes()` reports the renderer’s allocation and peak acceleration payload without driver overhead. See the [timing procedure](../examples/kit-check/README.md#time-the-room). Prepare the pipeline during loading, especially in Chromium.
+The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes beside the light list. `pipeline.diffuseBytes()` reports the renderer’s allocation and peak acceleration payload without driver overhead. See the [timing procedure](../examples/kit-check/README.md#time-the-room). Prepare the pipeline during loading, especially in Chromium. Light points add 6 bytes per pixel, 12 MB at 1920 × 1080.
 
-On a MacBook Air, probes [do not hold 60 frames a second](progress.md#time-indirect-light-on-a-macbook-air) at Medium or High. [Colour history](lighting-motion.md#cost) costs extra. An explicit DXR request can still prepare a hierarchy on first use. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
+On a MacBook Air, probes [do not hold 60 frames a second](progress.md#time-indirect-light-on-a-macbook-air) at Medium or High. [Colour history](lighting-motion.md#cost) costs extra. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
 ### Cost and limits
 
@@ -141,6 +143,8 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 ## Limits
 
 **Probes alone miss small contact.** A ball or a table leg casts no soft shadow from bounce light or from a glowing panel, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
+
+**Some draws read the probes at every pixel**, with the same light at a higher cost: blended surfaces, mirrored views and some cut-outs. So does a whole view with layer inspection, `Effects::jointFiltering` or, on Direct3D 12, no shadow pages. Light points soften narrow corners.
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 

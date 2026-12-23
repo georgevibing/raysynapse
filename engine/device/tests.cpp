@@ -405,12 +405,13 @@ void cameraVersions() {
     table[source + 1] = 2;
     table[source + 4] = 1;
     table[source + 12 + 19] = table[source + 12 + stride + 19] = 1;
-    const auto parts = [&](auto&& change, bool bodies = false, bool lamps = false, bool coats = false, bool fog = false) {
+    const auto parts = [&](auto&& change, bool bodies = false, bool lamps = false, bool coats = false, bool fog = false,
+                           bool probes = false) {
         auto frame = still;
         auto words = table;
         change(frame, words);
         const std::span<const uint32_t> pages = words;
-        return cameraParts(frame, &pages, bodies, lamps, coats, fog);
+        return cameraParts(frame, &pages, bodies, lamps, coats, fog, probes);
     };
     const auto one = [&](auto&& change) { return parts([&](Constants& f, std::vector<uint32_t>&) { change(f); }); };
     const auto listed = [&](auto&& change) { return parts([&](Constants&, std::vector<uint32_t>& w) { change(w); }); };
@@ -435,6 +436,7 @@ void cameraVersions() {
     require(one([](auto& f) { f.probes.center.w = 1; }) == PART_EFFECTS, "The reflection box of a room");
     require(parts([](auto&, auto&) {}, false, false, true) == PART_COATS, "A surface with a clear coat or grain");
     require(parts([](auto&, auto&) {}, false, false, false, true) == PART_EFFECTS, "Volumetric fog");
+    require(parts([](auto&, auto&) {}, false, false, false, false, true) == PART_PROBES, "Probe light");
     require(one([](auto& f) { f.finishBloom.w = 4; }) == PART_DETAIL && one([](auto& f) { f.finishBloom.w = 3; }) == 0,
             "A view that rebuilds fine detail");
     for (float width : {1.f, -1.f, -2.f})
@@ -456,7 +458,7 @@ void cameraVersions() {
             "So does a table that is not what fittedSun reads");
     require(listed([](auto& w) { w[4] = 0; }) == PART_RARE, "Without sun pages there is no lookup to choose");
     require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
-    require(cameraParts(still, nullptr, false, false, false, false) == 0, "A program without pages always has its single map");
+    require(cameraParts(still, nullptr, false, false, false, false, false) == 0, "A program without pages always has its single map");
 }
 void transport() {
     using namespace engine;

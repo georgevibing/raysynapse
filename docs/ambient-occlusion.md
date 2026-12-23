@@ -4,9 +4,9 @@ Ambient occlusion adds shade where a character’s feet meet the floor or a wall
 
 ## Turn it on
 
-**Ambient occlusion is off** because contact shade arrives one frame late and trails behind fast, close objects. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
+**Ambient occlusion is off** to keep the frame short on small machines. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.
 
-After rebuilding, look under a chair or at the bottom of a doorway. Give the camera two frames to show the shade. Check `rendering.ambientOcclusion` in the [starter state](../examples/starter/template/AGENTS.md).
+After rebuilding, look under a chair or at the bottom of a doorway. Check `rendering.ambientOcclusion` in the [starter state](../examples/starter/template/AGENTS.md).
 
 ### Use your own loop
 
@@ -51,7 +51,9 @@ To combine reflections with occlusion in the [starter](../examples/starter/templ
 
 ### How it works
 
-The camera uses the previous frame’s depth to find nearby objects. Each view retains its own shade. With [temporal reconstruction](lighting-motion.md), occlusion follows the scene size and its subpixel shifts. Both `shared` and `supersampled` use the dimensions in `Pipeline::temporalState()`. The [engineering record](engineering/how-it-works.md#ambient-occlusion-on-visible-surfaces) explains the delay.
+The renderer draws the depth of the view first. It looks for nearby objects at a few **light points** of the picture and spreads the shade over every pixel. The shade belongs to the frame on screen, so nothing trails and a cut shows it at once. `pipeline.lightPoints().occlusion` tells whether the last view did so.
+
+Some views look at every pixel instead and use the depth of the frame before. They draw the same shade [one frame late](#limits). `traced` always does. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare. The [engineering record](engineering/how-it-works.md#ambient-occlusion-on-visible-surfaces) explains both.
 
 ## Cost
 
@@ -61,9 +63,9 @@ Disabling the effect skips both passes and keeps existing buffers. If your game 
 
 ## Limits
 
-Contact shade arrives one frame late. Fast nearby objects can leave a trail. An object outside the screen or hidden behind the nearest surface cannot cast this shade. A newly revealed surface gets full indirect light until a matching view is available. Animated characters cast no `traced` shadow. If that delay affects play, turn the effect off. The scene keeps its ordinary lighting and cast shadows.
+An object outside the screen or hidden behind the nearest surface cannot cast this shade. Animated characters cast no `traced` shadow.
 
-A first frame, a new size, changed occlusion settings, a camera jump or `view.cut = true` clears contact shade for a frame. A reset of shared temporal colour also clears it. Moving the shadow centre with the player keeps history.
+**These views look at every pixel:** `traced`, layer inspection, a view that has shown a [lobed material](meshes.md#glass-cloth-and-brushed-metal), [layered terrain](terrain.md#layers) or a surface shader that cuts its own holes, and on Direct3D 12 a pipeline without [sun cascades](sun-shadows.md) or with widened thin parts. Their shade arrives one frame late and can trail behind a fast, close object. A newly revealed surface gets full indirect light until it was seen once. A first frame, a new size, changed settings, a camera jump or `view.cut = true` clears the shade for a frame.
 
 Photometric raster supports one or four scene samples, single or temporal sampling, perspective and orthographic cameras, render targets, sun cascades, [fog](fog.md), vertex motion and skinning. The atmosphere can use occlusion on its own. [Layered terrain](terrain.md#layers) and [lobed materials](meshes.md#glass-cloth-and-brushed-metal) contribute depth but receive no contact shade. Use a stock surface where it matters. HDR output and room probes with occlusion remain unverified.
 

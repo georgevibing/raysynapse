@@ -13,6 +13,7 @@
 #include "sky.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "light-points.hpp"
 #include "reflections.hpp"
 #include "terrain-layers.hpp"
 #include <emscripten/emscripten.h>
@@ -46,8 +47,66 @@ struct Pipeline::Impl final : MapScene {
                 .compute = {.module = module, .entryPoint = index == 5 ? "captureField" : index == 3 ? "filterDiffuse" :
                            index == 1 || index == 2 ? "propagateDiffuse" : "captureDiffuse"}};
             kernel.program = gpu.CreateComputePipeline(&desc);
-            kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
         }
+        bindDiffuse();
+    }
+    void bindDiffuse() {
+        for (auto& kernel : diffuseKernels)
+            kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
+    }
+    webgpu::LightPointPass lightPoints;
+    uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
+    // Room for the light points of the largest view so far. False where a buffer of this device
+    // cannot hold them.
+    bool reservePoints(unsigned width, unsigned height) {
+        const auto bytes = pointsBegin + detail::pointLayout(width, height).bytes();
+        if (bytes > std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
+            return false;
+        if (bytes <= localData.GetSize())
+            return true;
+        const auto grown = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, bytes);
+        const auto encoder = gpu.CreateCommandEncoder();
+        encoder.CopyBufferToBuffer(localData, 0, grown, 0, localData.GetSize()); // The probes stay.
+        ScenePass::submit(encoder);
+        localData = grown;
+        bindScene();
+        if (diffuseKernels[0].program)
+            bindDiffuse();
+        return true;
+    }
+    // Whether these programs can draw such surfaces now. Starts the compiler for one that was not asked for.
+    bool available(const Sides& programs, Versions::Drawn drawn) const {
+        bool ready = true;
+        for (unsigned side = 0; side < 2; ++side)
+            if (drawn[side]) {
+                programs[side].want();
+                ready &= repeatable || programs[side].ready();
+            }
+        return ready;
+    }
+    // Whether the depth pass draws every opaque surface in view, so that points can hold occlusion. A
+    // surface that cuts its own holes is not in it, and neither is a split thin one. Once one was seen
+    // the answer stays no, so that the picture does not change as such a surface comes and goes.
+    bool partialDepth = false;
+    bool depthHolds(std::span<const unsigned> draws, std::span<const render::Instance> instances, bool lobes) {
+        partialDepth |= std::ranges::find(thin.enabled, 1) != thin.enabled.end();
+        bool prepared = true;
+        for (const auto id : draws) {
+            if (partialDepth)
+                return false;
+            const auto& material = scene.materials[scene.draws[id].material];
+            const int shader = material.shader < 0 && lobes && material.lobes.active() ? lobeProgram : material.shader;
+            const bool cut = instances[id].surface.w > 0;
+            if (shader < 0) {
+                partialDepth = cut && (!camera.holes || masked);
+                continue;
+            }
+            const auto& host = camera.surfaces[size_t(shader)];
+            partialDepth = cut || !host.depth;
+            if (!partialDepth)
+                prepared &= available(*host.depth, {!material.doubleSided, material.doubleSided});
+        }
+        return prepared && !partialDepth;
     }
     void solveDiffuse(const wgpu::CommandEncoder& encoder, unsigned cells, bool wide, unsigned field) {
         const auto dispatch = [&](unsigned index) {
@@ -75,7 +134,8 @@ struct Pipeline::Impl final : MapScene {
     std::vector<detail::PageFrame> transforms;
     Sides casters;
     Sides solidCasters; // Depth alone, for casters without an alpha cutoff.
-    bool tiled = false; // A tile-based GPU.
+    bool tiled = false;    // A tile-based GPU.
+    bool measured = false; // A GPU on which drawing the depth first was measured.
     bool hasEnvironment = false, reverse = false;
     glm::vec3 fogSky{0}; // The environment's mean radiance, which fog scatters as its ambient.
     wgpu::BindGroup light;
@@ -166,6 +226,8 @@ struct Pipeline::Impl final : MapScene {
     std::array<wgpu::Buffer, 2> noDetail;
     std::uint64_t lastHistoryBytes = 0;
     bool lastSupersampled = false;
+    LightPointState lastPoints;
+    uint64_t lastPointBytes = 0;
     Camera::Surface otherLobes;
     std::optional<Camera> spareCamera;
     const render::Scene& scene;
@@ -531,9 +593,16 @@ struct Pipeline::Impl final : MapScene {
                            mirrorFrame);
         }
         if (quality.photometric) {
-            localData = buffer(wgpu::BufferUsage::Storage, quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
+            localData = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
+                               quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
+            pointsBegin = localData.GetSize();
             if (quality.diffuseGrid)
                 prepareDiffusePrograms();
+            if (quality.diffuseGrid || quality.ambientOcclusion)
+                for (const auto samples : {camera.samples, spareCamera ? spareCamera->samples : camera.samples})
+                    if (!lightPoints.ready(samples))
+                        lightPoints.add(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, samples,
+                                        quality.diffuseGrid, quality.ambientOcclusion);
             if (quality.ambientOcclusion) {
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
                 occlusionLayout = true;
@@ -672,9 +741,11 @@ struct Pipeline::Impl final : MapScene {
         gpu.GetAdapterInfo(&info);
         const std::string_view vendor(info.vendor);
         tiled = vendor == "apple";
+        measured = tiled || vendor == "nvidia";
         repeatable = cfg.repeatable;
         wgpu::ShaderModule depthPixel;
-        if (quality.photometric && !quality.differentialMotion && (vendor == "apple" || vendor == "nvidia")) {
+        // Light points need the depth first on every GPU.
+        if (quality.photometric && !quality.differentialMotion && (measured || quality.diffuseGrid || quality.ambientOcclusion)) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
@@ -799,7 +870,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             const auto surface = scenePixel(quality, detail::materialProgram(name, pass.c_str()));
             const auto movedScene = [&] {
                 const auto program = (bakedLight ? "baked-" : "") + detail::materialVertexProgram(name, "scene");
-                return shader(cfg.shaderDirectory, program.c_str());
+                return shader(cfg.shaderDirectory, program.c_str(), true);
             };
             Program colour{terrain ? layered(sceneLayout) : shaders, moves ? movedScene() : vs, surface, outputs,
                            "vsScene", "psScene"};
@@ -811,11 +882,9 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 material.samples = view.samples;
                 const int index = int(view.surfaces.size()) - 1;
                 states.opaque = states.lean.emplace(versions(material, used(index, false, quality.screenReflections))).whole();
-                // Both passes must reach exactly the same depth. For a host vertex function that has not been
-                // tested on an Apple GPU, so such a surface draws once there.
-                const bool sameDepth = !tiled || !moves;
-                if (depthPixel && !terrain && sameDepth && detail::neverDiscards(cfg.shaderDirectory, name)) {
-                    // The same vertex program as the shading, so that both reach the same depth.
+                if (depthPixel && !terrain && detail::neverDiscards(cfg.shaderDirectory, name)) {
+                    // The same vertex program as the shading, with an invariant position, so that both reach
+                    // the same depth.
                     Program first{shaders, colour.vertex, depthPixel, outputs, "vsScene", "psDepth"};
                     first.bakedLight = bakedLight;
                     first.samples = view.samples;
@@ -1729,6 +1798,17 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 return false;
             output = surfaceImage.CreateView();
         }
+        // Smooth light at a few points of the picture instead of at every pixel. It needs the depth first.
+        const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
+        LightPointState atPoints;
+        if (effects.lightPoints == LightPoints::automatic && lightPoints.ready(camera.samples) && camera.depth &&
+            !effects.jointFiltering && effects.finish.debug != Finish::layers) {
+            atPoints.probes = packet.diffuseField != 0;
+            atPoints.occlusion = occlude.enabled && occlude.quality != OcclusionQuality::traced && occlusion.ready() &&
+                                 depthHolds(packet.opaque, packet.instances, !effects.disableLobes);
+            if ((atPoints.probes || atPoints.occlusion) && !reservePoints(packet.temporal.width, packet.temporal.height))
+                atPoints = {};
+        }
         Submission submission(*this);
         if (localData) {
             detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.hasLocalLights(),
@@ -1781,13 +1861,18 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                             track.views[outputSlot].frames, kept);
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
-        const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
-        if (occlusion.ready())
+        if (atPoints.occlusion) {
+            // Nothing from the frames before, so their fields can go.
+            if (occlusion.bytes(outputSlot))
+                occlusion.release(outputSlot);
+            uniforms.occlusion = detail::pointOcclusion(occlude.strength, unsigned(pointsBegin / 4),
+                                                        packet.temporal.width, packet.temporal.height);
+        } else if (occlusion.ready())
             uniforms.occlusion = occlusion.prepare(
                 outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
-        const bool occluding = occlusion.ready() && occlusion.running();
+        const bool occluding = !atPoints.occlusion && occlusion.ready() && occlusion.running();
         const bool reflections = reflect.ready() && profile.screenReflections && effects.reflections > 0 &&
                                  effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflections) {
@@ -1837,14 +1922,14 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
         const auto pass = [&](const char* label, const wgpu::BindGroup& bindings, const wgpu::TextureView& a,
                               const wgpu::TextureView& b, const wgpu::TextureView& z, auto emit,
-                              wgpu::Color clear, const SceneColour* copy = nullptr) {
+                              wgpu::Color clear, const SceneColour* copy = nullptr, bool drawnDepth = false) {
             std::array colors{attachment(a), attachment(b)};
             colors[0].clearValue = clear;
             colors[1].clearValue = {0, 0, 0, 0};
             // Quality::lobes: keep depth for the transmissive pass.
             const wgpu::RenderPassDepthStencilAttachment depthTarget{
                 .view = z,
-                .depthLoadOp = wgpu::LoadOp::Clear,
+                .depthLoadOp = drawnDepth ? wgpu::LoadOp::Load : wgpu::LoadOp::Clear,
                 // Quality::lobes keeps depth for the transmissive pass; ambient occlusion reads the
                 // camera depth after the scene.
                 .depthStoreOp = copy || (occluding && z.Get() == images.depth.view.Get()) ? wgpu::StoreOp::Store
@@ -1896,7 +1981,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const bool pictured = sky.ready() && !packet.camera.orthographic() &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
-        const bool ao = uniforms.occlusion.x > 0;
+        const bool ao = occluding && uniforms.occlusion.x > 0;
         const unsigned readIndex = ao ? occlusion.readIndex() : 2;
         const auto& readField = ao ? occlusion.readField(outputSlot) : noOcclusion;
         const auto cachedGroup = [&](auto& cache, const wgpu::TextureView& copy, const wgpu::TextureView& reflected,
@@ -1976,7 +2061,13 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         // Most frames use few of the camera program's parts. Their pipelines leave the others out.
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
-                                               fogged);
+                                               fogged, packet.diffuseField != 0);
+        const auto sidesOf = [&](std::span<const unsigned> ids) {
+            Versions::Drawn drawn{};
+            for (const auto id : ids)
+                drawn[scene.materials[scene.draws[id].material].doubleSided] = true;
+            return drawn;
+        };
         const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
             return states.lean ? states.lean->pick(parts, sidesOf(ids)) : general;
         };
@@ -2015,55 +2106,91 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             if (alternate)
                 draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
         };
+        const auto& cutouts = inspect ? maskedLayers : masked;
+        const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
+        const bool points = atPoints.probes || atPoints.occlusion;
+        // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
+        const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering &&
+                                (tiled || points ||
+                                 (measured && detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
+                                                                packet.temporal.width, packet.temporal.height, 2)));
+        // Only the surfaces in front have points. All others look for probes themselves.
+        const auto frontParts = atPoints.probes ? parts & ~detail::PART_PROBES : parts;
+        // Whether the depth of these host surfaces can go first. False while the browser compiles it.
+        const auto hostDepth = [&](std::span<const unsigned> run, int shader) {
+            const auto& host = camera.surfaces[size_t(shader)];
+            return depthFirst && host.depth && available(*host.depth, sidesOf(run));
+        };
+        // The program that shades them after that. Null while the browser compiles it. The surfaces
+        // then draw with their whole program, with the same picture.
+        const auto hostFirst = [&](std::span<const unsigned> run, int shader) -> const Sides* {
+            auto& host = camera.surfaces[size_t(shader)];
+            if (!depthFirst || !host.front)
+                return nullptr;
+            const bool depth = hostDepth(run, shader); // Starts both compilers at once.
+            const auto* const shade = host.front->ready(frontParts, sidesOf(run));
+            return depth ? shade : nullptr;
+        };
+        const auto cutOut = [&](unsigned id) { return packet.instances[id].surface.w > 0; };
+        const auto viewport = [&](auto& cmds) {
+            if (packet.temporal.scale != TemporalScale::off)
+                cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+        };
+        const auto depthDraws = [&](auto& cmds) {
+            detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
+                // A host surface that may cut holes draws once. The depth in front still hides it.
+                const auto* const host = shader >= 0 ? &camera.surfaces[size_t(shader)] : nullptr;
+                // Light points need the depth of every surface, also of one that cannot shade after it yet.
+                if (host && !hostFirst(run, shader) && !(atPoints.occlusion && hostDepth(run, shader)))
+                    return;
+                const Sides *cut = camera.holes && !cutouts && !host ? &*camera.holes : nullptr,
+                            *first = host ? &*host->depth : &*camera.depth;
+                detail::drawOpaque(run, packet.instances, cut, std::optional<const Sides*>{},
+                                   [&](auto ids, const Sides* states) {
+                                       if (states)
+                                           draw(cmds, ids, *states);
+                                   },
+                                   nullptr, &first);
+            });
+        };
+        lastPoints = atPoints;
+        lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
+        if (points) {
+            // The same programs as below, so this pass has the colour targets too. It keeps none of them.
+            std::array colors{attachment(images.hdr.view), attachment(images.motion.view)};
+            for (auto& color : colors)
+                color.storeOp = wgpu::StoreOp::Discard;
+            const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
+                                                                     .depthLoadOp = wgpu::LoadOp::Clear,
+                                                                     .depthStoreOp = wgpu::StoreOp::Store,
+                                                                     .depthClearValue = reverse ? 0.f : 1.f};
+            const wgpu::RenderPassDescriptor desc{.label = "Depth",
+                                                  .colorAttachmentCount = colors.size(),
+                                                  .colorAttachments = colors.data(),
+                                                  .depthStencilAttachment = &depthTarget};
+            auto cmds = encoder.BeginRenderPass(&desc);
+            cmds.SetBindGroup(0, shading);
+            viewport(cmds);
+            depthDraws(cmds);
+            cmds.End();
+            lightPoints.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
+                               detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
+                                                  packet.temporal.height, reverse, diffuseBegin / 4, unsigned(pointsBegin / 4),
+                                                  occlude),
+                               atPoints);
+        }
         pass(needColour ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
-                 if (packet.temporal.scale != TemporalScale::off)
-                     cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-                 const auto& cutouts = inspect ? maskedLayers : masked;
-                 const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
-                 // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
-                 const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering &&
-                                         (tiled || detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
-                                                                     packet.temporal.width, packet.temporal.height, 2));
-                 // The program that shades these host surfaces after their depth. Null while the browser
-                 // compiles the pair. The surfaces then draw once, with the same picture.
-                 const auto hostFirst = [&](std::span<const unsigned> run, int shader) -> const Sides* {
-                     auto& host = camera.surfaces[size_t(shader)];
-                     if (!depthFirst || !host.depth)
-                         return nullptr;
-                     const auto drawn = sidesOf(run);
-                     bool ready = true;
-                     for (unsigned side = 0; side < 2; ++side)
-                         if (drawn[side]) {
-                             (*host.depth)[side].want();
-                             ready &= repeatable || (*host.depth)[side].ready();
-                         }
-                     const auto* const shade = host.front->ready(parts, drawn);
-                     return ready ? shade : nullptr;
-                 };
-                 const auto cutOut = [&](unsigned id) { return packet.instances[id].surface.w > 0; };
-                 if (depthFirst)
-                     detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
-                         // A host surface that may cut holes draws once. The depth in front still hides it.
-                         const auto* const host = shader >= 0 ? &camera.surfaces[size_t(shader)] : nullptr;
-                         if (host && !hostFirst(run, shader))
-                             return;
-                         const Sides *cut = camera.holes && !cutouts && !host ? &*camera.holes : nullptr,
-                                     *first = host ? &*host->depth : &*camera.depth;
-                         detail::drawOpaque(run, packet.instances, cut, std::optional<const Sides*>{},
-                                            [&](auto ids, const Sides* states) {
-                                                if (states)
-                                                    draw(cmds, ids, *states);
-                                            },
-                                            nullptr, &first);
-                     });
+                 viewport(cmds);
+                 if (depthFirst && !points)
+                     depthDraws(cmds);
                  detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
                          auto& host = camera.surfaces[index];
                          // Where the pair above draws or is on its way, a version of this one would compile in vain.
-                         const bool once = !depthFirst || !host.depth || std::ranges::any_of(run, cutOut);
+                         const bool once = !depthFirst || !host.front || std::ranges::any_of(run, cutOut);
                          const auto& chosen = inspect ? hosts[index].layers.value()
                                               : once  ? plain(host, host.opaque, run)
                                                       : host.opaque;
@@ -2081,7 +2208,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                              layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, shader == lobeProgram); });
                          return;
                      }
-                     const Sides* const front = depthFirst ? &camera.front->pick(parts, sidesOf(run)) : nullptr;
+                     const Sides* const front = depthFirst ? &camera.front->pick(frontParts, sidesOf(run)) : nullptr;
                      detail::drawOpaque(
                          run, packet.instances, depthFirst && camera.holes && !cutouts ? *front : solid(run), cutouts,
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
@@ -2102,7 +2229,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                  if (!needColour)
                      transparentDraws(cmds);
              },
-             {0, 0, 0, 0}, needColour ? images.colour.get() : nullptr);
+             {0, 0, 0, 0}, needColour ? images.colour.get() : nullptr, points);
         if (needColour) {
             // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
             std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
@@ -2357,6 +2484,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
         return false;
     activeDiffuse = !packet.diffuseOffset ? DiffuseTechnique::off
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
+    activePoints = impl_->lastPoints;
+    activeDiffuseBytes = impl_->lastPointBytes;
     return true;
 }
 } // namespace engine::gpu

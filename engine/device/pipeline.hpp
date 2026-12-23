@@ -1,5 +1,6 @@
 #pragma once
 #include "ambient-occlusion.hpp"
+#include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "output.hpp"
@@ -267,9 +268,10 @@ struct Quality {
     // their own programs. Requires photometric raster and engine_stage_lobes. Without it lobed
     // materials draw the stock surface. See docs/meshes.md#glass-cloth-and-brushed-metal.
     bool lobes = false;
-    // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, two
-    // compute programs and 12 bytes a pixel for each view that turns it on. Requires
-    // photometric raster and engine_stage_ambient_occlusion. See docs/ambient-occlusion.md.
+    // Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute
+    // programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every
+    // pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
+    // See docs/ambient-occlusion.md.
     bool ambientOcclusion = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
@@ -422,6 +424,8 @@ struct Effects {
     // and copy allocation. Requires Quality::lobes. Reset view history when switching looks.
     bool disableLobes = false;
     DiffuseLight diffuseLight = DiffuseLight::off;
+    // Where the view works out probe light and ambient occlusion. See Pipeline::lightPoints.
+    LightPoints lightPoints = LightPoints::automatic;
     unsigned diffuseSamples = 8; // 4, 8 or 16 area samples and four times as many visibility rays.
     ResolveFrame resolve{};
     bool operator==(const Effects&) const = default;
@@ -526,11 +530,13 @@ class Pipeline final {
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
         return tracing() ? ShadowTechnique::rayTraced : ShadowTechnique::raster;
     }
-    // Last submitted view. Working bytes include the share of the existing light buffer
-    // and the peak acceleration payload, excluding driver alignment and shader binaries.
+    // Last submitted view. Working bytes include the share of the existing light buffer, the light
+    // points and the peak acceleration payload, excluding driver alignment and shader binaries.
     [[nodiscard]] DiffuseTechnique diffuseLight() const noexcept { return activeDiffuse; }
     // True when the last submitted view used a reduced region or incomplete geometry.
     [[nodiscard]] bool diffuseLimited() const noexcept { return activeDiffuseLimited; }
+    // What the last submitted view worked out at light points and not at every pixel.
+    [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
     // True when the last submitted view ran OcclusionQuality::traced and not its fallback.
     [[nodiscard]] bool occlusionTraced() const noexcept { return activeTraced; }
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
@@ -880,6 +886,7 @@ class Pipeline final {
     glm::vec3 fieldEye{0};    // Where the main view last centred it.
     std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
     bool activeDiffuseLimited = false, activeTraced = false;
+    LightPointState activePoints;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;
     std::vector<IndirectSurface> patches;

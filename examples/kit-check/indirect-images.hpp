@@ -13,6 +13,8 @@ struct Shot {
     unsigned tick = 0;
     unsigned warm = 0;
     bool traced = false; // Probes with OcclusionQuality::traced.
+    unsigned samples = 1;
+    gpu::LightPoints points = gpu::LightPoints::automatic;
 };
 
 inline render::Scene yardScene() {
@@ -70,6 +72,7 @@ struct Images {
     render::Scene yard = yardScene();
     render::Scene* current = nullptr;
     bool traced = false; // The current pipeline reserves occlusion.
+    unsigned samples = 1;
     std::unique_ptr<gpu::Pipeline> pipeline;
 
     Images(const std::filesystem::path& shaders, bool debug)
@@ -133,6 +136,13 @@ struct Images {
         for (auto mode : {Mode::off, Mode::shared, Mode::automatic, Mode::enhanced, Mode::probes})
             shots.push_back({std::string("room-") + name(mode) + "-yard", mode, View::yard});
         shots.push_back({"room-traced-yard", Mode::probes, View::yard, -1, 0, 60, true});
+        // The same settled probes, read at every pixel and at light points.
+        shots.push_back({"room-off-open", Mode::off, View::doorway});
+        for (unsigned count : {1u, 4u})
+            for (auto [pose, v] : {std::pair{"front", View::front}, {"doorway", View::doorway}, {"yard", View::yard}})
+                for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
+                    shots.push_back({"room-probes-" + std::to_string(count) + "x-" + pose + "-" + read, Mode::probes, v, -1, 0,
+                                     60, false, count, points});
     }
 
     const char* draw(std::size_t index) {
@@ -159,17 +169,20 @@ struct Images {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);
         }
-        if (current != &next || traced != shot.traced) {
+        if (current != &next || traced != shot.traced || samples != shot.samples) {
             pipeline.reset();
             gpu::Quality q{.photometric = true};
             q.diffuseGrid = true;
             q.ambientOcclusion = shot.traced;
+            q.sceneSamples = shot.samples;
             pipeline = std::make_unique<gpu::Pipeline>(next, config, q);
             current = &next;
             traced = shot.traced;
+            samples = shot.samples;
         }
         gpu::Effects fx;
         fx.diffuseLight = shot.mode;
+        fx.lightPoints = shot.points;
         fx.indirect = shot.mode == Mode::off ? 0.f : 1.f;
         fx.reflections = 0;
         fx.ambientOcclusion = {.enabled = shot.traced, .quality = gpu::OcclusionQuality::traced};
@@ -194,6 +207,13 @@ struct Images {
             pipeline->draw(view, light, fx);
         if (pipeline->occlusionTraced() != shot.traced)
             throw std::runtime_error("Unexpected occlusion in " + shot.file);
+        const bool points = shot.mode == Mode::probes && shot.points == gpu::LightPoints::automatic;
+#ifdef __EMSCRIPTEN__
+        if (pipeline->lightPoints().probes != points)
+#else
+        if (pipeline->lightPoints().probes && !points) // Direct3D 12 needs shadow pages for them.
+#endif
+            throw std::runtime_error("Unexpected light points in " + shot.file);
         const auto technique = pipeline->diffuseLight();
         const auto expected = shot.mode == Mode::off ? gpu::DiffuseTechnique::off
                               : shot.mode == Mode::probes ? gpu::DiffuseTechnique::probes : gpu::DiffuseTechnique::surface;

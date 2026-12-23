@@ -81,6 +81,10 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #if (defined(MATERIAL) || defined(LOBES)) && !defined(DIFFUSE_GRID) && defined(REFLECT)
 #define MATERIAL_PATCHES 1
 #endif
+#if defined(DIFFUSE_GRID) || defined(OCCLUSION)
+#define POINT_READ 1
+#include "points.slang"
+#endif
 #if defined(INDIRECT_SURFACES) || defined(MATERIAL_PATCHES)
 #include "indirect.slang"
 #elif defined(DIFFUSE_GRID)
@@ -99,7 +103,8 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #define OCCLUSION_APPLY 1
 // The view's ambient occlusion from the last frame (ambient-occlusion.slang, FILTER).
 // frame.occlusion: x strength, or 0 with no usable field; y 1 where the renderer reset the
-// motion; zw the field's width and height.
+// motion; zw the field's width and height. Light points of this frame: 8 more in x, their first word
+// in z and blocks across + 8192 * down in w.
 [[vk::binding(13,0)]] StructuredBuffer<uint> occlusionField : register(t5,space1);
 // Jimenez et al. 2016, equation 10, per channel. ambient-occlusion.hpp, multiBounce.
 float3 occlusionBounce(float v,float3 albedo) {
@@ -538,6 +543,17 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         v=-unit(cameraZ()/rowScale(cameraZ()));
         axialDepth=dot(v,frame.eyeTime.xyz-i.position);
     }
+#ifdef POINT_READ
+    // What light points are compared with, while derivatives are still uniform.
+    PointView pointView;
+    pointView.pixel=cameraPixel;
+    pointView.key=parallel?axialDepth:1./axialDepth;
+    pointView.slope=float2(ddx(pointView.key),ddy(pointView.key));
+    pointView.face=unit(facePlane);
+    if(dot(pointView.face,v)<0.) pointView.face=-pointView.face;
+    pointView.off=parallel?abs(dot(v,pointView.face)):abs(dot(i.position-frame.eyeTime.xyz,pointView.face))*pointView.key;
+    pointView.parallel=parallel;
+#endif
 #ifdef SAMPLE_CUTOUTS
     float2 offset=sampleOffset(sampleID);
     float4 position=atSample(float4(i.uv,parallel?axialDepth:0.,1)/i.viewDepth,offset);
@@ -667,7 +683,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     FieldLight field;
     field.bounce=0.;
     field.sky=1.;
-    [branch] if(useField) field=fieldLight(uint(-frame.bounce.w),i.position,s.n,v);
+    [branch] if(useField) {
+#ifdef WEB
+        bool search=holds(PART_PROBES);
+#else
+        bool search=command.points==0;
+#endif
+        [branch] if(search) field=fieldLight(uint(-frame.bounce.w),i.position,s.n,v);
+        else field=fieldPoints(uint(-frame.bounce.w),pointView,s.n);
+    }
     diffuse*=field.sky;
 #endif
 #ifdef JOINT_FILTER
@@ -831,9 +855,16 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The screen and the capsules can find the same contact. It darkens once.
     [branch] if(holds(PART_EFFECTS) && frame.occlusion.x>0.)
     {
-        float3 scale=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
+        // 8 and more: this frame's light points hold it. occlusion.zw say where they are.
+        bool atPoints=frame.occlusion.x>=8.,relit=frame.occlusion.x>=4. && !atPoints;
+        float3 scale;
+        [branch] if(atPoints) {
+            uint size=uint(frame.occlusion.w);
+            float open=pointOpen(pointView,uint(frame.occlusion.z),int2(int(size%8192u),int(size/8192u)));
+            scale=lerp(float3(1,1,1),occlusionBounce(open,saturate(s.base.rgb)),frame.occlusion.x-8.);
+        } else scale=occlusionScale(i.previous,parallel,occlusionSlope,s.base.rgb,i.position);
 #ifdef DIFFUSE_GRID
-        [branch] if(frame.occlusion.x>=4. && useField) {
+        [branch] if(relit && useField) {
             // The ratio says how bright the light is. What a shadow takes away first has the colour
             // of the lamps, then the rest fades as a whole.
             float3 grey=float3(.2126,.7152,.0722);
@@ -851,7 +882,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             split=true;
         } else
 #endif
-        occluded=frame.occlusion.x>=4.?occluded*scale:min(occluded,scale);
+        occluded=relit?occluded*scale:min(occluded,scale);
     }
 #endif
     [branch] if(!split && any(occluded!=1.)) {

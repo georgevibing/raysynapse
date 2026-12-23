@@ -38,9 +38,8 @@ struct Level {
     // The yard's Paving has roughness .92: lower it to .3 for a wet floor.
     // Read rendering.reflectionTechnique after a scene draw. See docs/reflections.md for limits.
     bool reflections = false;
-    // Darkens sky and bounce light in creases and under feet. Off by default: with history,
-    // a moving occluder leaves a fading trail, and a moving character's contact shade lags a
-    // frame. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
+    // Darkens sky and bounce light in creases and under feet. Off by default to keep the frame
+    // short on small machines. To try it, end a level with {.enabled = true} (Medium) or {.enabled = true,
     // .quality = engine::gpu::OcclusionQuality::high} (High). Off skips the pass and its
     // buffers. Add engine_stage_ambient_occlusion(game) and OCCLUSION to each
     // engine_stage_material in CMakeLists.txt. See docs/ambient-occlusion.md.

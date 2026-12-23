@@ -1,0 +1,70 @@
+// Light points: smooth light terms of a view at one place in each block of 4x4 pixels, and at a second
+// one where the block holds another surface. light-points.slang writes them into the light buffer
+// and the camera pass mixes the points around a pixel. See light-points.hpp and docs/indirect-light.md.
+// A point is twelve words: 0 its key (the inverse axial depth, or the axial depth of a parallel view,
+// 0 for none), 1 its normal, place in the block and unsmoothed openness, 2 to 9 light as in a probe,
+// 10 the share of that light that does not come straight from emitters and the openness, both as
+// halves, 11 the hue of the emitters.
+static const uint pointStride=12u;
+static const float pointReach=.03; // Metres off a point's plane that make another surface.
+
+uint encodeNormal(float3 n) {
+    float2 o=n.xy/(abs(n.x)+abs(n.y)+abs(n.z));
+    if(n.z<0.) o=(1.-abs(o.yx))*float2(o.x>=0.?1.:-1.,o.y>=0.?1.:-1.);
+    uint2 q=uint2(round(saturate(o*.5+.5)*255.));
+    return q.x|(q.y<<8u);
+}
+float3 decodeNormal(uint bits) {
+    float2 o=float2(float(bits&255u),float((bits>>8u)&255u))/255.*2.-1.;
+    float3 n=float3(o,1.-abs(o.x)-abs(o.y));
+    if(n.z<0.) n.xy=(1.-abs(n.yx))*float2(n.x>=0.?1.:-1.,n.y>=0.?1.:-1.);
+    return normalize(n);
+}
+
+#ifdef POINT_READ
+// A pixel as its points are compared with it. Key: as in a point. A plane makes it linear on the
+// screen, and slope is its change per pixel. Face: the plane of the surface, toward the viewer.
+// Off: the metres off that plane for each metre of depth.
+struct PointView {
+    float2 pixel;
+    float key;
+    float2 slope;
+    float3 face;
+    float off;
+    bool parallel;
+};
+// The weight of one of the eight points around a pixel, 0 for an empty one. At is its first word and
+// near runs from 1 on the pixel's own plane to 0 far from it.
+float pointWeight(PointView view,uint start,int2 blocks,uint k,out uint at,out float near) {
+    // A point stands at (1.5, 1.5) of its block, unless that pixel shows no surface or another one.
+    int2 block=clamp(int2(floor((view.pixel-1.5)*.25))+int2(int(k&1u),int((k>>1u)&1u)),int2(0),blocks-1);
+    at=start+pointStride*uint((int(k>>2u)*blocks.y+block.y)*blocks.x+block.x);
+    near=0.;
+    float has=asfloat(lightSet[at]);
+    if(has<=0.) return 0.;
+    uint bits=lightSet[at+1u];
+    float2 place=float2(4*block+int2(int((bits>>16u)&3u),int((bits>>18u)&3u)))+.5;
+    float want=view.key+dot(view.slope,place-view.pixel);
+    float gap=view.off*(view.parallel?abs(want-has):abs(1./max(want,1.e-6)-1./has));
+    float facing=saturate(dot(decodeNormal(bits),view.face));
+    float2 beside=saturate(1.-abs(place-view.pixel)*.25);
+    near=1./(1.+gap/pointReach);
+    // The last term lets the best of several poor points decide where none is good.
+    return (beside.x*beside.y+.002)*exp(-gap*gap/(pointReach*pointReach))*facing*facing*facing*facing+1.e-6*near*near*(.05+facing);
+}
+// The share of the sky that nearby surfaces leave open. 1 where no point lies near the pixel's own
+// plane, as for glass in front of everything that the depth holds.
+float pointOpen(PointView view,uint start,int2 blocks) {
+    float open=0.,weights=0.,closest=0.;
+    [loop] for(uint k=0u;k<8u;++k) {
+        float near;
+        uint at;
+        float w=pointWeight(view,start,blocks,k,at,near);
+        if(w<=0.) continue;
+        open+=w*f16tof32(lightSet[at+10u]>>16u);
+        weights+=w;
+        closest=max(closest,near);
+    }
+    return lerp(1.,open/max(weights,1.e-30),smoothstep(.06,.17,closest));
+}
+#endif

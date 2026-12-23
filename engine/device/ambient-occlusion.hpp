@@ -15,7 +15,8 @@
 #include <vector>
 
 namespace engine::gpu {
-// Directions and steps per pixel: low 2 x 4, medium 3 x 6, high 4 x 10 on each side.
+// Directions and steps on each side: low 4 x 9, medium 6 x 10, high 8 x 20 per light point, or
+// low 2 x 4, medium 3 x 6, high 4 x 10 per pixel where a view has no light points.
 // Traced follows rays through the meshes instead, for contact and lamp shadows in bounce light.
 // It needs DiffuseLight::probes. Without them it draws as high. Pipeline::occlusionTraced tells.
 enum class OcclusionQuality { low, medium, high, traced };

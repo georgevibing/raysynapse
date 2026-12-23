@@ -2,6 +2,58 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Read probe light at a few points of the picture
+
+23 December 2026 · Probe light, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Probe light costs about half as much. A frame of the starter with probes takes 9.4 ms of GPU time at Medium in place of 12.8, a frame of District 12.1 in place of 16.0. The picture stays nearly the same: up to 0.22% of the pixels of a frame differ by more than one step of 255.
+
+**Cause.** The camera program read eight probes with four planes each, at every pixel, for light that hardly changes from one pixel to the next.
+
+**Change.** The depth of the view goes first. A compute pass reads the probes at one point for each 4 × 4 pixels, and at a second one where the block holds another surface. The camera mixes the points around each pixel by depth and direction and turns the light to the pixel's own normal. `Effects::lightPoints` switches back to compare. [How it works](engineering/how-it-works.md#probes).
+
+**Method.** Four builds taking turns at Medium, 2027 × 1023, no display limit, six rounds. Middle of the rounds, GPU ms:
+
+| | No probe light | Every pixel | Depth pass alone | Light points |
+|---|---|---|---|---|
+| Starter, walk | 6.54 | 12.76 | 12.97 | 9.41 |
+| Starter, turn | 4.79 | 10.80 | 10.86 | 7.71 |
+| Starter, busiest view | 6.32 | 14.97 | 20.08 | 11.64 |
+| District, walk | 6.75 | 16.00 | 15.87 | 12.12 |
+| District, turn | 5.92 | 16.03 | 16.06 | 11.95 |
+| District, busiest view | 11.37 | 21.10 | 21.00 | 16.83 |
+
+On the walk the camera pass falls from 9.0 to 3.9 ms in the starter and from 8.8 to 3.7 in District. The new pass takes 0.9 and 1.0 ms, the separate depth pass 0.6 and 1.7.
+
+At High, 2702 × 1364, four rounds of the starter and three of District:
+
+| | No probe light | Every pixel | Light points |
+|---|---|---|---|
+| Starter, walk | 12.56 | 23.73 | 16.93 |
+| Starter, turn | 10.16 | 19.55 | 13.82 |
+| Starter, busiest view | 16.60 | 28.53 | 24.37 |
+| District, walk | 11.12 | 24.67 | 18.12 |
+| District, turn | 10.86 | 24.77 | 17.84 |
+| District, busiest view | 15.99 | 29.95 | 23.08 |
+
+With the 60 Hz display limit, two short walks at Medium: the starter shows no late frame in either build, District 0.4% before and none after. That is too short to promise 60 frames a second on a warm machine.
+
+**What still costs time.** With the update of the probes stopped after 100 frames, a frame of District falls from 16.00 to 12.95 ms on the walk and from 16.03 to 11.78 on the turn, both read at every pixel. The time stamp of the update itself says 0.43 ms. The pass after it, "Shadow page", falls from 4.05 to 0.40 ms, so its stamp held time that belongs to the update. In a command buffer of its own the update shows 4.4 ms. It is real work, not waiting: moved to the end of the frame it costs the same within the noise of two rounds, and with half as many probes a frame saves 1.7 to 3.2 ms. On this GPU, trust the time of a frame before the stamp of a small compute pass.
+
+**Placement.** A point first stood for the pixel farthest off the first surface, and the camera weighed it as if it stood in the middle of its block. A slow pan of the light room then changed one floor point by 5 steps between frames, over the limit of 4. Now the first pixel off the surface decides, nearest to the middle, and the weight follows the point's real place. The pan changes by 3 and the light room's difference fell from 0.19% to 0.11%.
+
+**Picture.** 1920 × 1080, against a read at every pixel. The noise is two runs of one build.
+
+| | Over 1 step | Over 4 steps | Noise, over 1 step |
+|---|---|---|---|
+| Starter | 0.007% | 0.0003% | 0% |
+| District, three frames | 0.05 to 0.22% | 0.002 to 0.08% | up to 0.05% |
+| Light room, two frames | 0.03 to 0.11% | 0.01 to 0.02% | 0% |
+
+The largest differences sit where two buildings of District meet with a gap that no probe sees, 84 steps on a line that is already dotted, and on the hard edge of light under the ball in the light room, 55 steps. Over 60 frames in a row, 0.01% of District's pixels change by more than 4 steps from one frame to the next because of the points.
+
+**Checks.** `kit-check --indirect` passes every limit. The modes for shade, baked light, fog, reflections, occlusion and shadow receivers draw the same 5,125 frames as before, since none of them uses probes.
+
 ## Change the quality level without a pause
 
 23 December 2026 · WebGPU Pipeline start · RTX 4090, Chromium

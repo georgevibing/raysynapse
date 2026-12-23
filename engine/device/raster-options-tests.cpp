@@ -142,8 +142,12 @@ int main() try {
     }
     for (auto mode : {DiffuseLight::low, DiffuseLight::shared, DiffuseLight::automatic, DiffuseLight::probes}) {
         fx.diffuseLight = mode;
-        frameOptions(rasterOptions({.photometric = true, .diffuseGrid = true}), fx, false).check();
+        for (auto points : {LightPoints::automatic, LightPoints::everyPixel}) {
+            fx.lightPoints = points;
+            frameOptions(rasterOptions({.photometric = true, .diffuseGrid = true}), fx, false).check();
+        }
     }
+    fx.lightPoints = LightPoints::automatic;
     fx.diffuseLight = DiffuseLight::off;
     fx.exposure.mode = ExposureMode::automatic;
     try {
