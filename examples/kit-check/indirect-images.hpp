@@ -16,6 +16,7 @@ struct Shot {
     unsigned samples = 1;
     gpu::LightPoints points = gpu::LightPoints::automatic;
     unsigned scale = 1; // Of width and height.
+    bool pages = false; // Shadow pages. Direct3D 12 reads probes at light points only with them.
 };
 
 inline render::Scene yardScene() {
@@ -93,7 +94,7 @@ struct Images {
     Room merged{false, 0, true};
     render::Scene yard = yardScene(), house = houseScene();
     render::Scene* current = nullptr;
-    bool traced = false; // The current pipeline reserves occlusion.
+    bool traced = false, pages = false; // The current pipeline reserves occlusion and shadow pages.
     unsigned samples = 1, scale = 1;
     std::unique_ptr<gpu::Pipeline> pipeline;
 
@@ -164,13 +165,13 @@ struct Images {
             for (auto [pose, v] : {std::pair{"front", View::front}, {"doorway", View::doorway}, {"yard", View::yard}})
                 for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
                     shots.push_back({"room-probes-" + std::to_string(count) + "x-" + pose + "-" + read, Mode::probes, v, -1, 0,
-                                     60, false, count, points});
+                                     60, false, count, points, 1, true});
         // A closed house stays dark, and rays from light points draw what a ray at every pixel draws.
         shots.push_back({"room-off-house", Mode::off, View::house});
         shots.push_back({"room-probes-house", Mode::probes, View::house, -1, 0, 60});
         shots.push_back({"room-traced-house", Mode::probes, View::house, -1, 0, 60, true});
         for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
-            shots.push_back({std::string("room-traced-large-") + read, Mode::probes, View::front, -1, 0, 150, true, 1, points, 4});
+            shots.push_back({std::string("room-traced-large-") + read, Mode::probes, View::front, -1, 0, 150, true, 1, points, 4, true});
     }
 
     const char* draw(std::size_t index) {
@@ -200,12 +201,14 @@ struct Images {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);
         }
-        if (current != &next || traced != shot.traced || samples != shot.samples || scale != shot.scale) {
+        if (current != &next || traced != shot.traced || samples != shot.samples || scale != shot.scale ||
+            pages != shot.pages) {
             pipeline.reset();
             gpu::Quality q{.photometric = true};
             q.diffuseGrid = true;
             q.ambientOcclusion = shot.traced;
             q.sceneSamples = shot.samples;
+            q.shadowPages = shot.pages ? 4 : 0;
             auto sized = config;
             sized.width *= shot.scale;
             sized.height *= shot.scale;
@@ -214,6 +217,7 @@ struct Images {
             traced = shot.traced;
             samples = shot.samples;
             scale = shot.scale;
+            pages = shot.pages;
         }
         gpu::Effects fx;
         fx.diffuseLight = shot.mode;
@@ -244,10 +248,11 @@ struct Images {
             throw std::runtime_error("Unexpected occlusion in " + shot.file);
         const bool points = shot.mode == Mode::probes && shot.points == gpu::LightPoints::automatic;
 #ifdef __EMSCRIPTEN__
-        if (pipeline->lightPoints().probes != points)
+        const bool possible = true;
 #else
-        if (pipeline->lightPoints().probes && !points) // Direct3D 12 needs shadow pages for them.
+        const bool possible = shot.pages;
 #endif
+        if (pipeline->lightPoints().probes != (points && possible))
             throw std::runtime_error("Unexpected light points in " + shot.file);
         // Rays start at light points in a large view and at every pixel in a small one.
         if (pipeline->lightPoints().occlusion != (shot.traced && points && pipeline->lightPoints().probes && shot.scale > 1))

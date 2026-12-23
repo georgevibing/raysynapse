@@ -126,8 +126,8 @@ class OcclusionPass {
         const UINT groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
         const bool points = frame.eye.w > 0;
         if (points) {
-            for (const auto* program : {&atPoints[0], &atPoints[1]}) {
-                list.SetPipelineState(program->Get());
+            for (std::size_t i = 0; i < 2; ++i) {
+                list.SetPipelineState(atPoints[i].Get());
                 list.Dispatch((view.width + 31) / 32, (view.height + 31) / 32, 2);
                 uavBarrier(list, *view.raw.Get());
             }

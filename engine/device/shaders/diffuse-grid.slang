@@ -139,11 +139,13 @@ float3 octahedron(float2 uv) {
     return normalize(d);
 }
 static const uint fieldOpenSky=0xffffffffu;
+static const uint fieldAnimated=0x8000u; // The sign of a distance: the ray met an animated mesh.
 // How much of a place a probe sees. The four nearest rays each met a plane. The place is hidden
 // from a ray when it lies behind that plane by more than a curved or bent surface would explain.
 // A flat wall explains less. The place was lifted from a surface at foot with the normal n. A wall that
 // stands in front of that surface hides the place sooner. It takes all rays that met something to say
-// so, and no normals that turn a little from ray to ray, which tell of a curve. A ray that met nothing
+// so, and no normals that turn a little from ray to ray, which tell of a curve. An animated mesh is
+// never a wall: it has moved on since the ray met it, and left a dark spot there. A ray that met nothing
 // passes beside the place, so it goes by the wall as well.
 float fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
     float2 uv=octahedral(normalize(p-probe))*16.-.5;
@@ -161,13 +163,15 @@ float fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
         uint plane=GRID[slot+10u+uint(c.x+16*c.y)];
         if(plane==fieldOpenSky) continue;
         float3 m=octahedron(float2(float((plane>>16u)&255u),float(plane>>24u))/255.);
-        float3 hit=probe+octahedron((float2(c)+.5)/16.)*f16tof32(plane&65535u),delta=p-hit;
+        float3 hit=probe+octahedron((float2(c)+.5)/16.)*f16tof32(plane&0x7fffu),delta=p-hit;
         float behind=-dot(delta,m)-.01,far=length(delta)+.02;
         seen+=w*(1.-smoothstep(.15,.35,behind/far));
-        float thick=behind-max(0.,dot(foot-hit,n));
+        float thick=(plane&fieldAnimated)!=0u?0.:behind-max(0.,dot(foot-hit,n));
         walls+=w*smoothstep(.05,.15,thick/far);
         agree+=w*smoothstep(0.,.05,thick);
-        [unroll] for(int j=0;j<k;++j) {
+        // A fixed end: the compiler for Direct3D 12 cannot unroll up to k.
+        [unroll] for(int j=0;j<3;++j) {
+            if(j>=k) break;
             float turn=dot(m,facing[j].xyz);
             curve+=w*facing[j].w*smoothstep(.2,.6,turn)*(1.-smoothstep(.98,.998,turn));
         }

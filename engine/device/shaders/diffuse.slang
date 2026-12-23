@@ -262,7 +262,9 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         if(!sampled) light+=gridRGB(at+20u);
     }
     uint2 normal=uint2(octahedral(dot(n,d)>0.?-n:n)*255.+.5);
-    diffuseData[slot+10u+ray]=id==miss?fieldOpenSky:(f32tof16(distance)|(normal.x<<16u)|(normal.y<<24u));
+    // An animated mesh moves on before the probe looks again, so fieldSees must not take it for a wall.
+    bool animated=id!=miss && diffuseData[gridShape(base,id)+30u]>=diffuseData[diffuseData[base+23u]+27u];
+    diffuseData[slot+10u+ray]=id==miss?fieldOpenSky:(f32tof16(distance)|(animated?fieldAnimated:0u)|(normal.x<<16u)|(normal.y<<24u));
     diffuseData[slot+267u+ray]=fieldPack(light);
     }
     fieldEmitted[lane]=0.;
