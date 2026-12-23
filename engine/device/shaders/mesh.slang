@@ -42,7 +42,13 @@ float4 vertexColor(float4 packed) {
 // tangent frame) turns detail.xy, and blue scales its strength. Mirrored by
 // render::lobes::sampled.
 void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
-    l.transmission*=transmissionMap.Sample(wrap,uv).r;
+    // A material scatters light or transmits it, so one map serves either.
+    float2 through=transmissionMap.Sample(wrap,uv).rg;
+    l.transmission*=through.r;
+    [flatten] if(l.scatter>0) {
+        l.scatter*=through.r;
+        l.thickness*=through.g;
+    }
 #ifdef LOBE_PACKED
     float4 sheen=sheenColourMap.Sample(wrap,uv);
     float4 spec=specularColourMap.Sample(wrap,uv);
@@ -305,6 +311,12 @@ float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,
     float3 t=unit(tangent.xyz-n*dot(n,tangent.xyz));
     float3 b=cross(n,t)*tangent.w;
     float3 sum=0;
+#ifdef LOBES
+    float3 back=0;
+#endif
+#ifdef SCATTER
+    float3 lit=0;
+#endif
     const int dim=5;
     du/=dim; dv/=dim;
     [loop] for (int j=0;j<dim*dim;++j) {
@@ -317,7 +329,20 @@ float3 keyFootprint(Surface s,Instance a,float3 normal,float4 tangent,float2 st,
         lobeBrush(s.rough,s.brush,s.lobe,a.detail);
 #endif
         sum+=litSurface(s,a,view,source);
+#ifdef LOBES
+        back+=scatterBack;
+#endif
+#ifdef SCATTER
+        lit+=scatterLit;
+#endif
     }
+    // The light that lobeBrdf keeps apart covers the same footprint.
+#ifdef LOBES
+    scatterBack=back/(dim*dim);
+#endif
+#ifdef SCATTER
+    scatterLit=lit/(dim*dim);
+#endif
     return sum/(dim*dim);
 }
 #endif

@@ -15,6 +15,7 @@
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/renderer.hpp"
+#include "../render/thickness.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -90,8 +91,9 @@ struct UpdateReport {
     }
 };
 
-// Which texture of a material: its colour, its normal map, or occlusion, roughness and metal.
-enum class Map { colour, normal, surface };
+// Which texture of a material: its colour, its normal map, occlusion, roughness and metal, or what
+// light does below its skin (render::MaterialLobes::scatterMap).
+enum class Map { colour, normal, surface, scatter };
 
 // Where animated copies are posed. On the CPU every vertex is computed and sent each frame.
 // On the GPU only the skeleton is sent, which suits crowds. That needs the skinning shader
@@ -1332,7 +1334,7 @@ class Stage {
     // Give one material of a model another texture while the game runs, for example a change
     // of clothes. Every copy of the model shows it after the next sync, and the model keeps
     // it until it is unloaded or the map is replaced again. Use an sRGB image for Map::colour
-    // and a linear one for the others. An image that cannot be used throws
+    // and a linear one for the others. Map::scatter needs lobes.scatter above 0 first. An image that cannot be used throws
     // std::invalid_argument and a full texture budget throws Full. Neither changes anything.
     // False for a model that is gone or a material it does not have.
     bool retexture(Model model, std::string_view material, render::Texture&& image, Map map = Map::colour) {
@@ -1349,6 +1351,8 @@ class Stage {
         const bool srgb = render::isSrgbFormat(image.format);
         if (srgb != (map == Map::colour))
             throw std::invalid_argument("Use an sRGB image for the colour and a linear one for the other maps");
+        if (map == Map::scatter && !(scene_.materials[index].lobes.scatter > 0))
+            throw std::invalid_argument("Material '" + std::string(material) + "': set lobes.scatter before its scatter map");
         const auto known = std::ranges::find_if(
             asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
         const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = gpuTextureBytes(image);
@@ -1360,7 +1364,10 @@ class Stage {
             texture = takeEnd(textureSlots, scene_.textures, 1, blank());
             asset->repaints.push_back({index, texture, map, bytes});
             auto& target = scene_.materials[index];
-            (map == Map::colour ? target.albedo : map == Map::normal ? target.normal : target.orm) = int(texture);
+            (map == Map::colour    ? target.albedo
+             : map == Map::normal  ? target.normal
+             : map == Map::surface ? target.orm
+                                   : target.lobes.scatterMap) = int(texture);
         } else {
             texture = known->texture;
             known->bytes = bytes;
@@ -1380,6 +1387,62 @@ class Stage {
                 if (things[id].model == model.slot)
                     touchDraws({things[id].pose->draws.first + std::uint32_t(part), 1});
         }
+        return true;
+    }
+
+    // Let light through the thin parts of one scattering material, such as the ears of a face: works out
+    // how thick the resting model is below each texel and gives it to the material as its scatter map
+    // and lobes.thickness, in place of what was there. `most` is the thickest that counts, in the units
+    // of the placed model. 0 takes twenty times the widest lobes.scatterDistance, in metres. Runs
+    // on the CPU for about a second, so call it while a level loads. Its texture coordinates must not
+    // overlap. Throws as retexture() and render::thicknessMap() do, and then changes nothing. False for
+    // a model that is gone or a material it does not have.
+    bool bakeThickness(Model model, std::string_view material, float most = 0, unsigned size = 256) {
+        const auto* asset = find(model);
+        auto* target = this->material(model, material);
+        if (!asset || !target)
+            return false;
+        const auto index = std::uint32_t(target - scene_.materials.data());
+        if (!(target->lobes.scatter > 0))
+            throw std::invalid_argument("Material '" + std::string(material) + "': set lobes.scatter before you bake its thickness");
+        const auto& reach = target->lobes.scatterDistance;
+        if (most == 0)
+            most = 20 * std::max({reach.r, reach.g, reach.b});
+        std::vector<render::Vertex> resting;
+        if (asset->rig) {
+            animation::Player player;
+            resting.resize(asset->rig->vertices.size());
+            if (!player.bind(*asset->rig) || !player.skin(resting))
+                throw std::invalid_argument("The model cannot be posed");
+        }
+        // Every part where it stands in the model. A material holds its thickness in the units of the mesh
+        // that shows it, so the smallest of them needs the largest number.
+        std::vector<render::Vertex> vertices;
+        std::vector<std::uint32_t> indices;
+        std::vector<float> units; // For each triangle, what one unit of its mesh is in the model.
+        float smallest = std::numeric_limits<float>::infinity();
+        for (const auto& part : asset->parts) {
+            const float unit = std::cbrt(std::abs(glm::determinant(glm::mat3(part.rest))));
+            if (part.material != index || !(unit > 0))
+                continue;
+            smallest = std::min(smallest, unit);
+            units.insert(units.end(), part.indexCount / 3, unit);
+            const auto normals = glm::transpose(glm::inverse(glm::mat3(part.rest)));
+            for (std::uint32_t i = 0; i < part.indexCount; ++i) {
+                auto v = asset->rig ? resting[asset->triangles[part.firstIndex + i]]
+                                    : scene_.vertices[scene_.indices[part.firstIndex + i]];
+                v.position = glm::vec3(part.rest * glm::vec4(v.position, 1));
+                v.normal = normals * v.normal;
+                indices.push_back(std::uint32_t(vertices.size()));
+                vertices.push_back(v);
+            }
+        }
+        if (indices.empty())
+            return false;
+        most /= smallest;
+        if (!retexture(model, material, render::thickness_detail::bake(vertices, indices, units, most, size), Map::scatter))
+            return false;
+        scene_.materials[index].lobes.thickness = most;
         return true;
     }
 

@@ -6,17 +6,11 @@
 // pixels wide, so a panel compares the averages of 8 x 8 pixels, without the outer 6%.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PNG } from 'pngjs';
+import { picture } from './picture.mjs';
 
 const [, , folder, ...named] = process.argv;
 const { width: W, height: H, radius, camera, spheres, panels, panelSize, lean } = JSON.parse(readFileSync(join(folder, 'scene.json'), 'utf8'));
-const display = (x) => { const y = Math.max(0, x) / (1 + Math.max(0, x)); return 255 * (y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055); };
-export function load(name) {
-  const raw = join(folder, `${name}.f32`);
-  if (existsSync(raw)) { const b = readFileSync(raw); return Float32Array.from(new Float32Array(b.buffer, b.byteOffset, W * H * 3), display); }
-  const { data } = PNG.sync.read(readFileSync(join(folder, `${name}.png`)));
-  return Float32Array.from({ length: W * H * 3 }, (_, i) => data[Math.floor(i / 3) * 4 + (i % 3)]);
-}
+const load = (name) => picture(folder, name, W, H);
 const names = named.length ? named : [...new Set(readdirSync(folder).map((f) => /^(\w+)-(?:panel)?(?:sun|studio)\.(?:png|f32)$/.exec(f)?.[1]).filter((n) => n && n !== 'cycles'))];
 const distance = camera.eye[2], scale = H / 2 / Math.tan(camera.fov / 2);
 // A pixel belongs to a sphere where its ray meets one of 92% of the radius.

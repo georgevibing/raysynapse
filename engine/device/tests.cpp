@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "diffuse-cache.hpp"
 #include "lobe-packing.hpp"
+#include "scatter.hpp"
 #include "../materials/sky.hpp"
 #include "../render/atmosphere.hpp"
 #include <algorithm>
@@ -2131,9 +2132,49 @@ void lobes() {
     gpu::detail::splitShaders(ids, scene, true, collect);
     require(runs == std::vector<std::pair<int, size_t>>{{-1, 4}, {0, 1}, {-1, 1}}, "Without Quality::lobes");
     std::vector<unsigned> later, now;
-    gpu::detail::holdTransmissive(std::span(ids).subspan(1, 3), scene, later,
-                                  [&](auto part) { now.insert(now.end(), part.begin(), part.end()); });
+    const auto keep = [&](auto part) { now.insert(now.end(), part.begin(), part.end()); };
+    gpu::detail::holdLobes(std::span(ids).subspan(1, 3), scene, &later, nullptr, keep);
     require(now == std::vector<unsigned>{1, 3} && later == std::vector<unsigned>{2}, "Transmissive draws wait");
+    require(!gpu::detail::anyScattering(ids, scene), "No skin yet");
+    scene.materials[2].lobes.scatter = 1;
+    for (const bool blur : {false, true}) {
+        std::vector<unsigned> skin;
+        now.clear(), later.clear();
+        gpu::detail::holdLobes(std::span(ids).subspan(1, 3), scene, nullptr, blur ? &skin : nullptr, keep);
+        require(later.empty() && now == (blur ? std::vector<unsigned>{2} : std::vector<unsigned>{1, 2, 3}) &&
+                    skin == (blur ? std::vector<unsigned>{1, 3} : std::vector<unsigned>{}),
+                "Only a blurred view holds its scattering draws");
+        now.clear(), skin.clear();
+        gpu::detail::holdLobes(std::span(ids).subspan(1, 3), scene, &later, &skin, keep);
+        require(now.empty() && later == std::vector<unsigned>{2} && skin == std::vector<unsigned>{1, 3}, "Both wait apart");
+    }
+    require(gpu::detail::anyScattering(ids, scene) && !gpu::detail::anyScattering(std::span(ids).first(1), scene),
+            "Scattering draws found");
+    gpu::Effects shown;
+    require(gpu::detail::scatterShown(shown), "Shown by default");
+    for (auto hide : {+[](gpu::Effects& e) { e.scatterBlur = false; }, +[](gpu::Effects& e) { e.disableLobes = true; },
+                      +[](gpu::Effects& e) { e.measurement = gpu::Measurement::illuminance; },
+                      +[](gpu::Effects& e) { e.finish.debug = gpu::Finish::layers; }}) {
+        auto e = shown;
+        hide(e);
+        require(!gpu::detail::scatterShown(e), "The blur needs a view that shows its surfaces");
+    }
+    // Each copy of the light is half as large as the one before, to the texel, and holds all of the view.
+    for (const glm::uvec2 view : {glm::uvec2(1920, 1080), {1919, 1079}, {191, 640}, {63, 64}, {5, 9}, {1, 1}, {16384, 3}}) {
+        const auto levels = gpu::detail::scatterLevels(view);
+        for (const unsigned side : {view.x, view.y}) {
+            const auto padded = gpu::detail::scatterPadded(side, view);
+            require(padded >= side && padded - side < 64 && padded % (1u << (levels - 1)) == 0, "The blur's images halve evenly");
+            for (unsigned level = 0; level < levels; ++level) {
+                const auto part = gpu::detail::scatterSide(side, level);
+                require(part >= 1 && part <= padded >> level && part << level >= side, "A copy covers its view");
+            }
+        }
+        require(levels >= 1 && levels <= 7 && std::min(view.x, view.y) >> (levels - 1) >= 1, "A copy has a texel of the view");
+    }
+    // 12 bytes for each sample, and two images of 8 bytes with their copies.
+    require(gpu::detail::scatterBytes(64, 64, 4) == 64 * 64 * 48 + 16 * (4096 + 1024 + 256 + 64 + 16 + 4 + 1), "The blur's memory");
+    scene.materials[2].lobes.scatter = 0;
     require(gpu::detail::anyTransmissive(ids, scene) && !gpu::detail::anyTransmissive(std::span(ids).first(2), scene),
             "Transmissive draws found");
     gpu::detail::checkShaders(scene, 1);
@@ -2165,6 +2206,7 @@ void lobes() {
     forward([](auto& l) { l.ior = 1.33f; }, "ior");
     forward([](auto& l) { l.sheenColour = glm::vec3(.2f); }, "sheenColour");
     forward([](auto& l) { l.specularColour.g = .5f; }, "specular");
+    forward([](auto& l) { l.scatter = .5f; }, "scatter");
     forward([](auto& l) { l.anisotropy = .5f, l.anisotropyMap = 0; }, "anisotropyMap");
     forward([](auto& l) { l.coatRoughness = .1f, l.coatMap = 0; }, "coatMap");
     forward([](auto& l) { l.coatRoughness = .1f, l.coatNormalMap = 0; }, "coatNormalMap");

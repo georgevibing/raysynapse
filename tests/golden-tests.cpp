@@ -218,8 +218,14 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
             if (l.coatRoughness >= 0) {
                 h.f32(l.coatRoughness);
                 h.f32(l.coatNormalScale);
-                for (std::size_t i = 6; i < maps.size(); ++i)
+                for (std::size_t i = 6; i < 9; ++i)
                     h.i32(maps[i]);
+            }
+            // No pack holds skin, so it only counts where something set it.
+            if (l.scatter > 0) {
+                h.f32(l.scatter);
+                h.vec3(l.scatterDistance);
+                h.i32(maps[9]);
             }
         }
     }

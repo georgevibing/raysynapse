@@ -18,6 +18,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace engine::render {
 #include "sheen-albedo.inl"
@@ -59,26 +60,35 @@ struct MaterialLobes {
     // tangent-space normal (linear) scaled by coatNormalScale. One texture can hold the first two.
     int coatMap = -1, coatRoughnessMap = -1, coatNormalMap = -1;
     float coatNormalScale = 1;
+    // Light that enters and leaves beside the point where it came in, as in skin, wax and marble.
+    // scatter is the share of the diffuse light that does so, 0-1. scatterDistance is how far red,
+    // green and blue spread, in metres: half of the light leaves within one and a half times that.
+    // With thickness above zero, light behind the surface also shines through it, less the thicker
+    // it is. A material scatters light or transmits it, not both.
+    float scatter = 0;
+    glm::vec3 scatterDistance{.001f};
+    // Optional map (linear): scatter by red, thickness by green.
+    int scatterMap = -1;
 
     // True when any lobe differs from the stock surface.
     [[nodiscard]] bool active() const {
         return transmission > 0 || ior != 1.5f || glm::any(glm::notEqual(sheenColour, glm::vec3(0))) ||
                specular != 1 || glm::any(glm::notEqual(specularColour, glm::vec3(1))) || anisotropy > 0 ||
-               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0;
+               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0 || scatter > 0;
     }
-    static constexpr std::size_t mapCount = 9;
+    static constexpr std::size_t mapCount = 10;
     [[nodiscard]] std::array<int, mapCount> maps() const {
         return {transmissionMap,   sheenColourMap, sheenRoughnessMap, anisotropyMap, specularMap,
-                specularColourMap, coatMap,        coatRoughnessMap,  coatNormalMap};
+                specularColourMap, coatMap,        coatRoughnessMap,  coatNormalMap, scatterMap};
     }
     // The same maps, to rebase them when a scene's textures move, as albedo, normal and orm do.
     [[nodiscard]] std::array<int*, mapCount> mapSlots() {
         return {&transmissionMap,   &sheenColourMap, &sheenRoughnessMap, &anisotropyMap, &specularMap,
-                &specularColourMap, &coatMap,        &coatRoughnessMap,  &coatNormalMap};
+                &specularColourMap, &coatMap,        &coatRoughnessMap,  &coatNormalMap, &scatterMap};
     }
     static constexpr std::array<const char*, mapCount> mapNames{
         "transmissionMap",   "sheenColourMap", "sheenRoughnessMap", "anisotropyMap", "specularMap",
-        "specularColourMap", "coatMap",        "coatRoughnessMap",  "coatNormalMap"};
+        "specularColourMap", "coatMap",        "coatRoughnessMap",  "coatNormalMap", "scatterMap"};
     bool operator==(const MaterialLobes&) const = default;
 };
 
@@ -119,6 +129,15 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
         fail("coatNormalScale (-1000 to 1000)");
     if (l.coatRoughness < 0 && (l.coatMap >= 0 || l.coatRoughnessMap >= 0 || l.coatNormalMap >= 0))
         fail("coatRoughness (coat maps need a coat with its own roughness, 0-1)");
+    if (!unit(l.scatter))
+        fail("scatter (0-1)");
+    for (int c = 0; c < 3; ++c)
+        if (!(l.scatterDistance[c] >= 1e-6f && l.scatterDistance[c] <= 1))
+            fail("scatterDistance (each 0.000001 to 1 metre)");
+    if (l.scatter > 0 && (l.transmission > 0 || l.transmissionMap >= 0))
+        fail("scatter (a material scatters light or transmits it: set scatter or transmission to 0)");
+    if (l.scatterMap >= 0 && !(l.scatter > 0))
+        fail("scatterMap (needs scatter above 0)");
     const auto maps = l.maps();
     for (size_t i = 0; i < maps.size(); ++i)
         if (maps[i] < -1)
@@ -142,6 +161,10 @@ inline MaterialLobes sampled(MaterialLobes l, const std::array<glm::vec4, Materi
     l.specularColour *= glm::vec3(texel[5]);
     if (l.coatRoughnessMap >= 0)
         l.coatRoughness *= texel[7].g;
+    if (l.scatterMap >= 0) {
+        l.scatter *= texel[9].r;
+        l.thickness *= texel[9].g;
+    }
     for (int* map : l.mapSlots())
         *map = -1;
     return l;
@@ -204,9 +227,77 @@ inline glm::vec3 absorption(const MaterialLobes& l) {
     return glm::min(sigma, glm::vec3(65504));
 }
 
-inline Packed pack(const MaterialLobes& l) {
+// The blur knows this many different scatterDistance values in one frame.
+inline constexpr unsigned scatterProfiles = 16;
+// Number of a material's distances in `list`, which grows by them when they are new. Once the list
+// is full, a further material is blurred like the closest one.
+inline unsigned scatterProfile(std::vector<glm::vec3>& list, const MaterialLobes& l) {
+    if (!(l.scatter > 0))
+        return 0;
+    unsigned best = 0;
+    float least = std::numeric_limits<float>::infinity();
+    for (unsigned i = 0; i < list.size(); ++i) {
+        const auto ratio = glm::abs(glm::log(list[i] / l.scatterDistance));
+        if (const float away = ratio.x + ratio.y + ratio.z; away < least)
+            least = away, best = i;
+    }
+    if (least == 0 || list.size() >= scatterProfiles)
+        return best;
+    list.push_back(l.scatterDistance);
+    return unsigned(list.size() - 1);
+}
+
+// The blur of scattered light runs along one axis of the picture and then the other. One light in
+// the middle of a flat surface leaves scatterThrough's glow around it. Summed along one axis that
+// glow has this share beyond `x` on one side, for a distance of one.
+inline double scatterBeyond(double x) {
+    constexpr double pi = 3.14159265358979323846;
+    // The integral of the Bessel function K0 as one of exp(-x cosh u) / cosh u.
+    const auto one = [](double rate) {
+        constexpr double step = .1;
+        double sum = .5 * std::exp(-rate);
+        for (int i = 1; i <= 200; ++i) {
+            const double c = std::cosh(i * step);
+            if (rate * c > 40)
+                break;
+            sum += std::exp(-rate * c) / c;
+        }
+        return sum * step / pi;
+    };
+    return .25 * one(x) + .75 * one(x / 3);
+}
+// Taps on each side of the centre, as scatter.slang.
+inline constexpr unsigned scatterTaps = 6;
+// Weights by colour, and the offset in metres in w, of the centre and then of the taps on one side.
+// The taps lie where the widest colour needs them. Each stands for the light around it, so the shader
+// reads it from a copy of the light that is about as coarse as the space between taps.
+inline std::array<glm::vec4, scatterTaps + 1> scatterKernel(glm::vec3 distance) {
+    constexpr std::array edges{.1511, .6135, 1.2972, 2.3072, 3.8926, 6.8364};
+    constexpr std::array middles{.355, .9196, 1.7453, 2.9913, 5.0601, 9.4991};
+    const double widest = std::max({distance.r, distance.g, distance.b});
+    std::array<glm::vec4, scatterTaps + 1> kernel{};
+    for (unsigned i = 0; i < scatterTaps; ++i)
+        kernel[i + 1].w = float(middles[i] * widest);
+    for (int c = 0; c < 3; ++c) {
+        const double ratio = widest / distance[c];
+        double outside = scatterBeyond(edges[0] * ratio);
+        kernel[0][c] = float(1 - 2 * outside);
+        for (unsigned i = 0; i < scatterTaps; ++i) {
+            const double next = i + 1 < scatterTaps ? scatterBeyond(edges[i + 1] * ratio) : 0;
+            kernel[i + 1][c] = float(outside - next);
+            outside = next;
+        }
+    }
+    return kernel;
+}
+
+inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
     const auto two = [](float a, float b) { return std::uint32_t(half(a)) | (std::uint32_t(half(b)) << 16); };
-    const auto sigma = absorption(l);
+    // Scattering takes the place of transmission: distances instead of absorption, and a negative
+    // number that holds the profile and, as its fraction, the share. A half keeps both apart.
+    const bool scatters = l.scatter > 0;
+    const float share = float(profile) + l.scatter * (127.f / 128);
+    const auto sigma = scatters ? l.scatterDistance : absorption(l);
     // The sign of the index selects glTF anisotropy for Instance::detail.xy. The signs of the
     // sheen roughness, the specular strength and the last absorption say which coat maps are
     // there: strength, roughness and normal. A texture that holds only one of the first two may
@@ -217,7 +308,7 @@ inline Packed pack(const MaterialLobes& l) {
     const float blue = std::copysign(sigma.b, l.coatNormalMap >= 0 ? -1.f : 1.f);
     // The shader draws every roughness below 0.072 alike. Keep zero out of the high half.
     const float coat = l.coatRoughness < 0 ? -1.f : std::max(l.coatRoughness, .001f);
-    return {{packColour(l.sheenColour), two(sheen, coat), two(l.transmission, ior),
+    return {{packColour(l.sheenColour), two(sheen, coat), two(scatters ? -share : l.transmission, ior),
              two(l.thickness, specular), two(sigma.r, sigma.g), two(blue, l.coatNormalScale),
              packColour(l.specularColour)}};
 }
@@ -234,6 +325,9 @@ template <class Matrix> void store(const Packed& p, Matrix& inverseTranspose) {
 // The values the shader decodes, as doubles.
 struct Decoded {
     glm::dvec3 sheen{0}, sigma{0}, specularColour{1};
+    glm::dvec3 scatterDistance{0}; // Metres. Zero without scattering.
+    double scatter = 0;
+    unsigned scatterProfile = 0;
     double sheenRoughness = 0, transmission = 0, ior = 1.5, thickness = 0, specular = 1;
     double coatRoughness = -1, coatNormalScale = 1; // Below zero the coat follows the base.
     bool gltfAnisotropy = false, coatMapped = false, coatRoughnessMapped = false, coatNormalMapped = false;
@@ -246,13 +340,15 @@ inline Decoded decode(const Packed& p) {
     d.sheenRoughness = std::abs(lo(1));
     d.coatMapped = std::signbit(lo(1));
     d.coatRoughness = hi(1);
-    d.transmission = lo(2);
+    d.transmission = std::max(0.0, lo(2));
+    d.scatterProfile = unsigned(std::max(0.0, -lo(2)));
+    d.scatter = std::max(0.0, (-lo(2) - d.scatterProfile) * (128.0 / 127));
     d.ior = std::abs(hi(2));
     d.gltfAnisotropy = hi(2) < 0;
     d.thickness = lo(3);
     d.specular = std::abs(hi(3));
     d.coatRoughnessMapped = std::signbit(hi(3));
-    d.sigma = {lo(4), hi(4), std::abs(lo(5))};
+    (d.scatter > 0 ? d.scatterDistance : d.sigma) = {lo(4), hi(4), std::abs(lo(5))};
     d.coatNormalMapped = std::signbit(lo(5));
     d.coatNormalScale = hi(5);
     d.specularColour = unpackColour(p.words[6]);
@@ -342,9 +438,39 @@ inline Brush gltfBrush(double roughness, double strength) {
     return {std::sqrt(along * alpha), std::sqrt(along / alpha)};
 }
 
+// Scattering after Christensen and Burley, "Approximate Reflectance Profiles for Efficient
+// Subsurface Scattering" (2015). Light that enters at a point leaves at distance r with the density
+// (exp(-r/d) + exp(-r/3d)) / (8 pi d r), which adds up to one.
+//
+// Share of the light that crosses `metres` of the material, for each colour. The part that a thin
+// ear or leaf lets through.
+inline glm::dvec3 scatterThrough(glm::dvec3 distance, double metres) {
+    return .25 * glm::exp(-metres / distance) + .75 * glm::exp(-metres / (3.0 * distance));
+}
+// Share of the diffuse reflection that such a thin body keeps. The rest has left on the far side. Both
+// are within about a tenth of light traced through a sheet, for every colour up to two distances thick.
+inline glm::dvec3 scatterKept(glm::dvec3 distance, double metres, glm::dvec3 pigment) {
+    return 1.0 - glm::mix(scatterThrough(distance, 2 * metres), scatterThrough(distance, metres),
+                          glm::pow(pigment, glm::dvec3(4)));
+}
+// Lambert's cosine with its shadow edge spread over -width to width, which keeps the light. It
+// stands in for the blur where that does not run. width = 0 is the cosine itself.
+inline double scatterCosine(double cosine, double width) {
+    if (cosine >= width)
+        return std::max(cosine, 0.0);
+    return cosine <= -width ? 0 : square(cosine + width) / (4 * width);
+}
+// Width of that edge on a surface that turns by `curvature` radians a metre. It stops at half for the
+// widest colour: in a tighter bend the triangles of the mesh would show.
+inline glm::dvec3 scatterWidth(glm::dvec3 distance, double curvature) {
+    return distance * std::min(2.5 * curvature, .5 / std::max(max3(distance), 1e-9));
+}
+
 struct Frame {
     glm::dvec3 n, t, b;    // Shading normal and the brush axis pair. Ignored when stretch is 0.
     glm::dvec3 coat{0};    // Normal of a coat with its own surface. Zero: the shading normal.
+    glm::dvec3 spread{0};  // scatterWidth of a scattering surface that is not blurred.
+    double depth = 0;      // Metres of a scattering body that light from behind crosses. Zero: none.
 };
 // GGX alpha squared of the coat: its own roughness, or sharper than the base it follows.
 inline double coatAlpha2(const Decoded& l, double roughness) {
@@ -353,7 +479,6 @@ inline double coatAlpha2(const Decoded& l, double roughness) {
     const double alpha = square(std::max(.072, roughness));
     return std::max(.00042, .35 * alpha * alpha);
 }
-// Share of light the coat passes at a cosine. Its reflectance at normal incidence is 4%.
 // Share of the light that a rough mirror loses because one bounce of it hits the surface again. A
 // fit of the GGX albedo, at most 1.2% too bright and 6% too dark, as lobes.slang.
 inline double mirrorLoss(double cosine, double alpha) {
@@ -362,6 +487,7 @@ inline double mirrorLoss(double cosine, double alpha) {
                           t * (.1714 - 1.171 * alpha * t),
                       0.0, .75);
 }
+// Share of light the coat passes at a cosine. Its reflectance at normal incidence is 4%.
 inline double coatTransmission(double cosine, double filmA2) {
     return .96 * (1 - fresnelFit(cosine, std::sqrt(filmA2)));
 }
@@ -369,7 +495,8 @@ inline double coatTransmission(double cosine, double filmA2) {
 // roughness = sqrt(gltfBrush().alpha) and its stretch.
 inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const Frame& frame, glm::dvec3 v,
                        glm::dvec3 l, double coat, double stretch, const Decoded& lobe, bool soften = true) {
-    const auto h = glm::normalize(l + v);
+    const auto sum = l + v; // Zero with the light right behind a thin body.
+    const auto h = sum / std::sqrt(std::max(glm::dot(sum, sum), 1e-16));
     const double nl = saturate(glm::dot(frame.n, l)), nv = std::max(glm::dot(frame.n, v), .001);
     const double nh = saturate(glm::dot(frame.n, h));
     const double alpha = square(std::max(.072, roughness)), a2 = alpha * alpha;
@@ -398,13 +525,32 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
     }
     const double cosine = std::min(nl, nv);
     const double remainder = (1 - max3(f0)) - (lobe.specular - max3(f0)) * fresnelFit(cosine, alpha);
-    glm::dvec3 base = pigment * ((1 - metal) * (1 - lobe.transmission) * remainder / pi) + f * (masking * d);
+    // A thin body sends back less: part of the light leaves on the far side.
+    glm::dvec3 kept((1 - metal) * (1 - lobe.transmission) * remainder / pi);
+    if (lobe.scatter > 0 && frame.depth > 0)
+        kept *= glm::mix(glm::dvec3(1), scatterKept(lobe.scatterDistance, frame.depth, pigment), lobe.scatter);
+    glm::dvec3 base = pigment * kept + f * (masking * d);
+    glm::dvec3 soft(0), back(0);
+    if (lobe.scatter > 0) {
+        // Light past the shadow edge came in where the surface still faced the lamp.
+        const double x = glm::dot(frame.n, l), share = (1 - metal) * lobe.scatter / pi;
+        if (frame.spread.x > 0)
+            for (int c = 0; c < 3; ++c)
+                soft[c] = scatterCosine(x, frame.spread[c]) - nl;
+        soft *= pigment * (share * ((1 - max3(f0)) -
+                                    (lobe.specular - max3(f0)) * fresnelFit(std::min(std::max(nl, .25), nv), alpha)));
+        // Light behind a thin body shines through it. Such a body is round, so some of its far side is
+        // lit when this side stands edge on.
+        if (frame.depth > 0)
+            back = scatterThrough(lobe.scatterDistance, frame.depth) * (share * scatterCosine(-x, .5));
+    }
     if (max3(lobe.sheen) > 0) {
         const double sheen =
             sheenTerm(nv, std::max(nl, 1e-5), nh, lobe.sheenRoughness, soften) / std::max(nl, 1e-5);
         base = lobe.sheen * sheen + base * sheenScale(lobe, nv, nl);
+        soft *= sheenScale(lobe, nv, nl);
     }
-    base *= nl;
+    base = base * nl + soft;
     if (coat > 0) {
         // The coat reflects at its own normal and passes what is left to the base below.
         const bool own = lobe.coatRoughness >= 0 && glm::dot(frame.coat, frame.coat) > 0;
@@ -420,8 +566,9 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
         const double passing = lobe.coatRoughness >= 0 ? cv : std::min(cl, cv);
         base = glm::mix(base, base * coatTransmission(passing, filmA2) + filmF * filmD * filmV * cl,
                         saturate(coat));
+        back *= 1 - saturate(coat) + saturate(coat) * coatTransmission(cv, filmA2);
     }
-    return base;
+    return base + back;
 }
 
 // Refraction from air into a medium with eta = 1 / ior. Zero on total internal reflection.

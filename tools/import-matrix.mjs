@@ -182,6 +182,7 @@ export const EXPECTED_BROWSER_PREVIEW = Object.freeze({
   'emissive-strength': 'Supported',
   clearcoat: 'Supported',
   'material-lobes': 'Supported',
+  'diffuse-transmission': 'Preview with warning',
   'unknown-required-extension': 'Stopped by name',
   'unknown-optional-extension': 'Preview with warning',
 });
@@ -957,6 +958,31 @@ export const IMPORT_MATRIX = [
         assert.ok(Math.abs(lobes.transmission - 0.7) < 1e-6 && Math.abs(lobes.sheenRoughness - 0.4) < 1e-6 &&
           Math.abs(lobes.anisotropy - 0.6) < 1e-6, JSON.stringify(lobes));
       }
+    },
+  },
+  {
+    id: 'diffuse-transmission',
+    feature: '`KHR_materials_diffuse_transmission`',
+    status: 'Listed, not drawn',
+    behavior: 'Mesh imports cleanly; both viewer and game list `light through thin surfaces` as not shown. glTF has no finished extension for skin and leaves: set `MaterialLobes::scatter` in code or in a material library.',
+    renderable: false,
+    async buildGlb(dir) {
+      const { doc } = makeQuadDoc('Leaf');
+      const io = await createIO();
+      const jsonDoc = await io.writeJSON(doc);
+      const binKey = Object.keys(jsonDoc.resources)[0];
+      delete jsonDoc.json.buffers[0].uri;
+      jsonDoc.json.extensionsUsed = ['KHR_materials_diffuse_transmission'];
+      jsonDoc.json.materials[0].extensions = { KHR_materials_diffuse_transmission: { diffuseTransmissionFactor: 0.5 } };
+      const file = join(dir, 'diffuse-transmission.glb');
+      writeFileSync(file, packGlbFromJsonAndBin(jsonDoc.json, jsonDoc.resources[binKey]));
+      return file;
+    },
+    verify({ result, foreseeResult, foreseeText, gameText }) {
+      assert.deepEqual(result.leftOut, ['light through thin surfaces']);
+      assert.deepEqual(foreseeResult.leftOut, ['light through thin surfaces']);
+      assert.ok(foreseeText.some((l) => l.includes('light through thin surfaces')));
+      assert.ok(gameText.some((l) => l.includes('light through thin surfaces')));
     },
   },
   {

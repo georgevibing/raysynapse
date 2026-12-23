@@ -485,6 +485,29 @@ This covers the stock camera program with shadow pages and [your own surface sha
 
 [Measurements](../progress.md#shade-only-what-shows-on-direct3d-12).
 
+## Skin, wax and marble
+
+Guide: [Skin, wax and marble](../skin.md). Results: [Spread light under skin](../progress.md#spread-light-under-skin).
+
+**The glow around a point of light.** Light that enters at a point leaves at distance `r` with the density `(exp(-r/d) + exp(-r/3d)) / (8 pi d r)` after [Christensen and Burley](https://graphics.pixar.com/library/ApproxBSSRDF/paper.pdf). `d` is `scatterDistance`, one for each colour. Half of the light leaves within about 1.6 `d` and 5% beyond 8 `d`. Measured mean free paths of skin are about three and a half times `d`.
+
+**Two ways to draw it.** `Pipeline::scatterMode()` reports which one the last view used.
+
+- **The blur** (`Quality::scatterBlur`). Scattering surfaces draw in a pass of their own after the other opaque ones. The pass writes the finished picture and, beside it, the diffuse light without the colour of the surface, that colour, and motion with depth. The light then goes through two one-dimensional passes of 13 taps. A last step adds the difference between the blurred and the plain light, times the colour. So the picture is whole without the blur, and an evenly lit surface does not change.
+- **The softer edge.** The camera program replaces the cosine of the light with one that ends later, for each colour by as much as the surface bends within its scatter distance. The shadow lookup moves outward to where such a point of a round surface sees the light again. No image and no pass. A flat surface has no such edge, and the edge of a shadow that falls on it stays sharp.
+
+**Taps that do not flicker.** Each tap stands for a stretch of the glow. It reads that stretch from a copy of the light that is about as coarse, so few taps leave no bands and no noise. A copy is half the size of the one before, to the texel, so the images are padded to a multiple of the smallest copy. A cell that would mix two surfaces further apart than six times the widest distance stays empty. No light crosses such a gap.
+
+**Distance through depth.** A tap on a surface nearer or farther than the centre counts as far away as it really is. Its missing weight goes to the other taps, so the light adds up to one.
+
+**Light through thin parts.** A share `0.25 exp(-t/d) + 0.75 exp(-t/3d)` of the light crosses `t` metres. The front keeps the rest. An ear is round, so light also arrives where the visible side stands edge on to the lamp: its cosine fades out over half a unit on both sides. This light has a shadow of its own. The lookup starts three thicknesses towards the lamp, clear of the folds of an ear, and always past the far side. It ignores the thickness map, so a map that is thinner than the mesh cannot shade itself.
+
+**A baked thickness.** `render::thicknessMap` sends twelve rays below each texel, straight down and in two rings, to where they leave the body. It keeps the harmonic mean of their depths, because light leaves by the short ways. It measures all parts of a model where they stand and writes each in the units of its own mesh, which the shader scales again. The result spreads eight texels over the borders of the charts. `Stage::bakeThickness` runs it for one material on the resting pose.
+
+**Where the values go.** A material scatters or transmits. The share, the three distances and the thickness use the values and the map place of glass, so skin needs no new binding. Up to 16 different sets of distances have a kernel. A further material takes the nearest one.
+
+**CPU copies.** `render::lobes::brdf`, `scatterThrough`, `scatterKept`, `scatterCosine` and `scatterKernel` mirror the shaders. `kit-check --scatter` compares both backends with them.
+
 ## Your own shaders
 
 Guide: [Write your own surface shader](../shaders.md).

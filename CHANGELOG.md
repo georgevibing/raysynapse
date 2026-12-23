@@ -7,6 +7,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
+- [Skin, wax and marble](docs/skin.md). `MaterialLobes::scatter` lets light spread under a surface, so shadow edges on a face turn soft and red. `Stage::bakeThickness` works out where a face is thin, and its ears glow with a lamp behind them. `Quality::scatterBlur` spreads the light in the picture and a softer shadow edge draws without it.
+- `Stage::retexture` takes `Map::scatter`.
 
 ### Changed
 

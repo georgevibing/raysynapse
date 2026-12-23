@@ -200,11 +200,17 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
     float3 transmission=saturate(1-single-multiple)*(1-s.metal);
 #endif
     float3 base=specular*single+diffuse*(multiple+pigment*transmission);
+#ifdef SCATTER
+    scatterLit=diffuse*transmission*s.ao;
+#endif
 #ifdef LOBES
     [branch] if(max3(s.lobe.sheen)>0) {
         // The broad sheen lobe sees the irradiance about the normal.
         float e=sheenAlbedoAt(nv,s.lobe.sheenRough);
         base=diffuse*s.lobe.sheen*(e/max(1.,e))+base*max(0.,1-max3(s.lobe.sheen)*e);
+#ifdef SCATTER
+        scatterLit*=max(0.,1-max3(s.lobe.sheen)*e);
+#endif
     }
 #endif
     [branch] if(a.detail.z>0) {
@@ -231,6 +237,9 @@ float3 environmentResponse(Texture2D<float4> atlas,SamplerState bilinear,Surface
 #endif
 #endif
         envWeights(float3(.04),film.xy,single,multiple);
+#ifdef SCATTER
+        scatterLit*=lerp(1.,saturate(1-single-multiple),saturate(a.detail.z));
+#endif
         base=lerp(base,base*saturate(1-single-multiple)+single*reflected+multiple*diffuse,saturate(a.detail.z));
     }
     return base*s.ao;

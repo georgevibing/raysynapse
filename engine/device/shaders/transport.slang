@@ -92,6 +92,21 @@ float surfaceSun(Surface s,float coat,float3 position,float3 surface,bool front)
 #ifdef SHADOW_PAGES
 #include "shadow-pages.slang"
 #endif
+#ifdef LOBES
+// The sun on a lobed surface, or on the far side of a thin one. `plane` is the side of the triangle
+// that faces the viewer.
+float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,bool front,bool far) {
+    if(far) scatterFar(s.lobe,frame.direction.xyz,position,plane);
+    else scatterReceiver(s.lobe,frame.direction.xyz,position,plane);
+#ifdef SHADOW_PAGES
+    if(!holds(PART_RARE) || shadowTable[4]!=0u)
+        return holds(PART_SUN_PAGES)?pageVisibility(PAGE_SUN,position,plane,frame.direction.xyz)
+                                    :fittedSun(position,plane,frame.direction.xyz);
+#endif
+    [branch] if(s.lobe.scatter>0) return sunVisibility(position,plane);
+    return surfaceSun(s,coat,position,surface,front);
+}
+#endif
 #include "lights.slang"
 #if (defined(MATERIAL) || defined(LOBES)) && !defined(DIFFUSE_GRID) && defined(REFLECT)
 #define MATERIAL_PATCHES 1
@@ -467,6 +482,12 @@ float emitterWeight(float2 distancePx,float widthPx) {
 struct Result {
     float4 hdr:SV_Target0;
     float4 motion:SV_Target1;
+#ifdef SCATTER
+    // For the blur (scatter.slang): the diffuse light without the colour of the skin, with the share
+    // that scatters in alpha, and the square root of that colour with the scatter profile in alpha.
+    float4 lit:SV_Target2;
+    float4 pigment:SV_Target3;
+#endif
 };
 #ifdef SURFACE_SAMPLES
 // CDF of the projection of a uniform rectangle. Convolving two uniform
@@ -542,6 +563,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 plane=face*(dot(face,i.normal)<0?-1:1)*(front?1:-1);
 #endif
     float2 du=ddx(i.uv), dv=ddy(i.uv);
+#ifdef LOBES
+    float bend=length(fwidth(unit(i.normal)))/max(length(fwidth(i.position)),1e-6);
+#endif
 #ifdef OCCLUSION_APPLY
     float occlusionSlope=fwidth(i.previous.w);
 #endif
@@ -592,6 +616,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef MATERIAL
     hostSurface(s,a,i.position,i.normal,i.tangent,i.uv,tint,front);
 #endif
+#ifdef LOBES
+    lobeScatter(s.lobe,a,bend);
+#endif
 #ifdef REFLECT
     bool currentReflection=false;
 #ifdef LOBES
@@ -617,6 +644,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float2 packed=encodeSurface(mirrorNormal(s),mirrorRough(s),transmitting(s));
         surface.hdr=float4(coarse,packed.x);
         surface.motion=float4(i.position-coarse,packed.y);
+#ifdef SCATTER
+        surface.lit=surface.pigment=0;
+#endif
         return surface;
     }
 #endif
@@ -634,10 +664,21 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // of opacity. The diagnostic PSO adds red and skips the depth test.
         inspection.hdr=inspectingLayers()?float4(1,0,0,0):float4(rgb,s.base.a);
         inspection.motion=float4(0);
+#ifdef SCATTER
+        inspection.lit=inspection.pigment=0;
+#endif
         return inspection;
     }
     float3 d=frame.pointPosition.xyz-i.position;
     float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
+#ifdef LOBES
+    float3 directBack=frame.radiance.rgb*scatterBack, localBack=0;
+#endif
+#ifdef SCATTER
+    // Every term of the light once more, diffuse and without the colour of the surface.
+    float3 directLit=frame.radiance.rgb*scatterLit, localLit=0, lit=0;
+    scatterLamps=0;
+#endif
 // The footprint integral reads the stock maps and would undo a host normal.
 #if defined(PHOTOMETRIC) && !defined(MATERIAL)
 #ifdef JOINT_FILTER
@@ -671,13 +712,24 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SAMPLE_CUTOUTS
         direct=frame.radiance.rgb*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
 #else
+    {
         direct=frame.radiance.rgb*keyFootprint(s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
+#ifdef LOBES
+        directBack=frame.radiance.rgb*scatterBack;
+#endif
+#ifdef SCATTER
+        directLit=frame.radiance.rgb*scatterLit;
+#endif
+    }
 #endif
 #endif
 #endif
 #ifdef ATMOSPHERE
     float3 beam=atmosphereSun(atmosphereAtlas,wrap,i.position);
     direct*=beam;
+#ifdef LOBES
+    directBack*=beam;
+#endif
 #endif
 #if defined(PHOTOMETRIC) && !defined(WEB)
     // Keep native point radiance identical with and without a shadow
@@ -687,7 +739,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float3 local=0;
 #endif
     [branch] if(holds(PART_RARE) && any(frame.pointIntensity.rgb>0))
+    {
         local=frame.pointIntensity.rgb*litSurface(s,a,v,unit(d))/max(.001,dot(d,d));
+#ifdef LOBES
+        localBack=frame.pointIntensity.rgb*scatterBack/max(.001,dot(d,d));
+#endif
+#ifdef SCATTER
+        localLit=frame.pointIntensity.rgb*scatterLit/max(.001,dot(d,d));
+#endif
+    }
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
 #ifdef BAKED_LIGHT
     diffuse*=baked.sky;
@@ -801,6 +861,33 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         if(frame.bounce.z>0)
             glossy=frame.bounce.z*reflectedRay(p,s,v,seed);
 #else
+#ifdef LOBES
+#ifndef SHADOW_PAGES
+        float3 plane=unit(i.normal)*(front?1:-1);
+#endif
+        float open=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false);
+        direct*=open;
+        [branch] if(any(directBack>0)) directBack*=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,true);
+#ifdef SCATTER
+        directLit*=open;
+#endif
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+        if(any(local>0)) {
+            float3 at=i.position, facing=plane;
+            scatterReceiver(s.lobe,unit(d),at,facing);
+            float shown=pageVisibility(PAGE_POINT,at,facing,unit(d));
+            local*=shown;
+#ifdef SCATTER
+            localLit*=shown;
+#endif
+        }
+        [branch] if(any(localBack>0)) {
+            float3 at=i.position, facing=plane;
+            scatterFar(s.lobe,unit(d),at,facing);
+            localBack*=pageVisibility(PAGE_POINT,at,facing,unit(d));
+        }
+#endif
+#else
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
         if(!holds(PART_RARE) || shadowTable[4]!=0u)
@@ -823,6 +910,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #else
         direct*=surfaceSun(s,a.detail.z,i.position,i.normal,front);
+#endif
 #endif
 #ifdef PHOTOMETRIC
 #ifdef INDIRECT_SURFACES
@@ -939,8 +1027,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #ifdef LOBES
     float lobeView=max(dot(s.n,v),.001);
-    float3 light=a.emissive.rgb+direct+local+glossy+diffuse*(s.base.rgb*(1-s.metal)*lobeDiffuseWeight(s.lobe,lobeView)
+    float3 light=a.emissive.rgb+direct+directBack+local+localBack+glossy+diffuse*(s.base.rgb*(1-s.metal)*lobeDiffuseWeight(s.lobe,lobeView)
                                                              +lobeSheenAmbient(s.lobe,lobeView));
+#ifdef SCATTER
+    lit=directLit+localLit+scatterLamps+diffuse*((1-s.metal)*lobeDiffuseWeight(s.lobe,lobeView));
+#endif
 #else
     float3 light=a.emissive.rgb+direct+local+glossy+diffuse*s.base.rgb*(1-s.metal);
 #endif
@@ -1005,7 +1096,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         light+=glow;
         [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
+        {
             light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*open;
+#ifdef SCATTER
+            lit+=frame.reserved[0].w*scatterLit*open;
+#endif
+        }
     }
 #else
 #ifdef REFLECT
@@ -1032,10 +1128,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #endif
     [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter && ANY_OCCLUSION && APPLY_OCCLUSION)
+    {
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position)*occluded;
-    else
-    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter)
+#ifdef SCATTER
+        lit+=frame.reserved[0].w*scatterLit*occluded;
+#endif
+    } else
+    [branch] if(frame.reserved[0].w>0 && a.detail.w==0 && !meter) {
         light+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,v,i.position);
+#ifdef SCATTER
+        lit+=frame.reserved[0].w*scatterLit;
+#endif
+    }
 #endif
 #ifdef JOINT_FILTER
     }
@@ -1057,12 +1161,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     }
 #else
     light=light*frame.reserved[1].x+exposedBounce;
+#ifdef SCATTER
+    lit=lit*frame.reserved[1].x+exposedBounce/max(s.base.rgb,1e-3);
+#endif
 #ifdef MATERIAL
     light=max(materialColor(hostInput(a,i.position,i.normal,i.uv,tint,front),hostView(s,a),v,light),0.);
 #endif
     [branch] if(holds(PART_EFFECTS) && frame.fog.w>0 && !meter) {
         float path=parallel ? max(0.,axialDepth) : length(i.position-frame.eyeTime.xyz);
         light=lerp(frame.fog.rgb*frame.reserved[1].x,light,exp(-frame.fog.w*path));
+#ifdef SCATTER
+        lit*=exp(-frame.fog.w*path);
+#endif
     }
 #endif
 #ifdef VOLUME_FOG
@@ -1075,6 +1185,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         volume=fogIntegrated(cameraPixel,axialDepth);
         light=light*volume.a+volume.rgb;
+#ifdef SCATTER
+        lit*=volume.a;
+#endif
     }
 #endif
     if(meter) {
@@ -1092,6 +1205,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
 #ifdef PHOTOMETRIC
     light*=frame.reserved[1].w;
+#ifdef SCATTER
+    lit*=frame.reserved[1].w;
+#endif
 #endif
     // Keep texture sampling in uniform flow on WebGPU. A fragment-local
     // return or discard before readSurface invalidates implicit derivatives.
@@ -1110,11 +1226,18 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
         source.hdr=float4(frame.reserved[0].y==1?float3(0):min(exposed,65000.),alpha);
         source.motion=float4(0);
+#ifdef SCATTER
+        source.lit=source.pigment=0;
+#endif
         return source;
     }
 #endif
     Result o;
     o.hdr=float4(min(light,65000),s.base.a);
+#ifdef SCATTER
+    o.lit=float4(min(lit,65000),a.detail.w>0 || meter ? 0 : s.lobe.scatter);
+    o.pigment=float4(sqrt(saturate(s.base.rgb)),s.lobe.profile/255.);
+#endif
 #ifdef REFLECT
     if(holds(PART_REFLECT) && frame.occlusion.y==-2.) o.hdr.a=clamp(axialDepth,1e-4,65000.);
 #endif

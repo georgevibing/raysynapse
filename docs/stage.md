@@ -219,7 +219,7 @@ The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the meas
 - **`sync` throws.** The device rejected the edit. The pending changes are kept for retry. Resolve it before drawing.
 - **`load` throws.** The file cannot be read. The stage stays as it was.
 - **A call returns false, null or empty.** The handle is stale or from another stage. `alive` and `loaded` report false after `remove` or `unload`, even when the slot is reused. `where` returns the identity transform on a miss, so check `alive` if identity is a valid placement. Spawning from an unloaded model throws.
-- **`retexture` fails.** False for an unknown material or a model that is gone. `std::invalid_argument` for bytes that do not match the size or an sRGB image where a linear one belongs. `stage::Full` for a full `textureBytes`. Nothing changes.
+- **`retexture` fails.** False for an unknown material or a model that is gone. `std::invalid_argument` for bytes that do not match the size an sRGB image where a linear one belongs, or `Map::scatter` on a material that is not [skin](skin.md). `stage::Full` for a full `textureBytes`. Nothing changes.
 - **A pipeline throws `std::invalid_argument` about skinning.** A `Skin::gpu` stage needs `quality.skinning = stage.skinning()`, or its characters would stand still.
 - **`Pipeline::edit` throws and names a setting.** Turn off bends, ray tracing or `Quality::materialMaps`.
 - **A long frame when scenery arrives.** `stage.stats().moves` is above zero. Reserve more room.

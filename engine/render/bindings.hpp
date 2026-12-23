@@ -69,8 +69,9 @@ inline std::vector<MaterialMaps> boundMaterials(const Scene& scene) {
 // MaterialLobes maps for Quality::lobes, in MaterialLobes::maps() order. A missing map binds
 // white, except the anisotropy direction, which binds a 1 x 1 half-float (1, 0.5, 1, 1): the
 // tangent direction at full strength, and the coat normal, which binds the flat normal map. The
-// factors then draw unchanged.
-using LobeMaps = std::array<unsigned, MaterialLobes::mapCount>;
+// factors then draw unchanged. A material scatters or transmits, so scatterMap binds in the place
+// of transmissionMap and needs none of its own.
+using LobeMaps = std::array<unsigned, MaterialLobes::mapCount - 1>;
 inline constexpr const char* lobeDirectionName = "lobe direction";
 inline std::vector<std::uint8_t> lobeDirectionBytes() {
     // IEEE halves: 1 = 0x3c00, 0.5 = 0x3800, little endian.
@@ -109,7 +110,7 @@ inline std::vector<LobeMaps> boundLobeMaps(const Scene& scene) {
                 throw std::invalid_argument("Material '" + m.name + "': MaterialLobes::" +
                                             MaterialLobes::mapNames[i] + " is not a scene texture");
             if (given[i] >= 0)
-                bound[i] = static_cast<unsigned>(given[i]);
+                bound[i < bound.size() ? i : 0] = static_cast<unsigned>(given[i]);
         }
         maps.push_back(bound);
     }

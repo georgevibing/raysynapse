@@ -46,6 +46,7 @@ const sources = [
   ["Features", "Image", "display", "Second views, HUD and vsync", "docs/display.md", "Draw to a texture, add a HUD and control presentation."],
   ["Features", "Materials", "meshes", "Meshes and materials", "docs/meshes.md", "Your own geometry, its paint and its textures."],
   ["Features", "Materials", "surfaces", "Glass, cloth and car paint", "docs/surfaces.md", "Bend light, soften cloth, brush metal and lay a clear coat."],
+  ["Features", "Materials", "skin", "Skin, wax and marble", "docs/skin.md", "Soften faces and let light through ears."],
   ["Features", "Materials", "shaders", "Your own shaders", "docs/shaders.md", "Write surfaces and vertex motion in Slang."],
   ["Features", "Materials", "primitives", "Built-in shapes", "docs/primitives.md", "Boxes, spheres and other shapes without a model file."],
   ["Features", "Materials", "paths", "Paths and outlines", "docs/paths.md", "Lines, curves and outlines as geometry."],

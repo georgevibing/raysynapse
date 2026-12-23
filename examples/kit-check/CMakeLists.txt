@@ -93,6 +93,7 @@ engine_stage_ambient_occlusion(kit-check) # The occlusion check.
 engine_stage_bend(kit-check) # The occlusion check bends a stalk with Quality::computeBend.
 engine_stage_atmosphere(kit-check) # The exposure check's atmosphere steps.
 engine_stage_lobes(kit-check) # The material lobe check (--lobes).
+engine_stage_scatter(kit-check)
 engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard page filters.
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")

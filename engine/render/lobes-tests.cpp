@@ -4,6 +4,8 @@
 // dielectric, Beer-Lambert attenuation, the sheen albedo table, packing and validation.
 // Each check also runs once on a deliberately broken input and must fail there.
 #include "material.hpp"
+#include "primitives.hpp"
+#include "thickness.hpp"
 
 #include <cstdio>
 #include <array>
@@ -19,6 +21,7 @@ namespace {
 using namespace engine::render;
 using lobes::Decoded;
 using glm::dvec3;
+using glm::vec3;
 constexpr double pi = lobes::pi;
 
 void require(bool ok, const std::string& message) {
@@ -564,12 +567,228 @@ void validation() {
     rejects([](auto& l) { l.coatMap = 0; }, "coatRoughness");
     rejects([](auto& l) { l.coatNormalMap = 0; }, "coatRoughness");
     rejects([](auto& l) { l.coatRoughness = .1f, l.coatMap = -2; }, "coatMap");
+    rejects([](auto& l) { l.scatter = 1.5f; }, "scatter");
+    rejects([](auto& l) { l.scatter = NAN; }, "scatter");
+    rejects([](auto& l) { l.scatter = 1, l.scatterDistance.g = 0; }, "scatterDistance");
+    rejects([](auto& l) { l.scatter = 1, l.scatterDistance.b = 2; }, "scatterDistance");
+    rejects([](auto& l) { l.scatter = .5f, l.transmission = .5f; }, "scatter");
+    rejects([](auto& l) { l.scatter = .5f, l.transmissionMap = 0; }, "scatter");
+    rejects([](auto& l) { l.scatterMap = 0; }, "scatterMap");
     MaterialLobes fine;
     fine.coatRoughness = 0;
     fine.coatMap = fine.coatRoughnessMap = fine.coatNormalMap = 3;
     fine.ior = 5;
     fine.thickness = 1000;
     lobes::validate(fine, "glass");
+    fine.scatter = 1;
+    fine.scatterDistance = {1, .001f, 1e-6f};
+    fine.scatterMap = 2;
+    lobes::validate(fine, "glass");
+}
+
+// Skin, wax and marble: the values the shader gets, and light that is neither made nor lost.
+void scattering() {
+    MaterialLobes skin;
+    require(!skin.active(), "Default lobes are inactive");
+    skin.scatter = .8f;
+    skin.scatterDistance = {.0037f, .0014f, .0007f};
+    skin.thickness = .004f;
+    skin.coatRoughness = .3f;
+    skin.coatNormalMap = 0;
+    require(skin.active(), "Scattering is a lobe");
+    const auto d = lobes::decode(lobes::pack(skin));
+    const auto near = [](double a, double b, double e = 1e-3) { return std::abs(a - b) <= e * std::abs(b); };
+    require(near(d.scatter, .8) && d.transmission == 0 && near(d.scatterDistance.x, .0037) && near(d.scatterDistance.y, .0014) &&
+                near(d.scatterDistance.z, .0007) && near(d.thickness, .004) && d.sigma == dvec3(0) && d.coatNormalMapped,
+            "Scattering packs in the place of transmission");
+    // The number of the profile travels with the share, and a full list falls back to the closest.
+    std::vector<vec3> list;
+    for (unsigned i = 0; i < lobes::scatterProfiles; ++i) {
+        MaterialLobes wax;
+        for (float share : {.004f, .3f, 1.f}) {
+            wax.scatter = share;
+            wax.scatterDistance = vec3(.001f * float(i + 1));
+            const auto profile = lobes::scatterProfile(list, wax);
+            const auto w = lobes::decode(lobes::pack(wax, profile));
+            require(profile == i && list.size() == i + 1 && std::abs(w.scatter - share) < .005 && w.scatterProfile == (w.scatter > 0 ? i : w.scatterProfile),
+                    "A profile packs with its share");
+        }
+    }
+    skin.scatterDistance = vec3(.0072f);
+    require(lobes::scatterProfile(list, skin) == 6 && list.size() == lobes::scatterProfiles, "A full list gives the closest profile");
+    skin.scatterDistance = {.0037f, .0014f, .0007f};
+    MaterialLobes glass;
+    require(lobes::scatterProfile(list, glass) == 0 && list.size() == lobes::scatterProfiles, "Glass has no profile");
+    glass.transmission = .8f;
+    glass.attenuationColour = {.5f, .5f, .5f};
+    glass.attenuationDistance = 1;
+    const auto g = lobes::decode(lobes::pack(glass));
+    require(g.scatter == 0 && g.scatterDistance == dvec3(0) && near(g.transmission, .8) && near(g.sigma.y, std::log(2.0)),
+            "Glass keeps its own values");
+    std::array<glm::vec4, MaterialLobes::mapCount> texels;
+    texels.fill(glm::vec4(.5f, .25f, 1, 1));
+    skin.scatterMap = 1;
+    const auto mapped = lobes::sampled(skin, texels);
+    require(near(mapped.scatter, .4) && near(mapped.thickness, .001) && mapped.scatterMap == -1,
+            "The map scales the share by red and the thickness by green");
+
+    // The softened shadow edge gives back what it takes: the integral over the cosine is the same.
+    for (double width : {.02, .3, 1.0}) {
+        double sum = 0;
+        constexpr int n = 200000;
+        for (int i = 0; i < n; ++i)
+            sum += lobes::scatterCosine(-1 + 2 * (i + .5) / n, width) * 2 / n;
+        require(near(sum, .5 + width * width / 6, 1e-6), "The soft edge has the integral of its box filter");
+        require(lobes::scatterCosine(-width, width) == 0 && near(lobes::scatterCosine(width, width), width, 1e-12),
+                "The soft edge meets the cosine and the shadow");
+    }
+    require(lobes::scatterCosine(.4, 0) == .4 && lobes::scatterCosine(-.4, 0) == 0, "No width is Lambert's cosine");
+    // Nothing is lost through no thickness, less light passes through more of it, and red goes furthest.
+    require(lobes::scatterThrough(d.scatterDistance, 0) == dvec3(1), "All light crosses nothing");
+    const auto thin = lobes::scatterThrough(d.scatterDistance, .002), thick = lobes::scatterThrough(d.scatterDistance, .02);
+    require(thin.x > thin.y && thin.y > thin.z && thick.x < thin.x && thick.x > 0, "Thickness holds back light, blue first");
+    // Light behind a body without a thickness does not shine through.
+    const dvec3 up(0, 0, 1);
+    lobes::Frame frame{up, {1, 0, 0}, {0, 1, 0}}, ear = frame;
+    ear.depth = .001;
+    const auto lamp = glm::normalize(dvec3(.3, 0, -1));
+    const auto behind = [&](const lobes::Frame& f) { return lobes::brdf(dvec3(1), .5, 0, f, up, lamp, 0, 0, d); };
+    require(behind(frame) == dvec3(0) && behind(ear).x > behind(ear).y && behind(ear).z > 0 &&
+                near(behind(ear).x, .8 / lobes::pi * -lamp.z * lobes::scatterThrough(d.scatterDistance, .001).x),
+            "Only a thin body lets light through from behind");
+    // Also with the lamp exactly behind, where there is no half vector.
+    require(near(lobes::brdf(dvec3(1), .5, 0, ear, up, -up, 0, 0, d).x,
+                 .8 / lobes::pi * lobes::scatterThrough(d.scatterDistance, .001).x),
+            "A lamp right behind a thin body shines through");
+    // What a thin body lets through is missing in front, and the two never add up to more than came in.
+    const auto ahead = [&](const lobes::Frame& f) { return lobes::brdf(dvec3(.6), 1, 0, f, up, up, 0, 0, d); };
+    const auto lost = ahead(frame) - ahead(ear);
+    require(lost.x > lost.y && lost.y > lost.z && lost.z >= 0 && ahead(ear).x > 0, "A thin body sends back less light, red least");
+    ear.depth = 1;
+    require(near(ahead(ear).x, ahead(frame).x, 1e-6), "A thick body sends back all of it");
+    for (double albedo : {.05, .4, .8, 1.0})
+        for (double metres : {0.0, .0005, .002, .008, .05}) {
+            const auto kept = lobes::scatterKept(d.scatterDistance, metres, dvec3(albedo));
+            const auto through = lobes::scatterThrough(d.scatterDistance, metres);
+            for (int c = 0; c < 3; ++c) {
+                require(kept[c] >= 0 && kept[c] <= 1, "A thin body keeps a share of the light");
+                // All of the light that enters a colourless body leaves on one side or the other.
+                if (albedo == 1 && metres > 0)
+                    require(std::abs(kept[c] + through[c] - 1) < 1e-6, "Light is lost in a body without colour");
+            }
+        }
+    // The soft edge is wider where the surface turns faster, and never wider than half the sphere.
+    const auto gentle = lobes::scatterWidth(d.scatterDistance, 5), sharp = lobes::scatterWidth(d.scatterDistance, 1000);
+    require(gentle.x > gentle.y && gentle.y > gentle.z && sharp.x > gentle.x && near(sharp.x, .5) &&
+                lobes::scatterWidth(d.scatterDistance, 0) == dvec3(0),
+            "The soft edge follows the bend of the surface");
+    // The blurred path draws the same surface as one that does not scatter.
+    const auto v = glm::normalize(dvec3(.3, .2, 1)), l = glm::normalize(dvec3(-.6, .1, .4));
+    const auto plain = lobes::decode(lobes::pack(MaterialLobes{}));
+    auto bare = d;
+    bare.coatRoughness = -1;
+    require(lobes::brdf(dvec3(.6), .5, 0, frame, v, l, 0, 0, bare) == lobes::brdf(dvec3(.6), .5, 0, frame, v, l, 0, 0, plain),
+            "Without the soft edge a scattering surface reflects like any other");
+}
+
+// The baked thickness of a slab is its own, whatever its size and scale, and a thick body gives white.
+void thickness() {
+    const auto green = [](const engine::render::Texture& t, float u, float v) {
+        const auto x = unsigned(u * float(t.width)), y = unsigned(v * float(t.height));
+        return int(t.bytes[(std::size_t(y) * t.width + x) * 4 + 1]);
+    };
+    for (const auto& [thick, most] : {std::pair{.004f, .016f}, {.01f, .011f}, {2.f, 10.f}}) {
+        // Wide faces only, so that every texel is one of theirs.
+        auto slab = engine::render::box(100 * thick, 100 * thick, thick);
+        std::vector<std::uint32_t> wide;
+        for (std::size_t i = 0; i < slab.indices.size(); i += 3)
+            if (std::abs(slab.vertices[slab.indices[i]].normal.z) > .5f)
+                wide.insert(wide.end(), slab.indices.begin() + std::ptrdiff_t(i), slab.indices.begin() + std::ptrdiff_t(i) + 3);
+        const auto map = engine::render::thicknessMap(slab.vertices, wide, most, 32);
+        require(map.width == 32 && map.format == engine::render::Format::rgba8 && map.bytes.size() == 32 * 32 * 4 && map.bytes[0] == 255,
+                "The map scatters everywhere");
+        for (float u : {.2f, .5f, .8f})
+            require(std::abs(green(map, u, .5f) - int(std::lround(thick / most * 255))) <= 1, "A slab is as thick as it is");
+    }
+    // The map repeats, so it does not matter how far out the coordinates lie. Broken ones draw nothing.
+    auto far = engine::render::box(1, 1, .01f);
+    const auto here = engine::render::thicknessMap(far.vertices, far.indices, .04f, 32);
+    for (auto& v : far.vertices)
+        v.uv += 65536.f;
+    require(engine::render::thicknessMap(far.vertices, far.indices, .04f, 32).bytes == here.bytes, "The map repeats");
+    for (const float broken : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 1e30f}) {
+        for (auto& v : far.vertices)
+            v.uv = {broken, v.position.x};
+        require(green(engine::render::thicknessMap(far.vertices, far.indices, .04f, 32), .5f, .5f) == 255, "No coordinates, no map");
+    }
+    const auto ball = engine::render::sphere(1, 48, 24);
+    require(green(engine::render::thicknessMap(ball.vertices, ball.indices, .1f, 32), .5f, .5f) == 255, "A ball is thick");
+    // Nothing behind the surface: no light could get through what is not there.
+    const auto sheet = engine::render::plane(1, 1);
+    require(green(engine::render::thicknessMap(sheet.vertices, sheet.indices, .1f, 32), .5f, .5f) == 255, "An open sheet is thick");
+    const auto refused = [&](auto&& call) {
+        try {
+            call();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    require(refused([&] { (void)engine::render::thicknessMap(ball.vertices, ball.indices, 0); }) &&
+                refused([&] { (void)engine::render::thicknessMap(ball.vertices, ball.indices, 1001); }) &&
+                refused([&] { (void)engine::render::thicknessMap(ball.vertices, ball.indices, .1f, 2); }) &&
+                refused([&] { (void)engine::render::thicknessMap(std::span(ball.vertices).first(3), ball.indices, .1f); }) &&
+                refused([&] { (void)engine::render::thicknessMap(ball.vertices, {}, .1f); }),
+            "Bad input is refused");
+}
+
+// The blur's kernel against the glow around one point of light, summed over rings.
+void scatterBlur() {
+    const auto near = [](double a, double b, double e) { return std::abs(a - b) <= e * std::max(1.0, std::abs(b)); };
+    const auto beyond = [](double x) {
+        double sum = 0;
+        constexpr int n = 400000;
+        constexpr double far = 60;
+        for (int i = 0; i < n; ++i) {
+            const double r = x + (i + .5) * (far - x) / n;
+            sum += (std::exp(-r) + std::exp(-r / 3)) * .25 * std::acos(std::min(1.0, x / r)) / lobes::pi * (far - x) / n;
+        }
+        return sum;
+    };
+    require(near(lobes::scatterBeyond(0), .5, 1e-8), "Half of the light lies on each side");
+    for (double x : {.01, .1, .5, 1.0, 3.0, 8.0})
+        require(near(lobes::scatterBeyond(x), beyond(x), 2e-5), "The share beyond a line is that of the glow");
+    const glm::vec3 skin{.0037f, .0014f, .0007f};
+    const auto kernel = lobes::scatterKernel(skin);
+    double reach = 0;
+    for (int c = 0; c < 3; ++c) {
+        double sum = kernel[0][c], variance = 0;
+        for (unsigned i = 1; i <= lobes::scatterTaps; ++i) {
+            const double w = kernel[i][c], at = kernel[i].w / skin[c];
+            require(w >= 0 && kernel[i].w > kernel[i - 1].w, "Taps go outwards and take light from none");
+            sum += 2 * w;
+            variance += 2 * w * at * at;
+        }
+        require(near(sum, 1, 1e-6), "The blur keeps the light of a flat wall");
+        // Along one axis the exact glow has a variance of half its mean r^2: (2 + 54) / 4 / 2 = 7.
+        // The last tap stands for the whole tail, so a little of it is missing.
+        if (c == 0)
+            require(variance > 5.5 && variance < 7.2, "Red spreads as far as the glow");
+        // The light of a lit half plane across its edge, half way between two taps on.
+        for (unsigned i = 0; i < lobes::scatterTaps; ++i) {
+            const double edge = (kernel[i].w + kernel[i + 1].w) * .5;
+            double beyondEdge = 0;
+            for (unsigned k = i + 1; k <= lobes::scatterTaps; ++k)
+                beyondEdge += kernel[k][c];
+            reach = std::max(reach, std::abs(beyondEdge - lobes::scatterBeyond(edge / skin[c])));
+        }
+    }
+    require(reach < .035, "The blur of a shadow edge follows the glow");
+    // Every colour goes equally far in wax, whatever its scale.
+    const auto wax = lobes::scatterKernel(glm::vec3(.02f)), small = lobes::scatterKernel(glm::vec3(.0002f));
+    for (unsigned i = 0; i <= lobes::scatterTaps; ++i)
+        require(wax[i].x == wax[i].z && near(wax[i].x, small[i].x, 1e-6) && near(wax[i].w, small[i].w * 100, 1e-6),
+                "The weights do not depend on the scale");
 }
 
 void brush() {
@@ -596,6 +815,9 @@ int main() try {
     packing();
     validation();
     brush();
+    scattering();
+    thickness();
+    scatterBlur();
 
     report("independent evaluation, max relative error", independent(mirror), 1e-4);
     control("sheen roughness off by 1%", independent([](Inputs in, dvec3 n, dvec3 t, dvec3 b, dvec3 v, dvec3 l) {

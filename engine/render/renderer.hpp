@@ -299,6 +299,7 @@ class Renderer {
         if constexpr (requires { packet.retainBounds(queue, ordered); })
             packet.retainBounds(queue, ordered);
         packet.ranges.clear();
+        packet.scatter.clear();
         for (unsigned id = 0; id < scene.draws.size(); ++id) {
             const auto& d = scene.draws[id];
             const auto& m = scene.materials[d.material];
@@ -392,7 +393,7 @@ class Renderer {
             if (m.shader >= 0)
                 inst.inverseTranspose[3] = style.parameters;
             else if (lobed)
-                lobes::store(lobes::pack(m.lobes), inst.inverseTranspose);
+                lobes::store(lobes::pack(m.lobes, lobes::scatterProfile(packet.scatter, m.lobes)), inst.inverseTranspose);
             if (!lobed) {
                 // The three words lobes use otherwise. The corner tells the stock programs which.
                 for (int i = 0; i < 3; ++i)

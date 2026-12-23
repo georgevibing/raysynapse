@@ -80,7 +80,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 | Stage | Delivers | State |
 |---|---|---|
 | 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | [Done](../progress.md#give-clear-coat-a-surface-of-its-own) on 23 December 2026. Motion, cost and the review come with stage 5 |
-| 2 | Skin with a screen-space blur, two highlights and light through thin parts | Planned |
+| 2 | Skin with a screen-space blur, two highlights and light through thin parts | [Done](../progress.md#spread-light-under-skin) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 3 | Eyes with a refracting cornea | Planned |
 | 4 | Hair with strand highlights and light from behind | Planned |
 | 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Planned |

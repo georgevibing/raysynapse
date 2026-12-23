@@ -320,6 +320,12 @@ function(engine_stage_lobes target)
     engine_stage_shaders(${target} engine-lobe-shaders)
 endfunction()
 
+# The blur of light under skin, wax and marble. Pair with Quality::scatterBlur and engine_stage_lobes, and call
+# it before engine_stage_diffuse_grid or engine_stage_baked_light.
+function(engine_stage_scatter target)
+    engine_stage_shaders(${target} engine-scatter-shaders)
+endfunction()
+
 # The engine's terrain layer program, Quality::shaders name terrain_layers, for
 # Pipeline::setTerrainLayers. FILTERS as engine_stage_material. See docs/terrain.md.
 function(engine_stage_terrain_layers target)

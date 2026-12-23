@@ -9,7 +9,12 @@ struct Lobes {
     float3 sheen;
     float sheenRough;
     float transmission, ior, thickness, specular;
-    float3 sigma;      // Absorption per metre.
+    float3 sigma;      // Absorption per metre. The three scatter distances where scatter > 0.
+    float scatter;     // Share of the diffuse light that leaves beside where it came in.
+    float profile;     // Number of its three distances in the blur's table.
+    float3 spread;     // Width of the soft shadow edge. Zero where the blur draws it. Set by lobeScatter.
+    float depth;       // Metres of the body that light from behind crosses. Set by lobeScatter.
+    float reach;       // The same without the thickness map, for the shadow. Set by lobeScatter.
     float3 specColour; // Linear F0 tint.
     bool gltfBrush;    // Instance::detail.xy carries glTF anisotropy.
     float coatRough;   // Roughness of a coat with its own surface, or below zero: it follows the base.
@@ -34,11 +39,18 @@ Lobes readLobes(Transform normal) {
     l.sheenRough=abs(lobeLow(normal.w.y));
     l.coatMask=(asuint(normal.w.y)&0x8000u)!=0u;
     l.coatRough=lobeHigh(normal.w.y);
-    l.transmission=lobeLow(normal.w.z);
+    float share=lobeLow(normal.w.z);
+    l.transmission=max(share,0.);
+    // Below zero: the number of the scatter profile with the share as its fraction.
+    l.profile=floor(max(-share,0.));
+    l.scatter=saturate((max(-share,0.)-l.profile)*(128./127.));
+    l.spread=0;
+    l.depth=0;
     float ior=lobeHigh(normal.w.z);
     l.ior=abs(ior);
     l.gltfBrush=ior<0;
     l.thickness=lobeLow(normal.w.w);
+    l.reach=l.thickness;
     l.specular=abs(lobeHigh(normal.w.w));
     l.coatGloss=(asuint(normal.w.w)>>31)!=0u;
     l.sigma=float3(lobeLow(normal.x.w),lobeHigh(normal.x.w),abs(lobeLow(normal.y.w)));
@@ -117,6 +129,65 @@ float mirrorLoss(float cosine,float alpha) {
 // Share of light the coat passes. Its reflectance at normal incidence is 4%.
 float coatTransmission(float cosine,float filmA2) { return .96*(1-fresnelFit(cosine,sqrt(filmA2))); }
 
+// Scattering, as render::lobes::scatterThrough, scatterKept, scatterCosine and scatterWidth.
+float3 scatterThrough(float3 distance,float metres) {
+    return .25*exp(-metres/distance)+.75*exp(-metres/(3*distance));
+}
+float3 scatterKept(float3 distance,float metres,float3 pigment) {
+    float3 bright=pigment*pigment;
+    return 1-lerp(scatterThrough(distance,2*metres),scatterThrough(distance,metres),bright*bright);
+}
+float3 scatterCosine(float cosine,float3 width) {
+    float3 past=max(cosine+width,0.);
+    return select(cosine>=width,float3(max(cosine,0.)),past*past/max(4*width,1e-6));
+}
+// Light through the thin body of the last lobeBrdf, which does not include it: another shadow falls on
+// the far side. Zero for any other surface.
+static float3 scatterBack;
+#ifdef SCATTER
+// The diffuse part of the last lobeBrdf without its colour, kept apart for the blur.
+static float3 scatterLit;
+// The same, summed over the lamps by lights.slang.
+static float3 scatterLamps;
+#endif
+// Once for each pixel, after readSurface. `bend` is how fast the mesh turns, in radians a metre.
+void lobeScatter(inout Lobes l,Instance a,float bend) {
+    [branch] if(l.scatter>0) {
+        float size=pow(abs(determinant(float3x3(a.world.x.xyz,a.world.y.xyz,a.world.z.xyz))),1./3.);
+        l.depth=l.thickness*size;
+        // Hardly any light crosses more, so what stands behind a thick part may shade it.
+        l.reach=min(l.reach*size,10*max3(l.sigma));
+#ifndef SCATTER
+        l.spread=l.sigma*min(2.5*bend,.5/max3(l.sigma));
+#endif
+    }
+}
+// Where the light of a scattering surface came in past the edge of the shade: from as high above the
+// surface as a round one needs to see the lamp again. The shadow is looked up there.
+void scatterReceiver(Lobes l,float3 light,inout float3 p,inout float3 n) {
+    // Without a soft edge the shade is dark, and there is nothing to look up. Nor is there past the edge,
+    // where only a normal map still faces the lamp.
+    float wide=max3(l.spread);
+    [branch] if(l.scatter>0 && wide>0) {
+        float facing=dot(n,light);
+        if(abs(facing)<wide) {
+            p+=n*(1.25*max3(l.sigma)*wide*square(.5-.5*facing/wide));
+            // The shadow lookup keeps clear of a surface along its normal, which has to face the lamp.
+            n=unit(n+light*max(.05-facing,0.));
+        }
+    }
+}
+// Where scatterBack came in: well towards the lamp, since an ear folds back on itself, always past the
+// far side, also at a slant, and a little aside, out of the rim of a sheet that points at the lamp. The
+// thickness map does not count, since one that is thinner than the mesh would leave the point inside.
+void scatterFar(Lobes l,float3 light,inout float3 p,inout float3 n) {
+    float facing=dot(n,light);
+    p+=l.reach*(3*light-n*max(1.1+3*facing,.5));
+    // The far side slopes about as this one does, so a texel wider than the body is thin does not hide
+    // the lamp.
+    n*=facing<0?-1.:1.;
+}
+
 float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 l,float coat,float4 brush,Lobes lobe) {
     float3 h=unit(l+v);
     float nl=saturate(dot(n,l)), nv=max(dot(n,v),.001), nh=saturate(dot(n,h));
@@ -139,12 +210,34 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
     float cosine=min(nl,nv);
     float peak=max3(f0);
     float remainder=(1-peak)-(lobe.specular-peak)*fresnelFit(cosine,alpha);
-    float3 base=pigment*((1-metal)*(1-lobe.transmission)*remainder/PI)+f*(masking*d);
-    [branch] if(max3(lobe.sheen)>0) {
-        float clamped=max(nl,1e-5);
-        base=lobe.sheen*(sheenTerm(nv,clamped,nh,lobe.sheenRough)/clamped)+base*sheenScale(lobe,nv,nl);
+    // A thin body sends back less: part of the light leaves on the far side.
+    float3 kept=(1-metal)*(1-lobe.transmission)*remainder/PI;
+    [branch] if(lobe.scatter>0 && lobe.depth>0) kept*=lerp(float3(1),scatterKept(lobe.sigma,lobe.depth,pigment),lobe.scatter);
+    float3 base=pigment*kept+f*(masking*d);
+    float3 soft=0;
+    scatterBack=0;
+#ifdef SCATTER
+    scatterLit=kept*nl;
+#endif
+    [branch] if(lobe.scatter>0) {
+        // Light past the shadow edge came in where the surface still faced the lamp.
+        float x=dot(n,l), share=(1-metal)*lobe.scatter/PI;
+#ifndef SCATTER
+        soft=(scatterCosine(x,lobe.spread)-nl)*pigment
+            *(share*((1-peak)-(lobe.specular-peak)*fresnelFit(min(max(nl,.25),nv),alpha)));
+#endif
+        // A thin body is round, so some of its far side is lit when this side stands edge on.
+        if(x<.5 && lobe.depth>0) scatterBack=scatterThrough(lobe.sigma,lobe.depth)*scatterCosine(-x,float3(.5))*share;
     }
-    base*=nl;
+    [branch] if(max3(lobe.sheen)>0) {
+        float clamped=max(nl,1e-5), scale=sheenScale(lobe,nv,nl);
+        base=lobe.sheen*(sheenTerm(nv,clamped,nh,lobe.sheenRough)/clamped)+base*scale;
+        soft*=scale;
+#ifdef SCATTER
+        scatterLit*=scale;
+#endif
+    }
+    base=base*nl+soft;
     [branch] if(coat>0) {
         // The coat reflects at its own normal and passes what is left to the base below.
         float3 c=lobe.coatRough>=0 ? lobe.coatN : n;
@@ -153,9 +246,12 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
         float filmD=filmA2/(PI*square((1-ch*ch)+ch*ch*filmA2));
         float filmV=.5/max(.00001,cl*sqrt(cv*cv*(1-filmA2)+filmA2)+cv*sqrt(cl*cl*(1-filmA2)+filmA2));
         float filmF=.04+.96*pow5(1-lh);
-        // A coat with its own roughness passes what its reflection leaves at the view.
         float passed=coatTransmission(lobe.coatRough>=0 ? cv : min(cl,cv),filmA2);
         base=lerp(base,base*passed+filmF*filmD*filmV*cl,saturate(coat));
+        scatterBack*=lerp(1.,coatTransmission(cv,filmA2),saturate(coat));
+#ifdef SCATTER
+        scatterLit*=lerp(1.,passed,saturate(coat));
+#endif
     }
     return base;
 }
