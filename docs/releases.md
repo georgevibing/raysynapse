@@ -116,10 +116,10 @@ Release only when the owner asks. Work on a local branch named `release/<version
 
 ### The first npm release
 
-npm lets only a person publish a package that does not exist yet, and shows the e-mail address of that account to everybody. Do this once, by the owner:
+npm lets only a person publish a package that does not exist yet, and shows the e-mail address of that account to everybody. Do this once, by the owner. Steps 1 to 4 are done with 0.1.0-alpha.8, so step 5 is next:
 
 1. Create the release as above. The *npm package* workflow ends with a warning that the package is not there yet.
-2. In the folder with the downloaded files run `npm login`, then `npm publish raysynapse-<version>-npm.tgz --access public --tag latest` and approve it with the second factor.
+2. In the folder with the downloaded files run `npm login`, then `npm publish raysynapse-<version>-npm.tgz --access public --tag latest` and approve it with the second factor within five minutes. npm shows a placeholder `0.0.0-stage` until it serves the version, which took four minutes.
 3. Run the workflow again with the tag. It compares the bytes and installs the version.
 4. Take the note about npm out of the [guide](typescript.md) and update the [tracker](distribution.md#distribution-tracker).
 5. On the day of the next release, before its page goes live, run `npm trust github raysynapse --file npm.yml --repo georgevibing/raysynapse --allow-publish` with npm 11.15 or newer. npm drops this trust when nothing is published within two days. From then on the workflow publishes every release and no token is stored.

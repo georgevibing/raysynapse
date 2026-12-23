@@ -17,7 +17,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       id-token: write
@@ -41,8 +41,8 @@ jobs:
       - name: Install it from npm in a new project
         if: steps.publish.outputs.done == 'true'
         run: |
-          # The registry can take a moment to serve a new version.
-          for wait in 0 15 30 60 120; do
+          # npm accepts a version first and serves it later. 0.1.0-alpha.8 took over four minutes.
+          for wait in 0 30 60 60 60 60 120 120 120; do
             sleep "$wait"
             npm view "raysynapse@${TAG#v}" version && break
           done

@@ -16,6 +16,7 @@
 | The TypeScript example with that file in Chromium and Playwright WebKit on the MacBook, and in Chrome 159 on an RTX 4090 | Plays without an error. Without WebGPU it explains itself before the download |
 | CI on the branch and on the tag | Pass. The parked software WebGPU job fails as before |
 | The six published files, downloaded again | Match `SHA256SUMS.txt` |
+| `npm install raysynapse` in a new project on the MacBook | The same bytes as the release file. The example plays in Chromium and Playwright WebKit without an error |
 
 **Kit-check.** All 17 modes ran in Chromium on the MacBook and on Direct3D 12 with the debug layer on an RTX 4090, without a message from that layer. `--lobes` ran in Chromium on the RTX 4090, against the references of Direct3D 12.
 

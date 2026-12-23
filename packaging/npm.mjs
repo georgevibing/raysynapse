@@ -27,7 +27,7 @@ export function check(what) {
   const folder = mkdtempSync(join(tmpdir(), "raysynapse-npm-"));
   try {
     writeFileSync(join(folder, "package.json"), JSON.stringify({name: "app", private: true, type: "module", dependencies: {raysynapse: from}, devDependencies: tools}));
-    npm("install --no-audit --no-fund", folder);
+    npm("install --prefer-online --no-audit --no-fund", folder);
     const library = join(folder, "node_modules/raysynapse"), {version, dependencies} = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
     if (dependencies) throw new Error("The package brings others with it: " + Object.keys(dependencies));
     for (const file of ["README.md", "NOTICES.md", "LICENSE", "licenses/emscripten-license.txt", "licenses/draco3dgltf-license.txt"])

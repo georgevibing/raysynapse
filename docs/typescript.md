@@ -8,8 +8,6 @@ The `raysynapse` package draws in the browser from TypeScript or JavaScript. It 
 npm install raysynapse
 ```
 
-> The package comes to npm with 0.1.0-alpha.8. If npm does not find it yet, [build the file](#build-the-package-yourself) and install that.
-
 ```ts
 import { checkSupport, createRenderer } from 'raysynapse';
 
