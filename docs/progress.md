@@ -23,7 +23,20 @@ Reading the files in one piece alone gives 217 to 233 ms where it was 233 to 250
 
 **Pictures.** 5 of 5 frames identical.
 
-**Limits.** Measured in one flight. A level that needs shaders the browser has not compiled still waits for them. The first Pipeline takes as long as before.
+**The three flights.** Their player prepares the textures once since the same day. Longest frame at a change, ms, in runs that took turns, two each for The Drowned Choir and Blue Meridian. Heliopause was measured once with the change, and its first numbers come from an earlier run:
+
+| | High to Medium | Medium to Low | Low to High |
+|---|---|---|---|
+| The Drowned Choir, before | 262, 231 | 268, 294 | 417, 434 |
+| The Drowned Choir, after | 34, 35 | 41, 35 | 381, 365 |
+| Blue Meridian, before | 293, 245 | 317, 229 | 345, 328 |
+| Blue Meridian, after | 71, 52 | 41, 40 | 371, 314 |
+| Heliopause, before | 320 | 324 | 560 |
+| Heliopause, after | 45 | 48 | 624 |
+
+The way back up to High still takes 0.3 to 0.6 s. The player rarely goes there. Settled pictures at High and Low, one or two moments each, are the same or within 8 of 255.
+
+**Limits.** A level that needs shaders the browser has not compiled still waits for them. The first Pipeline takes as long as before.
 
 ## Tidy the three worlds after a first look on a MacBook Air
 

@@ -85,6 +85,8 @@ public:
       throw std::invalid_argument("Unknown world " + id + ". This player has " + known);
     }
     world = found->make(worlds::Content(content / id));
+    // Every level makes a new pipeline. Unpacked once here, the textures do not hold up a change in play.
+    gpu::prepareSceneTextures(world->scene(), gpu::compressionSupport(config));
     open();
   }
   [[nodiscard]] worlds::World &get() { return *world; }
