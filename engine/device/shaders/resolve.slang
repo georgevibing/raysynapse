@@ -333,6 +333,36 @@ float3 finishDebug(int mode,float3 exposed,float4 mv,float historyWeight) {
     return linearToSrgb(float3(saturate(y)))*.35;
 }
 
+#ifdef WEB
+// The 3x3 neighbours of a pixel in YCoCg. The four pixels of a quad need 16 different texels. Each
+// reads the four on its own side and takes the others from the pixels next to it, through fine
+// derivatives. Call it in uniform control flow, with a pixel inside the scene.
+struct Neighbours {
+    float3 sum,squares,low,high;
+};
+float3 neighbour(int2 p) {
+#ifdef FOUR_SAMPLES
+    return yCoCg(readScene(p).rgb);
+#else
+    return yCoCg(sceneUnits(sceneColor.Load(int3(p,0)).rgb));
+#endif
+}
+Neighbours neighbours(float2 position,int2 pixel,float3 own) {
+    int2 side=(int2(position)&1)*2-1;
+    int2 far=clamp(int2(position)+side,0,int2(frame.screen.xy)-1);
+    float2 s=float2(side);
+    float3 a=yCoCg(own), b=neighbour(int2(far.x,pixel.y)), c=neighbour(int2(pixel.x,far.y)), d=neighbour(far);
+    float3 ax=a-s.x*ddx_fine(a), cx=c-s.x*ddx_fine(c);
+    float3 ay=a-s.y*ddy_fine(a), by=b-s.y*ddy_fine(b), axy=ax-s.y*ddy_fine(ax);
+    Neighbours n;
+    n.sum=a+b+c+d+ax+cx+ay+by+axy;
+    n.squares=a*a+b*b+c*c+d*d+ax*ax+cx*cx+ay*ay+by*by+axy*axy;
+    n.low=min(min(min(min(a,b),min(c,d)),min(min(ax,cx),min(ay,by))),axy);
+    n.high=max(max(max(max(a,b),max(c,d)),max(max(ax,cx),max(ay,by))),axy);
+    return n;
+}
+#endif
+
 struct Resolved {
     float4 display:SV_Target0;
     float4 history:SV_Target1;
@@ -367,7 +397,12 @@ float3 layerColor(float count) {
 #endif
 
 Resolved psResolve(float4 position:SV_Position) {
+#ifdef WEB
+    // A quad at an odd edge has pixels beyond it. They stand for the edge. See neighbours.
+    int2 pixel=min(int2(position.xy),int2(frame.screen.xy)-1);
+#else
     int2 pixel=int2(position.xy);
+#endif
     float2 scenePosition=position.xy;
     bool sharedResolve=false;
 #ifdef RECONSTRUCTION
@@ -411,6 +446,10 @@ Resolved psResolve(float4 position:SV_Position) {
 #endif
     float2 uv=position.xy*frame.screen.zw+mv.xy;
     float3 value=current.rgb;
+#ifdef WEB
+    Neighbours around=(Neighbours)0;
+    [branch] if(!sharedResolve && frame.temporal.x>0.) around=neighbours(position.xy,pixel,current.rgb);
+#endif
 #ifdef ATMOSPHERE
     // A single integration covers all empty samples, including those
     // behind transparency. Sky pixels never reproject geometry history.
@@ -530,6 +569,9 @@ Resolved psResolve(float4 position:SV_Position) {
         float z=previous.Load(int3(int2(uv*frame.screen.xy),0)).w;
         if(abs(z-mv.z)<max(.005,.015*mv.z)) {
 #endif
+#ifdef WEB
+            float3 mean=around.sum,second=around.squares,lo=around.low,hi=around.high;
+#else
             float3 mean=0,second=0,lo=1e10,hi=-1e10;
             [unroll] for(int k=0;k<9;++k) {
                 int2 q=clamp(pixel+int2(k%3-1,k/3-1),0,size-1);
@@ -541,6 +583,7 @@ Resolved psResolve(float4 position:SV_Position) {
                 mean+=xyz; second+=xyz*xyz;
                 lo=min(lo,xyz); hi=max(hi,xyz);
             }
+#endif
             mean/=9;
             float3 span=1.5*sqrt(abs(second/9-mean*mean));
 #ifdef PHOTOMETRIC

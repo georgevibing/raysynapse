@@ -15,6 +15,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - Browser games that rebuild fine detail draw faster on Apple GPUs, with the same picture. [Measurements](docs/progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
 - Browser games with [their own surface shaders](docs/shaders.md#cost) start sooner and skip hidden surfaces. They wait only for the shaders that the scene shows at the start. [Measurements](docs/progress.md#start-sooner-and-shade-only-the-front-of-your-own-surfaces-in-the-browser).
 - The browser's camera pass takes 8 to 15% less time on an Apple GPU in games without clear coat, fog or shaded creases, with the same picture. [Measurements](docs/progress.md#leave-more-out-of-the-browsers-camera-program).
+- The browser's temporal resolve takes 12 to 20% less time on an Apple GPU in views without [rebuilt detail](docs/lighting-motion.md). [Measurements](docs/progress.md#share-the-neighbours-of-the-plain-resolve-in-the-browser).
 - [Shaded creases](docs/ambient-occlusion.md) cost 4 to 10% less, with the same picture. [Measurements](docs/progress.md#shade-creases-with-fewer-reads).
 
 ### Fixed
