@@ -2,6 +2,27 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rest the page behind an open world
+
+23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause on the landing page · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** An open world shares the graphics card with nothing else on the page. When a few frames keep coming late, a film draws fewer pixels instead of keeping them.
+
+**Cause.** The page blurred itself behind the open world, where nobody sees it, and the film behind each panel. The browser drew these blurs again for every frame. Twelve runs of the Choir on the MacBook Air, 25 s each, with and without the blurs in both orders. Those at Low 1663 × 935:
+
+| Page | Frames over 25 ms | Share |
+|---|---|---|
+| With the blurs | 473 of 7,027 | 6.7% |
+| Without | 325 of 8,675 | 3.7% |
+
+Late frames rise as the Mac warms up. The first two runs had none. In the four pairs at this size where frames were late, the page without the blurs had fewer each time. One run with the blurs measured itself down to 1358 × 764 and dropped none, on a Mac that was already warm.
+
+**Change.** The covered page is hidden while a world is open, which also ends the five blurs of its own. The panels over the film have the same dark ground without a blur. `pacer()` takes `often`, the share of late frames that a page puts up with while the graphics card is busy for more than 12 ms. A world passes 4% and then goes one step down after 6 s. By default, and in Tidal Relay, only a slow second counts, as before.
+
+**Checked on the RTX 4090.** Ten blurs were active with the Choir open, now none. The panels look the same but for a trace of the film in their ground. After closing, the page shows again at the same place with the focus on its button.
+
+**Not checked.** Both changes on the MacBook Air.
+
 ## Keep a world at the level it measured
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
@@ -22,7 +43,7 @@
 
 **Checked on the RTX 4090.** Heliopause posing as a device with shared memory, with more time added to seconds 9 to 14 of the film than to the rest, over two laps. The released page went up four times, at last to Medium with a frame of 625 ms. The new one stayed at its first step, and no frame took over 7 ms. As it is, the card starts all worlds at High.
 
-**The Choir's late frames stay.** Late means one refresh missed, 34 ms. In 72 s of the film on a bare page the M5 dropped none at the same size. There it needs 12.2 to 13.8 ms for the dearest moment in all three worlds when cool and 14.7 to 15.7 ms when warm. A stricter limit would shrink Blue Meridian too, which drops nothing.
+**The Choir's late frames are another matter.** [The page behind it](#rest-the-page-behind-an-open-world) had a part in them. Late means one refresh missed, 34 ms. In 72 s of the film on a bare page the M5 dropped none at the same size. There it needs 12.2 to 13.8 ms for the dearest moment in all three worlds when cool and 14.7 to 15.7 ms when warm. A stricter limit would shrink Blue Meridian too, which drops nothing.
 
 **Not checked.** This change on the MacBook Air.
 

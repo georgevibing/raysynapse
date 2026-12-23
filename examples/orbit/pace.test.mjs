@@ -113,6 +113,18 @@ test("a calm stretch does not lead above the highest step that the page allows",
     const {moves} = play(pace, steps, {seconds: 60, cost: (share, time) => time < 6 ? 45 * share : 6 * share})
     assert(moves.some(({reason}) => reason === "slow") && pace.step === 1, JSON.stringify(moves))
 })
+test("a film does not live with a few late frames for long", () => {
+    // About one frame in twenty comes a refresh late. A game may keep that, a film asks for less.
+    const cost = share => 17.6 * share, film = {often: .04}
+    const [game, sizes] = start()
+    assert.deepEqual(play(game, sizes, {seconds: 60, cost}).moves, [])
+    const steps = ladder(FULL), pace = pacer({tuner, steps, ...film}), {moves} = play(pace, steps, {seconds: 300, cost})
+    assert.equal(names(moves)[0], "slow 1")
+    assert(moves[0].at < 9 && moves.length <= 3 && pace.step === 1, JSON.stringify(moves))
+    // Where the card is idle, fewer pixels would not help.
+    const jank = pacer({tuner, steps, ...film})
+    for (let i = 0; i < 6000; ++i) assert.equal(jank.frame(i % 15 ? 16.7 : 33.3, 5), null)
+})
 test("a load that comes and goes cannot make the size swing", () => {
     const [pace, steps] = start()
     const {moves} = play(pace, steps, {seconds: 3600, cost: (share, time) => (Math.floor(time / 15) % 2 ? 40 : 8) * share})

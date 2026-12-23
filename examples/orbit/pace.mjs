@@ -9,6 +9,7 @@ const SMALLEST = 960 * 540        // Text stays readable down to here
 const SLOW = 22                   // Milliseconds. A group with a fifth of its frames above it runs below about 50 per second
 const FRAME = 16                  // What a frame may take after a step up
 const CALM = 6000, PATIENT = 30000
+const BUSY = 12                   // Milliseconds. A card that is done sooner is not why frames come late
 const GROUP = 20
 
 // Pixel counts from full size down. A small window has fewer steps.
@@ -31,7 +32,8 @@ export const firstStep = (steps, budget) => {
 // submission to the end of its work. It answers null or {step, reason}. Each step can be reached
 // from below at most twice, and once if it fails, so the size never swings back and forth.
 // top(step) names the highest step that it may go up to from there, for a page that knows more than the last second.
-export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0}) {
+// often is the share of late frames that a page puts up with while the card is busy. By default only a slow second counts.
+export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0, often = 1}) {
     let slow = SLOW, best = 0, raised = -1, proving = false, trial = null, gaps = 0
     let watch, recent, waits, calm, frames, late
     const listen = skip => {
@@ -85,6 +87,7 @@ export function pacer({tuner, steps, step = 0, warm = 60, top = () => 0}) {
             // A display hides how early a frame is done. The GPU's time shows it. If a browser reports
             // that time too long, a longer calm is enough.
             const steady = late <= frames * .02, middle = [...waits].sort((a, b) => a - b)[waits.length >> 1] ?? 0
+            if (late > frames * often && middle > BUSY) return lower()
             if (steady && step > Math.max(best, top(step)) && (middle * steps[step - 1] / steps[step] <= FRAME || calm >= PATIENT)) {
                 raised = step - 1
                 return go(raised, "room")

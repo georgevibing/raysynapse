@@ -15,6 +15,7 @@ export const worlds = ['choir', 'heliopause', 'meridian'];
 const TIERS = ['low', 'medium', 'high'];
 const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
 const SMALLEST = 640 * 360;
+const OFTEN = .04; // The share of late frames that a film may have for a few seconds.
 const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
 const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8 }; // The second of each film that costs the most.
 const settled = new Map(); // The step at which each world ran last. Gone when the page is closed.
@@ -138,7 +139,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     const known = settled.get(id);
     // A film has cheap moments right after dear ones. The measurement knows the dearest, so nothing goes above it.
     let limit = known?.limit ?? Infinity, needed = known?.needed ?? 0;
-    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, top: at => highestStep(steps, at, limit) }); };
+    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, often: OFTEN, top: at => highestStep(steps, at, limit) }); };
     if (!fixed) {
       steps = stepsFrom(tier, measure());
       // Most of these devices need the simple level. A faster one leaves it before the film starts.

@@ -182,10 +182,14 @@ main>section.strip{padding:0}
 #film video{width:100%;max-height:95svh}
 #film .close{position:absolute;right:15px;top:15px}
 #flight{width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;border:0;border-radius:0;background:var(--deep) center/cover}
+/* The film moves under these panels and covers the page. A blur would be drawn again for every frame. */
+#flight::backdrop{backdrop-filter:none}
+body:has(#flight[open])>:not(#flight){visibility:hidden;transition:visibility 0s .3s}
 #flight canvas{display:block;width:100%;height:100%;touch-action:none;outline:none;animation:fade .5s both}
 .flight-head,.hud,#status,.touch{position:absolute;left:4%;right:4%}
 .flight-head{top:max(env(safe-area-inset-top),24px);display:flex;align-items:center;justify-content:space-between;pointer-events:none}
-.flight-id,.bar,.hints,#status{background:var(--veil);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px}
+.flight-id,.bar,.hints,#status{background:var(--veil);border:1px solid var(--line);border-radius:14px}
+#status{backdrop-filter:blur(14px)}
 .flight-id{display:flex;align-items:center;gap:12px;padding:10px 16px;font-size:15px}
 .flight-id span{border-left:1px solid var(--line);padding-left:12px;color:var(--mist);font-size:13px}
 .flight-head button{pointer-events:all}
