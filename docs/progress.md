@@ -6,7 +6,7 @@
 
 23 December 2026 · Ambient occlusion, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
 
-**Outcome.** Ambient occlusion belongs to the frame on screen. A rolling ball no longer drags its shade along, a cut shows the shade at once and an uncovered floor has it on its first frame. @TIME@
+**Outcome.** Ambient occlusion belongs to the frame on screen. A rolling ball no longer drags its shade along, a cut shows the shade at once and an uncovered floor has it on its first frame. With the camera walking through the starter at Medium, 2027 × 1023, a frame takes 8.8 ms of GPU time in place of 14.4. While it turns it takes 7.4 in place of 12.6. Without occlusion these frames take 6.0 and 4.7 (median of four rounds, taking turns). The busiest view shows a dissolving robot. Its shader cuts its own holes, so that view looks at every pixel and gains nothing: 17.2 ms against 15.3. The cause of that difference is open.
 
 **Cause.** The renderer looked for nearby objects after the colour pass, so its shade arrived one frame late. Up to 15 earlier frames hid the noise of the search, and their shade trailed behind whatever moved.
 
@@ -27,7 +27,11 @@
 
 The still view is worse: thin rims flicker where a ball or a card touches the floor. The four rows are parked with [their own records](roadmap.md#parked-issues), since the frozen limit is 0 pixels.
 
-@REST@
+**In a game.** Night Shift, the scripted shift in the browser at 1920 × 1080. While the camera swung round, the old way drew no shade at all in the three frames measured, 59, 60 and 64: they were the same as with a strength of 0. The new way keeps it, 2.2 to 2.7 of 255 darker on average. At rest the two differ by more than 4 steps in 0.4 to 0.9% of the pixels, and the new shade is slightly deeper, 2.4 against 2.1 on average.
+
+**Checks.** The kit-check modes for shade, baked light, fog, reflections, material lobes, options and shadow receivers give the same verdicts as before. The frames that do not use probes or occlusion are the same but for single rounding steps. The path for every pixel now shares its search with the points and differs by one step in at most 26 pixels of a frame.
+
+**Limits.** Measured on one Apple GPU and one browser.
 
 ## Read probe light at a few points of the picture
 
