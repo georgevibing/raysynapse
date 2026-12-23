@@ -22,6 +22,10 @@
 //    dark too. The depth tolerance shortens the far end along a low sun, as for the post's tip;
 //  - wall: no lit pixel (at least half way to the unshadowed frame) in the wall's analytic
 //    shadow farther than 2 texels from every edge of that shadow;
+//  - panels: planes 0 to 8 degrees off the sun's rays with vertex normals that face the sun. Under a
+//    lid 10 m above them no pixel, 0.3 m clear of a panel's edge, sees more than LID_LIGHT of the
+//    sun. In the open the darkest and the mean visibility of each panel are reported. Added on
+//    23 December 2026 before the shader change that it tests, with the limit chosen then;
 //  - post: along the 2 cm post's shadow, from 1 texel past its base to 2 texels before its tip,
 //    every cross-section is at least 30% darker than the unshadowed frame wherever two pixels
 //    fit in the post's width (the rest is reported). As first written the rule also needed a
@@ -38,6 +42,7 @@ const SPECK_CODES = 6, SPECK_EDGE = 4, SPECK_LIMIT = 0;
 // (11 on D3D12 and on WebGPU for each filter). The shaders before it drew about 10,570.
 const SPECK_BOUND = { 'cascades-soft-1x': 22, 'cascades-compact-1x': 22, 'cascades-hard-1x': 22 };
 const CONTACT_TEXELS = 1, LEAK_TEXELS = 2, DARK = 0.5, POST_DROP = 0.3;
+const LID_LIGHT = 0.02, PANEL_CLEAR = 0.3;
 const SILHOUETTE = 1; // Pixels around a measured ground pixel that must all show the ground.
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -375,6 +380,23 @@ function leak(dir, meta, frames) {
   return { inside, leaks, first };
 }
 
+// The sun on each panel: its greatest, mean and least visibility away from the edges.
+function panelLight(dir, meta, frames) {
+  const cam = lens(meta, frames[0]), v = visibility(dir, meta.setup, frames);
+  return meta.panels.map((panel) => {
+    let most = 0, least = Infinity, sum = 0, count = 0;
+    const [u, w] = [panel.half[0] - PANEL_CLEAR, panel.half[2] - PANEL_CLEAR];
+    for (let a = -1; a <= 1; a += 0.05)
+      for (let b = -1; b <= 1; b += 0.025) {
+        const [x, y] = cam.project(add(panel.centre, add(mul(panel.x, a * u), mul(panel.z, b * w))));
+        const value = v[Math.floor(y) * meta.width + Math.floor(x)];
+        if (Number.isNaN(value)) continue;
+        most = Math.max(most, value), least = Math.min(least, value), sum += value, ++count;
+      }
+    return { angle: panel.angle, most, least, mean: sum / count, count, texel: texel(frames[0], panel.centre) };
+  });
+}
+
 function postShadow(dir, meta, frames) {
   const [frame] = frames, t = trace(meta, frame), v = visibility(dir, meta.setup, frames);
   const b = meta.boxes[2], along = norm([-frame.toSun[0], 0, -frame.toSun[2]]);
@@ -441,6 +463,11 @@ export function checkReceiver(dir) {
     if (setup in SPECK_BOUND && total > SPECK_BOUND[setup])
       failures.push(`${setup}: ${total} specks over all views, above the regression bound of ${SPECK_BOUND[setup]}`);
     const lit = (fixture, e) => ['on', 'off', 'ambient'].map((k) => byName[`${fixture}-e${e}-${k}`]);
+    const under = panelLight(dir, meta, lit('lid', 60)), clear = panelLight(dir, meta, lit('open', 60));
+    results.push(`${setup} panels, texel ${(under[0].texel * 100).toFixed(1)} cm, most sun under the lid: ${under.map((p) => `${p.angle}° ${p.most.toFixed(2)}`).join(', ')}`);
+    results.push(`${setup} panels in the open, mean and least: ${clear.map((p) => `${p.angle}° ${p.mean.toFixed(2)} ${p.least.toFixed(2)}`).join(', ')}`);
+    for (const p of under)
+      if (!p.count || p.most > LID_LIGHT) failures.push(`${setup}: a panel ${p.angle}° off the rays sees ${p.most.toFixed(2)} of the sun through the lid`);
     for (const e of [11, 60]) {
       for (const [fixture, box] of [['cube-flat', 0], ['cube-sheet', 3]]) {
         const c = contact(dir, meta, lit(fixture, e), box);

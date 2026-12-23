@@ -4,7 +4,8 @@
 // under four fitted cascades, nested shadow pages and, for reference, the single sun map, with
 // every page filter at 1x and 4x. Each view is drawn again after ten 10 cm camera steps. A cube
 // 5 cm across on the sheet and on a flat ground, a wall 2 cm thick and a post 2 cm wide test
-// that the shadows stay attached and whole. receiver.mjs reads the frames against the analytic
+// that the shadows stay attached and whole. Panels that lie almost along the sun's rays, under a
+// lid 10 m above them and in the open, test that no sun comes through the lid. receiver.mjs reads the frames against the analytic
 // shapes that describe() lists.
 #pragma once
 #include <engine/device/pipeline.hpp>
@@ -70,8 +71,12 @@ inline float sheetHeight(unsigned c, unsigned r) {
 
 // Speck views: a fixture, an elevation and a camera step. Contact views: a fixture, an
 // elevation and one of three lightings (shadowed, unshadowed, ambient only).
-enum Fixture { sheet, saddle, cubeFlat, cubeSheet, wall, post };
-constexpr std::array fixtureNames{"sheet", "saddle", "cube-flat", "cube-sheet", "wall", "post"};
+enum Fixture { sheet, saddle, cubeFlat, cubeSheet, wall, post, lid, open };
+constexpr std::array fixtureNames{"sheet", "saddle", "cube-flat", "cube-sheet", "wall", "post", "lid", "open"};
+// Degrees between each panel and the rays of a sun 60 degrees up. Their vertex normals lean 45
+// degrees to the sun, as a normal map does, so that light which gets through shows.
+constexpr std::array panelAngles{0.f, .25f, .5f, 1.f, 2.f, 3.f, 5.f, 8.f};
+constexpr float panelElevation = 60, panelWidth = 2, panelHeight = 4, panelPitch = 3, lidGap = 10, panelView = 45;
 enum Kind { on, off, ambient };
 constexpr std::array kindNames{"on", "off", "ambient"};
 struct Frame {
@@ -99,6 +104,9 @@ inline std::vector<Frame> frames() {
         for (float e : contactElevations)
             for (auto k : {on, off, ambient})
                 list.push_back({f, e, 0, k});
+    for (auto f : {lid, open})
+        for (auto k : {on, off, ambient})
+            list.push_back({f, panelElevation, 0, k});
     return list;
 }
 
@@ -112,11 +120,12 @@ struct Box {
 
 struct Check {
     render::Scene scene;
-    // Nodes: sheet, saddle, flat ground, cube on the ground, wall, post, cube on the sheet.
-    std::array<unsigned, 7> nodes{};
+    // Nodes: sheet, saddle, flat ground, cube on the ground, wall, post, cube on the sheet, panels, lid.
+    std::array<unsigned, 9> nodes{};
+    std::array<Box, panelAngles.size()> panels{}; // y is the plane's normal, z runs up along the rays.
     std::array<Box, 4> boxes{}; // cube on the ground, wall, post, cube on the sheet
     glm::vec3 sheetNormal{0}, sheetPoint{0};
-    std::array<render::Bounds, 7> bounds{};
+    std::array<render::Bounds, 9> bounds{};
     Setup setup;
     std::unique_ptr<gpu::Pipeline> pipeline;
 
@@ -193,6 +202,28 @@ struct Check {
         nodes[4] = unsigned(b.mesh(b.geometry(render::box(2, 3, .02f)), stone, boxes[1].world()).index());
         nodes[5] = unsigned(b.mesh(b.geometry(render::box(.02f, 2, .02f)), stone, boxes[2].world()).index());
         nodes[6] = unsigned(b.mesh(cube, stone, boxes[3].world()).index());
+        {
+            const auto s = toSun(panelElevation), side = glm::cross(p, s);
+            render::Geometry g;
+            for (unsigned i = 0; i < panels.size(); ++i) {
+                const float tilt = glm::radians(panelAngles[i]);
+                const auto n = side * std::cos(tilt) + s * std::sin(tilt), z = glm::normalize(glm::cross(p, n)) * -1.f;
+                const auto centre = p * (panelPitch * (float(i) - .5f * float(panels.size() - 1)));
+                panels[i] = {centre, p, n, glm::dot(z, s) > 0 ? z : -z, {.5f * panelWidth, 0, .5f * panelHeight}};
+                const auto first = unsigned(g.vertices.size());
+                for (int corner = 0; corner < 4; ++corner) {
+                    const float u = corner == 1 || corner == 2 ? 1.f : -1.f, w = corner >= 2 ? 1.f : -1.f;
+                    g.vertices.push_back({centre + p * (u * panels[i].half.x) + panels[i].z * (w * panels[i].half.z),
+                                          glm::normalize(n + s), {u, w}, {p, 1}, glm::vec4(1)});
+                }
+                const auto face = glm::cross(p * 2.f, panels[i].z * 2.f); // Of the corners 0, 1, 2.
+                for (unsigned c : glm::dot(face, n) > 0 ? std::array{0u, 1u, 2u, 0u, 2u, 3u} : std::array{0u, 2u, 1u, 0u, 3u, 2u})
+                    g.indices.push_back(first + c);
+            }
+            nodes[7] = unsigned(b.mesh(b.geometry(std::move(g)), ground).index());
+            const Box cover{s * (lidGap + .5f * panelHeight), p, s, side, glm::vec3(30, .1f, 30)};
+            nodes[8] = unsigned(b.mesh(b.geometry(render::box(60, .2f, 60)), stone, cover.world()).index());
+        }
         scene = b.finish();
         for (unsigned i = 0; i < nodes.size(); ++i) {
             const auto& d = scene.draws[nodes[i]];
@@ -223,7 +254,9 @@ struct Check {
     }
 
     // Visible nodes of a fixture, in the order of `nodes`.
-    static std::array<bool, 7> shown(Fixture f) {
+    static std::array<bool, 9> shown(Fixture f) {
+        if (f >= lid)
+            return {false, false, false, false, false, false, false, true, f == lid};
         if (f == sheet)
             return {true, false, false, false, false, false, false};
         if (f == saddle)
@@ -262,6 +295,9 @@ struct Check {
             const auto at = boxes[2].centre - glm::vec3(0, .999f, 0) - h * reach;
             return {at + p * 2.5f + up * 2.5f, at};
         }
+        case lid:
+        case open:
+            return {glm::cross(p, toSun(panelElevation)) * panelView, {0, 0, 0}};
         }
         return {};
     }
@@ -369,6 +405,10 @@ struct Check {
             json += std::string(i ? "," : "") + "{\"centre\":" + vec(b.centre) + ",\"x\":" + vec(b.x) + ",\"y\":" + vec(b.y) +
                     ",\"z\":" + vec(b.z) + ",\"half\":" + vec(b.half) + "}";
         }
+        json += "],\"panels\":[";
+        for (unsigned i = 0; i < panels.size(); ++i)
+            json += std::string(i ? "," : "") + "{\"angle\":" + std::to_string(panelAngles[i]) + ",\"centre\":" + vec(panels[i].centre) +
+                    ",\"x\":" + vec(panels[i].x) + ",\"z\":" + vec(panels[i].z) + ",\"half\":" + vec(panels[i].half) + "}";
         json += "],\"frames\":[";
         const auto list = frames();
         for (unsigned i = 0; i < list.size(); ++i) {

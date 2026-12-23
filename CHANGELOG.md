@@ -22,6 +22,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - The image history survives a changing `Effects::environmentScale` when `Effects::continuousLighting` is on. [Day and night](docs/recipes/day-and-night.md) restarted it on every frame.
 - A game starts when none of its quality rows uses sun cascades.
+- The sun no longer shines through a closed roof onto surfaces that lie almost along its rays. It showed as bright slivers on walls, pillars and wheels. [Measurements](docs/progress.md#keep-the-sun-out-under-a-closed-roof).
 
 ## [0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · 2026-12-22
 

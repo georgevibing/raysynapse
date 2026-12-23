@@ -88,6 +88,10 @@ Transform pageMatrix(uint face) {
 // as much as the plane moved (reach + |reach|). Where the plane recedes from the light the
 // reference stays at the receiver's own depth, so a lit face that rises in a concave crease
 // beside it is not taken for a blocker. The receiver's own position is compared exactly.
+// `rise` ends that allowance PAGE_RISE texels above the receiver. On a plane that lies almost along
+// the light it had no end, and light came through any roof. At 32 texels the widest tap still
+// reaches its own plane 5 degrees off the light, and the four middle taps 2 degrees off it.
+static const float PAGE_RISE=32.;
 // Compiling a filter slows every page receiver, even where the spread is zero.
 // Select one per program. 0 is the full disk, 1 the compact tent and 2 bilinear.
 #ifndef PAGE_FILTER
@@ -97,7 +101,7 @@ Transform pageMatrix(uint face) {
 // Contact-hardening filter. Nine gathers provide the blocker search and
 // filter samples together. Bilinear weights reproduce the hard path at
 // contact. A continuous disk footprint is bounded by the four-texel guard.
-float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,float texels) {
+float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float rise,float spread,float texels) {
     float2 pixel=at-.5;
     float2 f=frac(pixel);
     uint2 base=uint2(floor(pixel))-2u;
@@ -115,7 +119,7 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
         float4 wx=(3.-abs(x))*(3.-abs(y));
         // Each soft tap uses the same receiver plane as the hard filter.
         float4 reach=x*slope.x+y*slope.y;
-        PAGE_PRECISE float4 reference=refDepth+reach+abs(reach);
+        PAGE_PRECISE float4 reference=refDepth+min(reach+abs(reach),rise);
         float4 gap=max(0.,texels-saturate(reference));
         float4 lit=step(gap,0.);
         uint bits=dot(uint4(lit),uint4(1,2,4,8));
@@ -152,7 +156,7 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float spread,flo
 #elif PAGE_FILTER==1
 // Four gathers estimate the blocker distance, the bilinear edge at contact and
 // a 4x4 tent in one pass, so no sample stays live for a second loop.
-float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread) {
+float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float rise,float spread) {
     float2 pixel=at-.5;
     float2 f=frac(pixel);
     uint2 base=uint2(floor(pixel))-1u;
@@ -163,7 +167,7 @@ float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread)
         float4 x=float4(0,1,1,0)+float(ij.x)-1.-f.x;
         float4 y=float4(1,1,0,0)+float(ij.y)-1.-f.y;
         float4 reach=x*slope.x+y*slope.y;
-        PAGE_PRECISE float4 reference=refDepth+reach+abs(reach);
+        PAGE_PRECISE float4 reference=refDepth+min(reach+abs(reach),rise);
         float4 gap=max(0.,texels-saturate(reference));
         float4 lit=step(gap,0.);
         float4 tent=(2.-abs(x))*(2.-abs(y));
@@ -178,13 +182,13 @@ float pageCompact(float2 at,uint layer,float refDepth,float2 slope,float spread)
 #endif
 // The page index is one-based. Neighbouring projections render a common
 // four-texel guard band so the hardware comparison never clamps at a seam.
-float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float tolerance,float spread,float texels) {
+float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float rise,float tolerance,float spread,float texels) {
     float2 at=coord*float(shadowTable[3])+4.;
     uint layer=slot-1u;
 #if PAGE_FILTER==0
-    if(spread>0.) return pageSoft(at,layer,refDepth,slope,spread,texels);
+    if(spread>0.) return pageSoft(at,layer,refDepth,slope,rise,spread,texels);
 #elif PAGE_FILTER==1
-    if(spread>0.) return pageCompact(at,layer,refDepth,slope,spread);
+    if(spread>0.) return pageCompact(at,layer,refDepth,slope,rise,spread);
 #endif
     if(abs(slope.x)+abs(slope.y)<=tolerance)
         return pageCompare(at/float(shadowTable[0]),layer,refDepth);
@@ -196,7 +200,7 @@ float pageRead(uint slot,float2 coord,float refDepth,float2 slope,float toleranc
     float4 depth=float4(pageDepth(base,layer),pageDepth(base+uint2(1,0),layer),
                         pageDepth(base+uint2(0,1),layer),pageDepth(base+uint2(1,1),layer));
     float4 reach=float4(0,slope.x,slope.y,slope.x+slope.y)-dot(slope,f);
-    PAGE_PRECISE float4 refs=refDepth+reach+abs(reach);
+    PAGE_PRECISE float4 refs=refDepth+min(reach+abs(reach),rise);
     float4 lit=step(depth,saturate(refs));
     float2 rows=lerp(lit.xz,lit.yw,f.x);
     return lerp(rows.x,rows.y,f.y);
@@ -241,6 +245,7 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     float tolerance=max(derivative*max(asfloat(shadowTable[2]),texelBias*width/float(shadowTable[3])),
                         depth*2.e-6);
     PAGE_PRECISE float refDepth=min(1.,depth+tolerance);
+    float rise=PAGE_RISE*derivative*clip.w*width/float(shadowTable[3]);
     // For perspective depth the reversed-depth delta divided by receiver
     // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
     // source convert depth back to metres and apply its angular radius.
@@ -270,7 +275,7 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
         uint slot=detail?child:shadowTable[face+16];
         float2 coord=detail?at-float2(cell):uv;
         float value=pageRead(slot,coord,refDepth,detail?slope/float(n):slope,
-                             tolerance*.25,detail?spread*float(n):spread,detail?texels*float(n):texels);
+                             detail?rise/float(n):rise,tolerance*.25,detail?spread*float(n):spread,detail?texels*float(n):texels);
         if(!detail) return lerp(value,fine,weight);
         weight=pageEdge(face,n,int2(cell),coord);
         if(weight>=1.) return value;
@@ -407,7 +412,7 @@ float fittedSun(float3 p,float3 geometricNormal,float3 toLight) {
         if(frame.filterData.w>0.) spread=max(1.,frame.filterData.w/(frame.filterData.x*derivative)*size/width);
 #endif
         float value=pageRead(shadowTable[face+16u],clip.xy*float2(.5,-.5)+.5,min(1.,clip.z+tolerance),slope,
-                             tolerance*.25,spread,texels);
+                             PAGE_RISE*derivative*width/size,tolerance*.25,spread,texels);
         if(blend>0.) {
             result=lerp(previous,value,blend);
             break;

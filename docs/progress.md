@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the sun out under a closed roof
+
+23 December 2026 · Sun shadow lookup, Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** A surface that lies almost along the sun's rays no longer gets sun through a roof above it. That light showed as bright slivers on walls, pillars and wheels. It costs no measurable time.
+
+**Cause.** The [soft edge](sun-shadows.md) reads the shadow map around a pixel and follows the plane of the surface from sample to sample. The plane of a surface along the light rises without end, so a sample beside it passed above any roof.
+
+**Change.** The rise ends at 32 texels of the page. A blocker higher than that always counts. [How it works](engineering/how-it-works.md#sun-shadows).
+
+**Method.** `kit-check --receiver` has a new view with eight panels 0° to 8° off the rays of a sun 60° up, 10 m under a lid, in all 12 page settings. No pixel may see more than 2% of the sun.
+
+| Panel off the rays | Mean sun through the lid before | After |
+|---|---|---|
+| 0° | 0.56 | 0.00 |
+| 0.25° | 0.50 | 0.00 |
+| 0.5° | 0.38 | 0.00 |
+| 1° | 0.13 | 0.00 |
+
+Before the change the check reports 26 failures, after it none.
+
+**What it costs in the picture.** In the open, a panel up to 1° off the rays shades itself a little. It keeps at least 97% of the sun with cascades and 81% with nested pages, on average. Specks on the other surfaces of `--receiver` stay the same with cascades. With nested pages 7 more pixels of 19,225 have one.
+
+**Time.** 0.00 ± 0.02 ms of GPU time at 1920 × 1080 and 3840 × 2160, in Chromium and on Direct3D 12.
 ## Start a world at a level that fits
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · RTX 4090, Chromium, and the released worlds on a MacBook Air M5 · no change under `engine/`
