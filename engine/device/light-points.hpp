@@ -30,6 +30,11 @@ struct PointLayout {
 constexpr PointLayout pointLayout(unsigned width, unsigned height) {
     return {(width + pointBlock - 1) / pointBlock, (height + pointBlock - 1) / pointBlock};
 }
+// Whether rays start at light points in a view of this size. In a smaller one the points stand too far
+// apart for a sharp contact, and a ray at every pixel costs no more than the points of a large view.
+constexpr bool pointsCarryRays(unsigned width, unsigned height) {
+    return std::uint64_t(width) * height > 640 * 360;
+}
 // Directions and steps on each side of one, per point. One frame of these comes closer to the truth
 // than the tier of the same name does at every pixel with its history. See docs/progress.md.
 constexpr OcclusionTier pointTier(OcclusionQuality quality) {

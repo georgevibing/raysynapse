@@ -49,6 +49,9 @@ int main() {
     expect(pointLayout(1920, 1080) == PointLayout{480, 270}, "whole blocks");
     expect(pointLayout(1, 1).words() == pointWords * pointLayers, "a single pixel");
     expect(pointLayout(5, 9) == PointLayout{2, 3}, "part blocks");
+    // A tiny view traces every pixel. A view of any size has room for its rays.
+    expect(!pointsCarryRays(640, 360) && pointsCarryRays(641, 360) && pointsCarryRays(1920, 1080), "large views trace from points");
+    expect(occlusionRaw(1920, 1080) == 1920 * 1080 && occlusionRaw(1, 1) == 6 && occlusionRaw(5, 1) == 12, "words for rays");
     // The first word and the size of the largest view must survive as floats.
     const unsigned first = (1u << 24) - 1;
     const auto packed = pointOcclusion(.5f, first, 15360, 8640);
