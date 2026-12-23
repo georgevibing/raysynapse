@@ -4,7 +4,7 @@
 #include "indirect-room.hpp"
 
 namespace roomcheck {
-enum class View { front, doorway, removed, pan, block, light, window, sealed, inside, yard, merged };
+enum class View { front, doorway, removed, pan, block, light, window, sealed, inside, yard, merged, house };
 struct Shot {
     std::string file;
     Mode mode;
@@ -32,6 +32,27 @@ inline render::Scene yardScene() {
         box(stone, {x, 1.5f, .3f}, {.2f, 3, .2f});
     builder.mesh(builder.geometry(render::sphere(.55f, 32, 16)), stone, Room::at({0, .55f, -1.1f}));
     return builder.finish();
+}
+
+// Closed on every side by walls of 10 cm, in bright sun and sky. Any light inside came through one. It
+// stands where probes 1.5 m apart fall just outside.
+inline render::Scene houseScene() {
+    render::MeshBuilder builder;
+    const auto plaster = builder.material({.name = "Plaster", .base = {.75f, .75f, .75f, 1}});
+    const auto box = [&](vec3 centre, vec3 size) {
+        builder.mesh(builder.geometry(render::box(size.x, size.y, size.z)), plaster, Room::at(centre + vec3(.6f, 0, .6f)));
+    };
+    for (float y : {-.05f, 3.05f})
+        box({0, y, 0}, {8.8f, .1f, 6.8f});
+    for (float x : {-4.35f, 4.35f})
+        box({x, 1.5f, 0}, {.1f, 3, 6.8f});
+    for (float z : {-3.35f, 3.35f})
+        box({0, 1.5f, z}, {8.6f, 3, .1f});
+    return builder.finish();
+}
+inline render::Perspective houseCamera() {
+    const vec3 eye(2.9f, 1.4f, 2.4f);
+    return {eye, glm::normalize(vec3(-3.6f, 2.1f, -3.3f) - eye), glm::radians(60.f), 16.f / 9, .03f, 60};
 }
 
 // A mesh can be a source of light even when the game excludes it from
@@ -70,7 +91,7 @@ struct Images {
     Room room;
     Room enclosed{true};
     Room merged{false, 0, true};
-    render::Scene yard = yardScene();
+    render::Scene yard = yardScene(), house = houseScene();
     render::Scene* current = nullptr;
     bool traced = false; // The current pipeline reserves occlusion.
     unsigned samples = 1, scale = 1;
@@ -144,7 +165,10 @@ struct Images {
                 for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
                     shots.push_back({"room-probes-" + std::to_string(count) + "x-" + pose + "-" + read, Mode::probes, v, -1, 0,
                                      60, false, count, points});
-        // Rays from light points draw what a ray at every pixel draws.
+        // A closed house stays dark, and rays from light points draw what a ray at every pixel draws.
+        shots.push_back({"room-off-house", Mode::off, View::house});
+        shots.push_back({"room-probes-house", Mode::probes, View::house, -1, 0, 60});
+        shots.push_back({"room-traced-house", Mode::probes, View::house, -1, 0, 60, true});
         for (auto [read, points] : {std::pair{"every", gpu::LightPoints::everyPixel}, {"points", gpu::LightPoints::automatic}})
             shots.push_back({std::string("room-traced-large-") + read, Mode::probes, View::front, -1, 0, 150, true, 1, points, 4});
     }
@@ -155,11 +179,11 @@ struct Images {
         const auto& shot = shots.at(index);
         const auto v = shot.view;
         const bool closed = v == View::window || v == View::sealed || v == View::inside;
-        auto& next = closed ? enclosed.scene : v == View::yard ? yard : v == View::merged ? merged.scene : room.scene;
+        auto& next = closed ? enclosed.scene : v == View::yard ? yard : v == View::house ? house : v == View::merged ? merged.scene : room.scene;
         const bool opening = v == View::doorway || v == View::removed || v == View::window ||
                              v == View::sealed || v == View::merged;
         const float shift = v == View::pan ? .015f * (10.f - std::abs(float(shot.tick) - 10.f)) : 0;
-        render::ViewInput view{.camera = camera(opening, shift),
+        render::ViewInput view{.camera = v == View::house ? houseCamera() : camera(opening, shift),
                                .width = width * shot.scale, .height = height * shot.scale,
                                .time = float(shot.tick) / 60, .jitter = false};
         auto light = lighting();
@@ -167,9 +191,11 @@ struct Images {
             next.nodes[enclosed.shutter].visible = v != View::window;
             if (v == View::inside)
                 view.camera.eye.z = 2.9f;
-        } else if (v == View::yard) {
+        } else if (v == View::yard || v == View::house) {
             light.direction = glm::normalize(vec3(.4f, 1, .2f));
             light.radiance = vec3(5);
+            if (v == View::house)
+                light.ambient = vec3(1);
         } else if (v != View::merged) {
             room.move(v == View::block && shot.tick ? 1.f : 0.f, v == View::light && shot.tick ? 1.f : 0.f,
                       v == View::removed);

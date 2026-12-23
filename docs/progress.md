@@ -2,6 +2,36 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep outdoor light out at the edges of a room
+
+24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not built or run
+
+**Outcome.** Bright lines no longer run along the edges where thin walls, floor and ceiling meet. They came from the sky and the sunlit ground outside, with probes alone and with traced contact.
+
+| Closed house in sun and sky, pixels brighter than 4 of 255 | Before | Now |
+|---|---:|---:|
+| `kit-check --indirect`, walls of 10 cm, probes | 1.98% | 0.61% |
+| The same with traced contact | 2.06% | 0.61% |
+| Trial with walls of 5 cm at three places, probes | 5.2 to 15.4% | 1.2 to 1.5% |
+
+The limit is 1%. The build before this one fails the new check. Of the 0.61%, 0.46% is the sun itself along the seam of wall and roof, which is there without bounce light too. With walls of 5 cm the whole room used to glow faintly.
+
+**Causes.** Three, all in the test of what a probe sees:
+
+- A place may lie a little behind the plane that a probe’s ray met, because a curved surface does too. At a flat angle and 1.5 m between probes that allowance was thicker than a wall.
+- A ray that passed beside the wall into the sky counted as full sight.
+- For traced contact, the light at a hit was read from a place set back toward the viewer. With the wider probe levels that place lay behind the wall that the ray had left.
+
+**How.** A wall gives itself away. Every ray that met something puts the place behind its plane, and the planes do not turn a little from ray to ray as they do around a ball. Then less depth hides the place, and the rays into the sky count as hidden too. The light at a hit is read from no further back than nine tenths of the ray.
+
+**Light room.** All limits of `kit-check --indirect` hold. The mean errors of probes and traced contact against Cycles stay within 0.001.
+
+**Cost.** Probes in the light room take 0.2 ms more at 1920 × 1080, 3.45 against 3.26 ms for the whole frame.
+
+**Tried first.** One stricter test for every plane also removed the lines, but light points then missed the shade behind a ball: 1.005% of the yard’s pixels were off by more than 4 codes, against a limit of 1%. Softer steps did not help. Asking whether the planes belong to a curve did.
+
+**Limits.** Walls thinner than 10 cm still let a little light through. A gap of a few centimetres between a block and a wall can glow, because the probes cannot see into it.
+
 ## Trace contact from light points
 
 24 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, 10-core GPU, macOS 26.6, mains power, Playwright’s Chromium, WebGPU · Direct3D 12 not built or run
