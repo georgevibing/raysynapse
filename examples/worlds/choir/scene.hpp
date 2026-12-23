@@ -124,8 +124,16 @@ public:
     // A dark box around everything keeps the sun out. It has one hole.
     hull = pieces.scene.draws.size();
     const Place around{"hull"};
+    const auto corners = pieces.scene.vertices.size();
     pieces.join(std::span(&around, 1));
     const auto hullEnd = pieces.scene.draws.size();
+    // Behind the altar its roof was so close above the arch of the rose window that sun came through at Low.
+    // Lift that edge. The part with the hole stays where it is.
+    for (auto i = corners; i < pieces.scene.vertices.size(); ++i)
+      if (auto &p = pieces.scene.vertices[i].position; p.y > 16 && p.z < -1.9f)
+        p.y += 4;
+    for (auto i = hull; i < hullEnd; ++i)
+      pieces.scene.draws[i].maximum.y += 4;
 
     lamp = add("lantern", lanterns), chain = add("chain", lanterns * links);
     base = add("base"), ring[0] = add("ring0"), ring[1] = add("ring1"), ring[2] = add("ring2");

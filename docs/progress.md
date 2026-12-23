@@ -2,6 +2,18 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Take a white shard out of the Choir's light shaft
+
+23 December 2026 · The Drowned Choir · WebGPU · RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** The flat white shard in front of the rose window at 0 to 2 s is gone at Low, and so are thin white lines at the same arch at High.
+
+**Cause.** Sun on the arch above the window. A dark shell keeps the sun out of the church, and its roof was about 3 m above that stone. [The closed roof](#keep-the-sun-out-under-a-closed-roof) holds the sun off only where the blocker is more than 32 shadow texels above, up to 4.5 m at Low. Moving the whole shell 3 m towards the sun, which leaves its shadow as it is, removed the shard and confirmed this. It also hid the sky in the hole.
+
+**Change.** Only the edge of the shell behind the altar is 4 m higher. The part with the hole stays.
+
+**Pictures.** 0.05 to 0.08% of the pixels change by more than 8 of 255 at Low at 0 and 2 s and at High at 0 s, and 0.02% at Medium at 5 s. The sky and the beams in the hole look as before.
+
 ## Measure a world at its dearest moment
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
@@ -203,7 +215,7 @@ The largest differences sit where two buildings of District meet with a gap that
 
 **Tried and left out.** Distant shapes that may be off by 2.4 pixels instead of 1.2 at Low save about 20% of the triangles. A pillar then gets visibly thinner, new white specks appear, and the RTX 4090 gains nothing it can measure.
 
-**Open.** At Low a flat white shard shows in the beam in front of the rose window at 1.5 to 2 s. Finer shapes for everything that the beam touches did not remove it. A change from Low to Medium in play holds the picture for 0.35 to 0.6 s in all three worlds, while Medium to High takes 31 to 52 ms. The page itself is busy for 50 to 100 ms of it.
+**Open.** At Low a flat white shard shows in the beam in front of the rose window at 1.5 to 2 s. Finer shapes for everything that the beam touches did not remove it. [Removed later](#take-a-white-shard-out-of-the-choirs-light-shaft). A change from Low to Medium in play holds the picture for 0.35 to 0.6 s in all three worlds, while Medium to High takes 31 to 52 ms. The page itself is busy for 50 to 100 ms of it.
 
 **Not checked.** The new cells on the MacBook Air.
 
