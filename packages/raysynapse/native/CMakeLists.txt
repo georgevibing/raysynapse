@@ -1,0 +1,85 @@
+# The renderer as one WebAssembly module with typed bindings, for the npm package.
+# Build it with `make npm`. See docs/typescript.md.
+cmake_minimum_required(VERSION 3.28)
+project(RaySynapsePackage LANGUAGES CXX)
+if(NOT EMSCRIPTEN)
+    message(FATAL_ERROR "The npm package runs in a browser. Configure it with emcmake, or run make npm")
+endif()
+cmake_path(ABSOLUTE_PATH CMAKE_CURRENT_SOURCE_DIR BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE here)
+cmake_path(SET root NORMALIZE "${here}/../../..")
+
+set(ENGINE_BUILD_DEVICE ON)
+set(ENGINE_BUILD_ASSETS ON)
+set(ENGINE_BUILD_ANIMATION ON)
+set(BUILD_TESTING OFF)
+add_subdirectory("${root}/engine" engine)
+
+set(output "${CMAKE_BINARY_DIR}/package")
+add_executable(raysynapse bridge.cpp)
+target_compile_features(raysynapse PRIVATE cxx_std_23)
+target_compile_options(raysynapse PRIVATE -Wall -Wextra)
+target_link_libraries(raysynapse PRIVATE engine::device engine::stage embind)
+set_target_properties(raysynapse PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
+# No dynamic execution, so the package works under a content security policy without unsafe-eval.
+target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576
+    -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0
+    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=specialHTMLTargets,HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
+    --no-entry)
+
+# Shader programs stay outside the module, in one file for each group of settings. The library
+# fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.
+find_program(NODE_EXECUTABLE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(packer "${here}/../pack-shaders.mjs")
+set(lists "${CMAKE_BINARY_DIR}/shader-lists")
+set(groups)
+function(shader_group name)
+    set(files)
+    set(cameras)
+    foreach(target IN LISTS ARGN)
+        get_target_property(programs ${target} FILES)
+        add_dependencies(shader-programs ${target})
+        list(APPEND files ${programs})
+    endforeach()
+    foreach(file IN LISTS files)
+        get_property(recipe GLOBAL PROPERTY "ENGINE_GRID_${file}")
+        if(recipe)
+            list(APPEND cameras "${file}")
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES files)
+    list(JOIN files "\n" text)
+    file(GENERATE OUTPUT "${lists}/${name}.txt" CONTENT "${text}\n")
+    set_property(GLOBAL APPEND PROPERTY PACKAGE_SHADER_FILES ${files})
+    # Quality::diffuseGrid draws with one more variant of every camera program in use.
+    if(cameras)
+        _engine_camera_variants(GRID package-grid-${name} grid- -DDIFFUSE_GRID=1 ${cameras})
+        get_target_property(variants package-grid-${name} FILES)
+        add_dependencies(shader-programs package-grid-${name})
+        list(JOIN variants "\n" text)
+        file(GENERATE OUTPUT "${lists}/grid-${name}.txt" CONTENT "${text}\n")
+        set_property(GLOBAL APPEND PROPERTY PACKAGE_SHADER_FILES ${variants})
+    endif()
+endfunction()
+add_custom_target(shader-programs)
+shader_group(base engine-pipeline-shaders engine-photometric-shaders engine-output-shaders
+             engine-bloom-shaders engine-sky-shaders engine-skinning-shaders)
+shader_group(lobes engine-lobe-shaders)
+shader_group(reflections engine-reflection-shaders)
+shader_group(fog engine-fog-shaders)
+shader_group(occlusion engine-ambient-occlusion-shaders)
+shader_group(probes engine-grid-shaders)
+shader_group(indirect engine-indirect-shaders)
+shader_group(filters engine-page-filter-shaders)
+shader_group(refinement engine-photometric-shaders-refinement)
+shader_group(cutouts engine-physical-cutout-shaders)
+shader_group(motion engine-differential-motion-shaders)
+shader_group(joint engine-joint-filtering-shaders)
+get_property(programs GLOBAL PROPERTY PACKAGE_SHADER_FILES)
+list(REMOVE_DUPLICATES programs)
+set(stamp "${CMAKE_BINARY_DIR}/shaders.stamp")
+add_custom_command(OUTPUT "${stamp}"
+    COMMAND "${NODE_EXECUTABLE}" "${packer}" "${lists}" "${output}/shaders"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+    DEPENDS ${programs} "${packer}" COMMENT "Packing shader programs" VERBATIM)
+add_custom_target(package-shaders ALL DEPENDS "${stamp}")
+add_dependencies(package-shaders shader-programs)

@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Use the renderer from TypeScript](docs/typescript.md). The new `raysynapse` package for npm draws in the browser from TypeScript or JavaScript. It loads `.glb` files while the page runs, animated ones too, and has every option of the renderer with its type. It is made from the C++ headers at every release. `make npm` builds it from a checkout and `./dev typescript` plays the example.
+- `Stage::pick(ray)` finds the [copy under the pointer](docs/stage.md#change-a-copy), in the pose it shows.
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
 
 ### Changed

@@ -17,6 +17,8 @@ When WebGPU or an adapter is unavailable, explain what the player can do before 
 - **Test each path where it runs.** Check the enhanced path on capable hardware in motion. Check the fallback on both backends, and force it on capable hardware too. A change of device or quality during play must keep the last good frame. Cross-backend image limits apply between like techniques. Compare an enhanced tier with its own reference, not with its fallback.
 - **State reach honestly.** The [feature matrix](docs/features.md) says where each full technique runs and what draws elsewhere.
 
+**Owner decision · 23 December 2026.** The [TypeScript package](docs/typescript.md) is a browser-only way to use the renderer. "One game build runs on Windows and in the browser" stays a promise for C++ games. Generate its options from the C++ headers, keep the hand-written part small and never add a renderer feature there that C++ does not have.
+
 This does not reopen the WebGPU-only decision. A browser fallback is always another WebGPU technique.
 
 ## What we are building
@@ -72,11 +74,12 @@ RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to 
 
 ## One version, one release
 
-**Owner decision · 20 December 2026.** A release is one version, one annotated `v<version>` tag and one release page. The renderer, the web viewer, the source archive, the C++ SDK, its vcpkg port and its Conan recipe all carry that version. Do not add a second version line, tag prefix or release page for a package, a language binding or a tool.
+**Owner decision · 20 December 2026.** A release is one version, one annotated `v<version>` tag and one release page. The renderer, the web viewer, the source archive, the C++ SDK, its vcpkg port, its Conan recipe and, since 23 December 2026, the TypeScript package on npm all carry that version. Do not add a second version line, tag prefix or release page for a package, a language binding or a tool.
 
 - **Three channels on that one line.** A version is an alpha, a beta or stable, as [the release guide](docs/releases.md#channels) defines them: `0.2.0-alpha.3`, then `0.2.0-beta.1`, then `0.2.0`. A channel never gets its own tag prefix, page or package name. Moving up a channel is an owner decision.
 - **Follow the one checklist.** [Maintain a release](docs/releases.md#maintain-a-release) is the only procedure. `node packaging/release.mjs` makes every file from the release commit and [names.mjs](packaging/names.mjs) fixes the tag and file names. Add a new channel to that script and that checklist. Never write a second procedure.
 - **Release only when the owner asks.** Tag the exact tested commit, wait for tag CI and attach every file in one step. Push `main` after the published downloads are verified.
+- **npm gets the file that was tested.** The release page holds the package and [npm.yml](.github/workflows/npm.yml) publishes that same file when the page goes live. Never publish from a tag, a branch or a computer, except [the first version](docs/releases.md#the-first-npm-release).
 - **Test before publishing.** CI installs the SDK archive of every commit with vcpkg and Conan, so keep that job green between releases. Run `node packaging/candidate.mjs` on Windows before the tag exists. The workflow that runs when the release reaches `main` confirms the downloads. It is not the first test.
 - **Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to packaging alone uses the package manager's own revision.
 - **Keep every version checked.** [The release test](website/release.test.mjs) compares each version string, download link and registry entry. Add a new place to it in the same change.
@@ -120,6 +123,7 @@ Run `make start` for the menu, or `./dev list` (`dev.cmd list` on Windows) in a 
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and the affected module guide. Keep the render core usable with GLM alone. Put application-specific logic in an example or host.
 - With every feature or behavior change, update its public guide, example and tests in the same change. Explain how to try it, what to expect, limits and recovery. Follow [Guides have one shape](#guides-have-one-shape). Update the [first steps](website/guides/start.md) and [the map](website/docs.mjs) when entry points change.
+- After a change to a public option or method of `Stage`, `Pipeline` or `Player`, run `node packages/raysynapse/generate.mjs` and `node packages/raysynapse/build.mjs --api`, then `node --test "packages/raysynapse/*.test.mjs"`. A new option reaches TypeScript by itself. The test names a new method that needs a decision in [bindings.mjs](packages/raysynapse/bindings.mjs).
 - Run `make check` for the portable suite and `make site` for the generated guides and flights. See [site development](website/README.md) for tools. Verify changed rendering paths on hardware, including motion. Identify custom shaders and experimental paths. Keep generated art separate from real player captures.
 - Keep the [roadmap](docs/roadmap.md) and [test log](docs/progress.md) in sync. For a renderer algorithm, review primary research and shipped implementations before choosing alternatives. Set the exit as [the bar at what ships](#set-the-bar-at-what-ships) describes, then freeze the [comparison and budgets](docs/qualification.md) before tuning. Deliver a hands-on example, a recovery path and explicit supported settings. Inspect real motion and measure both hardware backends. For a tiered technique measure the enhanced path and its fallback. Preserve failed trials and original thresholds. Every interactive test scene supports backtick to enter free flight and return to the previous camera.
 - Document new dependencies and assets in [NOTICES.md](NOTICES.md). Keep build output under `out/`. Commit only intended, reviewed web media. Never bundle private project content or credentials.

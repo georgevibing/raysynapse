@@ -248,6 +248,65 @@ jobs:
           test -s out/web/player/game.wasm
           test "$(cat .raysynapse/renderer-*/.revision)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
 
+  typescript-package:
+    name: TypeScript package for npm
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Set up pnpm and install the build dependencies
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288
+        with:
+          version: 12.29.0
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install the pinned Emscripten and Slang
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          test "$(git -C "$RUNNER_TEMP/emsdk" rev-parse HEAD)" = 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+          node --input-type=module -e '
+            import { dirname } from "node:path";
+            import { fetchSlang } from "./tools/toolchain.mjs";
+            console.log(dirname(await fetchSlang(process.env, console.error)));' >> "$GITHUB_PATH"
+
+      - name: Fetch the pinned Basis Universal tools
+        run: node engine/assets/basis.mjs --fetch
+
+      - name: Compare the types, the options, the presets and the model importer with the engine
+        run: node --test "packages/raysynapse/*.test.mjs"
+
+      - name: Build the package
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          make npm
+
+      - name: Install it in a new project, compile strictly and bundle
+        run: node packaging/npm.mjs check out/npm/*-npm.tgz
+
+      # Drawing needs a graphics card, which this machine does not have. Download this file to try the commit.
+      - name: Keep the package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: raysynapse-npm
+          path: out/npm/*-npm.tgz
+          retention-days: 7
+
   # Parked: Linux Chromium SwiftShader software WebGPU currently loses the graphics device
   # after 3-7 frames (see docs/roadmap.md#parked-issues). Run manually via workflow_dispatch
   # only so pushes/PRs cannot turn red and cannot report a false pass.

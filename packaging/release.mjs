@@ -3,6 +3,7 @@
 //   node packaging/release.mjs web <viewer build>   Only the web ZIP, to record its SHA-256 in website/viewer.json.
 //   node packaging/release.mjs <viewer build>       All assets and SHA256SUMS.txt in out/release, from a clean checkout.
 // <viewer build> is the folder the WebGPU model viewer was built in. It holds player/ and CMakeCache.txt.
+// The TypeScript package comes from the npm/ folder beside it, which make npm fills with the same BUILD.
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
@@ -76,6 +77,35 @@ export function source(commit) {
   return zip(untar(git("-c", "core.autocrlf=false", "archive", "--format=tar", commit)));
 }
 
+// The licence of everything that a WebAssembly build of the renderer and the Basis Universal transcoder hold.
+// The transcoder's own licence depends on where it came from, so the caller adds it.
+export function licences(build, read) {
+  const cache = readFileSync(join(build, "CMakeCache.txt"), "utf8");
+  const set = name => new RegExp(`^${name}:[^=]*=(.+)$`, "m").exec(cache)?.[1].trim();
+  const toolchain = set("CMAKE_TOOLCHAIN_FILE");
+  if (!toolchain) throw new Error(build + " was not configured with Emscripten.");
+  const emscripten = resolve(dirname(toolchain), "../../.."), port = join(emscripten, "cache/ports/emdawnwebgpu/emdawnwebgpu_pkg");
+  const zstd = read("packaging/web/zstd-license.txt");
+  // The prebuilt Basis Universal transcoder contains Zstandard 1.4.9. This is its licence, byte for byte.
+  if (sha256(zstd) !== "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b")
+    throw new Error("packaging/web/zstd-license.txt is not the Zstandard 1.4.9 licence. Check it out without line-ending conversion.");
+  return [{name: "zstd-license.txt", data: zstd}, ...[
+    ["glm-copying.txt", join(set("FETCHCONTENT_SOURCE_DIR_GLM") || join(build, "_deps/glm-src"), "copying.txt")],
+    ["emscripten-license.txt", join(emscripten, "LICENSE")],
+    ["emdawnwebgpu-webgpu-license.txt", join(port, "webgpu/src/LICENSE")],
+    ["emdawnwebgpu-webgpu-cpp-license.txt", join(port, "webgpu_cpp/LICENSE")],
+    ["musl-copyright.txt", join(emscripten, "system/lib/libc/musl/COPYRIGHT")],
+    ["libcxx-license.txt", join(emscripten, "system/lib/libcxx/LICENSE.TXT")],
+    ["libcxxabi-license.txt", join(emscripten, "system/lib/libcxxabi/LICENSE.TXT")],
+    ["compiler-rt-license.txt", join(emscripten, "system/lib/compiler-rt/LICENSE.TXT")],
+    ["libunwind-license.txt", join(emscripten, "system/lib/libunwind/LICENSE.TXT")],
+    ["llvm-libc-license.txt", join(emscripten, "system/lib/llvm-libc/LICENSE.TXT")],
+  ].map(([name, path]) => {
+    if (!existsSync(path)) throw new Error("A licence text the archive must carry is missing: " + path);
+    return {name, data: readFileSync(path)};
+  })];
+}
+
 // The WebGPU model viewer with the local server, the notices and the licence of everything built into it.
 export function web(build, version, read) {
   const player = join(build, "player");
@@ -111,34 +141,10 @@ export function web(build, version, read) {
     "                 emdawnwebgpu, runtime libraries, Basis Universal",
     "                 and Zstandard", "",
   ].join("\n"));
-  const cache = readFileSync(join(build, "CMakeCache.txt"), "utf8");
-  const set = name => new RegExp(`^${name}:[^=]*=(.+)$`, "m").exec(cache)?.[1].trim();
-  const toolchain = set("CMAKE_TOOLCHAIN_FILE");
-  if (!toolchain) throw new Error(build + " was not configured with Emscripten.");
-  const emscripten = resolve(dirname(toolchain), "../../.."), port = join(emscripten, "cache/ports/emdawnwebgpu/emdawnwebgpu_pkg");
   const basis = ["renderer", "engine"].map(name => join(build, name, "device/basis-v1_50_0_2/LICENSE")).find(existsSync);
   if (!basis) throw new Error("The viewer in " + build + " was built without the Basis Universal transcoder.");
-  const zstd = read("packaging/web/zstd-license.txt");
-  // The prebuilt Basis Universal transcoder contains Zstandard 1.4.9. This is its licence, byte for byte.
-  if (sha256(zstd) !== "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b")
-    throw new Error("packaging/web/zstd-license.txt is not the Zstandard 1.4.9 licence. Check it out without line-ending conversion.");
-  add("licenses/zstd-license.txt", zstd);
-  for (const [name, path] of [
-    ["glm-copying.txt", join(set("FETCHCONTENT_SOURCE_DIR_GLM") || join(build, "_deps/glm-src"), "copying.txt")],
-    ["emscripten-license.txt", join(emscripten, "LICENSE")],
-    ["emdawnwebgpu-webgpu-license.txt", join(port, "webgpu/src/LICENSE")],
-    ["emdawnwebgpu-webgpu-cpp-license.txt", join(port, "webgpu_cpp/LICENSE")],
-    ["musl-copyright.txt", join(emscripten, "system/lib/libc/musl/COPYRIGHT")],
-    ["libcxx-license.txt", join(emscripten, "system/lib/libcxx/LICENSE.TXT")],
-    ["libcxxabi-license.txt", join(emscripten, "system/lib/libcxxabi/LICENSE.TXT")],
-    ["compiler-rt-license.txt", join(emscripten, "system/lib/compiler-rt/LICENSE.TXT")],
-    ["libunwind-license.txt", join(emscripten, "system/lib/libunwind/LICENSE.TXT")],
-    ["llvm-libc-license.txt", join(emscripten, "system/lib/llvm-libc/LICENSE.TXT")],
-    ["basis-universal-license.txt", basis],
-  ]) {
-    if (!existsSync(path)) throw new Error("A licence text the web archive must carry is missing: " + path);
-    add("licenses/" + name, readFileSync(path));
-  }
+  add("licenses/basis-universal-license.txt", readFileSync(basis));
+  for (const {name, data} of licences(build, read)) add("licenses/" + name, data);
   return zip(files);
 }
 
@@ -202,6 +208,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     if (port !== version) throw new Error(`The vcpkg port is ${port} and the release is ${version}. One release carries one version.`);
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
+    // Assembled again from this commit, around the WebAssembly module that make npm compiled.
+    const beside = join(dirname(build), "npm");
+    execFileSync(process.execPath, [join(root, "packages/raysynapse/build.mjs"), "--native", join(beside, "native"), "--out", beside], {cwd: root, stdio: ["ignore", "ignore", "inherit"]});
+    writeFileSync(join(out, name.npm), readFileSync(join(beside, name.npm)));
     const viewer = JSON.parse(read("website/viewer.json")), archive = web(build, version, read);
     if (viewer.version !== version || viewer.sha256 !== sha256(archive))
       throw new Error("website/viewer.json does not record this web archive. Its SHA-256 is " + sha256(archive) + ".");
@@ -209,7 +219,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     writeFileSync(join(out, name.source), source(commit));
     for (const script of ["archive.mjs", "examples.mjs"])
       execFileSync(process.execPath, [join(root, "packaging", script)], {cwd: root, stdio: "ignore"});
-    const sums = [name.sdk, name.source, name.vcpkg, name.web].map(file => sha256(readFileSync(join(out, file))) + "  " + file).join("\n") + "\n";
+    const sums = [name.npm, name.sdk, name.source, name.vcpkg, name.web].map(file => sha256(readFileSync(join(out, file))) + "  " + file).join("\n") + "\n";
     writeFileSync(join(out, name.sums), sums);
     console.log(`Release ${name.tag} from ${commit}\nChannel ${channel(version)}: publish it ${name.prerelease ? "as a prerelease" : "as the latest release"}.\n${sums}`);
   }

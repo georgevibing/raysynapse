@@ -2,7 +2,7 @@
 
 Choose RaySynapse if you want to own a C++ game loop and ship the same scene, shaders and gameplay to Windows and a WebGPU browser. The starter handles the window, player controls, live saves and packaging. You can also link individual modules. Try the [unchanged starter](../examples/starter/README.md) before committing to a renderer.
 
-Choose a full engine if your team needs a visual game editor, physics, audio or console tooling. For an existing JavaScript application, a browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
+Choose a full engine if your team needs a visual game editor, physics, audio or console tooling. For an existing JavaScript application, the [npm package](typescript.md) or another browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
 
 ## Compare the work you will own
 
@@ -11,7 +11,7 @@ External documentation checked 20 December 2026. Each link points to the relevan
 | Decision | RaySynapse | Godot | three.js | bgfx |
 |---|---|---|---|---|
 | Platforms | [Windows D3D12 and WebGPU](devices.md) | [Desktop, mobile and web exports](https://docs.godotengine.org/en/stable/tutorials/export/index.html) | [Browser rendering](https://threejs.org/docs/pages/WebGPURenderer.html) | [Desktop, mobile, consoles and Wasm](https://bkaradzic.github.io/bgfx/overview.html) |
-| Code | [C++23 and Slang](build.md) | [GDScript and C# among the choices](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [JavaScript](https://github.com/mrdoob/three.js) | [C and C++ API](https://bkaradzic.github.io/bgfx/overview.html) |
+| Code | [C++23 and Slang](build.md), or [TypeScript](typescript.md) in the browser | [GDScript and C# among the choices](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [JavaScript](https://github.com/mrdoob/three.js) | [C and C++ API](https://bkaradzic.github.io/bgfx/overview.html) |
 | Editing | [Blender plus live saves](levels.md), no GUI game editor | [Integrated editor](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [Browser scene editor](https://threejs.org/editor/) | [Bring your own framework](https://bkaradzic.github.io/bgfx/overview.html) |
 | Assets | [glTF to game packs](import-support.md) | [glTF and Blender scene import](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html) | [glTF loader](https://threejs.org/docs/pages/GLTFLoader.html) | [Geometry and shader compilers](https://bkaradzic.github.io/bgfx/tools.html) |
 | Light | [Cascades, exposure, optional screen effects](features.md) | [Multiple global illumination methods](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [Metallic and roughness material](https://threejs.org/docs/pages/MeshStandardMaterial.html) | [Shadow map examples](https://bkaradzic.github.io/bgfx/examples.html) |

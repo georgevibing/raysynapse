@@ -42,7 +42,7 @@ endif
 
 test: ## Run the tool, example and release Node tests. No compiler or GPU
 	node --test examples/installed/preflight.test.mjs examples/light-room/room.test.mjs
-	node tools/run-tests.mjs "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/orbit/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
+	node tools/run-tests.mjs "tools/*.test.mjs" "tools/launcher/*.test.mjs" "examples/starter/*.test.mjs" "packages/create-raysynapse/*.test.mjs" "packages/raysynapse/*.test.mjs" "examples/game/input.test.mjs" "examples/game/measure/*.test.mjs" "examples/particle-lab/*.test.mjs" "examples/model-viewer/*.test.mjs" "examples/night-line/*.test.mjs" "examples/orbit/*.test.mjs" "examples/last-coal/review/*.test.mjs" "examples/last-coal/surfaces/*.test.mjs" "examples/model-viewer/metrics/*.test.mjs" "examples/model-viewer/finish-probe/*.test.mjs"
 	node tools/run-tests.mjs website/release.test.mjs website/llms.test.mjs
 
 lint: ## Check scripts and documentation links
@@ -163,6 +163,13 @@ viewer-web: ## Build the Emscripten WebGPU model viewer into out/viewer-web/play
 
 starter-web: ## Build the unchanged starter template for WebGPU, as the site hosts it
 	$(call build,starter-web,examples/starter/template,"-DRAYSYNAPSE_ROOT:PATH=$(abspath .)",emcmake)
+
+npm: ## Build the TypeScript package for npm as out/npm/raysynapse-<version>-npm.tgz
+	$(call build,npm/native,packages/raysynapse/native,,emcmake)
+	node packages/raysynapse/build.mjs --native "$(BUILD)/npm/native" --out "$(BUILD)/npm"
+
+typescript-web: npm ## Build the TypeScript example with that package
+	node examples/typescript/build.mjs --package "$(BUILD)/npm/package" --out "$(BUILD)/typescript/player"
 
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)

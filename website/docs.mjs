@@ -14,6 +14,7 @@ const sources = [
   ["Start", "", "start", "Get started", "website/guides/start.md", "What RaySynapse is and the three commands that start a game."],
   ["Start", "", "starter", "Make a game", "examples/starter/README.md", "Create a project, play it, change it and share it."],
   ["Start", "", "agents", "Build with an AI agent", "docs/agents.md", "Let an agent build, run, check and fix the game."],
+  ["Start", "", "typescript", "Use it from TypeScript", "docs/typescript.md", "Draw in the browser from TypeScript or JavaScript."],
   ["Start", "", "fit", "Is it right for your game?", "docs/fit.md", "What it does well, what it leaves to you and its limits."],
   ["Start", "", "game-api", "Choose a rendering path", "docs/game-api.md", "Four ways to call the renderer and what happens each frame."],
   ["Start", "Add it to your engine", "distribution", "Install with vcpkg or Conan", "docs/distribution.md", "Add the C++ library to a project you already have."],
@@ -83,6 +84,7 @@ const sources = [
   ["Features", "Game kit", "pipeline-cache", "Faster starts on Windows", "docs/pipeline-cache.md", "Cache compiled pipelines between runs."],
 
   ["Reference", "", "api", "API reference", "docs/api/index.md", "Every public type and function, made from the headers."],
+  ["Reference", "", "typescript-api", "TypeScript API", "docs/typescript-api.md", "Every type and option of the npm package."],
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
@@ -110,6 +112,7 @@ const sources = [
   ["Examples", "Games", "station-finishes", "Dress the station", "examples/game/surfaces.md", "The station's materials."],
   ["Examples", "Games", "orbit", "Tidal Relay source", "examples/orbit/README.md", "A top-down arcade game."],
   ["Examples", "Games", "district", "District", "examples/district/README.md", "Many features working together in one level."],
+  ["Examples", "Games", "typescript-example", "TypeScript example", "examples/typescript/README.md", "The robot in a small game written in TypeScript."],
   ["Examples", "Games", "crossing", "Signal Crossing", "examples/stage-check/README.md", "Spawn, move and recover models."],
   ["Examples", "Games", "relay", "Relay", "examples/relay/README.md", "A small game on the stock pipeline."],
   ["Examples", "Games", "night-line", "Night Line", "examples/night-line/README.md", "A station made in Blender."],

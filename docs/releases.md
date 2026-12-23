@@ -1,6 +1,6 @@
 # Versions, stability and checksums
 
-One version covers the renderer, the web viewer and the C++ SDK. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md).
+One version covers the renderer, the web viewer, the C++ SDK and the TypeScript package. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md). For npm see [Use it from TypeScript](typescript.md).
 
 [Download v0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
@@ -18,9 +18,10 @@ A release page holds these files. The version in every name is the version of th
 | `raysynapse-<version>-source.zip` | Build the renderer, the examples and a game without Git |
 | `raysynapse-<version>-sdk.tar.gz` | [Install the C++ library](distribution.md) with CMake or Conan. The vcpkg port downloads it |
 | `raysynapse-<version>-vcpkg.zip` | Start from two ready-to-build vcpkg projects with exact pins |
+| `raysynapse-<version>-npm.tgz` | [Draw from TypeScript](typescript.md) in the browser. `npm install raysynapse` gets the same file |
 | `SHA256SUMS.txt` | [Check a download](#check-a-download) |
 
-Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only.
+Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only. The npm file starts with the release after alpha 7.
 
 ```sh
 git clone --branch v0.1.0-alpha.7 --depth 1 https://github.com/georgevibing/raysynapse.git
@@ -93,7 +94,7 @@ On Linux use `sha256sum --check --ignore-missing SHA256SUMS.txt`, which checks t
 
 ## Maintain a release
 
-**One release is one version, one annotated `v<version>` tag and one release page.** The renderer, the viewer, the source archive, the C++ SDK, its vcpkg port and its Conan recipe all carry that version. [names.mjs](../packaging/names.mjs) fixes the tag and file names. [The release test](../website/release.test.mjs) fails when a version, link or registry entry disagrees. This is the only release procedure. Extend it for a new package or language. Do not start a second one.
+**One release is one version, one annotated `v<version>` tag and one release page.** The renderer, the viewer, the source archive, the C++ SDK, its vcpkg port, its Conan recipe and the TypeScript package all carry that version. [names.mjs](../packaging/names.mjs) fixes the tag and file names. [The release test](../website/release.test.mjs) fails when a version, link or registry entry disagrees. This is the only release procedure. Extend it for a new package or language. Do not start a second one.
 
 Release only when the owner asks. Work on a local branch named `release/<version>` from a commit of `main` with green CI. Push nothing until step 7.
 
@@ -101,15 +102,28 @@ Release only when the owner asks. Work on a local branch named `release/<version
 2. **Build the viewer once.** Fetch the Basis Universal tools with `node engine/assets/basis.mjs --fetch`, or set `RAYSYNAPSE_BASIS_DIR` to them, so the viewer can decode KTX2. Use a clean folder, for example `make viewer-web BUILD=out/candidate`. Run `node packaging/release.mjs web out/candidate/viewer-web`. Record the version and the printed SHA-256 in [viewer.json](../website/viewer.json). Every later step uses this build.
 3. **Register the SDK.** Stage all changes. Run `node packaging/archive.mjs --index` and write the printed SHA-512 into the [portfile](../ports/raysynapse/portfile.cmake). Commit. vcpkg reads the committed port, so only now run `vcpkg x-add-version raysynapse --x-builtin-ports-root=./ports --x-builtin-registry-versions-dir=./versions`. It adds the new version above the earlier entries, which stay as they are. Stage the two version files and amend the commit. Then set the registry `baseline` in the [install guide](distribution.md) to that commit and commit again. A commit cannot name itself, so a release is these two commits and the tag goes on the second. The SDK archive holds no guides, so its hash still holds.
 4. **Check the commit.** Run `make check`, `make portable`, `make site`, `pnpm lint`, `node --test tools/boundary.test.mjs` and `cmake -P packaging/test.cmake`. Run kit-check on Direct3D 12 with `--debug` and in Chromium WebGPU. A change after this point means a new commit and these checks again.
-5. **Make the files.** Run `node packaging/release.mjs out/candidate/viewer-web`. It writes the four archives and `SHA256SUMS.txt` to `out/release` from the commit. It stops on uncommitted changes, a viewer hash that [viewer.json](../website/viewer.json) does not record, a port that names another archive or a registry that points at another port.
+5. **Make the files.** Run `make npm BUILD=out/candidate`, which compiles the TypeScript package from the commit. Then run `node packaging/release.mjs out/candidate/viewer-web`. It writes the five archives and `SHA256SUMS.txt` to `out/release` from the commit. It stops on uncommitted changes, a viewer hash that [viewer.json](../website/viewer.json) does not record, a port that names another archive or a registry that points at another port.
 6. **Test the files before anyone can download them.**
    - Source: extract it outside the checkout and build the portable suite. `tools/revision.txt` holds the commit.
    - Web: extract it, run its own `serve.mjs` and open it in hardware Chromium. Drop a model. Check the page without WebGPU explains itself before the download.
+   - TypeScript: run `node packaging/npm.mjs check out/release/raysynapse-<version>-npm.tgz`. It installs the file in a new project, compiles strictly and bundles. Build the [example](../examples/typescript/README.md) with that file and play it in hardware Chromium and Safari.
    - Packages: run `node packaging/candidate.mjs` on Windows in an x64 developer shell with Ninja, Conan 2 and `VCPKG_ROOT` set to a vcpkg at the built-in baseline of the [install guide](distribution.md#start-with-vcpkg). It installs the port from the archive with vcpkg and builds the first frame against it. It does the same with the `device` feature and draws one frame on the GPU. With an empty Conan cache it creates the package with and without the device and builds the project of the [Conan guide](../packaging/conan/README.md) as written. Each step leaves a log in `out/package-test`. Every line must say `ok`.
    - On Linux, CI makes the SDK archive from every commit and installs it with vcpkg and Conan. The run on the tag in step 7 is that test for the release commit. It does not replace the Windows run above.
    - List every archive. Remove private assets, build output and local paths at the source, then start again from step 3.
-7. **Tag and publish.** Push the branch as `release/<version>` and run `gh workflow run ci.yml --ref release/<version>`. On Linux it rebuilds the SDK archive, which must match the hash in the port byte for byte, and checks the registry. Fix a failure in a new commit and repeat from step 3. When it is green, create the annotated tag `v<version>` on that commit and push the tag. Wait for tag CI. Create the release with all five files in one step, as a prerelease for an alpha or a beta. A tag without a release is still a candidate: if its CI fails, delete it, fix and tag the new commit. Once the release is published the tag never moves.
-8. **Verify the published files.** Download every file and check it against `SHA256SUMS.txt`.
+7. **Tag and publish.** Push the branch as `release/<version>` and run `gh workflow run ci.yml --ref release/<version>`. On Linux it rebuilds the SDK archive, which must match the hash in the port byte for byte, and checks the registry. Fix a failure in a new commit and repeat from step 3. When it is green, create the annotated tag `v<version>` on that commit and push the tag. Wait for tag CI. Create the release with all six files in one step, as a prerelease for an alpha or a beta. Publishing the page starts the *npm package* workflow, which checks the hash and publishes that same file to npm. A tag without a release is still a candidate: if its CI fails, delete it, fix and tag the new commit. Once the release is published the tag never moves.
+8. **Verify the published files.** Download every file and check it against `SHA256SUMS.txt`. Wait for the *npm package* workflow. It installs the version from npm in a new project. Run it again with the tag if npm did not answer.
 9. **Point `main` at the release.** Add the result to the [test log](progress.md). Commit, merge the latest `main` and push. The site build downloads the published web archive, so `main` cannot go first. vcpkg reads the list of versions from `main`, so the public registry serves the release from this push on. The push starts the *C++ package downloads* workflow, which installs from the public registry and builds the Conan recipe from the published files. Wait for it. Check Pages and the hosted viewer.
+
+### The first npm release
+
+npm lets only a person publish a package that does not exist yet, and shows the e-mail address of that account to everybody. Do this once, by the owner:
+
+1. Create the release as above. The *npm package* workflow ends with a warning that the package is not there yet.
+2. In the folder with the downloaded files run `npm login`, then `npm publish raysynapse-<version>-npm.tgz --access public --tag latest` and approve it with the second factor.
+3. Run the workflow again with the tag. It compares the bytes and installs the version.
+4. Take the note about npm out of the [guide](typescript.md) and update the [tracker](distribution.md#distribution-tracker).
+5. On the day of the next release, before its page goes live, run `npm trust github raysynapse --file npm.yml --repo georgevibing/raysynapse --allow-publish` with npm 11.15 or newer. npm drops this trust when nothing is published within two days. From then on the workflow publishes every release and no token is stored.
+
+`npm install raysynapse` installs the tag `latest`. Until there is a stable version that is the newest alpha or beta. Afterwards those get the tags `alpha` and `beta`. [names.mjs](../packaging/names.mjs) decides it.
 
 **Published means frozen.** Never replace a file, move a tag or change a published registry entry. Ship a correction as a new version. A fix to the vcpkg port alone keeps the version, raises `port-version` and adds a registry entry.

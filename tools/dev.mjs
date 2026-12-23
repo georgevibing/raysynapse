@@ -135,6 +135,14 @@ export const TARGETS = Object.freeze({
     native: {make: "relay", exe: "out/relay/player/relay.exe", prepared: INSTRUMENTS, tools: ["ctest"], noArguments: true},
     web: {make: "relay-web", player: "out/relay-web/player", server: "relay", prepared: INSTRUMENTS},
   },
+  typescript: {
+    title: "TypeScript",
+    summary: "The robot in a small game written in TypeScript with the npm package of this checkout",
+    aliases: ["ts", "npm"],
+    guide: "examples/typescript/README.md",
+    web: {make: "typescript-web", player: "out/typescript/player", server: "site"},
+    nativeHint: "The TypeScript package draws in browsers. For Windows start from the C++ starter with ./dev new.",
+  },
 });
 
 const COMMANDS = ["start", "new", "list", "doctor", "help"];

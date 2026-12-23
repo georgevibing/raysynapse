@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+// Assemble the npm package from the compiled module and the TypeScript source.
+//   node packages/raysynapse/build.mjs [--native out/npm/native] [--out out/npm] [--no-pack]
+//   node packages/raysynapse/build.mjs --api      Write api.d.ts, which shows every change of the API in review, and docs/typescript-api.md
+// `make npm` compiles the module first. The result is out/npm/package, the folder that npm would
+// install, and out/npm/raysynapse-<version>-npm.tgz, the file that a release publishes unchanged.
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { defaultBasisCacheDir } from '../../engine/assets/basis.mjs';
+import { names } from '../../packaging/names.mjs';
+import { licences } from '../../packaging/release.mjs';
+import { generate } from './generate.mjs';
+import { bundleImporter } from './importer/bundle.mjs';
+
+const here = import.meta.dirname, root = resolve(here, '../..');
+export const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+
+export function manifest() {
+  const { private: _, devDependencies: __, scripts: ___, ...own } = JSON.parse(readFileSync(join(here, 'package.json'), 'utf8'));
+  return { ...own, version };
+}
+
+const run = (command, args, options = {}) => {
+  const done = spawnSync(command, args, { cwd: root, encoding: 'utf8', ...options });
+  if (done.error || done.status !== 0) throw Error(`${command} ${args[0] ?? ''} failed\n${done.error?.message ?? done.stdout + done.stderr}`);
+  return done.stdout;
+};
+
+export const compile = (dist) => run(process.execPath, [join(root, 'node_modules/typescript/lib/tsc.js'), '-p', here, '--outDir', dist]);
+
+/** The type files that index.d.ts leads to. */
+export function publicTypes(dist) {
+  const reached = [], reach = (file) => {
+    if (reached.includes(file)) return;
+    reached.push(file);
+    const text = readFileSync(join(dist, file), 'utf8');
+    // Device in types.d.ts asks for the type and does without it.
+    const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/export type Device =[\s\S]*?: unknown;/, '');
+    if (/\bGPU[A-Z]\w+\b/.test(code)) throw Error(`${file} names a WebGPU type. TypeScript before version 6 does not know those`);
+    for (const [, other] of text.matchAll(/(?:from|import\()\s*['"]\.\/([\w.-]+)\.js['"]/g)) reach(other + '.d.ts');
+  };
+  reach('index.d.ts');
+  return reached;
+}
+
+/** Every public type in one text, for api.d.ts. The options are in src/options.gen.ts already. */
+export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
+  ...publicTypes(dist).filter((file) => file !== 'options.gen.d.ts').sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
+
+/** The licence of everything in the package: the WebAssembly module, and the npm packages that the importer bundle holds. */
+function writeLicences(folder, native, { outputs }) {
+  const files = new Map(licences(native, (file) => readFileSync(join(root, file))).map(({ name, data }) => [name, data]));
+  const apache = readFileSync(join(defaultBasisCacheDir(), 'LICENSE'));
+  files.set('basis-universal-license.txt', apache);
+  const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
+  for (const file of new Set(used)) {
+    const [, at, name] = file.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//) ?? [];
+    const target = name && name.replace('@', '').replace('/', '-') + '-license.txt';
+    if (!name || files.has(target)) continue;
+    const own = readdirSync(resolve(root, at)).find((entry) => /^licen[cs]e/i.test(entry)), { license } = JSON.parse(readFileSync(resolve(root, at, 'package.json'), 'utf8'));
+    if (own) files.set(target, readFileSync(resolve(root, at, own)));
+    else if (license === 'Apache-2.0') files.set(target, Buffer.concat([Buffer.from(`${name} is under the Apache License 2.0.\n\n`), apache]));
+    else throw Error(`${name} has no licence file. Add its licence text before it can be in the package`);
+  }
+  mkdirSync(folder, { recursive: true });
+  for (const [name, data] of files) writeFileSync(join(folder, name), data);
+}
+
+/** The same types as a page for the site. */
+export function apiPage(dist) {
+  const text = (file) => readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace(/^export (?:type )?[{*][^;]*;\n/gm, '').replace(/^ +#private;\n/gm, '').replace(/^ +private constructor\(\);\n/gm, '').trim();
+  const parts = [
+    ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Camera', 'camera.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'],
+    ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
+  ];
+  const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));
+  if (missing.length) throw Error(`Give ${missing} a title in apiPage, packages/raysynapse/build.mjs`);
+  return ['# TypeScript API', '<!-- Generated by node packages/raysynapse/build.mjs --api. Do not edit. -->',
+    'Every type of the [`raysynapse` package](typescript.md), as your editor shows it. The options come from the C++ headers with their comments, so a name like `Quality::lobes` in a comment is `lobes` of `Quality` here.',
+    ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
+}
+
+export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
+  const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');
+  for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders/base.json'])
+    if (!existsSync(join(built, file))) throw Error(`${join(built, file)} is missing. Run make npm, which compiles it first`);
+  for (const [file, text] of Object.entries(generate()))
+    if (readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n') !== text) throw Error(`${file} is old. Run node packages/raysynapse/generate.mjs, review the change and compile again`);
+
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(dist, { recursive: true });
+  compile(dist);
+  const bundled = await bundleImporter(dist);
+  for (const file of ['raysynapse.d.ts', 'device-support.d.ts', 'gltf.d.ts']) cpSync(join(here, 'src', file), join(dist, file));
+  cpSync(join(root, 'examples/starter/template/host/web/support.js'), join(dist, 'device-support.js'));
+  for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
+  for (const file of ['README.md', 'NOTICES.md']) cpSync(join(here, file), join(folder, file));
+  cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'));
+  writeLicences(join(folder, 'licenses'), native, bundled);
+  writeFileSync(join(folder, 'package.json'), JSON.stringify(manifest(), null, 2) + '\n');
+
+  // Ship the types that a caller can reach, and no others.
+  const reached = publicTypes(dist);
+  for (const file of readdirSync(dist)) if (file.endsWith('.d.ts') && !reached.includes(file)) rmSync(join(dist, file));
+
+  // Every shader group that the script can ask for is there, and no other.
+  const asked = [...readFileSync(join(dist, 'shaders.js'), 'utf8').matchAll(/'\.\/shaders\/([\w-]+\.json)'/g)].map((m) => m[1]).sort();
+  const shipped = readdirSync(join(dist, 'shaders')).sort();
+  if (String(asked) !== String(shipped)) throw Error(`src/shaders.ts asks for ${asked}\nbut native/CMakeLists.txt makes ${shipped}`);
+  if (!pack) return { folder };
+  // npm is a script on Windows, so it runs through the shell. The command has no outside text.
+  const [made] = JSON.parse(run('npm pack --json --ignore-scripts --pack-destination ..', [], { cwd: folder, shell: true }));
+  const archive = join(out, names(version).npm);
+  rmSync(archive, { force: true });
+  renameSync(join(out, made.filename), archive);
+  return { folder, archive, size: made.size, unpacked: made.unpackedSize, files: made.files.map((file) => file.path) };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const { values } = parseArgs({ options: { native: { type: 'string' }, out: { type: 'string' }, 'no-pack': { type: 'boolean' }, api: { type: 'boolean' } } });
+    if (values.api) {
+      const dist = mkdtempSync(join(tmpdir(), 'raysynapse-api-'));
+      try {
+        compile(dist);
+        writeFileSync(join(here, 'api.d.ts'), api(dist));
+        writeFileSync(join(root, 'docs/typescript-api.md'), apiPage(dist));
+      } finally {
+        rmSync(dist, { recursive: true, force: true });
+      }
+      console.log('Wrote packages/raysynapse/api.d.ts and docs/typescript-api.md');
+      process.exit();
+    }
+    const made = await assemble({ ...(values.native && { native: resolve(values.native) }), ...(values.out && { out: resolve(values.out) }), pack: !values['no-pack'] });
+    console.log(made.archive ? `${made.archive}\n${made.files.length} files, ${(made.size / 1e6).toFixed(2)} MB packed, ${(made.unpacked / 1e6).toFixed(1)} MB unpacked` : made.folder);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

@@ -16,8 +16,16 @@ export function names(version) {
     source: `raysynapse-${version}-source.zip`,
     sdk: `raysynapse-${version}-sdk.tar.gz`,
     vcpkg: `raysynapse-${version}-vcpkg.zip`,
+    npm: `raysynapse-${version}-npm.tgz`,
     sums: "SHA256SUMS.txt",
     // GitHub marks alpha and beta as prereleases. A stable release becomes the latest.
     prerelease: channel(version) !== "stable",
   };
+}
+
+// The npm tag of a version. npm i raysynapse installs the tag latest. Until there is a stable version
+// that is the newest alpha or beta. Afterwards those get a tag of their own and latest stays stable.
+export function npmTag(version, latest) {
+  const kind = channel(version);
+  return kind === "stable" || !latest || channel(latest) !== "stable" ? "latest" : kind;
 }

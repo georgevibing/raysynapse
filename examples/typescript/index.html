@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<title>RaySynapse in TypeScript</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #keys { position: fixed; left: 20px; bottom: 16px; margin: 0; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #message { position: fixed; inset: 0; padding: 12vh 24px; background: #000; }
+  #message > * { max-width: 36em; margin: 0 auto 0.6em; }
+</style>
+<canvas tabindex="0" aria-label="The game"></canvas>
+<p id="keys">WASD walk · Space copy · click to light · F fog · 1 2 3 quality · ` fly</p>
+<div id="message" role="alert" hidden></div>
+<script type="module" src="./main.ts"></script>
+</html>

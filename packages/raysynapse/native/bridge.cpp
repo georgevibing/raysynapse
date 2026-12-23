@@ -1,0 +1,655 @@
+// The renderer as the npm package calls it. The TypeScript in ../src owns the public API, checks
+// its inputs and turns a C++ exception into an Error. One module instance serves one renderer.
+//
+// Options live here, in the structs of the engine. TypeScript reads and writes them in place with
+// the layout in options.gen.hpp. A handle crosses as one double: slot + version * 2^32.
+
+#include "options.gen.hpp"
+
+#include <engine/device/pipeline.hpp>
+#include <engine/device/raster-options.hpp>
+#include <engine/materials/environment.hpp>
+#include <engine/materials/sky.hpp>
+#include <engine/render/mesh.hpp>
+#include <engine/render/primitives.hpp>
+#include <engine/stage/stage.hpp>
+
+#include <emscripten/bind.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace emscripten;
+using namespace engine;
+using Address = std::uintptr_t; // Into the module's heap.
+
+constexpr const char* shaderFolder = "/shaders";
+
+template <class T> std::span<const T> view(Address data, std::size_t count) {
+    return {reinterpret_cast<const T*>(data), count};
+}
+template <class T> Address address(const T& value) { return reinterpret_cast<Address>(&value); }
+
+template <class Handle> double pack(const Handle& handle) {
+    return double(handle.slot) + double(handle.version) * 4294967296.;
+}
+
+void writeShader(const std::string& name, const std::string& text) {
+    std::filesystem::create_directories(shaderFolder);
+    std::ofstream out(std::filesystem::path(shaderFolder) / name, std::ios::binary);
+    if (!out.write(text.data(), std::streamsize(text.size())))
+        throw std::runtime_error("Cannot store the shader " + name);
+}
+std::string readString(Address text) { return *reinterpret_cast<const std::string*>(text); }
+void writeString(Address text, const std::string& value) { *reinterpret_cast<std::string*>(text) = value; }
+Address defaultsOf(unsigned index) { return reinterpret_cast<Address>(package::defaults(index)); }
+Address layoutTable() { return address(package::layout); }
+unsigned layoutSize() { return unsigned(std::size(package::layout)); }
+
+// Placements that changed since the last frame. src/native.ts writes this layout.
+struct Move {
+    double object;
+    std::uint32_t teleport;
+    float position[3], rotation[4], scale[3];
+};
+static_assert(sizeof(Move) == 56 && offsetof(Move, position) == 12 && offsetof(Move, scale) == 40);
+static_assert(sizeof(render::Perspective) == 56 && offsetof(render::Perspective, orthoHeight) == 52);
+struct Found {
+    double object;
+    std::uint32_t part;
+    float distance, position[3], normal[3], uv[2];
+};
+static_assert(sizeof(Found) == 48);
+
+// A full mip chain of 8-bit RGBA. Colours average in linear light and normals stay unit length.
+render::Texture picture(std::string name, unsigned width, unsigned height, Address pixels, stage::Map map) {
+    if (!width || !height || width > 16384 || height > 16384)
+        throw std::invalid_argument("An image needs 1 to 16384 pixels on each side");
+    render::Texture out{std::move(name), width, height, 1, map == stage::Map::colour ? render::Format::srgb8 : render::Format::rgba8, {}};
+    const auto source = view<std::uint8_t>(pixels, std::size_t(width) * height * 4);
+    out.bytes.assign(source.begin(), source.end());
+    static const auto linear = [] {
+        std::array<float, 256> table{};
+        for (unsigned i = 0; i < 256; ++i) {
+            const float c = float(i) / 255;
+            table[i] = c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
+        }
+        return table;
+    }();
+    const auto byte = [](float x) { return std::uint8_t(std::clamp(x, 0.f, 1.f) * 255 + .5f); };
+    std::size_t from = 0;
+    while (width > 1 || height > 1) {
+        const unsigned w = std::max(1u, width / 2), h = std::max(1u, height / 2);
+        const auto to = out.bytes.size();
+        out.bytes.resize(to + std::size_t(w) * h * 4);
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) {
+                glm::vec4 sum(0);
+                for (unsigned k = 0; k < 4; ++k) {
+                    const auto* p = &out.bytes[from + (std::size_t(std::min(y * 2 + k / 2, height - 1)) * width +
+                                                       std::min(x * 2 + k % 2, width - 1)) * 4];
+                    sum += map == stage::Map::colour ? glm::vec4(linear[p[0]], linear[p[1]], linear[p[2]], p[3] / 255.f)
+                                                     : glm::vec4(p[0], p[1], p[2], p[3]) / 255.f;
+                }
+                sum /= 4.f;
+                if (map == stage::Map::normal) {
+                    const auto n = glm::vec3(sum) * 2.f - 1.f;
+                    if (const float length = glm::length(n); length > 1e-4f)
+                        sum = glm::vec4(n / length * .5f + .5f, sum.w);
+                }
+                if (map == stage::Map::colour)
+                    for (int c = 0; c < 3; ++c)
+                        sum[c] = sum[c] <= .0031308f ? sum[c] * 12.92f : 1.055f * std::pow(sum[c], 1 / 2.4f) - .055f;
+                for (int c = 0; c < 4; ++c)
+                    out.bytes[to + (std::size_t(y) * w + x) * 4 + std::size_t(c)] = byte(sum[c]);
+            }
+        from = to;
+        width = w;
+        height = h;
+        ++out.levels;
+    }
+    return out;
+}
+
+class Renderer {
+    using Option = gpu::detail::Option;
+
+  public:
+    explicit Renderer(bool gpuAnimation) : stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
+
+    // Where an option struct is. The address of a light or a material changes when others arrive.
+    Address root(const std::string& name) {
+        if (name == "quality")
+            return address(quality);
+        if (name == "effects")
+            return address(effects);
+        if (name == "lighting")
+            return address(lighting);
+        if (name == "view")
+            return address(input);
+        if (name == "output")
+            return address(output);
+        if (name == "bodyShade")
+            return address(shade);
+        if (name == "lightGrid")
+            return address(lightGrid);
+        if (name == "budget")
+            return address(budget);
+        if (name == "camera")
+            return address(input.camera);
+        if (name == "draft")
+            return address(draft);
+        throw std::invalid_argument("No option struct is called " + name);
+    }
+    void useBudget() { stage.budget(budget); }
+    void clearDraft(const std::string& name) { draft = {.name = name}; }
+
+    // Pipelines. prepare() makes one from the current quality while the active one keeps drawing.
+    // adopt() swaps them when preparing() is zero.
+    void prepare(const std::string& canvas, unsigned width, unsigned height, bool uncompressed) {
+        next.reset();
+        gpu::Config config{.width = width, .height = height, .shaderDirectory = shaderFolder};
+        config.canvas = canvas;
+        config.forceUncompressedTextures = uncompressed;
+        auto q = quality;
+        q.photometric = true;
+        q.environment = light ? &*light : nullptr;
+        q.sky = background ? &*background : nullptr;
+        q.skinning = stage.skinning();
+        q.reflectionPlanes = planes;
+        next = std::make_unique<gpu::Pipeline>(stage.scene(), config, q);
+        gpu::detail::resolveCascades(q);
+        nextOptions = gpu::detail::rasterOptions(q);
+    }
+    unsigned preparing() const { return next ? next->compiling() : 0; }
+    unsigned compiling() const { return active ? active->compiling() : 0; }
+    bool started() const { return bool(active); }
+    void cancel() { next.reset(); }
+    void adopt() {
+        if (!next)
+            throw std::logic_error("Prepare a pipeline first");
+        active = std::move(next);
+        options = nextOptions;
+        lightsChanged = surfacesChanged = true;
+        sentOutput = {};
+        shaded = false;
+    }
+    void select(unsigned cascades, float distance, unsigned page, unsigned scale, unsigned history, bool reflections) {
+        if (active->viewProfile().temporalScale != gpu::TemporalScale(scale) || options[Option::Quality_temporalScale])
+            active->selectViews({gpu::TemporalScale(scale), gpu::TemporalHistory(history), reflections && active->hasScreenReflections()});
+        active->selectRaster(active->rasterProfile(), cascades, distance, page);
+    }
+    void setSunCascades(unsigned cascades, float distance) { active->setSunCascades(cascades, distance); }
+    void resetHistory() { active->reset(); }
+
+    // What the current effects and materials need that the active pipeline did not reserve.
+    // Names of Quality fields with commas between them.
+    std::string missing(bool reflections) {
+        std::string out;
+        const auto add = [&](std::string_view name) {
+            name.remove_prefix(std::min(name.size(), std::string_view("Quality::").size()));
+            if (("," + out + ",").find("," + std::string(name) + ",") == std::string::npos)
+                out += (out.empty() ? "" : ",") + std::string(name);
+        };
+        auto& have = active ? options : nextOptions;
+        const auto asked = gpu::detail::frameOptions(have, effects, false);
+        for (const auto& [option, needed, recovery] : gpu::detail::requirements)
+            if (option >= Option::Effects_center && asked.active[unsigned(option)] && reserved(needed) &&
+                !have.active[unsigned(needed)] && option != Option::Effects_disableLobes)
+                add(gpu::detail::optionNames[unsigned(needed)]);
+        if (effects.finish.bloom > 0 && effects.finish.bloomFilter == gpu::BloomFilter::pyramid && !have[Option::Quality_bloomPyramid])
+            add("Quality::bloomPyramid");
+        const auto uses = [&](auto&& test) { return std::ranges::any_of(stage.scene().materials, test); };
+        if (!have[Option::Quality_lobes] && uses([](const auto& m) { return m.lobes.active(); }))
+            add("Quality::lobes");
+        const float cutoff = effects.screenReflections.maxRoughness;
+        if (reflections && !have[Option::Quality_screenReflections] && uses([&](const auto& m) {
+                const bool coated = m.coat > 0 && m.lobes.coatRoughness >= 0 && m.lobes.coatRoughness < cutoff;
+                return m.name != "free" && !m.unlit && (m.orm >= 0 || m.roughness < cutoff || coated);
+            }))
+            add("Quality::screenReflections");
+        return out;
+    }
+
+    // Linear radiance, three floats a texel, twice as wide as high, +Y up.
+    void setSky(unsigned width, unsigned height, Address pixels, float turn, bool visible) {
+        const auto radiance = view<glm::vec3>(pixels, std::size_t(width) * height);
+        materials::Panorama picture{.width = width, .height = height, .pixels = {radiance.begin(), radiance.end()}};
+        useSky(std::move(picture), turn, visible);
+    }
+    // The bytes of a Radiance .hdr file.
+    void setSkyFile(Address data, std::size_t bytes, const std::string& name, float turn, bool visible) {
+        useSky(materials::readRadianceHdr(view<std::byte>(data, bytes), name), turn, visible);
+    }
+    void clearSky() {
+        light.reset();
+        background.reset();
+    }
+
+    double load(Address data, std::size_t bytes, const std::string& name) { return keep(stage.load(view<std::byte>(data, bytes), name)); }
+    double createMesh(const std::string& name, unsigned vertices, Address positions, Address normals, Address uvs,
+                      Address colours, unsigned indices, Address index) {
+        const auto some = [&]<class T>(Address data, T) { return data ? view<T>(data, vertices) : std::span<const T>{}; };
+        auto mesh = render::triangles(view<glm::vec3>(positions, vertices), view<std::uint32_t>(index, index ? indices : 0),
+                                      some(uvs, glm::vec2()), some(colours, glm::vec4()));
+        if (normals)
+            for (unsigned i = 0; i < vertices; ++i) {
+                auto& v = mesh.vertices[i];
+                const auto given = view<glm::vec3>(normals, vertices)[i];
+                const float length = glm::length(given);
+                if (!(length > 0) || !std::isfinite(length))
+                    throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name + " has no direction");
+                v.normal = given / length;
+                auto along = glm::vec3(v.tangent) - v.normal * glm::dot(glm::vec3(v.tangent), v.normal);
+                if (!(glm::dot(along, along) > 1e-12f))
+                    along = glm::cross(v.normal, std::abs(v.normal.x) < .8f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0));
+                v.tangent = glm::vec4(glm::normalize(along), v.tangent.w);
+            }
+        return build(std::move(mesh), name);
+    }
+    // Sizes in metres. n is a count of segments, or 0 for the default.
+    double createShape(const std::string& shape, const std::string& name, float a, float b, float c, unsigned n) {
+        const auto count = [&](unsigned fallback) { return n ? n : fallback; };
+        if (shape == "box")
+            return build(render::box(a, b, c), name);
+        if (shape == "plane")
+            return build(render::plane(a, b, count(1), count(1)), name);
+        if (shape == "sphere")
+            return build(render::sphere(a, count(32), std::max(2u, count(32) / 2)), name);
+        if (shape == "cylinder")
+            return build(render::cylinder(a, b, c, count(32)), name);
+        if (shape == "cone")
+            return build(render::cone(a, b, count(32)), name);
+        if (shape == "capsule")
+            return build(render::capsule(a, b, count(32)), name);
+        if (shape == "torus")
+            return build(render::torus(a, b, count(48)), name);
+        if (shape == "ring")
+            return build(render::ring(a, b, count(32)), name);
+        if (shape == "circle")
+            return build(render::circle(a, count(32)), name);
+        if (shape == "tetrahedron")
+            return build(render::tetrahedron(a, n), name);
+        if (shape == "octahedron")
+            return build(render::octahedron(a, n), name);
+        if (shape == "icosahedron")
+            return build(render::icosahedron(a, n), name);
+        if (shape == "dodecahedron")
+            return build(render::dodecahedron(a, n), name);
+        throw std::invalid_argument("No shape is called " + shape);
+    }
+    bool unload(double id) { return stage.unload(model(id)); }
+    void reserve(double vertexBytes, unsigned draws) { stage.reserve(std::uint64_t(vertexBytes), draws); }
+    val materialNames(double id) {
+        auto out = val::array();
+        for (const auto& m : stage.materials(model(id)))
+            out.call<void>("push", m.name);
+        return out;
+    }
+    Address materialAt(double id, unsigned index) {
+        const auto all = stage.materials(model(id));
+        return index < all.size() ? address(all[index]) : 0;
+    }
+    val clipNames(double id) {
+        auto out = val::array();
+        for (std::size_t i = 0; i < stage.clips(model(id)); ++i)
+            out.call<void>("push", std::string(stage.clipName(model(id), int(i))));
+        return out;
+    }
+    double duration(double id, int clip) const { return stage.duration(model(id), clip); }
+    bool animated(double id) const { return stage.animated(model(id)); }
+    bool shareClips(double id, double library, float scale) { return stage.shareClips(model(id), model(library), scale); }
+    bool fitBodyShade(double id, unsigned most) { return stage.fitBodyShade(model(id), most); }
+    bool reshape(double id, unsigned first, unsigned count, Address positions, Address normals) {
+        const auto asked = model(id);
+        std::vector<render::Vertex> vertices(count);
+        // Texture coordinates and colours stay as the model has them.
+        const auto old = original(id);
+        if (first > old.size() || count > old.size() - first)
+            throw std::invalid_argument("The new vertices lie outside the " + std::to_string(old.size()) + " of the model");
+        for (unsigned i = 0; i < count; ++i) {
+            vertices[i] = old[first + i];
+            vertices[i].position = view<glm::vec3>(positions, count)[i];
+            if (normals)
+                vertices[i].normal = view<glm::vec3>(normals, count)[i];
+        }
+        return stage.reshape(asked, first, vertices);
+    }
+    bool setTexture(double id, const std::string& material, unsigned map, unsigned width, unsigned height, Address pixels) {
+        return stage.retexture(model(id), material, picture(material, width, height, pixels, stage::Map(map)), stage::Map(map));
+    }
+    // Six floats, or 0. clip -1 asks for the model as it was made.
+    Address bounds(double id, int clip, double seconds) {
+        glm::vec3 low, high;
+        if (!(clip < 0 ? stage.bounds(model(id), low, high) : stage.bounds(model(id), clip, seconds, low, high)))
+            return 0;
+        box = {low, high};
+        return address(box);
+    }
+
+    double spawn(double id) {
+        const auto made = stage.spawn(model(id));
+        owner = made.owner;
+        return pack(made);
+    }
+    bool remove(double id) { return stage.remove(object(id)); }
+    bool alive(double id) const { return stage.alive(object(id)); }
+    bool loaded(double id) const { return stage.loaded(model(id)); }
+    Address moves(unsigned count) {
+        moved.resize(std::max<std::size_t>(moved.size(), count));
+        return reinterpret_cast<Address>(moved.data());
+    }
+    void applyMoves(unsigned count) {
+        for (const auto& m : std::span(moved).first(count)) {
+            const glm::quat turn(m.rotation[3], m.rotation[0], m.rotation[1], m.rotation[2]);
+            auto at = glm::mat4(glm::mat3_cast(turn));
+            for (int i = 0; i < 3; ++i)
+                at[i] *= m.scale[i];
+            at[3] = glm::vec4(m.position[0], m.position[1], m.position[2], 1);
+            (void)stage.move(object(m.object), at, m.teleport ? stage::Motion::teleport : stage::Motion::continuous);
+        }
+    }
+    bool tint(double id, float r, float g, float b) { return stage.tint(object(id), {r, g, b}); }
+    bool glow(double id, float r, float g, float b) { return stage.glow(object(id), {r, g, b}); }
+    bool opacity(double id, float value) { return stage.opacity(object(id), value); }
+    bool show(double id, bool visible) { return stage.show(object(id), visible); }
+    bool showPart(double id, unsigned part, bool visible) { return stage.show(object(id), part, visible); }
+    bool play(double id, int clip, bool loop, float fade) { return stage.play(object(id), clip, loop, fade); }
+    bool seek(double id, double seconds) {
+        auto* player = stage.player(object(id));
+        return player && player->seek(seconds);
+    }
+    int clip(double id) {
+        const auto* player = stage.player(object(id));
+        return player ? player->clip() : -1;
+    }
+    double clipTime(double id) {
+        const auto* player = stage.player(object(id));
+        return player ? player->time() : 0;
+    }
+    bool clipFinished(double id) {
+        const auto* player = stage.player(object(id));
+        return player && player->finished();
+    }
+    float detail() const { return stage.detail(); }
+    void setDetail(float pixels) { stage.detail(pixels); }
+
+    Address lightsAt(unsigned count) {
+        lights.resize(count);
+        lightsChanged = true;
+        return reinterpret_cast<Address>(lights.data());
+    }
+    void changeLights() { lightsChanged = true; }
+    void setShadeDistance(float metres) { shadeDistance = metres; }
+    Address surfacesAt(unsigned count) {
+        surfaces.assign(count, {});
+        surfacesChanged = true;
+        return reinterpret_cast<Address>(surfaces.data());
+    }
+    Address planesAt(unsigned count) {
+        planes.assign(count, {});
+        return reinterpret_cast<Address>(planes.data());
+    }
+
+    // Advance every animation. Empty, or what is wrong with the first copy that could not be posed.
+    std::string advance(float seconds) {
+        input.time += seconds;
+        return std::string(stage.update(seconds).message());
+    }
+    void draw(unsigned width, unsigned height, bool cut) {
+        auto& p = *active;
+        p.resize(width, height);
+        input.width = width;
+        input.height = height;
+        input.cut = cut;
+        if (lightsChanged || !(sentGrid == lightGrid)) {
+            p.setLights(lights, lightGrid);
+            sentGrid = lightGrid;
+            lightsChanged = false;
+        }
+        if (surfacesChanged && options[Option::Quality_indirectSurfaces]) {
+            p.setIndirectSurfaces(surfaces);
+            surfacesChanged = false;
+        }
+        if (output.hdr != sentOutput.hdr || output.paperWhite != sentOutput.paperWhite || output.peak != sentOutput.peak) {
+            p.setOutput(output);
+            sentOutput = output;
+        }
+        if (shadeDistance > 0)
+            p.setBodyShade(stage.bodyShade(input.camera.eye, shadeDistance), shade);
+        else if (shaded)
+            p.setBodyShade({});
+        shaded = shadeDistance > 0;
+        // A pipeline in preparation took the scene when it was made. Send it every later edit too.
+        struct Both {
+            gpu::Pipeline& shown;
+            gpu::Pipeline* waiting;
+            gpu::SceneStorage edit(const render::SceneEdit& change) {
+                if (waiting)
+                    (void)waiting->edit(change);
+                return shown.edit(change);
+            }
+            render::CompressionSupport compressionSupport() const { return shown.compressionSupport(); }
+        } both{p, next.get()};
+        (void)stage.sync(both);
+        p.draw(input, lighting, possible(), stage.policy());
+    }
+
+    Address pick(float u, float v) {
+        const auto ray = input.camera.ray(u, v);
+        return ray ? raycast(*ray) : 0;
+    }
+    Address cast(float x, float y, float z, float dx, float dy, float dz, float reach) {
+        return raycast({{x, y, z}, {dx, dy, dz}, reach});
+    }
+    // u, v and depth, then 1 inside the image or 0. No address when the point is behind the camera.
+    Address project(float x, float y, float z) {
+        const auto at = input.camera.project({x, y, z});
+        if (!at)
+            return 0;
+        placed = {at->uv.x, at->uv.y, at->depth, at->inside ? 1.f : 0.f};
+        return address(placed);
+    }
+
+    // The newest results, copied out. The structs are listed as states in bindings.mjs.
+    Address state(const std::string& name) {
+        const auto put = [](auto& slot, auto value) {
+            slot = std::move(value);
+            return address(slot);
+        };
+        if (name == "stage")
+            return put(states.stage, stage.stats());
+        if (!active)
+            return 0;
+        if (name == "lights")
+            return put(states.lights, active->lightStats());
+        if (name == "shadows")
+            return put(states.shadows, active->shadowStats());
+        if (name == "bodyShade")
+            return put(states.shade, active->bodyShadeStats());
+        if (name == "temporal")
+            return put(states.temporal, active->temporalState());
+        if (name == "reflections")
+            return put(states.reflections, active->reflectionState());
+        if (name == "lightPoints")
+            return put(states.points, active->lightPoints());
+        if (name == "output")
+            return put(states.output, active->output());
+        if (name == "storage")
+            return put(states.storage, active->rasterStorage());
+        if (name == "textures")
+            return put(states.textures, active->textureStats());
+        if (name == "exposure") {
+            const auto reading = active->exposure();
+            return reading ? put(states.exposure, *reading) : 0;
+        }
+        throw std::invalid_argument("No state is called " + name);
+    }
+    std::string diffuseTechnique() const {
+        constexpr const char* names[]{"off", "surface", "rayTraced", "probes"};
+        return active ? names[unsigned(active->diffuseLight())] : "off";
+    }
+    bool diffuseLimited() const { return active && active->diffuseLimited(); }
+    double diffuseBytes() const { return active ? double(active->diffuseBytes()) : 0; }
+    bool occlusionTraced() const { return active && active->occlusionTraced(); }
+    bool coatMapsLimited() const { return active && active->coatMapsLimited(); }
+
+  private:
+    // Chosen when a pipeline is made. The rest can change every frame.
+    static constexpr bool reserved(Option option) { return option < Option::Effects_center; }
+    stage::Model model(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
+    stage::Object object(double id) const { return {std::uint32_t(std::fmod(id, 4294967296.)), std::uint32_t(id / 4294967296.), owner}; }
+    void useSky(materials::Panorama&& picture, float turn, bool visible) {
+        if (turn != 0)
+            materials::turnPanorama(picture, turn);
+        std::optional<materials::SkyPicture> seen;
+        if (visible)
+            seen = materials::makeSkyPicture(picture);
+        // Light needs no fine detail. Averaging keeps its energy and saves seconds on a large picture.
+        while (picture.width > 1024 && picture.width % 4 == 0 && picture.height % 2 == 0) {
+            const auto w = picture.width / 2, h = picture.height / 2;
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) {
+                    const auto* row = &picture.pixels[std::size_t(y) * 2 * picture.width + x * 2];
+                    picture.pixels[std::size_t(y) * w + x] = (row[0] + row[1] + row[picture.width] + row[picture.width + 1]) / 4.f;
+                }
+            picture.width = w;
+            picture.height = h;
+            picture.pixels.resize(std::size_t(w) * h);
+        }
+        const bool small = picture.width <= 128; // A gradient or a few colours.
+        auto baked = materials::bakeEnvironment(picture.width, picture.height, picture.pixels, small ? 32 : 128, small ? 64 : 128);
+        light = std::move(baked);
+        background = std::move(seen);
+    }
+    double keep(stage::Model made) {
+        owner = made.owner;
+        return pack(made);
+    }
+    double build(render::Geometry&& mesh, const std::string& name) {
+        render::MeshBuilder builder;
+        const auto finish = builder.material(draft);
+        shapes.push_back({});
+        auto rest = mesh.vertices;
+        builder.mesh(std::move(mesh), finish, glm::mat4(1), {}, name);
+        const auto id = keep(stage.load(builder.finish(), name));
+        shapes.back() = {id, std::move(rest)};
+        return id;
+    }
+    std::span<const render::Vertex> original(double id) const {
+        for (const auto& [owned, vertices] : shapes)
+            if (owned == id)
+                return vertices;
+        throw std::invalid_argument("Only a mesh made with createMesh or createShape takes new vertices");
+    }
+    Address raycast(const render::Ray& ray) {
+        const auto hit = stage.pick(ray);
+        if (!hit)
+            return 0;
+        found = {pack(hit->object), hit->part, hit->distance, {hit->position.x, hit->position.y, hit->position.z},
+                 {hit->normal.x, hit->normal.y, hit->normal.z}, {hit->uv.x, hit->uv.y}};
+        return address(found);
+    }
+    // The effects without what waits for a pipeline in preparation. missing() names those.
+    gpu::Effects possible() const {
+        auto fx = effects;
+        const auto asked = gpu::detail::frameOptions(options, effects, false);
+        const auto waits = [&](Option option) {
+            return asked.active[unsigned(option)] && std::ranges::any_of(gpu::detail::requirements, [&](const auto& rule) {
+                return rule.option == option && reserved(rule.needed) && !options.active[unsigned(rule.needed)];
+            });
+        };
+        static const gpu::Effects off{};
+#define PACKAGE_RESET_Quality(field)
+#define PACKAGE_RESET_Pipeline(field)
+#define PACKAGE_RESET_Effects(field) \
+    if (waits(Option::Effects_##field)) \
+        fx.field = off.field;
+#define RS_OPTION(owner, field, value, use) PACKAGE_RESET_##owner(field)
+#define RS_CONFLICT(a, b)
+#include <engine/device/raster-options.def>
+#undef RS_OPTION
+#undef RS_CONFLICT
+#undef PACKAGE_RESET_Effects
+#undef PACKAGE_RESET_Pipeline
+#undef PACKAGE_RESET_Quality
+        if (fx.finish.bloomFilter == gpu::BloomFilter::pyramid && !options.active[unsigned(Option::Quality_bloomPyramid)]) {
+            fx.finish.bloomFilter = gpu::BloomFilter::local;
+            fx.finish.bloom = 0;
+        }
+        return fx;
+    }
+
+    // Pipelines read the scene, the sky and the skeletons. They are last here, so they go first.
+    stage::Stage stage;
+    std::uint64_t owner = 0;
+    std::optional<materials::Environment> light;
+    std::optional<materials::SkyPicture> background;
+    gpu::Quality quality;
+    gpu::Effects effects;
+    gpu::Lighting lighting;
+    render::ViewInput input{.camera = {{0, 0, 5}, {0, 0, -1}, .8f, 1, .05f, 1000}, .width = 1, .height = 1, .sampling = render::Sampling::temporal};
+    gpu::Output output, sentOutput;
+    render::shade::Options shade;
+    render::lights::Options lightGrid, sentGrid;
+    stage::Budget budget;
+    render::Material draft;
+    std::vector<render::lights::Light> lights;
+    std::vector<gpu::IndirectSurface> surfaces;
+    std::vector<gpu::ReflectionPlane> planes;
+    std::vector<std::pair<double, std::vector<render::Vertex>>> shapes;
+    std::vector<Move> moved;
+    Found found{};
+    glm::vec4 placed{};
+    std::array<glm::vec3, 2> box{};
+    bool lightsChanged = false, surfacesChanged = false, shaded = false;
+    float shadeDistance = 0;
+    struct {
+        stage::Stats stage;
+        render::lights::Stats lights;
+        render::shadows::Stats shadows;
+        render::shade::Stats shade;
+        gpu::TemporalState temporal;
+        gpu::ReflectionState reflections;
+        gpu::LightPointState points;
+        gpu::OutputState output;
+        gpu::ExposureReading exposure;
+        gpu::RasterStorage storage;
+        gpu::TextureStats textures;
+    } states;
+    gpu::detail::RasterOptions options, nextOptions;
+    std::unique_ptr<gpu::Pipeline> active, next;
+};
+} // namespace
+
+EMSCRIPTEN_BINDINGS(raysynapse) {
+    function("writeShader", &writeShader);
+    function("readString", &readString);
+    function("writeString", &writeString);
+    function("defaultsOf", &defaultsOf);
+    function("layoutTable", &layoutTable);
+    function("layoutSize", &layoutSize);
+#define METHOD(name) .function(#name, &Renderer::name)
+    class_<Renderer>("Renderer")
+        .constructor<bool>()
+        METHOD(root) METHOD(useBudget) METHOD(clearDraft)
+        METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
+        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky)
+        METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
+        METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bounds)
+        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(opacity)
+        METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
+        METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
+        METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
+        METHOD(state) METHOD(diffuseTechnique) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(coatMapsLimited);
+#undef METHOD
+}
