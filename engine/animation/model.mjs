@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Import one GLB for play. A model with animation keeps its skeleton and clips and is written
-// as a rig. Any other model is written as a static pack. Games and the viewer import through
-// this file, so both show the same model and print the same report.
-//   node engine/animation/model.mjs model.glb out/model
+// Import one model for play: .glb, .gltf, .vrm, .fbx, .obj, .stl or .ply. A model with animation
+// keeps its skeleton and clips and is written as a rig. Any other model is written as a static
+// pack. Games and the viewer import through this file, so both show the same model and print the
+// same report.
+//   node engine/animation/model.mjs hero.glb out/hero
 // writes out/model.rig or out/model.pack and says which. Give the extension to choose the name.
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { dirname, extname } from 'node:path';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { beside, toGlb } from '../assets/convert.mjs';
 import { failure, foresee, report } from './model-report.mjs';
 
 export * from './model-report.mjs';
@@ -337,7 +339,21 @@ export async function packOcclusion(doc, { PNG, decodeJPEG, decodeKTX2 }) {
 const mirrored = (m) =>
   m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
 
+// options.read finds the files that a model names. It looks in the folder of the model by default.
 export async function importModel(input, output, options = {}) {
+  const other = await toGlb(readFileSync(input), basename(input), options.read ?? beside(input));
+  if (!other) return importGltf(input, output, options);
+  const made = output + '.source.glb';
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(made, other.glb);
+  try {
+    return { ...(await importGltf(made, output, options)), converted: other.notes };
+  } finally {
+    rmSync(made, { force: true });
+  }
+}
+
+async function importGltf(input, output, options) {
   const { NodeIO } = await import('@gltf-transform/core');
   const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
   const { compressTexture, dequantize, normals } = await import('@gltf-transform/functions');
@@ -369,7 +385,7 @@ export async function importModel(input, output, options = {}) {
     (material.occlusionTexture?.texCoord ?? 0) !== (material.pbrMetallicRoughness?.metallicRoughnessTexture?.texCoord ?? 0) ||
     material.pbrMetallicRoughness?.metallicRoughnessTexture?.index !== material.occlusionTexture?.index) ||
     json.meshes?.some((mesh) => mesh.primitives.some((primitive) => primitive.targets?.length)) ||
-    ['KHR_draco_mesh_compression', 'KHR_texture_transform', 'EXT_texture_webp'].some(uses);
+    ['KHR_draco_mesh_compression', 'KHR_texture_transform', 'EXT_texture_webp', 'EXT_texture_avif'].some(uses);
   if (!adjust) return { ...(await compileScene(input, output, compileOptions)), dropped: [], clips: [], leftOut, materials };
   if (uses('KHR_draco_mesh_compression')) {
     const draco = (await import('draco3dgltf')).default;
@@ -386,10 +402,10 @@ export async function importModel(input, output, options = {}) {
     // Already decoded, and no encoder is loaded.
     for (const used of doc.getRoot().listExtensionsUsed())
       if (['EXT_meshopt_compression', 'KHR_draco_mesh_compression'].includes(used.extensionName)) used.dispose();
-    // A WebP image without a PNG or JPEG copy is decoded here. The compilers read PNG.
+    // A WebP or AVIF image without a PNG or JPEG copy is decoded here. The compilers read PNG.
     for (const texture of doc.getRoot().listTextures())
-      if (texture.getMimeType() === 'image/webp') await compressTexture(texture, { targetFormat: 'png' });
-    for (const used of doc.getRoot().listExtensionsUsed()) if (used.extensionName === 'EXT_texture_webp') used.dispose();
+      if (['image/webp', 'image/avif'].includes(texture.getMimeType())) await compressTexture(texture, { targetFormat: 'png' });
+    for (const used of doc.getRoot().listExtensionsUsed()) if (['EXT_texture_webp', 'EXT_texture_avif'].includes(used.extensionName)) used.dispose();
     return doc;
   };
   // What both kinds of model share. The notes say what was skipped.
@@ -439,7 +455,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const [input, output, ...extra] = positional;
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/model.mjs model.glb out/model [--textures fast|compressed] [--uncompressed-texture <name>]');
+    console.error('Usage: node engine/animation/model.mjs <model> out/model [--textures fast|compressed] [--uncompressed-texture <name>]');
     process.exit(2);
   }
   try {

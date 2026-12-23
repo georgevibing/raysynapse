@@ -19,7 +19,7 @@ class MyGame final : public host::Game {
 
     gpu::Config config;
     std::filesystem::path content;
-    std::unique_ptr<host::World> world; // The ground or the level, and every .glb in models/, as game.json arranges them.
+    std::unique_ptr<host::World> world; // The ground or the level, and every model in models/, as game.json arranges them.
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
     host::Overlay hud;

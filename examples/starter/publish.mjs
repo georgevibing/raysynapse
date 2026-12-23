@@ -2,8 +2,9 @@
 // Called by the generated project's build after all model imports succeed.
 import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isModel } from '../../engine/assets/convert.mjs';
 import { coded } from './errors.mjs';
 import { failure, ImportError, importForGame, importLevelForGame, levelReport, readGame, report } from './import.mjs';
 
@@ -15,8 +16,18 @@ function roster(folder) {
   return names;
 }
 
-const packOf = (file) => file.replace(/\.glb$/i, '.pack');
+// robot.glb becomes robot.pack, and tree.fbx becomes tree.fbx.pack, so both can be there.
+const packOf = (file) => file.replace(/\.glb$/i, '') + '.pack';
+const modelOf = (pack) => pack.replace(/\.pack$/, '').replace(/^.*$/, (name) => (isModel(name) ? name : name + '.glb'));
 const levelOf = (file) => file.replace(/\.glb$/i, '.level');
+
+// The models a build takes, by the same rule as the project's CMakeLists.txt. Projects made before
+// MODEL_KINDS take .glb only. hero.fbx beside hero.glb is its source.
+export function modelsOf(project) {
+  const file = join(project, 'CMakeLists.txt'), names = readdirSync(join(project, 'models')).sort();
+  const kinds = (existsSync(file) && /^set\(MODEL_KINDS ([^)]*)\)/m.exec(readFileSync(file, 'utf8'))?.[1].trim().split(/\s+/)) || ['glb'];
+  return names.filter((name) => isModel(name) && kinds.includes(extname(name).slice(1).toLowerCase()) && (/\.glb$/i.test(name) || !names.includes(name.replace(/\.\w+$/, '.glb'))));
+}
 
 // levels.txt names each imported level. Projects made before levels have none.
 function levelRoster(folder) {
@@ -38,7 +49,7 @@ function levelRoster(folder) {
 //   text    when x y size | words            when 0 always, 1 wide, 2 narrow
 //   level   | file                             the level game.json names, from levels/
 export function describeScene(names, stage, game, levels = []) {
-  const have = names.map((name) => name.replace(/\.pack$/, '.glb'));
+  const have = names.map(modelOf);
   const missing = (file, where) => {
     const near = have.find((name) => name.toLowerCase() === file.toLowerCase());
     return coded(new ImportError(`game.json names ${file} ${where}, but models/ ${have.length ? `holds ${have.join(', ')}` : 'is empty'}.`,
@@ -138,7 +149,9 @@ export async function refreshModels(project, stage, output, actions, cache, log,
   try {
     const { player } = readGame(project);
     const models = join(project, 'models');
-    const names = readdirSync(models).filter((name) => /\.glb$/i.test(name)).sort();
+    const names = modelsOf(project);
+    // The pictures and material files that a model can name. A .glb holds its own.
+    const others = readdirSync(models, { recursive: true }).map(String).filter((name) => !isModel(name)).sort().map((name) => [name, stamp(join(models, name))]).filter(([, at]) => at);
     mkdirSync(stage, { recursive: true });
     const retained = new Set(), next = new Map();
     let readBytes = 0;
@@ -146,7 +159,7 @@ export async function refreshModels(project, stage, output, actions, cache, log,
       importing = 'models/' + name;
       const source = join(models, name), file = packOf(name), pack = join(stage, file);
       const old = cache.get(name), input = stamp(source);
-      const binding = name === player.model ? JSON.stringify(player.actions) : '';
+      const binding = (name === player.model ? JSON.stringify(player.actions) : '') + (/\.glb$/i.test(name) ? '' : JSON.stringify(others));
       let hash = old?.hash;
       if (!input || input !== old?.input || !dirty || dirty.has(importing)) {
         const digest = createHash('sha256');

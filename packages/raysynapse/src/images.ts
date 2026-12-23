@@ -17,7 +17,12 @@ export async function readImage(source: ImageSource, colour: boolean): Promise<P
     if (picture instanceof HTMLImageElement) await picture.decode();
     bitmap = await createImageBitmap(picture as ImageBitmapSource, { premultiplyAlpha: 'none', colorSpaceConversion: colour ? 'default' : 'none' });
   } catch (cause) {
-    return fail('asset', `The browser cannot read ${name}. Use PNG, JPEG or WebP`, cause);
+    if (picture instanceof Blob) {
+      const { readOther } = await import('./pictures.js'), label = 'name' in picture ? String(picture.name) : name.split(/[?#]/)[0]!;
+      const read = readOther(new Uint8Array(await picture.arrayBuffer()), label);
+      if (read) return { width: read.width, height: read.height, data: new Uint8ClampedArray(read.data.buffer as ArrayBuffer) };
+    }
+    return fail('asset', `The browser cannot read ${name}. Use PNG, JPEG, WebP, AVIF or TGA`, cause);
   }
   try {
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d', { willReadFrequently: true })!;

@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Import models that are not glTF
+
+23 December 2026 · adoption P0.1 · FBX, OBJ, STL, PLY, VRM and OpenEXR · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** The starter, the import commands and the TypeScript package take the usual model files. Each becomes a GLB in memory and goes through the one importer that was there, so a feature is added in one place.
+
+**FBX against its own program.** 183 sample files of ufbx 0.25.0 from Blender, Maya, 3ds Max, MotionBuilder and ZBrush. 171 import. The other 12 hold no mesh with triangles, and the message says so. Posed meshes were compared with the meshes that the original program exported for the same frame. Blender skins, instances and nested parts, a 3ds Max skin, a Maya character and its in-between shapes, a MotionBuilder rig and a ZBrush head differ by at most 0.009% of their size. Not equal, by design: subdivision surfaces draw their cage, geometry caches stand still, left-handed exports keep their hand, and a Maya mesh that moved after it was bound follows the skin. One mesh with a pivot at zero scale is 0.7% off.
+
+**Browsers.** Four VRM avatars of both versions, FBX, OBJ, STL, PLY and AVIF draw the same in Chromium and WebKit. An FBX character of 0.7 MB loads in 25 to 41 ms and an avatar of 5 to 15 MB in 0.6 to 2.4 s. The longest frame meanwhile was 85 ms. The browser importer gives the same bytes as the engine's for each format with PNG and TGA pictures.
+
+**OpenEXR.** 17 sample pictures of the OpenEXR project read, among them tiled, multipart and luminance-chroma files with ZIP, ZIPS, PIZ, PXR24 and B44 compression. DWAA, DWAB and RLE were not tried. The C++ reader gets the same light from the converted `.hdr`, with a mean of 0.7171 for both. Light that is negative or not a number becomes black, and endless light becomes 65,504.
+
+**Size.** The FBX and OBJ reader is 288 kB and the OpenEXR reader 122 kB, or 115 kB and 45 kB with Brotli. A page downloads each on first use. A game holds neither.
+
+**Left to check.** The starter with these files on Windows, and files that people send.
+
 ## Use the renderer from TypeScript
 
 23 December 2026 · adoption P0.1 · the `raysynapse` package for npm · MacBook Air M5, Chromium WebGPU, Playwright WebKit and Safari 26.6 · no Windows run yet

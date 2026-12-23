@@ -15,27 +15,29 @@ import { MeshoptEncoder } from 'meshoptimizer';
 import { PNG } from 'pngjs';
 import { importModel } from '../../engine/animation/model.mjs';
 import { basisTestSkipReason, encodeKtx2, ensureBasisEncoder } from '../../engine/assets/basis.mjs';
+import { exr, fbx, ply, png, quad, text } from '../../tools/format-fixtures.mjs';
 import { bundleImporter } from './importer/bundle.mjs';
 
 const root = resolve(import.meta.dirname, '../..'), folder = mkdtempSync(join(tmpdir(), 'raysynapse-importer-'));
 const models = ['examples/starter/template/models/robot.glb', 'examples/starter/template/levels/yard.glb', 'examples/light-room/room.glb', 'examples/worlds/fjord/boat.glb'];
-let importGlb;
+let importFile, pictures;
 const realFetch = globalThis.fetch;
 
 before(async () => {
   // A browser fetches the decoders. Node has no fetch for files.
   globalThis.fetch = async (url) => (String(url).startsWith('file:') ? new Response(readFileSync(fileURLToPath(url))) : realFetch(url));
   await bundleImporter(folder);
-  ({ importGlb } = await import(pathToFileURL(join(folder, 'gltf.js')).href));
+  ({ importFile } = await import(pathToFileURL(join(folder, 'gltf.js')).href));
+  pictures = await import(pathToFileURL(join(folder, 'pictures.js')).href);
 });
 after(() => {
   globalThis.fetch = realFetch;
   rmSync(folder, { recursive: true, force: true });
 });
 
-async function compare(file) {
+async function compare(file, options) {
   const output = join(folder, 'expected.pack'), expected = await importModel(file, output);
-  const { bytes, notes } = await importGlb(new Uint8Array(readFileSync(file)), basename(file));
+  const { bytes, notes } = await importFile(new Uint8Array(readFileSync(file)), basename(file), options);
   assert.ok(Buffer.from(bytes).equals(readFileSync(output)), `${basename(file)} differs from the engine import`);
   return { expected, notes };
 }
@@ -89,10 +91,33 @@ test('KTX2 pictures are decoded to the same bytes', { skip: basisTestSkipReason(
   await compare(await painted((size, srgb) => encodeKtx2(encoder, speckles(size), size, size, { srgb }), 'image/ktx2'));
 });
 
+// The parts lie in one folder. A page gives them as an address, or as files that a person dropped.
+test('models of other programs import to the same bytes, with the files beside them', async () => {
+  const place = mkdtempSync(join(folder, 'other-')), parts = {
+    'hero.fbx': fbx({ walk: true, picture: 'C:\\art\\Bark.png' }), 'part.stl': text('solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n'),
+    'scan.ply': ply('binary_big_endian'), 'card.obj': text(`mtllib card.mtl\n${quad}usemtl Leaf\nf 1/1 2/2 3/3 4/4\n`), 'card.mtl': text('newmtl Leaf\nmap_Kd bark.png\nmap_d mask.png\n'),
+    'bark.png': png(4, 4, (x, y) => [x * 60, y * 60, 9, 255]), 'mask.png': png(4, 4, (x) => (x < 2 ? [0, 0, 0, 255] : [255, 255, 255, 255])),
+  };
+  for (const [name, bytes] of Object.entries(parts)) writeFileSync(join(place, name), bytes);
+  const dropped = Object.entries(parts).map(([name, bytes]) => [name, new Blob([bytes])]);
+  for (const name of ['hero.fbx', 'part.stl', 'scan.ply', 'card.obj'])
+    for (const options of [{ address: pathToFileURL(join(place, name)).href }, { files: dropped }]) assert.deepEqual((await compare(join(place, name), options)).expected.converted, [], name);
+  const { notes } = await importFile(parts['card.obj'], 'card.obj', {});
+  assert.ok(notes.some((note) => /card\.mtl is missing/.test(note)), notes.join('\n'));
+});
+
+test('an OpenEXR sky and a TGA picture are read in the page', async () => {
+  const { width, height, data } = await pictures.readExr(exr(4, 2, (x, y) => [x, y, 0.5]));
+  assert.deepEqual([width, height, ...data.subarray(9, 15)], [4, 2, 3, 0, 0.5, 0, 1, 0.5]);
+  const tga = Uint8Array.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0x20, 10, 20, 30]);
+  assert.deepEqual([...pictures.readOther(tga, 'a.tga').data], [30, 20, 10, 255]);
+  assert.equal(pictures.readOther(png(1, 1, () => [0, 0, 0, 255]), 'a.png'), null);
+});
+
 test('a damaged file says what to do', async () => {
   const bytes = new Uint8Array(readFileSync(join(root, models[0])));
-  await assert.rejects(importGlb(bytes.slice(0, 400), 'half.glb'), /half\.glb could not be imported.+Export it again/s);
-  await assert.rejects(importGlb(new Uint8Array(40), 'empty.glb'), /empty\.glb could not be imported/);
+  await assert.rejects(importFile(bytes.slice(0, 400), 'half.glb'), /half\.glb could not be imported.+Export it again/s);
+  await assert.rejects(importFile(new Uint8Array(40), 'empty.glb'), /empty\.glb could not be imported/);
   // The next import still works.
-  assert.ok((await importGlb(bytes, 'robot.glb')).bytes.length > 1000);
+  assert.ok((await importFile(bytes, 'robot.glb')).bytes.length > 1000);
 });

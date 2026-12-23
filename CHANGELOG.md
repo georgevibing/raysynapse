@@ -6,7 +6,9 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
-- [Use the renderer from TypeScript](docs/typescript.md). The new `raysynapse` package for npm draws in the browser from TypeScript or JavaScript. It loads `.glb` files while the page runs, animated ones too, and has every option of the renderer with its type. It is made from the C++ headers at every release. `make npm` builds it from a checkout and `./dev typescript` plays the example.
+- [Use the renderer from TypeScript](docs/typescript.md). The new `raysynapse` package for npm draws in the browser from TypeScript or JavaScript. It loads models while the page runs, animated ones too, and has every option of the renderer with its type. It is made from the C++ headers at every release. `make npm` builds it from a checkout and `./dev typescript` plays the example.
+- [FBX, OBJ, STL, PLY and VRM models](docs/import-support.md), beside glTF, in the starter, the import commands and the TypeScript package. FBX keeps its skins and clips. Pictures can also be AVIF, TGA and BMP. A project made before this keeps taking `.glb` only until you copy the lines around `MODEL_KINDS` from the new [CMakeLists.txt](examples/starter/template/CMakeLists.txt).
+- OpenEXR [skies](docs/sky.md). TypeScript loads them. For a C++ game run `node engine/assets/exr.mjs dusk.exr dusk.hdr`.
 - `Stage::pick(ray)` finds the [copy under the pointer](docs/stage.md#change-a-copy), in the pose it shows.
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
 - [Skin, wax and marble](docs/skin.md). `MaterialLobes::scatter` lets light spread under a surface, so shadow edges on a face turn soft and red. `Stage::bakeThickness` works out where a face is thin, and its ears glow with a lamp behind them. `Quality::scatterBlur` spreads the light in the picture and a softer shadow edge draws without it.

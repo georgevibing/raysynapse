@@ -3,7 +3,8 @@
 // Both import.mjs and examples/starter/template/game.schema.json derive from GAME_RULES.
 
 export const GAME_RULES = Object.freeze({
-  modelPattern: '^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$',
+  modelPattern: '^[^/\\\\:\\t\\r\\n]+\\.(?:[gG][lL][bB]|[gG][lL][tT][fF]|[vV][rR][mM]|[fF][bB][xX]|[oO][bB][jJ]|[sS][tT][lL]|[pP][lL][yY])$',
+  levelPattern: '^[^/\\\\:\\t\\r\\n]+\\.[gG][lL][bB]$',
   actionPattern: '^[A-Za-z0-9_-]{1,32}$',
   singleLinePattern: '^[^\\t\\r\\n]+$',
   size: { min: 0.01, max: 1000, default: 1.6 },
@@ -66,7 +67,7 @@ export function buildGameSchema() {
           model: {
             type: 'string',
             pattern: R.modelPattern,
-            description: 'File name of a .glb model in models/ that the player controls.',
+            description: 'File name of a model in models/ that the player controls, for example robot.glb. Also .gltf, .vrm, .fbx, .obj, .stl and .ply.',
           },
           actions: {
             type: 'object',
@@ -77,7 +78,7 @@ export function buildGameSchema() {
               [R.actionPattern]: {
                 type: 'string',
                 minLength: 1,
-                description: 'Exact clip name exported in the player .glb file.',
+                description: 'Exact clip name in the player model.',
               },
             },
           },
@@ -92,7 +93,7 @@ export function buildGameSchema() {
       },
       level: {
         type: 'string',
-        pattern: R.modelPattern,
+        pattern: R.levelPattern,
         description: 'File name of a .glb level in levels/: scenery, lights, cameras and a node with the custom property spawn = "player". See docs/levels.md.',
       },
       scene: {
@@ -126,7 +127,7 @@ export function buildGameSchema() {
           },
           objects: {
             type: 'array',
-            description: 'Scenery placements using .glb files in models/.',
+            description: 'Scenery placements using the models in models/.',
             default: [],
             items: {
               type: 'object',
@@ -136,7 +137,7 @@ export function buildGameSchema() {
                 model: {
                   type: 'string',
                   pattern: R.modelPattern,
-                  description: 'File name of a .glb model in models/.',
+                  description: 'File name of a model in models/.',
                 },
                 at: vec3(R.at.min, R.at.max, 'World position [x, y, z] in metres (right, up, toward camera).', R.at.default),
                 turn: {
@@ -160,13 +161,13 @@ export function buildGameSchema() {
       },
       materials: {
         type: 'object',
-        description: 'Per-model, per-material value overrides keyed by .glb filename then material name.',
+        description: 'Per-model, per-material value overrides keyed by model file name then material name.',
         default: {},
         additionalProperties: false,
         patternProperties: {
           [R.modelPattern]: {
             type: 'object',
-            description: 'Material overrides keyed by exact material name from the .glb file.',
+            description: 'Material overrides keyed by exact material name from the model.',
             additionalProperties: false,
             patternProperties: {
               [R.singleLinePattern]: {

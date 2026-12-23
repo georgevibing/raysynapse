@@ -27,7 +27,7 @@ Leave `./dev` or `./dev --web` running and save a file. The game on screen follo
 | Save | What happens |
 | --- | --- |
 | [game.json](game.json) | Sky, sun, text, where scenery stands and material values change in place, in well under a second |
-| A `.glb` in [models](models) | The running game loads the replacement after import. That covers its mesh, textures, materials and clips |
+| A model in [models](models), or a picture beside it | The running game loads the replacement after import. That covers its mesh, textures, materials and clips |
 | A `.slang` file in [shaders](shaders) | The shader is compiled again and used from the next frame |
 | `main.cpp`, anything in [host](host), `CMakeLists.txt` | The game is built again and restarts where it was |
 
@@ -48,7 +48,7 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Sky, sun, scenery, material values and text | [game.json](game.json), described below |
 | Animation | [moves.hpp](moves.hpp) blends the player's clips by speed and turning and turns its head toward the camera, using the clips `game.json` gives the actions `idle`, `walk` and `turn`. See the [animation graph guide](https://github.com/georgevibing/raysynapse/blob/main/docs/animation-graph.md). `world->play(model, "walk")` in [main.cpp](main.cpp) plays a clip directly when there is no graph |
 | Models that come and go | `world->stage` in [main.cpp](main.cpp) loads, copies, moves, tints and removes models during play. Space shows it. The [stage guide](https://github.com/georgevibing/raysynapse/blob/main/docs/stage.md) lists every call |
-| Scenery | Every other `.glb` in [models](models). Adding one never changes the player |
+| Scenery | Every other model in [models](models): `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply`. Adding one never changes the player |
 | The level | A `.glb` laid out in Blender in [levels](levels), named under `"level"` in [game.json](game.json). Its lights, cameras and start point come with it. C cycles its cameras. See [Build a level in Blender](https://github.com/georgevibing/raysynapse/blob/main/docs/levels.md) |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in [host/hud.hpp](host/hud.hpp) |

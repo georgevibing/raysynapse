@@ -123,6 +123,11 @@ const shapes: { readonly [K in keyof Shapes]: readonly (readonly [field: string,
 export interface LoadOptions {
   /** A name for messages and `model.name`. The file name by default. */
   readonly name?: string;
+  /**
+   * The other files of a model that somebody chose or dropped, such as its pictures. Give the whole
+   * list. A model with an address finds the files next to it by itself.
+   */
+  readonly files?: Iterable<File>;
   readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -294,7 +299,7 @@ export class Renderer {
       signal?.throwIfAborted();
       renderer = new Renderer(options, started, native, ending);
       renderer.#finished = finished;
-      await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, signal);
+      await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
       await native.shaders(groupsFor(renderer.#quality));
       signal?.throwIfAborted();
       if (options.resize !== 'manual') renderer.#follow();
@@ -321,10 +326,10 @@ export class Renderer {
   // ---- Content ----
 
   /**
-   * Load a model from its address or bytes: a glTF file (`.glb`, or `.gltf` with the files beside it),
+   * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply`,
    * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
    */
-  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, signal }: LoadOptions = {}): Promise<Model> {
+  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], signal }: LoadOptions = {}): Promise<Model> {
     this.#alive();
     signal?.throwIfAborted();
     const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
@@ -333,10 +338,11 @@ export class Renderer {
     if (address) bytes = new Uint8Array(await (await download(address, signal ? { signal } : {})).arrayBuffer());
     else bytes = source instanceof Uint8Array ? source : new Uint8Array(source instanceof Blob ? await source.arrayBuffer() : (source as ArrayBuffer));
     const magic = String.fromCharCode(...bytes.subarray(0, 4));
-    if (magic === 'glTF' || /^\s*\{/.test(magic)) {
+    if (/^\s*</.test(magic)) fail('asset', `${title} is a web page, not a model. The address may be wrong: the server answered with HTML`);
+    if (magic !== 'SKIN' && magic !== 'SCEN') {
       const { importModel } = await import('./importer.js');
-      ({ bytes, notes } = await importModel(bytes, title, address, this.#base, signal));
-    } else if (/^\s*</.test(magic)) fail('asset', `${title} is a web page, not a model. The address may be wrong: the server answered with HTML`);
+      ({ bytes, notes } = await importModel(bytes, title, address, this.#base, [...files], signal));
+    }
     signal?.throwIfAborted();
     this.#alive();
     const id = this.#native.lend([bytes], (at) => this.#native.attempt('asset', 'load', at!, bytes.length, title));
@@ -398,7 +404,7 @@ export class Renderer {
   /** Change the sky and the light it gives. The old one stays until the new one is ready. */
   async setSky(sky: SkySource, options: SkyOptions = {}): Promise<void> {
     this.#alive();
-    await applySky(this.#native, sky, options);
+    await applySky(this.#native, sky, options, this.#base);
     await this.#remake();
   }
   /** Flat, bright surfaces that light the room around them. An empty list switches them off. */

@@ -14,8 +14,8 @@ export interface SkyOptions {
   /** Turn it around the vertical axis, in radians. */
   readonly rotation?: number;
 }
-/** The address of a Radiance `.hdr` picture, its bytes, pixels, a gradient, or null for none. */
-export type SkySource = string | URL | ArrayBuffer | SkyPixels | SkyGradient | null;
+/** The address of a Radiance `.hdr` or OpenEXR `.exr` picture, its bytes, a file, pixels, a gradient, or null for none. */
+export type SkySource = string | URL | ArrayBuffer | Blob | SkyPixels | SkyGradient | null;
 
 // The sky of the C++ starter.
 const clear = { top: [0.16, 0.3, 0.62], horizon: [0.75, 0.85, 1], ground: [0.2, 0.2, 0.19] } as const;
@@ -34,13 +34,24 @@ export function gradient(colours: SkyGradient): SkyPixels {
   return { width, height, data };
 }
 
+/** Read an OpenEXR picture. */
+async function readExr(bytes: Uint8Array, name: string, base?: string | URL): Promise<SkyPixels> {
+  const [pictures, { folderOf }] = await Promise.all([import('./pictures.js'), import('./importer.js')]);
+  try {
+    return await pictures.readExr(bytes, folderOf(base));
+  } catch (cause) {
+    return fail('asset', `${name.split(/[\\/]/).at(-1)} cannot be read as a sky. ${(cause as Error).message}. Save it again as a Radiance .hdr or an OpenEXR picture`, cause);
+  }
+}
+
 /** @internal */
-export async function applySky(native: Native, source: SkySource, { visible = true, rotation = 0 }: SkyOptions, signal?: AbortSignal): Promise<void> {
+export async function applySky(native: Native, source: SkySource, { visible = true, rotation = 0 }: SkyOptions, base?: string | URL, signal?: AbortSignal): Promise<void> {
   if (!Number.isFinite(rotation)) fail('option', 'The rotation of a sky takes a finite angle in radians');
   if (source === null) return native.run('clearSky');
-  if (typeof source === 'string' || source instanceof URL || source instanceof ArrayBuffer) {
-    const name = source instanceof ArrayBuffer ? 'sky.hdr' : String(source);
-    const bytes = new Uint8Array(source instanceof ArrayBuffer ? source : await (await download(name, signal ? { signal } : {})).arrayBuffer());
+  if (typeof source === 'string' || source instanceof URL || source instanceof ArrayBuffer || source instanceof Blob) {
+    const name = source instanceof ArrayBuffer ? 'The picture' : source instanceof Blob ? ('name' in source ? String(source.name) : 'The picture') : String(source);
+    const bytes = new Uint8Array(source instanceof ArrayBuffer ? source : await (source instanceof Blob ? source : await download(name, signal ? { signal } : {})).arrayBuffer());
+    if (bytes[0] === 0x76 && bytes[1] === 0x2f && bytes[2] === 0x31 && bytes[3] === 0x01) return applySky(native, await readExr(bytes, name, base), { visible, rotation });
     return native.lend([bytes], (at) => native.attempt('asset', 'setSkyFile', at!, bytes.length, name.split(/[\\/]/).at(-1) || name, rotation, visible));
   }
   const { width, height, data } = 'data' in source ? source : gradient(source);

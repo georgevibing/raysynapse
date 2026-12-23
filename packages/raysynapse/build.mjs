@@ -56,6 +56,8 @@ function writeLicences(folder, native, { outputs }) {
   const files = new Map(licences(native, (file) => readFileSync(join(root, file))).map(({ name, data }) => [name, data]));
   const apache = readFileSync(join(defaultBasisCacheDir(), 'LICENSE'));
   files.set('basis-universal-license.txt', apache);
+  const readers = join(root, 'packages/readers/licenses');
+  for (const file of readdirSync(readers)) files.set(file, readFileSync(join(readers, file)));
   const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
   for (const file of new Set(used)) {
     const [, at, name] = file.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//) ?? [];
@@ -95,7 +97,7 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   mkdirSync(dist, { recursive: true });
   compile(dist);
   const bundled = await bundleImporter(dist);
-  for (const file of ['raysynapse.d.ts', 'device-support.d.ts', 'gltf.d.ts']) cpSync(join(here, 'src', file), join(dist, file));
+  for (const file of ['raysynapse.d.ts', 'device-support.d.ts', 'gltf.d.ts', 'pictures.d.ts']) cpSync(join(here, 'src', file), join(dist, file));
   cpSync(join(root, 'examples/starter/template/host/web/support.js'), join(dist, 'device-support.js'));
   for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
   for (const file of ['README.md', 'NOTICES.md']) cpSync(join(here, file), join(folder, file));

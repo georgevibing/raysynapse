@@ -33,6 +33,7 @@
     "meshoptimizer": "1.0.1",
     "mikktspace": "1.1.1",
     "pngjs": "7.0.0",
+    "raysynapse-readers": "link:packages/readers",
     "typescript": "7.1.2"
   },
   "packageManager": "pnpm@12.29.0"

@@ -117,7 +117,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::string levelName`
 - `engine::stage::Object ground` — The tiles. Hidden while a level is shown.
 - `std::size_t view = 0` — 0 follows the player. n shows the level's camera n. C cycles.
-- `explicit World(const std::filesystem::path& content)` — The build imports models/*.glb and levels/*.glb and describes the scene in content/models/scene.txt.
+- `explicit World(const std::filesystem::path& content)` — The build imports the models in models/ and levels/*.glb and describes the scene in content/models/scene.txt.
 - `void start(glm::vec3& position, float& heading) const` — Where the level starts the player: its node with the custom property spawn = "player".
 - `void light(engine::gpu::Pipeline& pipeline) const` — The level's point and spot lights.
 - `void nextView()` — C cycles from the player's camera through the cameras of the level and back.

@@ -1,6 +1,6 @@
 # Use it from TypeScript
 
-The `raysynapse` package draws in the browser from TypeScript or JavaScript. It is the same renderer as in C++, compiled to WebAssembly, with every option typed. You load glTF models, animated ones too, place copies of them, light them and move them. You need no C++ and no compiler.
+The `raysynapse` package draws in the browser from TypeScript or JavaScript. It is the same renderer as in C++, compiled to WebAssembly, with every option typed. You load models, animated ones too, place copies of them, light them and move them. You need no C++ and no compiler.
 
 ## Use it
 
@@ -32,7 +32,7 @@ Lengths are in metres, angles in radians and colours in linear light. +Y is up. 
 
 ### Load models and place copies
 
-`load` takes the address or the bytes of a `.glb`, or the address of a `.gltf` with its files beside it. [What imports](import-support.md) lists the glTF features. Load a model once and `spawn` it many times.
+`load` takes the address or the bytes of a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` or `.ply` file. It finds pictures beside the address by itself. [What imports](import-support.md) says what each format keeps. Load a model once and `spawn` it many times.
 
 ```ts
 const crate = renderer.createShape('box', { size: [1, 1, 1], material: { roughness: 0.7 } });
@@ -44,7 +44,7 @@ robot.material('Shell').roughness = 0.2; // Every copy of the robot shows it.
 one.remove();
 ```
 
-`createMesh` takes your own vertices. `renderer.pick(event)` gives the object under the pointer and `renderer.project(point)` says where to put an HTML label.
+When a player drops files on the page, pass them all: `renderer.load(model, { files })`. `createMesh` takes your own vertices. `renderer.pick(event)` gives the object under the pointer and `renderer.project(point)` says where to put an HTML label.
 
 ### Change light and effects
 
@@ -55,7 +55,7 @@ renderer.lighting.direction = [0.4, 1, 0.2]; // Towards the sun.
 renderer.effects.fog.extinction = 0.02;
 renderer.effects.ambientOcclusion.enabled = true;
 renderer.addLight({ position: [0, 3, 0], intensity: [20, 14, 8], range: 10 });
-await renderer.setSky('/dusk.hdr');
+await renderer.setSky('/dusk.hdr'); // Or .exr.
 renderer.setQuality('medium');
 ```
 
@@ -91,7 +91,7 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.7-
 
 ## Cost
 
-A first visit downloads about 0.6 MB, compressed: the module, its script and the shaders of the chosen level. The first glTF file brings the importer, 0.2 MB more. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.6 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.2 MB more. The first FBX or OBJ adds 0.12 MB and the first OpenEXR sky 0.05 MB. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
 A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
@@ -102,7 +102,7 @@ Every renderer has its own memory. Call `dispose()` when its page closes. Two on
 - **Browser only.** For a Windows game with Direct3D 12 use C++. A game in TypeScript does not become one.
 - **No surface shaders of your own.** They need the Slang compiler, so write them in the [C++ starter](shaders.md).
 - **No physics, sound or input.** Add the libraries you like, such as Rapier.
-- **Lights and cameras in a glTF file are left out.** `model.notes` says what a file lost.
+- **Lights and cameras in a model are left out.** `model.notes` says what a file lost.
 - **WebGPU only.** Without it `checkSupport` explains what to do and nothing draws.
 - **An alpha.** Names can change between versions. The [changelog](../CHANGELOG.md) says what to do.
 

@@ -1,4 +1,4 @@
-// Loading glTF. The importer is a separate download that starts with the first .glb or .gltf.
+// Loading models. The importer is a separate download that starts with the first model file.
 import { fail } from './errors.js';
 import { download } from './native.js';
 
@@ -36,22 +36,26 @@ function start(): Promise<Worker | null> {
   }));
 }
 
-/** Turn glTF bytes into the pack that the engine loads. @internal */
-export async function importModel(bytes: Uint8Array, name: string, address: string | null, base: string | URL | undefined, signal?: AbortSignal): Promise<Imported> {
-  const glb = bytes[0] === 0x67 ? bytes : await toGlb(bytes, name, address, signal);
-  const folder = base === undefined ? undefined : new URL(base, location.href).href.replace(/\/?$/, '/');
+/** @internal */
+export const folderOf = (base: string | URL | undefined): string | undefined => (base === undefined ? undefined : new URL(base, location.href).href.replace(/\/?$/, '/'));
+
+/** Turn the bytes of a model file into the pack that the engine loads. @internal */
+export async function importModel(bytes: Uint8Array, name: string, address: string | null, base: string | URL | undefined, files: readonly File[], signal?: AbortSignal): Promise<Imported> {
+  const json = /^(?:\xef\xbb\xbf)?\s*\{/.test(String.fromCharCode(...bytes.subarray(0, 64)));
+  const glb = json ? await toGlb(bytes, name, address, files, signal) : bytes;
+  const from = { base: folderOf(base), address: address === null ? undefined : new URL(address, location.href).href, files: files.map((file) => [file.name, file] as const) };
   const helper = await start();
   if (helper) {
     const id = ++next, answer = new Promise<Answer>((done) => waiting.set(id, done));
     // The caller may still use its bytes, so the worker gets a copy.
     const copy = glb.slice();
-    helper.postMessage({ id, bytes: copy, name, base: folder }, [copy.buffer]);
+    helper.postMessage({ id, bytes: copy, name, from }, [copy.buffer]);
     const { error, ...made } = await answer;
     return error === undefined ? made : fail('asset', error);
   }
-  const { importGlb } = await import('./gltf.js');
+  const { importFile } = await import('./gltf.js');
   try {
-    return await importGlb(glb, name, folder);
+    return await importFile(glb, name, from);
   } catch (error) {
     return fail('asset', (error as Error).message, error);
   }
@@ -61,7 +65,7 @@ interface Reference { uri?: string; bufferView?: number; mimeType?: string }
 interface Json { buffers?: (Reference & { byteLength: number })[]; bufferViews?: { buffer: number; byteOffset?: number; byteLength: number }[]; images?: Reference[] }
 
 /** Join a .gltf file and the files it names into one .glb. */
-async function toGlb(bytes: Uint8Array, name: string, address: string | null, signal?: AbortSignal): Promise<Uint8Array> {
+async function toGlb(bytes: Uint8Array, name: string, address: string | null, files: readonly File[], signal?: AbortSignal): Promise<Uint8Array> {
   let json: Json;
   try {
     json = JSON.parse(new TextDecoder().decode(bytes)) as Json;
@@ -70,8 +74,10 @@ async function toGlb(bytes: Uint8Array, name: string, address: string | null, si
   }
   const { buffers = [], images = [] } = json, views = (json.bufferViews ??= []);
   const read = async (uri: string): Promise<{ data: Uint8Array; type: string }> => {
-    const inside = uri.startsWith('data:');
-    if (!inside && !address) fail('asset', `${name} needs the file ${uri}. Load it by its address, or export glTF Binary (.glb), which holds everything`);
+    const inside = uri.startsWith('data:'), last = inside ? '' : decodeURIComponent(uri).split('/').at(-1)!.toLowerCase();
+    const given = files.find((file) => file.name.toLowerCase() === last);
+    if (given) return { data: new Uint8Array(await given.arrayBuffer()), type: given.type };
+    if (!inside && !address) fail('asset', `${name} needs the file ${uri}. Load it by its address, give the file in the option files, or export glTF Binary (.glb), which holds everything`);
     const response = await download(inside ? uri : new URL(uri, new URL(address!, location.href)).href, signal ? { signal } : {});
     return { data: new Uint8Array(await response.arrayBuffer()), type: response.headers.get('content-type')?.split(';')[0] ?? '' };
   };

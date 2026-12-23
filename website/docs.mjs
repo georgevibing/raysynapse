@@ -51,7 +51,7 @@ const sources = [
   ["Features", "Materials", "shaders", "Your own shaders", "docs/shaders.md", "Write surfaces and vertex motion in Slang."],
   ["Features", "Materials", "primitives", "Built-in shapes", "docs/primitives.md", "Boxes, spheres and other shapes without a model file."],
   ["Features", "Materials", "paths", "Paths and outlines", "docs/paths.md", "Lines, curves and outlines as geometry."],
-  ["Features", "Materials", "import-support", "What imports", "docs/import-support.md", "The glTF features, textures and limits the importer accepts."],
+  ["Features", "Materials", "import-support", "What imports", "docs/import-support.md", "The model files you can use, and what each one keeps."],
   ["Features", "Characters", "animation-graph", "Animation graph", "docs/animation-graph.md", "Blend clips, change state and place feet."],
   ["Features", "Characters", "playback", "Play an animation", "docs/playback.md", "Play, loop and scrub a clip."],
   ["Features", "Characters", "skinning", "Skinning", "docs/skinning.md", "Deform characters on the CPU or the GPU."],

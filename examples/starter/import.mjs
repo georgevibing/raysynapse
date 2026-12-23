@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Import one GLB for a game. The model import itself is the renderer's, shared with the
 // viewer. See engine/animation/model.mjs. This file adds the game's own rules.
-//   node import.mjs model.glb model.pack [--project folder]
+//   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply
 //   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.
@@ -25,7 +25,8 @@ export { levelReport } from '../../engine/animation/level.mjs';
 // A running game started with ./dev takes a change to this file when it is saved.
 const number = (x, low = -Infinity, high = Infinity) => typeof x === 'number' && Number.isFinite(x) && x >= low && x <= high;
 const numbers = (x, count, low, high) => Array.isArray(x) && x.length === count && x.every((v) => number(v, low, high));
-const model = (x) => typeof x === 'string' && /^[^/\\:\t\r\n]+\.glb$/i.test(x);
+const model = (x) => typeof x === 'string' && new RegExp(GAME_RULES.modelPattern).test(x);
+const level = (x) => typeof x === 'string' && new RegExp(GAME_RULES.levelPattern).test(x);
 
 export function readGame(project, rules = GAME_RULES) {
   const example = 'For example { "player": { "model": "robot.glb", "actions": { "idle": "Idle", "walk": "Walk" } } }';
@@ -61,7 +62,7 @@ export function readGame(project, rules = GAME_RULES) {
   only(player, '"player"', R.playerKeys);
   if (typeof actions !== 'object' || actions === null || Array.isArray(actions) || Object.entries(actions).some(([action, clip]) => !/^[\w-]{1,32}$/.test(action) || typeof clip !== 'string' || !clip))
     fail('RS-IMPORT-GAME-VALUE', 'In game.json "player.actions" pairs an action with a clip name. Actions use letters, digits, - and _.', example);
-  need(game.level === undefined || model(game.level), '"level"', 'the file name of a .glb level in levels/, for example "yard.glb"');
+  need(game.level === undefined || level(game.level), '"level"', 'the file name of a .glb level in levels/, for example "yard.glb"');
   const size = (value, where) => {
     need(value === undefined || number(value, R.size.min, R.size.max), where, `a length in metres from ${R.size.min} to ${R.size.max}`);
     return value ?? R.size.default;
