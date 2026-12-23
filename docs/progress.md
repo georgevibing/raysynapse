@@ -2,6 +2,27 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep open places bright under traced contact
+
+23 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not built or run
+
+**Outcome.** Traced contact took too much light from a surface that stands beside sunlit ground. It now takes only what the near surface really hides. Shade under and between small things stays.
+
+| `kit-check --indirect`, the yard: bounce light with traced contact, against probes alone | Before | Now |
+|---|---:|---:|
+| Clay wall | 96.4% | 99.2% |
+| Foot of that wall | 90.9% | 94.2% |
+| Floor in the shade | 86.5% | 87.7% |
+| Open ground | 100.0% | 100.0% |
+
+**Cause.** One ray looks for a nearby surface, and the light of that surface replaces what the probes saw from there. The pass took away the mean light of all directions. Outdoors the light comes from above and from the sunlit ground, so for most directions the mean is the wrong amount.
+
+**How.** The probes already store a mean and three slopes. The pass now adds up two of these sets while it reads the probes: the bounce without lamps, and the open share of the sky. It takes away what they say for the direction of the ray. No new setting and no memory.
+
+**Light room.** Against Cycles the mean error went from 0.112 to 0.109 on the ceiling and from 0.101 to 0.088 on the short block. On the floor it went from 0.039 to 0.042. The limit is 0.35. `kit-check --indirect` ends without a failure.
+
+**Tried first.** Two longer formulas came closer in the open and made rooms too dark.
+
 ## Hair that lets light through
 
 23 December 2026 · Shading P4.2, stage 4 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090

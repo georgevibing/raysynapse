@@ -198,6 +198,10 @@ struct FieldLight {
     float3 lamp; // The colour of those, at any brightness.
     float panels; // The share of it that bodies leave, or below 0 where a surface has to ask shadePanels.
 #endif
+#ifdef FIELD_ONLY
+    // As a mean and three slopes, the bounce of `rest` and the open share of the sky. fieldToward reads them.
+    float4 far,open;
+#endif
 };
 // What the probes give a place as light from all sides, turned to a normal later. See points.slang.
 struct FieldPoint {
@@ -218,6 +222,10 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     light.panels=-1.;
     float dim=0.;
 #endif
+#ifdef FIELD_ONLY
+    light.far=light.open=0.;
+    float4 farGuess=0.,openGuess=0.;
+#endif
     float left=1.,hidden=0.,outside=1.;
     float4 guess=0.;
 #ifdef LIGHT_POINTS
@@ -237,6 +245,9 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
         float3 f=q-float3(lo);
         float3 sum=0.;
         float open=0.,weights=0.,rest=0.,trust=1.;
+#ifdef FIELD_ONLY
+        float4 farAround=0.,openAround=0.;
+#endif
 #ifdef LIGHT_POINTS
         float4 around[4]={float4(0),float4(0),float4(0),float4(0)};
 #endif
@@ -275,6 +286,10 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                              float4(fieldHalf(GRID[slot+523u]),fieldHalf(GRID[slot+524u]));
                 other.x=max(other.x,0.);
                 rest+=w*fieldBend(other.xxxx,other.yyyy,other.zzzz,other.wwww,n).x;
+#ifdef FIELD_ONLY
+                farAround+=w*other;
+                openAround+=w*float4(h,j);
+#endif
                 }
 #endif
                 weights+=w;
@@ -288,6 +303,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #ifdef FIELD_SPLIT
         light.rest+=rest*(share/max(weights,1.e-9));
         dim+=rest*fade;
+#endif
+#ifdef FIELD_ONLY
+        light.far+=farAround*(share/max(weights,1.e-9));
+        light.open+=openAround*(share/max(weights,1.e-9));
+        farGuess+=farAround*fade;
+        openGuess+=openAround*fade;
 #endif
         guess+=float4(sum,open)*fade;
 #ifdef LIGHT_POINTS
@@ -311,6 +332,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     light.rest+=left*dim*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
 #endif
     light.sky=saturate(light.sky+outside);
+#ifdef FIELD_ONLY
+    float blind=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    light.far+=blind*farGuess;
+    light.open+=blind*openGuess;
+    light.open.x+=outside;
+#endif
 #ifdef LIGHT_POINTS
     float shared=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
     [unroll] for(int i=0;i<4;++i) rows[i]+=shared*guesses[i];
@@ -326,6 +353,11 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #endif
     return light;
 }
+#ifdef FIELD_ONLY
+// What a mean and three slopes say of one direction, with half the lean of a straight line. The whole
+// lean takes too much away beside a bright opening and leaves a dim room dark.
+float fieldToward(float4 field,float3 d) { return max(0.,field.x+1.5*dot(field.yzw,d)); }
+#endif
 #if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY)
 // Open share of the emitters' own light behind the bodies near this place, body-shade.slang. Each
 // emitter counts by what it would send here, and its shadow is as soft as it looks wide.

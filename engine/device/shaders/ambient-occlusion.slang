@@ -84,7 +84,8 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
     if(!(whole>1.e-7)) return 1.;
     float rest=power.z*field.rest+field.sky*sky;
     float lamps=power.z*lampLight(base,from,n,noise,.002*whole/max(power.z,1.e-6));
-    // A nearby surface replaces the light that the probes saw from its direction.
+    // A nearby surface sends its own light in place of what the probes saw from its direction. The rest
+    // of their light stays: it knows the ground and the walls already.
     float2 r=frac(noise.yx+float2(.37,.71));
     float3 side=normalize(abs(n.y)<.9?cross(n,float3(0,1,0)):cross(n,float3(1,0,0)));
     float spread=sqrt(r.x),turn=2.*OCCLUSION_PI*r.y;
@@ -102,7 +103,10 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
         float light=power.z*(seen.rest+lampLight(base,at,facing,frac(noise+.5),.01*whole/max(power.z,1.e-6)))+seen.sky*sky;
         float limit=1.e5,direct=power.z*sun.w*dot(facing,sun.xyz)/OCCLUSION_PI;
         if(direct>.01*whole && firstSurface(base,miss,at,sun.xyz,limit)==miss) light+=direct;
-        rest=lerp(light*bright(gridRGB(gridShape(base,id)+16u)),rest,close*close);
+        float3 around=gridRGB(info+8u)*d.x+gridRGB(info+12u)*d.y+gridRGB(info+16u)*d.z;
+        float beyond=power.x+power.y*max(0.,bright(gridRGB(info+4u)+1.5*around));
+        float known=power.z*fieldToward(field.far,d)+min(1.,fieldToward(field.open,d))*beyond;
+        rest=max(0.,rest+(light*bright(gridRGB(gridShape(base,id)+16u))-known)*(1.-close*close));
     }
     // One bright ray must not flash where few neighbours can outvote it.
     return clamp((rest+lamps)/whole,0.,2.5);
