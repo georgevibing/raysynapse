@@ -2,6 +2,53 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade creases with fewer reads
+
+23 December 2026 · Ambient occlusion · RTX 4090, Direct3D 12 and Chromium
+
+**Outcome.** [Shaded creases](ambient-occlusion.md) cost 4 to 10% less with the same picture. No call or setting changes.
+
+**Change.** Every sample needs the depth of four neighbouring pixels. The pass read them with four loads and one more for the nearest pixel. It now takes all four with one gather and picks the nearest from them. With 4× samples it still loads them, because a gather cannot read such an image.
+
+**Method.** The starter with occlusion on, Medium with the medium setting and High with the high one, at 1920 × 1080. Two builds taking turns with no display limit. Median GPU ms of each round. Direct3D 12 times the camera pass together with occlusion, Chrome the occlusion pass alone.
+
+| | Before | After |
+|---|---|---|
+| Direct3D 12, medium | 0.91, 0.91, 1.07 | 0.85, 0.85, 0.87 |
+| Direct3D 12, high | 1.62, 1.62, 1.86 | 1.46, 1.46, 1.46 |
+| Chrome, medium | 0.75, 0.89 | 0.72, 0.73 |
+| Chrome, high | 1.20, 1.46 | 1.13, 1.16 |
+
+**Pictures.** `kit-check --occlusion` gives the same verdicts as the release on both backends. In Chrome all 1,831 pictures are identical. On Direct3D 12 1,621 are, and the rest are within one step, apart from two pixels of a measurement that stores raw numbers.
+
+**Tried and dropped.**
+
+- **Fewer directions.** Two instead of three or four halve the samples at High and measure almost as well against a reference in a still picture. In motion the noisier field lets a longer trail through. At Medium `kit-check --occlusion` counted 16,864 changed pixels behind a rolling ball instead of 12,196, and 634 in a pan instead of 423. A tighter clip against the history brought them to 13,775 and 474, still above the record.
+- **Less arithmetic for each sample.** A sample's position can come from a ray instead of a matrix. That took 0.06 ms longer than the gather alone at Medium on Direct3D 12 and 0.14 ms longer at High. Chrome showed no difference. It also moved one motion test a pixel over its record.
+
+**Limits.** Published work is faster: [XeGTAO](https://github.com/GameTechDev/XeGTAO) takes 18 samples for its high setting, with smaller copies of the depth image and half precision. Ours takes 80. Both are the next step here.
+
+## Keep the resolve's old loop on Direct3D 12
+
+23 December 2026 · Temporal resolve · RTX 4090, Direct3D 12 and Chromium
+
+**Outcome.** The loop that [made the resolve faster on an Apple GPU](#rebuild-fine-detail-with-less-work-in-the-browser) made it slower on Direct3D 12, so only the browser keeps it. The compiled Direct3D 12 programs are again byte for byte those from before.
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit. Median GPU ms of the resolve, the same in every round to within 0.01:
+
+| | Old loop | New loop |
+|---|---|---|
+| District on Direct3D 12, Medium | 0.14 | 0.20 |
+| District on Direct3D 12, High | 0.19 | 0.22 |
+| Starter on Direct3D 12, Medium | 0.19 | 0.22 |
+| Starter on Direct3D 12, High | 0.36 | 0.42 |
+| District in Chrome, Medium and High | 0.15 and 0.33 | 0.15 and 0.33 |
+| Starter in Chrome, Medium and High | 0.13 and 0.29 | 0.13 and 0.28 |
+
+**Pictures.** With the new loop two pictures of `kit-check --options` had 67 pixels up to 9 steps of 255 away from the release on Direct3D 12. With the old one the 7,894 pictures of `--temporal` are identical to the release and those of `--options` within a step. In Chrome the new loop stays within one step.
+
+The two other browser changes of that day, to [bloom and output](#finish-a-browser-frame-with-less-work), also ran on Direct3D 12: temporal, bloom, options and exposure pass with the debug layer and stay within one step of the release.
+
 ## Let two browser frames overlap
 
 23 December 2026 · WebGPU frame order · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
@@ -47,7 +94,7 @@ The rounds vary by more than the gain. Pass by pass, the starter's resolve goes 
 
 **Tests.** The device tests check that blur, the local bloom, inspection views, measurements and a later exposure keep an image of their own.
 
-**Limits.** The second image stays with lens or shutter blur, the local bloom filter, a sky integrated in the resolve, a custom resolve, a measurement or an inspection view. Direct3D 12 keeps it always. It shares the bloom and output shaders and was not run here.
+**Limits.** The second image stays with lens or shutter blur, the local bloom filter, a sky integrated in the resolve, a custom resolve, a measurement or an inspection view. Direct3D 12 keeps it always. It shares the bloom and output shaders and [was run later](#keep-the-resolves-old-loop-on-direct3d-12).
 
 ## Rebuild fine detail with less work in the browser
 
@@ -70,7 +117,7 @@ The rounds vary by more than the gain. Pass by pass, the starter's resolve goes 
 
 **Tests.** The loop test runs programs with `continue` before and after the rewrite and compares what they compute. It refuses a longer step before a `continue` and a count that is read after its step.
 
-**Limits.** Measured on one Apple GPU and one browser. The resolve's source is shared with Direct3D 12, which was not run here.
+**Limits.** Measured on one Apple GPU and one browser. On Direct3D 12 the same loop turned out slower, so [only the browser keeps it](#keep-the-resolves-old-loop-on-direct3d-12).
 
 ## Rebuild the three demo games
 

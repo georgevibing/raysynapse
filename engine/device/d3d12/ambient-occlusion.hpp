@@ -24,7 +24,8 @@ class OcclusionPass {
                                 descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 2),
                                 descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
                                 descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 3)};
-        root = signature(*context.gpu.Get(), params, {});
+        const std::array nearest{sampler(0, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP)};
+        root = signature(*context.gpu.Get(), params, nearest);
         const std::string four = sceneSamples == 4 ? "4" : "";
         const Shader horizonCs(directory / ("ambient-occlusion-horizon" + four + ".dxil"));
         const Shader filterCs(directory / ("ambient-occlusion-filter" + four + ".dxil"));

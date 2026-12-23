@@ -30,6 +30,7 @@ float4 motionAt(int2 p) { return motionImage.Load(p,0); }
 #else
 [[vk::binding(1,0)]] Texture2D<float> depthImage : register(t0);
 [[vk::binding(2,0)]] Texture2D<float4> motionImage : register(t1);
+[[vk::binding(7,0)]] SamplerState depthNearest : register(s0);
 float depthAt(int2 p) { return depthImage.Load(int3(p,0)); }
 float4 motionAt(int2 p) { return motionImage.Load(int3(p,0)); }
 #endif
@@ -50,27 +51,42 @@ float3 positionAt(float2 pixel,float z) {
     float4 h=mul(occlusion.unproject,float4(ndc,z,1));
     return h.xyz/h.w;
 }
-float depthClamped(int2 p) { return depthAt(clamp(p,int2(0,0),extent()-1)); }
+// The depth of four pixels: p, the one to its right, the one below and the one across. Outside the
+// view each stands for the nearest pixel inside, also where the image is larger than the view.
+float4 depthQuad(int2 p) {
+    int2 last=extent()-1;
+#ifdef FOUR_SAMPLES
+    int2 a=clamp(p,int2(0,0),last), b=clamp(p+1,int2(0,0),last);
+    return float4(depthAt(a),depthAt(int2(b.x,a.y)),depthAt(int2(a.x,b.y)),depthAt(b));
+#else
+    uint width,height;
+    depthImage.GetDimensions(width,height);
+    // One gather in place of four loads. Its order is bottom left, bottom right, top right, top left.
+    float2 corner=float2(clamp(p,int2(0,0),max(last-1,int2(0,0))))+1.;
+    float4 z=depthImage.Gather(depthNearest,corner/float2(width,height)).wzxy;
+    if(p.x<0) z.yw=z.xz;
+    else if(p.x>=last.x) z.xz=z.yw;
+    if(p.y<0) z.zw=z.xy;
+    else if(p.y>=last.y) z.xy=z.zw;
+    return z;
+#endif
+}
 
 // Depth at continuous pixel coordinates: bilinear where the four pixels around lie on one
 // plane, else the nearest pixel, and the sky where one of the four is the sky.
 // ambient-occlusion.hpp, coplanar and OcclusionImage::surface.
 float surfaceDepth(float2 pixel) {
     float2 t=pixel-.5, base=floor(t), f=t-base;
-    float nearest=depthClamped(int2(floor(pixel)));
-    float z[4], k[4];
-    bool plane=true, sky=false;
-    [unroll] for(int i=0;i<4;++i) {
-        z[i]=depthClamped(int2(base)+int2(i&1,i>>1));
-        sky=sky || isSky(z[i]);
-        k[i]=depthKey(z[i]);
-    }
-    if(sky) return occlusion.depth.z;
-    float lo=min(min(k[0],k[1]),min(k[2],k[3])), hi=max(max(k[0],k[1]),max(k[2],k[3]));
-    float residual=abs(k[0]+k[3]-k[1]-k[2]);
-    plane=plane && lo>0. && hi<=1.5*lo && residual<=.01*(abs(k[0]-k[3])+abs(k[1]-k[2]))+1e-4*lo;
-    if(!plane) return nearest;
-    return lerp(lerp(z[0],z[1],f.x),lerp(z[2],z[3],f.x),f.y);
+    float4 z=depthQuad(int2(base));
+    if(any(z==occlusion.depth.z)) return occlusion.depth.z;
+    float4 k=z*occlusion.depth.x+occlusion.depth.y; // depthKey
+    float lo=min(min(k.x,k.y),min(k.z,k.w)), hi=max(max(k.x,k.y),max(k.z,k.w));
+    float residual=abs(k.x+k.w-k.y-k.z);
+    bool plane=lo>0. && hi<=1.5*lo && residual<=.01*(abs(k.x-k.w)+abs(k.y-k.z))+1e-4*lo;
+    if(plane) return lerp(lerp(z.x,z.y,f.x),lerp(z.z,z.w,f.x),f.y);
+    int2 near=int2(floor(pixel))-int2(base); // The pixel itself, one of the four.
+    float2 row=near.y>0?z.zw:z.xy;
+    return near.x>0?row.y:row.x;
 }
 
 #ifdef HORIZON

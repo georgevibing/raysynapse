@@ -31,7 +31,9 @@ class OcclusionPass {
         };
         const std::array entries{uniform(0, compute), texture(1), texture(2), buffer(3, BufferBindingType::Storage),
                                  buffer(4, BufferBindingType::ReadOnlyStorage), buffer(5, BufferBindingType::Storage),
-                                 buffer(6, BufferBindingType::ReadOnlyStorage)};
+                                 buffer(6, BufferBindingType::ReadOnlyStorage),
+                                 BindGroupLayoutEntry{.binding = 7, .visibility = compute,
+                                                      .sampler = {.type = SamplerBindingType::NonFiltering}}};
         const BindGroupLayoutDescriptor shape{.entryCount = entries.size(), .entries = entries.data()};
         layout = gpu.CreateBindGroupLayout(&shape);
         const PipelineLayoutDescriptor pipelineShape{.bindGroupLayoutCount = 1, .bindGroupLayouts = &layout};
@@ -52,6 +54,8 @@ class OcclusionPass {
         // Bound in place of a field while a view has none. Never read: the strength is zero.
         const BufferDescriptor none{.usage = BufferUsage::Storage, .size = 16};
         empty = gpu.CreateBuffer(&none);
+        const SamplerDescriptor point{}; // Nearest, clamped to the edge.
+        nearest = gpu.CreateSampler(&point);
         views.resize(SLOTS);
     }
     [[nodiscard]] bool ready() const { return bool(horizon); }
@@ -115,7 +119,8 @@ class OcclusionPass {
                                      bind(3, view.raw),
                                      bind(4, view.fields[step.read]),
                                      bind(5, view.fields[step.write]),
-                                     bind(6, trees)};
+                                     bind(6, trees),
+                                     bind(7, nearest)};
             const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
             images = {gpu.CreateBindGroup(&desc), depth, motion};
         }
@@ -162,6 +167,7 @@ class OcclusionPass {
     wgpu::BindGroupLayout layout;
     wgpu::ComputePipeline horizon, traced, filter;
     wgpu::Buffer constants, empty;
+    wgpu::Sampler nearest;
     std::vector<View> views;
     gpu::detail::OcclusionStep step; // Of the view being recorded.
 };

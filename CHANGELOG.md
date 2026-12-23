@@ -11,6 +11,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - Browser games that rebuild fine detail draw faster on Apple GPUs, with the same picture. [Measurements](docs/progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
+- [Shaded creases](docs/ambient-occlusion.md) cost 4 to 10% less, with the same picture. [Measurements](docs/progress.md#shade-creases-with-fewer-reads).
 
 ### Fixed
 
