@@ -72,6 +72,11 @@ Json fields(const Policy& policy, bool allowRebind) {
     add("Eye", "pupilPainted", "Pupil in the texture (radii)", .01f, .99f, .01f);
     add("Eye", "pupil", "Pupil (radii, 0 as painted)", 0, .99f, .01f);
     add("Eye", "limbus", "Soft edge of the iris (radii)", 0, .5f, .01f);
+    // Set `ior` to 1.55 for hair.
+    add("Hair", "hair", "Light falls to a third in (m, 0 none)", 0, 1, .0001f);
+    add("Hair", "hairAcross", "Roughness across the strands", 0, 1, .01f);
+    add("Hair", "hairTilt", "Tilt of the scales (rad)", -.2f, .2f, .001f);
+    add("Hair", "hairRotation", "Turn the strands (rad)", -3.1416f, 3.1416f, .01f);
     add("Emission", "emissive", "Red emission", 0, 65504, .01f, 0);
     add("Emission", "emissive", "Green emission", 0, 65504, .01f, 1);
     add("Emission", "emissive", "Blue emission", 0, 65504, .01f, 2);

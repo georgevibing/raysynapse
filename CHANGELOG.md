@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.8...HEAD)
 
+### Added
+
+- [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
+
 ## [0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · 2026-12-23
 
 ### Added

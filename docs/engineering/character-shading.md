@@ -48,6 +48,15 @@ The eye row in full, fixed on 23 December 2026 before the first line of its shad
 - **The whole eye.** Lit by a sun from the front, from the side and from low beside the camera, and by even light. The truth is Cycles, where light also bends on its way in. Unreal draws the refraction of its MetaHuman eye, `MF_refractedUVs`, with its eye shading model. Its iris colour is scaled to match the truth from the front, because it leaves out the light that a cornea keeps in.
 - **The sun on the iris.** A path tracer hardly ever finds a small sun behind glass. So the truth takes the sun on the iris from a dense grid of rays through the same cornea. A second picture with Cycles’ own solver checks that map.
 
+The hair row in full, fixed on 23 December 2026 before the first line of its shader:
+
+- **The hair.** Two tresses 40 mm thick, one with its strands along it and one with its strands around it. A strand is 70 micrometres wide, and straight light falls to 1/e on 4 mm of hair. Brown and blonde, a roughness of 0.3 along and across the strand, and scales tilted by 2 degrees.
+- **The light.** A sun from the front, from the side and from behind, and even light. That makes 16 pictures.
+- **The truth.** Cycles draws the strands themselves with its Chiang model and lets light bounce until it is gone. Each picture is the mean of six tresses. A renderer for games draws the outside of the tress as a mesh. A tress looks the same all along, so the comparison takes the mean of each column. The error is the mean over the width of the tress, in steps of 255 after the tone curve.
+- **The limit.** The mean error over the four pictures of each light is no larger than Unreal's with its best scatter value.
+- **The highlights.** Hair that lets no blue through, lit from 0, 30 and 60 degrees. Blue shows the first highlight alone, and red less blue the light that went through the strand. Each lies within 2 degrees of the reference.
+- **Depth.** Light that crosses hair fades with the hair in between and not at the first strand. The same tress in the sun map, shadow pages, cascades, a lamp and a spotlight agrees with the CPU copy within 3 of 255.
+
 ### 3. It holds in motion
 
 A camera orbit, a turning head and a light that circles both, for 120 frames each. Compare with Unreal on the same frames. No trail, crawl or flicker that the reference does not show as strongly. Hair keeps its coverage when the camera backs away.

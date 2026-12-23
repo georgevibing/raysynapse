@@ -530,6 +530,24 @@ Guide: [Eyes](../eyes.md). Results: [An iris behind a cornea](../progress.md#an-
 
 **CPU copies.** `render::lobes::irisSeen`, `irisLight` and `irisEven` mirror the shaders. `kit-check --eyes` compares both backends with them.
 
+## Hair
+
+Guide: [Hair and fur](../hair.md). Results: [Hair that lets light through](../progress.md#hair-that-lets-light-through).
+
+**One strand.** A strand is a cylinder of tinted glass with tilted scales. Light leaves it in three ways: reflected at the outside, straight through, and back after a turn inside. The first makes the white highlight and the third the coloured one. The formulas follow [Chiang and others](https://benedikt-bitterli.me/pchfm/pchfm.pdf). Their integrals across the strand are replaced by closed forms, fitted to the full model.
+
+**Many strands.** Light hair gets most of its colour from light that bounces from strand to strand. We traced blocks and tresses of strands with a simulator of our own and with Cycles, and fitted three terms to them: light that bounces near the surface in a narrow and a wide highlight, light that travels through the hair, and an even glow. The base colour is the colour such hair shows in daylight. The colour of one strand follows from it.
+
+**How much hair lies in front.** Straight light falls by the same factor over every `hair` metres. The distance between a pixel and the first thing in the shadow map on the way to the light says how many times that happens. Sixteen texels give a smooth distance, and a texel beside the pixel counts from the plane of its own triangle, so a card does not shade itself. This works with the sun map, shadow pages and cascades. A light without a map guesses the distance from the way the surface faces. [Frostbite](https://www.advances.realtimerendering.com/s2019/hair_presentation_final.pdf) and [Unreal](https://blog.selfshadow.com/publications/s2016-shading-course/karis/s2016_pbs_epic_hair.pdf) describe the problem and other answers to it.
+
+**Strands below the surface.** What shows at a pixel lies a little under the surface. Where hair bends round a head, those strands point another way. The shader reads the bend from the normals of the triangle and turns the strand by it. The occlusion map adds depth in the same units, because a map baked from the cards says how much hair covers a strand.
+
+**Which side of a card shows.** Hair cards often have normals bent to follow the head, and many are wound against them. The plane of the triangle says which side the viewer sees and the normal says which side is out, so the winding does not matter.
+
+**Where the values go.** Hair uses the places of the sheen, the tint of the reflection and the thickness in the lobe values, as an eye does. It needs no new binding and no other program. Without lobes the same material draws the stock brush across the strands.
+
+**CPU copies.** `render::lobes::hairLight` and `hairEven` in `engine/render/hair.hpp` mirror the shaders. `kit-check --hair` compares both backends with them.
+
 ## Your own shaders
 
 Guide: [Write your own surface shader](../shaders.md).

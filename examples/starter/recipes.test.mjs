@@ -723,6 +723,14 @@ class RecipeHarness final : public host::Game {
             movePupils(*world, eyeball, "Eyes", 0.f, 1.f / 60.f);
             const float pupil = world->stage.material(eyeball.model, "Eyes")->lobes.pupil;
             if (!(pupil > .35f && pupil < .6f)) throw std::runtime_error("The pupils do not widen in the dark");
+        } else if (mode == "hair" && !didOneShot) {
+            didOneShot = true;
+            const auto names = world->materials(player);
+            if (names.empty() || !makeHair(*world, player, names.front().name)) throw std::runtime_error("No hair to change");
+            const auto* hair = world->stage.material(player.model, names.front().name);
+            if (!(hair->lobes.hair > 0.f) || !hair->doubleSided) throw std::runtime_error("The hair is a plain surface");
+            showHair(pipeline, tierControls, *world, config, sky);
+            if (!pipeline->hasLobes()) throw std::runtime_error("The hair draws as a brushed surface");
         } else if (mode == "custom-surface-shader") {
             auto q = quality();
             enablePulseShader(q, *world, player, time, 1.5f);

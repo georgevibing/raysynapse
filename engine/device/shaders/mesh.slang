@@ -66,6 +66,8 @@ void lobeMaps(inout Lobes l,inout float4 detail,float2 uv) {
     float2 d=turn.xy*2-1;
     d=dot(d,d)>1e-8 ? d*rsqrt(dot(d,d)) : float2(1,0);
     if(l.gltfBrush) detail.xy=float2(detail.x*d.x-detail.y*d.y,detail.x*d.y+detail.y*d.x)*turn.z;
+    // The same map gives the direction of the strands, which without it run along v.
+    [flatten] if(l.hair>0 && l.strandMap) detail.xy=float2(detail.y*d.x+detail.x*d.y,detail.y*d.y-detail.x*d.x);
 }
 // The surface of a coat with its own roughness: the smooth normal of the mesh, or its own map.
 // `rough` is the base below. Only the materials with coat maps pay for the lookups.
@@ -100,6 +102,8 @@ bool lobeShadowCut(Instance a) {
     float through=f16tof32(asuint(a.normal.w.z))*(1-saturate(a.surface.y));
     return through>.5;
 }
+// As hairStored in lobes.slang.
+bool lobeHair(Instance a) { return (asuint(a.normal.w.w)&0x8000u)!=0u && (asuint(a.normal.w.x)>>31)!=0u; }
 #endif
 
 #ifndef WEB
@@ -229,6 +233,7 @@ float3 mirrorNormal(Surface s) {
 float mirrorRough(Surface s) {
 #ifdef LOBES
     if(s.lobe.coatMirror) return max(.072,s.lobe.coatRough);
+    if(s.lobe.hair>0) return 1.; // No strand is a mirror.
 #endif
     return s.rough;
 }
@@ -385,9 +390,49 @@ void eyeSurface(inout Surface s,Instance a,float4 tint,float2 uv,float2 du,float
         }
     }
 }
+// Hair: the direction of the strands and how the head turns them. Call it after readSurface. It leaves the
+// share of even light in the base colour, so that every light from all sides works as on a matte surface.
+// The lamps need the depth of hair in front of the pixel, so litSurface leaves them out and hairLight has them.
+void hairSurface(inout Surface s,Instance a,float2 du,float2 dv,float3 dx,float3 dy,float3 bx,float3 by,
+                 float3 normal,float4 tangent,inout bool front,float3 view) {
+    [branch] if(s.lobe.hair>0) {
+        // Cards are often wound against their normals. The normal says which side is out, and
+        // the plane of the card says which side shows.
+        float3 card=cross(dx,dy);
+        bool shows=(dot(card,view)<0)==(dot(card,normal)<0);
+        if(shows!=front) s.n=-s.n;
+        front=shows;
+        float3 n=unit(normal), t=unit(tangent.xyz-n*dot(n,tangent.xyz));
+        // The side of the texture's v, from the triangle itself, as for an eye.
+        float handed=(dot(cross(dx,dy),n)<0)!=(du.x*dv.y-du.y*dv.x<0) ? -1. : 1.;
+        // The instance holds the way across the strands.
+        float3 strand=cross(n,t)*(handed*a.detail.x)-t*a.detail.y;
+        strand=unit(strand-s.n*dot(strand,s.n));
+        // How far the normal turns over a metre along the strand.
+        float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy);
+        float2 along=float2(dot(strand,dx),dot(strand,dy));
+        along=float2(yy*along.x-xy*along.y,xx*along.y-xy*along.x)/max(xx*yy-xy*xy,1e-20);
+        s.lobe.turn=clamp(dot(bx*along.x+by*along.y,strand)*s.lobe.hair*(front?1.:-1.),-.5,.5);
+        s.lobe.strand=strand;
+        s.lobe.hairColour=s.base.rgb;
+        s.lobe.buried=-.6*log(clamp(s.ao,.02,1.));
+        s.lobe.specular=0;
+        s.lobe.coatRough=-1;
+        [flatten] if(a.detail.w==0) s.base.rgb=hairEven(s.lobe,s.n,view);
+        s.metal=0;
+        s.brush.w=0;
+    }
+}
 #endif
 float3 litSurface(Surface s,Instance a,float3 view,float3 source) {
 #ifdef LOBES
+    [branch] if(s.lobe.hair>0) {
+        scatterBack=0;
+#ifdef SCATTER
+        scatterLit=0;
+#endif
+        return 0;
+    }
     return lobeBrdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush,s.lobe);
 #else
     return brdf(s.base.rgb,s.rough,s.metal,s.n,view,source,a.detail.z,s.brush);

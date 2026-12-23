@@ -4,6 +4,7 @@
 // dielectric, Beer-Lambert attenuation, the sheen albedo table, packing and validation.
 // Each check also runs once on a deliberately broken input and must fail there.
 #include "cornea.hpp"
+#include "hair.hpp"
 #include "material.hpp"
 #include "primitives.hpp"
 #include "thickness.hpp"
@@ -1036,6 +1037,131 @@ void eyes() {
     require(lobes::brdf(dvec3(.5), .1, 0, {up, {1, 0, 0}, {0, 1, 0}}, up, low, 0, 0, eye) == dvec3(0), "A lamp behind the horizon does not light the white");
 }
 
+MaterialLobes hairLobes() {
+    MaterialLobes l;
+    l.ior = 1.55f;
+    l.hair = .004f;
+    return l;
+}
+void hair() {
+    using namespace lobes;
+    auto l = hairLobes();
+    l.hairAcross = .4f;
+    l.hairTilt = -.06f;
+    require(l.active(), "Hair is a lobed surface");
+    lobes::validate(l, "Fringe");
+    const auto near = [](double a, double b, double e) { return std::abs(a - b) <= e; };
+    const auto d = lobes::decode(lobes::pack(l));
+    require(near(d.hair, .004, 4e-6) && near(d.hairAcross, .4, .002) && near(d.hairTilt, -.06, 2e-4) && near(d.ior, 1.55, 1e-3) && d.iris == 0 && d.scatter == 0,
+            "Hair packs beside the other lobes");
+    for (const float reach : {1e-5f, 1.f})
+        for (const float end : {0.f, 1.f}) {
+            auto most = l;
+            most.hair = reach, most.hairAcross = end, most.hairTilt = .4f * end - .2f, most.ior = 1 + end;
+            const auto packed = lobes::pack(most);
+            for (const auto word : packed.words)
+                require(std::isfinite(std::bit_cast<float>(word)), "Packed hair holds no NaN");
+            require(near(lobes::decode(packed).hair / reach, 1, 2e-3), "The ends of hair survive");
+        }
+    require(lobes::decode(lobes::pack(eyeLobes())).hair == 0 && lobes::decode(lobes::pack(MaterialLobes{})).hair == 0, "Neither an eye nor a plain surface is hair");
+    MaterialLobes cloth{.thickness = -0.f, .sheenColour = {1, 0, 0}, .sheenRoughness = .5f};
+    require(lobes::decode(lobes::pack(cloth)).hair == 0, "Cloth is no hair");
+    // A map gives the direction from u towards v, and without one strands run along v.
+    auto mapped = l;
+    mapped.anisotropyMap = 0, mapped.hairRotation = .2f;
+    require(lobes::decode(lobes::pack(mapped)).hairMapped && !d.hairMapped && near(lobes::decode(lobes::pack(mapped)).hairTilt, -.06, 2e-4), "Mapped strands pack");
+    std::array<glm::vec4, MaterialLobes::mapCount> texels;
+    texels.fill(glm::vec4(1));
+    texels[3] = {.5f, 1, 1, 1}; // Along v.
+    require(near(lobes::sampled(mapped, texels).hairRotation, .2, 1e-5) && lobes::sampled(mapped, texels).anisotropyMap < 0, "A map along v changes nothing");
+    texels[3] = {1, .5f, 1, 1}; // Along u.
+    require(near(lobes::sampled(mapped, texels).hairRotation, .2 + pi / 2, 1e-5), "A map along u turns the strands");
+    const auto refused = [&](auto edit, const char* name) {
+        auto bad = hairLobes();
+        edit(bad);
+        try {
+            lobes::validate(bad, "Fringe");
+        } catch (const std::invalid_argument& e) {
+            const std::string text = e.what();
+            require(text.find("Fringe") != text.npos && text.find(name) != text.npos, "The error names the field: " + text);
+            return;
+        }
+        throw std::runtime_error(std::string("Accepted bad hair with ") + name);
+    };
+    refused([](auto& m) { m.hair = 2; }, "hair");
+    refused([](auto& m) { m.hair = -.01f; }, "hair");
+    refused([](auto& m) { m.hairAcross = 1.5f; }, "hairAcross");
+    refused([](auto& m) { m.hairTilt = .3f; }, "hairTilt");
+    refused([](auto& m) { m.hairRotation = NAN; }, "hairRotation");
+    refused([](auto& m) { m.iris = .2f; }, "iris");
+    refused([](auto& m) { m.scatter = .5f; }, "scatter");
+    refused([](auto& m) { m.transmission = 1; }, "transmission");
+    refused([](auto& m) { m.anisotropy = .5f; }, "anisotropy");
+    refused([](auto& m) { m.sheenColour = vec3(1); }, "sheenColour");
+
+    // A head of hair, lit from every side. The far side is ten units deep.
+    HairPixel h{.colour = {.999, .3, .02}, .strand = glm::normalize(dvec3(.2, -1, 0)), .n = {0, 0, 1}};
+    double worst = 0, off = 0;
+    for (const double roughness : {.2, .3, .6})
+        for (const double x : {0., .5, .85}) {
+            h.along = roughness;
+            const dvec3 v(x, 0, std::sqrt(1 - x * x));
+            dvec3 sum(0);
+            constexpr int rows = 256, columns = 256;
+            for (int i = 0; i < rows; ++i)
+                for (int k = 0; k < columns; ++k) {
+                    const double z = 1 - 2 * (i + .5) / rows, a = 2 * pi * (k + .5) / columns, r = std::sqrt(1 - z * z);
+                    const auto light = hairLight(h, v, {r * std::cos(a), r * std::sin(a), z}, 20 * std::max(-z, 0.));
+                    require(glm::all(glm::greaterThanEqual(light, dvec3(0))) && std::isfinite(light.x + light.y + light.z), "Hair sends back light, not less than none");
+                    sum += light * (4 * pi / (rows * columns));
+                }
+            const auto even = hairEven(h, v);
+            worst = std::max({worst, sum.x, even.x});
+            off = std::max({off, std::abs(sum.x - even.x), std::abs(sum.y - even.y), std::abs(sum.z - even.z)});
+            std::cout << "hair of roughness " << roughness << " seen from " << x << " under even light: " << sum.x << ' ' << sum.y << ' ' << sum.z << ", in one step "
+                      << even.x << ' ' << even.y << ' ' << even.z << '\n';
+        }
+    std::cout << "hair sends back at most " << worst << ", the two ways to light it differ by at most " << off << '\n';
+    require(worst < 1.02 && off < .25, "Hair does not make light");
+
+    // Where the first highlight lies says which way the scales point.
+    h = {.colour = dvec3(.001), .along = .2, .strand = {0, -1, 0}, .n = {0, 0, 1}};
+    const auto peak = [&](double tilt) {
+        h.tilt = tilt;
+        double best = 0, at = 0;
+        for (double a = -.6; a <= .6; a += .002)
+            if (const double light = hairLight(h, {0, std::sin(a), std::cos(a)}, {0, 0, 1}, 0).x; light > best)
+                best = light, at = a;
+        return at;
+    };
+    const double up = peak(.06), level = peak(0), low = peak(-.06);
+    std::cout << "highlights at " << up << ' ' << level << ' ' << low << '\n';
+    require(near(level, 0, .02) && up > level + .05 && low < level - .05, "Scales move the highlight towards the root");
+    h.tilt = .035;
+    // Left and right are the same.
+    h.colour = {.3, .2, .1};
+    const auto left = hairLight(h, glm::normalize(dvec3(.3, .1, 1)), glm::normalize(dvec3(-.7, .2, .4)), .5);
+    const auto right = hairLight(h, glm::normalize(dvec3(-.3, .1, 1)), glm::normalize(dvec3(.7, .2, .4)), .5);
+    require(glm::distance(left, right) < 1e-12, "Hair has no left or right");
+    // Deeper hair passes less light, and a buried strand gets less of it.
+    const auto behind = glm::normalize(dvec3(.1, .2, -1));
+    double before = 1e9;
+    const auto lone = hairLight(h, {0, 0, 1}, behind, 0), thin = hairLight(h, {0, 0, 1}, behind, .01);
+    require(near(lone.x / thin.x, 1, .05), "Light comes through a card with nothing behind it");
+    for (const double depth : {0., 1., 2., 4., 8., 16.}) {
+        const double light = hairLight(h, {0, 0, 1}, behind, depth).x;
+        require(light < before && light > 0, "Light fades in hair");
+        before = light;
+    }
+    const auto open = hairLight(h, {0, 0, 1}, glm::normalize(dvec3(.3, .4, .8)), 0);
+    h.occlusion = .5;
+    require(hairLight(h, {0, 0, 1}, glm::normalize(dvec3(.3, .4, .8)), 0).x < .8 * open.x, "An occlusion map buries strands");
+    h.occlusion = 3;
+    require(hairLight(h, {0, 0, 1}, glm::normalize(dvec3(.3, .4, .8)), 0) == open, "No map brings a strand above the surface");
+    h.occlusion = 0;
+    require(std::isfinite(hairLight(h, {0, 0, 1}, {0, 0, 1}, 0).x), "A black occlusion map still gives numbers");
+}
+
 // The baked thickness of a slab is its own, whatever its size and scale, and a thick body gives white.
 void thickness() {
     const auto green = [](const engine::render::Texture& t, float u, float v) {
@@ -1163,6 +1289,7 @@ int main() try {
     scattering();
     thickness();
     eyes();
+    hair();
     scatterBlur();
 
     report("independent evaluation, max relative error", independent(mirror), 1e-4);

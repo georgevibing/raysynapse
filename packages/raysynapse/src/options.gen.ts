@@ -933,6 +933,29 @@ export interface MaterialLobes {
    * @defaultValue 0.1
    */
   limbus: number;
+  /**
+   * Hair or fur, drawn as cards or as a closed shape. `hair` turns it on: the distance in metres in
+   * which straight light falls to a third inside it. .004 suits a head of hair, less a denser one,
+   * up to 1. The base colour is the colour of the hair as you see it in daylight, at most .84, and
+   * the roughness of the material spreads the highlights along the strands.
+   * @defaultValue 0
+   */
+  hair: number;
+  /**
+   * Roughness across the strand, 0-1: how evenly light goes round it.
+   * @defaultValue 0.3
+   */
+  hairAcross: number;
+  /**
+   * How far the scales of a strand lift towards its tip, in radians up to 0.2.
+   * @defaultValue 0.035
+   */
+  hairTilt: number;
+  /**
+   * Turns the strands in the texture by these radians, from v towards u.
+   * @defaultValue 0
+   */
+  hairRotation: number;
 }
 
 /**
@@ -1525,6 +1548,10 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['pupilPainted', 'f32'],
     ['pupil', 'f32'],
     ['limbus', 'f32'],
+    ['hair', 'f32'],
+    ['hairAcross', 'f32'],
+    ['hairTilt', 'f32'],
+    ['hairRotation', 'f32'],
   ]],
   ['Budget', [
     ['vertexBytes', 'u64'],

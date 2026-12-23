@@ -84,12 +84,26 @@ struct MaterialLobes {
     float pupilPainted = .35f, pupil = 0;
     // Width of the soft ring where the white grows over the edge of the iris, up to 0.5.
     float limbus = .1f;
+    // Hair or fur, drawn as cards or as a closed shape. `hair` turns it on: the distance in metres in which
+    // straight light falls to a third inside it. .004 suits a head of hair, less a denser one, up to 1. Set
+    // ior to 1.55. The base colour is the colour of the hair as you see it in daylight, at most .84, and the
+    // roughness of the material spreads the highlights along the strands. Its occlusion map says how deep a
+    // strand lies between its neighbours. Strands run along the texture's v, from root to tip.
+    float hair = 0;
+    // Roughness across the strand, 0-1: how evenly light goes round it. Low for sleek hair.
+    float hairAcross = .3f;
+    // How far the scales of a strand lift towards its tip, in radians up to 0.2. It parts the white highlight
+    // from the coloured one.
+    float hairTilt = .035f;
+    // Turns the strands in the texture by these radians, from v towards u. With anisotropyMap the map gives
+    // the direction from root to tip instead, red along u and green along v, and this turns it.
+    float hairRotation = 0;
 
     // True when any lobe differs from the stock surface.
     [[nodiscard]] bool active() const {
         return transmission > 0 || ior != 1.5f || glm::any(glm::notEqual(sheenColour, glm::vec3(0))) ||
                specular != 1 || glm::any(glm::notEqual(specularColour, glm::vec3(1))) || anisotropy > 0 ||
-               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0 || scatter > 0 || iris > 0;
+               specularMap >= 0 || specularColourMap >= 0 || coatRoughness >= 0 || scatter > 0 || iris > 0 || hair > 0;
     }
     static constexpr std::size_t mapCount = 10;
     [[nodiscard]] std::array<int, mapCount> maps() const {
@@ -191,6 +205,30 @@ inline void validate(const MaterialLobes& l, const std::string& material) {
         instead(l.sheenColour != glm::vec3(0) || l.sheenColourMap >= 0 || l.sheenRoughnessMap >= 0, "sheenColour");
         instead(l.specularColour != glm::vec3(1) || l.specularColourMap >= 0, "specularColour");
     }
+    if (!(l.hair == 0 || (l.hair >= 1e-5f && l.hair <= 1)))
+        fail("hair (0, or 0.00001 to 1 metre)");
+    if (!unit(l.hairAcross))
+        fail("hairAcross (0-1)");
+    if (!(std::abs(l.hairTilt) <= .2f))
+        fail("hairTilt (-0.2 to 0.2 radians)");
+    if (!std::isfinite(l.hairRotation))
+        fail("hairRotation (finite radians)");
+    if (l.hair > 0) {
+        // Hair has a reflection of its own in place of these.
+        const auto instead = [&](bool set, const char* field) {
+            if (set)
+                fail((std::string("hair (hair has no ") + field + ": set hair or " + field + " to its default)").c_str());
+        };
+        instead(l.iris > 0, "iris");
+        instead(l.transmission > 0 || l.transmissionMap >= 0, "transmission");
+        instead(l.scatter > 0, "scatter");
+        instead(l.thickness > 0, "thickness");
+        instead(l.anisotropy > 0, "anisotropy");
+        instead(l.coatRoughness >= 0, "coatRoughness");
+        instead(l.sheenColour != glm::vec3(0) || l.sheenColourMap >= 0 || l.sheenRoughnessMap >= 0, "sheenColour");
+        instead(l.specular != 1 || l.specularMap >= 0, "specular");
+        instead(l.specularColour != glm::vec3(1) || l.specularColourMap >= 0, "specularColour");
+    }
     const auto maps = l.maps();
     for (size_t i = 0; i < maps.size(); ++i)
         if (maps[i] < -1)
@@ -210,6 +248,8 @@ inline MaterialLobes sampled(MaterialLobes l, const std::array<glm::vec4, Materi
     if (glm::dot(d, d) > 1e-8f)
         l.anisotropyRotation += std::atan2(d.y, d.x);
     l.anisotropy *= texel[3].b;
+    if (l.hair > 0 && l.anisotropyMap >= 0) // From v towards u, and the map counts from u towards v.
+        l.hairRotation += 1.57079633f - (glm::dot(d, d) > 1e-8f ? std::atan2(d.y, d.x) : 0.f);
     l.specular *= texel[4].a;
     l.specularColour *= glm::vec3(texel[5]);
     if (l.coatRoughnessMap >= 0)
@@ -364,13 +404,19 @@ inline Packed pack(const MaterialLobes& l, unsigned profile = 0) {
     Packed packed{{packColour(l.sheenColour), two(sheen, coat), two(scatters ? -share : l.transmission, ior),
              two(l.thickness > 0 ? l.thickness : 0.f, specular), two(sigma.r, sigma.g), two(blue, l.coatNormalScale),
              packColour(l.specularColour)}};
+    // An eye takes the place of the sheen, the tint of the reflection and the thickness, whose sign says so.
+    // Hair takes that of the sheen and has the sign of the first word too. No word holds a number that a
+    // stock program reads, or bits that are not a number.
+    const auto step = [](float x, float low, float high, unsigned steps) {
+        return std::uint32_t(std::lround(std::clamp((x - low) / (high - low), 0.f, 1.f) * float(steps)));
+    };
+    const auto low = [](std::uint32_t& word, std::uint32_t bits) { word = (word & 0xffff8000u) | bits; };
+    if (l.hair > 0) {
+        packed.words[0] = 0xbf000000u | step(l.hairAcross, 0, 1, 255) << 16 | half(l.hair);
+        low(packed.words[1], step(l.hairTilt, -.2f, .2f, 1022) | (l.anisotropyMap >= 0 ? 1024u : 0u));
+        packed.words[3] |= 0x8000u;
+    }
     if (l.iris > 0) {
-        // An eye takes the place of the sheen, the tint of the reflection and the thickness, whose sign
-        // says so. No word holds a number that a stock program reads, or bits that are not a number.
-        const auto step = [](float x, float low, float high, unsigned steps) {
-            return std::uint32_t(std::lround(std::clamp((x - low) / (high - low), 0.f, 1.f) * float(steps)));
-        };
-        const auto low = [](std::uint32_t& word, std::uint32_t bits) { word = (word & 0xffff8000u) | bits; };
         packed.words[0] = std::min(step(l.irisCentre.x, 0, 1, 2048), 2047u) | std::min(step(l.irisCentre.y, 0, 1, 2048), 2047u) << 11 |
                           (l.pupil > 0 ? std::clamp(step(l.pupil, 0, 1, 255), 1u, 254u) << 22 : 0u);
         packed.words[6] = step(l.corneaShape.x, 0, 1, 1023) | step(l.corneaShape.y, -1, 1, 1022) << 10 |
@@ -402,6 +448,8 @@ struct Decoded {
     double iris = 0, limbus = 0, pupil = 0, pupilPainted = .35; // An eye, as MaterialLobes. Zero: none.
     glm::dvec2 irisCentre{.5};
     glm::dvec4 cornea{0}; // The depth of the iris, then the shape.
+    double hair = 0, hairAcross = .3, hairTilt = .035; // As MaterialLobes. Zero: none.
+    bool hairMapped = false;                           // A map gives the direction of the strands.
     bool gltfAnisotropy = false, coatMapped = false, coatRoughnessMapped = false, coatNormalMapped = false;
 };
 inline Decoded decode(const Packed& p) {
@@ -424,7 +472,15 @@ inline Decoded decode(const Packed& p) {
     d.coatNormalMapped = std::signbit(lo(5));
     d.coatNormalScale = hi(5);
     d.specularColour = unpackColour(p.words[6]);
-    if (p.words[3] & 0x8000u) {
+    if ((p.words[3] & 0x8000u) && (p.words[0] >> 31)) {
+        d.sheen = glm::dvec3(0);
+        d.sheenRoughness = d.thickness = 0;
+        d.specularColour = glm::dvec3(1);
+        d.hair = lo(0);
+        d.hairAcross = (p.words[0] >> 16 & 255) / 255.0;
+        d.hairTilt = (p.words[1] & 1023) * .4 / 1022 - .2;
+        d.hairMapped = p.words[1] & 1024;
+    } else if (p.words[3] & 0x8000u) {
         const auto bits = [&](int word, int first, unsigned mask) { return double((p.words[size_t(word)] >> first) & mask); };
         d.sheen = glm::dvec3(0);
         d.sheenRoughness = d.thickness = 0;

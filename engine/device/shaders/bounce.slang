@@ -53,6 +53,40 @@ float sunVisibility(float3 p,float3 n) {
     return sum/9;
 }
 
+#ifdef LOBES
+// Weights of four texels in a row round a point, the smooth B-spline.
+float4 hairWeights(float f) {
+    float g=1-f;
+    return float4(g*g*g,3*f*f*f-6*f*f+4,3*g*g*g-6*g*g+4,f*f*f)/6;
+}
+// Metres between a point and what the sun meets first on its way there, averaged over a few texels. Texels
+// beside the point count from its own plane. `none` where the map ends.
+float hairMap(float3 p,float3 n,float3 toLight,float none) {
+    n*=dot(n,toLight)<0 ? -1. : 1.; // A card casts no shadow on its own back.
+    const float4 f=frame.filterData;
+    if(f.w<0) return none;
+    float4 clip=frame.sun.apply(float4(p,1));
+    float2 uv=projectUV(clip);
+    if(any(uv<=0)||any(uv>=1)||clip.z<=0) return none;
+    float metres=1/max(length(float3(frame.sun.x.z,frame.sun.y.z,frame.sun.z.z)),1e-9);
+    // How far towards the light the plane rises over a texel, in metres.
+    float3 right=unit(float3(frame.sun.x.x,frame.sun.y.x,frame.sun.z.x)), up=unit(float3(frame.sun.x.y,frame.sun.y.y,frame.sun.z.y));
+    float cosine=dot(n,toLight), texel=2*f.y/f.x;
+    float2 slope=float2(-dot(n,right),dot(n,up))*(texel*saturate(5*cosine)/max(cosine,.1));
+    float2 at=uv*f.x-.5, part=frac(at);
+    int2 base=int2(floor(at))-1;
+    float4 wx=hairWeights(part.x), wy=hairWeights(part.y);
+    float sum=0;
+    [loop] for(int k=0;k<16;++k) {
+        int2 step=int2(k&3,k>>2);
+        float4 tap=normalDepth.Load(int3(clamp(base+step,0,int(f.x)-1),0));
+        float rise=max(dot(slope,float2(step)-1-part),0.);
+        if(tap.w!=0) sum+=wx[step.x]*wy[step.y]*max((clip.z-casterDepth(tap))*metres-rise-f.z-.5*texel,0.);
+    }
+    return sum;
+}
+#endif
+
 float3 indirectLight(float3 p,float3 n) {
     const float4 f=frame.filterData;
     float radius=frame.bounce.y;
