@@ -251,6 +251,12 @@ struct Quality {
     // engine_stage_material. Requires photometric raster. See docs/shaders.md. The name
     // terrainLayersShader selects the engine's terrain layer program (setTerrainLayers).
     std::vector<std::string> shaders{};
+    // No material will change its shader, blend or doubleSided, and no edit will bring a new
+    // combination of them. The browser then compiles only the camera programs that the scene
+    // draws. That is less work after the start, and a later visit starts sooner. A combination
+    // that comes after all still draws, but the page can stand still for seconds. Direct3D 12
+    // ignores it. See docs/shaders.md.
+    bool fixedMaterials = false;
     // Reserve a second profile for direct photometric raster draws on the same display. With
     // screenReflections keep its sceneSamples equal to the first. The light map size may differ.
     std::optional<RasterProfile> alternateRaster{};

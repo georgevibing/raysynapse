@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Start a later visit sooner
+
+23 December 2026 · WebGPU program start · RTX 4090, Chromium
+
+**Outcome.** A browser game can say that its materials keep their shader, blending and sides: [`Quality::fixedMaterials`](shaders.md#cost). Later visits to the three [world flights](../examples/worlds/README.md) then start after 1.5 to 1.9 s instead of 3.7 to 4.8 s.
+
+**Cause.** The browser stores finished programs for the next visit, and that store is small. After the first picture the Pipeline compiled every program that the game could still need. In a flight with six shaders most of them are never drawn. After 45 s of play they had pushed out the ones that the next visit needs, and those compiled again.
+
+**Change.** With the option the browser compiles only what the scene draws. Without it one thing changes: the pair that draws the depth of your own surface first is compiled when a frame draws such a surface, and no longer has a general version of its own.
+
+**Method.** 1920 × 1080 at High. A first visit with an empty profile watches the film for 45 s. Then two later visits. First picture in s, and what the browser stored:
+
+| | First visit | Later visits before | Later visits after | Store before | After |
+|---|---|---|---|---|---|
+| The Drowned Choir | 6.3 | 3.7, 4.8 | 1.65, 1.67 | 16.7 MB | 10.4 MB |
+| Blue Meridian | 7.0 | 4.0 to 4.1 | 1.49, 1.49 | 25.9 MB | 12.2 MB |
+| Heliopause | 6.3 | 4.3 | 1.75, 1.87 | 25.6 MB | 12.3 MB |
+
+An older copy of Heliopause without the option took 6.1 s and then 4.0 and 4.4 s, so the option makes the difference.
+
+**Pictures.** The three flights look the same with the option as before it, in 14 pairs at the same number of drawn frames and with no pixel different. No program was compiled after the first picture in 45 s of film. `kit-check` in Chrome does not set the option. Its nine modes for a change like this give the same verdicts as before.
+
+**Limits.** If a material does change to a new combination, the page can stand still for about two seconds. The size of the browser's store is not known. A change of the quality level in play still holds the page, for 0.2 to 0.7 s in two of the flights and for 4 to 6 s in Blue Meridian, about as before.
+
 ## Leave more out of the browser's camera program
 
 23 December 2026 · WebGPU camera pass · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

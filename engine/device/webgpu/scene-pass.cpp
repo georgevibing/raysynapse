@@ -273,7 +273,7 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
 } // namespace
 
 Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
-                             bool counted, const Prepared* after) const {
+                             bool counted, const Prepared* after, bool begin) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
     // The program borrows its parts. Keep them, it may start later or be asked for before it is ready.
@@ -293,8 +293,8 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
     };
     result.state->now = [make] { return make({}); };
     // The queue holds this, so it must not hold the queue.
-    const bool waits = !counted && *pending;
-    const auto finish = [pending = pending, idle = std::weak_ptr(idle), counted, waits](const std::shared_ptr<Prepared::State>& state) {
+    const auto finish = [pending = pending, idle = std::weak_ptr(idle), counted](const std::shared_ptr<Prepared::State>& state,
+                                                                                 bool waits) {
         if (counted)
             --*pending;
         state->done = true;
@@ -307,23 +307,35 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
                 queue->next();
         }
     };
-    const auto start = [make, finish, state = result.state] {
+    const auto run = [make, finish](const std::shared_ptr<Prepared::State>& state, bool waits) {
         if (state->pipeline) // It was needed sooner and made on the spot.
-            return finish(state);
-        make([finish, state](RenderPipeline made) {
+            return finish(state, waits);
+        make([finish, state, waits](RenderPipeline made) {
             if (!state->pipeline)
                 state->pipeline = std::move(made);
-            finish(state);
+            finish(state, waits);
         });
     };
+    if (!begin) {
+        // The state holds this, so it must not hold the state.
+        result.state->start = [run, pending = pending, idle = std::weak_ptr(idle), weak = std::weak_ptr(result.state)] {
+            const auto state = weak.lock();
+            const auto queue = idle.lock();
+            if (state && queue && *pending)
+                queue->waiting.push_back([run, state] { run(state, true); });
+            else if (state)
+                run(state, false);
+        };
+        return result;
+    }
     if (counted)
         ++*pending;
     if (counted && after && !after->state->done)
-        after->state->then.push_back(start);
-    else if (waits)
-        idle->waiting.push_back(start);
+        after->state->then.push_back([run, state = result.state] { run(state, false); });
+    else if (!counted && *pending)
+        idle->waiting.push_back([run, state = result.state] { run(state, true); });
     else
-        start();
+        run(result.state, false);
     return result;
 }
 
@@ -336,9 +348,20 @@ Sides ScenePass::spare(const Program& program, std::array<bool, 2> sides) const 
 }
 
 Sides ScenePass::pipelines(const Program& program, bool blend, Counted counted, const Prepared* after) const {
-    auto one = pipeline(program, blend, false, false, counted[0], after);
-    auto both = pipeline(program, blend, true, false, counted[1], counted[0] ? &one : after);
+    auto one = pipeline(program, blend, false, false, counted[0], after, counted[0] || !onlyCounted);
+    auto both = pipeline(program, blend, true, false, counted[1], counted[0] ? &one : after, counted[1] || !onlyCounted);
     return {std::move(one), std::move(both)};
+}
+
+Sides ScenePass::asleep(const Program& program) const {
+    return {pipeline(program, false, false, false, false, nullptr, false), pipeline(program, false, true, false, false, nullptr, false)};
+}
+
+std::array<bool, 2> ScenePass::sidesOf(std::span<const unsigned> ids) const {
+    std::array<bool, 2> sides{};
+    for (const auto id : ids)
+        sides[materials.at(draws[id].material).doubleSided] = true;
+    return sides;
 }
 
 BindGroupLayoutEntry uniform(unsigned id, ShaderStage stage) {

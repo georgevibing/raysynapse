@@ -128,6 +128,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `const render::Skinning* skinning = nullptr` — Opt-in GPU skinning of the whole deformation tail (see docs/skinning.md). Borrowed for the pipeline lifetime; palettes are read at each draw. Exclusive with computeBend. Requires engine_stage_skinning.
 - `bool layerInspection = false` — Create additive raster states for Finish::layers.
 - `std::vector<std::string> shaders{}` — Host surface shaders selected by Material::shader, in index order. Requires photometric raster.
+- `bool fixedMaterials = false` — No material will change its shader, blend or doubleSided, and no edit will bring a new combination of them. A combination that comes after all still draws, but the page can stand still for seconds.
 - `std::optional<RasterProfile> alternateRaster{}` — Reserve a second profile for direct photometric raster draws on the same display.
 - `bool outputPass = false` — Reserve the output pass for Effects::exposure automatic and setOutput HDR. Requires photometric raster and engine_stage_output.
 - `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.

@@ -26,6 +26,7 @@ const rows = [
   ['Return light from panels','indirect-light#keep-a-supplied-panel-list','Opt-in','Q.indirectSurfaces E.indirect E.bounceRadius E.indirectGrid P.setIndirectSurfaces','Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four.'],
   ['Transmit glass, shade cloth and brush metal','meshes#glass-cloth-and-brushed-metal','Medium, High with data','Q.lobes E.disableLobes','Scene copy about 10.7 bytes/pixel. Transmission shadows switch at 0.5. Lobes skip occlusion.'],
   ['Displace a surface','shaders','Opt-in, staged by starter','Q.shaders','Stage the vertex program and bound displacement. Extra camera and shadow programs. Saves can exceed 2 s.'],
+  ['Start later visits sooner','shaders','Opt-in','Q.fixedMaterials','Materials must keep their shader, blending and sides. A new combination can hold the page for seconds.','No effect','Yes'],
   ['Shade pixels and update fields','fields','Experimental','Q.field Q.resolve E.resolve','Supply Slang for the primary view. Storage scales with field records and uploaded images.'],
   ['Draw hills from heights','terrain','Opt-in','','TerrainModel updates visible chunks. 0.07–0.27 ms added on the 1 km test. Steep faces stretch.'],
   ['Blend terrain layers','terrain#layers','Opt-in','P.setTerrainLayers','Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection.'],

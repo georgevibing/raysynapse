@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::webgpu {
@@ -47,6 +48,11 @@ class Prepared {
     explicit operator bool() const { return bool(state); }
     // The browser has finished it. Reading it now does not hold the page.
     [[nodiscard]] bool ready() const { return state && state->pipeline; }
+    // Starts the compiler for a program that was made to wait for its first use.
+    void want() const {
+        if (state && state->start && !state->pipeline)
+            std::exchange(state->start, {})();
+    }
     operator const wgpu::RenderPipeline&() const {
         if (!state->pipeline)
             state->pipeline = state->now();
@@ -58,6 +64,7 @@ class Prepared {
     struct State {
         wgpu::RenderPipeline pipeline;
         std::function<wgpu::RenderPipeline()> now;
+        std::function<void()> start; // Set until want() for a program that nothing has asked for.
         std::vector<std::function<void()>> then; // Programs that wait for this one: its twin, or the next version.
         bool done = false;                       // The browser answered.
     };
@@ -74,15 +81,21 @@ using Sides = std::array<Prepared, 2>;
 class Versions {
   public:
     using Drawn = std::array<bool, 2>; // One-sided and two-sided.
-    Versions(std::function<Sides(unsigned, Drawn)> create, bool wait) : make(std::move(create)), wait(wait) {
-        made[ALL] = {make(ALL, {true, true}), {true, true}};
+    // Without `prepare` there is no whole program to stand in, and only ready() may be called.
+    Versions(std::function<Sides(unsigned, Drawn)> create, bool wait, bool prepare = true)
+        : make(std::move(create)), wait(wait) {
+        if (prepare)
+            made[ALL] = {make(ALL, {true, true}), {true, true}};
     }
     const Sides& whole() const { return made.at(ALL).sides; }
     // `drawn` holds the sides of the surfaces that this program is about to draw.
     const Sides& pick(unsigned parts, Drawn drawn) {
+        const auto* version = ready(parts, drawn);
+        return version ? *version : whole();
+    }
+    // The version, or null while the browser compiles it. It holds the drawn sides alone.
+    const Sides* ready(unsigned parts, Drawn drawn) {
         auto& version = made[parts];
-        if (!version.sides[0]) // Until a side is made, the whole program stands in for it.
-            version.sides = whole();
         const Drawn missing{drawn[0] && !version.made[0], drawn[1] && !version.made[1]};
         if (missing[0] || missing[1]) {
             auto added = make(parts, missing);
@@ -92,8 +105,8 @@ class Versions {
                     version.made[side] = true;
                 }
         }
-        const auto ready = [&](unsigned side) { return !drawn[side] || version.sides[side].ready(); };
-        return wait || (ready(0) && ready(1)) ? version.sides : whole();
+        const auto done = [&](unsigned side) { return !drawn[side] || version.sides[side].ready(); };
+        return wait || (done(0) && done(1)) ? &version.sides : nullptr;
     }
 
   private:
@@ -235,12 +248,18 @@ class ScenePass {
     wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
     // `after` starts the compiler only when that program is ready. The browser then finds the shared
     // shader in its cache. Without `counted` it starts when nothing that counts is on its way, one at a time.
+    // Without `begin` it starts at Prepared::want().
     Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false, bool counted = true,
-                      const Prepared* after = nullptr) const;
+                      const Prepared* after = nullptr, bool begin = true) const;
     using Counted = std::array<bool, 2>; // One-sided and two-sided.
     Sides pipelines(const Program& program, bool blend = false, Counted counted = {true, true}, const Prepared* after = nullptr) const;
     // Another version of a program that can already draw, for the given sides. compiling() leaves it out.
     Sides spare(const Program& program, std::array<bool, 2> sides) const;
+    // Programs that start when a frame first asks for them with Prepared::want().
+    Sides asleep(const Program& program) const;
+    // The sides that these draws use: one-sided, two-sided.
+    std::array<bool, 2> sidesOf(std::span<const unsigned> ids) const;
+    bool onlyCounted = false; // Quality::fixedMaterials. pipelines() starts nothing else by itself.
 
     // An array is a list of compatible source texture IDs. The first ID
     // receives the array view. Other IDs in that list have no standalone view.

@@ -613,6 +613,7 @@ struct Pipeline::Impl final : MapScene {
         program.bakedLight = bakedLight;
         program.samples = camera.samples;
         reverse = quality.reversedDepth;
+        onlyCounted = quality.fixedMaterials;
         program.reversed = reverse;
         // The program borrows its parts, so each version keeps its own.
         // The draws of the scene say which programs the first frame can need. The others compile afterwards.
@@ -633,7 +634,8 @@ struct Pipeline::Impl final : MapScene {
         };
         // A program with the same shaders waits for this one, so that the browser compiles them once.
         const auto lead = [](const Sides& sides, Counted counted) { return &sides[counted[0] ? 0 : 1]; };
-        const auto versions = [&](const Program& of, Counted counted, const Prepared* after = nullptr) {
+        // Without `counted` there is no whole program. See Versions::ready.
+        const auto versions = [&](const Program& of, std::optional<Counted> counted, const Prepared* after = nullptr) {
             return Versions([this, counted, after, layout = of.layout, vertex = of.vertex, pixel = of.fragment, samples = of.samples,
                              reversed = of.reversed, afterDepth = of.afterDepth, baked = of.bakedLight](unsigned parts, Versions::Drawn drawn) {
                 static constexpr std::array colours{HDR, HDR};
@@ -642,11 +644,12 @@ struct Pipeline::Impl final : MapScene {
                 version.reversed = reversed;
                 version.afterDepth = afterDepth;
                 version.bakedLight = baked;
-                if (parts == detail::PART_ALL) // Asked for by the constructor alone, so `after` is alive.
-                    return pipelines(version, false, counted, after);
-                version.parts = parts;
+                if (parts != detail::PART_ALL)
+                    version.parts = parts;
+                else if (counted) // Asked for by the constructor alone, so `after` is alive.
+                    return pipelines(version, false, *counted, after);
                 return spare(version, drawn);
-            }, cfg.repeatable);
+            }, cfg.repeatable, counted.has_value());
         };
         const auto prepare = [&](auto create) {
             create(camera);
@@ -818,10 +821,10 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                     first.samples = view.samples;
                     first.reversed = reverse;
                     first.depthFirst = true;
-                    states.depth = pipelines(first, false, {false, false});
+                    states.depth = asleep(first);
                     auto after = material;
                     after.afterDepth = true;
-                    states.front.emplace(versions(after, {false, false}));
+                    states.front.emplace(versions(after, std::nullopt));
                 }
                 material.emitterPass = true; // Host shaders are always photometric.
                 states.blended = pipelines(material, true, used(index, true));
@@ -1974,12 +1977,6 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const auto parts = detail::cameraParts(uniforms, pageTable ? &packet.shadowWords : nullptr,
                                                packet.shadeOffset > 0, packet.generalLamps, packet.coated,
                                                fogged);
-        const auto sidesOf = [&](std::span<const unsigned> ids) {
-            Versions::Drawn drawn{};
-            for (const auto id : ids)
-                drawn[scene.materials[scene.draws[id].material].doubleSided] = true;
-            return drawn;
-        };
         const auto plain = [&](auto& states, const Sides& general, std::span<const unsigned> ids) -> const Sides& {
             return states.lean ? states.lean->pick(parts, sidesOf(ids)) : general;
         };
@@ -2029,17 +2026,28 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                  const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering &&
                                          (tiled || detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
                                                                      packet.temporal.width, packet.temporal.height, 2));
-                 // Until both programs are ready the surface draws once, with the same picture.
-                 const auto hostFirst = [&](int shader) {
-                     const auto ready = [](const Sides& sides) { return sides[0].ready() && sides[1].ready(); };
-                     const auto& host = camera.surfaces[size_t(shader)];
-                     return depthFirst && host.depth && (repeatable || (ready(*host.depth) && ready(host.front->whole())));
+                 // The program that shades these host surfaces after their depth. Null while the browser
+                 // compiles the pair. The surfaces then draw once, with the same picture.
+                 const auto hostFirst = [&](std::span<const unsigned> run, int shader) -> const Sides* {
+                     auto& host = camera.surfaces[size_t(shader)];
+                     if (!depthFirst || !host.depth)
+                         return nullptr;
+                     const auto drawn = sidesOf(run);
+                     bool ready = true;
+                     for (unsigned side = 0; side < 2; ++side)
+                         if (drawn[side]) {
+                             (*host.depth)[side].want();
+                             ready &= repeatable || (*host.depth)[side].ready();
+                         }
+                     const auto* const shade = host.front->ready(parts, drawn);
+                     return ready ? shade : nullptr;
                  };
+                 const auto cutOut = [&](unsigned id) { return packet.instances[id].surface.w > 0; };
                  if (depthFirst)
                      detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                          // A host surface that may cut holes draws once. The depth in front still hides it.
                          const auto* const host = shader >= 0 ? &camera.surfaces[size_t(shader)] : nullptr;
-                         if (host && !hostFirst(shader))
+                         if (host && !hostFirst(run, shader))
                              return;
                          const Sides *cut = camera.holes && !cutouts && !host ? &*camera.holes : nullptr,
                                      *first = host ? &*host->depth : &*camera.depth;
@@ -2053,18 +2061,22 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                  detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
                          const auto index = size_t(shader);
-                         const auto& chosen =
-                             inspect ? hosts[index].layers.value()
-                                     : plain(camera.surfaces[index], camera.surfaces[index].opaque, run);
+                         auto& host = camera.surfaces[index];
+                         // Where the pair above draws or is on its way, a version of this one would compile in vain.
+                         const bool once = !depthFirst || !host.depth || std::ranges::any_of(run, cutOut);
+                         const auto& chosen = inspect ? hosts[index].layers.value()
+                                              : once  ? plain(host, host.opaque, run)
+                                                      : host.opaque;
+                         const auto* const after = hostFirst(run, shader);
                          if (shader == lobeProgram && needColour)
                              detail::holdTransmissive(run, scene, held, [&](auto ids) {
                                  draw(cmds, ids, chosen, nullptr, opaqueStats, true);
                              });
-                         else if (hostFirst(shader))
+                         else if (after)
                              detail::drawOpaque(
                                  run, packet.instances, chosen, std::optional<Sides>{},
                                  [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
-                                 nullptr, &camera.surfaces[index].front->pick(parts, sidesOf(run)));
+                                 nullptr, after);
                          else
                              layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, shader == lobeProgram); });
                          return;
