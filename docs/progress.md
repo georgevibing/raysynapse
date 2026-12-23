@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade corners at a few points, without a trail
+
+23 December 2026 · Ambient occlusion, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Ambient occlusion belongs to the frame on screen. A rolling ball no longer drags its shade along, a cut shows the shade at once and an uncovered floor has it on its first frame. @TIME@
+
+**Cause.** The renderer looked for nearby objects after the colour pass, so its shade arrived one frame late. Up to 15 earlier frames hid the noise of the search, and their shade trailed behind whatever moved.
+
+**Change.** The depth of the view goes first, as for [probe light](#read-probe-light-at-a-few-points-of-the-picture). The search runs at the same light points with more samples each, and a second step averages neighbouring points. No earlier frame takes part. [How it works](engineering/how-it-works.md#shade-at-light-points). [These views](ambient-occlusion.md#limits) still look at every pixel.
+
+**Moving vertex programs.** A surface with a vertex function of its own drew once on Apple GPUs, because two programs might place its vertices differently. Its position is now `@invariant`, so its depth goes first too. Without that, the wobbling robot of the starter would have switched the whole view back.
+
+**Picture.** `kit-check --occlusion` in the browser. The error is the distance from a processor reference, where 1 is fully open. The other rows count pixels that are too dark or that flicker.
+
+| | Every pixel | Light points |
+|---|---|---|
+| Corner, mean error, worst | 0.035, 0.073 | 0.028, 0.104 |
+| Corner with 4 samples, mean error, worst | 0.035, 0.078 | 0.028, 0.099 |
+| Rolling ball, pixels, worst step of 255 | 12,167, 26 | 124, 6 |
+| Rolling ball in a pan | 11,907, 14 | 60, 4 |
+| Pan | 442, 4 | 102, 8 |
+| Still view, pixels over 1 step | 1, 1.04 | 46, 2.99 |
+
+The still view is worse: thin rims flicker where a ball or a card touches the floor. The four rows are parked with [their own records](roadmap.md#parked-issues), since the frozen limit is 0 pixels.
+
+@REST@
+
 ## Read probe light at a few points of the picture
 
 23 December 2026 · Probe light, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
