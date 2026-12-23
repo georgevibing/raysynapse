@@ -12,6 +12,7 @@
 #include "../animation/limbs.hpp"
 #include "../animation/skinning.hpp"
 #include "../assets/pack.hpp"
+#include "../render/bindings.hpp"
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
 #include "../render/mesh.hpp"
@@ -737,7 +738,8 @@ class Stage {
   public:
     explicit Stage(Budget budget = {}, Skin skin = Skin::cpu) : budget_(budget) {
         // A scene a device can be created from before any model arrives: one hidden triangle,
-        // one plain material and the two maps devices fall back to.
+        // one plain material and the maps devices fall back to. A second device made from the scene
+        // then adds none of its own, which the first one would not know about.
         scene_.instanceRuns = true;
         scene_.nodes.push_back({"stage", -1});
         scene_.vertices.resize(3);
@@ -745,6 +747,7 @@ class Stage {
         scene_.materials.push_back({.name = "free"});
         scene_.textures.push_back({"white", 1, 1, 1, render::Format::rgba8, {255, 255, 255, 255}});
         scene_.textures.push_back({"flat", 1, 1, 1, render::Format::rgba8, {128, 128, 255, 255}});
+        scene_.textures.push_back({render::lobeDirectionName, 1, 1, 1, render::Format::rgba16f, render::lobeDirectionBytes()});
         scene_.draws.push_back({0, 0, 0, 3, glm::vec3(0), glm::vec3(0)});
         worlds.assign(1, glm::mat4(1));
         shown.resize(1);
