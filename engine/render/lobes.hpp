@@ -348,7 +348,7 @@ inline Decoded decode(const Packed& p) {
     d.thickness = lo(3);
     d.specular = std::abs(hi(3));
     d.coatRoughnessMapped = std::signbit(hi(3));
-    (d.scatter > 0 ? d.scatterDistance : d.sigma) = {lo(4), hi(4), std::abs(lo(5))};
+    (d.scatter > 0 ? d.scatterDistance : d.sigma) = glm::dvec3(lo(4), hi(4), std::abs(lo(5)));
     d.coatNormalMapped = std::signbit(lo(5));
     d.coatNormalScale = hi(5);
     d.specularColour = unpackColour(p.words[6]);
