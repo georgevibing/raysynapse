@@ -480,6 +480,7 @@ export async function readUsd(bytes, { name = 'scene.usdz', read = async () => n
       };
     };
     const uvAt = guess(uv, 2), normalAt = guess(authored, 3), colourAt = guess(colour, 3), clearAt = guess(clear, 1), painted = colour && !['constant', undefined].includes(colour.interpolation);
+    const left = prim.value('orientation') === 'leftHanded', flip = left !== (bake ? determinant(bake) < 0 : false);
     let averaged = null;
     if (!authored && smooth) {
       averaged = new Float32Array(points.length);
@@ -487,7 +488,7 @@ export async function readUsd(bytes, { name = 'scene.usdz', read = async () => n
       for (const count of counts) {
         for (let k = 1; k + 1 < count; ++k) {
           const [a, b, c] = [ring[at], ring[at + k], ring[at + k + 1]].map((i) => i * 3), n = cross(points, a, b, c);
-          for (const i of [a, b, c]) for (let m = 0; m < 3; ++m) averaged[i + m] += n[m];
+          for (const i of [a, b, c]) for (let m = 0; m < 3; ++m) averaged[i + m] += left ? -n[m] : n[m];
         }
         at += count;
       }
@@ -497,7 +498,6 @@ export async function readUsd(bytes, { name = 'scene.usdz', read = async () => n
     if (jointsAt && !bones) notes.add(`${prim.name}: Its skeleton was not found, so it stands still.`);
     const own = prim.value('skel:joints'), each = jointsAt?.elementSize ?? (jointsAt?.interpolation === 'constant' ? jointsAt.value.length : (jointsAt?.value.length ?? 0) / (points.length / 3));
     const targets = (prim.prop('skel:blendShapeTargets').targets ?? []).map((path) => stage.at(path)), names = prim.value('skel:blendShapes') ?? [];
-    const flip = (prim.value('orientation') === 'leftHanded') !== (bake ? determinant(bake) < 0 : false);
     const normalMatrix = bake && inverse(bake);
 
     const wide = 12 + (bones ? INFLUENCES * 2 : 0) + 1, holes = new Set(prim.value('holeIndices') ?? []), groups = new Map(), faceGroup = new Int32Array(counts.length).fill(-1);

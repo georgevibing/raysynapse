@@ -358,6 +358,15 @@ def SphereLight "Lamp"
   assert.ok(notes.includes('Its lights and cameras are left out.'));
 });
 
+test('a left-handed USD mesh shows its front', async () => {
+  for (const more of ['', 'normal3f[] primvars:normals = [(0, 0, -1)] (interpolation = "constant")', 'uniform token subdivisionScheme = "catmullClark"']) {
+    const body = card(`uniform token orientation = "leftHanded"\n  ${more}`).replace(more.includes('catmull') ? /  uniform token subdivisionScheme = "none"\n/ : /$^/, '');
+    const part = (await usd(body)).root.listMeshes()[0].listPrimitives()[0], [a, b, c] = [0, 1, 2].map((i) => part.getAttribute('POSITION').getElement(part.getIndices().getScalar(i), []));
+    close(part.getAttribute('NORMAL').getElement(0, []), [0, 0, -1]);
+    assert.ok((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0, 'The triangle turns the way its normal points');
+  }
+});
+
 test('a mesh of nothing but flat triangles imports', () => {
   const flat = Float32Array.from([0, 0, 0, 0, 0, 0, 0, 1, 0]), up = Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]), uvs = new Float32Array(6);
   assert.deepEqual([...generateTangents(flat, up, uvs)].slice(0, 4), [1, 0, 0, 1]);

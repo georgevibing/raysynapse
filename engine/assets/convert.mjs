@@ -198,8 +198,8 @@ async function finish(json, bin, name, read) {
   delete json.extras;
   const pictures = new Pictures(json, [bin], name, read), found = [], done = new Map();
   for (const map of maps) found.push(await pictures.find(map.files, map.size ? bin.subarray(map.at, map.at + map.size) : null));
-  const once = async (key, make) => {
-    if (!done.has(key)) done.set(key, Object.assign(await pictures.png(await make()), { label: key }));
+  const once = async (key, make, label = key) => {
+    if (!done.has(key)) done.set(key, Object.assign(await pictures.png(await make()), { label }));
     return done.get(key);
   };
   const alike = (a, b) => JSON.stringify([maps[a].move, maps[a].clamp]) === JSON.stringify([maps[b].move, maps[b].clamp]);
@@ -251,7 +251,7 @@ async function finish(json, bin, name, read) {
             data[at] = data[at + 3] = 255;
             data[at + 1] = r ? (gloss === null ? value(r, at) : 255 - value(r, at)) : 255;
             data[at + 2] = b ? shine(b, at) : 255;
-          }));
+          }), [found[first]?.label, with_?.label].filter(Boolean).join(' and '));
       }
       surface.metallicRoughnessTexture = pictures.use(packed, maps[main]);
       if (rough !== null || gloss !== null) surface.roughnessFactor = 1;

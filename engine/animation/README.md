@@ -101,7 +101,7 @@ For a code-authored rig construct parent-first bones, bindings, rest vertices an
 
 ## Import a model for play
 
-`model.mjs` is the import that games and the viewer share. It reads `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl` and `.ply` files. [What each format keeps](../../docs/import-support.md). It takes an ordinary export, prepares what the compilers below need and writes a rig for a model with animation or a static pack for a still one.
+`model.mjs` is the import that games and the viewer share. It reads `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` and `.usdz` files. [What each format keeps](../../docs/import-support.md). It takes an ordinary export, prepares what the compilers below need and writes a rig for a model with animation or a static pack for a still one.
 
 ```sh
 node engine/animation/model.mjs hero.glb out/hero

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Import one model for play: .glb, .gltf, .vrm, .fbx, .obj, .stl or .ply. A model with animation
+// Import one model for play: .glb, .gltf, .vrm, .fbx, .obj, .usdz, .stl or .ply. A model with animation
 // keeps its skeleton and clips and is written as a rig. Any other model is written as a static
 // pack. Games and the viewer import through this file, so both show the same model and print the
 // same report.

@@ -14,6 +14,8 @@
 
 **Pictures of 4096 pixels.** Several samples have them, and they took 27 s to import in a page. A plain `.glb` with such pictures took 18 s, so this was not new. The importer packed and unpacked each picture as PNG between its steps. In the page it now hands the pixels on. The same two files load in 3.4 s and 3.1 s in Chromium and in 3.7 s and 3.3 s in WebKit, and the longest frame meanwhile was 172 ms. The game data keeps every byte.
 
+**In the starter.** A browser game with a `.usdz` player, an animated `.usdz` beside it and a `.usda` that names a layer and references in a folder below `models/` builds and draws.
+
 **Two defects the samples found.** A clear coat loaded into a running page made the first pipeline refuse an edit. A mesh of one flat triangle stopped the tangent library. Both are fixed for every format.
 
 **Not equal, by design.** Smooth surfaces draw their cage. The steps between blend shapes, curves, points, volumes, lights and cameras are left out, and the report names them. A reference to a part of another scene does not bring the variants that were chosen above that part.
