@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT
+// The page side of the worlds player. The page gives a canvas and calls draw() once a frame.
+// The program, its shaders and its content are one folder for each world, loaded here and only here.
+//   const scene = await createWorld(canvas, 'choir', failed, signal, {...addressOptions(), progress});
+//   progress(share)          called while the scene loads, from 0 to 1. Then the graphics card prepares it
+//   scene.camera(t, aspect)  the guided route at t seconds: {eye, target, fov, speed}
+//   scene.draw(t, pose)      one frame. Without a pose the camera follows the route
+//   scene.close()            stops and gives the device back
+//   scene.state()            what is drawn and how, for tools
+import { pacer } from './pace.mjs';
+import { startTier, tuner } from './support.js';
+import { unpack } from './unpack.mjs';
+
+export const worlds = ['choir', 'heliopause', 'meridian'];
+const TIERS = ['low', 'medium', 'high'];
+const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
+const SMALLEST = 640 * 360;
+
+// Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.
+export function stepsFrom(tier, full) {
+  const steps = [];
+  for (let level = tier; level >= 0; --level)
+    for (const share of level === tier ? [1, .75, .56] : level ? [.8, .6] : [.75, .5, .36]) {
+      const kept = Math.min(1, Math.max(SMALLEST / full, share));
+      const cost = kept * COST[level] * full;
+      if (!steps.length || cost < steps.at(-1).cost * .95) steps.push({ tier: level, share: kept, cost });
+    }
+  return steps;
+}
+
+// Options of the address, for tests and tools: ?quality=low|medium|high, ?scale=0.5, ?variant=NAME.
+export function addressOptions(search = globalThis.location?.search ?? '') {
+  const query = new URLSearchParams(search), scale = Number(query.get('scale') ?? NaN);
+  const quality = TIERS.indexOf(query.get('quality'));
+  return { quality: quality < 0 ? undefined : quality, scale: scale >= .25 && scale <= 1 ? scale : undefined, variant: query.get('variant') ?? '' };
+}
+
+async function openDevice(signal) {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('WebGPU is unavailable. Try a current desktop browser with hardware acceleration.');
+  signal?.throwIfAborted();
+  const wanted = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2'].filter(name => adapter.features.has(name));
+  const device = await adapter.requestDevice({ label: 'RaySynapse', requiredFeatures: wanted });
+  return { adapter, device };
+}
+
+// The scene is one large file. Report how much of it has arrived.
+async function download(address, signal, progress) {
+  const response = await fetch(address, { signal });
+  if (!response.ok) throw new Error('Could not load the scene. Check your connection.');
+  const size = Number(response.headers.get('content-length'));
+  if (!progress || !size || response.headers.get('content-encoding')) return response.arrayBuffer();
+  const whole = new Uint8Array(size), reader = response.body.getReader();
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (at + value.length > size) throw new Error('The scene file is damaged. Reload the page.');
+    whole.set(value, at);
+    progress((at += value.length) / size);
+  }
+  if (at !== size) throw new Error('Could not load the whole scene. Check your connection.');
+  return whole.buffer;
+}
+
+export async function createWorld(canvas, id, onFailure = console.error, signal, options = addressOptions()) {
+  if (!worlds.includes(id)) throw new Error('Unknown world');
+  const { adapter, device } = await openDevice(signal);
+  let runtime = null, closed = false, looping = 0;
+  function close() {
+    if (closed) return;
+    closed = true;
+    cancelAnimationFrame(looping);
+    try { runtime?._stopWorld(); } catch { /* The runtime may already have stopped. */ }
+    runtime = null;
+    device.destroy();
+  }
+  const fail = error => { if (!closed) { close(); onFailure(error); } };
+  device.lost.then(lost => { if (lost.reason !== 'destroyed') fail(new Error('The graphics device was lost. ' + lost.message)); });
+  device.addEventListener('uncapturederror', event => fail(new Error(event.error?.message ?? 'The graphics device rejected a command')));
+  signal?.addEventListener('abort', close, { once: true });
+
+  const text = address => address ? runtime.UTF8ToString(address) : '';
+  const check = code => { if (code < 0) throw new Error(text(runtime._failureWorld()) || 'The scene failed'); };
+  try {
+    const folder = new URL(id + '/', import.meta.url);
+    const [{ default: start }, data] = await Promise.all([
+      import(new URL('world.js', folder)),
+      download(new URL('world.data', folder), signal, options.progress).then(unpack),
+    ]);
+    signal?.throwIfAborted();
+    // The program finds its canvas by id. Leave the id that the page gave it.
+    if (!canvas.id) canvas.id = 'world-canvas';
+    runtime = await start({
+      canvas, preinitializedWebGPUDevice: device, printErr: line => line && console.error(line),
+      getPreloadedPackage: () => data,
+    });
+    signal?.throwIfAborted();
+
+    // The first guess for this device. Measured frames then move it.
+    const { vendor = '', isFallbackAdapter = false } = adapter.info ?? {};
+    const guess = TIERS.indexOf(startTier({ fallback: isFallbackAdapter, limits: adapter.limits, cores: navigator.hardwareConcurrency,
+      memory: navigator.deviceMemory, touch: matchMedia('(pointer:coarse)').matches }).tier);
+    const shared = /^(apple|intel|qualcomm|arm|img)/i.test(vendor); // These share memory with the processor.
+    const fixed = options.quality !== undefined || options.scale !== undefined;
+    let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
+    let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
+    const measure = () => page.width * page.height;
+    const begin = () => {
+      steps = stepsFrom(tier, measure());
+      pace = pacer({ tuner, steps: steps.map(step => step.cost), step: shared ? Math.min(1, steps.length - 1) : 0 });
+    };
+    if (!fixed) begin();
+    // The page sets the size it wants. A slower device draws fewer pixels over the same place.
+    function fit() {
+      if (!own || canvas.width !== own.width || canvas.height !== own.height) {
+        const before = measure();
+        page = { width: canvas.width, height: canvas.height };
+        if (pace && Math.abs(measure() - before) > before * .02) {
+          const top = steps[0].tier;
+          steps = stepsFrom(top, measure());
+          pace.resize(steps.map(step => step.cost));
+        }
+      }
+      if (pace) ({ tier, share: scale } = { ...steps[pace.step] });
+      const side = Math.sqrt(scale);
+      own = { width: Math.max(16, Math.round(page.width * side)), height: Math.max(16, Math.round(page.height * side)) };
+      if (canvas.width !== own.width || canvas.height !== own.height) Object.assign(canvas, own);
+    }
+    fit();
+    const name = runtime.stringToNewUTF8(id), place = runtime.stringToNewUTF8('#' + CSS.escape(canvas.id));
+    const variant = options.variant ? runtime.stringToNewUTF8(options.variant) : 0;
+    const numbers = runtime._numbersWorld();
+    check(runtime._startWorld(name, place, canvas.width, canvas.height, tier));
+    // The browser compiles the programs side by side while the page keeps running. A frame that is drawn
+    // earlier compiles what it needs again, one after another, and the whole page stands still.
+    while (runtime._preparingWorld()) {
+      await new Promise(resolve => setTimeout(resolve, 16));
+      signal?.throwIfAborted();
+      if (closed) throw new Error('The graphics device was lost');
+    }
+
+    let drawnTier = tier, last = null, called = 0, again = 0, waiting = false, wait = 0, frames = 0;
+    function render(t, seconds, pose) {
+      fit();
+      if (tier !== drawnTier) check(runtime._selectWorld(drawnTier = tier));
+      if (pose) runtime.HEAPF64.set([...pose.eye, ...pose.target, pose.fov], numbers >> 3);
+      check(runtime._drawWorld(t, seconds, canvas.width, canvas.height, pose ? numbers : 0, pose ? 0 : variant));
+      ++frames;
+      if (!pace || waiting) return;
+      waiting = true;
+      const sent = performance.now();
+      device.queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false; }, () => {});
+    }
+    // After the page stops drawing, a few more frames of the same moment gather the fine detail.
+    function settle() {
+      looping = 0;
+      if (closed || !again) return;
+      if (performance.now() - called > 40) {
+        --again;
+        try { render(last.t, 0, last.pose); } catch (error) { return fail(error); }
+      }
+      looping = requestAnimationFrame(settle);
+    }
+    return {
+      camera(t, aspect = 16 / 9) {
+        check(runtime._cameraWorld(t, aspect, variant, numbers));
+        const v = [...runtime.HEAPF64.subarray(numbers >> 3, (numbers >> 3) + 8)];
+        return { eye: v.slice(0, 3), target: v.slice(3, 6), fov: v[6], speed: v[7] };
+      },
+      draw(t, pose) {
+        if (closed) return;
+        const now = performance.now(), interval = now - called;
+        let step = last ? t - last.t : 0;
+        if (step < -9) step += 18;
+        const moving = step > 0 && step < .1;
+        render(t, moving ? step : 0, pose);
+        if (pace && last && interval < 1000) {
+          const change = moving ? pace.frame(interval, wait) : null;
+          if (change) reason = { slow: 'frames came late', room: 'the graphics card has room', limited: 'fewer pixels did not help' }[change.reason];
+        } else pace?.pause();
+        wait = 0;
+        last = { t, pose: pose && { eye: [...pose.eye], target: [...pose.target], fov: pose.fov } };
+        called = now;
+        again = 48;
+        looping ||= requestAnimationFrame(settle);
+      },
+      state() {
+        return { ...JSON.parse(text(runtime._statusWorld())), auto: !!pace, step: pace?.step ?? 0, steps: steps.length || 1,
+          scale: +Math.sqrt(scale).toFixed(3), reason, drawn: frames, settling: again };
+      },
+      device,
+      close,
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<title>RaySynapse worlds</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px system-ui; overflow: hidden; }
+canvas { display: block; width: 100vw; height: 100vh; }
+p { position: fixed; left: 16px; bottom: 8px; margin: 0; }
+</style>
+<canvas></canvas>
+<p id="status">Loading</p>
+<!-- A bare page for building and testing. The site has its own page around the same player.
+     ?world=ID&time=SECONDS&quality=NAME&variant=NAME&pose=X,Y,Z,X,Y,Z,FOV&size=WxH&smoke=N&pause -->
+<script type="module">
+import { createWorld } from './player.mjs';
+const query = new URLSearchParams(location.search), canvas = document.querySelector('canvas'), line = document.querySelector('#status');
+const status = window.worldStatus = { state: 'loading' };
+const failed = error => { status.state = 'failed'; status.error = String(error?.message ?? error); line.textContent = status.error; console.error(error); };
+const [width, height] = (query.get('size') ?? '').split('x').map(Number);
+if (width && height) canvas.style.cssText = `width:${width / devicePixelRatio}px;height:${height / devicePixelRatio}px`;
+const size = () => {
+  const w = width || Math.round(innerWidth * devicePixelRatio), h = height || Math.round(innerHeight * devicePixelRatio);
+  return { width: w, height: h };
+};
+Object.assign(canvas, size());
+const v = query.get('pose')?.split(',').map(Number);
+let pose = v?.length === 7 ? { eye: v.slice(0, 3), target: v.slice(3, 6), fov: v[6] } : undefined;
+try {
+  const scene = window.scene = await createWorld(canvas, query.get('world') ?? 'choir', failed);
+  let t = Number(query.get('time') ?? 0), last = 0, count = 0, begin = 0;
+  const smoke = Number(query.get('smoke') ?? 0), paused = query.has('pause');
+  status.state = 'playing';
+  if (!smoke) window.addEventListener('resize', () => Object.assign(canvas, size()));
+  // Draw the last frames before the asked moment, so what gathers over frames is there.
+  if (paused) for (let i = 48; i--;) {
+    scene.draw((t - i / 60 + 18) % 18, pose);
+    await new Promise(requestAnimationFrame);
+  }
+  if (paused) { await scene.device.queue.onSubmittedWorkDone(); status.scene = scene.state(); status.state = 'ready'; line.hidden = true; }
+  else requestAnimationFrame(function frame(now) {
+    if (status.state !== 'playing') return;
+    const dt = smoke ? 1 / 60 : last ? Math.min(.08, (now - last) / 1000) : 0;
+    last = now;
+    try { scene.draw(t, pose); } catch (error) { return failed(error); }
+    t = (t + dt) % 18;
+    if (++count === 60) begin = now;
+    if (count % 30 === 0) {
+      status.scene = scene.state();
+      line.textContent = `${status.scene.quality} ${status.scene.width} x ${status.scene.height}`;
+    }
+    if (smoke && count === smoke) {
+      status.scene = scene.state();
+      status.meanFrameMs = (now - begin) / (count - 60);
+      status.state = 'smoke-done';
+      return;
+    }
+    requestAnimationFrame(frame);
+  });
+} catch (error) { failed(error); }
+</script>
+</html>

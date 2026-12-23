@@ -2,6 +2,45 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rebuild the three worlds of the landing page
+
+23 December 2026 · D3D12 and WebGPU · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12 · no change under `engine/`
+
+**Outcome.** [Heliopause](../examples/worlds/heliopause.md), [The Drowned Choir](../examples/worlds/choir.md) and [Blue Meridian](../examples/worlds/meridian.md) are new scenes with new models, materials, light and motion. Addresses, controls and the 18 second loop stayed. The reel, the preview films and the pictures on the landing page and in the README come from the new players.
+
+**Before.** Each world was one large shader that marched rays through a distance field. It used only the render core and ran only in the browser.
+
+**Change.** The worlds are ordinary scenes now: models from Blender, the stock Stage and Pipeline, and two to six surface shaders each. One C++ program draws all three on both backends. Textures and terrain are CC0 or public data, or generated for the project, all listed in a `sources.json` in each folder.
+
+**Cost.** Milliseconds at High over the whole loop, one job at a time. The browser column is GPU time.
+
+| World | Size | Browser, mean | Browser, slow moments | Direct3D 12, mean | Direct3D 12, slow moments |
+|---|---|---:|---:|---:|---:|
+| Heliopause | 1920 × 1080 | 5.9 | 8.9 | 2.7 | 4.4 |
+| The Drowned Choir | 1280 × 720 | 2.6 | 3.2 | 1.9 | 2.6 |
+| The Drowned Choir | 3840 × 2160 | 14.2 | 16.4 | 9.4 | 10.6 |
+| Blue Meridian | 1920 × 1080 | 5.4 | 7.6 | 3.4 | 5.0 |
+
+The slow moments are the heaviest moment of the loop for Heliopause and the slowest frame for the others, except the 99th percentile for The Drowned Choir in the browser. On Direct3D 12 those two are timed as whole frames, Heliopause by its GPU time. The page draws at most 1920 × 1080.
+
+**Download and start.** Seconds until the first picture, at High from the same PC. A first visit uses shaders that neither the browser nor the driver has seen.
+
+| World | Download, MB | First visit | Later visit | Later visit after 45 s of film |
+|---|---:|---:|---:|---:|
+| Heliopause | 23.2 | 6.7 | 1.6 | 4.2 |
+| The Drowned Choir | 23.8 | 5.6 | 1.5 | 3.7, 4.8 |
+| Blue Meridian | 24.5 | 6.3, 6.8 | 1.7 | 4.0 |
+
+**Both backends agree.** Settled pictures at the start and at the main event differ by more than 8 of 255 in at most 0.07% of the pixels.
+
+**Limits missed.** The goals were 6 s for a first visit, 2 s for a later one and 900,000 triangles in view.
+
+- After a whole film a later visit takes over 2 s in every world. The browser keeps a limited store of compiled shaders, and versions that no later frame draws seem to push needed ones out. In Blue Meridian, holding those versions back brought it to 1.4 s. That belongs in the renderer and is open.
+- Heliopause and Blue Meridian need more than 6 s on a first visit.
+- Heliopause shows 942,563 triangles at High, 915,092 at Medium and 880,696 at Low, all at 3.2 s. It had 928,655 before the flying sand. The picture was kept.
+
+**Not checked.** Safari, Apple, Intel and AMD GPUs, HDR displays, touch screens.
+
 ## Start sooner and shade only the front of your own surfaces in the browser
 
 23 December 2026 · WebGPU camera pass and program start · RTX 4090, Chromium
@@ -182,7 +221,9 @@ Contact shade and screen reflections take 4.5 to 5 of the 7 ms in Night Shift at
 
 **Linux build.** Night Shift's models build in 76 s on four cores under Linux. Their bytes differ from the Windows build by rounding. Both README frames differ by at most three codes.
 
-**Not checked.** Safari, Apple and integrated GPUs, HDR displays.
+**On a MacBook Air M5.** Night Shift and Tidal Relay hold 60 frames a second on the live site in Chromium, 2880 × 1620 window pixels, 45 seconds after the start. The slowest of 300 frames took 17.7 ms in both. Night Shift starts at the last of its four steps and goes up one after 30 seconds, with the setting for slow devices at both. Tidal Relay goes from 1916 × 1078 to 2217 × 1247. GPU time at that rate is 10.8 and 12.4 ms. The player stood still.
+
+**Not checked.** Safari, Intel and AMD GPUs, HDR displays.
 
 ## Find a pixel's lamps with less work
 

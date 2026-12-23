@@ -149,7 +149,8 @@ const PARTS = [
   { name: 'RaySynapse renderer', terms: 'MIT', file: 'RaySynapse.txt', from: (at) => join(at.renderer, 'LICENSE'), see: 'https://github.com/georgevibing/raysynapse/blob/main/LICENSE' },
   { name: 'GLM', terms: 'MIT', file: 'GLM.txt', from: (at) => join(at.fetched('glm'), 'copying.txt'), see: 'https://github.com/g-truc/glm/blob/master/copying.txt' },
   // The header ends with its two licences.
-  { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt', from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
+  { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt',
+    absent: (at) => /^ENGINE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
   // The transcoder is optional. A build that says it is off has no Basis Universal code in it.
   { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',

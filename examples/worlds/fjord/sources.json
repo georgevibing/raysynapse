@@ -1,0 +1,77 @@
+{
+  "note": "The files themselves are not kept here, only what the scripts in author/ make from them. The whale, the station, the boat, the ice, the sky and the water come from those scripts alone. No generated pictures.",
+  "files": [
+    {
+      "file": "raw/wall.tif",
+      "use": "Heights of both shores and their cliffs, turned and scaled in author/land.py",
+      "source": "U.S. Geological Survey, 3D Elevation Program",
+      "address": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=514840,4844900,520490,4848900&bboxSR=32612&imageSR=32612&size=2825,2000&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image",
+      "date": "2026-12-22",
+      "licence": "Public domain. 3DEP data courtesy of the U.S. Geological Survey",
+      "sha256": "9938286c04e4dd84485039b39c11922a162132484553bf6488028ea6a31797dc"
+    },
+    {
+      "file": "raw/range.tif",
+      "use": "Heights of the range behind the glacier, squeezed in author/land.py",
+      "source": "U.S. Geological Survey, 3D Elevation Program",
+      "address": "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox=511262,4838480,522562,4849780&bboxSR=32612&imageSR=32612&size=1200,1200&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&f=image",
+      "date": "2026-12-22",
+      "licence": "Public domain. 3DEP data courtesy of the U.S. Geological Survey",
+      "sha256": "7823bb19b91f9ffae90c4d6274855ee7e53301fc0a7157aaeeae7167cc204cbd"
+    },
+    {
+      "file": "raw/acg/Rock030_2K-JPG.zip",
+      "use": "Rock of the shores, and the relief of broken ice",
+      "source": "https://ambientcg.com/a/Rock030",
+      "address": "https://ambientcg.com/get?file=Rock030_2K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "18992ddc09f8f0cc60eceb875243c0c2449666c662ab7fedbd8bdea4b3d15a99"
+    },
+    {
+      "file": "raw/acg/Snow006_2K-JPG.zip",
+      "use": "Relief of the snow",
+      "source": "https://ambientcg.com/a/Snow006",
+      "address": "https://ambientcg.com/get?file=Snow006_2K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "40f7ad9659ffa54312df8cd9ad387bf9522559935d7072f7e73780d9892c71b8"
+    },
+    {
+      "file": "raw/acg/Ice003_2K-JPG.zip",
+      "use": "Veins and bubbles of the ice",
+      "source": "https://ambientcg.com/a/Ice003",
+      "address": "https://ambientcg.com/get?file=Ice003_2K-JPG.zip",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "7e46df58180500ce8d7aae37a5ae64c96d484b00107a4afd3c658240bb18446d"
+    },
+    {
+      "file": "raw/acg/CorrugatedSteel005_2K-JPG.zip",
+      "use": "Walls of the station",
+      "source": "https://ambientcg.com/a/CorrugatedSteel005",
+      "address": "https://ambientcg.com/get?file=CorrugatedSteel005_2K-JPG.zip",
+      "date": "2026-12-23",
+      "licence": "CC0 1.0",
+      "sha256": "9bec057d9db923cdf2208c0cc5b41e4df2072237c951ef4a4e22db0830a2a00a"
+    },
+    {
+      "file": "raw/acg/PaintedMetal001_2K-JPG.zip",
+      "use": "Wear of the painted metal, without its colour",
+      "source": "https://ambientcg.com/a/PaintedMetal001",
+      "address": "https://ambientcg.com/get?file=PaintedMetal001_2K-JPG.zip",
+      "date": "2026-12-23",
+      "licence": "CC0 1.0",
+      "sha256": "942c48e1027ef17354e83b1afdb2f858e320ff120e8c46f7ae301711002f3e26"
+    },
+    {
+      "file": "raw/acg/Planks037A_2K-JPG.zip",
+      "use": "Timber of the deck, the legs and the crates",
+      "source": "https://ambientcg.com/a/Planks037A",
+      "address": "https://ambientcg.com/get?file=Planks037A_2K-JPG.zip",
+      "date": "2026-12-23",
+      "licence": "CC0 1.0",
+      "sha256": "10b25dd182a8b1bd9ee7b662e1fd2677a717cf7566668e23c1b52b95edefdc83"
+    }
+  ]
+}

@@ -157,30 +157,11 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
   }
 });
 
-test("camera loops stay finite and close at every display shape", async () => {
-  for (const [id] of worlds) {
-    const {camera} = await import("../examples/worlds/"+id+".mjs");
-    for (const aspect of [9/19,1,16/9,21/9]) {
-      const first = camera(0,aspect);
-      for(let i=0;i<=540;i++){
-        const {eye,target,fov,speed} = camera(i/30,aspect);
-        assert.ok([...eye,...target].every(Number.isFinite) && fov>0 && fov<179 && speed>0);
-        assert.ok(Math.hypot(eye[0]-target[0], eye[2]-target[2])>1e-5);
-        if(i===540) {
-          for(const [a,b] of [[eye,first.eye],[target,first.target]]) {
-            assert.ok(a.every((n,j)=>Math.abs(n-b[j])<1e-5),id);
-          }
-        }
-      }
-    }
-  }
-});
 test("first visit keeps video and GPU work optional", () => {
   const html = readFileSync(output+"index.html","utf8");
   assert.doesNotMatch(html,/<video[^>]+src=|<script[^>]+src="[^"]*play.mjs/);
   assert.match(html,/preload="none"/);
   assert.ok(statSync(output+"media/share.jpg").size < 300*1024);
-  assert.ok(statSync(output+"worlds/flight.wasm").size < 256*1024);
   for(const [id] of worlds) {
     assert.ok(statSync(output+"media/"+id+"-small.webp").size < 225*1024);
     assert.ok(statSync(output+"media/"+id+".webp").size < 650*1024);
@@ -188,44 +169,20 @@ test("first visit keeps video and GPU work optional", () => {
   assert.ok(statSync(output+"media/raysynapse.mp4").size < 18*1024*1024);
 });
 
-test("solar hardware uses finite, closed sectors with nondegenerate faces", async () => {
-  const {foundry} = await import("../examples/worlds/foundry.mjs");
-  const {vertices,batches} = foundry();
-  assert.ok(vertices.every(Number.isFinite));
-  let cursor = 0;
-  for (const {start,count,sectors,rotation} of batches) {
-    assert.equal(start,cursor);
-    assert.ok(count > 0 && count % 3 === 0);
-    assert.ok(Number.isInteger(sectors) && sectors > 0);
-    // One loop advances five equally spaced sectors on the rotor.
-    assert.ok(Number.isInteger(5 * rotation));
-    cursor += count;
+test("each world is one download within its budget and brings its player", async () => {
+  for (const name of ["player.mjs","unpack.mjs","pace.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
+  const {unpack} = await import("../examples/worlds/unpack.mjs");
+  for (const [id] of worlds) {
+    const sizes = ["world.js","world.wasm","world.data"].map(name=>statSync(output+"worlds/"+id+"/"+name).size);
+    assert.ok(sizes.every(size=>size>0) && sizes.reduce((sum,size)=>sum+size) < 25*1024*1024,id+" "+sizes);
+    const packed = readFileSync(output+"worlds/"+id+"/world.data");
+    const whole = await unpack(packed.buffer.slice(packed.byteOffset,packed.byteOffset+packed.length));
+    assert.ok(whole.byteLength > packed.length,id);
   }
-  assert.equal(cursor * 7,vertices.length);
-  for (let i=0;i<vertices.length;i+=21) {
-    const [x,y,z,nx,ny,nz,material] = vertices.subarray(i,i+7);
-    const [a,b,c] = vertices.subarray(i+7,i+10);
-    const [u,v,w] = vertices.subarray(i+14,i+17);
-    const area = Math.hypot((b-y)*(w-z)-(c-z)*(v-y),
-      (c-z)*(u-x)-(a-x)*(w-z),(a-x)*(v-y)-(b-y)*(u-x));
-    assert.ok(area>1e-9 && Math.abs(Math.hypot(nx,ny,nz)-1)<1e-5, "invalid face "+i/21);
-    assert.ok(Number.isInteger(material) && material>=0 && material<=6);
-  }
-});
-
-test("the alternate reel cameras are usable during their shots", async () => {
-  for (const [id,variant,start,end] of [
-    ["heliopause","clutch",2.8,5.4],["heliopause","dune",0,2.6],
-    ["choir",1,7,11],["choir",2,4.7,7.9],["meridian",1,6.84,8.05],["meridian",2,7.9,8.35]
-  ]) {
-    const {shot} = await import("../examples/worlds/"+id+".mjs");
-    for (let sample=0;sample<=120;sample++) {
-      const t=start+sample*(end-start)/120;
-      const {eye,target,fov,speed}=shot(t,16/9,variant);
-      assert.ok([...eye,...target].every(Number.isFinite) && fov>0 && fov<179 && speed>0);
-      assert.ok(Math.hypot(eye[0]-target[0], eye[2]-target[2])>1e-5);
-    }
-  }
+  assert.match(readFileSync(output+"play.mjs","utf8"),/from "\.\/worlds\/player\.mjs"/);
+  for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","BasisUniversal.txt","Emscripten.txt","Emdawnwebgpu.txt"])
+    assert.ok(statSync(output+"worlds/licenses/"+file).size > 0,file);
+  assert.doesNotMatch(readFileSync(output+"worlds/licenses/NOTICES.txt","utf8"),/was not found/);
 });
 
 test("each motion preview is optional and fits its transfer budget", () => {
@@ -233,9 +190,6 @@ test("each motion preview is optional and fits its transfer budget", () => {
   assert.doesNotMatch(html,/-flight\.mp4/);
   assert.match(html,/id="motion"/);
   assert.match(html,/id="moment"/);
-  for(const name of ["drift.wgsl","lens.wgsl","foundry.mjs"]) {
-    assert.ok(statSync(output+"worlds/"+name).size>0);
-  }
   for(const [id] of worlds) {
     const size = statSync(output+"media/"+id+"-flight.mp4").size;
     assert.ok(size>0 && size<3*1024*1024,id);

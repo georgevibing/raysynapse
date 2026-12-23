@@ -18,7 +18,11 @@ The [OPEN panel](examples/model-viewer/ASSETS.md#open-panel) is original pixel a
 
 The optional [Meridian plate](examples/model-viewer/ASSETS.md#meridian-plate) uses original procedural geometry and a generated wave normal map. Its Blender script is included under MIT.
 
-The three [world flights](examples/worlds/README.md), recordings in `website/media/`, synthesized score and sound effects, and model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The live flights use code-generated geometry and colours. No external textures, models, audio samples or generated images are embedded in the three flights or their recordings.
+The three [world flights](examples/worlds/README.md), their recordings in `website/media/`, the synthesized score and sound effects, and the model viewer capture are original project material under the repository license. Generated concept studies guided the composition. The recordings show the live scenes. The flights contain these other sources. The `sources.json` of each world lists every file with its address, date, licence, SHA-256 and prompt:
+
+- [The Drowned Choir](examples/worlds/choir/sources.json): ten pictures generated for this project, for the windows and the surfaces. The figures in the windows are invented.
+- [Heliopause](examples/worlds/heliopause/sources.json): surfaces and shapes made from [Poly Haven](https://polyhaven.com/) assets, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): [metal_plate_02](https://polyhaven.com/a/metal_plate_02), [rusty_metal_04](https://polyhaven.com/a/rusty_metal_04), [cliff_side](https://polyhaven.com/a/cliff_side), [concrete_layers](https://polyhaven.com/a/concrete_layers), [rock_face_03](https://polyhaven.com/a/rock_face_03), [namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04), [namaqualand_boulder_06](https://polyhaven.com/a/namaqualand_boulder_06), [rock_07](https://polyhaven.com/a/rock_07), [rock_09](https://polyhaven.com/a/rock_09), [boulder_01](https://polyhaven.com/a/boulder_01), [namaqualand_cliff_02](https://polyhaven.com/a/namaqualand_cliff_02). Two cloud pictures were generated for this project.
+- [Blue Meridian](examples/worlds/fjord/sources.json): surfaces made from CC0 1.0 scans: [Rock030](https://ambientcg.com/a/Rock030), [Snow006](https://ambientcg.com/a/Snow006), [Ice003](https://ambientcg.com/a/Ice003), [CorrugatedSteel005](https://ambientcg.com/a/CorrugatedSteel005), [PaintedMetal001](https://ambientcg.com/a/PaintedMetal001), [Planks037A](https://ambientcg.com/a/Planks037A). The shape of the land starts from heights of the Teton Range, public domain, 3DEP data courtesy of the U.S. Geological Survey.
 
 ### Night Shift and renderer examples
 
@@ -35,7 +39,7 @@ These unedited Direct3D 12 captures from 23 December 2026 are project images und
 | Frame count | Image | SHA-256 |
 |---|---|---|
 | 225 | [Salute](examples/game/salute.png) | `0d433447489cd4fec84b6093de5e7c12c3fb00be6e9a28507ddc723cb6686070` |
-| 55 | [Counter](examples/game/counter.png) | `0432c7a5eafe3217d67626ee2ba581cf5ccc4eb97cf6b5e3fcade8297d020151` |
+| 55 | [Counter](examples/game/counter.png) | `1fd02bebd398621038d80ab706abadb1fec0a82941955961f2268f6c6dc4275d` |
 
 ### Tidal Relay
 

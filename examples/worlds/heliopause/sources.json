@@ -1,0 +1,266 @@
+{
+  "note": "The files from Poly Haven are not kept here, only what the scripts in author/ make from them. Every other model of the gate, the rover and the wreckage, the dunes, the mesas and the wind ripples come from those scripts.",
+  "files": [
+    {
+      "file": "tex/metal_plate_02_Diffuse.jpg",
+      "use": "Metal of the gate",
+      "source": "https://polyhaven.com/a/metal_plate_02",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_diff_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "2bf77bbcf18c862bf1e1501d1953ce9d511e80df6305b46e2f38b788bd37b581"
+    },
+    {
+      "file": "tex/metal_plate_02_nor_gl.jpg",
+      "use": "Metal of the gate",
+      "source": "https://polyhaven.com/a/metal_plate_02",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_nor_gl_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "1da6ddb0f455d53636754b3b629942e6aec2f77fafaf6a53cee102ec107854c1"
+    },
+    {
+      "file": "tex/metal_plate_02_arm.jpg",
+      "use": "Metal of the gate",
+      "source": "https://polyhaven.com/a/metal_plate_02",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/metal_plate_02/metal_plate_02_arm_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "7224eb8f7563ba0822fc882dff8d287049929a5cb17299f08004b1a3c3fe9e55"
+    },
+    {
+      "file": "tex/rusty_metal_04_Diffuse.jpg",
+      "use": "Worn paint and rust on the metal",
+      "source": "https://polyhaven.com/a/rusty_metal_04",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_metal_04/rusty_metal_04_diff_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "dc17baa7c113af0a8db59a7166dbebd1d8bc842e69b1f07b89d9e90531ebbd22"
+    },
+    {
+      "file": "tex/rusty_metal_04_nor_gl.jpg",
+      "use": "Worn paint and rust on the metal",
+      "source": "https://polyhaven.com/a/rusty_metal_04",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_metal_04/rusty_metal_04_nor_gl_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "b230568d198778afbf3d104d2951e2e2306ddb276bc1ed2f441b9040c58af537"
+    },
+    {
+      "file": "tex/cliff_side_Diffuse.jpg",
+      "use": "Rock on the slopes and grain in the sand",
+      "source": "https://polyhaven.com/a/cliff_side",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_diff_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "bc6f92d72eb6383ecc3a1094ed9f5b37efb36ccf83cf29699bb5990e6775afee"
+    },
+    {
+      "file": "tex/cliff_side_Displacement.jpg",
+      "use": "Rock on the slopes and grain in the sand",
+      "source": "https://polyhaven.com/a/cliff_side",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/cliff_side/cliff_side_disp_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "33ee73491688bccbdf6c23098c6357c1fa866007859e31a708aa50e1b70e1b7a"
+    },
+    {
+      "file": "tex/concrete_layers_Diffuse.jpg",
+      "use": "Concrete of the foundations",
+      "source": "https://polyhaven.com/a/concrete_layers",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/concrete_layers/concrete_layers_diff_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "69b7e18c9a58621083d472b638fad6a7d31922b1ee5f109c918ad3703617a563"
+    },
+    {
+      "file": "tex/concrete_layers_nor_gl.jpg",
+      "use": "Concrete of the foundations",
+      "source": "https://polyhaven.com/a/concrete_layers",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/concrete_layers/concrete_layers_nor_gl_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "2853b3960cdaa6dfa46210046bbe59953227f058b801111e0a0fcd0bfd5e2c2c"
+    },
+    {
+      "file": "tex/concrete_layers_arm.jpg",
+      "use": "Concrete of the foundations",
+      "source": "https://polyhaven.com/a/concrete_layers",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/concrete_layers/concrete_layers_arm_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "ccde6a535a4d97b63ff04ff462fe5c96e42e2baafcb38e8defb367a90199b5b9"
+    },
+    {
+      "file": "tex/concrete_layers_Displacement.jpg",
+      "use": "Concrete of the foundations",
+      "source": "https://polyhaven.com/a/concrete_layers",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/concrete_layers/concrete_layers_disp_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "e353b1cee1902583ec58984d214afad9bcd6257d84aabcb7adcfb6d1308f9639"
+    },
+    {
+      "file": "tex/rock_face_03_Diffuse.jpg",
+      "use": "Rocks, towers and walls of the mesas",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_diff_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "644ee79df7ffbf5f6afc330b64dd3f33794bab8820915fe61ffe0c88ecfd7ece"
+    },
+    {
+      "file": "tex/rock_face_03_nor_gl.jpg",
+      "use": "Rocks, towers and walls of the mesas",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_nor_gl_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "a498cef4ba6191f6959b6d03fb835263c77271948264a289af24497ab7111dec"
+    },
+    {
+      "file": "tex/rock_face_03_arm.jpg",
+      "use": "Rocks, towers and walls of the mesas",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_arm_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "1921303981d12bccf72dd29d8a8daf823f1d9bb60400b447c64757203c1e2dad"
+    },
+    {
+      "file": "tex/rock_face_03_Displacement.jpg",
+      "use": "Rocks, towers and walls of the mesas",
+      "source": "https://polyhaven.com/a/rock_face_03",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rock_face_03/rock_face_03_disp_2k.jpg",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "5d24ec5a7f4f7333bcf9c158f63d0059d9a3ba234eeff7570a5f6cf2f4522cd5"
+    },
+    {
+      "file": "models/namaqualand_boulder_04/namaqualand_boulder_04.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "04c858a3bdb22873efa988633e0c0d9d1468055f34c94d47742f75165a192078"
+    },
+    {
+      "file": "models/namaqualand_boulder_04/namaqualand_boulder_04.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_04/namaqualand_boulder_04.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "99ba28ddc8da9ba24e1a419e69ed05f14c4b483bf06268a8a77495545985318a"
+    },
+    {
+      "file": "models/namaqualand_boulder_06/namaqualand_boulder_06.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_boulder_06",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/namaqualand_boulder_06/namaqualand_boulder_06_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "4331febbf2e4b20ebdee384522dd5cb9056a22450285ec45cada819dcb6d49db"
+    },
+    {
+      "file": "models/namaqualand_boulder_06/namaqualand_boulder_06.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_boulder_06",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_boulder_06/namaqualand_boulder_06.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "c74e1f84fd9b48ba86420263804da0899d4d2d2f470276be801ef450ac5e08f3"
+    },
+    {
+      "file": "models/rock_07/rock_07.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/rock_07",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_07/rock_07_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "efcc2dcaa133ff8ad5c865dc2135772e8f5dbc83fa38db2ee2cf25382436b6e6"
+    },
+    {
+      "file": "models/rock_07/rock_07.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/rock_07",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/rock_07/rock_07.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "e4a532a6d6cf4a08c288f501b790f32cba0528136a29959ce774c3cd39369e7e"
+    },
+    {
+      "file": "models/rock_09/rock_09.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/rock_09",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_09/rock_09_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "636e57eb0090889627da18edaec202ff9f65f83101b94f91b7da4d21dc080ab9"
+    },
+    {
+      "file": "models/rock_09/rock_09.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/rock_09",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/rock_09/rock_09.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "780c37d6fc11ca3a01c3763535ef883908b6007271a46bd446d2289ded820751"
+    },
+    {
+      "file": "models/boulder_01/boulder_01.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/boulder_01",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "51487934db898b4c24072780a451e34eca5c02e3ada24a62bbc600bbc4019e92"
+    },
+    {
+      "file": "models/boulder_01/boulder_01.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/boulder_01",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/boulder_01/boulder_01.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "7f5b06503d62bd95bfe9c6b8a354a5cc8ff04a4d271a8cf87a3e3125db4232d7"
+    },
+    {
+      "file": "models/namaqualand_cliff_02/namaqualand_cliff_02.gltf",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_cliff_02",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/namaqualand_cliff_02/namaqualand_cliff_02_1k.gltf",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "025d245c7bbd0dfeb061c95a03a79699b5e39c9b3b04e7f0c8f729d2b99830cf"
+    },
+    {
+      "file": "models/namaqualand_cliff_02/namaqualand_cliff_02.bin",
+      "use": "Shape of the stones and ledges in author/props.py",
+      "source": "https://polyhaven.com/a/namaqualand_cliff_02",
+      "address": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/8k/namaqualand_cliff_02/namaqualand_cliff_02.bin",
+      "date": "2026-12-22",
+      "licence": "CC0 1.0",
+      "sha256": "da05a038b3a1f3b46cd8cf074d20b8d3e2b2148d30806e1feb0309e941200595"
+    },
+    {
+      "file": "examples/worlds/heliopause/author/clouds.webp",
+      "use": "Clouds around the sun",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "d37bfa52dd20fb4d1a2e28eec7307d697ae1273d40eaa76996405a90f2faccda",
+      "prompt": "a photographic wide sky panorama at sunset over a desert, sky only, no land at all, the horizon line is exactly the bottom edge of the picture. The whole sky is filled with heavy storm clouds, a broken deck of large dark umber and brown cloud bodies with soft three dimensional volume and ragged torn edges, lit from below by a very low sun: burning gold and deep orange along the lower edges of the clouds and glowing amber in the gaps between them. Clouds are large at the top and become smaller, flatter and denser towards the horizon in true perspective. The brightest place is a wide golden glow low above the bottom edge at 58 percent of the width from the left, but the sun itself is hidden and no sun disc is visible. Towards the upper left corner the sky grows darker, deep brown, but never black, with cloud structure everywhere. Rich natural detail, sharp, like a high dynamic range photograph, no lens flare, no light rays, no stars, no birds, no mountains, no text, no watermark. Wide landscape format, two to one."
+    },
+    {
+      "file": "examples/worlds/heliopause/author/clouds-rest.webp",
+      "use": "Clouds on the other sides",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "8085f5083a70c81c2728301f71e0cf12a27fb6b2bac7da01ff20801e2c241371",
+      "prompt": "a photographic wide sky panorama at sunset over a desert, sky only, no land at all, the horizon line is exactly the bottom edge of the picture. The whole sky is filled with heavy storm clouds, a broken deck of large dark umber and brown cloud bodies with soft three dimensional volume and ragged torn edges, lit from below by a very low sun: burning gold and deep orange along the lower edges of the clouds and glowing amber in the gaps between them. Clouds are large at the top and become smaller, flatter and denser towards the horizon in true perspective. The brightest place is a wide golden glow low above the bottom edge at 58 percent of the width from the left, but the sun itself is hidden and no sun disc is visible. Towards the upper left corner the sky grows darker, deep brown, but never black, with cloud structure everywhere. Rich natural detail, sharp, like a high dynamic range photograph, no lens flare, no light rays, no stars, no birds, no mountains, no text, no watermark. Wide landscape format, two to one."
+    }
+  ]
+}

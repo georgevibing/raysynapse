@@ -4,8 +4,8 @@ export const version = metadata.version;
 export const release = repo + '/releases/tag/v' + version;
 export const site = metadata.homepage;
 export const worlds = [
-  ['choir', 'The Drowned Choir', 'A flooded cathedral lit by a rose window', 'Stone, water and light'],
-  ['heliopause', 'Heliopause', 'A solar gate rising from windblown dunes', 'Dunes, metal and dust'],
+  ['choir', 'The Drowned Choir', 'A shaft of daylight in a flooded cathedral with stained-glass windows', 'Stone, water and light'],
+  ['heliopause', 'Heliopause', 'A machine gate over red dunes at sunset', 'Dunes, metal and dust'],
   ['meridian', 'Blue Meridian', 'Northern lights and a ringed planet above a glacial fjord', 'Ice, aurora and stars']
 ];
 

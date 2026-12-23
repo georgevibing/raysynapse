@@ -1,10 +1,27 @@
-import {createWorld} from "./worlds/render.mjs";
+import {addressOptions, createWorld} from "./worlds/player.mjs";
 
 export async function play(id, signal, failed) {
   const modal = document.querySelector("#flight");
   const $ = selector => modal.querySelector(selector);
   const c = $("canvas"), fly = $("#fly"), time = $("input"), pause = $("#pause");
-  const scene = await createWorld(c, id, failed, signal);
+  let dirty = true;
+  let width = 0, height = 0;
+  const resize = () => {
+    // The size the page wants. The player draws fewer pixels by itself where the device needs it,
+    // and gathers fine detail while the scene stands still.
+    const scale = Math.min(devicePixelRatio, 1920 / c.clientWidth, 1080 / c.clientHeight);
+    const wide = Math.max(16, Math.round(c.clientWidth * scale)), high = Math.max(16, Math.round(c.clientHeight * scale));
+    if (wide === width && high === height) return;
+    c.width = width = wide;
+    c.height = height = high;
+    dirty = true;
+  };
+  resize();
+  const status = $("#status"), preparing = status.textContent;
+  const progress = share => {
+    status.textContent = share < 1 ? "Loading " + Math.floor(share * 100) + " %" : preparing;
+  };
+  const scene = await createWorld(c, id, failed, signal, {...addressOptions(), progress});
   if (signal.aborted) { scene.close(); return; }
   const listen = (element, event, callback) => element.addEventListener(event, callback, {signal});
   const keys = new Set();
@@ -14,22 +31,7 @@ export async function play(id, signal, failed) {
   listen(reduced, "change", () => {
     if (reduced.matches) { paused = true; sync(); }
   });
-  let pose, yaw, pitch, drag, t = 0, last = 0, handle, dirty = true, released = false;
-  const resize = () => {
-    // Spend more pixels on a still inspection. The fjord's coast trace is
-    // the most expensive pass while moving, so cap it separately.
-    const still = paused && !free;
-    const pixels = still ? 2560 * 1440 : id === "meridian" ? 1280 * 720 : 1440000;
-    const scale = Math.min(devicePixelRatio, (still ? 2560 : 1920) / c.clientWidth,
-      (still ? 1440 : 1080) / c.clientHeight, Math.sqrt(pixels / (c.clientHeight * c.clientWidth)));
-    const width = Math.max(1, Math.round(c.clientWidth * scale));
-    const height = Math.max(1, Math.round(c.clientHeight * scale));
-    if (width === c.width && height === c.height) return;
-    c.width = width;
-    c.height = height;
-    dirty = true;
-  };
-  resize();
+  let pose, yaw, pitch, drag, t = 0, last = 0, handle, released = false;
   const observer = new ResizeObserver(resize);
   observer.observe(c);
   signal.addEventListener("abort", () => {
@@ -39,7 +41,7 @@ export async function play(id, signal, failed) {
   }, {once: true});
   // Jump from the rail to a beat without waiting for the whole loop.
   const [stamp, eventName] = {
-    heliopause: [8.6, "Eclipse"],
+    heliopause: [8.6, "Gate"],
     choir: [9.7, "Orrery"],
     meridian: [8.35, "Breach"]
   }[id];
@@ -192,7 +194,7 @@ export async function play(id, signal, failed) {
     }
     handle = requestAnimationFrame(frame);
   }
-  $("#status").textContent = "";
+  status.textContent = "";
   $(".hud").hidden = false;
   c.style.visibility = "visible";
   c.focus();

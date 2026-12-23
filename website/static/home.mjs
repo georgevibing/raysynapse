@@ -299,6 +299,7 @@ async function enter() {
   url.searchParams.set("world", id);
   history.replaceState(null, "", url);
   $(".flight-id strong").textContent = names[current];
+  flight.style.backgroundImage = `url("media/${id}.webp")`;
   const status = $("#status");
   status.textContent = "Preparing " + names[current] + "…";
   function failed(error) {

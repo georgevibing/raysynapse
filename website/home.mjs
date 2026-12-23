@@ -58,7 +58,7 @@ ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown en
 <div class="selection" role="group" aria-label="Choose a world">
 ${worlds.map(([id,name],i)=>`<button aria-label="Show ${name}" aria-pressed="${!i}" class="thumb"><img src="media/${id}-thumb.webp" width="108" height="62" alt=""></button>`).join('')}
 </div>
-<p aria-live="polite"><strong id="name">${worlds[0][1]}</strong> A live scene. It adds its own shaders to the render core.</p>
+<p aria-live="polite"><strong id="name">${worlds[0][1]}</strong> A live scene. It adds its own shaders to the stock pipeline.</p>
 <div class="actions">
 <button id="enter" class="btn">${icon('cube')} Fly through it</button>
 <button id="motion" class="circle" aria-label="Play scene preview" title="Play scene preview">${icon('play')}${icon('pause')}</button>
@@ -137,7 +137,7 @@ ${plays.map(([href,src,alt,name,line,kind],i) => `<a href="${href}" data-reveal=
 </section>
 </main>
 ${foot('./')}
-<dialog id="film" aria-label="RaySynapse showcase reel"><button class="circle close" aria-label="Close reel">${icon('close')}</button><video controls playsinline preload="none" aria-label="An eclipse sweeps over a desert gate. A golden orrery rises from a flooded cathedral. A luminous whale leaps beneath an aurora. Instrumental music and sound effects."></video></dialog>
+<dialog id="film" aria-label="RaySynapse showcase reel"><button class="circle close" aria-label="Close reel">${icon('close')}</button><video controls playsinline preload="none" aria-label="A desert gate opens onto a black hole that pulls in the sand. Daylight falls on a golden orrery in a flooded cathedral. A whale leaps beneath an aurora. Then three games: Night Shift, Tidal Relay and Meridian. Instrumental music and sound effects."></video></dialog>
 <dialog id="flight" aria-label="Explore a world">
 <canvas tabindex="0" aria-label="World flight"></canvas>
 <div class="flight-head"><div class="flight-id"><img src="mark.svg" width="24" alt=""><strong></strong><span>Live WebGPU</span></div>

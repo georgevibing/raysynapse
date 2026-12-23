@@ -1,0 +1,95 @@
+{
+  "note": "Every picture is generated. The models, the other maps and light.bin.gz come from the scripts in author/ and from light.hpp.",
+  "files": [
+    {
+      "file": "examples/worlds/choir/source/window-blue.webp",
+      "use": "Tall window light, a robed woman with a ship",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "d78fbdbe0f9f50d98800f4016e1b0dfdfb9f914108c81cab54fdb7ff8c0a380d",
+      "prompt": "one tall narrow Gothic stained glass window light: a single tall standing robed woman with a plain gold halo holding a small ship, long deep blue robe with a white mantle, on a calm deep cobalt blue ground, a slim ruby and pearl border along both sides, a simple gold canopy above her and a gold and green plinth below, seen exactly from the front, flat orthographic, evenly backlit with no hot spots, tall narrow picture three times as high as wide. The glass fills the whole picture from edge to edge with straight sides, no stone frame, no wall, no arch. Large glass pieces, bold readable shapes from far away, thick black lead lines, hand painted folds, thirteenth century cathedral style, invented figure, no real person, no text, no letters, no signature."
+    },
+    {
+      "file": "examples/worlds/choir/source/window-ruby.webp",
+      "use": "Tall window light, a robed man with a staff",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "9efa418a934a5ad00f91727d711fe96962caed9aafe33f0b5e5d0c1f94d7a481",
+      "prompt": "one tall narrow Gothic stained glass window light: a single tall standing bearded robed man with a plain gold halo holding a long staff, long ruby red robe with a pale green mantle, on a calm deep ruby ground, a slim blue and white border along both sides, a simple gold canopy above him and a blue plinth below, seen exactly from the front, flat orthographic, evenly backlit with no hot spots, tall narrow picture three times as high as wide. The glass fills the whole picture from edge to edge with straight sides, no stone frame, no wall, no arch. Large glass pieces, bold readable shapes from far away, thick black lead lines, hand painted folds, thirteenth century cathedral style, invented figure, no real person, no text, no letters, no signature."
+    },
+    {
+      "file": "examples/worlds/choir/source/window-green.webp",
+      "use": "Tall window light, a robed man with a lantern",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "1045e45e1a10368fedcbdc150507c80ea94f2fe14175e828892ba59d594471c6",
+      "prompt": "one tall narrow Gothic stained glass window light: a single tall standing robed young man with a plain pale halo holding an open lantern, long emerald green robe with an amber mantle, on a calm deep teal and sea green ground, a slim amber border along both sides, a simple white canopy above him and a ruby plinth below, seen exactly from the front, flat orthographic, evenly backlit with no hot spots, tall narrow picture three times as high as wide. The glass fills the whole picture from edge to edge with straight sides, no stone frame, no wall, no arch. Large glass pieces, bold readable shapes from far away, thick black lead lines, hand painted folds, thirteenth century cathedral style, invented figure, no real person, no text, no letters, no signature."
+    },
+    {
+      "file": "examples/worlds/choir/source/window-amber.webp",
+      "use": "Tall window light, sun, bird and tree",
+      "source": "Codex image generation",
+      "date": "2026-12-23",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "5604dc97f4ae17d5ca72876586ba8266a9855c471d538484a4d61ea3c7d27c59",
+      "prompt": "one tall narrow Gothic stained glass window light: three stacked large scenes of plain shapes, on top a golden sun with straight rays, in the middle a white bird above blue waves, at the bottom a tree with green leaves, each scene in a large pointed oval of pale amber glass, on a calm amber and honey ground with some blue, a slim blue and ruby border along both sides, seen exactly from the front, flat orthographic, evenly backlit with no hot spots, tall narrow picture three times as high as wide. The glass fills the whole picture from edge to edge with straight sides, no stone frame, no wall, no arch. Large glass pieces, bold readable shapes from far away, thick black lead lines, hand painted folds, thirteenth century cathedral style, invented figure, no real person, no text, no letters, no signature."
+    },
+    {
+      "file": "examples/worlds/choir/source/roundels.webp",
+      "use": "Medallions in the tracery and the rose",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "c2bed5778285b0c8524a8e81daff41446423aa78179b1f26f2fa4fb783064472",
+      "prompt": "a square sheet with sixteen round stained glass medallions in an exact grid of four by four, all the same size, touching the edges of their cells, seen exactly from the front, flat orthographic, evenly backlit with no hot spots, on pure black. Each medallion is medieval leaded glass from a Gothic rose window with an abstract flower, star or leaf ornament. Row one: deep cobalt blue glass with a ruby red flower in the centre. Row two: turquoise and teal glass with a red and amber star. Row three: orange and red glass with a golden centre. Row four: rich ruby red glass with small amber petals. Thin dark lead lines between all small panes, hand made glass with streaks and bubbles, slightly different tone in every pane. No figures, no letters, no text, no watermark. Square format."
+    },
+    {
+      "file": "examples/worlds/choir/source/ocean.webp",
+      "use": "The planet",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "818912e0b36a9ade75afe3c101ca4c4d6dac8429e91c0c3bbb666fb600277771",
+      "prompt": "an equirectangular world map projection of an invented ocean planet, seamless from left edge to right edge, evenly lit, no shadows, no night side, no black space, the map fills the whole picture. Deep blue ocean with turquoise shallows, a few scattered groups of small green and sandy islands and atolls with lagoons, white swirling storm clouds, thin cloud bands and broken fair weather clouds as seen from orbit. Not the Earth, no known continents. Photographic satellite image look, fine detail. No labels, no grid lines, no text, no watermark. Wide two to one landscape format."
+    },
+    {
+      "file": "examples/worlds/choir/source/leaves.webp",
+      "use": "Ivy leaves",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "57ed3912fcb430ecf85d2bbb2ea4c13e7173e65966a10932df70f904b38ac37c",
+      "prompt": "a flat, evenly lit photographic scan on pure black of nine separate fresh ivy leaves in an exact grid of three by three, each leaf seen exactly from above, stem at the bottom, tip at the top, same size, not touching each other. Dark green five lobed common ivy leaves with pale veins, slightly different tone, one or two with small brown spots. No shadows, no highlights, no water drops, no text, no watermark. Square."
+    },
+    {
+      "file": "examples/worlds/choir/source/ornament.webp",
+      "use": "Engraving of the rings",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "dda5a04cbe5fae8cf47213a18ca7fb55c1b54cb6ebb8913d6b8be08d3fb5ee68",
+      "prompt": "a flat grayscale height map for engraved brass, seen exactly from the front, evenly lit, no shading, no perspective: a long horizontal astronomical ornament band. White raised background, dark grey engraved lines: thin straight border lines with small regular tick marks along the top and the bottom edge, between them a large sun face-free disc with wavy rays, crescent moons, eight pointed stars of different size, thin constellation lines that join small round dots, curved leaf scrollwork and circles with compass points. Even density across the whole width. Pure grayscale, crisp clean lines. No letters, no numbers, no zodiac symbols, no text, no watermark. Wide landscape format."
+    },
+    {
+      "file": "examples/worlds/choir/source/limestone.webp",
+      "use": "Stone everywhere",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "fea9fb94cc3651fc85aaf12b6b4b3e4c09718080965865b63ff30a3866902763",
+      "prompt": "a flat, evenly lit, seamless tileable orthographic surface scan of old weathered pale limestone inside a medieval cathedral, about one square metre, seen exactly from the front. Warm grey and beige stone, fine chisel tooling marks, small pits, mottled lichen spots in pale grey and dull ochre, faint dark water stains, a few hairline cracks. Even fine detail across the whole square, no large features that would show repetition. No joints, no blocks, no edges, no shadows, no gradient of light, no highlights, no perspective. Photographic material scan, no text, no watermark. Square."
+    },
+    {
+      "file": "examples/worlds/choir/source/wood.webp",
+      "use": "Benches",
+      "source": "Codex image generation",
+      "date": "2026-12-22",
+      "licence": "Generated for this project, MIT like the rest",
+      "sha256": "b13124c37a30ce73a25d4b80de053ef37dc6eb470712b4e0f28ebcce3fc19f04",
+      "prompt": "a flat, evenly lit, seamless tileable orthographic surface scan of very old dark oak boards that have lain in water, about one square metre, seen exactly from above. The grain runs from left to right through the whole square. Nearly black brown wood with worn lighter ridges, fine cracks along the grain, small worm holes, faint grey green film in the hollows. One continuous surface, no gaps between boards, no nails, no edges. Even detail across the whole square, no large features that would show repetition. No shadows, no gradient of light, no highlights, no perspective. Photographic material scan, no text, no watermark. Square."
+    }
+  ]
+}

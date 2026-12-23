@@ -25,9 +25,9 @@
 </p>
 
 <p align="center">
-  <a href="https://raysynapse.com/?world=choir"><img src="website/media/choir.webp" alt="The Drowned Choir. Shafts of sunlight cross a flooded cathedral lit by hanging lanterns." width="100%"></a>
+  <a href="https://raysynapse.com/?world=choir"><img src="website/media/choir.webp" alt="The Drowned Choir. Daylight falls into a flooded cathedral with stained-glass windows and hanging lanterns." width="100%"></a>
   <br>
-  <sub><b>The Drowned Choir</b>, running in real time in a browser tab. Custom WebGPU passes on the RaySynapse render core. <a href="https://raysynapse.com/?world=choir">Fly through it</a>.</sub>
+  <sub><b>The Drowned Choir</b>, running in real time in a browser tab. It adds its own surface shaders to the stock pipeline. <a href="https://raysynapse.com/?world=choir">Fly through it</a>.</sub>
 </p>
 
 ## Why RaySynapse
@@ -82,9 +82,9 @@ Every image is a real-time frame from RaySynapse. Select one to run it in your b
 
 <table>
   <tr>
-    <td width="33%"><a href="https://raysynapse.com/?world=heliopause"><img src="website/media/heliopause.webp" alt="Heliopause. A bronze gate towers over red dunes at sunset."></a><br><sub><b>Heliopause</b> · custom passes</sub></td>
-    <td width="33%"><a href="https://raysynapse.com/?world=meridian"><img src="website/media/meridian.webp" alt="Blue Meridian. An aurora and a ringed planet above an icy fjord."></a><br><sub><b>Blue Meridian</b> · custom passes</sub></td>
-    <td width="33%"><a href="https://raysynapse.com/last-coal/?hearth"><img src="website/media/last-coal.webp" alt="The Last Coal. A wood fire in an iron brazier reflected in a puddle on wet cobbles."></a><br><sub><b>The Last Coal</b> · experimental fire</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/?world=heliopause"><img src="website/media/heliopause.webp" alt="Heliopause. A machine gate towers over red dunes at sunset."></a><br><sub><b>Heliopause</b> · own surface shaders</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/?world=meridian"><img src="website/media/meridian.webp" alt="Blue Meridian. An aurora and a ringed planet above an icy fjord."></a><br><sub><b>Blue Meridian</b> · own surface shaders</sub></td>
+    <td width="33%"><a href="https://raysynapse.com/last-coal/?hearth"><img src="website/media/last-coal.webp" alt="The Last Coal. A wood fire in an iron brazier reflected in a puddle on wet cobbles."></a><br><sub><b>The Last Coal</b> · custom passes, experimental fire</sub></td>
   </tr>
   <tr>
     <td width="33%"><a href="https://raysynapse.com/night-shift/?pipeline"><img src="examples/game/salute.png" alt="Night Shift. A clockwork clerk salutes in a station hall as a night train leaves."></a><br><sub><b>Night Shift</b> · a game you can play</sub></td>
@@ -93,7 +93,7 @@ Every image is a real-time frame from RaySynapse. Select one to run it in your b
   </tr>
 </table>
 
-Stock-pipeline examples use only what a new game gets. Custom-pass examples add their own shaders on top of the render core. [See all games and examples](docs/examples.md).
+Stock-pipeline examples use only what a new game gets. The worlds add their own surface shaders to it. Custom-pass examples add their own shaders on top of the render core. [See all games and examples](docs/examples.md).
 
 ## Documentation
 

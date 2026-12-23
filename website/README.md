@@ -1,6 +1,6 @@
 # RaySynapse site
 
-The [site](https://raysynapse.com/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three custom WebGPU flights, a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the [current Studio viewer](https://raysynapse.com/studio/), the pinned [alpha viewer](https://raysynapse.com/viewer/) and documentation generated from the repository. No analytics, account or running server is required on Pages.
+The [site](https://raysynapse.com/) includes [Night Shift](../examples/game/README.md), [Tidal Relay](../examples/orbit/README.md), three [world flights](../examples/worlds/README.md), a motion reel, the fire player, [Particle Lab](../examples/particle-lab/README.md), the [current Studio viewer](https://raysynapse.com/studio/), the pinned [alpha viewer](https://raysynapse.com/viewer/) and documentation generated from the repository. No analytics, account or running server is required on Pages.
 
 ## Develop locally
 
@@ -25,8 +25,8 @@ emcmake cmake -S examples/particle-lab -B out/particle-lab -G Ninja -DCMAKE_BUIL
 cmake --build out/particle-lab
 emcmake cmake -S examples/last-coal -B out/coal-web -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/coal-web
-emcmake cmake -S examples/worlds -B out/flight -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel
-cmake --build out/flight
+emcmake cmake -S examples/worlds -B out/worlds-web -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/worlds-web
 node website/build.mjs
 node --test website/site.test.mjs
 node website/serve.mjs 8080
@@ -46,8 +46,8 @@ Keep the [viewer pin](viewer.json) in sync with [the release](../docs/releases.m
 
 ## Refresh the media
 
-Use the same revision of the [world shaders, cameras and mesh generator](../examples/worlds/README.md) for all captures. Capture at 16:9. Use the guided camera at time zero for the three landscape stills. Each silent preview runs the 18-second route in nine seconds at 30 fps. Sample frames 0 through 269 at `frame / 15` seconds. Frame the action to the right of the page title. Start with the guided camera. Over the loop, ease the horizontal offset from zero to 18.1% of the frame for the gate, 19% for the cathedral or 7.3% for the fjord, then back to zero. Widen the vertical field of view by up to 9%, 5% or 15.4% respectively. Export H.264 with a front-loaded index and no audio. Test the final frame against frame zero.
+Use the same revision of the [worlds and their player](../examples/worlds/README.md) for all captures. Capture at 16:9. Use the guided camera at time zero for the three landscape stills. Each silent preview runs the 18-second route in nine seconds at 30 fps. Sample frames 0 through 269 at `frame / 15` seconds. Frame the action to the right of the page title. Start with the guided camera. Over the loop, ease the horizontal offset from zero to 18.1% of the frame for the gate, 19% for the cathedral or 7.3% for the fjord, then back to zero. Widen the vertical field of view by up to 9%, 5% or 15.4% respectively. Export H.264 with a front-loaded index and no audio. Test the final frame against frame zero.
 
 Check seeking on the local server. Drag the reel to the last few seconds. The source address should appear without a restart or full reload.
 
-The 30-second reel uses the same scene code, alternate lenses and time changes. Check the gate up close, the orrery-to-planet cut, water contact and the end title. Include the score and effects in the reel only. Inspect the decoded uploads and test the static fallback, responsive crops and keyboard controls before publishing.
+The 30-second reel shows the three worlds with other cameras, then Night Shift, Tidal Relay and Meridian. Every shot is recorded from the Direct3D 12 players at normal speed. Check the opening gate, the whale and its splash, the names of the places and the end title. Include the score and effects in the reel only. Inspect the decoded uploads and test the static fallback, responsive crops and keyboard controls before publishing.

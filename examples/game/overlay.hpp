@@ -184,19 +184,20 @@ inline void Game::overlay(const render::Perspective& lens, float width, float he
             return;
     }
 
-    // The task, top left. It is bright when it changes and then steps back.
+    // The task, top left. It is bright when it changes and then steps back a little. Its dark ground stays, so it reads over brass and lamps.
     if (cardStep != status_.step || time < cardTime) {
         cardStep = status_.step;
         cardTime = time;
     }
     if (!showCounts && !status_.fly && !won()) {
         const float age = time - cardTime;
-        const float strength = glm::smoothstep(0.f, .35f, age) * glm::mix(1.f, .66f, glm::smoothstep(6.f, 8.f, age));
+        const float shown = glm::smoothstep(0.f, .35f, age);
+        const float strength = shown * glm::mix(1.f, .85f, glm::smoothstep(6.f, 8.f, age));
         const auto goal = status_.step == Step::findKey      ? "Take the brass key from the counter"sv
                           : status_.step == Step::throwLever ? "Unlock the route lever"sv
                                                              : "Setting the route"sv;
         const float big = fit(goal, 1.28f * s), wide = std::max(textWidth(goal, big), 90 * s);
-        veil(-.35f * wide, -30 * s, 1.75f * wide + pad, 100 * s, .62f * strength);
+        veil(-.35f * wide, -30 * s, 1.75f * wide + pad, 100 * s, .84f * shown);
         label("NIGHT SHIFT", pad, pad, .74f * s, fade(gold, strength), .2f);
         const float stop = pad + textWidth("NIGHT SHIFT", .74f * s, .2f) + 11 * s;
         for (int i = 0; i < 2; ++i) {

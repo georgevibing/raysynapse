@@ -442,6 +442,10 @@ test('every package carries the licences of what is built into it', (t) => {
   assert.deepEqual(writeNotices(join(project, 'plain'), { project, title: 'x', web: false, build: away }), []);
   assert.equal(existsSync(join(project, 'plain/licenses/BasisUniversal.txt')), false);
   assert.doesNotMatch(readFileSync(join(project, 'plain/licenses/NOTICES.txt'), 'utf8'), /Basis/);
+  // The same for a build without text.
+  writeFileSync(join(away, 'CMakeCache.txt'), readFileSync(join(away, 'CMakeCache.txt'), 'utf8') + 'ENGINE_BUILD_TEXT:BOOL=OFF\n');
+  assert.deepEqual(writeNotices(join(project, 'mute'), { project, title: 'x', web: false, build: away }), []);
+  assert.doesNotMatch(readFileSync(join(project, 'mute/licenses/NOTICES.txt'), 'utf8'), /stb_truetype/);
   assert.equal(readFileSync(join(project, 'hosted/licenses/GLM.txt'), 'utf8'), 'GLM away');
   assert.match(readFileSync(join(project, 'hosted/licenses/stb_truetype.txt'), 'utf8'), /^This software is available under 2 licenses\nstb terms/);
 });

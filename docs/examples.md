@@ -57,11 +57,11 @@ On a touch screen, steer with one thumb and tap **Space** with the other. The [q
 
 Catch an eclipse in [Heliopause](https://raysynapse.com/?world=heliopause), skim the flooded cathedral in [The Drowned Choir](https://raysynapse.com/?world=choir) or watch a whale breach in [Blue Meridian](https://raysynapse.com/?world=meridian).
 
-[![Heliopause, a bronze gate towering over red dunes at sunset](../website/media/heliopause-small.webp)](https://raysynapse.com/?world=heliopause)
-[![The Drowned Choir, shafts of sunlight crossing a flooded cathedral](../website/media/choir-small.webp)](https://raysynapse.com/?world=choir)
+[![Heliopause, a machine gate towering over red dunes at sunset](../website/media/heliopause-small.webp)](https://raysynapse.com/?world=heliopause)
+[![The Drowned Choir, daylight falling into a flooded cathedral](../website/media/choir-small.webp)](https://raysynapse.com/?world=choir)
 [![Blue Meridian, an aurora and a ringed planet above an icy fjord](../website/media/meridian-small.webp)](https://raysynapse.com/?world=meridian)
 
-These [three flights](../examples/worlds/README.md) pair RaySynapse’s camera and frame data with custom WebGPU shaders. Choose **Enter world**, press **Space** to freeze time, then press **backtick** to fly around the scene.
+These [three flights](../examples/worlds/README.md) are ordinary RaySynapse scenes with models from Blender. They add their own surface shaders, for water, dust and stained glass for example. Choose **Enter world**, press **Space** to freeze time, then press **backtick** to fly around the scene.
 
 ## Try a model in your browser
 

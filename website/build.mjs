@@ -50,10 +50,12 @@ for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
 writeFileSync(output+"/district/index.html",readFileSync("out/district-web/player/index.html","utf8").replace("</head>",
   `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
-// Both pages carry the licences of what is built into them, as a packaged game does.
+// These pages carry the licences of what is built into them, as a packaged game does.
 // District copies its font from the starter.
-for (const [game,title] of [["starter","the RaySynapse starter"],["district","District"]]) {
-  const unlisted = writeNotices(output+"/"+game,{project:"examples/starter/template",title,web:true,build:"out/"+game+"-web"});
+for (const [game,title,project] of [["starter","the RaySynapse starter","examples/starter/template"],
+                                    ["district","District","examples/starter/template"],
+                                    ["worlds","the RaySynapse worlds","examples/worlds"]]) {
+  const unlisted = writeNotices(output+"/"+game,{project,title,web:true,build:"out/"+game+"-web"});
   if (unlisted.length) throw new Error(`The hosted ${game} page has no licence text for ${unlisted.join(", ")}.`);
 }
 mkdirSync(output+"/last-coal/audio",{recursive:true});
@@ -72,9 +74,9 @@ for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs"
     writeFileSync(dest,readFileSync(src,"utf8").replaceAll('href="https://raysynapse.com/','href="../'));
   } else copyFileSync(src,dest);
 }
-for (const file of ["flight.mjs","flight.wasm"]) copyFileSync("out/flight/"+file,output+"/worlds/"+file);
-for (const file of ["render.mjs","pass.wgsl","drift.wgsl","lens.wgsl","foundry.mjs",...worlds.flatMap(([id])=>[id+".mjs",id+".wgsl"])]) {
-  copyFileSync("examples/worlds/"+file,output+"/worlds/"+file);
+for (const [id] of worlds) mkdirSync(output+"/worlds/"+id, {recursive:true});
+for (const file of ["player.mjs","unpack.mjs","pace.mjs","support.js",...worlds.flatMap(([id])=>["world.js","world.wasm","world.data"].map(name=>id+"/"+name))]) {
+  copyFileSync("out/worlds-web/player/"+file,output+"/worlds/"+file);
 }
 for(const file of ["player.mjs","index.html"]) {
   const path=output+"/last-coal/"+file;

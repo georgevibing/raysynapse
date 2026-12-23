@@ -1,45 +1,39 @@
 # Blue Meridian
 
-Open [Blue Meridian](https://raysynapse.com/?world=meridian) and watch the inlet below the red mast. A blue trail moves under the ice. A luminous whale breaks the surface, rolls in the air and dives back into the fjord.
+[Enter the fjord](https://raysynapse.com/?world=meridian). It is night in an inlet below a glacier, under northern lights and a planet with rings. In 18 seconds a humpback whale dives, leaps out of the water beside you and swims away.
 
-| Time | What to look for |
+| Time | What to watch |
 | --- | --- |
-| 0–5 s | Look for the spinning wind turbine and the red mast above the pier. Green and violet curtains move above the glacier. |
-| 6.6 s | Spray divides around the rising animal. Look for its reflection between the floes. |
-| 8.35 s | The flippers spread and the tail bends behind the body. |
-| 9.25–12 s | The far flipper skims the water. The head plunges in and the near flipper throws up another plume. |
-| 12–18 s | The camera climbs as glowing rings spread across the inlet. |
+| 0–3 s | The tail stands before the glacier and slides under. Look for the lamps of the station, their gold strips on the water and the boat. |
+| 6.6 s | The head breaks the surface. The water rises over it first, then tears into a ring. |
+| 8.35 s | The top of the leap. Two thirds of the whale are out of the water, and strands run off the belly and the flippers. |
+| 9.7–11 s | It rolls and falls. White water leaves to both sides, then the hole closes and throws up a second burst. The floes ride on the waves. |
+| 13.7 s | It breathes out. The back passes, then the tail rises for the next dive. |
 
-Drag the timeline to **8.35 s** to pause at the top of the leap. Press **backtick** to fly around the animal. Use **WASD** and the mouse to approach the eye or look along the flippers. Press **backtick** again to return to the route. **Space** resumes playback. **R** resets the flight.
+## Look closer
 
-## Change the shot
+Press **Space** to pause and **backtick** to fly. Good places are the head at 8 seconds, the walkway of the station, the caves of the glacier and the ice floes from just above the water. Press **R** to return. There is no collision detection.
 
-The [camera module](meridian.mjs) exports the continuous 18-second route and two extra poses for filming. To try a shot, start [the local site](README.md#run-locally), open its home page and run this in the browser console before entering a flight.
+Two more cameras belong to the scene. In the [player](main.cpp), `--variant head` stays beside the eye from 6.8 to 9 seconds. `--variant shore` watches the leap from the snow.
 
-```js
-const { createWorld } = await import("./worlds/render.mjs")
-const { shot } = await import("./worlds/meridian.mjs")
-const canvas = document.createElement("canvas")
-canvas.width = 1280
-canvas.height = 720
-canvas.style.cssText = "position:fixed;inset:0;margin:auto;max-width:100%;z-index:9999"
-document.body.append(canvas)
-const scene = await createWorld(canvas, "meridian")
-scene.draw(7.23, shot(7.23, 16 / 9, 1))
-```
+## How it is made
 
-- Use **1** from 6.84 to 8.05 seconds to follow the head and move toward the eye as it blinks.
-- Use **2** at 8.15 seconds for a wide view from the shore.
-- Omit the pose argument to return to the default route. Run `scene.close()` and `canvas.remove()` when finished.
+- **The whale** is 14 metres long. [whale.py](fjord/author/whale.py) builds it from curves, with grooves, knobs, barnacles, scars and 19 joints. [timeline.hpp](fjord/timeline.hpp) moves it like [measured humpbacks](https://elifesciences.org/articles/51760): it leaves the water with 8 metres a second. A test checks the speed, the fall and the loop.
+- **The water** follows formulas for waves that spread from a blow. The surface, the floes and the boat ride on the same ones.
+- **The spray** is geometry. [spray.hpp](fjord/spray.hpp) gives each clump of drops and each sheet its birth and speed once. The [shader](fjord/shaders/spray.slang) flies it from there, so you can scrub. Thrown water is cut out of its pictures instead of blended. That lets the renderer follow every clump, so it stays sharp in motion.
+- **The land** comes from [real heights of the Teton Range](fjord/author/land.py), turned into two shores and a far range. Scanned rock and snow cover it.
+- **The ice** comes from [ice.py](fjord/author/ice.py): a front with towers, caves and fallen parts, bergs, plates and pancakes.
+- **The station and the boat** come from [station.py](fjord/author/station.py).
+- **The reflections** of sky, mountains and glacier come from a small panorama that is [baked from the scene](fjord/author/surroundings.py). [light.hpp](fjord/light.hpp) stores the result, so the page has nothing to bake when it starts.
 
-## How it works
+The scene draws with the ordinary Stage and Pipeline of the renderer, on Direct3D 12 and WebGPU. It adds five surface shaders and no pass of its own. Surfaces that need nearly the same work share a shader, because a browser compiles each of them on the first visit.
 
-The [WebGPU shader](meridian.wgsl) defines the landscape and animal as mathematical surfaces. The animal has its own moving coordinate system. The spine bends, the flippers sweep at different times and the tail flexes through the turn. The throat pleats, eyelids, fin ridges and bumps along the jaw change the surface itself. Small luminous spots follow the skin.
+## Quality
 
-The station’s railings, trusses, ladder, turbine and radio mast are built from solid beams and panels. Tilted slabs and smaller broken plates form the glacier front. Each drifting floe has a raised ridge, cut edges and a low shelf at the waterline.
+| Setting | What you get |
+| --- | --- |
+| High | Every pixel drawn, fine reflections of near things, contact shade, three shadow cascades |
+| Medium | Two thirds of the pixels in each direction, coarser reflections of near things, three cascades |
+| Low | Two thirds of the pixels in each direction, reflections from the panorama only, two cascades |
 
-Six timed bursts drive the spray and travelling waves. The shader samples the spray along each view ray up to the nearest solid surface. Earlier poses supply the droplets that trail the animal. A second ray traces the reflection of the whale, spray, station, terrain and sky.
-
-The water stays flat. Moving normals bend the reflection, and the spray and ice motion are scripted. Floes do not collide or appear in reflections. The terrain trace stops at 390 scene units. Thin edges and droplets can shimmer at low resolutions. Free flight has no collision detection.
-
-The code is original to this example and covered by the [repository license](../../LICENSE). A GPT Image study guided the composition. The player generates the geometry, textures and lighting in real time.
+The player picks a setting by itself and reports it. [The sources](fjord/sources.json) name every downloaded file with its licence. The rest is original work under the [MIT license](../../LICENSE).

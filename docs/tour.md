@@ -70,9 +70,9 @@ Working from source? [Check several Blender exports](engineering/import-report.m
 
 ## Fly through a world
 
-Open [Heliopause](https://raysynapse.com/?world=heliopause) and click the diamond under the timeline. The gate freezes at the eclipse. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
+Open [Heliopause](https://raysynapse.com/?world=heliopause) and click the diamond under the timeline. The gate freezes just after it opened. Select **Fly freely**. Move the mouse to look around. Use **W A S D** to move and **Q E** for height. Press **R** to return to the start.
 
-The [flights](../examples/worlds/README.md) use the C++ render core with custom WebGPU passes. The viewer uses the mesh and material pipeline in [engine::device](../engine/device/README.md).
+The [flights](../examples/worlds/README.md) use Stage and Pipeline, the same path as a new game, and add their own surface shaders. The viewer uses the mesh and material pipeline in [engine::device](../engine/device/README.md).
 
 ## Build your first frame
 
