@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rebuild fine detail with less work in the browser
+
+23 December 2026 · WebGPU temporal resolve and shader build · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Browser games that [rebuild fine detail over time](lighting-motion.md) draw faster on this Mac with the same picture. The starter takes 15% less GPU time at Medium and District 17% less. Nothing to change in a game: build it again.
+
+**Cause.** The resolve looks at nine neighbours of every pixel and skipped the rest of a round with `continue` where a neighbour is a mirror. That one word cost over a quarter of the pass on this GPU, even where no mirror is in view.
+
+**Change.** The loop puts the rest of the round in an `if` instead. The step that writes counted loops as `for` in a web build also handles loops with a `continue` now: the programs of a starter build had 157 loops that Chromium guards with a countdown and have 61. That alone gained little here, 0.1 to 0.2 ms. Why this `continue` is slow in a bounded `for` too is not known. [How it works](engineering/how-it-works.md#loops-a-browser-can-see-the-end-of).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Median GPU ms of each round, Medium, and the middle round of the resolve:
+
+| | Whole frame before | After | Resolve before | After |
+|---|---|---|---|---|
+| Starter | 4.59, 5.67, 5.77 | 4.39, 4.84, 4.97 | 2.81 | 1.97 |
+| District | 5.65, 6.40, 6.39 | 5.01, 5.28, 5.32 | 3.49 | 2.39 |
+
+**Pictures.** The [kit check](../examples/kit-check/README.md) ran on this change together with the next two and gives the same verdicts as before. In its temporal test, with its mirrored wall, no pixel of 7,894 pictures changes by more than one step. The same holds for options, sky, vectors, panes, stock, sun shadows on curved ground, shade, baked light, fog, reflections, bloom and occlusion. One lobes picture differed in nine pixels in one run and in none in the next run of the same build. The light probes vary between two runs of one build, as before.
+
+**Tests.** The loop test runs programs with `continue` before and after the rewrite and compares what they compute. It refuses a longer step before a `continue` and a count that is read after its step.
+
+**Limits.** Measured on one Apple GPU and one browser. The resolve's source is shared with Direct3D 12, which was not run here.
+
 ## Rebuild the three demo games
 
 23 December 2026 · D3D12 and WebGPU · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12 · no change under `engine/`

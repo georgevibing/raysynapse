@@ -8,6 +8,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - `Pipeline::temporalState().historyFrames` counts the frames since the image history last restarted. The starter's state holds it as `rendering.historyFrames`. A 0 in every frame [means that something restarts it each time](docs/lighting-motion.md#when-it-fails).
 
+### Changed
+
+- Browser games that rebuild fine detail draw faster on Apple GPUs, with the same picture. [Measurements](docs/progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
+
 ### Fixed
 
 - The image history survives a changing `Effects::environmentScale` when `Effects::continuousLighting` is on. [Day and night](docs/recipes/day-and-night.md) restarted it on every frame.

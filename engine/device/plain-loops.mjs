@@ -19,15 +19,6 @@ function closing(text, open) {
     else if (text[i] === '}' && --depth === 0) return i;
   return -1;
 }
-const flat = (text) => {
-  let depth = 0;
-  for (const c of text) {
-    if (c === '{') ++depth;
-    if (c === '}' && --depth < 0) return false;
-  }
-  return depth === 0;
-};
-
 // The statements of a function body: { kind, start, end, text?, cond?, blocks? }. Throws on what Slang does not write.
 function parse(text, at, stop) {
   const list = [];
@@ -108,21 +99,43 @@ function readLater(body, name, target) {
 // The loop as a counter, a bound, a step and a body without the step, or null when it is not that simple.
 function counted(cond, body) {
   const name = /^\(*(\w+) <=? /.exec(cond)?.[1];
-  if (!name || count(cond, name) !== 1 || /\bcontinue\b/.test(body)) return null;
+  if (!name || count(cond, name) !== 1) return null;
   const plus = `(${name} \\+ (u32|i32)\\((?:u32\\(|i32\\()?[1-9]\\d*\\)?\\))`;
-  // The step stands in the body itself, or goes through a value that nothing else reads:
+  const direct = new RegExp(`^${name} = ${plus}$`), copied = new RegExp(`^${name} = (\\w+)$`);
+  const steps = [];
+  // The step that `list` takes before its statement `stop`. Nothing may read the counter after it.
+  // It stands there itself, or goes through a value that nothing else reads:
   // `var next : u32 = i + u32(1); .. i = next;`
-  let step = [...body.matchAll(new RegExp(`\\n\\s*${name} = ${plus};`, 'g'))].at(-1), by = step?.[1], type = step?.[2], rest = body;
-  if (!step) {
-    const copy = [...body.matchAll(new RegExp(`\\n\\s*${name} = (\\w+);`, 'g'))].at(-1);
-    const made = copy && new RegExp(`\\n\\s*var ${copy[1]} : (?:u32|i32) = ${plus};`).exec(body);
-    if (!made || made.index > copy.index || count(body, copy[1]) !== 2 || !flat(body.slice(made.index + made[0].length))) return null;
-    [step, by, type] = [copy, made[1], made[2]];
-    rest = blank(body, made.index, made.index + made[0].length);
+  const last = (list, stop) => {
+    for (let i = stop - 1; i >= 0; --i) {
+      const s = list[i], text = s.text ?? body.slice(s.start, s.end), own = s.kind === 'simple';
+      const by = own && direct.exec(text), copy = own && copied.exec(text)?.[1];
+      if (by) return { by: by[1], type: by[2], cut: [s] };
+      if (!count(text, name)) continue;
+      const made = copy && list.slice(0, i).findLast((one) => one.kind === 'simple' && one.text.startsWith(`var ${copy} : `));
+      const from = made && new RegExp(`^var ${copy} : (?:u32|i32) = ${plus}$`).exec(made.text);
+      if (!from || count(body.slice(made.start, list.at(-1).end), copy) !== 2) return null;
+      return { by: from[1], type: from[2], cut: [made, s] };
+    }
+    return null;
+  };
+  // A round ends at the end of the body, or at a `continue`. Slang repeats the step before each.
+  // One in an inner loop belongs to that loop.
+  const rounds = (list) => list.forEach((s, i) => {
+    if (s.kind === 'simple' && /^continue\b/.test(s.text)) steps.push(last(list, i));
+    else if (s.kind === 'if' || s.kind === 'block') s.blocks.forEach(rounds);
+  });
+  try {
+    const list = parse(body, 0, body.length);
+    rounds(list);
+    steps.push(last(list, list.length));
+  } catch {
+    return null;
   }
-  const after = step.index + step[0].length;
-  if (!flat(body.slice(after)) || count(body.slice(after), name)) return null; // Runs once in every round, last.
-  rest = blank(rest, step.index, after);
+  const { by, type } = steps[0] ?? {};
+  if (steps.some((step) => step?.by !== by) || !by) return null;
+  let rest = body;
+  for (const { start, end } of steps.flatMap((step) => step.cut)) rest = blank(rest, start, end);
   // Nothing else may write the counter or take its address.
   if (new RegExp(`\\b${name}\\)*\\s*(?:[-+*/%|&^]|<<|>>)?=(?!=)|&\\(*${name}\\b`).test(rest)) return null;
   return { name, type, by, rest };

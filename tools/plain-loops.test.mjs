@@ -89,6 +89,54 @@ test('a loop may leave early', () => {
 `, 0);
 });
 
+test('a loop that continues takes its step in every round', () => {
+  // Slang repeats the step before each `continue`, among the other values of the round.
+  same(`fn main(n_0 : u32) -> u32
+{
+    var i_0 : u32 = u32(0);
+    var sum_0 : u32 = u32(0);
+    loop
+    {
+        ${exit('i_0 < u32(7)')}
+        var sum_1 : u32 = sum_0 + i_0;
+        if((i_0 == n_0))
+        {
+            var i_1 : u32 = i_0 + u32(1);
+            see(sum_1);
+            i_0 = i_1;
+            sum_0 = sum_1 * u32(3);
+            continue;
+        }
+        if((sum_1 > u32(4)))
+        {
+            if((i_0 > n_0))
+            {
+                i_0 = i_0 + u32(1);
+                continue;
+            }
+            see(i_0);
+        }
+        var j_0 : u32 = u32(0);
+        loop
+        {
+            ${exit('j_0 < n_0')}
+            if((j_0 == i_0))
+            {
+                j_0 = j_0 + u32(1);
+                continue;
+            }
+            see(j_0 * u32(100));
+            j_0 = j_0 + u32(1);
+        }
+        var i_2 : u32 = i_0 + u32(1);
+        sum_0 = sum_1;
+        i_0 = i_2;
+    }
+    return sum_0;
+}
+`, 0);
+});
+
 test('a loop stays when its last count is read or when it is not a simple count', () => {
   const body = (inside, after, before = '') => `fn main(n_0 : u32) -> u32
 {
@@ -111,6 +159,9 @@ test('a loop stays when its last count is read or when it is not a simple count'
     'read after an early exit': body(`if((i_0 == n_0))\n{\nbreak;\n}\n${step}`, 'return i_0;'),
     'read after its step': body(`${step}\nsum_0 = sum_0 + i_0;`, 'return sum_0;'),
     'written twice': body(`if((i_0 == n_0))\n{\ni_0 = u32(2);\n}\n${step}`, 'return sum_0;'),
+    'a longer step before a continue': body(`if((i_0 == n_0))\n{\ni_0 = i_0 + u32(2);\ncontinue;\n}\nsum_0 = sum_0 + i_0;\n${step}`, 'return sum_0;'),
+    'read between its step and a continue': body(`if((i_0 == n_0))\n{\n${step}\nsum_0 = sum_0 + i_0;\ncontinue;\n}\n${step}`, 'return sum_0;'),
+    'the next count is used too': body(`if((i_0 == n_0))\n{\nvar i_1 : u32 = i_0 + u32(1);\ni_0 = i_1;\nsum_0 = sum_0 + i_1;\ncontinue;\n}\n${step}`, 'return sum_0;'),
     'a step on one path': body(`sum_0 = sum_0 + u32(1);\nif((sum_0 > n_0))\n{\n${step}\n}`, 'return sum_0;'),
   })) assert.equal(loops(plainLoops(code)), 1, name), same(code, 1);
   for (const [name, code] of Object.entries({

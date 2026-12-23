@@ -122,14 +122,16 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
             // The plane forbids reuse of its own reflection, not a
             // neighbour's foreground surface in front of it.
             mirrored=max(mirrored,s.z==-2. ? s.w : 0.);
-            if(s.z==-2. && mv.z>0. && !before(s.w,mv.w)) continue;
-            mixed=mixed || s.z<=0;
-            seen|=s.z<=0 && s.z!=-2. ? 2u : 0u;
-            spread=max(spread,length((s.xy-mv.xy)*size));
-            if(front.w<=0 || s.w<front.w) front=s;
-            if(s.z>backDepth) {
-                backDepth=s.z;
-                backNow=s.w;
+            // Written without `continue`, which cost over a quarter of this pass on an Apple GPU in the browser.
+            if(s.z!=-2. || mv.z<=0. || before(s.w,mv.w)) {
+                mixed=mixed || s.z<=0;
+                seen|=s.z<=0 && s.z!=-2. ? 2u : 0u;
+                spread=max(spread,length((s.xy-mv.xy)*size));
+                if(front.w<=0 || s.w<front.w) front=s;
+                if(s.z>backDepth) {
+                    backDepth=s.z;
+                    backNow=s.w;
+                }
             }
         }
 #ifndef ATMOSPHERE
