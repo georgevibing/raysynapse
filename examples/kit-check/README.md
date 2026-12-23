@@ -299,7 +299,7 @@ The ground is a corrugated sheet (241 × 241 vertices, 0.5 m apart, height `3 si
 
 Contact, leaks, thin casters and the regression bound pass. The 0 limit is reported as not met. The [test log](../../docs/progress.md#specks-on-curved-ground-under-a-low-sun) has the counts and all four trials.
 
-Both fog and occlusion report improvements and regressions against the record for each backend. Parked failures keep a nonzero exit. Browser captures carry `backend: "webgpu"` in the measurement JSON. Capture again before grading older untagged browser results, which otherwise use the Windows reference.
+Fog reports improvements and regressions against the record for each backend, occlusion against the record for each card: an RTX 4090 with Direct3D 12 or in the browser, and an Apple M5 in the browser. Other cards use the RTX 4090's. Parked failures keep a nonzero exit. Browser captures carry `backend: "webgpu"` in the measurement JSON. Capture again before grading older untagged browser results, which otherwise use the Windows reference.
 
 ## Baked static light
 

@@ -32,24 +32,25 @@ const PAN_MOVED = 2;
 const VARIANT_DARKER = 1000; // Pixels at least 3 codes darker with occlusion on, in each variant.
 const WIDTH = 960, HEIGHT = 540;
 // Checks that fail their frozen limit and are parked (docs/roadmap.md#parked-issues), with the
-// figure recorded there for that backend. Each is reported against its record and
+// figure recorded there for that card. Each is reported against its record and
 // its limit. Report gains too, even when they still miss the limit. A -centre
 // step shares the record of the step it repeats.
+// One record per card, since the noise falls a little differently on each: pixels over the limit, then
+// the worst. d3d12 and web come from an RTX 4090, apple from an M5 in the browser. Other cards use web.
+const FLICKER = `0 pixels over ${FLICKER_CODES} code`, GHOST = `0 pixels over ${GHOST_CODES} codes`;
+const PAN = 'S2 · Ambient occlusion in a pan', TRAIL = 'S2 · Ambient occlusion trails a moving occluder';
 const PARKED = {
-  still: { entry: 'S2 · Ambient occlusion in a pan', pixels: 1, worst: 1.128, limit: `0 pixels over ${FLICKER_CODES} code` },
-  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 423, webPixels: 426, worst: 5, limit: `0 pixels over ${GHOST_CODES} codes` },
-  roll: { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 12196, worst: 26,
-          limit: `0 pixels over ${GHOST_CODES} codes` },
-  'roll-pan': { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 11895, worst: 20,
-                limit: `0 pixels over ${GHOST_CODES} codes` },
+  still: { entry: PAN, limit: FLICKER, d3d12: [1, 1.128], web: [1, 1.128], apple: [1, 1.043] },
+  pan: { entry: PAN, limit: GHOST, d3d12: [423, 5], web: [426, 5], apple: [442, 4] },
+  roll: { entry: TRAIL, limit: GHOST, d3d12: [12196, 26], web: [12196, 26], apple: [12167, 26] },
+  'roll-pan': { entry: TRAIL, limit: GHOST, d3d12: [11895, 20], web: [11895, 20], apple: [11907, 14] },
 };
-
-// Light points keep no history, so they have records of their own, for Direct3D and for the browser.
+// Light points keep no history, so they have records of their own.
 const PARKED_POINTS = {
-  still: { entry: 'S2 · Ambient occlusion in a pan', pixels: 43, webPixels: 46, worst: 2.974, webWorst: 2.993, limit: PARKED.still.limit },
-  pan: { entry: 'S2 · Ambient occlusion in a pan', pixels: 98, webPixels: 102, worst: 8, limit: PARKED.pan.limit },
-  roll: { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 133, webPixels: 124, worst: 6, limit: PARKED.roll.limit },
-  'roll-pan': { entry: 'S2 · Ambient occlusion trails a moving occluder', pixels: 59, webPixels: 60, worst: 5, webWorst: 4, limit: PARKED.roll.limit },
+  still: { entry: PAN, limit: FLICKER, d3d12: [43, 2.974], web: [43, 2.974], apple: [46, 2.993] },
+  pan: { entry: PAN, limit: GHOST, d3d12: [98, 8], web: [101, 8], apple: [102, 8] },
+  roll: { entry: TRAIL, limit: GHOST, d3d12: [133, 6], web: [134, 6], apple: [124, 6] },
+  'roll-pan': { entry: TRAIL, limit: GHOST, d3d12: [59, 5], web: [62, 5], apple: [60, 4] },
 };
 
 const read = (dir, name) => {
@@ -88,8 +89,9 @@ function grade(dir, meta, technique) {
   const drawn = (name) => read(dir, technique + name);
   const recordFor = (name) => {
     const row = (points ? PARKED_POINTS : PARKED)[name.replace('-centre', '')];
-    if (!row || meta.backend !== 'webgpu') return row;
-    return { ...row, pixels: row.webPixels ?? row.pixels, worst: row.webWorst ?? row.worst };
+    if (!row) return row;
+    const [pixels, worst] = row[meta.backend !== 'webgpu' ? 'd3d12' : meta.vendor === 'apple' ? 'apple' : 'web'];
+    return { ...row, pixels, worst };
   };
   const failures = [], parked = [], results = {};
   // A parked check passes its figure as well: the pixels over the limit and the worst.
@@ -465,9 +467,10 @@ export async function captureOcclusion(player, out, serve) {
   try {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
     await open(page, '?occlusion');
-    console.log('occlusion', JSON.stringify(await page.evaluate(() => window.ready)));
+    const card = await page.evaluate(() => window.ready);
+    console.log('occlusion', JSON.stringify(card));
     const meta = await page.evaluate(() => window.occlusionDescribe());
-    writeFileSync(join(out, 'occlusion.json'), JSON.stringify({ ...meta, backend: 'webgpu' }));
+    writeFileSync(join(out, 'occlusion.json'), JSON.stringify({ ...meta, backend: 'webgpu', vendor: card.vendor }));
     const shot = async (name) => writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     for (const [index, step] of meta.steps.entries()) {
       if (step.kind === 5) { // refused
