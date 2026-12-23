@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Update probes less often: tried and dropped
+
+23 December 2026 · Indirect light · WebGPU · MacBook Air M5, Chromium · no change to the renderer
+
+**Question.** [Light points](#read-probe-light-at-a-few-points-of-the-picture) read only some of the 8192 probes. Can the others update less often without a visible change?
+
+**Trial.** The points marked the probes they read. A probe without a mark took every fourth of its turns.
+
+- **First version.** In District the side wall of a narrow gap between two buildings was too bright for about 16 frames while the camera came closer. Beyond the probes the sky counts as open, so probes in a gap get darker step by step as the field reaches it. The slower pace held that up. A lower threshold for the mark changed nothing.
+- **Second version.** A probe slows down only after a whole round of its rays changed its light by less than 0.2% each time. In eight frames of the walk nothing differs from the full pace by more than half a step of 255.
+
+**Result.** District at Medium with probe light, 2027 × 1023, median GPU time of five rounds in turns:
+
+| Route | Every turn | Second version |
+|---|---|---|
+| Walk | 10.43 ms | 10.24 ms |
+| Turn | 10.67 ms | 10.35 ms |
+| Busy | 16.01 ms | 15.88 ms |
+
+That is 1 to 3%, and rounds of one build differ by more. The update of the probes takes about 0.2 ms of the frame, so its pace has little to give. The first version seemed to save up to 25% in turns, but the time was missing from the depth and shadow passes and not from the update.
+
+**Decision.** Dropped for the added state in every probe. Reopen it if the update takes more than 1 ms on a supported device.
+
 ## Take a white shard out of the Choir's light shaft
 
 23 December 2026 · The Drowned Choir · WebGPU · RTX 4090, Chromium · no change under `engine/`
