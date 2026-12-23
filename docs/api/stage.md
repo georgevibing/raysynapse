@@ -77,6 +77,14 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::string_view clipName`
 - `double clipTime = 0`
 
+### `engine::stage::Hit` — What Stage::pick() found, in world space.
+- `Object object{}` — The copy that was hit.
+- `std::uint32_t part = 0` — Which of the model's draws, in load order.
+- `float distance = 0` — From Ray::origin, in metres.
+- `glm::vec3 position{0}` — Where the ray meets the surface.
+- `glm::vec3 normal{0}` — Unit normal of the triangle, facing the ray.
+- `glm::vec2 uv{0}` — Texture coordinate at that point.
+
 ### `engine::stage::Policy` — Pass stage.policy() to the device's draw call.
 - `inline void begin(const render::FrameView& frame, const render::Frustum&) const`
 - `inline const glm::mat4& world(const render::Scene&, unsigned id) const`
@@ -135,6 +143,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `bool animated(Model model) const`
 - `bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of an animated model at one moment of a clip, in its own space. False for other models and clips.
 - `bool bounds(Model model, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of the model in its own space, for placing and sizing it.
+- `std::optional<Hit> pick(const render::Ray& ray)` — The nearest shown copy that a ray meets, tested against its triangles, for example with Perspective::ray for a click. Empty when the ray meets nothing. Throws std::invalid_argument unless the ray is finite with a unit direction and a positive reach. Changes nothing.
 - `UpdateReport update(float seconds)` — Advance every animated copy and pose its vertices. Call once a frame before sync. Invalid time rejects the whole step.
 - `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data. Excludes GPU alignment, buffer growth and per-frame posing (including shape edits).
 - `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync. Call it before drawing. If the device refuses the edit it throws, and the same edit is offered again next time.

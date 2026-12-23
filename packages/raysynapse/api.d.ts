@@ -1,0 +1,609 @@
+// Every public type of the package except the options, which are in src/options.gen.ts.
+// Update it with: node packages/raysynapse/build.mjs --api
+
+// camera.d.ts
+import { Vector3 } from './math.js';
+import type { Vec3 } from './types.js';
+/** Where the picture is taken from. Lengths are in metres, +Y is up and the view is right-handed. */
+export declare class Camera {
+    #private;
+    get position(): Vector3;
+    set position(value: Vec3);
+    /** The point in the middle of the picture. */
+    get target(): Vector3;
+    set target(value: Vec3);
+    /** The direction the camera looks in. Set it instead of `target` for a first-person view. */
+    get direction(): readonly [number, number, number];
+    set direction(value: Vec3);
+    /** Which way is up in the picture. [0, 1, 0] by default. */
+    get up(): Vector3;
+    set up(value: Vec3);
+    /** Vertical field of view in radians. @defaultValue 0.8 */
+    get fov(): number;
+    set fov(value: number);
+    /** Nothing closer than this is drawn. @defaultValue 0.05 */
+    get near(): number;
+    set near(value: number);
+    /** Nothing further away than this is drawn. @defaultValue 1000 */
+    get far(): number;
+    set far(value: number);
+    /** Height of the picture in metres for a view without perspective. 0 is a perspective view. */
+    get orthographicHeight(): number;
+    set orthographicHeight(value: number);
+    /** Look at a point. The same as setting `target`. */
+    lookAt(point: Vec3): this;
+    /** Call this when the view jumps, so the last picture does not smear into the new one. */
+    cut(): void;
+}
+
+// errors.d.ts
+/**
+ * What went wrong, for code that handles an error.
+ * - `unsupported`: this browser or device cannot draw with WebGPU
+ * - `option`: a setting has a wrong name, type or value, or two settings cannot be combined
+ * - `asset`: a model or picture cannot be read
+ * - `budget`: the scene is full. The message names the limit in `createRenderer({ budget })`
+ * - `removed`: the object, model or light was removed before this call
+ * - `disposed`: the renderer was disposed before this call
+ * - `device-lost`: the browser took the graphics device away. Make a new renderer
+ * - `network`: a file did not download
+ * - `internal`: a fault in the library. Please report it
+ */
+export type ErrorCode = 'unsupported' | 'option' | 'asset' | 'budget' | 'removed' | 'disposed' | 'device-lost' | 'network' | 'internal';
+/** Every error this library throws on purpose. Read `code` to tell them apart. */
+export declare class RaySynapseError extends Error {
+    readonly code: ErrorCode;
+    constructor(code: ErrorCode, message: string, options?: ErrorOptions);
+}
+export declare const fail: (code: ErrorCode, message: string, cause?: unknown) => never;
+
+// images.d.ts
+/** A picture: its address, a file, or anything a canvas can draw. */
+export type ImageSource = string | URL | Blob | ImageData | ImageBitmap | HTMLImageElement | HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;
+
+// index.d.ts
+export { createRenderer, Renderer, type Hit, type LoadOptions, type MeshInput, type Projected, type RendererOptions, type RendererStats, type Shapes, type SunShadows } from './renderer.js';
+export { checkSupport, type Support } from './support.js';
+export { Model, SceneObject, type Clip, type Light, type PlayOptions, type SpawnOptions, type TextureSlot } from './objects.js';
+export { Camera } from './camera.js';
+export { Quaternion, Vector3 } from './math.js';
+export { RaySynapseError, type ErrorCode } from './errors.js';
+export { reset } from './options.js';
+export type { ImageSource } from './images.js';
+export type { SkyGradient, SkyOptions, SkyPixels, SkySource } from './sky.js';
+export type * from './types.js';
+export type * from './options.gen.js';
+
+// math.d.ts
+import type { Quat, Vec3 } from './types.js';
+/** Read numbers out of a tuple or an object with x, y, z and w. Throws for anything else. */
+export declare function components(value: unknown, size: number, name: string): number[];
+/** A point, direction or scale that tells its owner when it changes. */
+export declare class Vector3 {
+    #private;
+    get x(): number;
+    get y(): number;
+    get z(): number;
+    set x(value: number);
+    set y(value: number);
+    set z(value: number);
+    set(value: Vec3): this;
+    set(x: number, y: number, z: number): this;
+    toArray(): [number, number, number];
+    toJSON(): [number, number, number];
+    [Symbol.iterator](): IterableIterator<number>;
+}
+/** A rotation. Assign a unit quaternion, or use {@link setAxisAngle} and {@link setEuler}. */
+export declare class Quaternion {
+    #private;
+    get x(): number;
+    get y(): number;
+    get z(): number;
+    get w(): number;
+    set(value: Quat): this;
+    /** Turn by an angle in radians around an axis. */
+    setAxisAngle(axis: Vec3, radians: number): this;
+    /** Angles in radians around x, y and z, applied in that order as in three.js. */
+    setEuler(x: number, y: number, z: number): this;
+    toArray(): [number, number, number, number];
+    toJSON(): [number, number, number, number];
+    [Symbol.iterator](): IterableIterator<number>;
+}
+
+// objects.d.ts
+import { Quaternion, Vector3 } from './math.js';
+import type { LightSettings, Material } from './options.gen.js';
+import { type ImageSource } from './images.js';
+import type { Box, Quat, Vec3, Vector3Tuple } from './types.js';
+/** One animation of a model. */
+export interface Clip {
+    readonly name: string;
+    readonly seconds: number;
+}
+/** How {@link SceneObject.play} starts a clip. */
+export interface PlayOptions {
+    /** Start again at the end. True by default. */
+    readonly loop?: boolean;
+    /** Seconds to blend from the clip before. 0.2 by default. */
+    readonly fade?: number;
+}
+/** How {@link Renderer.spawn} places a copy. */
+export interface SpawnOptions {
+    readonly position?: Vec3;
+    readonly rotation?: Quat;
+    /** One number, or one for each axis. */
+    readonly scale?: Vec3 | number;
+    readonly tint?: Vec3;
+    readonly glow?: Vec3;
+    readonly opacity?: number;
+    readonly visible?: boolean;
+    /** Clip to start with. */
+    readonly play?: string | number;
+}
+/** Which picture of a material: its colour, its normal map, occlusion, roughness and metal in red, green and blue, or what light does below its skin: scatter in red and thickness in green. */
+export type TextureSlot = 'colour' | 'normal' | 'surface' | 'scatter';
+/** A loaded model. Every copy made with {@link Renderer.spawn} shares its shape, materials and clips. */
+export declare class Model {
+    #private;
+    /** The name given to `load`, or the file name. */
+    readonly name: string;
+    readonly clips: readonly Clip[];
+    /** Names of the materials, for {@link material}. */
+    readonly materials: readonly string[];
+    /** True when copies of the model can move their joints. */
+    readonly animated: boolean;
+    /** What the importer left out or changed, one line each. */
+    readonly notes: readonly string[];
+    /** False after {@link unload}. */
+    get loaded(): boolean;
+    /** A material by name. Change its fields at any time. Every copy of the model shows it. */
+    material(name: string): Material;
+    /** Give a material another picture. The promise settles when the picture is in place. */
+    setTexture(material: string, image: ImageSource, slot?: TextureSlot): Promise<void>;
+    /**
+     * Let light through the thin parts of a material that scatters light, such as the ears of a face. Set
+     * `lobes.scatter` first. `most` is the thickest that counts, in metres, and `size` the pixels of the map.
+     * Takes about a second, so call it while the scene loads. Its texture coordinates must not overlap.
+     */
+    bakeThickness(material: string, { most, size }?: {
+        most?: number;
+        size?: number;
+    }): void;
+    /**
+     * Fit the clear cornea of an eye to the model. Set `lobes.iris` and `lobes.irisCentre` of the material
+     * first. Reads the shape where the texture coordinates lie in the iris and sets `lobes.corneaShape`,
+     * and `lobes.irisDepth` where the iris would stick out.
+     */
+    fitCornea(material: string): void;
+    /** The box around the model. An animated one is measured in a clip, at a time in seconds: its first clip by default. */
+    bounds(clip?: string | number, seconds?: number): Box | null;
+    /** Use the clips of another model with the same joints. Scale changes how far they travel. */
+    shareClips(library: Model, scale?: number): void;
+    /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
+    fitBodyShade(most?: number): boolean;
+    /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
+    reshape(positions: Float32Array, { normals, first }?: {
+        normals?: Float32Array;
+        first?: number;
+    }): void;
+    /** Free the model and remove every copy of it. */
+    unload(): void;
+}
+/** One copy of a model in the scene. */
+export declare class SceneObject {
+    #private;
+    readonly model: Model;
+    /** For your own data. The library never reads it. */
+    userData: unknown;
+    /** False after {@link remove}, or when its model was unloaded. */
+    get alive(): boolean;
+    /** Where it is, in metres. Assign `[x, y, z]`, or change `position.x`. */
+    get position(): Vector3;
+    set position(value: Vec3);
+    /** Its rotation as a unit quaternion. `rotation.setAxisAngle([0, 1, 0], radians)` turns it around. */
+    get rotation(): Quaternion;
+    set rotation(value: Quat);
+    get scale(): Vector3;
+    set scale(value: Vec3 | number);
+    /** Move without a trail, for example to a new level. Motion blur and image history start again. */
+    teleport(position?: Vec3): this;
+    /** Multiplies the colour, in linear light. */
+    get tint(): Vector3Tuple;
+    set tint(value: Vec3);
+    /** Light that it gives off, in linear light. */
+    get glow(): Vector3Tuple;
+    set glow(value: Vec3);
+    /** From 0 to 1. */
+    get opacity(): number;
+    set opacity(value: number);
+    get visible(): boolean;
+    set visible(value: boolean);
+    /** Show or hide one part, by the number that a {@link Hit} gives. */
+    showPart(part: number, visible: boolean): void;
+    /** Play a clip by name or number. */
+    play(clip: string | number, { loop, fade }?: PlayOptions): this;
+    /** Jump to a time in the clip, in seconds. */
+    seek(seconds: number): this;
+    /** Name of the clip that plays, or null. */
+    get clip(): string | null;
+    /** Seconds into the clip. */
+    get time(): number;
+    /** True when a clip without a loop has reached its end. */
+    get finished(): boolean;
+    /** Take it out of the scene. Using it afterwards throws an error with the code `removed`. */
+    remove(): void;
+}
+/** A lamp. A light with `outer` above 0 is a spot light, and `direction` is where it points. */
+export type Light = LightSettings & {
+    /** Switch it off for good. */
+    remove(): void;
+    readonly alive: boolean;
+};
+
+// options.d.ts
+/** Put every field of an options struct back to the default of the engine, for example `reset(renderer.effects.fog)`. */
+export declare function reset(target: object): void;
+
+// renderer.d.ts
+import { Camera } from './camera.js';
+import { RaySynapseError } from './errors.js';
+import { Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
+import { type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
+import { type SkyOptions, type SkySource } from './sky.js';
+import { type Support } from './support.js';
+import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
+/** What {@link createRenderer} takes. Only `canvas` is required. */
+export interface RendererOptions {
+    readonly canvas: HTMLCanvasElement;
+    /** `'auto'` picks a level for the device and lowers it when frames take too long. @defaultValue 'auto' */
+    readonly quality?: Level | 'auto';
+    /** The sky and the light it gives. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
+    readonly sky?: SkySource;
+    readonly skyOptions?: SkyOptions;
+    readonly effects?: Input<Effects>;
+    readonly lighting?: Input<Lighting>;
+    /** How much the scene may hold. See `Budget`. */
+    readonly budget?: Input<Budget>;
+    /** Settings that are fixed when the pipeline is made. You rarely need them: effects reserve what they use by themselves. */
+    readonly pipeline?: Input<Quality>;
+    /** Where animated copies are posed. `'gpu'` suits crowds. @defaultValue 'gpu' */
+    readonly animation?: 'gpu' | 'cpu';
+    /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
+    readonly resize?: 'auto' | 'manual';
+    /** Folder that serves `raysynapse.wasm`, `shaders/` and `codecs/`, for example on a CDN. Beside the script by default. */
+    readonly assetBase?: string | URL;
+    /** Stop creating the renderer, or dispose it later. */
+    readonly signal?: AbortSignal;
+    /** Called for an error outside your own calls, such as a lost device. `console.error` by default. */
+    readonly onError?: (error: RaySynapseError) => void;
+}
+/** Where a ray meets the scene. */
+export interface Hit {
+    readonly object: SceneObject;
+    /** Which part of the model, for {@link SceneObject.showPart}. */
+    readonly part: number;
+    /** Metres from the start of the ray. */
+    readonly distance: number;
+    readonly position: Vector3Tuple;
+    readonly normal: Vector3Tuple;
+    readonly uv: Vector2Tuple;
+}
+/** A point of the scene on the page, for a label in HTML. */
+export interface Projected {
+    /** CSS pixels from the left and top edge of the canvas. */
+    readonly x: number;
+    readonly y: number;
+    /** 0 at `camera.near` and 1 at `camera.far`. */
+    readonly depth: number;
+    /** False when the point is outside the picture. */
+    readonly inside: boolean;
+}
+/** What the renderer does now. A copy that does not change later. */
+export interface RendererStats {
+    readonly quality: Level;
+    readonly width: number;
+    readonly height: number;
+    /** Bytes of memory that the WebAssembly module holds. */
+    readonly memory: number;
+    readonly scene: Structs['StageStats'];
+    readonly lights: Structs['LightStats'] | null;
+    readonly shadows: Structs['ShadowStats'] | null;
+    readonly bodyShade: Structs['BodyShadeStats'] | null;
+    readonly temporal: Structs['TemporalState'] | null;
+    readonly reflections: Structs['ReflectionState'] | null;
+    readonly lightPoints: Structs['LightPointState'] | null;
+    readonly output: Structs['OutputState'] | null;
+    /** The last measured brightness, with automatic exposure. */
+    readonly exposure: Structs['ExposureReading'] | null;
+    readonly storage: Structs['RasterStorage'] | null;
+    readonly textures: Structs['TextureStats'] | null;
+    /** The indirect light that draws, which can be a simpler one than you asked for. */
+    readonly indirectLight: {
+        readonly technique: string;
+        readonly limited: boolean;
+        readonly bytes: number;
+    };
+    /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
+    readonly scatter: 'none' | 'edge' | 'blur';
+}
+/** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
+export interface MeshInput {
+    readonly name?: string;
+    /** Three numbers a vertex, in metres. */
+    readonly positions: Float32Array | readonly number[];
+    /** Three corners a triangle. Without them every three vertices are one. */
+    readonly indices?: Uint32Array | Uint16Array | readonly number[];
+    /** Three numbers a vertex. Worked out from the triangles by default. */
+    readonly normals?: Float32Array | readonly number[];
+    /** Two numbers a vertex. */
+    readonly uvs?: Float32Array | readonly number[];
+    /** Four numbers a vertex, linear RGBA. */
+    readonly colours?: Float32Array | readonly number[];
+    readonly material?: Input<Material>;
+}
+/** Sizes of the shapes that {@link Renderer.createShape} makes, in metres. */
+export interface Shapes {
+    box: {
+        readonly size?: Vec3;
+    };
+    plane: {
+        readonly width?: number;
+        readonly height?: number;
+        readonly segments?: number;
+    };
+    sphere: {
+        readonly radius?: number;
+        readonly segments?: number;
+    };
+    cylinder: {
+        readonly top?: number;
+        readonly bottom?: number;
+        readonly height?: number;
+        readonly segments?: number;
+    };
+    cone: {
+        readonly radius?: number;
+        readonly height?: number;
+        readonly segments?: number;
+    };
+    capsule: {
+        readonly radius?: number;
+        readonly length?: number;
+        readonly segments?: number;
+    };
+    torus: {
+        readonly radius?: number;
+        readonly tube?: number;
+        readonly segments?: number;
+    };
+    ring: {
+        readonly inner?: number;
+        readonly outer?: number;
+        readonly segments?: number;
+    };
+    circle: {
+        readonly radius?: number;
+        readonly segments?: number;
+    };
+    tetrahedron: {
+        readonly radius?: number;
+        readonly detail?: number;
+    };
+    octahedron: {
+        readonly radius?: number;
+        readonly detail?: number;
+    };
+    icosahedron: {
+        readonly radius?: number;
+        readonly detail?: number;
+    };
+    dodecahedron: {
+        readonly radius?: number;
+        readonly detail?: number;
+    };
+}
+/** How {@link Renderer.load} reads a file. */
+export interface LoadOptions {
+    /** A name for messages and `model.name`. The file name by default. */
+    readonly name?: string;
+    readonly signal?: AbortSignal;
+}
+/** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
+export interface SunShadows {
+    /** Metres from the camera to the last shadow. */
+    readonly distance?: number;
+    /** One to four steps of detail. */
+    readonly cascades?: number;
+}
+/** Draws one scene into one canvas. Make it with {@link createRenderer}. */
+export declare class Renderer {
+    #private;
+    readonly canvas: HTMLCanvasElement;
+    readonly camera: Camera;
+    /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
+    readonly lighting: Lighting;
+    /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
+    readonly effects: Effects;
+    /** How a view is sampled over time. */
+    readonly view: ViewSettings;
+    /** HDR output and the brightness of white. */
+    readonly output: Output;
+    /** How lamps are sorted for drawing. */
+    readonly lightGrid: LightGrid;
+    /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
+    readonly bodyShade: BodyShade;
+    /** What {@link checkSupport} found for this device. */
+    readonly support: Support;
+    /** The graphics device, for example to share it with your own WebGPU code. */
+    readonly device: Device;
+    /** Settles when the first frame can be drawn. `start` waits for it by itself. */
+    readonly ready: Promise<void>;
+    private constructor();
+    /**
+     * Load a model from its address or bytes: a glTF file (`.glb`, or `.gltf` with the files beside it),
+     * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
+     */
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, signal }?: LoadOptions): Promise<Model>;
+    /** Make a model from your own vertices. */
+    createMesh(input: MeshInput): Model;
+    /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
+    createShape<K extends keyof Shapes>(shape: K, options?: Shapes[K] & {
+        readonly name?: string;
+        readonly material?: Input<Material>;
+    }): Model;
+    /** Put a copy of a model in the scene. */
+    spawn(model: Model, options?: SpawnOptions): SceneObject;
+    /** Every copy in the scene now. */
+    get objects(): readonly SceneObject[];
+    /** Add a lamp. Change its fields later to move it. */
+    addLight(settings: Input<LightSettings>): Light;
+    /** Change the sky and the light it gives. The old one stays until the new one is ready. */
+    setSky(sky: SkySource, options?: SkyOptions): Promise<void>;
+    /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
+    setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void>;
+    /** Glossy flat surfaces that show a sharp mirror image, such as a wet floor. */
+    setReflectionPlanes(planes: readonly Input<ReflectionPlane>[]): Promise<void>;
+    /** Make room for this much geometry now, so that later loads do not pause the game. */
+    reserve({ vertexBytes, draws }: {
+        vertexBytes?: number;
+        draws?: number;
+    }): void;
+    /** The level that draws now. */
+    get quality(): Level;
+    /** Change the level while the game runs. `'auto'` starts from the level for this device again. */
+    setQuality(level: Level | 'auto'): void;
+    /** Change how far sun shadows reach. A field that is left out follows the quality level. */
+    setSunShadows(settings: SunShadows): void;
+    /** Metres from the camera within which characters shade the ground and each other softly. 0 switches it off. */
+    get bodyShadeDistance(): number;
+    set bodyShadeDistance(value: number);
+    /** Copies smaller than this many pixels on the screen use a simpler shape. 0 always draws the full one. */
+    get detail(): number;
+    set detail(pixels: number);
+    /**
+     * Call `frame` before every picture and draw it. `seconds` is the time since the last one, at
+     * most 0.1, and `time` is the sum of them. The first frame waits for {@link ready}.
+     */
+    start(frame?: (seconds: number, time: number) => void): void;
+    /** Stop calling the function given to {@link start}. The last picture stays. */
+    stop(): void;
+    /** Advance animations by `seconds` and draw one frame. Only for a loop of your own instead of {@link start}. */
+    render(seconds?: number): void;
+    /** Set the size of the picture in pixels. Only with `resize: 'manual'`. */
+    resize(width: number, height: number): void;
+    /** Forget earlier frames after a change that should not blend in. For a camera jump use `camera.cut()`. */
+    resetHistory(): void;
+    /** The nearest thing under the pointer, or null. Takes a mouse or pointer event. */
+    pick(event: {
+        readonly clientX: number;
+        readonly clientY: number;
+    }): Hit | null;
+    /** The nearest thing along a line, or null. */
+    raycast(origin: Vec3, direction: Vec3, reach?: number): Hit | null;
+    /** Where a point of the scene is on the page, or null when it is behind the camera. */
+    project(point: Vec3): Projected | null;
+    get stats(): RendererStats;
+    get disposed(): boolean;
+    /** Stop drawing and free the memory and the graphics device. The canvas can have a new renderer afterwards. */
+    dispose(): Promise<void>;
+}
+/**
+ * Make a renderer for a canvas. The promise settles when models can be loaded, and drawing starts
+ * a moment later: {@link Renderer.start} waits for it.
+ *
+ * ```ts
+ * const renderer = await createRenderer({ canvas });
+ * const robot = await renderer.load('/robot.glb');
+ * const hero = renderer.spawn(robot, { play: 'Walk' });
+ * renderer.start((seconds) => { hero.position.z += seconds; });
+ * ```
+ */
+export declare const createRenderer: (options: RendererOptions) => Promise<Renderer>;
+
+// sky.d.ts
+import type { Vec3 } from './types.js';
+/** Colours of a clear sky, in linear light. */
+export interface SkyGradient {
+    readonly top?: Vec3;
+    readonly horizon?: Vec3;
+    readonly ground?: Vec3;
+}
+/** Linear RGB radiance, three numbers a pixel, twice as wide as high. The first row is straight up. */
+export interface SkyPixels {
+    readonly width: number;
+    readonly height: number;
+    readonly data: Float32Array;
+}
+/** How a sky is used. */
+export interface SkyOptions {
+    /** Draw it behind the scene. False keeps only its light and shows `lighting.clear`. True by default. */
+    readonly visible?: boolean;
+    /** Turn it around the vertical axis, in radians. */
+    readonly rotation?: number;
+}
+/** The address of a Radiance `.hdr` picture, its bytes, pixels, a gradient, or null for none. */
+export type SkySource = string | URL | ArrayBuffer | SkyPixels | SkyGradient | null;
+
+// support.d.ts
+import type { Level } from './types.js';
+/** What {@link checkSupport} found. */
+export interface Support {
+    /** True when {@link createRenderer} can draw here. */
+    readonly ok: boolean;
+    /** True for a graphics adapter in software. It draws correctly but slowly. */
+    readonly slow: boolean;
+    /** One sentence for the player when `ok` is false. */
+    readonly title: string;
+    /** What the player can do about it, in the order to try. */
+    readonly steps: readonly string[];
+    /** The quality level that suits this device, and why. `quality: 'auto'` starts with it. */
+    readonly quality: Level;
+    readonly reason: string;
+}
+/**
+ * Find out whether this browser and device can draw, before anything large downloads. It never
+ * throws in a browser. When `ok` is false, show `title` and `steps` to the player.
+ */
+export declare function checkSupport(): Promise<Support>;
+
+// types.d.ts
+export type Vector2Tuple = readonly [x: number, y: number];
+export type Vector3Tuple = readonly [x: number, y: number, z: number];
+export type Vector4Tuple = readonly [x: number, y: number, z: number, w: number];
+/** Two numbers, or an object with x and y. */
+export type Vec2 = Vector2Tuple | {
+    readonly x: number;
+    readonly y: number;
+};
+/** Three numbers, or an object with x, y and z, such as a position of this library or of another one. */
+export type Vec3 = Vector3Tuple | {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+};
+/** Four numbers, or an object with x, y, z and w. */
+export type Vec4 = Vector4Tuple | {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly w: number;
+};
+/** A rotation as a unit quaternion. */
+export type Quat = Vec4;
+/** Some fields of an options struct. A field that is left out keeps its default. */
+export type Input<T> = {
+    -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2 : T[K] extends Vector3Tuple ? Vec3 : T[K] extends Vector4Tuple ? Vec4 : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[] : T[K] extends object ? Input<T[K]> : T[K];
+};
+/** A quality level, from the fastest to the best looking. */
+export type Level = 'low' | 'medium' | 'high';
+/** Two corners of a box. */
+export interface Box {
+    readonly min: Vector3Tuple;
+    readonly max: Vector3Tuple;
+}
+/** `GPUDevice`, where TypeScript knows it: from version 6, or with `@webgpu/types`. */
+export type Device = typeof globalThis extends {
+    GPUDevice: {
+        prototype: infer Known;
+    };
+} ? Known : unknown;

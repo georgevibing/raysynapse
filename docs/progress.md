@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Use the renderer from TypeScript
+
+23 December 2026 · adoption P0.1 · the `raysynapse` package for npm · MacBook Air M5, Chromium WebGPU, Playwright WebKit and Safari 26.6 · no Windows run yet
+
+**Outcome.** A page installs one package, loads a `.glb` and draws it with the stock renderer. The package is made from the C++ headers and the engine's own model importer. It is not published yet.
+
+**Frame.** The starter's yard with the robot at High, 1280 × 800, without a frame limit: median processor time per frame 0.4 ms in the C++ player and 0.4 ms from TypeScript, two runs each taking turns. The cameras stood 3 m apart. The time on the GPU was not measured. The passes are the same code.
+
+**Moving 1,000 separate boxes** with sun shadows, 640 × 400, median of 180 frames. Processor time to set every place and draw.
+
+| | Set | Set and draw |
+|---|---:|---:|
+| `raysynapse`, Medium | 0.9 to 1.2 ms | 3.7 to 4.2 ms |
+| three.js 0.188 `WebGPURenderer`, one sun map | 0.1 to 0.2 ms | 4.2 ms |
+
+**Download.** The example with the robot, compressed with Brotli: 771 kB in 25 files. The module is 413 kB, the importer 176 kB, the base shaders 79 kB. With WebGPU taken away the page stops at 32 kB and says what to do. The package is 2.1 MB packed.
+
+**Import.** The browser importer gives the same bytes as the engine's on four models of this repository, on Meshopt and Draco compression, and on PNG and KTX2 pictures. WebP models import and draw in both browsers. There the browser decodes the pictures, so the bytes are not compared. Loading Tidal Relay's lagoon, 4.4 MB with WebP, takes 1.4 to 1.6 s in a worker. The longest frame meanwhile is 20 to 36 ms. Where no worker may start, because of a policy or because the package comes from another site, the import runs on the page and the whale's longest frame is 640 to 720 ms. With a content security policy sent as a header, KTX2 pictures need `'unsafe-eval'` and are refused by name without it. A policy in a `<meta>` tag does not reach the worker, so test with the header.
+
+**Life.** 50 renderers made and disposed in one canvas in all three browsers without an error. 34 checks of the library pass in each: options, mistakes, picking, effects added while it draws, quality levels, two renderers and a cancelled start. In Chromium after 10, 50, 100 and 150 of them the page process held 194, 290, 394 and 395 MB and the GPU process 168, 170, 173 and 174 MB, each after a forced collection. A removed copy is refused, also when its slot holds another. A lost device is reported once, and the same canvas draws again.
+
+**Bundlers.** Vite 5, 6, 7 and 8, webpack 5 and Next.js build and draw. The development servers of Vite 5 to 7 need `optimizeDeps.exclude`, and the error says so. TypeScript 5.9 and 7.1 compile the types strictly.
+
+**Left to check.** Chrome on Windows and a phone.
+
 ## Skip the rays to lamps that add nothing to a probe
 
 23 December 2026 · rendering P4.1, row 4 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not run

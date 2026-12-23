@@ -1258,6 +1258,78 @@ void inspectObjects(const std::vector<std::byte>& rig) {
     check(growth.unload(shortModel) && growth.modelName(shortModel).empty(), "Unloaded model returns empty view");
 }
 
+render::Ray down(float x, float z, float from = 50) {
+    return {{x, from, z}, {0, -1, 0}, 100};
+}
+
+void picking(const std::vector<std::byte>& rig) {
+    stage::Stage stage;
+    check(!stage.pick(down(0, 0)), "An empty stage has nothing to pick");
+    const auto plank = stage.load(strip(2, 2, 0, 0), "plank"); // Two parts, one metre apart. They face down.
+    const auto low = stage.spawn(plank, at(0)), high = stage.spawn(plank, at(0, 5));
+    const auto up = [](float x, float z) { return render::Ray{{x, -50, z}, {0, 1, 0}, 100}; };
+    auto hit = stage.pick(up(.4f, .3f));
+    check(hit && hit->object == low && hit->part == 0 && std::abs(hit->distance - 50) < 1e-4f &&
+              glm::length(hit->position - glm::vec3(.4f, 0, .3f)) < 1e-4f && glm::length(hit->normal - glm::vec3(0, -1, 0)) < 1e-5f,
+          "The nearest copy, part and point");
+    check(!stage.pick(down(.4f, .3f)), "The back of a one-sided surface is passed over");
+    for (auto& m : stage.materials(plank))
+        m.doubleSided = true;
+    hit = stage.pick(down(.4f, .3f));
+    check(hit && hit->object == high && hit->part == 1 && hit->normal.y > .99f, "A two-sided surface is hit from behind");
+    check(stage.show(high, 1, false) && stage.pick(down(.4f, .3f))->part == 0, "A hidden part is passed over");
+    check(stage.show(high, false) && stage.pick(down(.4f, .3f))->object == low, "A hidden copy is passed over");
+    check(stage.show(high, true) && stage.opacity(high, 0) && stage.pick(down(.4f, .3f))->object == low, "So is a clear one");
+    check(stage.opacity(high, .5f) && stage.pick(down(.4f, .3f))->object == high, "A see-through copy is hit");
+    check(!stage.pick(down(40, 40)) && !stage.pick({{.4f, 50, .3f}, {0, -1, 0}, 10}), "Nothing beside it or past the reach");
+    // Turned, stretched and mirrored copies are tested where they are drawn.
+    for (auto& m : stage.materials(plank))
+        m.doubleSided = false;
+    check(stage.remove(high) && stage.move(low, glm::scale(at(10), glm::vec3(3, 1, -2))), "Mirror the copy");
+    hit = stage.pick(up(14, -1));
+    check(hit && hit->object == low && std::abs(hit->position.x - 14) < 1e-4f && hit->normal.y < -.99f, "A mirrored copy keeps its front");
+    check(!stage.pick(up(.4f, .3f)) && !stage.pick(down(14, -1)), "It left its old place and shows no back");
+    try {
+        (void)stage.pick({{0, 0, 0}, {0, 2, 0}, 10});
+        check(false, "A direction that is not a unit vector must be refused");
+    } catch (const std::invalid_argument&) {
+    }
+    check(stage.scene().nodes.front().world == glm::mat4(1), "Picking leaves the scene as it was");
+
+    // Both ways of posing give the same hit, on the pose of the last update and not on the rest pose.
+    stage::Stage cpu, gpu({}, stage::Skin::gpu);
+    std::vector<stage::Object> copies;
+    for (auto* each : {&cpu, &gpu}) {
+        const auto model = each->load(rig, "ribbon");
+        for (auto& m : each->materials(model))
+            m.doubleSided = true;
+        copies.push_back(each->spawn(model, glm::rotate(at(3, 1, -2), .7f, glm::vec3(0, 1, 0))));
+        check(each->play(copies.back(), 0) && each->player(copies.back())->seek(.4) && bool(each->update(0)), "Pose the copy");
+    }
+    const auto rest = gpu.scene().vertices;
+    const auto& posed = cpu.scene();
+    unsigned hits = 0;
+    for (const auto& draw : std::span(posed.draws).subspan(posed.deform.firstDraw))
+        for (std::uint32_t i = 0; i + 2 < draw.indexCount; i += 3)
+            for (const glm::vec3 weight : {glm::vec3(1.f / 3), {.8f, .1f, .1f}, {.1f, .8f, .1f}, {.1f, .1f, .8f}}) {
+                glm::vec3 point(0);
+                for (int k = 0; k < 3; ++k)
+                    point += posed.vertices[posed.indices[draw.firstIndex + i + unsigned(k)]].position * weight[k];
+                const auto target = glm::vec3(cpu.where(copies[0]) * glm::vec4(point, 1));
+                const glm::vec3 eye{3, 40, 30};
+                const render::Ray ray{eye, glm::normalize(target - eye), 200};
+                const auto a = cpu.pick(ray), b = gpu.pick(ray);
+                check(a && b && a->object == copies[0] && b->object == copies[1] && a->part == b->part,
+                      "Every point of the posed ribbon is hit on both");
+                check(glm::length(a->position - target) < 1e-3f && glm::length(b->position - target) < 1e-3f,
+                      "CPU and GPU posing pick the same point");
+                ++hits;
+            }
+    check(hits >= 16, "The ribbon has triangles to hit");
+    check(std::ranges::equal(rest, gpu.scene().vertices, [](const auto& a, const auto& b) { return a.position == b.position; }),
+          "Picking leaves the rest pose for the device");
+}
+
 void gpuTextureBudget() {
     // I6: Stage must charge resolved GPU texture bytes, not stored UASTC bytes.
     // A 256x256 9-mip UASTC texture is 87,392 bytes stored (BC7/ASTC) but 349,524 bytes uncompressed RGBA8.
@@ -1511,6 +1583,7 @@ int main(int argc, char** argv) {
         churn(rig, stage::Skin::gpu);
         graphDriven(rig, stage::Skin::cpu);
         graphDriven(rig, stage::Skin::gpu);
+        picking(rig);
         inspectObjects(rig);
         mirrored(rig);
         distant();

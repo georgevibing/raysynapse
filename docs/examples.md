@@ -101,6 +101,10 @@ Use a checkout of `main`. On Windows, `./dev.cmd game -- --pipeline` launches Di
 
 The [Tidal Relay source](../examples/orbit/README.md) shows how to combine a parallel camera, pooled actors and a changing reef. [Stream a mesh](../docs/streaming.md) to swap geometry and maps during play, then [draw its bounds](../docs/draw-tools.md) or [measure the frame](../examples/game/measure/README.md).
 
+## Write a game in TypeScript
+
+[The TypeScript example](../examples/typescript/README.md) walks the robot around a yard with the [npm package](../docs/typescript.md). Run `./dev typescript`, press **Space** to leave copies behind and click one to light it up.
+
 ## Build a ringed planet in C++
 
 Start with two shapes from Pocket Cosmos. Give a sphere a jade finish, tilt a gold torus around it and call `finish()` to get a scene your game can draw.

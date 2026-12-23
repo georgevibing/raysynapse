@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: MIT
+// What the npm package takes from the C++ headers. generate.mjs reads this and the headers.
+//
+// Options are generated: a new field of a struct below reaches TypeScript by itself. Name a field
+// in `skip` with the reason to leave it out. Methods are written by hand in src/ and
+// native/bridge.cpp: every public method of a class below is listed here with where TypeScript
+// has it, or why it does not. bindings.test.mjs fails for a field or method nobody decided on.
+
+const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', lights = 'engine/render/lights.hpp';
+
+// Structs in the order of the generated table. `state` structs are read-only results.
+export const structs = [
+  {
+    name: 'Quality', cpp: 'engine::gpu::Quality', file: pipeline,
+    skip: {
+      photometric: 'always on in the package',
+      tracing: 'browsers have no ray tracing',
+      computeBend: 'needs a bend field, which only C++ supplies',
+      environment: 'set with the sky option',
+      sky: 'set with the sky option',
+      atmosphere: 'the atmosphere programs are not in the package',
+      skinning: 'set by the renderer option animation',
+      shaders: 'surface shaders need the Slang compiler',
+      alternateRaster: 'quality levels are switched with setQuality',
+      resolve: 'a custom resolve needs the Slang compiler',
+      field: 'field programs need the Slang compiler',
+      bakedLight: 'needs light worked out ahead of time in C++',
+      materialMaps: 'cannot be combined with loading models during play',
+      probeEnvironment: 'needs a second baked environment',
+      reflectionPlanes: 'set with setReflectionPlanes',
+    },
+  },
+  {
+    name: 'Effects', cpp: 'engine::gpu::Effects', file: pipeline,
+    skip: {
+      seaLevel: 'the atmosphere programs are not in the package',
+      atmosphereSteps: 'the atmosphere programs are not in the package',
+      probes: 'needs a second baked environment',
+      resolve: 'a custom resolve needs the Slang compiler',
+      firstPackedDraw: 'set by the stage',
+      packedMotion: 'set by the stage',
+    },
+  },
+  { name: 'Finish', cpp: 'engine::gpu::Finish', file: pipeline },
+  { name: 'Exposure', cpp: 'engine::gpu::Exposure', file: 'engine/device/output.hpp' },
+  { name: 'AmbientOcclusion', cpp: 'engine::gpu::AmbientOcclusion', file: 'engine/device/ambient-occlusion.hpp' },
+  { name: 'Fog', cpp: 'engine::gpu::Fog', file: 'engine/device/fog.hpp', lists: { volumes: 'volumeCount' } },
+  { name: 'FogVolume', cpp: 'engine::gpu::FogVolume', file: 'engine/device/fog.hpp' },
+  { name: 'ScreenReflections', cpp: 'engine::gpu::ScreenReflections', file: 'engine/device/reflections.hpp' },
+  { name: 'ReflectionPlane', cpp: 'engine::gpu::ReflectionPlane', file: 'engine/device/reflections.hpp' },
+  {
+    name: 'Lighting', cpp: 'engine::gpu::Lighting', file: 'engine/device/device.hpp',
+    skip: Object.fromEntries(['pointPosition', 'pointIntensity', 'spotDirection', 'spotInnerCos', 'spotOuterCos', 'fogColor', 'fogDensity']
+      .map((name) => [name, 'only the forward Device reads it. Use addLight and effects.fog'])),
+  },
+  {
+    name: 'ViewSettings', cpp: 'engine::render::ViewInput', file: 'engine/render/frame.hpp',
+    skip: {
+      camera: 'set with renderer.camera', width: 'follows the canvas', height: 'follows the canvas',
+      time: 'counted by the renderer', cut: 'set with camera.cut()', gpuDriven: 'only the forward Device draws it',
+    },
+  },
+  { name: 'Output', cpp: 'engine::gpu::Output', file: 'engine/device/output.hpp' },
+  { name: 'BodyShade', cpp: 'engine::render::shade::Options', file: 'engine/render/body-shade.hpp' },
+  { name: 'LightGrid', cpp: 'engine::render::lights::Options', file: lights },
+  { name: 'LightSettings', cpp: 'engine::render::lights::Light', file: lights, skip: { bakedLamp: 'needs light worked out ahead of time in C++' } },
+  { name: 'IndirectSurface', cpp: 'engine::gpu::IndirectSurface', file: pipeline },
+  {
+    name: 'Material', cpp: 'engine::render::Material', file: 'engine/render/material.hpp', readonly: ['name'],
+    skip: {
+      albedo: 'set with model.setTexture', normal: 'set with model.setTexture', orm: 'set with model.setTexture',
+      wireframe: 'only the forward Device draws it',
+      shader: 'surface shaders need the Slang compiler', parameters: 'surface shaders need the Slang compiler',
+      displacement: 'surface shaders need the Slang compiler',
+    },
+  },
+  {
+    name: 'MaterialLobes', cpp: 'engine::render::MaterialLobes', file: 'engine/render/lobes.hpp',
+    skip: Object.fromEntries(['transmissionMap', 'sheenColourMap', 'sheenRoughnessMap', 'anisotropyMap', 'specularMap', 'specularColourMap', 'coatMap', 'coatRoughnessMap', 'coatNormalMap']
+      .map((name) => [name, 'comes with the model file']).concat([['scatterMap', 'set with model.setTexture or model.bakeThickness']])),
+  },
+  { name: 'Budget', cpp: 'engine::stage::Budget', file: stage },
+  { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
+  { name: 'LightStats', cpp: 'engine::render::lights::Stats', file: lights, state: true },
+  { name: 'ShadowStats', cpp: 'engine::render::shadows::Stats', file: 'engine/render/shadow-pages.hpp', state: true },
+  { name: 'BodyShadeStats', cpp: 'engine::render::shade::Stats', file: 'engine/render/body-shade.hpp', state: true },
+  { name: 'TemporalState', cpp: 'engine::gpu::TemporalState', file: pipeline, state: true },
+  { name: 'ReflectionState', cpp: 'engine::gpu::ReflectionState', file: 'engine/device/reflections.hpp', state: true },
+  { name: 'LightPointState', cpp: 'engine::gpu::LightPointState', file: 'engine/device/light-points.hpp', state: true },
+  { name: 'OutputState', cpp: 'engine::gpu::OutputState', file: 'engine/device/output.hpp', state: true },
+  { name: 'ExposureReading', cpp: 'engine::gpu::ExposureReading', file: 'engine/device/output.hpp', state: true },
+  { name: 'RasterStorage', cpp: 'engine::gpu::RasterStorage', file: pipeline, state: true },
+  {
+    name: 'TextureStats', cpp: 'engine::gpu::TextureStats', file: 'engine/device/device.hpp', state: true,
+    skip: { uploadedMask: 'a bit mask. count and preferredFormat say the same', support: 'the adapter reports it' },
+  },
+];
+
+// Enums whose C++ name says too little without its namespace.
+export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat' };
+
+// Structs of the pipeline headers that are not options of the package, so that a new one is noticed.
+export const otherStructs = {
+  [pipeline]: {
+    ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve',
+    FieldProgram: 'field programs', FieldRange: 'field programs', FieldNode: 'field programs', FieldCopy: 'field programs', FieldFrame: 'field programs',
+    RasterProfile: 'inside setQuality', ViewProfile: 'inside setQuality', InferredFlag: 'a plain boolean in TypeScript',
+    SceneStorage: 'returned by sync, which the frame loop calls', MaterialMapVersion: 'material maps',
+  },
+  [stage]: {
+    Model: 'the class Model', Object: 'the class SceneObject', Full: 'an error with the code budget', UpdateReport: 'an error with the code animation',
+    ObjectInfo: 'renderer.objects', Hit: 'returned by pick and raycast', Policy: 'inside the frame loop',
+  },
+};
+
+const skipped = (reason) => ({ skip: reason });
+const slang = skipped('needs the Slang compiler'), targets = skipped('one view a renderer. Make a second renderer for another canvas');
+
+// Every public method by class. A string says where TypeScript has it. `overloads` counts them when there is more than one.
+export const classes = [
+  {
+    cpp: 'engine::stage::Stage', file: stage,
+    methods: {
+      Stage: 'createRenderer', scene: { skip: 'the renderer owns it', overloads: 2 }, policy: skipped('inside the frame loop'),
+      detail: { to: 'Renderer.detail', overloads: 2 }, skinning: skipped('inside createRenderer'),
+      budget: { to: 'createRenderer budget', overloads: 2 }, textureSupport: skipped('inside the frame loop'), setTextureSupport: skipped('inside the frame loop'),
+      reserve: 'Renderer.reserve', load: { to: 'Renderer.load, Renderer.createMesh', overloads: 2 }, unload: 'Model.unload',
+      spawn: 'Renderer.spawn', remove: 'SceneObject.remove', alive: 'SceneObject.alive', loaded: 'Model.loaded', visible: 'SceneObject.visible',
+      modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
+      move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow',
+      opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
+      materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', fitCornea: 'Model.fitCornea', clip: 'SceneObject.play', clips: 'Model.clips',
+      shareClips: 'Model.shareClips', fitBodyShade: 'Model.fitBodyShade', bodyShade: skipped('inside the frame loop'), duration: 'Model.duration',
+      play: { to: 'SceneObject.play', overloads: 2 }, player: skipped('its calls are on SceneObject'), rig: skipped('for the C++ animation graph'),
+      animated: 'Model.animated', bounds: { to: 'Model.bounds', overloads: 2 }, pick: 'Renderer.pick, Renderer.raycast', update: skipped('inside the frame loop'),
+      pendingEditBytes: skipped('the frame loop sends edits at once'), sync: skipped('inside the frame loop'), stats: 'Renderer.stats',
+    },
+  },
+  {
+    cpp: 'engine::gpu::Pipeline', file: pipeline,
+    methods: {
+      Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
+      localMemoryHeadroom: skipped('no browser reports it'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
+      diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
+      editable: skipped('always true in the package'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats',
+      hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats',
+      rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
+      reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
+      setOutput: 'Renderer.output', output: 'Renderer.stats', exposure: { to: 'Renderer.stats', overloads: 2 },
+      setHud: skipped('put HTML over the canvas'), setMaterialMaps: skipped('use Model.setTexture'), cacheMaterialMaps: skipped('use Model.setTexture'), selectMaterialMaps: skipped('use Model.setTexture'),
+      edit: skipped('inside the frame loop'), setTerrainLayers: skipped('terrain is not in the package yet'), paintTerrainLayers: skipped('terrain is not in the package yet'),
+      setIndirectSurfaces: 'Renderer.setIndirectSurfaces', setLights: 'Renderer.addLight', lightStats: 'Renderer.stats', setBodyShade: 'Renderer.bodyShade', bodyShadeStats: 'Renderer.stats',
+      setShadowPages: skipped('the package fits the sun cascades'), setSunCascades: 'Renderer.setSunShadows', shadowStats: 'Renderer.stats',
+      setTriangleOrder: skipped('cannot be combined with GPU animation'), triangleOrderStats: skipped('cannot be combined with GPU animation'),
+      pollField: slang, drawField: slang, draw: 'Renderer.render', capture: skipped('Windows only. Use canvas.toBlob after renderer.render'),
+    },
+  },
+  {
+    cpp: 'engine::animation::Player', file: 'engine/animation/animation.hpp',
+    methods: {
+      bind: skipped('inside spawn'), bound: skipped('inside spawn'), boundTo: skipped('inside spawn'), play: 'SceneObject.play', resumeFrom: skipped('for reloading assets in C++'),
+      advance: skipped('inside the frame loop'), drive: skipped('for the C++ animation graph'), driven: skipped('for the C++ animation graph'), seek: 'SceneObject.seek',
+      time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished',
+      layer: skipped('lost at the next frame without the C++ animation graph'), rotate: skipped('lost at the next frame without the C++ animation graph'),
+      morph: skipped('lost at the next frame without the C++ animation graph'), retimeMorph: skipped('lost at the next frame without the C++ animation graph'),
+      aim: skipped('lost at the next frame without the C++ animation graph'), reach: skipped('lost at the next frame without the C++ animation graph'),
+      locals: skipped('for the C++ animation graph'), joints: skipped('for the C++ animation graph'), weights: skipped('for the C++ animation graph'),
+      writePalette: skipped('inside the frame loop'), skin: skipped('inside the frame loop'), minimum: skipped('use Model.bounds'), maximum: skipped('use Model.bounds'),
+    },
+  },
+];

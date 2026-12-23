@@ -15,6 +15,7 @@
 #include "../render/cornea.hpp"
 #include "../render/error-scale.hpp"
 #include "../render/map-charges.hpp"
+#include "../render/mesh.hpp"
 #include "../render/renderer.hpp"
 #include "../render/thickness.hpp"
 
@@ -124,6 +125,16 @@ struct ObjectInfo {
     int clip = -1;
     std::string_view clipName;
     double clipTime = 0;
+};
+
+// What Stage::pick() found, in world space.
+struct Hit {
+    Object object{};        // The copy that was hit.
+    std::uint32_t part = 0; // Which of the model's draws, in load order.
+    float distance = 0;     // From Ray::origin, in metres.
+    glm::vec3 position{0};  // Where the ray meets the surface.
+    glm::vec3 normal{0};    // Unit normal of the triangle, facing the ray.
+    glm::vec2 uv{0};        // Texture coordinate at that point.
 };
 
 class Stage;
@@ -1614,6 +1625,84 @@ class Stage {
         return true;
     }
 
+    // The nearest shown copy that a ray meets, tested against its triangles, for example with
+    // Perspective::ray for a click. Animated copies are tested in the pose of the last update().
+    // Hidden copies and parts are passed over. A cutout counts as solid. Empty when the ray meets
+    // nothing. Throws std::invalid_argument unless the ray is finite with a unit direction and a
+    // positive reach. Reads every triangle of a copy whose box the ray crosses, so call it for
+    // clicks and aiming, not for thousands of rays a frame. Changes nothing.
+    [[nodiscard]] std::optional<Hit> pick(const render::Ray& ray) {
+        const auto frame = render::mesh_detail::rayFrame(ray);
+        double limit = ray.distance;
+        std::optional<render::MeshHit> nearest;
+        std::optional<Hit> hit;
+        // Stage draws share node 0 and are placed by the policy. The shared triangle test reads a
+        // draw's node, so lend it each copy's transform and put the node back.
+        struct Lend {
+            glm::mat4& node;
+            const glm::mat4 kept;
+            ~Lend() { node = kept; }
+        } lend{scene_.nodes.front().world, scene_.nodes.front().world};
+        const auto test = [&](std::uint32_t slot, const Thing& thing, std::uint32_t id, std::uint32_t part) {
+            if (!shown[id].on)
+                return;
+            lend.node = worlds[id];
+            const auto before = limit;
+            render::mesh_detail::intersect(scene_, frame, id, limit, nearest);
+            if (nearest && nearest->draw == id && limit <= before)
+                hit = Hit{{slot, thing.version, owner}, part, nearest->distance, nearest->position, nearest->normal, nearest->uv};
+        };
+        std::vector<render::Vertex> posedVertices;
+        for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
+            auto& thing = things[slot];
+            if (!thing.alive)
+                continue;
+            for (std::uint32_t part = 0; part < thing.slots.size(); ++part)
+                test(slot, thing, thing.slots[part], part);
+            if (!thing.pose || !shown[thing.pose->draws.first].on)
+                continue;
+            auto& pose = *thing.pose;
+            const auto rest = std::span(scene_.vertices).subspan(pose.vertices.first, pose.vertices.count);
+            if (gpu_) {
+                // Only the device holds this pose. Work it out here when the ray crosses the box.
+                const auto& box = scene_.draws[pose.draws.first];
+                if (!crosses(frame, worlds[pose.draws.first], box.minimum, box.maximum, limit))
+                    continue;
+                posedVertices.assign(assets[thing.model].rig->vertices.begin(), assets[thing.model].rig->vertices.end());
+                if (!pose.player.skin(posedVertices))
+                    continue;
+                std::ranges::swap_ranges(posedVertices, rest);
+            }
+            for (std::uint32_t part = 0; part < pose.draws.count; ++part)
+                test(slot, thing, pose.draws.first + part, part);
+            if (gpu_)
+                std::ranges::swap_ranges(posedVertices, rest);
+        }
+        return hit;
+    }
+
+  private:
+    // Whether a ray meets a box placed by `world` before `limit`.
+    static bool crosses(const render::mesh_detail::RayFrame& ray, const glm::mat4& world, glm::vec3 minimum,
+                        glm::vec3 maximum, double limit) {
+        const glm::dmat4 local = glm::inverse(glm::dmat4(world));
+        const glm::dvec3 origin(local * glm::dvec4(ray.origin, 1)), along(glm::dmat3(local) * ray.direction);
+        double near = 0, far = limit;
+        for (int axis = 0; axis < 3; ++axis) {
+            const double low = minimum[axis] - origin[axis], high = maximum[axis] - origin[axis];
+            if (along[axis] == 0) {
+                if (low > 0 || high < 0)
+                    return false;
+                continue;
+            }
+            const double a = low / along[axis], b = high / along[axis];
+            near = std::max(near, std::min(a, b));
+            far = std::min(far, std::max(a, b));
+        }
+        return near <= far;
+    }
+
+  public:
     // Advance every animated copy and pose its vertices. Call once a frame before sync.
     // Invalid time rejects the whole step. A bad copy is reported independently.
     UpdateReport update(float seconds) {

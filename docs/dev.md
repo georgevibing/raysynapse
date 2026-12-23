@@ -86,6 +86,7 @@ The project records this checkout in `raysynapse.local.json` and the commit to s
 | `orbit` | `make orbit`, [Tidal Relay](../examples/orbit/README.md) at the reef | `make orbit-web` |
 | `district` | `make district`, the [District](../examples/district/README.md) level | `make district-web` |
 | `relay` | `make relay`, [Relay](../examples/relay/README.md) telegraph keys | `make relay-web` |
+| `typescript` | None. The package draws in browsers | `make typescript-web`, the [TypeScript example](../examples/typescript/README.md) |
 
 `./dev list` shows each make target and whether it is built. `./dev help fire` explains one player. Aliases include `night-shift`, `coal`, `orrery` and `lab`.
 

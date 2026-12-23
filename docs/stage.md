@@ -95,6 +95,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `objects()` | A snapshot of every live object (`Stage::ObjectInfo`: handles, model name, transform, visibility, clip and driven state) in slot order |
 | `remove(object)` | Takes the copy away |
 | `unload(model)` | Removes the model, every copy of it and its textures |
+| `pick(ray)` | The nearest shown copy that a ray meets, with the part, distance, point, normal and texture place. Tested against the triangles in the pose of the last `update` |
 | `materials(model)`, `material(model, "Name")` | The model's materials, shared by all its copies. Change colours, roughness, `shader` and `parameters` freely. Keep the three map numbers |
 | `bounds(model, low, high)` | The model's size in its own units, to scale and stand it. With a clip and a time it gives the bounds of that pose |
 
@@ -206,10 +207,11 @@ The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the meas
 - **Raster only.** Bends, ray tracing and `Quality::materialMaps` cannot be combined with scene edits yet.
 - **A single very large model** still arrives in one frame.
 - **A model keeps the shape of its file.** Parts move separately only if the file animates them.
-- **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose, so use `stage.player(object)` for hit tests. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
+- **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose, so use `stage.pick(ray)` for hit tests. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
 - **Device buffers.** D3D12 allows 4 GiB in one buffer. WebGPU reports its own `maxBufferSize`.
 - **On D3D12 a HUD sprite** shows a scene texture only if the scene had it when the HUD was first used.
 - **No lights, cameras, sound or physics.** A [level](levels.md) brings lights and cameras.
+- **`pick` reads every triangle** of a copy whose box the ray crosses. Call it for a click or a shot, not hundreds of times a frame.
 - **Release the scene only after device work has retired.**
 
 ## When it fails

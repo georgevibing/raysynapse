@@ -7,7 +7,7 @@ import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
 import {home} from "./home.mjs";
-import {channel, label, names} from "../packaging/names.mjs";
+import {channel, label, names, npmTag} from "../packaging/names.mjs";
 import {restamp} from "../packaging/release.mjs";
 
 const read = file => readFileSync(file, "utf8").replaceAll("\r\n","\n");
@@ -81,11 +81,24 @@ test("the port, the install guides and the release guide name the same tag and a
   assert.ok(guide.includes(download + name.sdk) && conan.includes(download + name.sdk));
   assert.ok(guide.includes("`raysynapse/" + sdk + "`") && conan.includes("\nraysynapse/" + sdk + "\n"));
   const releases = read("docs/releases.md");
-  for (const suffix of ["-web.zip", "-source.zip", "-sdk.tar.gz", "-vcpkg.zip", name.sums]) assert.ok(releases.includes(suffix), suffix);
-  for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake", "packaging/candidate.mjs"])
+  for (const suffix of ["-web.zip", "-source.zip", "-sdk.tar.gz", "-vcpkg.zip", "-npm.tgz", name.sums]) assert.ok(releases.includes(suffix), suffix);
+  for (const step of ["packaging/release.mjs", "packaging/archive.mjs --index", "x-add-version", "packaging/test.cmake", "packaging/candidate.mjs", "make npm BUILD=", "packaging/npm.mjs check"])
     assert.ok(releases.includes(step), "The release checklist names " + step);
   const rules = read("AGENTS.md");
   assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
+});
+
+test("npm gets the tested file of the release page, with the tag a new project expects", () => {
+  assert.equal(names("0.2.0-alpha.1").npm, "raysynapse-0.2.0-alpha.1-npm.tgz");
+  // [version, what latest is now] -> tag
+  for (const [next, latest, tag] of [["0.2.0-alpha.1", undefined, "latest"], ["0.2.0-alpha.2", "0.2.0-alpha.1", "latest"], ["0.2.0", "0.2.0-beta.1", "latest"],
+                                     ["0.3.0-alpha.1", "0.2.0", "alpha"], ["0.3.0-beta.1", "0.2.0", "beta"], ["0.3.0", "0.2.0", "latest"]])
+    assert.equal(npmTag(next, latest), tag, next + " after " + latest);
+  const workflow = read(".github/workflows/npm.yml"), guide = read("docs/typescript.md");
+  for (const part of ["types: [published]", "id-token: write", "gh release download", "packaging/npm.mjs publish", "packaging/npm.mjs check"]) assert.ok(workflow.includes(part), part);
+  assert.ok(!/NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(workflow), "The workflow stores no token");
+  assert.ok(guide.includes("npm install raysynapse\n") && guide.includes("out/npm/" + names(version).npm));
+  assert.ok(read("docs/releases.md").includes("npm trust github raysynapse --file npm.yml --repo georgevibing/raysynapse --allow-publish"));
 });
 
 test("the install guide pins a commit whose registry installs this version", t => {

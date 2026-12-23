@@ -1,0 +1,78 @@
+// low, medium and high look the same from TypeScript as in the C++ starter.
+//   node --test packages/raysynapse/presets.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { build } from 'esbuild';
+
+const root = resolve(import.meta.dirname, '../..');
+const raster = readFileSync(join(root, 'examples/starter/template/raster.hpp'), 'utf8').replace(/\/\/.*/g, '');
+const load = async (file) => {
+  const { outputFiles } = await build({ entryPoints: [join(import.meta.dirname, file)], bundle: true, write: false, format: 'esm', logLevel: 'error' });
+  return import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+};
+const presets = await load('src/presets.ts');
+
+const value = (text) => {
+  const clean = text.trim().replace(/^.*::/, '');
+  if (/^(true|false)$/.test(clean)) return clean === 'true';
+  const number = Number(clean.replace(/f$/, ''));
+  return Number.isNaN(number) ? clean : number;
+};
+/** A number or name that raster.hpp gives, such as fx.extent = 12. */
+const given = (pattern) => {
+  const match = raster.match(pattern);
+  assert.ok(match, `raster.hpp no longer has ${pattern}. Compare it with packages/raysynapse/src/presets.ts and update this test`);
+  return value(match[1]);
+};
+
+test('the levels have the numbers of raster.hpp', () => {
+  const members = raster.match(/struct Level \{([\s\S]*?)\n\};/)[1].split(';').map((text) => text.trim()).filter(Boolean);
+  const fields = members.flatMap((member) => member.replace(/^[\w:]+\s+/, '').split(/,(?![^{]*\})/).map((part) => {
+    const [, name, preset] = part.trim().match(/^(\w+)\s*(?:=\s*([\s\S]+))?/);
+    return { name, preset: preset === undefined ? undefined : value(preset) };
+  }));
+  const rows = [...raster.match(/Level levels\[\]\{([\s\S]*?)\};/)[1].matchAll(/\{((?:[^{}]|\{\})*)\}/g)].map(([, row]) => {
+    const cells = row.split(',');
+    return Object.fromEntries(fields.map(({ name, preset }, i) => [name, i < cells.length ? value(cells[i]) : preset]));
+  });
+  assert.equal(rows.length, 3);
+  ['low', 'medium', 'high'].forEach((level, i) => {
+    const { shadowMap, bloom, cascades, pageSize, sunDistance, reflections, detail, history, fogTile } = rows[i];
+    assert.deepEqual(presets.levels[level], { shadowMap, bloom, cascades, pageSize, sunDistance, reflections, scale: detail, history }, level);
+    assert.equal(fogTile, 0, 'The starter now has fog. Give presets.ts the same');
+  });
+});
+
+test('the effects of every level are the same', () => {
+  const { look } = presets;
+  assert.deepEqual(
+    { extent: look.extent, bias: look.bias, samples: look.samples, environmentScale: look.environmentScale, indirect: look.indirect, bounceRadius: look.bounceRadius },
+    {
+      extent: given(/fx\.extent = ([\w.]+);/), bias: given(/fx\.bias = ([\w.]+);/), samples: given(/fx\.samples = ([\w.]+);/), environmentScale: given(/fx\.environmentScale = ([\w.]+);/),
+      indirect: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/), bounceRadius: given(/fx\.indirect = fx\.bounceRadius = ([\w.]+);/),
+    });
+  assert.deepEqual(look.finish, {
+    filmic: given(/\.filmic = (\w+)/), contrast: given(/\.contrast = ([\w.]+)/), saturation: given(/\.saturation = ([\w.]+)/),
+    bloomFilter: given(/finish\.bloomFilter = ([\w:]+);/),
+  });
+  assert.equal(presets.pyramidBloom, given(/pyramidBloom = ([\w.]+);/));
+});
+
+test('the sun is as wide in the shadow pages', () => {
+  assert.match(raster, /fx\.penumbra \*= float\(pipeline\.rasterProfile\(\)\.shadowResolution\) \/ float\(levels\[2\]\.shadowMap\);/);
+  const width = (level) => Object.fromEntries(presets.effectsOf(level, 2)).penumbra;
+  assert.equal(width('low'), 2);
+  for (const level of ['medium', 'high']) assert.equal(width(level), 2 * presets.sunMap / presets.levels.high.shadowMap);
+});
+
+test('the day is the same', () => {
+  const world = readFileSync(join(root, 'examples/starter/template/host/world.hpp'), 'utf8');
+  const [, sky, direction, radiance] = world.match(/sky\{([^}]*)\}, sunToward\{([^}]*)\}, sunLight\{([^}]*)\};/).map((text) => text.split(',').map(value));
+  assert.deepEqual(presets.daylight, { clear: [...sky, 1], direction, radiance });
+  const colours = readFileSync(join(import.meta.dirname, 'src/sky.ts'), 'utf8').match(/const clear = (\{.*\}) as const/)[1];
+  const mix = world.match(/glm::mix\(glm::vec3\(([^)]*)\), glm::vec3\(([^)]*)\), std::sqrt/), ground = world.match(/glm::mix\(glm::vec3\(([^)]*)\), sky, glm::smoothstep\(-\.08f, \.06f, up\)/);
+  const numbers = (text) => text.split(',').map(value);
+  assert.deepEqual(JSON.parse(colours.replace(/(\w+):/g, '"$1":').replaceAll(/(?<=[\[ ])\./g, '0.')), { top: numbers(mix[2]), horizon: numbers(mix[1]), ground: numbers(ground[1]) });
+});

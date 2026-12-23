@@ -1,0 +1,39 @@
+# raysynapse
+
+Real-time 3D in the browser with WebGPU, for TypeScript and JavaScript. Animated glTF models, soft sun shadows, many lamps, reflections, fog, bloom and automatic quality, with every option typed. It is the [RaySynapse](https://raysynapse.com/) renderer, compiled from C++ to WebAssembly.
+
+```sh
+npm install raysynapse
+```
+
+```ts
+import { checkSupport, createRenderer } from 'raysynapse';
+
+const support = await checkSupport(); // Before anything large downloads.
+if (!support.ok) throw new Error([support.title, ...support.steps].join(' '));
+
+const canvas = document.querySelector('canvas')!;
+const renderer = await createRenderer({ canvas });
+const robot = await renderer.load('/robot.glb');
+const hero = renderer.spawn(robot, { play: 'Walk' });
+
+renderer.camera.position = [0, 2, 5];
+renderer.camera.target = [0, 1, 0];
+renderer.start((seconds) => {
+  hero.position.z += seconds; // One metre a second.
+});
+```
+
+[Guide](https://raysynapse.com/docs/typescript/) · [Every type](https://raysynapse.com/docs/typescript-api/) · [Example](https://github.com/georgevibing/raysynapse/tree/main/examples/typescript) · [Changelog](https://github.com/georgevibing/raysynapse/blob/main/CHANGELOG.md)
+
+## Good to know
+
+- **WebGPU only.** `checkSupport` tells a player without it what to do. There is no WebGL version.
+- **Bundlers.** Vite 8, webpack 5 and Next.js need no settings. In Vite 5 to 7 add `optimizeDeps: { exclude: ['raysynapse'] }`.
+- **Size.** A first visit downloads about 0.6 MB, compressed. The first glTF file brings the importer, 0.2 MB more.
+- **You bring the rest.** Physics, sound, input and rules are yours.
+- **An alpha.** Names can change between versions, and the changelog says what to do.
+
+## Licence
+
+[MIT](https://github.com/georgevibing/raysynapse/blob/main/LICENSE). [NOTICES.md](NOTICES.md) names the libraries inside and `licenses/` holds their texts.

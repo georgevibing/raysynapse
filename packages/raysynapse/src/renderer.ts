@@ -1,0 +1,773 @@
+import { Camera } from './camera.js';
+import { renderSize, tuner } from './device-support.js';
+import { fail, RaySynapseError } from './errors.js';
+import { components } from './math.js';
+import { download, Native, preload } from './native.js';
+import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
+import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
+import { assign, makeView, snapshot } from './options.js';
+import { daylight, effectsOf, levels, look, reserved } from './presets.js';
+import { groupsFor } from './shaders.js';
+import { applySky, type SkyOptions, type SkySource } from './sky.js';
+import { takeDevice, type Started, type Support } from './support.js';
+import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
+
+/** What {@link createRenderer} takes. Only `canvas` is required. */
+export interface RendererOptions {
+  readonly canvas: HTMLCanvasElement;
+  /** `'auto'` picks a level for the device and lowers it when frames take too long. @defaultValue 'auto' */
+  readonly quality?: Level | 'auto';
+  /** The sky and the light it gives. By default a clear day lights the scene in front of the plain colour `lighting.clear`. */
+  readonly sky?: SkySource;
+  readonly skyOptions?: SkyOptions;
+  readonly effects?: Input<Effects>;
+  readonly lighting?: Input<Lighting>;
+  /** How much the scene may hold. See `Budget`. */
+  readonly budget?: Input<Budget>;
+  /** Settings that are fixed when the pipeline is made. You rarely need them: effects reserve what they use by themselves. */
+  readonly pipeline?: Input<Quality>;
+  /** Where animated copies are posed. `'gpu'` suits crowds. @defaultValue 'gpu' */
+  readonly animation?: 'gpu' | 'cpu';
+  /** `'auto'` follows the size of the canvas on the page. With `'manual'` you call `resize`. @defaultValue 'auto' */
+  readonly resize?: 'auto' | 'manual';
+  /** Folder that serves `raysynapse.wasm`, `shaders/` and `codecs/`, for example on a CDN. Beside the script by default. */
+  readonly assetBase?: string | URL;
+  /** Stop creating the renderer, or dispose it later. */
+  readonly signal?: AbortSignal;
+  /** Called for an error outside your own calls, such as a lost device. `console.error` by default. */
+  readonly onError?: (error: RaySynapseError) => void;
+}
+/** Where a ray meets the scene. */
+export interface Hit {
+  readonly object: SceneObject;
+  /** Which part of the model, for {@link SceneObject.showPart}. */
+  readonly part: number;
+  /** Metres from the start of the ray. */
+  readonly distance: number;
+  readonly position: Vector3Tuple;
+  readonly normal: Vector3Tuple;
+  readonly uv: Vector2Tuple;
+}
+/** A point of the scene on the page, for a label in HTML. */
+export interface Projected {
+  /** CSS pixels from the left and top edge of the canvas. */
+  readonly x: number;
+  readonly y: number;
+  /** 0 at `camera.near` and 1 at `camera.far`. */
+  readonly depth: number;
+  /** False when the point is outside the picture. */
+  readonly inside: boolean;
+}
+/** What the renderer does now. A copy that does not change later. */
+export interface RendererStats {
+  readonly quality: Level;
+  readonly width: number;
+  readonly height: number;
+  /** Bytes of memory that the WebAssembly module holds. */
+  readonly memory: number;
+  readonly scene: Structs['StageStats'];
+  readonly lights: Structs['LightStats'] | null;
+  readonly shadows: Structs['ShadowStats'] | null;
+  readonly bodyShade: Structs['BodyShadeStats'] | null;
+  readonly temporal: Structs['TemporalState'] | null;
+  readonly reflections: Structs['ReflectionState'] | null;
+  readonly lightPoints: Structs['LightPointState'] | null;
+  readonly output: Structs['OutputState'] | null;
+  /** The last measured brightness, with automatic exposure. */
+  readonly exposure: Structs['ExposureReading'] | null;
+  readonly storage: Structs['RasterStorage'] | null;
+  readonly textures: Structs['TextureStats'] | null;
+  /** The indirect light that draws, which can be a simpler one than you asked for. */
+  readonly indirectLight: { readonly technique: string; readonly limited: boolean; readonly bytes: number };
+  /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
+  readonly scatter: 'none' | 'edge' | 'blur';
+}
+/** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
+export interface MeshInput {
+  readonly name?: string;
+  /** Three numbers a vertex, in metres. */
+  readonly positions: Float32Array | readonly number[];
+  /** Three corners a triangle. Without them every three vertices are one. */
+  readonly indices?: Uint32Array | Uint16Array | readonly number[];
+  /** Three numbers a vertex. Worked out from the triangles by default. */
+  readonly normals?: Float32Array | readonly number[];
+  /** Two numbers a vertex. */
+  readonly uvs?: Float32Array | readonly number[];
+  /** Four numbers a vertex, linear RGBA. */
+  readonly colours?: Float32Array | readonly number[];
+  readonly material?: Input<Material>;
+}
+/** Sizes of the shapes that {@link Renderer.createShape} makes, in metres. */
+export interface Shapes {
+  box: { readonly size?: Vec3 };
+  plane: { readonly width?: number; readonly height?: number; readonly segments?: number };
+  sphere: { readonly radius?: number; readonly segments?: number };
+  cylinder: { readonly top?: number; readonly bottom?: number; readonly height?: number; readonly segments?: number };
+  cone: { readonly radius?: number; readonly height?: number; readonly segments?: number };
+  capsule: { readonly radius?: number; readonly length?: number; readonly segments?: number };
+  torus: { readonly radius?: number; readonly tube?: number; readonly segments?: number };
+  ring: { readonly inner?: number; readonly outer?: number; readonly segments?: number };
+  circle: { readonly radius?: number; readonly segments?: number };
+  tetrahedron: { readonly radius?: number; readonly detail?: number };
+  octahedron: { readonly radius?: number; readonly detail?: number };
+  icosahedron: { readonly radius?: number; readonly detail?: number };
+  dodecahedron: { readonly radius?: number; readonly detail?: number };
+}
+const shapes: { readonly [K in keyof Shapes]: readonly (readonly [field: string, fallback: number])[] } = {
+  box: [], plane: [['width', 1], ['height', 1]], sphere: [['radius', 0.5]], cylinder: [['top', 0.5], ['bottom', 0.5], ['height', 1]],
+  cone: [['radius', 0.5], ['height', 1]], capsule: [['radius', 0.5], ['length', 1]], torus: [['radius', 0.5], ['tube', 0.2]],
+  ring: [['inner', 0.25], ['outer', 0.5]], circle: [['radius', 0.5]],
+  tetrahedron: [['radius', 0.5]], octahedron: [['radius', 0.5]], icosahedron: [['radius', 0.5]], dodecahedron: [['radius', 0.5]],
+};
+/** How {@link Renderer.load} reads a file. */
+export interface LoadOptions {
+  /** A name for messages and `model.name`. The file name by default. */
+  readonly name?: string;
+  readonly signal?: AbortSignal;
+}
+/** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
+export interface SunShadows {
+  /** Metres from the camera to the last shadow. */
+  readonly distance?: number;
+  /** One to four steps of detail. */
+  readonly cascades?: number;
+}
+
+const owners = new WeakMap<HTMLCanvasElement, { ending: boolean; done: Promise<void> }>();
+const wait = (milliseconds: number): Promise<void> => new Promise((go) => setTimeout(go, milliseconds));
+const floats = (value: Float32Array | readonly number[] | undefined, name: string, size: number, count?: number): Float32Array | null => {
+  if (value === undefined) return null;
+  const out = value instanceof Float32Array ? value : Float32Array.from(value);
+  if (out.length % size || (count !== undefined && out.length !== count * size)) fail('option', `${name} takes ${size} numbers for each vertex`);
+  return out;
+};
+
+/** Draws one scene into one canvas. Make it with {@link createRenderer}. */
+export class Renderer {
+  readonly canvas: HTMLCanvasElement;
+  readonly camera = new Camera();
+  /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
+  readonly lighting: Lighting;
+  /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
+  readonly effects: Effects;
+  /** How a view is sampled over time. */
+  readonly view: ViewSettings;
+  /** HDR output and the brightness of white. */
+  readonly output: Output;
+  /** How lamps are sorted for drawing. */
+  readonly lightGrid: LightGrid;
+  /** The soft shade around characters. It draws when `bodyShadeDistance` is above 0. */
+  readonly bodyShade: BodyShade;
+  /** What {@link checkSupport} found for this device. */
+  readonly support: Support;
+  /** The graphics device, for example to share it with your own WebGPU code. */
+  readonly device: Device;
+  /** Settles when the first frame can be drawn. `start` waits for it by itself. */
+  readonly ready: Promise<void>;
+  /** @internal */
+  readonly _inside: {
+    readonly native: Native; readonly moved: SceneObject[]; readonly touch: () => void;
+    remove(id: number): void; unload(model: Model, id: number): void;
+  };
+
+  readonly #native: Native;
+  readonly #quality: Quality;
+  readonly #objects = new Map<number, SceneObject>();
+  readonly #lights: Lights;
+  readonly #onError: (error: RaySynapseError) => void;
+  readonly #limit: number;
+  readonly #base: string | URL | undefined;
+  readonly #ending: { ending: boolean; done: Promise<void> };
+  readonly #refused = new Set<string>();
+  readonly #reported = new Set<string>();
+  readonly #penumbra: number;
+  #level: Level;
+  #auto: ReturnType<typeof tuner> | null;
+  #sun: SunShadows = {};
+  #shadeDistance = 0;
+  #disposed = false;
+  #lost: RaySynapseError | null = null;
+  #touched = true;
+  #preparing = false;
+  #rebuild = false;
+  #jobs: (() => void)[] = [];
+  #watch: ResizeObserver | null = null;
+  #frame = 0;
+  #last = 0;
+  #callback: ((seconds: number, time: number) => void) | null = null;
+  #time = 0;
+  #width = 16;
+  #height = 16;
+  #centre: Vector3Tuple | null = null;
+
+  private constructor(options: RendererOptions, started: Started, native: Native, ending: { ending: boolean; done: Promise<void> }) {
+    const touch = (): void => { this.#touched = true; };
+    this.canvas = options.canvas;
+    this.device = started.device as Device;
+    this.support = started.support;
+    this.#native = native;
+    this.#ending = ending;
+    this.#base = options.assetBase;
+    this.#limit = started.device.limits.maxTextureDimension2D;
+    this.#onError = options.onError ?? ((error) => console.error(error));
+    this._inside = {
+      native, moved: [], touch,
+      remove: (id) => { native.run('remove', id); this.#objects.delete(id); },
+      unload: (model, id) => {
+        native.run('unload', id);
+        for (const [key, object] of this.#objects) if (object.model === model) this.#objects.delete(key);
+      },
+    };
+    const root = <K extends keyof Structs>(struct: K, name: string): Structs[K] => {
+      const at = native.run('root', name);
+      return makeView(native, struct, () => (this.#disposed ? fail('disposed', 'This renderer was disposed. Make a new one with createRenderer') : at), name, touch);
+    };
+    this.#quality = root('Quality', 'quality');
+    this.effects = root('Effects', 'effects');
+    this.lighting = root('Lighting', 'lighting');
+    this.view = root('ViewSettings', 'view');
+    this.output = root('Output', 'output');
+    this.lightGrid = root('LightGrid', 'lightGrid');
+    this.bodyShade = root('BodyShade', 'bodyShade');
+    this.#lights = new Lights(this);
+    this.#penumbra = this.effects.penumbra;
+    const asked = options.quality ?? 'auto';
+    this.#level = asked === 'auto' ? started.support.quality : asked;
+    this.#auto = asked === 'auto' ? tuner(this.#level) : null;
+    if (options.budget) {
+      assign(makeView(native, 'Budget', () => native.run('root', 'budget'), 'budget'), options.budget);
+      native.run('useBudget');
+    }
+    assign(this.#quality, reserved);
+    assign(this.#quality, options.pipeline);
+    assign(this.lighting, daylight);
+    assign(this.lighting, options.lighting);
+    assign(this.effects, look);
+    for (const [path, value] of effectsOf(this.#level, this.#penumbra)) this.#setEffect(path, value);
+    if (options.effects) {
+      const { finish, ...rest } = options.effects;
+      assign(this.effects, rest);
+      if (finish) assign(this.effects.finish, finish); // Keep the look for fields that are not given.
+    }
+    let settle!: () => void, broke!: (error: unknown) => void;
+    this.ready = new Promise<void>((done, failed) => { [settle, broke] = [done, failed]; });
+    this.ready.catch(() => {});
+    this.#first = { settle, broke };
+    void started.device.lost.then((info) => {
+      if (this.#disposed) return;
+      this.#lost = new RaySynapseError('device-lost', `The browser took the graphics device away${info.message ? `: ${info.message.replace(/\.+$/, '')}` : ''}. Dispose this renderer and make a new one`);
+      this.stop();
+      this.#first.broke(this.#lost);
+      this.#onError(this.#lost);
+    });
+    started.device.addEventListener('uncapturederror', (event) => this.#report(new RaySynapseError('internal', `The graphics device refused a command: ${event.error.message}`)));
+  }
+  #first: { settle: () => void; broke: (error: unknown) => void };
+
+  /** @internal */
+  static async _create(options: RendererOptions): Promise<Renderer> {
+    const { canvas, signal, assetBase } = options;
+    if (typeof document === 'undefined') fail('unsupported', 'RaySynapse draws in a browser. Call createRenderer from code that runs in the page, not on the server');
+    if (!(canvas instanceof HTMLCanvasElement)) fail('option', 'createRenderer needs { canvas } with a <canvas> element of the page');
+    const known: Record<keyof RendererOptions, true> = { canvas: true, quality: true, sky: true, skyOptions: true, effects: true, lighting: true, budget: true, pipeline: true, animation: true, resize: true, assetBase: true, signal: true, onError: true };
+    for (const key of Object.keys(options)) if (!Object.hasOwn(known, key)) fail('option', `createRenderer has no option ${key}. It takes ${Object.keys(known).join(', ')}`);
+    for (const [name, allowed] of [['quality', ['auto', 'low', 'medium', 'high']], ['animation', ['gpu', 'cpu']], ['resize', ['auto', 'manual']]] as const)
+      if (options[name] !== undefined && !(allowed as readonly string[]).includes(options[name]!)) fail('option', `${name} takes ${allowed.map((v) => `'${v}'`).join(', ')}, not '${options[name]}'`);
+    signal?.throwIfAborted();
+
+    // A canvas has one renderer at a time. One that is on its way out finishes first.
+    const before = owners.get(canvas);
+    if (before && !before.ending) fail('option', 'This canvas already has a renderer. Dispose it first, or use another canvas');
+    let finished!: () => void;
+    const ending = { ending: false, done: new Promise<void>((done) => { finished = done; }) };
+    owners.set(canvas, ending);
+    const abort = (): void => { ending.ending = true; };
+    signal?.addEventListener('abort', abort, { once: true });
+    let started: Started | null = null, native: Native | null = null, renderer: Renderer | null = null;
+    try {
+      await before?.done;
+      signal?.throwIfAborted();
+      started = await takeDevice();
+      signal?.throwIfAborted();
+      preload(assetBase);
+      native = await Native.create(started.device, canvas, options.animation !== 'cpu', assetBase);
+      signal?.throwIfAborted();
+      renderer = new Renderer(options, started, native, ending);
+      renderer.#finished = finished;
+      await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, signal);
+      await native.shaders(groupsFor(renderer.#quality));
+      signal?.throwIfAborted();
+      if (options.resize !== 'manual') renderer.#follow();
+      else renderer.resize(canvas.width, canvas.height);
+      native.run('prepare', '#raysynapse', renderer.#width, renderer.#height, false);
+      signal?.removeEventListener('abort', abort);
+      signal?.addEventListener('abort', () => void renderer!.dispose(), { once: true });
+      void renderer.#prepareFirst();
+      return renderer;
+    } catch (error) {
+      ending.ending = true;
+      if (renderer) await renderer.dispose();
+      else {
+        native?.delete();
+        started?.device.destroy();
+        finished();
+      }
+      if (owners.get(canvas) === ending) owners.delete(canvas);
+      throw error;
+    }
+  }
+  #finished: () => void = () => {};
+
+  // ---- Content ----
+
+  /**
+   * Load a model from its address or bytes: a glTF file (`.glb`, or `.gltf` with the files beside it),
+   * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
+   */
+  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, signal }: LoadOptions = {}): Promise<Model> {
+    this.#alive();
+    signal?.throwIfAborted();
+    const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
+    const title = name ?? (address ? decodeURIComponent(address.split(/[?#]/)[0]!.split('/').at(-1)!) || address : source instanceof Blob && 'name' in source ? String(source.name) : 'model');
+    let bytes: Uint8Array, notes: readonly string[] = [];
+    if (address) bytes = new Uint8Array(await (await download(address, signal ? { signal } : {})).arrayBuffer());
+    else bytes = source instanceof Uint8Array ? source : new Uint8Array(source instanceof Blob ? await source.arrayBuffer() : (source as ArrayBuffer));
+    const magic = String.fromCharCode(...bytes.subarray(0, 4));
+    if (magic === 'glTF' || /^\s*\{/.test(magic)) {
+      const { importModel } = await import('./importer.js');
+      ({ bytes, notes } = await importModel(bytes, title, address, this.#base, signal));
+    } else if (/^\s*</.test(magic)) fail('asset', `${title} is a web page, not a model. The address may be wrong: the server answered with HTML`);
+    signal?.throwIfAborted();
+    this.#alive();
+    const id = this.#native.lend([bytes], (at) => this.#native.attempt('asset', 'load', at!, bytes.length, title));
+    this.#touched = true;
+    return new Model(this, id, title, notes);
+  }
+  /** Make a model from your own vertices. */
+  createMesh(input: MeshInput): Model {
+    this.#alive();
+    const name = input.name ?? 'mesh', positions = floats(input.positions, 'positions', 3)!, count = positions.length / 3;
+    const indices = input.indices === undefined ? null : input.indices instanceof Uint32Array ? input.indices : Uint32Array.from(input.indices);
+    this.#draft(input.material);
+    const id = this.#native.lend([positions, floats(input.normals, 'normals', 3, count), floats(input.uvs, 'uvs', 2, count), floats(input.colours, 'colours', 4, count), indices],
+      (p, n, u, c, i) => this.#native.run('createMesh', name, count, p!, n!, u!, c!, indices?.length ?? 0, i!));
+    this.#touched = true;
+    return new Model(this, id, name);
+  }
+  /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
+  createShape<K extends keyof Shapes>(shape: K, options: Shapes[K] & { readonly name?: string; readonly material?: Input<Material> } = {}): Model {
+    this.#alive();
+    const fields = Object.hasOwn(shapes, shape) ? shapes[shape] : fail('option', `No shape is called ${shape}. Use ${Object.keys(shapes).join(', ')}`);
+    const given = options as Record<string, unknown>, allowed = [...fields.map(([field]) => field), ...(shape === 'box' ? ['size'] : /hedron$/.test(shape) ? ['detail'] : ['segments']), 'name', 'material'];
+    for (const key of Object.keys(given)) if (!allowed.includes(key)) fail('option', `A ${shape} has no setting ${key}. It takes ${allowed.join(', ')}`);
+    const number = (field: string, fallback: number): number => {
+      const value = given[field] ?? fallback;
+      return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fail('option', `The ${field} of a ${shape} takes a number from 0, not ${String(value)}`);
+    };
+    const [a = 0, b = 0, c = 0] = shape === 'box' ? components(given['size'] ?? [1, 1, 1], 3, 'The size of a box') : fields.map(([field, fallback]) => number(field, fallback));
+    this.#draft(options.material);
+    const id = this.#native.run('createShape', shape, options.name ?? shape, a, b, c, Math.floor(number(/hedron$/.test(shape) ? 'detail' : 'segments', 0)));
+    this.#touched = true;
+    return new Model(this, id, options.name ?? shape);
+  }
+  /** Put a copy of a model in the scene. */
+  spawn(model: Model, options: SpawnOptions = {}): SceneObject {
+    this.#alive();
+    if (!(model instanceof Model) || !model._belongs(this)) fail('option', 'spawn takes a model that this renderer loaded');
+    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'opacity', 'visible', 'play'];
+    for (const key of Object.keys(options)) if (!allowed.includes(key)) fail('option', `spawn has no option ${key}. It takes ${allowed.join(', ')}`);
+    const id = this.#native.run('spawn', model._id), object = new SceneObject(this, model, id);
+    this.#objects.set(id, object);
+    try {
+      const { play, ...rest } = options;
+      Object.assign(object, rest);
+      if (play !== undefined) object.play(play, { fade: 0 });
+    } catch (error) {
+      object.remove();
+      throw error;
+    }
+    return object;
+  }
+  /** Every copy in the scene now. */
+  get objects(): readonly SceneObject[] { return [...this.#objects.values()]; }
+  /** Add a lamp. Change its fields later to move it. */
+  addLight(settings: Input<LightSettings>): Light {
+    this.#alive();
+    return this.#lights.add((light) => assign(light, settings));
+  }
+  /** Change the sky and the light it gives. The old one stays until the new one is ready. */
+  async setSky(sky: SkySource, options: SkyOptions = {}): Promise<void> {
+    this.#alive();
+    await applySky(this.#native, sky, options);
+    await this.#remake();
+  }
+  /** Flat, bright surfaces that light the room around them. An empty list switches them off. */
+  async setIndirectSurfaces(surfaces: readonly Input<IndirectSurface>[]): Promise<void> {
+    this.#alive();
+    this.#list('IndirectSurface', 'surfacesAt', surfaces);
+    if (!surfaces.length || this.#quality.indirectSurfaces) return;
+    this.#quality.indirectSurfaces = true;
+    await this.#remake();
+  }
+  /** Glossy flat surfaces that show a sharp mirror image, such as a wet floor. */
+  async setReflectionPlanes(planes: readonly Input<ReflectionPlane>[]): Promise<void> {
+    this.#alive();
+    this.#list('ReflectionPlane', 'planesAt', planes);
+    if (planes.length) this.#quality.screenReflections = true;
+    await this.#remake();
+  }
+  /** Make room for this much geometry now, so that later loads do not pause the game. */
+  reserve({ vertexBytes = 0, draws = 0 }: { vertexBytes?: number; draws?: number }): void { this.#alive(); this.#native.run('reserve', vertexBytes, draws); }
+
+  // ---- Quality ----
+
+  /** The level that draws now. */
+  get quality(): Level { return this.#level; }
+  /** Change the level while the game runs. `'auto'` starts from the level for this device again. */
+  setQuality(level: Level | 'auto'): void {
+    this.#alive();
+    if (level !== 'auto' && !Object.hasOwn(levels, level)) fail('option', `setQuality takes 'auto', 'low', 'medium' or 'high', not '${String(level)}'`);
+    const next = level === 'auto' ? this.support.quality : level;
+    this.#auto = level === 'auto' ? tuner(next) : null;
+    this.#useLevel(next);
+  }
+  /** Change how far sun shadows reach. A field that is left out follows the quality level. */
+  setSunShadows(settings: SunShadows): void {
+    const { distance, cascades } = settings;
+    if (distance !== undefined && !(distance > 0 && Number.isFinite(distance))) fail('option', 'The distance of sun shadows takes metres above 0');
+    if (cascades !== undefined && !(Number.isInteger(cascades) && cascades >= 1 && cascades <= 4)) fail('option', 'cascades takes a whole number from 1 to 4');
+    this.#sun = { ...settings };
+    if (this.#started) this.#select();
+  }
+  /** Metres from the camera within which characters shade the ground and each other softly. 0 switches it off. */
+  get bodyShadeDistance(): number { return this.#shadeDistance; }
+  set bodyShadeDistance(value: number) {
+    if (!(value >= 0 && Number.isFinite(value))) fail('option', 'bodyShadeDistance takes metres from 0');
+    this.#native.run('setShadeDistance', value);
+    this.#shadeDistance = value;
+  }
+  /** Copies smaller than this many pixels on the screen use a simpler shape. 0 always draws the full one. */
+  get detail(): number { return this.#native.run('detail'); }
+  set detail(pixels: number) { this.#native.run('setDetail', pixels >= 0 ? pixels : fail('option', 'detail takes pixels from 0')); }
+
+  // ---- Frames ----
+
+  /**
+   * Call `frame` before every picture and draw it. `seconds` is the time since the last one, at
+   * most 0.1, and `time` is the sum of them. The first frame waits for {@link ready}.
+   */
+  start(frame: (seconds: number, time: number) => void = () => {}): void {
+    this.#alive();
+    this.#callback = frame;
+    if (this.#frame) return;
+    this.#last = 0;
+    this.#frame = requestAnimationFrame(this.#step);
+  }
+  /** Stop calling the function given to {@link start}. The last picture stays. */
+  stop(): void {
+    cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    this.#callback = null;
+  }
+  readonly #step = (now: number): void => {
+    this.#frame = requestAnimationFrame(this.#step);
+    if (!this.#started) return;
+    const passed = this.#last ? now - this.#last : 0, seconds = Math.min(0.1, passed / 1000);
+    this.#last = now;
+    const slower = passed > 0 && !this.#preparing ? this.#auto?.frame(passed) : null;
+    if (slower) this.#useLevel(slower.preset);
+    this.#time += seconds;
+    this.#callback?.(seconds, this.#time);
+    if (!this.#frame || this.#disposed) return; // The callback stopped or disposed it.
+    try {
+      this.render(seconds);
+    } catch (error) {
+      if (!(error instanceof RaySynapseError)) throw error;
+      this.#report(error); // The last good picture stays, and the next frame tries again.
+    }
+  };
+  /** Advance animations by `seconds` and draw one frame. Only for a loop of your own instead of {@link start}. */
+  render(seconds = 0): void {
+    this.#alive();
+    if (!(seconds >= 0 && Number.isFinite(seconds))) fail('option', `render takes seconds from 0, not ${String(seconds)}`);
+    if (!this.#started) fail('option', 'The first frame is not ready. Await renderer.ready before render, or use renderer.start');
+    const native = this.#native;
+    for (const job of this.#jobs.splice(0)) job();
+    this.#flush();
+    const pose = native.run('advance', seconds);
+    if (pose) this.#report(new RaySynapseError('asset', pose));
+    const cut = this.camera._write(native, this.#width / this.#height);
+    this.#centreShadows();
+    if (this.#touched) this.#provide();
+    native.run('draw', this.#width, this.#height, cut);
+  }
+  /** Set the size of the picture in pixels. Only with `resize: 'manual'`. */
+  resize(width: number, height: number): void {
+    this.#alive();
+    if (![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= this.#limit)) fail('option', `resize takes whole pixels from 1 to ${this.#limit}, not ${width} x ${height}`);
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    this.#width = width;
+    this.#height = height;
+  }
+  /** Forget earlier frames after a change that should not blend in. For a camera jump use `camera.cut()`. */
+  resetHistory(): void { this.#alive(); if (this.#started) this.#native.run('resetHistory'); }
+
+  // ---- Questions ----
+
+  /** The nearest thing under the pointer, or null. Takes a mouse or pointer event. */
+  pick(event: { readonly clientX: number; readonly clientY: number }): Hit | null {
+    this.#alive();
+    const box = this.canvas.getBoundingClientRect(), u = (event.clientX - box.left) / box.width, v = (event.clientY - box.top) / box.height;
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null;
+    this.#flush();
+    this.camera._write(this.#native, this.#width / this.#height) && this.camera.cut();
+    return this.#hit(this.#native.run('pick', u, v));
+  }
+  /** The nearest thing along a line, or null. */
+  raycast(origin: Vec3, direction: Vec3, reach = 1000): Hit | null {
+    this.#alive();
+    const [x, y, z] = components(origin, 3, 'The origin of a ray') as [number, number, number], way = components(direction, 3, 'The direction of a ray'), length = Math.hypot(...way);
+    if (!(length > 0) || !(reach > 0)) fail('option', 'A ray takes a direction that is not zero and a reach above 0');
+    this.#flush();
+    return this.#hit(this.#native.run('cast', x, y, z, way[0]! / length, way[1]! / length, way[2]! / length, reach));
+  }
+  /** Where a point of the scene is on the page, or null when it is behind the camera. */
+  project(point: Vec3): Projected | null {
+    this.#alive();
+    const [x, y, z] = components(point, 3, 'project') as [number, number, number];
+    if (this.camera._write(this.#native, this.#width / this.#height)) this.camera.cut();
+    const at = this.#native.run('project', x, y, z) >> 2;
+    if (!at) return null;
+    const [u, v, depth, inside] = this.#native.memory.HEAPF32.subarray(at, at + 4) as unknown as [number, number, number, number];
+    return Object.freeze({ x: u * this.canvas.clientWidth, y: v * this.canvas.clientHeight, depth, inside: inside === 1 });
+  }
+  get stats(): RendererStats {
+    this.#alive();
+    const native = this.#native;
+    const state = <K extends keyof Structs>(struct: K, name: string): Structs[K] | null => {
+      const at = this.#started || name === 'stage' ? native.run('state', name) : 0;
+      return at ? snapshot(native, struct, at) : null;
+    };
+    return Object.freeze({
+      quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
+      scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
+      temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
+      output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
+      scatter: native.run('scatterMode') as RendererStats['scatter'],
+    });
+  }
+
+  // ---- End ----
+
+  get disposed(): boolean { return this.#disposed; }
+  /** Stop drawing and free the memory and the graphics device. The canvas can have a new renderer afterwards. */
+  dispose(): Promise<void> {
+    if (this.#disposed) return this.#ending.done;
+    this.stop();
+    this.#disposed = true;
+    this.#ending.ending = true;
+    this.#watch?.disconnect();
+    this.#jobs = [];
+    this.#objects.clear();
+    this.#first.broke(new RaySynapseError('disposed', 'This renderer was disposed before its first frame'));
+    void (async () => {
+      // Frames on their way to the screen still read what is freed here.
+      if (!this.#lost) await Promise.race([(this.device as GPUDevice).queue.onSubmittedWorkDone().catch(() => {}), wait(1000)]);
+      this.#native.delete();
+      (this.device as GPUDevice).destroy();
+      if (owners.get(this.canvas) === this.#ending) owners.delete(this.canvas);
+      this.#finished();
+    })();
+    return this.#ending.done;
+  }
+
+  // ---- Inside ----
+
+  #started = false;
+  #alive(): void {
+    if (this.#disposed) fail('disposed', 'This renderer was disposed. Make a new one with createRenderer');
+    if (this.#lost) throw this.#lost;
+  }
+  /** Tell the page once about each problem that no call can throw. */
+  #report(error: RaySynapseError): void {
+    if (this.#disposed || this.#reported.has(error.message)) return;
+    if (this.#reported.size > 100) this.#reported.clear();
+    this.#reported.add(error.message);
+    this.#onError(error);
+  }
+  #draft(material: Input<Material> | undefined): void {
+    this.#native.run('clearDraft', 'surface');
+    if (material) assign(makeView(this.#native, 'Material', () => this.#native.run('root', 'draft'), 'material'), material);
+  }
+  #list(struct: 'IndirectSurface' | 'ReflectionPlane', place: 'surfacesAt' | 'planesAt', items: readonly object[]): void {
+    const native = this.#native, { size } = native.layout.get(struct)!, base = native.run(place, items.length);
+    items.forEach((item, i) => assign(makeView(native, struct, () => base + i * size, `${struct}[${i}]`), item));
+  }
+  #flush(): void {
+    const { moved } = this._inside, native = this.#native, alive = moved.filter((object) => object.alive);
+    moved.length = 0;
+    if (!alive.length) return;
+    const base = native.run('moves', alive.length), { HEAPF32, HEAPU32, HEAPF64 } = native.memory;
+    alive.forEach((object, i) => object._place(HEAPF32, HEAPU32, HEAPF64, base + i * 56));
+    native.run('applyMoves', alive.length);
+  }
+  #hit(at: number): Hit | null {
+    if (!at) return null;
+    const { HEAPF32: f, HEAPF64, HEAPU32 } = this.#native.memory, object = this.#objects.get(HEAPF64[at >> 3]!), i = at >> 2;
+    return object ? Object.freeze({ object, part: HEAPU32[i + 2]!, distance: f[i + 3]!, position: Object.freeze([f[i + 4]!, f[i + 5]!, f[i + 6]!] as const), normal: Object.freeze([f[i + 7]!, f[i + 8]!, f[i + 9]!] as const), uv: Object.freeze([f[i + 10]!, f[i + 11]!] as const) }) : null;
+  }
+  // The one sun map and the local fog follow the view until the game sets the centre itself.
+  #centreShadows(): void {
+    const now = this.effects.center;
+    if (this.#centre ? now.some((n, i) => n !== this.#centre![i]) : now.some((n) => n !== 0)) return;
+    const touched = this.#touched;
+    this.effects.center = this.camera._focus(this.effects.extent / 2);
+    this.#centre = this.effects.center;
+    this.#touched = touched;
+  }
+
+  #setEffect(path: string, value: unknown): void {
+    const [first, second] = path.split('.') as [string, string?], target = (second ? (this.effects as unknown as Record<string, unknown>)[first] : this.effects) as Record<string, unknown>;
+    target[second ?? first] = value;
+  }
+  #useLevel(next: Level): void {
+    // Leave alone what the game changed since the last level was set.
+    const old = effectsOf(this.#level, this.#penumbra);
+    effectsOf(next, this.#penumbra).forEach(([path, value], i) => {
+      const [first, second] = path.split('.') as [string, string?], group = this.effects as unknown as Record<string, unknown>;
+      const now = second ? (group[first] as Record<string, unknown>)[second] : group[first], before = old[i]![1];
+      if (now === before || (typeof now === 'number' && Math.fround(now) === Math.fround(before as number))) this.#setEffect(path, value);
+    });
+    this.#level = next;
+    if (this.#watch) this.#fit();
+    if (this.#started) this.#select();
+  }
+  #select(): void {
+    const preset = levels[this.#level], index = (name: string, value: string): number => enums[name]!.find((entry) => entry[0] === value)![1];
+    const cascades = preset.cascades ? Math.min(this.#sun.cascades ?? preset.cascades, Math.max(1, this.#quality.shadowPages)) : 0;
+    this.#native.run('select', cascades, cascades ? (this.#sun.distance ?? preset.sunDistance) : 0, preset.pageSize, index('TemporalScale', preset.scale), index('TemporalHistory', preset.history), preset.reflections);
+    this.#touched = true;
+  }
+
+  /** Follow the size of the canvas on the page. */
+  #follow(): void {
+    const { canvas } = this, box = canvas.getBoundingClientRect();
+    this.#fit();
+    // A canvas without a size in CSS grows with its own pixels. Hold the size it had.
+    const after = canvas.getBoundingClientRect();
+    if (box.width && (Math.abs(after.width - box.width) > 0.5 || Math.abs(after.height - box.height) > 0.5)) {
+      canvas.style.width = `${box.width}px`;
+      canvas.style.height = `${box.height}px`;
+    }
+    this.#watch = new ResizeObserver(() => { if (!this.#disposed && !this.#lost) this.#fit(); });
+    this.#watch.observe(canvas);
+  }
+  #fit(): void {
+    const { width, height } = this.canvas.getBoundingClientRect();
+    const size = renderSize({ width, height, ratio: globalThis.devicePixelRatio, tier: this.#level, limit: this.#limit });
+    if (size.width === this.#width && size.height === this.#height && this.canvas.width === size.width && this.canvas.height === size.height) return;
+    this.resize(size.width, size.height);
+    // Setting the size clears the canvas. Draw at once, so nobody sees it empty.
+    if (this.#started && this.#frame) this.#jobs.length || this.#redraw();
+  }
+  #redraw(): void {
+    try {
+      this.render(0);
+    } catch (error) {
+      if (error instanceof RaySynapseError) this.#report(error);
+      else throw error;
+    }
+  }
+
+  async #prepareFirst(): Promise<void> {
+    this.#preparing = true;
+    try {
+      while (this.#native.run('preparing')) {
+        await wait(8);
+        if (this.#disposed || this.#lost) return;
+      }
+      this.#native.run('adopt');
+      this.#started = true;
+      this.#select();
+      this.#first.settle();
+    } catch (error) {
+      this.#first.broke(error);
+      if (!this.#disposed) this.#onError(error as RaySynapseError);
+    } finally {
+      this.#preparing = false;
+    }
+  }
+  /** Names of the settings that the scene and the effects need and the pipeline did not reserve. */
+  #missing(): string[] {
+    const names = this.#native.run('missing', levels[this.#level].reflections && this.effects.reflections > 0);
+    return names.split(',').filter((name) => name && !this.#refused.has(name));
+  }
+  #provide(): void {
+    this.#touched = false;
+    if (this.#preparing || !this.#missing().length) return;
+    void this.#remake().catch((error: unknown) => { if (error instanceof RaySynapseError) this.#report(error); else throw error; });
+  }
+  /** Make another pipeline while this one keeps drawing, and change over between two frames. */
+  async #remake(): Promise<void> {
+    if (this.#preparing) {
+      this.#rebuild = true;
+      while (this.#preparing && !this.#disposed) await wait(8);
+      if (!this.#rebuild) return;
+    }
+    if (this.#disposed || this.#lost) return;
+    this.#preparing = true;
+    this.#rebuild = false;
+    const wanted = this.#missing(), quality = this.#quality as unknown as Record<string, unknown>, before = new Map(wanted.map((name) => [name, quality[name]]));
+    try {
+      for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : true;
+      await this.#native.shaders(groupsFor(this.#quality));
+      await this.#between(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false));
+      while (!this.#disposed && !this.#lost && this.#native.run('preparing')) await wait(8);
+      await this.#between(() => { this.#native.run('adopt'); this.#select(); });
+    } catch (error) {
+      if (this.#disposed) return;
+      this.#native.run('cancel');
+      for (const [name, value] of before) {
+        quality[name] = value;
+        this.#refused.add(name);
+      }
+      throw error;
+    } finally {
+      this.#preparing = false;
+      this.#touched = true;
+    }
+  }
+  /** Run a change right before the next picture, or now when nothing draws by itself. */
+  #between(change: () => void): Promise<void> {
+    if (this.#disposed || this.#lost) return Promise.reject(this.#lost ?? new RaySynapseError('disposed', 'This renderer was disposed'));
+    if (!this.#frame || document.hidden) {
+      change();
+      return Promise.resolve();
+    }
+    return new Promise((done, failed) => {
+      this.#jobs.push(() => {
+        try {
+          change();
+          done();
+        } catch (error) {
+          failed(error);
+        }
+      });
+    });
+  }
+}
+
+/**
+ * Make a renderer for a canvas. The promise settles when models can be loaded, and drawing starts
+ * a moment later: {@link Renderer.start} waits for it.
+ *
+ * ```ts
+ * const renderer = await createRenderer({ canvas });
+ * const robot = await renderer.load('/robot.glb');
+ * const hero = renderer.spawn(robot, { play: 'Walk' });
+ * renderer.start((seconds) => { hero.position.z += seconds; });
+ * ```
+ */
+export const createRenderer = (options: RendererOptions): Promise<Renderer> => Renderer._create(options);
