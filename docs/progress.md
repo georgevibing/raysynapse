@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Release alpha 8
+
+23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `013de99` | Result |
+| --- | --- |
+| `make check`, and the portable suite in the checkout and in the unpacked source archive | Pass |
+| `packaging/candidate.mjs` on Windows | All 15 steps pass, vcpkg and Conan, with the device module |
+| `make site` on Windows, lint, boundary and packaging tests | Pass. That site used a viewer built on Windows |
+| The packaged viewer in Chromium on a MacBook Air M5, and without WebGPU | Opens a dropped model. Explains itself before the download |
+| The npm file: installed, compiled and bundled on macOS, Linux and Windows | Pass. Linux and macOS build the same bytes |
+| The TypeScript example with that file in Chromium and Playwright WebKit on the MacBook, and in Chrome 159 on an RTX 4090 | Plays without an error. Without WebGPU it explains itself before the download |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails as before |
+| The six published files, downloaded again | Match `SHA256SUMS.txt` |
+
+**Kit-check.** All 17 modes ran in Chromium on the MacBook and on Direct3D 12 with the debug layer on an RTX 4090, without a message from that layer. `--lobes` ran in Chromium on the RTX 4090, against the references of Direct3D 12.
+
+- The parked checks of `--occlusion` and `--fog` and the shallow orthographic mirror of `--reflections` fail as before.
+- `--fog` in Chromium on the MacBook reports three failures more than its records and one above its record. Alpha 7 draws the same 294 pictures there, so the records are from another setup. The RTX 4090 is at its records.
+- `crossing-step` of `--reflections` misses its limit of 4 codes with 17.1 on both players. The reflection of a ball changes in a step when the ball leaves the picture. Nobody had written it down. Alpha 7 draws the same 308 pictures in Chromium.
+- The 2,389 pictures of `--occlusion` are the same as in alpha 7 too.
+
+**A viewer built on Windows has another hash.** Its shaders end their lines with two bytes, and the demo model differs. The 34 shaders are the same otherwise.
+
 ## Import USD scenes
 
 23 December 2026 · adoption P0.1 · USDZ, USDA and USDC · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
