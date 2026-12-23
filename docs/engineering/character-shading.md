@@ -1,0 +1,92 @@
+# Character and car shading plan
+
+23 December 2026 · [Roadmap row 5](../roadmap.md#one-build-a-shared-baseline-more-on-capable-hardware) · rendering P4.2 · [Release gate](../qualification.md)
+
+This page fixes what "done" means for skin, hair, eyes and clear coat. It was written before the first change. Results go in the [test log](../progress.md). A limit here never moves to fit a result.
+
+## Where we start
+
+| Surface | Today | What a game has to write itself |
+|---|---|---|
+| Clear coat | One strength per material. Its roughness follows the base and it shares the base normal. The importer lists `KHR_materials_clearcoat` and does not draw it | Everything else |
+| Skin | The stock surface | A tint on the finished light. A game shader gets the light as one sum, so it cannot blur the diffuse part, or tell one lamp from another |
+| Hair | The stock surface or brushed metal | The direction of the strand, both highlights and the light from behind |
+| Eyes | The stock surface | The depth of the iris behind the cornea |
+| All lobed surfaces | No ambient occlusion | Nothing it can do |
+
+## Done means
+
+All of this holds on Direct3D 12 and in a WebGPU browser, from one build and one set of material settings.
+
+### 1. A game can use it without a shader
+
+- Skin, hair, eyes and clear coat are fields of `Material::lobes`. A default material draws the same bytes as before.
+- A GLB with `KHR_materials_clearcoat`, its three textures included, draws its coat. What glTF has no standard for can be set in code and in the material library.
+- One face can use skin, eyes and hair beside a coated car in the same frame. The four share one camera path, so sheen, coat and occlusion combine with them.
+- They work with GPU skinning, sun cascades, lamp shadows, probes and an environment, fog, reflections, bloom, HDR output, one and four samples and the rebuilt picture at native size and 67%. Any pair that is refused throws and names both settings.
+- Wrong values are refused with the name of the material and the field. The last good frame stays.
+
+### 2. It is at least as good as what ships
+
+Unreal Engine 5.9 is the shipped reference. It runs on the same machine with its own skin, hair, eye and clear coat models. Blender Cycles is the ground truth. All three draw the same meshes, textures, lights and camera.
+
+| Surface | Measured on | Limit |
+|---|---|---|
+| Skin | A shadow edge on a slab, a lit sphere and a head, against Cycles | Error no larger than Unreal's on each. The blur neither adds nor loses more than 2% of the light. No light crosses from one object to another behind it |
+| Thin skin | An ear lit from behind | Error no larger than Unreal's. No glow without a light behind it |
+| Hair | A lit cylinder of strands from the side, the front and behind, against Cycles | Error no larger than Unreal's. The two highlights sit within 2° of the reference |
+| Eyes | The edge of the iris at seven view angles, against a traced cornea | Within one pixel at 1080p. Error on the whole eye no larger than Unreal's |
+| Clear coat | Spheres of every base and coat roughness and a car panel with flakes, against Cycles | Error no larger than Unreal's. A white coated sphere in white light returns at most 1.02 |
+| All four | CPU copies of the shader math in double precision | Within 3 of 255 on both backends |
+
+If the reference cannot draw a row, the row says so and uses the best published result.
+
+### 3. It holds in motion
+
+A camera orbit, a turning head and a light that circles both, for 120 frames each. Compare with Unreal on the same frames. No trail, crawl or flicker that the reference does not show as strongly. Hair keeps its coverage when the camera backs away.
+
+### 4. It fits a frame
+
+| Check | Limit |
+|---|---|
+| Skin blur with a face that fills a 1080p view, RTX 4090 | No more GPU time than Unreal's on the same view |
+| A frame without skin | No extra pass, image or measurable time |
+| Medium in the starter with one character, MacBook Air M5 | 60 frames a second, as before the change |
+
+The owner runs the MacBook Air. Until then that row is open and the guides say so.
+
+### 5. Weaker settings still get a finished picture
+
+Low, and any device that cannot hold the extra images, draws the same materials without the screen-space blur. The skin then softens its shadow edge in the camera program. The game does not change a setting. `Pipeline` reports which technique drew, and tools can read it.
+
+### 6. Others can check it
+
+- A public example shows a face and a car body in changing light. It uses the stock path, no shader of its own, and content whose licence allows it to be published.
+- A second game with unrelated content uses the same settings.
+- Each surface has a guide with cost, limits and errors, a row in the feature matrix, a recipe and tests. The glTF support table is current.
+- `make check`, `pnpm lint`, the site tests and the GPU checks pass on both backends. Every new check has a control that fails.
+- An independent review of real footage beside Unreal finds nothing a player would notice. The owner has the last word.
+
+## Not part of this gap
+
+- **Simulated strands.** Hair here means cards and thin meshes, which most shipped games use. Grooms made of curves need their own geometry path.
+- **Facial expressions on GPU-skinned heads.** That is roadmap row 7.
+- **Ray-traced translucency.** The roadmap names it as the enhanced tier. It lands only if it beats the shared technique on the ear in the same scene. If it does not, the row records that result.
+
+## Order of work
+
+Each stage lands on `main` by itself, with its fallback, tests and guide.
+
+| Stage | Delivers | State |
+|---|---|---|
+| 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | Started |
+| 2 | Skin with a screen-space blur, two highlights and light through thin parts | Planned |
+| 3 | Eyes with a refracting cornea | Planned |
+| 4 | Hair with strand highlights and light from behind | Planned |
+| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Planned |
+
+## How it is built
+
+- **One camera path.** The four surfaces extend the lobed camera program. A tag in the material picks the model, so an unused model costs a branch and no program change.
+- **The blur adds a difference.** Skin draws complete in the camera pass. A second image keeps its diffuse light apart. The blur then adds only what scattering changes, before glass copies the scene. Without the blur the picture is still whole.
+- **The binding limit.** WebGPU allows a stage 16 sampled textures and the lobed program already uses up to 16 with independent maps. New maps are packed into images that are bound today, never added beside them.

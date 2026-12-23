@@ -141,6 +141,7 @@ const sources = [
   ["Engineering record", "", "progress", "Test log", "docs/progress.md", "Every measured result, newest first."],
   ["Engineering record", "", "measurements", "Feature measurements", "docs/engineering/measurements.md", ""],
   ["Engineering record", "", "how-it-works", "How the features work", "docs/engineering/how-it-works.md", "The technique behind each feature guide."],
+  ["Engineering record", "", "character-shading", "Character and car shading plan", "docs/engineering/character-shading.md", ""],
   ["Engineering record", "", "phase-review", "Phase 1 and 2 review", "docs/engineering/phase-review.md", ""],
   ["Engineering record", "", "temporal-quality", "Temporal detail and memory budgets", "docs/engineering/temporal-quality.md", ""],
   ["Engineering record", "", "temporal-plan", "Temporal reconstruction plan", "docs/engineering/temporal-plan.md", ""],
