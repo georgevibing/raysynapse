@@ -2,6 +2,25 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Release alpha 6
+
+23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · [Release checklist](releases.md#maintain-a-release)
+
+| Check on the release commit `0a1b02e` | Result |
+| --- | --- |
+| Portable suite, in the checkout and in the unpacked source archive | 67 of 67 and 65 of 65 pass |
+| `packaging/candidate.mjs` on Windows | 15 of 15 steps, vcpkg and Conan, with the device module |
+| Site, lint, boundary and packaging tests | Pass |
+| The packaged viewer in Chrome on an RTX 4090, and without WebGPU | Opens a dropped model. Explains itself before the download |
+| CI on the branch and on the tag | Pass. The parked software WebGPU job fails as before |
+| The five published files, downloaded again | Match `SHA256SUMS.txt` |
+
+Kit-check ran on `9f81718`. No renderer source changed between that commit and the release apart from the version. On Direct3D 12 with the debug layer every mode passes. In Chrome the parked checks of `--occlusion` and `--fog` and the shallow orthographic mirror of `--reflections` fail as they did on `5431a6a`. Only the two layered terrain frames in `--terrain` and the 14 ground frames in `--lobes` changed on purpose. One probe frame in `--options` differs in three pixels, and probe frames differ between two runs of one build.
+
+**The first candidate failed in CI.** The level importer took its texture formats from a file that needs `pngjs`, so a checkout without `node_modules` could not make a game. Local runs missed it because their packages were installed. The formats moved to a file of their own, and the test that keeps the pack writers free of packages now covers the level importer.
+
+`make test` did not finish here in one run. The hardware recipe tests need about ten minutes on a GPU that other work shares, and the runner stops at ten. Run as a file of their own, all but one passed. The loading recipe missed its 16 frames in the browser while the site was compiling, and passed three times out of three once that was done.
+
 ## Put a picture behind the scene
 
 22 December 2026 · D3D12 and WebGPU camera pass · RTX 4090, Windows 11 · Chromium, WebGPU over Direct3D 12
