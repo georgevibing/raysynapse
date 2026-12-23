@@ -2217,7 +2217,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             lightPoints.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
                                detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, diffuseBegin / 4, unsigned(pointsBegin / 4),
-                                                  occlude),
+                                                  occlude, packet.shadeOffset),
                                atPoints);
         }
         pass(needColour ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,

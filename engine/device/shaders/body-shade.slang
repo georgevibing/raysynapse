@@ -3,12 +3,18 @@
 // frame.direction.w on, 0 for none. Layout and formulas: engine/render/body-shade.hpp.
 // A camera pipeline turns this off for frames without bodies, on Windows with a program of its own.
 // A branch that is never taken is not enough: the code behind it still takes registers from every pixel.
-#ifdef WEB
+#if defined(WEB) && !defined(LIGHT_POINTS)
 [[vk::constant_id(13)]] const bool bodyPass = true;
 #elif defined(BARE_CAMERA)
 static const bool bodyPass = false;
 #else
 static const bool bodyPass = true;
+#endif
+// Light points know the list from constants of their own.
+#ifdef LIGHT_POINTS
+#define SHADE_LIST occlusion.layout.w
+#else
+#define SHADE_LIST uint(frame.direction.w)
 #endif
 static uint shadeBodies[2]={0u,0u}; // Bodies near this pixel.
 static uint shadeRoot=0u;
@@ -21,7 +27,7 @@ float shadeAway(float3 a,float3 b,float3 p) {
 }
 bool gatherShade(float3 p) {
     if(!bodyPass) return false;
-    uint root=uint(frame.direction.w);
+    uint root=SHADE_LIST;
     shadeRoot=0u;
     [branch] if(root==0u) return false;
     // A map of the ground lists the bodies in reach of each square, for any eye.

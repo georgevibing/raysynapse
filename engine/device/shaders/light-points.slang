@@ -85,6 +85,12 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
 #endif
 
 #ifdef PROBES
+// The bodies of body-shade.slang lie in the same buffer.
+#define lightSet pointData
+static const float PI=3.14159265;
+float square(float t) { return t*t; }
+float4 localRecord(uint at) { return asfloat(uint4(pointData[at],pointData[at+1u],pointData[at+2u],pointData[at+3u])); }
+#include "body-shade.slang"
 #include "diffuse-grid.slang"
 [shader("compute")][numthreads(8,8,1)]
 void pointPass(uint3 group:SV_DispatchThreadID) {
@@ -92,7 +98,9 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     Place place;
     if(any(group.xy>=occlusion.layout.yz) || !placeAt(id,place)) return;
     FieldPoint point;
-    FieldLight light=fieldLight(uint(occlusion.depth.w),place.p+occlusion.eye.xyz,place.n,toEye(place.p),point);
+    uint base=uint(occlusion.depth.w);
+    float3 p=place.p+occlusion.eye.xyz;
+    FieldLight light=fieldLight(base,p,place.n,toEye(place.p),point);
     uint at=pointWord(id);
     float4 rows[4]={point.mean,point.x,point.y,point.z};
     [unroll] for(uint i=0u;i<4u;++i) {
@@ -103,8 +111,11 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     }
     float rest=light.rest/max(dot(light.bounce,float3(.2126,.7152,.0722)),1.e-9);
     pointData[at+10u]=f32tof16(clamp(rest,0.,65000.))|(f32tof16(1.)<<16u);
-    uint3 hue=uint3(round(1023.*saturate(light.lamp/max(max(light.lamp.x,max(light.lamp.y,light.lamp.z)),1.e-9))));
-    pointData[at+11u]=hue.x|(hue.y<<10u)|(hue.z<<20u);
+    float panels=1.;
+    [branch] if(gatherShade(p)) panels=shadePanels(base,p,place.n);
+    float4 hue=float4(light.lamp/max(max(light.lamp.x,max(light.lamp.y,light.lamp.z)),1.e-9),panels);
+    uint4 code=uint4(round(255.*sqrt(saturate(hue))));
+    pointData[at+11u]=code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);
 }
 #endif
 

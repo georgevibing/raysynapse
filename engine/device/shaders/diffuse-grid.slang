@@ -188,12 +188,15 @@ static const bool fieldSplits=true;
 #define FIELD_SPLIT 1
 static const bool fieldSplits=bodyPass; // Only bodies ask, shadePanels.
 #endif
+// Points that differ by more than this in the share of the emitters' light do not stand for a pixel.
+static const float panelSpread=.06;
 struct FieldLight {
     float3 bounce;
     float sky;
 #ifdef FIELD_SPLIT
     float rest;  // The brightness of the bounce without what comes straight from emitters.
     float3 lamp; // The colour of those, at any brightness.
+    float panels; // The share of it that bodies leave, or below 0 where a surface has to ask shadePanels.
 #endif
 };
 // What the probes give a place as light from all sides, turned to a normal later. See points.slang.
@@ -212,6 +215,7 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #ifdef FIELD_SPLIT
     light.rest=0.;
     light.lamp=0.;
+    light.panels=-1.;
     float dim=0.;
 #endif
     float left=1.,hidden=0.,outside=1.;
@@ -322,45 +326,8 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #endif
     return light;
 }
-#if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY) && !defined(LIGHT_POINTS)
-// The light of fieldLight from the points around a pixel, for a surface with the normal n.
-FieldLight fieldPoints(uint base,PointView view,float3 n) {
-    uint info=GRID[base+23u],start=GRID[info+28u];
-    int2 blocks=int2(int(GRID[info+29u]),int(GRID[info+30u]));
-    float4 mean=0.,x=0.,y=0.,z=0.;
-    float weights=0.;
-#ifdef FIELD_SPLIT
-    float rest=0.;
-    float3 lamp=0.;
-#endif
-    [loop] for(uint k=0u;k<8u;++k) {
-        float near;
-        uint at;
-        float w=pointWeight(view,start,blocks,k,at,near);
-        if(w<=0.) continue;
-        mean+=w*float4(fieldHalf(GRID[at+2u]),fieldHalf(GRID[at+3u]));
-        x+=w*float4(fieldHalf(GRID[at+4u]),fieldHalf(GRID[at+5u]));
-        y+=w*float4(fieldHalf(GRID[at+6u]),fieldHalf(GRID[at+7u]));
-        z+=w*float4(fieldHalf(GRID[at+8u]),fieldHalf(GRID[at+9u]));
-#ifdef FIELD_SPLIT
-        rest+=w*f16tof32(GRID[at+10u]&0xffffu);
-        uint hue=GRID[at+11u];
-        lamp+=w*float3(float(hue&1023u),float((hue>>10u)&1023u),float(hue>>20u));
-#endif
-        weights+=w;
-    }
-    float scale=1./max(weights,1.e-30);
-    float4 arriving=fieldBend(mean*scale,x*scale,y*scale,z*scale,n);
-    FieldLight light;
-    light.bounce=arriving.rgb;
-    light.sky=saturate(arriving.a);
-#ifdef FIELD_SPLIT
-    light.rest=rest*scale*dot(arriving.rgb,float3(.2126,.7152,.0722));
-    light.lamp=lamp*scale;
-#endif
-    return light;
-}
-// Open share of the emitters' own light behind the bodies near this pixel, body-shade.slang. Each
+#if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY)
+// Open share of the emitters' own light behind the bodies near this place, body-shade.slang. Each
 // emitter counts by what it would send here, and its shadow is as soft as it looks wide.
 float shadePanels(uint base,float3 p,float3 n) {
     uint emitters=GRID[base+3u];
@@ -378,6 +345,49 @@ float shadePanels(uint base,float3 p,float3 n) {
         open+=weight*shadeLamp(p,d,distance,clamp(sqrt(solid/PI),.001,1.));
     }
     return sum>0.?open/sum:1.;
+}
+#endif
+#if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY) && !defined(LIGHT_POINTS)
+// The light of fieldLight from the points around a pixel, for a surface with the normal n.
+FieldLight fieldPoints(uint base,PointView view,float3 n) {
+    uint info=GRID[base+23u],start=GRID[info+28u];
+    int2 blocks=int2(int(GRID[info+29u]),int(GRID[info+30u]));
+    float4 mean=0.,x=0.,y=0.,z=0.;
+    float weights=0.;
+#ifdef FIELD_SPLIT
+    float rest=0.,least=1.,most=0.;
+    float4 lamp=0.;
+#endif
+    [loop] for(uint k=0u;k<8u;++k) {
+        float near;
+        uint at;
+        float w=pointWeight(view,start,blocks,k,at,near);
+        if(w<=0.) continue;
+        mean+=w*float4(fieldHalf(GRID[at+2u]),fieldHalf(GRID[at+3u]));
+        x+=w*float4(fieldHalf(GRID[at+4u]),fieldHalf(GRID[at+5u]));
+        y+=w*float4(fieldHalf(GRID[at+6u]),fieldHalf(GRID[at+7u]));
+        z+=w*float4(fieldHalf(GRID[at+8u]),fieldHalf(GRID[at+9u]));
+#ifdef FIELD_SPLIT
+        rest+=w*f16tof32(GRID[at+10u]&0xffffu);
+        uint hue=GRID[at+11u];
+        float4 root=float4(uint4(hue,hue>>8u,hue>>16u,hue>>24u)&255u)/255.;
+        lamp+=w*root*root;
+        if(w>1.e-3) { least=min(least,root.w*root.w); most=max(most,root.w*root.w); }
+#endif
+        weights+=w;
+    }
+    float scale=1./max(weights,1.e-30);
+    float4 arriving=fieldBend(mean*scale,x*scale,y*scale,z*scale,n);
+    FieldLight light;
+    light.bounce=arriving.rgb;
+    light.sky=saturate(arriving.a);
+#ifdef FIELD_SPLIT
+    light.rest=rest*scale*dot(arriving.rgb,float3(.2126,.7152,.0722));
+    light.lamp=lamp.rgb*scale;
+    // Where a body touches the ground its shadow is sharper than the points are close.
+    light.panels=most-least>panelSpread?-1.:lamp.a*scale;
+#endif
+    return light;
 }
 bool fieldOn() { return frame.bounce.w<0. && (GRID[uint(-frame.bounce.w)+10u]&8u)!=0u; }
 // For a closed box the silhouette is the intersection of angular intervals in
