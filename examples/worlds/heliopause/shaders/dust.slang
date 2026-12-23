@@ -127,6 +127,8 @@ void materialVertex(MaterialVertexInput i, inout MaterialVertex v) {
     v.position = place + right * (corner.x - .5) * size.x + up * corner.y * size.y;
     if (c.kind == 2) v.position.y -= size.y;
     v.normal = normalize(float3(to.x, .2 * length(to.xz), to.z));
+    // A cloud of the wave carries the light at its place, like a strip.
+    if (c.kind == 1) v.normal = normalize(float3(lerp(i.tangent.x, i.tangent.z, darkAt(t)), 1, 0));
     v.tangent = right;
 }
 
@@ -177,10 +179,14 @@ void materialSurface(MaterialInput i, inout MaterialSurface s) {
     } else if (c.kind == 1) {
         // The front of the wave: torn sand that is thick at the ground and frays out above.
         float body = first.g * .62 + second.g * .50, old = smoothstep(.05, .8, c.age), floor_ = lerp(.20, .40, old) + .40 * pow(uv.y, .8) + .20 * x * x;
-        float thick = smoothstep(floor_, floor_ + .42, body);
+        // By day it is thinner and softer: against a dark slope every edge of it would show.
+        float day = 1 - darkAt(t), thick = smoothstep(floor_ - .16 * day, floor_ + .42 + .42 * day, body);
         a = 1.4 * (thick * .75 + thick * .9 * first.r + .55 * smoothstep(.25, .8, second.b) * smoothstep(floor_ - .22, floor_ + .1, body));
         a *= smoothstep(0, .16, uv.y) * smoothstep(1, .8, uv.y) * smoothstep(1, .55, abs(x)) * smoothstep(0, .06, c.age) * pow(1 - c.age, 1.8);
+        a *= 1 - .4 * day;
         shade = lerp(1.25, .62, smoothstep(.1, .9, thick)) * (.75 + .5 * second.g);
+        // Low sand over ground in shade is in shade as well. Its top reaches into the light.
+        tint = lerp(.38, 1, saturate(i.normal.x / i.normal.y + .9 * uv.y));
     } else if (c.kind == 2) {
         // Streaks run down and thin out.
         a = (1 - pow(abs(x), 2.5)) * (.8 * first.r + .7 * second.r + .5 * second.b) * smoothstep(0, .16, uv.y) * smoothstep(1, .93, uv.y) * lerp(.45, 1, uv.y);

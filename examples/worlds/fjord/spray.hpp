@@ -325,9 +325,9 @@ inline Spray spray(Skin &&skin) {
     const vec3 way = crown(k, side, r[2], r[3], r[4]) * (1 - .45f * late);
     add(Clump::drops, edge(k, side), way, Leap::slap - .06f + .6f * late, std::max(way.y, .5f) / 4.7f + .3f, in(r[5], .3f, 1.3f), r[6]);
   }
-  for (unsigned i = 0; i < 130; ++i) { // Fine mist sinks behind it like a curtain.
+  for (unsigned i = 0; i < 130; ++i) { // Fine mist sinks behind it like a curtain that grows thin towards both ends.
     const auto r = dice(12, i);
-    const float k = in(r[0], -.05f, 1.1f), side = i % 4 ? 1.f : -1.f;
+    const float x = 2 * r[0] - 1, k = .52f + (x < 0 ? -.85f : .85f) * (1 - std::sqrt(1 - std::abs(x))), side = i % 4 ? 1.f : -1.f;
     const vec3 way = crown(k, side, r[1], r[2], r[3]);
     add(Clump::mist, edge(k, side) + way * in(r[4], .05f, .40f), way * in(r[5], .25f, .75f), Leap::slap + in(r[6], .10f, .9f), in(r[7], 1.5f, 3.2f), in(r[8], 1.1f, 2.4f), r[9]);
   }

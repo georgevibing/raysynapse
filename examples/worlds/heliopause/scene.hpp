@@ -94,6 +94,7 @@ public:
     made = t;
     gpu::Quality q{.photometric = true};
     q.shaders = {"heliopause_sky", "heliopause_sand", "heliopause_metal", "heliopause_stone", "heliopause_dust", "heliopause_cable"};
+    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
     q.environment = &light;
     q.outputPass = true;
     q.bloomPyramid = true;

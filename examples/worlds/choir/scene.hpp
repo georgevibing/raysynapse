@@ -195,6 +195,7 @@ public:
     tier = t;
     gpu::Quality q{.photometric = true};
     q.shaders = shaders;
+    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
     q.environment = &surround;
     q.bakedLight = true;
     q.outputPass = true;
@@ -205,7 +206,7 @@ public:
     q.sunDistance = 60;
     q.shadowPages = q.sunCascades + 6; // One lamp that shines to all sides.
     q.pageSize = 1024;
-    q.fogTile = t == Tier::high ? 8 : t == Tier::medium ? 10 : 24;
+    q.fogTile = t == Tier::high ? 8 : t == Tier::medium ? 10 : 12; // Wider cells lose the beams between the bars of the roof.
     q.fogSlices = t == Tier::high ? 112 : t == Tier::medium ? 80 : 48;
     q.temporalScale = gpu::TemporalScale::native;
     return q;

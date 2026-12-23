@@ -2,6 +2,34 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Tidy the three worlds after a first look on a MacBook Air
+
+23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · MacBook Air M5 and RTX 4090, Chromium · no change under `engine/`
+
+**Outcome.** Opening a world again takes 1.5 to 1.8 s after 45 s of film, on the RTX 4090. Blue Meridian no longer stands still for 4 to 5 s when its quality level changes. Three flaws in the picture are gone.
+
+**What the MacBook Air showed.** The published worlds, 20 s from the first picture, in a window of 1440 × 810 at 60 Hz with two device pixels each way. The player was still finding its level, so the late frames include every step down.
+
+| World | Frames a second, two visits | Longest frame, ms | Settles on |
+|---|---|---|---|
+| Heliopause | 56, 56 | 67, 83 | Medium, 1437 × 808 and 1663 × 935 |
+| Blue Meridian | 55, 57 | 117, 117 | Low, 1358 × 764 |
+| The Drowned Choir | 50, 53 | 150, 117 | Low, 1152 × 648 |
+
+No errors. None of them holds 60 while it looks for its level, and that is open. On the RTX 4090 most of the Choir's time at Low is the camera pass, 1.0 of 1.4 ms.
+
+**Changes.**
+
+- All three set [`fixedMaterials`](shaders.md#cost). [The times](#start-a-later-visit-sooner) are in the entry on that option. The players built from the released code confirm them: 1.5 and 1.7 s for the Choir, 1.5 and 1.7 for Blue Meridian, 1.5 and 1.8 for Heliopause.
+- Blue Meridian asked for programs with contact shade at High only. A change of level then compiled its large shaders again, on the spot. Every level keeps the same programs now, and only High draws the shade. The longest frame at a change, High to Medium to Low to High: 228, 305 and 310 ms, and 4,117, 222 and 4,834 before. A frame costs the same: 1.0 to 1.1 ms at Low and 1.9 to 2.0 at Medium, in both builds.
+- The Choir's mist cells at Low are 12 pixels wide instead of 24, so the beams between the bars of the roof show again. The mist takes 0.044 instead of 0.033 ms on the RTX 4090.
+- Blue Meridian's mist after the splash ended in a straight edge, because the puffs were spread evenly up to the last one. They thin out to both ends now.
+- Heliopause's sand after the gate closes had hard edges over the dark dune. It is softer by day, and darker where the ground lies in shade.
+
+**Pictures.** At High and Medium, two moments each, ten of twelve pairs are identical to the build before. Heliopause at 11.1 s differs by up to 4 of 255 through the new sand. The three flaws were compared by eye at the moments where the MacBook showed them.
+
+**Not checked.** The new players on the MacBook Air, and Low on any device other than the RTX 4090.
+
 ## Start a later visit sooner
 
 23 December 2026 · WebGPU program start · RTX 4090, Chromium
@@ -88,7 +116,7 @@ The slow moments are the heaviest moment of the loop for Heliopause and the slow
 
 **Limits missed.** The goals were 6 s for a first visit, 2 s for a later one and 900,000 triangles in view.
 
-- After a whole film a later visit takes over 2 s in every world. The browser keeps a limited store of compiled shaders, and versions that no later frame draws seem to push needed ones out. In Blue Meridian, holding those versions back brought it to 1.4 s. That belongs in the renderer and is open.
+- After a whole film a later visit took over 2 s in every world. The browser keeps a limited store of compiled shaders, and versions that no later frame draws pushed needed ones out. [An option of the renderer](#start-a-later-visit-sooner) closed this the same day: it takes 1.5 to 1.8 s now.
 - Heliopause and Blue Meridian need more than 6 s on a first visit.
 - Heliopause shows 942,563 triangles at High, 915,092 at Medium and 880,696 at Low, all at 3.2 s. It had 928,655 before the flying sand. The picture was kept.
 

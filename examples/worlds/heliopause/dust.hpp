@@ -83,8 +83,10 @@ public:
     for (int i = 0; i < 240; ++i) { // Clouds of the dust wave.
       const float a = pi / 2 + any(-2.5f, 2.5f), r = 9 + 64 * std::pow(any(0, 1), 1.15f);
       const vec4 tone{kind(1), any(0, 1), any(.65f, .95f), r / 100};
-      const vec3 size{any(8, 14), any(2.4f, 4.4f), any(4, 9)};
-      air.card(on(r * std::cos(a), r * std::sin(a), -.35f), size, tone);
+      const vec3 size{any(8, 14), any(2.4f, 4.4f), any(4, 9)}, place = on(r * std::cos(a), r * std::sin(a), -.35f);
+      air.card(place, size, tone);
+      for (auto v = air.scene.vertices.end() - 4; v != air.scene.vertices.end(); ++v)
+        v->tangent = lightAt(land, place + vec3(0, .35f, 0));
     }
     sheets(air.scene, land, any);
     Builder pull; // On its own, because by day there is nothing of it.

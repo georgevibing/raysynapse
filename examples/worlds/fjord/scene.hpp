@@ -161,12 +161,13 @@ public:
     built = t;
     gpu::Quality q{.photometric = true};
     q.shaders = shaders;
+    q.fixedMaterials = true; // Every material keeps its shader, so the browser compiles only what is drawn.
     q.environment = &light;
     q.skinning = stage.skinning();
     q.outputPass = true;
     q.bloomPyramid = true;
     q.screenReflections = t != Tier::low;
-    q.ambientOcclusion = t == Tier::high;
+    q.ambientOcclusion = true; // Only High shades contacts. The others keep the same large programs, so a change of level does not wait for new ones.
     q.sunCascades = t == Tier::low ? 2 : 3;
     q.sunDistance = 120;
     q.pageSize = t == Tier::high ? 1024 : 512;
