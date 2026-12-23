@@ -54,6 +54,23 @@ test('loading reports its progress, also where the server packs the file once mo
   assert.ok(steps[0] === 0 && steps.at(-1) === 1 && steps.every((share, i) => !i || share > steps[i - 1]));
 });
 
+test('the first level follows from a measured frame', async () => {
+  const { fittingStep, stepsFrom } = await player();
+  const steps = stepsFrom(1, 1920 * 1080), low = steps.findIndex(step => step.tier === 0), last = steps.length - 1;
+  assert.equal(fittingStep(steps, low, 4), 0); // A fast card leaves the simple level.
+  assert.equal(fittingStep(steps, low, 14), low); // It keeps up, but has no room for more.
+  assert.equal(fittingStep(steps, low, 18), last);
+  assert.equal(fittingStep(steps, low, 90), last); // Nothing fits. Take the cheapest.
+  assert.equal(fittingStep(steps, 0, 14), 0);
+  assert.ok(fittingStep(steps, 0, 20) > 0);
+  for (const ms of [0, NaN, undefined]) assert.equal(fittingStep(steps, low, ms), low); // Nothing was measured.
+  for (let ms = 1, before = 0; ms < 60; ++ms) {
+    const step = fittingStep(steps, low, ms);
+    assert.ok(step >= before, `A slower card never gets more at ${ms} ms`);
+    before = step;
+  }
+});
+
 test('the automatic quality only ever gets cheaper, and keeps a readable size', async () => {
   const { addressOptions, stepsFrom, worlds } = await player();
   for (const full of [1280 * 720, 1920 * 1080, 3840 * 2160])

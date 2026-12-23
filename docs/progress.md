@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Start a world at a level that fits
+
+23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · RTX 4090, Chromium, and the released worlds on a MacBook Air M5 · no change under `engine/`
+
+**Outcome.** A world picks its quality level behind the loading text and starts with it. Until now it searched for the level while the film ran.
+
+**What the MacBook Air showed.** The released worlds, 25 s each, in a window of 1440 × 810 at 60 Hz with two device pixels each way. Nothing was missing or black at Low, Medium or High and there were no errors, so [`fixedMaterials`](shaders.md#cost) works on this Apple GPU.
+
+| World | First picture, two visits | Settles on | After |
+|---|---|---|---|
+| Heliopause | 4.6 s, 2.3 s | Medium, 1437 × 808, and Low, 1358 × 764 | 17 s, 15 s |
+| Blue Meridian | 5.0 s, 2.8 s | Low, 1663 × 935 and 1152 × 648 | 14 s, 13 s |
+| The Drowned Choir | 3.4 s, 1.9 s | Low, 1152 × 648 | 10 s, 23 s |
+
+Once settled, the Choir shows 58 frames a second with 28 of 871 over 25 ms. Before that the level changed two to five times. The longest frame near a change from Medium to Low took 101 to 234 ms.
+
+**Change.** The page draws up to 28 frames of the first moment and takes the faster quarter of their times on the graphics card. If the card seems too slow, it measures again before it gives up quality. A step has to need 12 ms or less, 15 if the page is already on it. Devices that share their memory with the processor start this at Low. A world that is opened again on the same page starts at the level it had. Nothing is stored.
+
+**Checked on the RTX 4090.** The Choir four ways: the card as it is starts at High, a pretended shared-memory device at Medium, and the same with 18 ms added to each frame at the last step of Low. Heliopause and Blue Meridian start there too with the added time. The second visit keeps the level each time. In the first 330 frames none took over 18 ms. Closing the world during the measurement leaves no error. In the first version one short measurement, probably beside another program on the same card, started the RTX 4090 at Medium. That is why the faster frames count and why it looks twice.
+
+**Not checked.** The new start on the MacBook Air. A model with its measured times expects no late frame in the Choir's first 25 s, and 166 with the old start.
+
 ## Share the neighbours of the plain resolve in the browser
 
 23 December 2026 · WebGPU temporal resolve · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
@@ -91,7 +113,7 @@ No errors. None of them holds 60 while it looks for its level, and that is open.
 
 **Pictures.** At High and Medium, two moments each, ten of twelve pairs are identical to the build before. Heliopause at 11.1 s differs by up to 4 of 255 through the new sand. The three flaws were compared by eye at the moments where the MacBook showed them.
 
-**Not checked.** The new players on the MacBook Air, and Low on any device other than the RTX 4090.
+**Not checked at the time.** The new players on the MacBook Air. [The next entry on the worlds](#start-a-world-at-a-level-that-fits) has them.
 
 ## Start a later visit sooner
 

@@ -15,6 +15,8 @@ export const worlds = ['choir', 'heliopause', 'meridian'];
 const TIERS = ['low', 'medium', 'high'];
 const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
 const SMALLEST = 640 * 360;
+const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
+const settled = new Map(); // The cost at which each world ran last. Gone when the page is closed.
 
 // Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.
 export function stepsFrom(tier, full) {
@@ -26,6 +28,13 @@ export function stepsFrom(tier, full) {
       if (!steps.length || cost < steps.at(-1).cost * .95) steps.push({ tier: level, share: kept, cost });
     }
   return steps;
+}
+
+// The step to start with, when the graphics card needed ms for a frame of the step at.
+export function fittingStep(steps, at, ms) {
+  if (!(ms > 0)) return at;
+  const found = steps.findIndex((step, i) => ms * step.cost / steps[at].cost <= (i === at ? KEEPS : FITS));
+  return found < 0 ? steps.length - 1 : found;
 }
 
 // Options of the address, for tests and tools: ?quality=low|medium|high, ?scale=0.5, ?variant=NAME.
@@ -70,10 +79,11 @@ export const prepared = (left, all) => all ? 1 - Math.sqrt(Math.min(1, left / al
 export async function createWorld(canvas, id, onFailure = console.error, signal, options = addressOptions()) {
   if (!worlds.includes(id)) throw new Error('Unknown world');
   const { adapter, device } = await openDevice(signal);
-  let runtime = null, closed = false, looping = 0;
+  let runtime = null, closed = false, looping = 0, remember = () => {};
   function close() {
     if (closed) return;
     closed = true;
+    remember();
     cancelAnimationFrame(looping);
     try { runtime?._stopWorld(); } catch { /* The runtime may already have stopped. */ }
     runtime = null;
@@ -110,11 +120,15 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
     let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
     const measure = () => page.width * page.height;
-    const begin = () => {
+    const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step }); };
+    const known = settled.get(id);
+    if (!fixed) {
       steps = stepsFrom(tier, measure());
-      pace = pacer({ tuner, steps: steps.map(step => step.cost), step: shared ? Math.min(1, steps.length - 1) : 0 });
-    };
-    if (!fixed) begin();
+      // Most of these devices need the simple level. A faster one leaves it before the film starts.
+      const first = steps.findIndex(step => known ? step.cost <= known * 1.01 : !shared || !step.tier);
+      begin(first < 0 ? steps.length - 1 : first);
+      if (known) reason = 'the last visit ran at this level';
+    }
     // The page sets the size it wants. A slower device draws fewer pixels over the same place.
     function fit() {
       if (!own || canvas.width !== own.width || canvas.height !== own.height) {
@@ -138,14 +152,20 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     check(runtime._startWorld(name, place, canvas.width, canvas.height, tier));
     // The browser compiles the programs side by side while the page keeps running. A frame that is drawn
     // earlier compiles what it needs again, one after another, and the whole page stands still.
-    let all = 0;
-    for (let left; (left = runtime._preparingWorld());) {
-      all = Math.max(all, left);
-      options.progress?.(prepared(left, all), 'prepare');
-      await new Promise(resolve => setTimeout(resolve, 16));
+    const alive = () => {
       signal?.throwIfAborted();
       if (closed) throw new Error('The graphics device was lost');
+    };
+    async function compiled(from, to) {
+      for (let all = 0, left; (left = runtime._preparingWorld());) {
+        all = Math.max(all, left);
+        options.progress?.(from + (to - from) * prepared(left, all), 'prepare');
+        await new Promise(resolve => setTimeout(resolve, 16));
+        alive();
+      }
     }
+    const guessed = pace && !known;
+    await compiled(0, guessed ? .9 : 1);
 
     let drawnTier = tier, last = null, called = 0, again = 0, waiting = false, wait = 0, frames = 0;
     function render(t, seconds, pose) {
@@ -159,6 +179,33 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       const sent = performance.now();
       device.queue.onSubmittedWorkDone().then(() => { wait = performance.now() - sent; waiting = false; }, () => {});
     }
+    // How long the graphics card needs for the first moment. The first frames still fill its memory, and
+    // another program can hold up some of the others, so the faster ones count.
+    async function measured() {
+      const times = [], begun = performance.now();
+      for (let i = 0; i < 28 && (times.length < 4 || performance.now() - begun < 400); ++i) {
+        render(0, 0);
+        const sent = performance.now();
+        await device.queue.onSubmittedWorkDone();
+        alive();
+        if (i > 3) times.push(performance.now() - sent);
+      }
+      return times.sort((a, b) => a - b)[times.length >> 2];
+    }
+    if (guessed) {
+      let ms = await measured();
+      // Look twice before giving up quality.
+      if (fittingStep(steps, pace.step, ms) > pace.step) ms = Math.min(ms, await measured());
+      const step = fittingStep(steps, pace.step, ms);
+      reason = 'measured before the start';
+      if (step !== pace.step) {
+        begin(step);
+        fit();
+        if (tier !== drawnTier) check(runtime._selectWorld(drawnTier = tier));
+        await compiled(.9, 1);
+      }
+      frames = 0;
+    }
     // After the page stops drawing, a few more frames of the same moment gather the fine detail.
     function settle() {
       looping = 0;
@@ -169,6 +216,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       }
       looping = requestAnimationFrame(settle);
     }
+    remember = () => { if (pace && frames > 300) settled.set(id, steps[pace.step].cost); };
     return {
       camera(t, aspect = 16 / 9) {
         check(runtime._cameraWorld(t, aspect, variant, numbers));
