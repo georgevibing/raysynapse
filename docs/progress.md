@@ -21,9 +21,11 @@
 | Turn | 10.67 ms | 10.35 ms |
 | Busy | 16.01 ms | 15.88 ms |
 
-That is 1 to 3%, and rounds of one build differ by more. The update of the probes takes about 0.2 ms of the frame, so its pace has little to give. The first version seemed to save up to 25% in turns, but the time was missing from the depth and shadow passes and not from the update.
+That is 1 to 3%, and rounds of one build differ by more. The first version took a turn from 12.94 to 10.42 ms and a walk from 12.87 to 12.63, but it saved that time on updates that the picture needed.
 
-**Decision.** Dropped for the added state in every probe. Reopen it if the update takes more than 1 ms on a supported device.
+**Corrected.** This entry first said that the update takes only about 0.2 ms. That is its own time stamp, which misleads on this GPU: most of the work is booked under the depth and shadow page passes. [Stopping the update](#read-probe-light-at-a-few-points-of-the-picture) saves 3 to 4 ms of a frame, so it is still worth making cheaper.
+
+**Decision.** This way is dropped: it adds state to every probe and saves too little once the light is right. Look next at the cost of one update, not at how often it runs.
 
 ## Take a white shard out of the Choir's light shaft
 
