@@ -199,10 +199,31 @@ struct Check {
             throw std::runtime_error("Wrong view storage in " + pair.name + ": history " + std::to_string(state.historyBytes) +
                                      ", histories " + std::to_string(storage.histories) + ", window " + std::to_string(storage.window));
     }
+    // The history grows by one each frame, also while a declared sunset dims the sky. The same dimming
+    // without Effects::continuousLighting restarts it every time, and temporalState() says so.
+    void requireHistory(const gpu::Quality& q) {
+        gpu::Pipeline dusk(room.scene, config, q);
+        render::ViewInput view{.camera = occlusion::lens(occlusion::crease, 0), .width = occlusion::width,
+                               .height = occlusion::height, .sampling = render::Sampling::temporal};
+        for (const bool declared : {true, false}) {
+            dusk.reset();
+            for (unsigned k = 0; k < 5; ++k) {
+                view.time = float(k) / 60;
+                view.cut = declared && k == 4;
+                dusk.draw(view, {}, {.environmentScale = 1 - .1f * k, .continuousLighting = declared});
+                const auto expected = declared && k < 4 ? k : 0;
+                if (dusk.temporalState().historyFrames != expected)
+                    throw std::runtime_error("Wrong history age in frame " + std::to_string(k) + ": " +
+                                             std::to_string(dusk.temporalState().historyFrames));
+            }
+        }
+    }
     void draw(unsigned index) {
         pipeline.reset();
         const auto& pair = pairs.at(index);
         const bool views = pair.name.starts_with("views-");
+        if (pair.name == "views-stock")
+            requireHistory(quality(pair));
         if (pair.name.starts_with("automatic-")) {
             const gpu::Quality automatic{.tracing = gpu::Tracing::automatic, .photometric = true};
             pipeline = std::make_unique<gpu::Pipeline>(shadowScene.scene, config, automatic);

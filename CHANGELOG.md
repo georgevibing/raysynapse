@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...HEAD)
 
+### Added
+
+- `Pipeline::temporalState().historyFrames` counts the frames since the image history last restarted. The starter's state holds it as `rendering.historyFrames`. A 0 in every frame [means that something restarts it each time](docs/lighting-motion.md#when-it-fails).
+
 ### Fixed
 
 - The image history survives a changing `Effects::environmentScale` when `Effects::continuousLighting` is on. [Day and night](docs/recipes/day-and-night.md) restarted it on every frame.

@@ -154,6 +154,9 @@ struct TemporalState {
     bool splitCoverage = false; // Output-sized thin strips use two independently covered half pixels.
     bool solidFallback = false; // Mixed or posed radial draws use the opaque camera depth test.
     bool radialCoverage = false; // Fully marked rigid rods select one foreground weight for this view.
+    // Frames this view has built on since its history last started. Stays 0 when something restarts
+    // it on every frame, such as light that changes without Effects::continuousLighting.
+    unsigned historyFrames = 0;
     [[nodiscard]] constexpr TemporalIdentity identity() const noexcept {
         return coverage == TemporalCoverage::none ? TemporalIdentity::none : TemporalIdentity::packed;
     }
@@ -909,6 +912,7 @@ class Pipeline final {
         bool reconstruction = false;
         bool exposureFresh = true;
         bool finer = false, steady = false, accumulated = false;
+        unsigned age = 0; // Submitted since the last restart.
         bool stockMirror = false;
         glm::uvec2 size{};
         std::uint64_t frames = 0;
@@ -1141,6 +1145,9 @@ class Pipeline final {
                         activeTemporal.coverage = activeRaster.sceneSamples == 4 ? TemporalCoverage::samples
                                                                                  : TemporalCoverage::estimated;
                 }
+                history.age = packet.view.reset || activeTemporal.technique == TemporalTechnique::single
+                                     ? 0u : std::min(history.age, UINT32_MAX - 1) + 1;
+                activeTemporal.historyFrames = history.age;
                 history.finer = activeTemporal.technique == TemporalTechnique::supersampled;
                 history.steady = packet.unchangedSurfaces;
                 history.accumulated = activeTemporal.coverage != TemporalCoverage::none;
@@ -1166,6 +1173,7 @@ class Pipeline final {
                 }
             } else {
                 history.finer = history.steady = history.accumulated = false;
+                history.age = 0;
                 if (field.copy.tag)
                     throw std::runtime_error("No field copy submitted. Retry when the surface is available");
                 if (stats)

@@ -98,6 +98,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool splitCoverage = false` — Output-sized thin strips use two independently covered half pixels.
 - `bool solidFallback = false` — Mixed or posed radial draws use the opaque camera depth test.
 - `bool radialCoverage = false` — Fully marked rigid rods select one foreground weight for this view.
+- `unsigned historyFrames = 0` — Frames this view has built on since its history last started. Stays 0 when something restarts it on every frame, such as light that changes without Effects::continuousLighting.
 - `constexpr TemporalIdentity identity() const noexcept`
 
 ### `engine::gpu::ViewProfile` — What every view of a Pipeline keeps between frames, out of what Quality prepared.

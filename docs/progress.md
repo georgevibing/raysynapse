@@ -35,7 +35,9 @@ The whole frame varies more between rounds than the starter gains.
 
 **A game without sun cascades did not start.** The starter names a page size in every quality row. `Pipeline::selectRaster` refused it when no row reserved shadow pages. It now ignores the size there and still refuses one that no page can have.
 
-The device unit tests cover the first. `kit-check --options` asks for a page size on Pipelines without pages and passes. Its 106 pictures and the 3,231 of the base mode match the release, apart from one step in a probe frame that varies between runs. The browser was not run. Both changes are in shared code.
+The device unit tests cover the first. `kit-check --options` asks for a page size on Pipelines without pages and passes. Its 106 pictures and the 3,231 of the base mode match the release, apart from one step in a probe frame that varies between runs.
+
+**The restarts are visible now.** The state still said `supersampled` while the history restarted on every frame, so two games had the fault and their authors could not see it. `temporalState().historyFrames` counts the frames since the last restart. `kit-check --options` dims the environment over four frames and expects 0, 1, 2 and 3, then 0 after a cut, and 0 in every frame without `continuousLighting`. It passes on Direct3D 12 and in Chrome on the RTX 4090, and the 106 pictures match the release on both as above.
 
 ## Release alpha 6
 

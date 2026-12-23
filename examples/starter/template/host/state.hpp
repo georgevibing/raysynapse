@@ -295,6 +295,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += temporal.radialCoverage ? "true" : "false";
     out += ",\"recovering\":";
     out += temporal.recovering ? "true" : "false";
+    out += ",\"historyFrames\":";
+    out += std::to_string(temporal.historyFrames);
     out += ",\"internalSize\":{\"width\":";
     out += std::to_string(temporal.width);
     out += ",\"height\":";

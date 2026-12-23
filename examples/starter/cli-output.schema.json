@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -476,6 +476,7 @@
             "solidFallback": { "type": "boolean" },
             "radialCoverage": { "type": "boolean" },
             "recovering": { "type": "boolean" },
+            "historyFrames": { "type": "integer", "minimum": 0, "description": "Frames since the image history last restarted. 0 in every frame means that something restarts it each time" },
             "fog": { "type": "boolean" },
             "textureFormats": { "type": "string" },
             "temporalCoverage": { "enum": ["none", "estimated", "samples"] },
