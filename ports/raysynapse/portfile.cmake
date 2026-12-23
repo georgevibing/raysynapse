@@ -2,7 +2,7 @@ vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 vcpkg_download_distfile(archive
     URLS "https://github.com/georgevibing/raysynapse/releases/download/v${VERSION}/raysynapse-${VERSION}-sdk.tar.gz"
     FILENAME "raysynapse-${VERSION}-sdk.tar.gz"
-    SHA512 2355bc5e78c3d92730d5facea780440867b2dae171ef25e7dea389c2d62ee34e0ea0c9537b74f4a61941035eeffc8418af576f1ec480f82bbdb7bcf1c69590f7
+    SHA512 ceb5f882728f5045bbd26b80b2d7a0c366019d15b19c69d2cf00a57f08ea999ae1c05547f15fd33bdb00b1f33d027acb7d2a291664128e1d525da6a78a604c70
 )
 vcpkg_extract_source_archive(src ARCHIVE "${archive}")
 vcpkg_check_features(OUT_FEATURE_OPTIONS options FEATURES

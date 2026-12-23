@@ -88,6 +88,7 @@ engine_shader(pointShadeFour "${dir}" point-shade4 "${points}" pointPass compute
 engine_shader(pointSmooth "${dir}" point-smooth "${points}" pointPass compute -DSMOOTH=1)
 set(placePrograms "${place}" "${placeFour}")
 add_custom_target(engine-point-shaders DEPENDS ${placePrograms})
+set_property(TARGET engine-point-shaders PROPERTY FILES "${placePrograms}")
 set(gridPrograms "${seed}" "${wide}" "${field}" "${step}" "${back}" "${smooth}" ${placePrograms} "${pointProbes}")
 if(NOT EMSCRIPTEN)
     engine_shader(trace "${dir}" diffuse-trace "${diffuse}" captureDiffuse compute -DDIFFUSE_QUERY=1)

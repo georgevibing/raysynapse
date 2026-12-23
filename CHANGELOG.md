@@ -2,7 +2,17 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.7...HEAD)
+
+## [0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · 2026-12-23
+
+This is a developer prerelease. See the [changes since alpha 6](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...v0.1.0-alpha.7).
+
+### Upgrade notes
+
+Rebuild the player and its shaders together. Compiled models and levels from alpha 6 still load.
+
+- **Shaded creases and probe light look slightly different.** Both now use a few points of the picture where they can. Set `Effects::lightPoints` to `LightPoints::everyPixel` for the earlier picture.
 
 ### Added
 
@@ -19,6 +29,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - The browser's camera pass takes 8 to 15% less time on an Apple GPU in games without clear coat, fog or shaded creases, with the same picture. [Measurements](docs/progress.md#leave-more-out-of-the-browsers-camera-program).
 - The browser's temporal resolve takes 12 to 20% less time on an Apple GPU in views without [rebuilt detail](docs/lighting-motion.md). [Measurements](docs/progress.md#share-the-neighbours-of-the-plain-resolve-in-the-browser).
 - [Shaded creases](docs/ambient-occlusion.md) cost 4 to 10% less, with the same picture. [Measurements](docs/progress.md#shade-creases-with-fewer-reads).
+- [The Drowned Choir, Blue Meridian and Heliopause](examples/worlds/README.md), [Meridian](examples/meridian/README.md), [Night Shift](docs/night-shift.md) and [Tidal Relay](examples/orbit/README.md) are rebuilt. The three worlds show how far they have loaded, open again sooner and pick a quality level that the device can keep up with.
 
 ### Fixed
 

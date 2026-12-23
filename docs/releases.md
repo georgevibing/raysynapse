@@ -2,7 +2,7 @@
 
 One version covers the renderer, the web viewer and the C++ SDK. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md).
 
-[Download v0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
+[Download v0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
@@ -20,10 +20,10 @@ A release page holds these files. The version in every name is the version of th
 | `raysynapse-<version>-vcpkg.zip` | Start from two ready-to-build vcpkg projects with exact pins |
 | `SHA256SUMS.txt` | [Check a download](#check-a-download) |
 
-The SDK and vcpkg files start with `v0.1.0-alpha.6`. Earlier releases hold the web and source archives only.
+Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only.
 
 ```sh
-git clone --branch v0.1.0-alpha.6 --depth 1 https://github.com/georgevibing/raysynapse.git
+git clone --branch v0.1.0-alpha.7 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Channels
@@ -85,7 +85,7 @@ Download `SHA256SUMS.txt` from the same release as the files. It lists every nam
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.6-*.zip
+Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.7-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 
