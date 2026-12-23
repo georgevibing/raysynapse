@@ -1,6 +1,6 @@
 # Shade under characters
 
-Characters in the shadow of a building, or in a street whose light is baked, can look as if they float. Body shade gives each one a soft dark patch on the ground, on walls and on each other. It follows every step without a shadow map.
+Characters in the shadow of a building, in a street whose light is baked or in a room lit by a glowing ceiling can look as if they float. Body shade gives each one a soft shadow on the ground, on walls and on each other. It follows every step without a shadow map.
 
 ## Turn it on
 
@@ -52,17 +52,18 @@ Pass these as the second argument of `setBodyShade`.
 
 ### What it darkens
 
-Ambient and environment light, [baked bounce](baked-light.md) and every lamp that has no shadow page or ray shadow. The sun and shadowed lamps keep their own shadows. [Ambient occlusion](ambient-occlusion.md) can stay on. Where both find the same contact, it darkens once.
+Ambient and environment light, [baked bounce](baked-light.md) and every lamp that has no shadow page or ray shadow. With [probes](indirect-light.md#light-a-level-with-probes), each of the four nearest glowing surfaces throws a soft shadow away from itself, as wide as the surface looks from there. `lamps` sets its strength. The sun and shadowed lamps keep their own shadows. [Ambient occlusion](ambient-occlusion.md) can stay on. Where both find the same contact, it darkens once.
 
 ## Cost
 
-You pay for the pixels near a character. More limbs, more lamps on the same spot and characters that fill the screen cost more. Out of view they cost almost nothing. Use a coarser [level of detail](lod.md) for people whose triangles are smaller than a pixel, because each of those triangles repeats the work. It adds no shader variant, texture or shadow map. The [measured times](engineering/how-it-works.md#shade-under-characters) are in the engineering record.
+You pay for the pixels near a character. More limbs, more lamps on the same spot and characters that fill the screen cost more. Out of view they cost almost nothing. Use a coarser [level of detail](lod.md) for people whose triangles are smaller than a pixel, because each of those triangles repeats the work. Glowing surfaces in probe light add about as much as a lamp with a wide edge. It adds no shader variant, texture or shadow map. The [measured times](engineering/how-it-works.md#shade-under-characters) are in the engineering record.
 
 ## Limits
 
 - **At most 64 bodies of 16 capsules in a frame.** Leave out the ones far from the camera, as `Stage::bodyShade` does.
 - **It is soft.** Fingers and a sword leave no outline. Give the lamp that matters a [shadow of its own](many-lights.md).
 - **Fog** does not get darker behind a body.
+- **A glowing surface behind a wall still counts.** Next to a bright room, the shadow of a character is a little lighter.
 - **Photometric `Pipeline` only.** It works the same on Windows and in the browser, so there is no fallback to choose. The forward `Device` draws without it.
 
 ## When it fails

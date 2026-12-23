@@ -63,7 +63,7 @@ Disabling the effect skips its passes and keeps existing buffers. If your game c
 
 ## Limits
 
-An object outside the screen or hidden behind the nearest surface cannot cast this shade. Animated characters cast no `traced` shadow.
+An object outside the screen or hidden behind the nearest surface cannot cast this shade. Animated characters cast no `traced` shadow. Give them [body shade](body-shade.md).
 
 **These views look at every pixel:** `traced`, layer inspection, a view that has shown a [lobed material](surfaces.md#glass-cloth-and-brushed-metal), [layered terrain](terrain.md#layers) or a surface shader that cuts its own holes, and on Direct3D 12 a pipeline without [sun cascades](sun-shadows.md) or with widened thin parts. Once a pipeline has shown such a surface, it looks at every pixel until you make it again. Their shade arrives one frame late and can trail behind a fast, close object. A newly revealed surface gets full indirect light until it was seen once. A first frame, a new size, changed settings, a camera jump or `view.cut = true` clears the shade for a frame.
 

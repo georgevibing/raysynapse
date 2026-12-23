@@ -142,7 +142,7 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 ## Limits
 
-**Probes alone miss small contact.** A ball or a table leg casts no soft shadow from bounce light or from a glowing panel, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
+**Probes alone miss small contact.** A ball or a table leg casts no soft shadow, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them, and [body shade](body-shade.md) for characters. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
 
 **Some draws read the probes at every pixel**, with the same light at a higher cost: blended surfaces, mirrored views and some cut-outs. So does a whole view with layer inspection, `Effects::jointFiltering` or, on Direct3D 12, no shadow pages. Light points soften narrow corners.
 

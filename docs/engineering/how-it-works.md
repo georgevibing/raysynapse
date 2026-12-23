@@ -169,6 +169,8 @@ Simple shapes in place of a character are the usual answer in soft light. [The L
 
 Limbs multiply, as if they hid light independently. The same C++ functions draw the expected values of the hardware check.
 
+- **Glowing surface.** [Probes](#probes) keep apart what comes straight from emitters. That part takes the lamp formula, once for each of the four nearest emitters, with `softness = sqrt(solid angle / π)`. The rest of the probe light takes the sky formula. Each emitter counts by the light it would send without a wall between, faded past the horizon like the light of the probes. Without that fade a line crossed the robot where its surface turned away from the panel.
+
 **On its own clothes.** A capsule is fitted around the cloth, so a loose sleeve makes the arm thicker than it is. At full strength the arm left a black stain on the coat below. The shader finds a body's own surface without a flag. The surface belongs to a limb when that limb lies right behind it, within a quarter of its radius, or when it hangs inside the capsule. There the sky part of that body goes toward open by `1 − self`. Floors, walls and other bodies meet neither condition and keep the whole shade. Lamps keep it too.
 
 ### Skipping work

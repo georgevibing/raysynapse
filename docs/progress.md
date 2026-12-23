@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Give characters a shadow from glowing surfaces
+
+23 December 2026 · rendering P4.1, row 4 · `Pipeline::setBodyShade` with probes · RTX 4090, Windows D3D12 and Chromium WebGPU
+
+**Outcome.** A character in a room lit by a glowing panel now throws a soft shadow away from the panel. It follows the character and the panel, has no noise and does not trail. Nothing new to turn on: [body shade](body-shade.md) and probes together are enough.
+
+**Before.** Body shade darkened probe light evenly from all sides. Under a ceiling panel a ball left a small black dot, and the starter's robot almost nothing. Traced contact did not help, because it skips animated characters.
+
+**Change.** The part of the probe light that comes straight from emitters takes one shadow for each of the four nearest, as wide as the emitter looks from there. Only the rest is darkened evenly. [How it works](engineering/how-it-works.md#shade-under-characters).
+
+**Against Cycles.** The ball of the light room, replaced by one capsule of the same size. Luminance on the floor along a line through the edge of its shadow at 1280 × 720, as a share of the open floor at the end of the line.
+
+| Pixel column | 440 | 480 | 520 | 560 | 600 | 640 |
+|---|---:|---:|---:|---:|---:|---:|
+| Cycles, the real ball | 0.82 | 0.61 | 0.32 | 0.39 | 0.80 | 0.99 |
+| Probes, traced contact, the real ball | 0.84 | 0.67 | 0.38 | 0.45 | 0.83 | 0.99 |
+| Probes, traced contact, the capsule | 0.87 | 0.60 | 0.33 | 0.38 | 0.81 | 1.00 |
+
+**Check.** `kit-check --shade` has a panel, with and without traced contact, on stock, host and lobed materials. The soft edges are within 10% of the CPU formula. In the core at most a fifth of the light may remain, which floor and wall return. All 126 readings pass on both players, and 20 of them fail with the shaders before this change.
+
+**Cost.** Camera pass at 1920 × 1080 on Direct3D 12, median of 400 frames, one robot of 15 capsules in a room where every pixel is within its reach.
+
+| Camera pass, ms | No body shade | Before | Now |
+|---|---:|---:|---:|
+| Probes | 0.29 | 0.39 | 0.63 |
+| Probes and traced contact | 1.26 | 1.37 | 1.61 |
+
+About 0.06 ms of the increase looks the panel up and 0.17 ms goes through the capsules. The MacBook Air was not timed.
+
+**Known limits.** Emitters behind a wall count as if they were visible, so near a bright room a shadow is a little lighter. Right under a round body the core is up to 0.01 brighter than the traced one.
+
 ## Give clear coat a surface of its own
 
 23 December 2026 · Shading P4.2, stage 1 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090

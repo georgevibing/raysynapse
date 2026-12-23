@@ -864,7 +864,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // Ambient, bounce, environment and probe light only. Direct and emitted light stay.
     float3 occluded=1.;
     bool split=false; // Already applied, lamps apart from the rest.
+    float lampless=0.;
     [branch] if(nearBody) occluded=shadeSky(i.position,unit(i.normal)*(front?1:-1));
+    float3 bodySky=occluded,screenOpen=1.;
 // Lobed programs (-DLOBES) have no screen occlusion term.
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
@@ -890,14 +892,32 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             if(lamps>0.) diffuse=max(0.,kept>=rest?diffuse+lamp*(kept-whole):(diffuse-lamp*lamps)*(kept/max(rest,1.e-9)));
             else diffuse*=scale;
             field.bounce*=scale;
-            scale=min(scale,1.);
-            diffuse*=occluded;
-            field.bounce*=occluded;
-            occluded*=scale;
+            lampless=min(kept,rest);
+            occluded*=min(scale,1.);
             split=true;
         } else
 #endif
-        occluded=relit?occluded*scale:min(occluded,scale);
+        {
+            screenOpen=scale;
+            occluded=relit?occluded*scale:min(occluded,scale);
+        }
+    }
+#endif
+#if defined(DIFFUSE_GRID) && defined(FIELD_SPLIT)
+    [branch] if(nearBody && useField) {
+        // A body hides an emitter from one side only. The rest of the light takes the shade from
+        // all around. BodySky is without the screen's share where that is in the light already.
+        float3 grey=float3(.2126,.7152,.0722),screen=split?float3(1.):screenOpen,body=split?bodySky:occluded;
+        float whole=dot(diffuse,grey);
+        if(!split) lampless=whole-frame.bounce.x*s.ao*(dot(field.bounce,grey)-field.rest);
+        float3 lamp=min(diffuse,field.lamp*(clamp(whole-lampless,0.,whole)/max(dot(field.lamp,grey),1.e-9)));
+        float3 lit=(diffuse-lamp)*body+lamp*min(screen,shadePanels(uint(-frame.bounce.w),i.position,unit(i.normal)*(front?1:-1)));
+        field.bounce*=dot(lit,grey)/max(whole,1.e-9);
+        diffuse=lit;
+#ifdef BAKED_LIGHT
+        if(!split) bakedGlow*=occluded;
+#endif
+        split=true;
     }
 #endif
     [branch] if(!split && any(occluded!=1.)) {

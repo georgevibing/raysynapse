@@ -22,7 +22,7 @@ inline render::Perspective low() {
     return {eye, glm::normalize(glm::vec3(0, 0, .3f) - eye), .9f, float(width) / height, .1f, 60};
 }
 
-enum Setup { stock, pages, four, occluded, distant, baked, mirrored, foggy };
+enum Setup { stock, pages, four, occluded, distant, baked, mirrored, foggy, glowing, traced };
 
 struct Check {
     struct Shot {
@@ -37,7 +37,7 @@ struct Check {
     bool debug;
     std::string canvas;
     render::Scene scene;
-    unsigned mirrorDraw = 0;
+    unsigned mirrorDraw = 0, panelDraw = 0;
     materials::Environment environment;
     gpu::ReflectionPlane surface{{0, .01f, .4f}, {0, 1, 0}, {1, 0, 0}, {3, 2}, .5f};
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -61,6 +61,9 @@ struct Check {
         (void)b.mesh(b.geometry(render::plane(4, 8)), lobes, flat({-4, 0, 1}));
         (void)b.mesh(b.geometry(render::plane(12, 5)), white, at({0, 2.5f, wallZ}));
         mirrorDraw = unsigned(b.mesh(b.geometry(render::plane(6, 4)), glossy, flat({0, .01f, .4f})).index());
+        // Out of sight above the picture. Only its light shows.
+        const auto glow = b.material({.name = "Panel", .base = {0, 0, 0, 1}, .emissive = glm::vec3(12)});
+        panelDraw = unsigned(b.mesh(b.geometry(render::box(panelSize, .04f, panelSize)), glow, at(panelAt)).index());
         scene = b.finish();
         environment = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.5f)}, 64, 64);
         // One body stands on two legs near the wall. The other lies across all three floor parts.
@@ -75,6 +78,15 @@ struct Check {
         light.position = which ? glm::vec3(3, 3, 3) : glm::vec3(-2.5f, 2.5f, 1.5f);
         light.intensity = glm::vec3(which ? 14.f : 9.f);
         return light;
+    }
+    static constexpr float panelSize = 1.2f;
+    static constexpr glm::vec3 panelAt{-1.2f, 3.6f, .6f};
+    // How much of the panel a place sees behind the bodies. The panel is a lamp as wide as it looks.
+    static float openPanel(std::span<const render::shade::Capsule> list, glm::vec3 p) {
+        const auto to = panelAt - glm::vec3(0, .02f, 0) - p;
+        auto o = options();
+        o.softness = std::sqrt(panelSize * panelSize * to.y / std::pow(glm::length(to), 3.f) / glm::pi<float>());
+        return render::shade::openLamp(list, p, p + to, o);
     }
     static render::shade::Options options() { return {.softness = .15f, .reach = 3}; }
 
@@ -95,6 +107,10 @@ struct Check {
             q.environment = &environment;
         if (setup == foggy)
             q.fogTile = 16;
+        if (setup == glowing || setup == traced) {
+            q.diffuseGrid = q.outputPass = true;
+            q.ambientOcclusion = setup == traced;
+        }
         if (setup == mirrored) {
             q.screenReflections = true;
             q.reflectionPlanes = {&surface, 1};
@@ -119,12 +135,19 @@ struct Check {
     void render(const Frame& f) {
         use(f.setup);
         scene.nodes[scene.draws[mirrorDraw].node].visible = f.setup == mirrored;
+        const bool panel = f.setup == glowing || f.setup == traced;
+        scene.nodes[scene.draws[panelDraw].node].visible = panel;
         gpu::Lighting light;
         light.clear = {0, 0, 0, 1};
         light.radiance = glm::vec3(0);
         light.ambient = f.fill;
         gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = f.setup == mirrored ? 1.f : 0.f, .samples = 1};
-        fx.ambientOcclusion.enabled = f.setup == occluded;
+        fx.ambientOcclusion.enabled = f.setup == occluded || f.setup == traced;
+        if (panel) {
+            fx.indirect = 1;
+            fx.diffuseLight = gpu::DiffuseLight::probes;
+            fx.ambientOcclusion.quality = f.setup == traced ? gpu::OcclusionQuality::traced : gpu::OcclusionQuality::medium;
+        }
         if (f.setup == foggy) {
             fx.fog.extinction = .05f;
         }
@@ -141,7 +164,7 @@ struct Check {
         pipeline->setBodyShade(f.bodies, f.options);
         const render::ViewInput view{.camera = f.setup == mirrored ? low() : above(), .width = width, .height = height,
                                      .sampling = render::Sampling::single, .jitter = false, .cut = false};
-        for (int i = 0; i < (f.setup == mirrored || f.setup == occluded ? 4 : 1); ++i)
+        for (int i = 0; i < (panel ? 60 : f.setup == mirrored || f.setup == occluded ? 4 : 1); ++i)
             pipeline->draw(view, light, fx);
         const auto stats = pipeline->bodyShadeStats();
         if (stats.capsules != f.bodies.size() || (stats.bodies == 0) != f.bodies.empty())
@@ -219,6 +242,21 @@ struct Check {
         sky("occlusion", occluded, .03f);
         lamps("lamp", stock);
         lamps("lamp-pages", pages);
+        // A glowing panel in probe light. Each point sees part of it behind the bodies.
+        for (const auto setup : {glowing, traced}) {
+            const std::string name = setup == traced ? "panel-traced" : "panel";
+            shots.push_back({name + "-off", [this, setup] { render({.setup = setup, .fill = glm::vec3(0)}); }});
+            shots.push_back({name, [this, setup] { render({.setup = setup, .bodies = bodies, .fill = glm::vec3(0)}); }});
+            auto places = points();
+            places.insert(places.end(), {{{.15f, 0, .83f}, up, "shadow of the lying body"}, {{.15f, 0, 1.0f}, up, "its near edge"},
+                                         {{.15f, 0, .66f}, up, "its far edge"}, {{2.5f, 0, .84f}, up, "shadow on the host shader"},
+                                         {{-2.66f, 0, .83f}, up, "shadow on lobes"}});
+            for (const auto& p : places) {
+                // Floor and wall return some light into the core of a shadow. Allow a fifth, no more.
+                const float open = openPanel(bodies, p.at);
+                reads.push_back({name, pixel(p.at, above()), std::max(open, .1f), open < .1f ? 1 : .1f, p.note, name + "-off"});
+            }
+        }
         // Half strength, and the wall as the planar mirror shows it.
         shots.push_back({"half", [this] {
             auto o = options();

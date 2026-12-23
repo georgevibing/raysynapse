@@ -114,10 +114,9 @@ float shadeSky(float3 p,float3 n) {
     }
     return open;
 }
-// Open share of one lamp.
-float shadeLamp(float3 p,float3 toLight,float dist) {
-    [branch] if(shadeRoot==0u) return 1.;
-    float strength=asfloat(lightSet[shadeRoot+7u]), softness=asfloat(lightSet[shadeRoot+8u]), open=1.;
+// Open share of a light whose half shadow is this wide for each metre behind the body.
+float shadeLamp(float3 p,float3 toLight,float dist,float softness) {
+    float strength=asfloat(lightSet[shadeRoot+7u]), open=1.;
     [branch] if(strength<=0.) return 1.;
     [unroll] for(uint word=0u;word<2u;++word) {
         uint bits=shadeBodies[word];
@@ -138,4 +137,9 @@ float shadeLamp(float3 p,float3 toLight,float dist) {
         }
     }
     return open;
+}
+// Open share of one lamp.
+float shadeLamp(float3 p,float3 toLight,float dist) {
+    [branch] if(shadeRoot==0u) return 1.;
+    return shadeLamp(p,toLight,dist,asfloat(lightSet[shadeRoot+8u]));
 }

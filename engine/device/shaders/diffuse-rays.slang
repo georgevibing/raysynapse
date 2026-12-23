@@ -146,35 +146,5 @@ uint fieldTrace(uint base,float3 p,float3 d,inout float distance,out float3 norm
     }
     return hit;
 }
-// One point on an emitter's broad face, seen from p. Returns its radiance. Solid is the angle the
-// whole face fills, or zero from behind.
-float3 emitterPoint(uint base,uint emitter,float3 p,float2 xi,out float3 d,out float distance,out float solid) {
-    uint at=gridShape(base,emitter),k=GRID[at+19u],u=(k+1u)%3u,v=(k+2u)%3u;
-    SurfaceBound b=gridBound(at);
-    float4 emission=gridVector(at+20u);
-    float3 r=b.radii(),offset=0.;
-    float side=dot(p-b.centre.xyz,gridVector(at+4u+4u*k).xyz),projected=abs(side)-r[k];
-    d=float3(0.,1.,0.);
-    distance=solid=0.;
-    if(side*emission.w<0.||projected<=0.) return 0.;
-    offset[k]=side<0.?-1.:1.;
-    offset[u]=2.*xi.x-1.;
-    offset[v]=2.*xi.y-1.;
-    float3 delta=b.centre.xyz+b.world(r*offset)-p;
-    float d2=dot(delta,delta);
-    distance=sqrt(d2);
-    d=delta/max(distance,1.e-6);
-    float area=4.*r[u]*r[v];
-    uint root=GRID[at+31u];
-    if(root>2u) {
-        // A small glow in a large part shines with its own area, not with its box.
-        SurfaceBound object=gridBound(at+28u);
-        float2 h=float2(object.radii()[u],object.radii()[v]);
-        area*=saturate(asfloat(GRID[root-1u])*(emission.w!=0.?1.:.5)/max(4.*h.x*h.y,1.e-12));
-    }
-    distance-=.0003;
-    solid=area*projected/max(d2*sqrt(d2),1.e-9);
-    return emission.xyz;
-}
 #undef GRID
 #undef POSED

@@ -8,6 +8,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - [Car paint and lacquer](docs/surfaces.md#car-paint-and-lacquer). `MaterialLobes::coatRoughness` gives a clear coat a smooth surface of its own over a rough or bumpy base, with maps for its strength, roughness and normal. Models bring it as `KHR_materials_clearcoat`: import them again. A coat needs `Quality::lobes` for this and looks as before without it.
 
+### Changed
+
+- [Shade under characters](docs/body-shade.md) follows glowing surfaces in probe light. A ceiling panel now throws a soft shadow away from itself instead of an even dark patch. [Pictures and cost](docs/progress.md#give-characters-a-shadow-from-glowing-surfaces).
+
 ## [0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · 2026-12-23
 
 This is a developer prerelease. See the [changes since alpha 6](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...v0.1.0-alpha.7).
