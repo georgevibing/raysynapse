@@ -1,0 +1,35 @@
+{
+  "$schema": "./game.schema.json",
+  "player": {
+    "model": "robot.glb",
+    "actions": {
+      "idle": "Idle",
+      "walk": "Walk",
+      "turn": "Turn"
+    },
+    "size": 1
+  },
+  "level": "s1007.glb",
+  "scene": {
+    "sky": [
+      0,
+      0,
+      0
+    ],
+    "sun": {
+      "toward": [
+        0.5,
+        1,
+        0.45
+      ],
+      "light": [
+        0,
+        0,
+        0
+      ]
+    },
+    "objects": []
+  },
+  "materials": {},
+  "text": []
+}

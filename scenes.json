@@ -1,0 +1,206 @@
+{
+ "s1003": {
+  "family": "flat-1003",
+  "sky": [
+   1.0328410863876343,
+   1.278728723526001,
+   1.3879855871200562
+  ],
+  "sun_toward": [
+   0.15337270498275757,
+   0.9504132866859436,
+   -0.27053919434547424
+  ],
+  "sun_radiance": [
+   9.36085033416748,
+   8.273918151855469,
+   7.300502300262451
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.178,
+    "traced_now_pixels": 0.149,
+    "traced_now_points": 0.149,
+    "traced_fixed_pixels": 0.161,
+    "traced_fixed_points": 0.161
+   },
+   "view2": {
+    "probes": 0.438,
+    "traced_now_pixels": 0.397,
+    "traced_now_points": 0.396,
+    "traced_fixed_pixels": 0.384,
+    "traced_fixed_points": 0.383
+   }
+  }
+ },
+ "s1007": {
+  "family": "table-1007",
+  "sky": [
+   0.3698268234729767,
+   0.4975763261318207,
+   0.5019131898880005
+  ],
+  "sun_toward": [
+   0.4005963206291199,
+   0.5803337097167969,
+   -0.7090383768081665
+  ],
+  "sun_radiance": [
+   16.1776180267334,
+   14.162787437438965,
+   15.16041374206543
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.571,
+    "traced_now_pixels": 0.512,
+    "traced_now_points": 0.523,
+    "traced_fixed_pixels": 0.514,
+    "traced_fixed_points": 0.527
+   },
+   "view2": {
+    "probes": 0.053,
+    "traced_now_pixels": 0.041,
+    "traced_now_points": 0.041,
+    "traced_fixed_pixels": 0.04,
+    "traced_fixed_points": 0.04
+   }
+  }
+ },
+ "s1011": {
+  "family": "street-1011",
+  "sky": [
+   0.27596306800842285,
+   0.4212896525859833,
+   0.43932807445526123
+  ],
+  "sun_toward": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "sun_radiance": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.075,
+    "traced_now_pixels": 0.104,
+    "traced_now_points": 0.102,
+    "traced_fixed_pixels": 0.077,
+    "traced_fixed_points": 0.077
+   },
+   "view2": {
+    "probes": 0.059,
+    "traced_now_pixels": 0.081,
+    "traced_now_points": 0.08,
+    "traced_fixed_pixels": 0.074,
+    "traced_fixed_points": 0.074
+   }
+  }
+ },
+ "s1012": {
+  "family": "yard-1012",
+  "sky": [
+   0.8537664413452148,
+   0.8632672429084778,
+   0.9539476633071899
+  ],
+  "sun_toward": [
+   0.8100325465202332,
+   0.5102120041847229,
+   0.28901728987693787
+  ],
+  "sun_radiance": [
+   16.55632209777832,
+   15.049895286560059,
+   11.595844268798828
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.044,
+    "traced_now_pixels": 0.153,
+    "traced_now_points": 0.153,
+    "traced_fixed_pixels": 0.084,
+    "traced_fixed_points": 0.084
+   },
+   "view2": {
+    "probes": 0.026,
+    "traced_now_pixels": 0.023,
+    "traced_now_points": 0.023,
+    "traced_fixed_pixels": 0.024,
+    "traced_fixed_points": 0.024
+   }
+  }
+ },
+ "s1018": {
+  "family": "yard-1018",
+  "sky": [
+   0.8570547699928284,
+   1.1485532522201538,
+   1.2153130769729614
+  ],
+  "sun_toward": [
+   -0.18905861675739288,
+   0.9688107967376709,
+   -0.16019514203071594
+  ],
+  "sun_radiance": [
+   11.600151062011719,
+   10.09596061706543,
+   7.368006706237793
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.053,
+    "traced_now_pixels": 0.051,
+    "traced_now_points": 0.05,
+    "traced_fixed_pixels": 0.05,
+    "traced_fixed_points": 0.05
+   },
+   "view2": {
+    "probes": 0.063,
+    "traced_now_pixels": 0.11,
+    "traced_now_points": 0.11,
+    "traced_fixed_pixels": 0.089,
+    "traced_fixed_points": 0.089
+   }
+  }
+ },
+ "s1024": {
+  "family": "yard-1024",
+  "sky": [
+   0.7663702368736267,
+   0.8547812104225159,
+   1.0121222734451294
+  ],
+  "sun_toward": [
+   0.0,
+   1.0,
+   0.0
+  ],
+  "sun_radiance": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "simulator": {
+   "view1": {
+    "probes": 0.039,
+    "traced_now_pixels": 0.094,
+    "traced_now_points": 0.093,
+    "traced_fixed_pixels": 0.052,
+    "traced_fixed_points": 0.052
+   },
+   "view2": {
+    "probes": 0.084,
+    "traced_now_pixels": 0.081,
+    "traced_now_points": 0.08,
+    "traced_fixed_pixels": 0.077,
+    "traced_fixed_points": 0.077
+   }
+  }
+ }
+}
