@@ -51,7 +51,7 @@ async function main(args) {
   console.log([`Created ${title} in ${folder}`, `It builds with RaySynapse ${renderer.revision.slice(0, 12)}, fetched on the first run.`, '',
     `  cd "${relative(process.cwd(), folder) || '.'}"`, `  ${dev}                  Build and play`, `  ${dev} --web            Play in the browser`,
     `  ${dev} check --json     Build and verify headless`, `  ${dev} package          Write dist/ to share`, '',
-    'Edit main.cpp. Put .glb models in models/ and name the player in game.json. See README.md and AGENTS.md there.'].join('\n'));
+    'Edit main.cpp. Put models in models/ and name the player in game.json. See README.md and AGENTS.md there.'].join('\n'));
 }
 
 try {

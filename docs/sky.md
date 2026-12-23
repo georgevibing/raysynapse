@@ -74,6 +74,6 @@ A larger file looks sharper. A view of 60 degrees across shows a sixth of the wi
 - **`Missing shader sky-...`.** Call `engine_stage_sky(game)`, then rebuild and relink the player.
 - **`Quality::sky requires Quality::environment`.** Bake the light from the same picture with `bakeEnvironment`.
 - **`A sky picture has 4 to 8192 columns and 2 to 4096 rows`.** Export a smaller panorama. Some phones and laptops allow a browser no more.
-- **`dusk.hdr: ...`.** The message names what is wrong with the file. Only Radiance `.hdr` panoramas with RGB colours load. Convert an `.exr` first.
+- **`dusk.hdr: ...`.** The message names what is wrong with the file. Only Radiance `.hdr` panoramas with RGB colours load. Convert an OpenEXR one with `node engine/assets/exr.mjs dusk.exr dusk.hdr`.
 - **The background is a plain colour.** `Quality::sky` was not set when the pipeline was created, or the camera is orthographic.
 - **Shadows fall towards the sun in the picture.** Turn the picture before both calls, or change `Lighting::direction`.

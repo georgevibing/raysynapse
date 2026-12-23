@@ -69,7 +69,7 @@ Every compiled asset written by RaySynapse identifies itself with a **magic sign
 
 ### What `./dev upgrade` does and what to commit
 
-- **Commit source assets, never compiled packs.** Commit `models/*.glb`, `game.json`, `shaders/*.slang`, `fonts/`, `raysynapse.json` and any source material JSON definitions you author. Never commit compiled `.pack`, `.rig`, `.rse2` files, `out/`, `dist/` or `.raysynapse/` (compiled outputs are already in `.gitignore`).
+- **Commit source assets, never compiled packs.** Commit `models/`, `game.json`, `shaders/*.slang`, `fonts/`, `raysynapse.json` and any source material JSON definitions you author. Never commit compiled `.pack`, `.rig`, `.rse2` files, `out/`, `dist/` or `.raysynapse/` (compiled outputs are already in `.gitignore`).
 - **Upgrading rebuilds compiled assets from source.** `./dev upgrade [REV]` fetches the target renderer commit, updates `raysynapse.json` and lists template files that changed without editing your own files. The starter build tracks `models/*.glb`, `game.json` and the engine pack writers (`engine/assets/pack.mjs`, `engine/assets/tool-revision.mjs`, `engine/animation/pack.mjs`, `engine/animation/model.mjs`) in its CMake model-import step, so your next `./dev`, `./dev build` or `./dev package` reimports models whenever the source, texture mode or pack writer changes. Run `./dev build --clean` if you want a full rebuild from scratch after an upgrade.
 
 ## Public C++ API stability (0.x)

@@ -12,7 +12,7 @@ cd my-game
 ./dev package    # Write dist/windows and dist/web to share
 ```
 
-The new folder holds a small game with a character you steer, sunlight with shadows, text and two surface shaders. Put your own `.glb` in `models/` and edit `main.cpp`.
+The new folder holds a small game with a character you steer, sunlight with shadows, text and two surface shaders. Put your own model in `models/` and edit `main.cpp`.
 
 The game names one exact renderer commit in `raysynapse.json`. The first run fetches that commit into `.raysynapse/` inside the game folder. Anyone who clones the game gets the same renderer. Move to a newer one with `./dev upgrade`.
 

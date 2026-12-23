@@ -52,7 +52,7 @@ const LEFT_OUT = {
 const LOBES = ['KHR_materials_transmission', 'KHR_materials_volume', 'KHR_materials_ior', 'KHR_materials_sheen',
   'KHR_materials_specular', 'KHR_materials_anisotropy', 'KHR_materials_clearcoat'];
 const READ = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_mesh_quantization', 'KHR_texture_transform',
-  'EXT_texture_webp', 'KHR_texture_basisu', 'KHR_materials_emissive_strength', 'KHR_materials_unlit', ...LOBES,
+  'EXT_texture_webp', 'EXT_texture_avif', 'KHR_texture_basisu', 'KHR_materials_emissive_strength', 'KHR_materials_unlit', ...LOBES,
   ...Object.keys(LEFT_OUT)];
 
 // The JSON of a .glb held in an ArrayBuffer or typed array, or null when it is not one.
@@ -228,13 +228,14 @@ export function formatTextureCosts(textures = []) {
 }
 
 // What every tool prints after an import. name is the path shown to the developer.
-export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [], textures = [] }) {
+export function report(name, { draws, dropped = [], clips = [], frozen, actions, leftOut = [], textures = [], converted = [] }) {
   const plays = clips.length ? `, plays ${clips.join(', ')}` : '';
   const lines = [`${name} imported, ${draws} ${draws === 1 ? 'draw' : 'draws'}${plays}`];
   const bound = Object.keys(actions ?? {});
   if (bound.length) lines.push(`${name}: The player. ${bound.map((action) => `${action} plays ${clips[actions[action]]}`).join(', ')}`);
   else if (actions) lines.push(`${name}: The player. It stands still.`);
   if (frozen) lines.push(`${name}: It stands still because its animation could not be used. ${frozen}`);
+  for (const note of converted) lines.push(`${name}: ${note}`);
   for (const note of dropped) lines.push(`${name}: ${NOTES[note]}`);
   if (leftOut.length) lines.push(`${name}: ${leftOutLine(leftOut)}`);
   for (const line of formatTextureCosts(textures)) lines.push(`${name}: ${line}`);

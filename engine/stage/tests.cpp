@@ -259,6 +259,15 @@ void statics() {
           "A new object in the same place has another handle");
     check(!stage.alive({99, 0}) && !stage.remove({}), "An unknown handle is refused");
 
+    // A second device with more features can be made while the first one draws. It finds its helper
+    // maps in the scene, because the first device refuses textures that no edit names.
+    {
+        const auto textures = stage.scene().textures.size();
+        (void)render::bindMaterials(stage.scene());
+        (void)render::bindLobeMaps(stage.scene());
+        check(stage.scene().textures.size() == textures, "A device adds no texture of its own");
+    }
+
     // Unloading removes the copies and frees the model for the next one of the same size.
     const auto before = stage.stats();
     const auto sceneVertices = stage.scene().vertices.size(), sceneTextures = stage.scene().textures.size();

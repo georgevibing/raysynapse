@@ -6,7 +6,7 @@ import { NodeIO, Primitive } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dequantize, tangents, unweld, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
-import { generateTangents } from 'mikktspace';
+import { generateTangents } from '../assets/tangents.mjs';
 import { decodeJPEG, drawableLobeMap, interleave, lobeExtensionJson, readWithImageFallbacks, selectUVs } from '../assets/geometry.mjs';
 import { gltfLobes } from '../assets/lobes.mjs';
 import { orderMeshes } from '../assets/triangle-order.mjs';

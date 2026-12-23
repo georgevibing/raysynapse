@@ -32,6 +32,7 @@ import {
 } from './errors.mjs';
 import { readGame } from './import.mjs';
 import { builtProgram } from './package.mjs';
+import { modelsOf } from './publish.mjs';
 import { compileScript, loadScript } from './script.mjs';
 
 const windows = process.platform === 'win32';
@@ -485,7 +486,7 @@ function spawnCaptured(file, args, { cwd, env, timeoutMs = 300000, mirror = null
 }
 
 export function ensureImporter(root, env = process.env, log = () => {}, toStderr = true) {
-  if (existsSync(join(root, 'node_modules/@gltf-transform/core/package.json'))) return;
+  if (['@gltf-transform/core', 'raysynapse-readers'].every((name) => existsSync(join(root, 'node_modules', name, 'package.json')))) return;
   const { packageManager } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   log(`Installing the model importer once in ${root}\n`);
   const args = ['install', '--frozen-lockfile', '--ignore-scripts'];
@@ -539,7 +540,7 @@ export async function resolveBuildTools(projectDir, context, target, { env = pro
     });
   }
   const modelsDir = join(projectDir, 'models');
-  if (existsSync(modelsDir) && readdirSync(modelsDir).some((name) => /\.glb$/i.test(name)))
+  if (existsSync(modelsDir) && modelsOf(projectDir).length)
     ensureImporter(context.root, env, log, toStderr);
   const library = process.platform === 'darwin' ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH';
   const childEnv = windows ? buildEnv : { ...buildEnv, [library]: [resolve(dirname(slangc), '../lib'), buildEnv[library]].filter(Boolean).join(delimiter) };

@@ -296,6 +296,12 @@ jobs:
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           make npm
 
+      - name: Make the FBX, OBJ, USD and OpenEXR readers again and compare them with the repository
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          node packages/readers/build.mjs --check
+
       - name: Install it in a new project, compile strictly and bundle
         run: node packaging/npm.mjs check out/npm/*-npm.tgz
 

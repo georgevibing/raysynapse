@@ -11,6 +11,8 @@ __pycache__/
 *.pdb
 *.exe
 *.wasm
+# Built once by a maintainer, so that importing a model needs Node only.
+!packages/readers/*.wasm
 *.pack
 *.rig
 !tests/fixtures/golden/*.pack

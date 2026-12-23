@@ -10,7 +10,7 @@ import {
   weld,
 } from '@gltf-transform/functions';
 import { MeshoptDecoder } from 'meshoptimizer';
-import { generateTangents } from 'mikktspace';
+import { generateTangents } from './tangents.mjs';
 import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface-bounds.mjs';
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';

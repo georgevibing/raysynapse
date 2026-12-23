@@ -11,6 +11,7 @@ const missing = (path) => Object.assign(Error(`ENOENT: no such file, open '${pat
 export const existsSync = (path) => files.has(path);
 export const mkdirSync = () => {};
 export const rmSync = (path) => void files.delete(path);
+export const readdirSync = () => [];
 export const statSync = (path, { throwIfNoEntry = true } = {}) => {
   if (files.has(path)) return { dev: 0n, ino: BigInt([...files.keys()].indexOf(path)), size: files.get(path).length };
   if (throwIfNoEntry) throw missing(path);

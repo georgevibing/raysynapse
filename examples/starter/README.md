@@ -84,7 +84,7 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 | Saved file | What happens | Windows | Chromium |
 |---|---|---|---|
 | `game.json` | Apply the new values in place | 0.1–0.3 s | 0.1–0.3 s |
-| `.glb` | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
+| A model | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
 | `.slang` | Recompile a surface shader and reload it | 1.5–4.5 s | 0.9–2.7 s |
 | C++ | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
@@ -183,7 +183,7 @@ Projects created before the pin stored a path as `"root"` and start with `node r
 
 ## Use your own model
 
-Put your `.glb` in `models/` and name it in `game.json`. That file says which model you play and which clip each action uses.
+Put your model in `models/` and name it in `game.json`. It can be a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` file, with its pictures beside it or in `models/textures/`. [What each format keeps](../../docs/import-support.md). A source such as `hero.fbx` beside `hero.glb` is ignored. That file says which model you play and which clip each action uses.
 
 ```json
 {
@@ -201,7 +201,7 @@ models/hero.glb imported, 9 draws, plays Breathe, Stride, Wave
 models/hero.glb: The player. idle plays Breathe, walk plays Stride
 ```
 
-- Every other `.glb` in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
+- Every other model in `models/` is scenery. Adding `barrel.glb` never changes the player, whatever its name.
 - Clip names are the action names from Blender, matched exactly. To add an action, add a line such as `"jump": "Hop"`, ask for it in [main.cpp](template/main.cpp) and add `jump` to `GAME_ACTIONS` in [CMakeLists.txt](template/CMakeLists.txt).
 - Glass, velvet and brushed metal exported from Blender (`KHR_materials_transmission`, `_volume`, `_ior`, `_sheen`, `_specular`, `_anisotropy`) draw at Medium and High when a model uses them. Saving the first such model while the game runs restarts the renderer once, like a shader save: 0.4 and 2.9 s in two Windows runs and 0.1 s in Chromium on an RTX 4090 (indicative), against the 2 s live-edit budget. After that, every shader save also builds the glass programs again. Shader saves take the time in the table above, with or without them ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)). Low draws plain surfaces. Their maps on the first UV set draw; a map on another UV set, with a texture transform, or a thickness map is listed by the build and not drawn. See [glass, cloth and brushed metal](../../docs/surfaces.md#glass-cloth-and-brushed-metal).
 - A player with no animation needs `"actions": {}`. It hops instead of walking, whatever `GAME_ACTIONS` lists.

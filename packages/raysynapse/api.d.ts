@@ -333,7 +333,7 @@ export interface MeshInput {
     readonly positions: Float32Array | readonly number[];
     /** Three corners a triangle. Without them every three vertices are one. */
     readonly indices?: Uint32Array | Uint16Array | readonly number[];
-    /** Three numbers a vertex. Worked out from the triangles by default. */
+    /** Three numbers a vertex. Worked out by default, when every vertex is part of a triangle and no triangle is flat. */
     readonly normals?: Float32Array | readonly number[];
     /** Two numbers a vertex. */
     readonly uvs?: Float32Array | readonly number[];
@@ -406,6 +406,11 @@ export interface Shapes {
 export interface LoadOptions {
     /** A name for messages and `model.name`. The file name by default. */
     readonly name?: string;
+    /**
+     * The other files of a model that somebody chose or dropped, such as its pictures. Give the whole
+     * list. A model with an address finds the files next to it by itself.
+     */
+    readonly files?: Iterable<File>;
     readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -440,10 +445,10 @@ export declare class Renderer {
     readonly ready: Promise<void>;
     private constructor();
     /**
-     * Load a model from its address or bytes: a glTF file (`.glb`, or `.gltf` with the files beside it),
+     * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
-    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, signal }?: LoadOptions): Promise<Model>;
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, signal }?: LoadOptions): Promise<Model>;
     /** Make a model from your own vertices. */
     createMesh(input: MeshInput): Model;
     /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
@@ -541,8 +546,8 @@ export interface SkyOptions {
     /** Turn it around the vertical axis, in radians. */
     readonly rotation?: number;
 }
-/** The address of a Radiance `.hdr` picture, its bytes, pixels, a gradient, or null for none. */
-export type SkySource = string | URL | ArrayBuffer | SkyPixels | SkyGradient | null;
+/** The address of a Radiance `.hdr` or OpenEXR `.exr` picture, its bytes, a file, pixels, a gradient, or null for none. */
+export type SkySource = string | URL | ArrayBuffer | Blob | SkyPixels | SkyGradient | null;
 
 // support.d.ts
 import type { Level } from './types.js';

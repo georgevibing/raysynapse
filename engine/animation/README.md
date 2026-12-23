@@ -101,7 +101,7 @@ For a code-authored rig construct parent-first bones, bindings, rest vertices an
 
 ## Import a model for play
 
-`model.mjs` is the import that games and the viewer share. It reads an ordinary export, prepares what the compilers below need and writes a rig for a model with animation or a static pack for a still one.
+`model.mjs` is the import that games and the viewer share. It reads `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` and `.usdz` files. [What each format keeps](../../docs/import-support.md). It takes an ordinary export, prepares what the compilers below need and writes a rig for a model with animation or a static pack for a still one.
 
 ```sh
 node engine/animation/model.mjs hero.glb out/hero
@@ -111,6 +111,8 @@ node engine/animation/model.mjs hero.glb out/hero
 hero.glb imported, 9 draws, plays Breathe, Stride, Wave
 Wrote out/hero.rig
 ```
+
+A file that is not glTF becomes a GLB in memory first, in [convert.mjs](../assets/convert.mjs), so everything below holds for it too. FBX, OBJ and OpenEXR files need the readers in `packages/readers` of a checkout.
 
 From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the material names in `materials`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
 

@@ -2,6 +2,42 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Import USD scenes
+
+23 December 2026 · adoption P0.1 · USDZ, USDA and USDC · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** USD goes the same way as FBX: joined to one scene, turned into a GLB in memory and imported. The parser of the binary form is one unchanged file of three.js r188. The text form, the joining of layers, references and variants, and the conversion are ours, because the scene builder of three.js reads no layers, inherits or point instancers and knows clips by name only. TinyUSDZ 0.9.1 was the alternative. It is 439 kB with Brotli, this is 18 kB.
+
+**Against glTF.** `CesiumMan`, `BrainStem` and `RiggedFigure` of the USD working group have a glTF twin from Khronos. Posed at five or more moments, no point is further from the twin's surface than 0.0003% of the size of the model.
+
+**Against Apple's tools.** 20 sample files, 12 of them from Apple. The scene that `usdcat --flatten` joins gives the same nodes, meshes, skins and clips as ours in every file. Beside pictures of `usdrecord`, 15 of them look the same in shape, pose and material in Chromium and WebKit. Our reader of the text form gives the same values as the binary one for all 20, to the digits that text holds.
+
+**Pictures of 4096 pixels.** Several samples have them, and they took 27 s to import in a page. A plain `.glb` with such pictures took 18 s, so this was not new. The importer packed and unpacked each picture as PNG between its steps. In the page it now hands the pixels on. The same two files load in 3.4 s and 3.1 s in Chromium and in 3.7 s and 3.3 s in WebKit, and the longest frame meanwhile was 172 ms. The game data keeps every byte.
+
+**In the starter.** A browser game with a `.usdz` player, an animated `.usdz` beside it and a `.usda` that names a layer and references in a folder below `models/` builds and draws.
+
+**Two defects the samples found.** A clear coat loaded into a running page made the first pipeline refuse an edit. A mesh of one flat triangle stopped the tangent library. Both are fixed for every format.
+
+**Not equal, by design.** Smooth surfaces draw their cage. The steps between blend shapes, curves, points, volumes, lights and cameras are left out, and the report names them. A reference to a part of another scene does not bring the variants that were chosen above that part.
+
+**Left to check.** The starter with USD files on Windows, and files that people send. No sample has blend shapes or a point instancer, so only small test files cover them.
+
+## Import models that are not glTF
+
+23 December 2026 · adoption P0.1 · FBX, OBJ, STL, PLY, VRM and OpenEXR · MacBook Air M5, Node 26, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** The starter, the import commands and the TypeScript package take the usual model files. Each becomes a GLB in memory and goes through the one importer that was there, so a feature is added in one place.
+
+**FBX against its own program.** 183 sample files of ufbx 0.25.0 from Blender, Maya, 3ds Max, MotionBuilder and ZBrush. 171 import. The other 12 hold no mesh with triangles, and the message says so. Posed meshes were compared with the meshes that the original program exported for the same frame. Blender skins, instances and nested parts, a 3ds Max skin, a Maya character and its in-between shapes, a MotionBuilder rig and a ZBrush head differ by at most 0.009% of their size. Not equal, by design: subdivision surfaces draw their cage, geometry caches stand still, left-handed exports keep their hand, and a Maya mesh that moved after it was bound follows the skin. One mesh with a pivot at zero scale is 0.7% off.
+
+**Browsers.** Four VRM avatars of both versions, FBX, OBJ, STL, PLY and AVIF draw the same in Chromium and WebKit. An FBX character of 0.7 MB loads in 25 to 41 ms and an avatar of 5 to 15 MB in 0.6 to 2.4 s. The longest frame meanwhile was 85 ms. The browser importer gives the same bytes as the engine's for each format with PNG and TGA pictures.
+
+**OpenEXR.** 17 sample pictures of the OpenEXR project read, among them tiled, multipart and luminance-chroma files with ZIP, ZIPS, PIZ, PXR24 and B44 compression. DWAA, DWAB and RLE were not tried. The C++ reader gets the same light from the converted `.hdr`, with a mean of 0.7171 for both. Light that is negative or not a number becomes black, and endless light becomes 65,504.
+
+**Size.** The FBX and OBJ reader is 288 kB and the OpenEXR reader 122 kB, or 115 kB and 45 kB with Brotli. A page downloads each on first use. A game holds neither.
+
+**Left to check.** The starter with these files on Windows, and files that people send.
+
 ## Use the renderer from TypeScript
 
 23 December 2026 · adoption P0.1 · the `raysynapse` package for npm · MacBook Air M5, Chromium WebGPU, Playwright WebKit and Safari 26.6 · no Windows run yet

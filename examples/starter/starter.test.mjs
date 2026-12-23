@@ -12,7 +12,7 @@ import { ImportError, advise, bakeTransforms, bindActions, failure, foresee, for
 import { changedFiles, classify, devServer, develop, message, problemFrom, removedFiles, snapshot } from './live.mjs';
 import { builtProgram, describe, knownToWindows, fileName, foreign, imports, packageWeb, packageWindows, serveFolder, writeNotices, zip } from './package.mjs';
 import { SLANG, parse } from './run.mjs';
-import { describeScene, gameList, publishModels, refreshModels, requireActions } from './publish.mjs';
+import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions } from './publish.mjs';
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
 import { check, suggest, tuner } from './template/host/web/support.js';
@@ -630,7 +630,7 @@ test('game.json names the player and the clip of each action', (t) => {
   assert.throws(() => readGame(project), /game\.json is missing/);
   write('{ "player": ');
   assert.throws(() => readGame(project), /not valid JSON/);
-  for (const bad of [{}, { player: {} }, { player: { model: 'models/robot.glb' } }, { player: { model: 'robot.fbx' } }])
+  for (const bad of [{}, { player: {} }, { player: { model: 'models/robot.glb' } }, { player: { model: 'robot.txt' } }])
     assert.throws(() => (write(bad), readGame(project)), /player\.model/, JSON.stringify(bad));
   for (const actions of [['Walk'], { 'two words': 'Walk' }, { walk: 3 }, { walk: '' }])
     assert.throws(() => (write({ player: { model: 'robot.glb', actions } }), readGame(project)), /player\.actions/, JSON.stringify(actions));
@@ -666,7 +666,7 @@ test('game.json describes the scene, and a wrong value says what belongs there',
     [{ scene: { sun: { toward: [0, -1, 0] } } }, /"scene\.sun\.toward" must be three numbers that point from the ground up/],
     [{ scene: { sun: 3 } }, /"scene\.sun" must be a \{ \} group/],
     [{ scene: { objects: {} } }, /"scene\.objects" must be a \[ \] list/],
-    [{ scene: { objects: [{ model: 'crate.fbx' }] } }, /entry 1 "model" must be the file name of a model in models/],
+    [{ scene: { objects: [{ model: 'crate.txt' }] } }, /entry 1 "model" must be the file name of a model in models/],
     [{ scene: { objects: [{ model: 'crate.glb' }, { model: 'crate.glb', at: [1, 2] }] } }, /entry 2 "at" must be three numbers in metres/],
     [{ scene: { objects: [{ model: 'crate.glb', size: 0 }] } }, /"size" must be a length in metres/],
     [{ materials: { 'robot.glb': { Shell: { color: [1, 0, 0] } } } }, /the material "Shell" of robot\.glb has no setting named "color"/],
@@ -1247,13 +1247,13 @@ test('a page foresees a skipped glow texture exactly when the import skips it', 
 });
 
 test('a saved file is taken by the running game, restarts it or is ignored', () => {
-  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'shaders/toon.slang'])
+  for (const path of ['game.json', 'models/robot.glb', 'models/Hero.GLB', 'models/tree.fbx', 'models/tree.usdz', 'models/parts/leaf.usdc', 'models/textures/bark.png', 'levels/yard.glb', 'shaders/toon.slang'])
     assert.equal(classify(path), 'content', path);
   for (const path of ['main.cpp', 'raster.hpp', 'host/world.hpp', 'host/web/host.js', 'host/web/index.html', 'fonts/NotoSans.ttf', 'CMakeLists.txt', 'src/enemy.cpp', 'raysynapse.json'])
     assert.equal(classify(path), 'code', path);
   // Build output, editor leftovers and files the build does not read change nothing.
   for (const path of ['out/windows/player/content/models/scene.txt', 'dist/web/index.html', '.raysynapse/renderer/README.md', '.git/index', 'README.md', 'models/robot.blend',
-    'models/robot.glb~', 'models/.robot.glb.swp', 'models/sub/rock.glb', 'game.json.tmp', 'notes.txt', 'raysynapse.local.json', 'dev.mjs'])
+    'models/robot.glb~', 'models/.robot.glb.swp', 'models/sub/rock.glb', 'levels/yard.fbx', 'bark.png', 'game.json.tmp', 'notes.txt', 'raysynapse.local.json', 'dev.mjs'])
     assert.equal(classify(path), null, path);
 });
 
@@ -1494,6 +1494,35 @@ test('live saves and full builds use the same clips, validation and installed fi
   publishModels(full, join(project, 'built'), project, ['idle', 'walk']);
   for (const name of ['list.txt', 'scene.txt', 'robot.pack'])
     assert.deepEqual(readFileSync(join(output, name)), readFileSync(join(project, 'built', name)));
+});
+
+test('a model that is not a GLB saves live with the pictures beside it', converter, async (t) => {
+  const project = temporary(t), models = join(project, 'models'), output = join(project, 'output'), cache = new Map(), messages = [];
+  cpSync(join(template, 'models/robot.glb'), join(models, 'robot.glb'));
+  writeFileSync(join(models, 'robot.fbx'), 'The source of robot.glb.');
+  assert.deepEqual(modelsOf(project), ['robot.glb'], 'a project from before this takes GLB only');
+  cpSync(join(template, 'CMakeLists.txt'), join(project, 'CMakeLists.txt'));
+  const game = { player: { model: 'robot.glb', actions: { idle: 'Idle', walk: 'Walk' } }, scene: { objects: [{ model: 'crate.obj' }] } };
+  writeFileSync(join(project, 'game.json'), JSON.stringify(game));
+  writeFileSync(join(models, 'crate.obj'), 'mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl Wood\nf 1/1 2/2 3/3\n');
+  writeFileSync(join(models, 'crate.mtl'), 'newmtl Wood\nmap_Kd wood.png\n');
+  const save = async (...dirty) => {
+    messages.length = 0;
+    const result = await refreshModels(project, join(project, 'imports'), output, 'idle,walk', cache, (line) => messages.push(line), dirty.length ? new Map(dirty.map((path) => [path])) : undefined);
+    assert.ok(result.ok, result.output);
+    return result.copiedPacks;
+  };
+  await save();
+  assert.ok(messages.some((line) => /crate\.obj: The picture wood\.png is missing/.test(line)), messages.join('\n'));
+  assert.match(readFileSync(join(output, 'scene.txt'), 'utf8'), /\tcrate\.obj\.pack/);
+  assert.deepEqual(modelsOf(project), ['crate.obj', 'robot.glb']);
+  // Adding the picture imports the crate again and leaves the robot alone.
+  const picture = new png({ width: 4, height: 4 });
+  picture.data.fill(255);
+  writeFileSync(join(models, 'wood.png'), png.sync.write(picture));
+  assert.equal(await save('models/wood.png'), 1);
+  assert.ok(!messages.some((line) => /missing|robot/.test(line)), messages.join('\n'));
+  assert.equal(await save('models/wood.png'), 0);
 });
 
 test('a live HUD edit does not touch any installed pack and a rejected batch retries only dirty inputs', converter, async (t) => {

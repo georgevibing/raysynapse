@@ -14,7 +14,7 @@ cd ../my-game
 ./dev
 ```
 
-In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To play your own model, put its `.glb` in `models/`, name it and its clips in `game.json` and run again. The build tells you if a clip is missing.
+In PowerShell type `./dev.cmd`. A robot appears and drives with **W A S D**. To play your own model, put it in `models/`, as a GLB, FBX, USDZ or [another format](import-support.md), name it and its clips in `game.json` and run again. The build tells you if a clip is missing.
 
 Leave `./dev` running while you work. Save `game.json`, a model, a shader or `main.cpp` and [the running game changes](../examples/starter/README.md#change-it-while-it-runs), keeping your place. A save that cannot be used leaves the game as it was and shows why.
 

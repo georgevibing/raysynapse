@@ -202,13 +202,13 @@ export const CODES = Object.freeze({
   'RS-IMPORT-MODEL-MISSING': {
     category: 'Import',
     summary: 'Model named in game.json not found in models/',
-    cause: 'player.model, scene.objects or materials references a .glb file that does not exist in models/ (matching is case-sensitive).',
-    fix: 'Add the .glb file to models/ or update the filename in game.json to match an existing file.',
+    cause: 'player.model, scene.objects or materials references a file that does not exist in models/ (matching is case-sensitive).',
+    fix: 'Add the file to models/ or update the filename in game.json to match an existing file.',
   },
   'RS-IMPORT-MODEL-INVALID': {
     category: 'Import',
     summary: 'GLB file is damaged or uses an unsupported feature',
-    cause: 'The file in models/ is not a valid binary glTF (.glb), is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
+    cause: 'The file in models/ is not a .glb, .gltf, .vrm, .fbx, .obj, .stl, .ply or .usdz model, is truncated, has mirrored/singular transforms, non-triangle primitives, unsupported KTX2 formats, or mismatched texture mappings.',
     fix: 'Re-export the model from Blender as a clean glTF Binary (.glb) with applied transforms and triangle meshes.',
   },
   'RS-LEVEL-INVALID': {
@@ -573,7 +573,7 @@ export function parseBuildProblems(output, project = '', { maxProblems = MAX_PRO
   for (let i = 0; i < lines.length; ++i) {
     const line = lines[i].trim();
     if (!line) continue;
-    const importMatch = /^((?:models|levels)\/[^\s]+\.glb)\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
+    const importMatch = /^((?:models|levels)\/[^\s]+\.(?:glb|gltf|vrm|fbx|obj|stl|ply|usd[acz]?))\s+(?:was not|could not be) imported\.\s*(.*)$/i.exec(line);
     if (importMatch) {
       const modelFile = resolveProjectFile(project, importMatch[1]);
       const follow = [];

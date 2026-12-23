@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Bundle the glTF importer of the engine for a browser. The engine files stay as they are: this
+// Bundle the model importer of the engine for a browser. The engine files stay as they are: this
 // puts node.js and its neighbours in place of the Node modules they import.
 import { build } from 'esbuild';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ export async function bundleImporter(dist) {
   await ensureBasisTranscoder(); // Downloads and checks the pinned files once.
   const basis = defaultBasisCacheDir();
   const result = await build({
-    entryPoints: [join(here, 'gltf.js')],
+    entryPoints: [join(here, 'gltf.js'), join(here, 'pictures.js')],
     outdir: dist, bundle: true, format: 'esm', platform: 'browser', target: 'es2023', minify: true, metafile: true,
     legalComments: 'none', logLevel: 'silent', nodePaths: [join(root, 'node_modules')],
     loader: { '.wasm': 'binary' },
@@ -33,6 +33,7 @@ export async function bundleImporter(dist) {
           if (path === './mikktspace_module_bg.wasm' && importer.endsWith('mikktspace_module_bg.js')) return { path: join(here, 'mikktspace-wasm.js') };
           if (path === 'basis_transcoder') return { path: join(basis, 'basis_transcoder.js') };
           if (path === './sync-inflate' && importer.includes('pngjs')) return { path: join(here, 'sync-inflate.cjs') };
+          if (path === './wasm.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'readers.js') };
           if (path === './basis.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'basis.js') };
           const file = Object.hasOwn(swaps, path) ? swaps[path] : null;
           // A replacement imports the package that it stands for.
@@ -49,7 +50,7 @@ export async function bundleImporter(dist) {
   });
   const left = Object.keys(result.metafile.inputs).filter((file) => /node_modules\/(sharp|@img)\//.test(file));
   if (left.length) throw Error('The importer bundle holds Node code: ' + left);
-  const built = readFileSync(join(dist, 'gltf.js'), 'utf8').match(/new Function\b|\beval\(/);
+  const built = ['gltf.js', 'pictures.js'].map((name) => readFileSync(join(dist, name), 'utf8').match(/new Function\b|\beval\(/)).find(Boolean);
   if (built) throw Error(`The importer bundle builds code from text (${built[0]}), which a strict content security policy blocks`);
   copyFileSync(join(here, 'gltf-worker.js'), join(dist, 'gltf-worker.js'));
 
@@ -57,5 +58,6 @@ export async function bundleImporter(dist) {
   mkdirSync(codecs, { recursive: true });
   copyFileSync(join(basis, 'basis_transcoder.wasm'), join(codecs, 'basis_transcoder.wasm'));
   copyFileSync(join(root, 'node_modules/draco3dgltf/draco_decoder_gltf.wasm'), join(codecs, 'draco_decoder.wasm'));
+  for (const name of ['scene.wasm', 'sky.wasm']) copyFileSync(join(root, 'packages/readers', name), join(codecs, name));
   return result.metafile;
 }

@@ -121,7 +121,13 @@ set(import_writers)
 if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
     foreach(_writer IN ITEMS
         "${engine}/engine/assets/pack.mjs"
+        "${engine}/engine/assets/convert.mjs"
+        "${engine}/engine/assets/pictures.mjs"
+        "${engine}/packages/readers/index.mjs"
+        "${engine}/packages/readers/usd.mjs"
+        "${engine}/packages/readers/scene.wasm"
         "${engine}/engine/assets/geometry.mjs"
+        "${engine}/engine/assets/tangents.mjs"
         "${engine}/engine/assets/formats.mjs"
         "${engine}/engine/assets/levels.mjs"
         "${engine}/engine/assets/simpler.mjs"
@@ -138,7 +144,14 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
 else()
     set(tool_revision_digest "none")
 endif()
-file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" "models/*.glb")
+# Remove a kind that you keep in models/ only as a source. ./dev reads this line too.
+set(MODEL_KINDS glb gltf vrm fbx obj stl ply usdz usd usda usdc)
+list(TRANSFORM MODEL_KINDS PREPEND "models/*." OUTPUT_VARIABLE model_files)
+file(GLOB models CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/models" ${model_files})
+# The pictures, material files and USD layers that a model can name. A .glb holds its own.
+file(GLOB_RECURSE model_parts CONFIGURE_DEPENDS "models/*")
+list(FILTER model_parts EXCLUDE REGEX "\\.(glb|gltf|vrm|fbx|obj|stl|ply|usdz)$|/\\.[^/]*$")
+string(SHA256 model_part_names "${model_parts}")
 file(GLOB fonts CONFIGURE_DEPENDS "fonts/*")
 # Compile into the build tree. Never change the working player at configure time.
 set(stage "${CMAKE_BINARY_DIR}/imports")
@@ -146,15 +159,29 @@ set(packs)
 set(files "${content}/models/list.txt" "${content}/models/scene.txt")
 set(names "")
 foreach(model IN LISTS models)
-    cmake_path(REPLACE_EXTENSION model LAST_ONLY pack OUTPUT_VARIABLE pack)
+    # hero.fbx beside hero.glb is its source.
+    cmake_path(REPLACE_EXTENSION model LAST_ONLY glb OUTPUT_VARIABLE twin)
+    if(NOT model STREQUAL twin AND twin IN_LIST models)
+        continue()
+    endif()
+    # robot.glb becomes robot.pack, and tree.fbx becomes tree.fbx.pack.
+    set(pack "${model}.pack")
+    set(parts)
+    set(part_names "")
+    if(model MATCHES "\\.[gG][lL][bB]$")
+        cmake_path(REPLACE_EXTENSION model LAST_ONLY pack OUTPUT_VARIABLE pack)
+    else()
+        set(parts ${model_parts})
+        set(part_names ":${model_part_names}")
+    endif()
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}")
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}${part_names}")
     # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
         COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}"
-        DEPENDS "${source}" "${stage}/${pack}.sha256" "${importer}" ${import_writers} "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
+        DEPENDS "${source}" ${parts} "${stage}/${pack}.sha256" "${importer}" ${import_writers} "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")
     list(APPEND files "${content}/models/${pack}")
