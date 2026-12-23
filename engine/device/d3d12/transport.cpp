@@ -756,15 +756,15 @@ struct Pipeline::Impl {
     void reservePoints(UINT samples, unsigned w, unsigned h) {
         if (!lightPoints.ready(samples))
             lightPoints.add(context, samples, probeLight, occlusion.ready());
-        const auto held = localData->GetDesc().Width, bytes = pointsBegin + detail::pointLayout(w, h).bytes();
-        if (bytes <= held)
+        const auto kept = localData->GetDesc().Width, bytes = pointsBegin + detail::pointLayout(w, h).bytes();
+        if (bytes <= kept)
             return;
         context.drain();
         auto grown = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         const auto allocator = context.allocator();
         const auto list = context.commandList(*allocator.Get());
-        list->CopyBufferRegion(grown.Get(), 0, localData.Get(), 0, held); // The probes stay.
+        list->CopyBufferRegion(grown.Get(), 0, localData.Get(), 0, kept); // The probes stay.
         context.wait(context.submit(*list.Get()));
         localData = std::move(grown);
     }
@@ -772,7 +772,7 @@ struct Pipeline::Impl {
     // occlusion. A surface that cuts its own holes is not in them, and neither is a split thin one.
     // Once one was seen the answer stays no, so that the picture does not change as it comes and goes.
     bool partialDepth = false, probeLight = false;
-    bool depthHolds(const TransportStates& states, std::span<const unsigned> draws, bool lobes) {
+    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, bool lobes) {
         partialDepth |= !states.cutDepth || states.masked || std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         if (!partialDepth && !states.hosts.empty())
             partialDepth = std::ranges::any_of(draws, [&](unsigned id) {

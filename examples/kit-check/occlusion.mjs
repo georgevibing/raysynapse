@@ -392,8 +392,8 @@ function grade(dir, meta, technique) {
   // 12. A surface moved by its vertex function, or bent by the pipeline, is occluded where it
   // is drawn: like the same shape placed there, and unlike the shape where it was.
   const SHAPE_PIXELS = 20; // Pixels more than 2 codes apart outside the moved shape.
-  const apart = (a, b, aOff, bOff) => {
-    const [x, y] = [a, b].map(drawn), [xo, yo] = [aOff, bOff].map((n) => read(dir, n));
+  const apart = (a, b, aOff, bOff, of = drawn) => {
+    const [x, y] = [a, b].map(of), [xo, yo] = [aOff, bOff].map((n) => read(dir, n));
     let n = 0;
     for (let i = 0; i < x.length; i += 4) {
       if ([0, 1, 2].some((c) => Math.abs(xo[i + c] - yo[i + c]) > 2)) continue; // The shape itself.
@@ -412,9 +412,13 @@ function grade(dir, meta, technique) {
   results.raised = { apart: apart('displaced-on', 'raised-on', 'displaced-off', 'raised-off') };
   if (results.raised.apart < CONTROL_PIXELS) fail(`raised: only ${results.raised.apart} pixels apart from the displaced box`);
   {
-    const same = apart('bend-on', 'bend-cpu-on', 'bend-off', 'bend-cpu-off');
+    // Direct3D draws a bend at every pixel (see Check::canPoint), so its picture is that of the other
+    // technique to the bit. Then the CPU bend and the straight stalk are taken from there as well.
+    const atPixels = points && drawn('bend-on').equals(read(dir, 'bend-on'));
+    const like = (name) => (atPixels ? read(dir, name) : drawn(name));
+    const same = apart('bend-on', 'bend-cpu-on', 'bend-off', 'bend-cpu-off', like);
     const { darker, brighter } = darkening('bend-on', 'bend-off');
-    results.bend = { apart: same, darker, brighter, straight: apart('bend-on', 'straight-on', 'bend-off', 'straight-off') };
+    results.bend = { apart: same, darker, brighter, atPixels, straight: apart('bend-on', 'straight-on', 'bend-off', 'straight-off', like) };
     if (same > SHAPE_PIXELS || darker < 300 || brighter || results.bend.straight < CONTROL_PIXELS)
       fail(`bend: ${same} pixels apart from the CPU bend, ${darker} darker, ${brighter} brighter, ${results.bend.straight} from the straight stalk`);
   }
