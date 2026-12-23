@@ -8,7 +8,7 @@ The `raysynapse` package draws in the browser from TypeScript or JavaScript. It 
 npm install raysynapse
 ```
 
-> The package comes to npm with the next release. Until then [build the file](#build-the-package-yourself) and install that.
+> The package comes to npm with 0.1.0-alpha.8. If npm does not find it yet, [build the file](#build-the-package-yourself) and install that.
 
 ```ts
 import { checkSupport, createRenderer } from 'raysynapse';
@@ -83,11 +83,11 @@ With a content security policy allow `'wasm-unsafe-eval'` for scripts. Models wi
 In a checkout with [Emscripten 7.0.5, Slang, CMake and Ninja](build.md), run `make setup` once, then
 
 ```sh
-make npm            # Writes out/npm/raysynapse-0.1.0-alpha.7-npm.tgz
+make npm            # Writes out/npm/raysynapse-0.1.0-alpha.8-npm.tgz
 ./dev typescript    # Builds and plays the example with it
 ```
 
-and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.7-npm.tgz`.
+and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.8-npm.tgz`.
 
 ## Cost
 

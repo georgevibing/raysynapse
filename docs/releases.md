@@ -2,7 +2,7 @@
 
 One version covers the renderer, the web viewer, the C++ SDK and the TypeScript package. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md). For npm see [Use it from TypeScript](typescript.md).
 
-[Download v0.1.0-alpha.7](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.7) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
+[Download v0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
@@ -21,10 +21,10 @@ A release page holds these files. The version in every name is the version of th
 | `raysynapse-<version>-npm.tgz` | [Draw from TypeScript](typescript.md) in the browser. `npm install raysynapse` gets the same file |
 | `SHA256SUMS.txt` | [Check a download](#check-a-download) |
 
-Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only. The npm file starts with the release after alpha 7.
+Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only. The npm file starts with alpha 8.
 
 ```sh
-git clone --branch v0.1.0-alpha.7 --depth 1 https://github.com/georgevibing/raysynapse.git
+git clone --branch v0.1.0-alpha.8 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Channels
@@ -86,7 +86,7 @@ Download `SHA256SUMS.txt` from the same release as the files. It lists every nam
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.7-*.zip
+Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.8-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 
