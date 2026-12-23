@@ -6,3 +6,5 @@ tools/revision.txt export-subst
 tests/fixtures/golden/** -text
 # A licence text shipped in a release archive is compared byte for byte.
 packaging/web/*.txt -text
+# The file readers. CI builds them again and compares the bytes.
+packages/readers/*.wasm binary
