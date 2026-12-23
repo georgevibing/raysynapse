@@ -4,7 +4,7 @@
 
 ## Keep outdoor light out at the edges of a room
 
-24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not built or run
+24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
 
 **Outcome.** Bright lines no longer run along the edges where thin walls, floor and ceiling meet. They came from the sky and the sunlit ground outside, with probes alone and with traced contact.
 
@@ -26,7 +26,11 @@ The limit is 1%. The build before this one fails the new check. Of the 0.61%, 0.
 
 **Light room.** All limits of `kit-check --indirect` hold. The mean errors of probes and traced contact against Cycles stay within 0.001.
 
-**Cost.** Probes in the light room take 0.2 ms more at 1920 × 1080, 3.45 against 3.26 ms for the whole frame.
+**Cost.** Probes in the light room take 0.2 ms more at 1920 × 1080 on the MacBook Air, 3.45 against 3.26 ms for the whole frame. On an RTX 4090 with Direct3D 12 it is 0.43 against 0.39 ms.
+
+**Animated characters.** The first version left a dark spot on the light room’s robot as it walked, and another on the floor beneath it. Probes held the place where the robot had been and took it for a wall. A stricter test for curves did not help, and a gentler second look let light back in. A ray now marks a hit on an animated mesh, and such a hit is never a wall.
+
+**Direct3D 12.** `kit-check --indirect` ends without a failure or a debug layer message. The closed house has 0.61% of its pixels over the limit of 4 codes with probes and with traced contact.
 
 **Tried first.** One stricter test for every plane also removed the lines, but light points then missed the shade behind a ball: 1.005% of the yard’s pixels were off by more than 4 codes, against a limit of 1%. Softer steps did not help. Asking whether the planes belong to a curve did.
 
@@ -34,7 +38,7 @@ The limit is 1%. The build before this one fails the new check. Of the 0.61%, 0.
 
 ## Trace contact from light points
 
-24 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, 10-core GPU, macOS 26.6, mains power, Playwright’s Chromium, WebGPU · Direct3D 12 not built or run
+24 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, 10-core GPU, macOS 26.6, mains power, Playwright’s Chromium, WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
 
 **Outcome.** Traced contact takes a quarter of its former time or less, with nearly the same picture. It is still too much for 60 frames a second in District on this machine.
 
@@ -61,11 +65,11 @@ The builds took turns: 8 rounds of 40 frames in the light room and 6 rounds of 7
 
 **Known limit.** The kit-check comparison passes close to its limit. The pixels that differ lie in the soft shadows at the feet of the blocks and the sphere.
 
-**Left to check.** Direct3D 12, which has the same change and was not compiled here.
+**Direct3D 12.** On an RTX 4090 the light room at 1920 × 1080 takes 0.74 ms of GPU time instead of 1.37, the median of 6 rounds in turns. Probes alone take 0.43. In a still view 0.34% of the pixels change by more than one code between frames, before 0.37%. The comparison with a ray at every pixel ends at 0.97%, worst 47 codes. `kit-check --indirect` now draws the pairs for light points with shadow pages, because Direct3D 12 reads every pixel without them and had compared that reading with itself.
 
 ## Keep open places bright under traced contact
 
-23 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, Chromium WebGPU · Direct3D 12 not built or run
+23 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
 
 **Outcome.** Traced contact took too much light from a surface that stands beside sunlit ground. It now takes only what the near surface really hides. Shade under and between small things stays.
 
