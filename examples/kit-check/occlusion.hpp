@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,7 @@ struct Step {
     bool centre = false; // effects.center moves 1 mm a frame, as it follows a walking player. History is kept.
     int cut = -1;       // Cut of a cutting step.
     gpu::OcclusionQuality tier = gpu::OcclusionQuality::medium;
+    bool points = false; // Effects::lightPoints. All others draw LightPoints::everyPixel, with its history.
 };
 inline constexpr unsigned width = 960, height = 540;
 inline constexpr int sequence = 120, settle = 24;
@@ -130,6 +132,51 @@ inline const std::vector<Step>& steps() {
         both("variant-fog", display, crease, 6, fogged);
         // Layered terrain draws without darkening; the wall and the ball beside it are darkened.
         both("layered", display, layeredGround, 6, layered);
+        // The same at light points, against the frames without occlusion above. A cut draws no other way.
+        const auto points = [&](const std::string& name, Kind kind, View view, int frames, Setup setup = base, int at = 0,
+                                gpu::OcclusionQuality tier = gpu::OcclusionQuality::medium) {
+            s.push_back({"points-" + name + "-on", kind, view, true, frames, setup, at, false, -1, tier, true});
+        };
+        for (const auto& [name, view] : {std::pair{"open-90", open90}, {"open-45", open45}, {"open-15", open15},
+                                         {"open-5", open5}, {"crease", crease}, {"ortho", ortho}})
+            points(name, measured, view, 3);
+        points("post", display, post, 3);
+        points("direct", direct, crease, 3);
+        points("direct-local", direct, contact, 3);
+        points("still", moving, still, sequence);
+        points("pan", moving, pan, sequence);
+        points("roll", moving, roll, sequence);
+        points("roll-pan", moving, rollPan, sequence);
+        for (const int at : checkpoints) {
+            points("settled-" + std::to_string(at), settled, pan, settle, base, at);
+            points("rolled-" + std::to_string(at), settled, roll, settle, base, at);
+            points("rolled-pan-" + std::to_string(at), settled, rollPan, settle, base, at);
+        }
+        for (int cut = 0; cut < int(cutNames.size()); ++cut)
+            s.push_back({std::string("points-cut-") + cutNames[std::size_t(cut)], cutting, crease, true, 5, base, 0, false,
+                         cut, gpu::OcclusionQuality::medium, true});
+        points("contact", display, contact, 6);
+        points("displaced", display, displaced, 6);
+        points("placed", display, placed, 6);
+        points("raised", display, raised, 6);
+        points("bend-cpu", display, bentCpu, 6);
+        points("straight", display, straight, 6);
+        points("tier-low", display, crease, 6, base, 0, gpu::OcclusionQuality::low);
+        points("tier-high", display, crease, 6, base, 0, gpu::OcclusionQuality::high);
+        points("variant-target", display, target, 6);
+        points("variant-shaders", display, shaders, 6);
+        points("crease-4x", measured, crease, 3, four);
+        points("contact-4x", display, contact, 6, four);
+        points("displaced-4x", display, displaced, 6, four);
+        points("placed-4x", display, placed, 6, four);
+        points("direct-4x", direct, crease, 3, four); // From here on with the card. See Occlusion::canPoint.
+        points("variant-4x", display, crease, 6, four);
+        points("bend", display, bend, 6, bent);
+        points("variant-atmosphere", display, skyView, 6, sky);
+        points("variant-cascades", display, crease, 6, cascades);
+        points("variant-fog", display, crease, 6, fogged);
+        // Layered ground cuts its own holes, so this view draws as with everyPixel.
+        points("layered", display, layeredGround, 6, layered);
         s.push_back({"refused", refused, crease, false, 1});
         return s;
     }();
@@ -199,6 +246,7 @@ struct OcclusionCheck {
     std::filesystem::path root;
     bool debug = false;
     occlusion::Setup current = occlusion::base;
+    bool pointed = false; // The pipeline is one for light points.
     std::unique_ptr<engine::render::atmosphere::Atlas> air;
     std::unique_ptr<engine::gpu::Pipeline> pipeline;
     std::string refusals;
@@ -267,10 +315,22 @@ struct OcclusionCheck {
                 .collar = .02f};
     }
 
-    void use(occlusion::Setup setup) {
+    // Direct3D draws light points with the shadow page programs only. In the browser a cut-out is not
+    // in the depth pass at 4 x, so the card of the crease view leads back to every pixel there.
+    bool canPoint(occlusion::Setup setup, bool card = false) const {
+#ifdef __EMSCRIPTEN__
+        return setup != occlusion::layered && !(setup == occlusion::four && card);
+#else
+        (void)card;
+        return setup == occlusion::base || setup == occlusion::four || setup == occlusion::cascades ||
+               setup == occlusion::fogged;
+#endif
+    }
+    void use(occlusion::Setup setup, bool points = false) {
         using namespace engine;
-        if (pipeline && setup == current)
+        if (pipeline && setup == current && points == pointed)
             return;
+        pointed = points;
         pipeline.reset(); // One pipeline per window.
         gpu::Config config{.width = occlusion::width, .height = occlusion::height, .shaderDirectory = root / "shaders",
                            .canvas = "#view", .repeatable = true};
@@ -298,6 +358,10 @@ struct OcclusionCheck {
         }
         if (setup == occlusion::cascades)
             quality.shadowPages = 6;
+#ifndef __EMSCRIPTEN__
+        if (points && canPoint(setup))
+            quality.shadowPages = 6;
+#endif
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         if (setup == occlusion::cascades)
             pipeline->setSunCascades(3, 30);
@@ -338,12 +402,12 @@ struct OcclusionCheck {
             return;
         }
         if (step.kind == cutting && step.cut == resize && i == 0) {
-            use(step.setup);
+            use(step.setup, step.points);
             pipeline->resize(width - 160, height - 90);
         }
         if (step.kind == cutting && step.cut == firstTarget && i == 0)
             pipeline.reset(); // Targets from an earlier step would not be fresh.
-        use(step.setup);
+        use(step.setup, step.points);
         gpu::Lighting light;
         light.clear = {0, 0, 0, 1};
         light.radiance = glm::vec3(0);
@@ -351,6 +415,7 @@ struct OcclusionCheck {
         light.exposure = .6f;
         gpu::Effects effects{.extent = 30, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.ambientOcclusion = {.enabled = step.on, .radius = radius, .quality = step.tier};
+        effects.lightPoints = step.points ? gpu::LightPoints::automatic : gpu::LightPoints::everyPixel;
         if (step.setup == fogged)
             effects.fog.extinction = .1f; // A quarter of the light from the crease 3 m away is lost.
         // As District and the walking starter move it. Since 7444827 this keeps history.
@@ -468,6 +533,7 @@ struct OcclusionCheck {
             const auto field = stalkBend();
             effects.packedMotion = true; // A bend pipeline requires it.
             pipeline->draw(view, light, effects, render::ScenePolicy{}, &field);
+            checkPoints(step);
             return;
         }
         if (step.view == target || (step.kind == cutting && step.cut == firstTarget && i >= 3)) {
@@ -476,12 +542,19 @@ struct OcclusionCheck {
             if (i == 0 || (step.kind == cutting && i == 3))
                 pipeline->setTargets(std::span(&shape, 1));
             pipeline->renderTo(0, view, light, effects);
+            checkPoints(step);
             gpu::Hud hud;
             hud.target(0, {0, 0, float(width), float(height)});
             pipeline->present(hud);
             return;
         }
         pipeline->draw(view, light, effects);
+        checkPoints(step);
+    }
+    // The technique that drew must be the one the step asks for, or the captures measure nothing.
+    void checkPoints(const Step& step) const {
+        if (pipeline->lightPoints().occlusion != (step.on && step.points && canPoint(step.setup, step.view == occlusion::crease && step.kind != occlusion::measured)))
+            throw std::runtime_error("Occlusion drew with the wrong technique in " + step.name);
     }
 
     // Each refusal must name both settings. Returns them as a JSON array.

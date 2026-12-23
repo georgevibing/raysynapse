@@ -109,7 +109,8 @@ class OcclusionPass {
         auto& view = views.at(slot);
         queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
         auto& images = view.passes[step.write];
-        if (!images.group || images.depth.Get() != depth.Get() || images.motion.Get() != motion.Get()) {
+        if (!images.group || images.depth.Get() != depth.Get() || images.motion.Get() != motion.Get() ||
+            images.trees.Get() != trees.Get()) {
             auto uniforms = bind(0, constants);
             uniforms.offset = slot * 256;
             uniforms.size = sizeof(frame);
@@ -122,7 +123,7 @@ class OcclusionPass {
                                      bind(6, trees),
                                      bind(7, nearest)};
             const wgpu::BindGroupDescriptor desc{.layout = layout, .entryCount = entries.size(), .entries = entries.data()};
-            images = {gpu.CreateBindGroup(&desc), depth, motion};
+            images = {gpu.CreateBindGroup(&desc), depth, motion, trees};
         }
         const unsigned groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
         auto pass = encoder.BeginComputePass();
@@ -154,6 +155,7 @@ class OcclusionPass {
     struct Images {
         wgpu::BindGroup group;
         wgpu::TextureView depth, motion;
+        wgpu::Buffer trees;
     };
     struct View {
         wgpu::Buffer raw;

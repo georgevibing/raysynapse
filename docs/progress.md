@@ -2,6 +2,123 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Shade corners at a few points, without a trail
+
+23 December 2026 · Ambient occlusion, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Ambient occlusion belongs to the frame on screen. A rolling ball no longer drags its shade along, a cut shows the shade at once and an uncovered floor has it on its first frame. With the camera walking through the starter at Medium, 2027 × 1023, a frame takes 8.8 ms of GPU time in place of 14.4. While it turns it takes 7.4 in place of 12.6. Without occlusion these frames take 6.0 and 4.7 (median of four rounds, taking turns). A view that shows the dissolve shader gains nothing: it goes back to every pixel.
+
+**Cause.** The renderer looked for nearby objects after the colour pass, so its shade arrived one frame late. Up to 15 earlier frames hid the noise of the search, and their shade trailed behind whatever moved.
+
+**Change.** The depth of the view goes first, as for [probe light](#read-probe-light-at-a-few-points-of-the-picture). The search runs at the same light points with more samples each, and a second step averages neighbouring points. No earlier frame takes part. [How it works](engineering/how-it-works.md#shade-at-light-points). [These views](ambient-occlusion.md#limits) still look at every pixel.
+
+**Moving vertex programs.** A surface with a vertex function of its own drew once on Apple GPUs, because two programs might place its vertices differently. Its position is now `@invariant`, so its depth goes first too. Without that, the wobbling robot of the starter would have switched the whole view back.
+
+**Picture.** `kit-check --occlusion` in the browser. The error is the distance from a processor reference, where 1 is fully open. The other rows count pixels that are too dark or that flicker.
+
+| | Every pixel | Light points |
+|---|---|---|
+| Corner, mean error, worst | 0.035, 0.073 | 0.028, 0.104 |
+| Corner with 4 samples, mean error, worst | 0.035, 0.078 | 0.028, 0.099 |
+| Rolling ball, pixels, worst step of 255 | 12,167, 26 | 124, 6 |
+| Rolling ball in a pan | 11,907, 14 | 60, 4 |
+| Pan | 442, 4 | 102, 8 |
+| Still view, pixels over 1 step | 1, 1.04 | 46, 2.99 |
+
+The still view is worse: thin rims flicker where a ball or a card touches the floor. The four rows are parked with [their own records](roadmap.md#parked-issues), since the frozen limit is 0 pixels.
+
+**Time.** The starter with occlusion on, without a display limit, both builds taking turns. Middle of the rounds, GPU ms for a frame:
+
+| | No occlusion | Every pixel | Light points |
+|---|---|---|---|
+| Medium, 2027 × 1023, walk | 6.0 | 14.4 | 8.8 |
+| Medium, turn | 4.7 | 12.6 | 7.4 |
+| Medium, busiest view | 6.3 | 15.3 | 17.1, every pixel |
+| High, 2702 × 1364, walk | – | 53.8 | 24.6 |
+| High, turn | – | 48.4 | 20.1 |
+| High, busiest view | – | 66.8 | 66.8, every pixel |
+
+Four rounds at Medium, three at High. The machine warmed up, so a round is up to 45% slower than the first. The gain holds in each: the walk takes 0.56 to 0.66 of the time at Medium and 0.39 to 0.48 at High. The busiest view shows a dissolving robot. Its shader cuts its own holes, so the depth that goes first does not hold it. After the light walk and turn it came out 5 to 16% slower at Medium. With `everyPixel` in the whole run, so with the same work before it, the new build differs from the old by −6 to +5%.
+
+**In a game.** Night Shift, the scripted shift in the browser at 1920 × 1080. While the camera swung round, the old way drew no shade at all in the three frames measured, 59, 60 and 64: they were the same as with a strength of 0. The new way keeps it, 2.2 to 2.7 of 255 darker on average. At rest the two differ by more than 4 steps in 0.4 to 0.9% of the pixels, and the new shade is slightly deeper, 2.4 against 2.1 on average.
+
+**Checks.** The kit-check modes for shade, baked light, fog, reflections, material lobes, options and shadow receivers give the same verdicts as before. The frames that do not use probes or occlusion are the same but for single rounding steps. The path for every pixel now shares its search with the points and differs by one step in at most 26 pixels of a frame.
+
+**Direct3D 12.** On an RTX 4090 with the debug layer on, the modes for probes, occlusion and material lobes run without a message. The 1,831 occlusion and 243 lobe pictures that `main` also draws are identical to its own. In the probe room, points and every pixel differ by 2 steps at most.
+
+GPU time of a frame there at 1920 × 1080, ms. Four rounds in changing order, the middle of 420 frames each, mean of the rounds. `everyPixel` is this build without points:
+
+| | Before | Light points | `everyPixel` |
+|---|---|---|---|
+| Starter, occlusion, Medium | 1.10 | 0.68 | 1.10 |
+| Starter, occlusion, High | 1.87 | 1.27 | 1.90 |
+| Starter, occlusion and probes, Medium | 1.74 | 1.13 | 1.78 |
+| Starter, occlusion and probes, High | 2.55 | 1.71 | 2.59 |
+| Starter, probes, Medium | 1.04 | 0.89 | 1.04 |
+| Starter, probes, High | 1.45 | 1.30 | 1.44 |
+| District, probes, Medium | 1.83 | 1.70 | 1.74 |
+| District, probes, High | 1.96 | 1.83 | 1.96 |
+
+The rounds of a row lie within 0.04 ms, but District at Medium swings by 0.27, so its gain there is not certain. The dissolving surface was taken out of the starter for this table. With it, occlusion goes back to every pixel. At points the corner checks end close to the browser: the rolling ball 133 pixels, worst 6, in a pan 59, worst 5, the pan 98, worst 8, the still view 43, worst 2.97.
+
+**Limits.** The times come from one Apple GPU with one browser and one NVIDIA GPU.
+
+## Read probe light at a few points of the picture
+
+23 December 2026 · Probe light, both devices · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** Probe light costs about half as much. A frame of the starter with probes takes 9.4 ms of GPU time at Medium in place of 12.8, a frame of District 12.1 in place of 16.0. The picture stays nearly the same: up to 0.22% of the pixels of a frame differ by more than one step of 255.
+
+**Cause.** The camera program read eight probes with four planes each, at every pixel, for light that hardly changes from one pixel to the next.
+
+**Change.** The depth of the view goes first. A compute pass reads the probes at one point for each 4 × 4 pixels, and at a second one where the block holds another surface. The camera mixes the points around each pixel by depth and direction and turns the light to the pixel's own normal. `Effects::lightPoints` switches back to compare. [How it works](engineering/how-it-works.md#probes).
+
+**Method.** Four builds taking turns at Medium, 2027 × 1023, no display limit, six rounds. Middle of the rounds, GPU ms:
+
+| | No probe light | Every pixel | Depth pass alone | Light points |
+|---|---|---|---|---|
+| Starter, walk | 6.54 | 12.76 | 12.97 | 9.41 |
+| Starter, turn | 4.79 | 10.80 | 10.86 | 7.71 |
+| Starter, busiest view | 6.32 | 14.97 | 20.08 | 11.64 |
+| District, walk | 6.75 | 16.00 | 15.87 | 12.12 |
+| District, turn | 5.92 | 16.03 | 16.06 | 11.95 |
+| District, busiest view | 11.37 | 21.10 | 21.00 | 16.83 |
+
+On the walk the camera pass falls from 9.0 to 3.9 ms in the starter and from 8.8 to 3.7 in District. The new pass takes 0.9 and 1.0 ms, the separate depth pass 0.6 and 1.7.
+
+At High, 2702 × 1364, four rounds of the starter and three of District:
+
+| | No probe light | Every pixel | Light points |
+|---|---|---|---|
+| Starter, walk | 12.56 | 23.73 | 16.93 |
+| Starter, turn | 10.16 | 19.55 | 13.82 |
+| Starter, busiest view | 16.60 | 28.53 | 24.37 |
+| District, walk | 11.12 | 24.67 | 18.12 |
+| District, turn | 10.86 | 24.77 | 17.84 |
+| District, busiest view | 15.99 | 29.95 | 23.08 |
+
+Measured again after a second point for planes at a flat angle was added, three rounds at Medium: the walk takes 13.6 and now 9.8 ms in the starter and 16.1 and 12.4 in District, the turn 11.5 and 8.2, and 16.3 and 12.3.
+
+On an RTX 4090 with Direct3D 12 the gain is smaller, [0.13 to 0.15 ms of a frame](#shade-corners-at-a-few-points-without-a-trail).
+
+With the 60 Hz display limit, two short walks at Medium: the starter shows no late frame in either build, District 0.4% before and none after. That is too short to promise 60 frames a second on a warm machine.
+
+**What still costs time.** With the update of the probes stopped after 100 frames, a frame of District falls from 16.00 to 12.95 ms on the walk and from 16.03 to 11.78 on the turn, both read at every pixel. The time stamp of the update itself says 0.43 ms. The pass after it, "Shadow page", falls from 4.05 to 0.40 ms, so its stamp held time that belongs to the update. In a command buffer of its own the update shows 4.4 ms. It is real work, not waiting: moved to the end of the frame it costs the same within the noise of two rounds, and with half as many probes a frame saves 1.7 to 3.2 ms. On this GPU, trust the time of a frame before the stamp of a small compute pass.
+
+**Placement.** A point first stood for the pixel farthest off the first surface, and the camera weighed it as if it stood in the middle of its block. A slow pan of the light room then changed one floor point by 5 steps between frames, over the limit of 4. Now the first pixel off the surface decides, nearest to the middle, and the weight follows the point's real place. The pan changes by 3 and the light room's difference fell from 0.19% to 0.11%.
+
+**Picture.** 1920 × 1080, against a read at every pixel. The noise is two runs of one build.
+
+| | Over 1 step | Over 4 steps | Noise, over 1 step |
+|---|---|---|---|
+| Starter | 0.007% | 0.0003% | 0% |
+| District, three frames | 0.05 to 0.22% | 0.002 to 0.08% | up to 0.05% |
+| Light room, two frames | 0.03 to 0.11% | 0.01 to 0.02% | 0% |
+
+The largest differences sit where two buildings of District meet with a gap that no probe sees, 84 steps on a line that is already dotted, and on the hard edge of light under the ball in the light room, 55 steps. Over 60 frames in a row, 0.01% of District's pixels change by more than 4 steps from one frame to the next because of the points.
+
+**Checks.** `kit-check --indirect` passes every limit. The modes for shade, baked light, fog, reflections, occlusion and shadow receivers draw the same 5,125 frames as before, since none of them uses probes.
+
 ## Start a world at a level that fits
 
 23 December 2026 · The Drowned Choir, Blue Meridian and Heliopause · WebGPU · RTX 4090, Chromium, and the released worlds on a MacBook Air M5 · no change under `engine/`
@@ -1199,7 +1316,6 @@ The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came 
 
 **Limits.** The 24-person scene is a private one outside this repository. There is no browser timing and no Mac timing. Hidden actors still upload their joints.
 
-
 ## Keep characters on the ground in shade
 
 22 December 2026 · rendering P1.1, P2.4 · Opt-in · RTX 4090, Windows D3D12 and Chromium WebGPU
@@ -1241,7 +1357,6 @@ The 46 pixels are at Medium, at most 4 codes apart and in one corner. They came 
 **Tried and dropped.** A disk of two texels removed the teeth on the body too, but the post's edge grew to 5.6 cm. A cone of 2.0 texels at contact gave 4.1 cm. At 1.8 it passed that limit and had 0 specks, but the shadow of a 5 cm cube became fainter than half and a wall leaked. So the cone starts only after a gap. The compact filter is unchanged, because the same cone put light inside the cube's shadow there.
 
 **Next check.** Make the soft edge cheaper. On the MacBook Air it is most of what shadows cost.
-
 
 ## Share one library of clips between characters
 
@@ -2790,7 +2905,6 @@ Reruns after the merge: kit-check `--reflections` gives the same 107 and 10 on D
 Run [kit-check](../examples/kit-check/README.md) with `--fog --games` for the restored medium and `--exposure` for display changes. The RTX 4090 Chromium check changes the reported capability after setup, counts 30 two-target presents, then 30 HUD-only presents. Only the window advances the display check. The first 29 frames stay SDR, frame 30 switches to HDR and frame 60 returns to SDR. Windows runs the same sequence against its real display. A physical monitor move remains unverified.
 
 WebGPU also refuses a 1024² view with 4 px tiles and 256 slices against the granted 128 MiB binding, including on resize and target replacement. The 64-byte header previously made submission invalid. The test draws again at the retained size. At this resolution use 255 slices or a larger tile. The CPU test accepts the exact byte limit and rejects one byte less. No motion threshold changed. Retest the [existing fog misses](roadmap.md#parked-issues) separately before enabling it in a game.
-
 
 ## Build a level in Blender and play it
 

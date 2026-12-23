@@ -70,6 +70,7 @@ bool lobeShadowCut(Instance a) {
 struct Draw {
     uint id;
     uint cutDone; // Not zero where a depth draw has cut the holes. See alphaCut.
+    uint points;  // Not zero where the light points stand for this surface. See fieldPoints.
 };
 ConstantBuffer<Draw> command : register(b1);
 #endif

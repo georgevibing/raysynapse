@@ -131,7 +131,7 @@ void ScenePass::submit(const CommandEncoder& encoder) const {
     // Browser presentation is implicit at the end of requestAnimationFrame.
 }
 
-ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name) const {
+ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name, bool invariant) const {
     const auto path = directory / (std::string(name) + ".wgsl");
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file)
@@ -140,6 +140,10 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
     std::string source(static_cast<size_t>(file.tellg()), '\0');
     if (!file.seekg(0).read(source.data(), static_cast<std::streamsize>(source.size())))
         throw std::runtime_error("Cannot read shader " + path.string());
+    // Slang has no word for it.
+    constexpr std::string_view position = "@builtin(position)";
+    if (const auto at = invariant ? source.find(position) : source.npos; at != source.npos)
+        source.insert(at, "@invariant ");
     ShaderSourceWGSL wgsl;
     wgsl.code = std::string_view(source);
     ShaderModuleDescriptor desc{.nextInChain = &wgsl, .label = name};

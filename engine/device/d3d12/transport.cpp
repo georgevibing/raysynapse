@@ -16,6 +16,7 @@
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "light-points.hpp"
 #include "lobes.hpp"
 #include "terrain-layers.hpp"
 #include <algorithm>
@@ -132,7 +133,7 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
     const D3D12_DESCRIPTOR_RANGE maps{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT_MAX, 10, 0, 0};
     D3D12_ROOT_PARAMETER draw{};
     draw.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    draw.Constants = {1, 0, 2}; // The Draw block of mesh.slang.
+    draw.Constants = {1, 0, 3}; // The Draw block of mesh.slang.
     const auto srv = [](UINT binding) { return descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, binding); };
     const D3D12_DESCRIPTOR_RANGE atlas{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 1, 0};
     auto locals = srv(0);
@@ -747,6 +748,40 @@ struct Pipeline::Impl {
     }
 #endif
     d3d12::Resource environment, localData, atmosphere;
+    d3d12::LightPointPass lightPoints; // Quality::diffuseGrid or ambientOcclusion.
+    LightPointState lastPoints;
+    uint64_t lastPointBytes = 0;
+    uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
+    // Room for the light points of the largest view so far.
+    void reservePoints(UINT samples, unsigned w, unsigned h) {
+        if (!lightPoints.ready(samples))
+            lightPoints.add(context, samples, probeLight, occlusion.ready());
+        const auto kept = localData->GetDesc().Width, bytes = pointsBegin + detail::pointLayout(w, h).bytes();
+        if (bytes <= kept)
+            return;
+        context.drain();
+        auto grown = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
+                                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        const auto allocator = context.allocator();
+        const auto list = context.commandList(*allocator.Get());
+        list->CopyBufferRegion(grown.Get(), 0, localData.Get(), 0, kept); // The probes stay.
+        context.wait(context.submit(*list.Get()));
+        localData = std::move(grown);
+    }
+    // Whether the depth draws of a view hold every opaque surface in it, so that points can hold
+    // occlusion. A surface that cuts its own holes is not in them, and neither is a split thin one.
+    // Once one was seen the answer stays no, so that the picture does not change as it comes and goes.
+    bool partialDepth = false, probeLight = false;
+    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, bool lobes) {
+        partialDepth |= !states.cutDepth || states.masked || std::ranges::find(thin.enabled, 1) != thin.enabled.end();
+        if (!partialDepth && !states.hosts.empty())
+            partialDepth = std::ranges::any_of(draws, [&](unsigned id) {
+                const auto& material = scene.materials[scene.draws[id].material];
+                const int shader = material.shader < 0 && lobes && material.lobes.active() ? lobeProgram : material.shader;
+                return shader >= 0 && !states.hosts[size_t(shader)].cutDepth;
+            });
+        return !partialDepth;
+    }
     std::vector<d3d12::Resource> resolveTextures;
     std::unique_ptr<d3d12::FieldPass> field;
     bool fieldFailure = false;
@@ -987,8 +1022,15 @@ struct Pipeline::Impl {
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       quality.diffuseGrid ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-                                                           : D3D12_RESOURCE_FLAG_NONE);
+                                       quality.diffuseGrid || quality.ambientOcclusion
+                                           ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                                           : D3D12_RESOURCE_FLAG_NONE);
+            pointsBegin = lightBytes;
+            probeLight = quality.diffuseGrid;
+            if ((quality.diffuseGrid || quality.ambientOcclusion) && !trace) {
+                lightPoints.create(context, config.shaderDirectory);
+                readableDepth = true;
+            }
             if (quality.diffuseGrid && quality.temporalScale != TemporalScale::off)
                 (void)diffuse.prepare(context, shaderDirectory, geometry, scene, skin.firstDraw(), DiffuseLight::shared);
         }
@@ -1909,7 +1951,26 @@ struct Pipeline::Impl {
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
-        if (occlusion.ready())
+        const UINT samples = raster->profile.sceneSamples;
+        // Smooth light at a few points of the picture instead of at every pixel. It needs the depth first.
+        LightPointState atPoints;
+        if (effects.lightPoints == LightPoints::automatic && lightPoints.created() && !rays && states.paged &&
+            !effects.jointFiltering && effects.finish.debug != Finish::layers) {
+            atPoints.probes = packet.diffuseField != 0;
+            atPoints.occlusion = occlude.enabled && occlude.quality != OcclusionQuality::traced && occlusion.ready() &&
+                                 depthHolds(states, packet.opaque, !effects.disableLobes);
+            if (atPoints.probes || atPoints.occlusion)
+                reservePoints(samples, packet.temporal.width, packet.temporal.height);
+        }
+        if (atPoints.occlusion) {
+            // Nothing from the frames before, so their fields can go.
+            if (occlusion.bytes(outputSlot)) {
+                context.drain();
+                occlusion.release(outputSlot);
+            }
+            frame.occlusion = detail::pointOcclusion(occlude.strength, unsigned(pointsBegin / 4),
+                                                     packet.temporal.width, packet.temporal.height);
+        } else if (occlusion.ready())
             frame.occlusion = occlusion.prepare(
                 context, outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (offscreen && !views->drawn[packet.target]), packet.view.reset,
@@ -2007,7 +2068,7 @@ struct Pipeline::Impl {
         ID3D12DescriptorHeap* heaps[] = {active.get()};
         list.SetDescriptorHeaps(1, heaps);
         list.SetGraphicsRootSignature(states.mesh.Get());
-        list.SetGraphicsRoot32BitConstant(DRAW, 0, 1); // Draw::cutDone.
+        list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
         list.SetGraphicsRootConstantBufferView(FRAME, base);
         list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
         if (localData) {
@@ -2017,7 +2078,8 @@ struct Pipeline::Impl {
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
         if (occlusion.ready()) {
-            cameraField = frame.occlusion.x > 0 ? occlusion.field(outputSlot) : localData->GetGPUVirtualAddress();
+            cameraField = frame.occlusion.x > 0 && !atPoints.occlusion ? occlusion.field(outputSlot)
+                                                                       : localData->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
         }
         if (atmosphere)
@@ -2067,6 +2129,7 @@ struct Pipeline::Impl {
                 }
             });
         };
+        bool pointsDrawn = false; // The probe light of this view is at its light points.
         // The colour of a host surface, behind that depth where it went first.
         const auto hostDraws = [&](std::span<const unsigned> ids, int shader, const TransportStates::Sides& once,
                                    const TransportStates::Sides& shaded, bool whole, FrameStats::Pass* counts = nullptr) {
@@ -2077,10 +2140,11 @@ struct Pipeline::Impl {
                                    first ? std::optional<Choice>(&shaded) : std::nullopt,
                                    [&](auto some, Choice chosen) {
                                        list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded, 1);
+                                       list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded && pointsDrawn, 2);
                                        draw(some, *chosen, counts);
                                    });
             });
-            list.SetGraphicsRoot32BitConstant(DRAW, 0, 1);
+            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
         };
         if (shadowDepth) {
             if (!packet.changes.empty()) {
@@ -2266,15 +2330,43 @@ struct Pipeline::Impl {
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = early && !inspect && !effects.jointFiltering &&
-                           detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
-                                             packet.temporal.width, packet.temporal.height);
+        const bool points = atPoints.probes || atPoints.occlusion;
+        const bool whole = points || (early && !inspect && !effects.jointFiltering &&
+                                      detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
+                                                        packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
         if (early && !inspect)
             depthFirst(opaqueDraws, whole);
+        if (points) {
+            auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+            lightPoints.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), samples, depth,
+                               *localData.Get(),
+                               detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
+                                                  packet.temporal.height, reverse, diffuseBegin / 4,
+                                                  unsigned(pointsBegin / 4), occlude),
+                               atPoints);
+            // Every table must lie in the heap that is set.
+            list.SetDescriptorHeaps(1, heaps);
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
+            if (atmosphere)
+                list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+            if (colour)
+                list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            if (states.reflectTable) {
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflecting ? reflectBase : RESERVED));
+                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
+                                                    active.gpu(reflecting && packet.mirror.moving ? reflectBase + 1 : RESERVED));
+            }
+            if (shadowDepth)
+                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+            pointsDrawn = atPoints.probes;
+        }
+        lastPoints = atPoints;
+        lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
         detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
@@ -2290,7 +2382,12 @@ struct Pipeline::Impl {
                 return;
             }
             detail::drawOpaque(run, packet.instances, solid, cutouts,
-                               [&](auto ids, const auto& statesForPart) { draw(ids, statesForPart, opaqueStats); },
+                               [&](auto ids, const auto& statesForPart) {
+                                   // Only the surfaces in front have points. All others look for probes themselves.
+                                   const bool front = pointsDrawn && statesForPart[0] == stock->shaded[0];
+                                   list.SetGraphicsRoot32BitConstant(DRAW, front, 2);
+                                   draw(ids, statesForPart, opaqueStats);
+                               },
                                effects.jointFiltering ? &states.integrated.value() : nullptr,
                                whole && stock ? &stock->shaded : nullptr);
         });
@@ -2363,7 +2460,7 @@ struct Pipeline::Impl {
             auto& targetMirror = offscreen ? offscreen->mirror : windowReflection.mirror;
             transition(list, *targetMirror.motion.Get(), READ, DRAWING);
         }
-        if (occlusion.ready() && occlusion.running()) {
+        if (!atPoints.occlusion && occlusion.ready() && occlusion.running()) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
             auto lens = detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
                                                packet.temporal.width, packet.temporal.height, occlude,
@@ -2429,7 +2526,7 @@ struct Pipeline::Impl {
             // The camera sources are dead. Reuse the full allocation for
             // the unjittered foreground and its independent depth/motion.
             list.SetGraphicsRootSignature(states.mesh.Get());
-            list.SetGraphicsRoot32BitConstant(DRAW, 0, 1); // Draw::cutDone.
+            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
             list.SetGraphicsRootConstantBufferView(FRAME, base);
             list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
@@ -2698,7 +2795,8 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     if (!impl_->record(packet, light, effects, stats, customResolve || fieldProgram.enabled()))
         return false;
     activeDiffuse = impl_->diffuse.active();
-    activeDiffuseBytes = impl_->diffuse.bytes();
+    activePoints = impl_->lastPoints;
+    activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }
 bool Pipeline::pollField(uint64_t tag, std::span<glm::vec4> destination) {

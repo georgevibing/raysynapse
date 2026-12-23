@@ -245,7 +245,8 @@ class ScenePass {
     wgpu::BindGroup group(const wgpu::BindGroupLayout& schema,
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;
 
-    wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
+    // With `invariant` a vertex program puts the same vertex in the same place in every pipeline.
+    wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name, bool invariant = false) const;
     // `after` starts the compiler only when that program is ready. The browser then finds the shared
     // shader in its cache. Without `counted` it starts when nothing that counts is on its way, one at a time.
     // Without `begin` it starts at Prepared::want().

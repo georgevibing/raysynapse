@@ -12,6 +12,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- [Probe light](docs/indirect-light.md#light-a-level-with-probes) costs about half as much on an Apple GPU. The renderer reads the probes at a few points of the picture and spreads the result over every pixel. `Effects::lightPoints` switches back to compare and `Pipeline::lightPoints()` tells what a view used. [Measurements](docs/progress.md#read-probe-light-at-a-few-points-of-the-picture).
+- [Shaded creases](docs/ambient-occlusion.md) belong to the frame on screen, so a moving object leaves no trail and a cut shows them at once. On an Apple GPU they cost about a third as much, and a frame of the starter on an RTX 4090 takes a third less time. A view with a surface that cuts its own holes stays as it was. [Measurements](docs/progress.md#shade-corners-at-a-few-points-without-a-trail).
 - Browser games that rebuild fine detail draw faster on Apple GPUs, with the same picture. [Measurements](docs/progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
 - Browser games with [their own surface shaders](docs/shaders.md#cost) start sooner and skip hidden surfaces. They wait only for the shaders that the scene shows at the start. [Measurements](docs/progress.md#start-sooner-and-shade-only-the-front-of-your-own-surfaces-in-the-browser).
 - The browser's camera pass takes 8 to 15% less time on an Apple GPU in games without clear coat, fog or shaded creases, with the same picture. [Measurements](docs/progress.md#leave-more-out-of-the-browsers-camera-program).

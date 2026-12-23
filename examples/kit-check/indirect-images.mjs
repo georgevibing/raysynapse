@@ -227,5 +227,21 @@ export function checkRoom(out, failures) {
     test('enclosed room missing', Number(observed.closed <= 2), 0, Number(peak(clear, clear) <= 2));
     test('yard missing', Number(observed.yard <= 2), 0, Number(peak(bare, bare) <= 2));
   }
+  // Light points against a search at every pixel, on the same settled probes.
+  for (const samples of [1, 4]) for (const pose of ['front', 'doorway', 'yard']) {
+    const every = read(`probes-${samples}x-${pose}-every`), points = read(`probes-${samples}x-${pose}-points`);
+    const share = (a, b, codes) => {
+      let n = 0;
+      for (let i = 0; i < size; ++i) if (Math.max(...[0, 1, 2].map(c => Math.abs(a[4 * i + c] - b[4 * i + c]))) > codes) ++n;
+      return n / size;
+    };
+    const dark = read({ front: 'off-front', doorway: 'off-open', yard: 'off-yard' }[pose]);
+    const name = `light points ${samples}x ${pose}`;
+    console.log(name, 'worst', peak(every, points), 'over 1', share(every, points, 1));
+    const bad = share(every, points, 4), control = share(every, dark, 4);
+    assert(control > .1, name + ' control');
+    assert(bad <= .01, name + ' share over 4 codes ' + bad);
+    console.log('ok', name, 'share over 4 codes', bad, 'limit', .01, 'negative', control);
+  }
   writeFileSync(join(out, 'room.json'), JSON.stringify(report, null, 2) + '\n');
 }

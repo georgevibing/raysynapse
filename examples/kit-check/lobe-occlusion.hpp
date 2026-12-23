@@ -133,6 +133,8 @@ struct OcclusionLobes {
         light.exposure = .6f;
         gpu::Effects effects{.extent = 30, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.ambientOcclusion = {.enabled = (step.flags & aoOcclusion) != 0, .radius = aoRadius};
+        // A lobed surface sends its view back to every pixel. Draw the frames beside it the same way.
+        effects.lightPoints = gpu::LightPoints::everyPixel;
         pipeline->draw(view(step.frame), light, effects);
     }
 };

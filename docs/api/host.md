@@ -180,7 +180,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `unsigned fogTile = 0` — Volumetric fog in froxels of fogTile² pixels and 64 depth slices, lit by the sun through its shadows. Zero builds no fog. fogExtinction is the share of light lost per metre: .01 keeps 37% of the light from 100 m away. Off by default: beam edges still widen while the camera pans (docs/fog.md#limits).
 - `float fogExtinction = 0`
 - `bool reflections = false` — Reflections on glossy surfaces, such as the robot's shell. See docs/reflections.md for limits.
-- `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default: with history, a moving occluder leaves a fading trail, and a moving character's contact shade lags a frame.
+- `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default to keep the frame short on small machines.
 - `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — How frames build up detail. native draws every pixel and keeps thin lines steady. percent67 and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve. The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where that fits.
 - `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
 

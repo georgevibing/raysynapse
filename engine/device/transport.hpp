@@ -511,14 +511,16 @@ enum CameraPart : unsigned {
     PART_COATS = 256,      // Clear coat and brushed grain.
     PART_EFFECTS = 512,    // Fog, ambient occlusion and the reflection box of a room.
     PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
-    PART_ALL = 2047
+    PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
+    PART_ALL = 4095
 };
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
 // `lamps` is lights::detail::general of the list it reads. `coats` says that a surface of the scene
-// has a clear coat or grain, `fog` that the frame may have volumetric fog.
+// has a clear coat or grain, `fog` that the frame may have volumetric fog. `probes` says that the
+// frame has probe light. Drop PART_PROBES for surfaces that the light points stand for.
 inline unsigned cameraParts(const Constants& frame, const std::span<const uint32_t>* pages, bool bodies, bool lamps,
-                            bool coats, bool fog) {
+                            bool coats, bool fog, bool probes) {
     const bool parallel = frame.vp[0].w == 0 && frame.vp[1].w == 0 && frame.vp[2].w == 0;
     const bool point = glm::any(glm::greaterThan(glm::vec3(frame.pointIntensity), glm::vec3(0)));
     const bool sun = pages && pages->size() > 4 && (*pages)[4] != 0;
@@ -533,7 +535,7 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) | (sun && !wholeSun(*pages) ? PART_SUN_PAGES : 0u) |
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
            (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
-           (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u);
+           (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their
