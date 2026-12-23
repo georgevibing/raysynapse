@@ -253,6 +253,19 @@ export function checkRoom(out, failures) {
     assert(bad <= .01, name + ' share over 4 codes ' + bad);
     console.log('ok', name, 'share over 4 codes', bad, 'limit', .01, 'negative', control);
   }
+  // No light passes the walls of a closed house, along no edge.
+  for (const mode of ['probes', 'traced']) {
+    const inside = read(mode + '-house'), open = read('off-house'), lit = image => {
+      let n = 0;
+      for (let i = 0; i < size; ++i) if (Math.max(image[4 * i], image[4 * i + 1], image[4 * i + 2]) > 4) ++n;
+      return n / size;
+    };
+    console.log(mode, 'closed house worst', peak(inside, new Uint8Array(4 * size)));
+    const bad = lit(inside), control = lit(open);
+    assert(control > .1, mode + ' closed house control');
+    assert(bad <= .01, mode + ' closed house share over 4 codes ' + bad);
+    console.log('ok', mode, 'closed house share over 4 codes', bad, 'limit', .01, 'negative', control);
+  }
   // Rays from light points against a ray at every pixel.
   const large = name => {
     const image = PNG.sync.read(readFileSync(join(out, 'room-traced-large-' + name + '.png')));

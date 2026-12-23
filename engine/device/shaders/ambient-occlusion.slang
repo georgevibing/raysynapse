@@ -104,7 +104,7 @@ float3 roundNormal(int2 px,float3 p,float3 n,float2 noise) {
 float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
     uint base=uint(occlusion.depth.w),info=lightSet[base+23u];
     float4 sun=gridVector(info+20u),power=gridVector(info+24u); // Ambient, environment and bounce strength.
-    FieldLight field=fieldLight(base,p,n,v);
+    FieldLight field=fieldLight(base,p,n,v,1.e9);
     float sky=power.x+power.y*max(0.,bright(gridRGB(info+4u)+gridRGB(info+8u)*n.x+gridRGB(info+12u)*n.y+gridRGB(info+16u)*n.z));
     float whole=power.z*bright(field.bounce)+field.sky*sky;
     if(!(whole>1.e-7)) return 1.;
@@ -125,7 +125,7 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
     else if(id<miss-1u) {
         float3 at=from+d*distance+facing*.003;
         // Look from beside the hit, never from behind the surface that the ray left.
-        FieldLight seen=fieldLight(base,at,facing,-d*saturate(3.*distance/fieldSpacing(base,0u)));
+        FieldLight seen=fieldLight(base,at,facing,-d,.9*distance);
         float light=power.z*(seen.rest+lampLight(base,at,facing,frac(noise+.5),.01*whole/max(power.z,1.e-6)))+seen.sky*sky;
         float limit=1.e5,direct=power.z*sun.w*dot(facing,sun.xyz)/OCCLUSION_PI;
         if(direct>.01*whole && firstSurface(base,miss,at,sun.xyz,limit)==miss) light+=direct;

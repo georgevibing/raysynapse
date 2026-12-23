@@ -152,7 +152,7 @@ Moving contact shadows can flash. The grid can miss thin blockers or distant lam
 
 ## When it fails
 
-- **Light crosses a wall.** Check openings, the full list of dividers and any baked or ambient contribution.
+- **Light crosses a wall.** Probes need walls of 10 cm. Check openings, all dividers and any baked or ambient contribution.
 - **Light vanishes or flashes.** Check `diffuseLimited()` and the nearest lights. Compare with strength zero. Use direct light and [baked probes](local-probes.md) if necessary.
 - **The panel work limit throws.** Reduce the grid or register a smaller group with all its blockers. Never drop a required divider. Set strength or radius to zero to disable the return.
 - **A grid program is missing.** Stage the grid last and rebuild both players. After an incomplete upload, recreate the Pipeline before retrying enhanced visibility.
