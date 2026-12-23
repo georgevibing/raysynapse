@@ -29,7 +29,9 @@ struct Lighting {
 };
 
 struct Config {
-    unsigned width, height;                 // Initial drawable size in pixels.
+    // Initial drawable size in pixels. In a browser the canvas takes this size, also when a second
+    // Pipeline starts on it. Pass its current size there, or a page that watches it sees a new window.
+    unsigned width, height;
     std::filesystem::path shaderDirectory;  // Directory containing staged .dxil (Windows) or .wgsl (Web) shaders.
     void* window = nullptr; // A borrowed HWND on Windows. Null selects offscreen rendering.
     std::string canvas = "#view";           // CSS selector for the WebGPU canvas on the web.

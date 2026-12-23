@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { plainLoops } from '../engine/device/plain-loops.mjs';
+import { plainLoops, withoutIndents } from '../engine/device/plain-loops.mjs';
 
 // Run a program written in the part of WGSL that is nearly JavaScript, and keep what it shows with see().
 const evaluate = (code, ...values) => {
@@ -199,6 +199,14 @@ test('the value of an earlier round counts as read', () => {
 `, 1);
 });
 
+test('dropping indents keeps every word and its order', () => {
+  const code = 'fn a()\r\n{\r\n\t \r\n    return 1 -\r\n    -b;   \r\n}\r\n\r\n\r\nfn b() {}\n';
+  const short = withoutIndents(code);
+  assert.deepEqual(short.split(/\s+/), code.split(/\s+/));
+  assert.equal(withoutIndents(short), short);
+  assert(short.length < code.length);
+});
+
 test('the build step rewrites a file in place', () => {
   const folder = mkdtempSync(join(tmpdir(), 'plain-loops-')), file = join(folder, 'a.wgsl');
   try {
@@ -208,6 +216,7 @@ test('the build step rewrites a file in place', () => {
     assert.equal(step.status, 0, step.stderr);
     assert.equal(loops(readFileSync(file, 'utf8')), 0);
     assert.match(readFileSync(file, 'utf8'), /^@compute/);
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /^\s|[ \t]$|\n\n/m, 'No indents, no empty lines');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

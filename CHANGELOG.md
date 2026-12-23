@@ -11,6 +11,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - [Shade under characters](docs/body-shade.md) follows glowing surfaces in probe light. A ceiling panel now throws a soft shadow away from itself instead of an even dark patch. [Pictures and cost](docs/progress.md#give-characters-a-shadow-from-glowing-surfaces).
+- Browser shaders are a fifth shorter before compression. [Sizes](docs/progress.md#drop-the-indents-from-browser-shaders).
 
 ### Fixed
 

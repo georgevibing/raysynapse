@@ -2,6 +2,16 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Drop the indents from browser shaders
+
+23 December 2026 · adoption P1.1 · every browser player · RTX 4090, Chromium
+
+**Outcome.** A browser game downloads smaller shaders. District's data file went from 10,467,448 to 9,968,710 bytes, which leaves 0.5 MB below the 10 MiB that the site allows it instead of 18 KB. Compressed by the server, the shaders are about 7% smaller.
+
+**Change.** The [step that finishes each shader](engineering/how-it-works.md#loops-a-browser-can-see-the-end-of) also drops indents and empty lines. No word changes.
+
+**Check.** 30 of 34 pictures of `kit-check --shade` are the same to the last bit. The other four are lit by probes and differ between any two runs. The default mode, `--terrain` and `--bloom` pass in the browser.
+
 ## Take the specks off moving objects in probe light
 
 23 December 2026 · rendering P4.1 · `DiffuseLight::probes` · RTX 4090, Windows D3D12 and Chromium WebGPU

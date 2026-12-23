@@ -28,7 +28,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `float fogDensity = 0`
 
 ### `engine::gpu::Config`
-- `unsigned width` — Initial drawable size in pixels.
+- `unsigned width` — Initial drawable size in pixels. In a browser the canvas takes this size, also when a second Pipeline starts on it.
 - `unsigned height`
 - `std::filesystem::path shaderDirectory` — Directory containing staged .dxil (Windows) or .wgsl (Web) shaders.
 - `void* window = nullptr` — A borrowed HWND on Windows. Null selects offscreen rendering.
