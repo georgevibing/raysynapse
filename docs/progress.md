@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Let two browser frames overlap
+
+23 December 2026 · WebGPU frame order · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** The next browser frame can start on the GPU while the last passes of this one still run. No example in this repository gains measurably from it. No call or setting changes.
+
+**Cause.** In WebGPU the queued writes to buffers happen before the passes that follow them. The output pass, the temporal resolve and the HUD had one set of constants each, written every frame. The write had to wait until the frame before had finished reading, and everything after it waited too.
+
+**Change.** Those passes have two sets that take turns, and the output pass writes only changed values. [How it works](engineering/how-it-works.md#frames-that-overlap-in-the-browser).
+
+**Method.** Two builds taking turns at 1920 × 1080 with no display limit, on a warm machine, three rounds. Mean time between frames in ms, without GPU timers, because timers keep frames apart. Medium:
+
+| | Before | After |
+|---|---|---|
+| Starter | 4.58, 4.79, 4.94 | 4.68, 4.74, 4.94 |
+| District | 5.17, 5.30, 5.49 | 5.31, 5.36, 5.36 |
+| Hills | 5.39, 5.83, 6.06 | 5.45, 5.72, 5.80 |
+
+These frames are nearly all pixel work, which cannot overlap with the pixel work of the frame before. A scene with much more geometry or larger shadow maps has more to gain.
+
+**Pictures.** Checked together with [the resolve's loop](#rebuild-fine-detail-with-less-work-in-the-browser), with the same result.
+
+**Limits.** Direct3D 12 writes to its own memory for each frame in flight and does not change.
+
 ## Finish a browser frame with less work
 
 23 December 2026 · WebGPU resolve, bloom and output passes · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

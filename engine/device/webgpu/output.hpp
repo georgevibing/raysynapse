@@ -11,6 +11,7 @@
 #include "../hud.hpp"
 #include "../output.hpp"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -60,7 +61,8 @@ class OutputPass {
         constexpr size_t frameBytes = 256; // Uniform offsets align to 256 bytes.
         const BufferDescriptor frames{.usage = BufferUsage::Uniform | BufferUsage::CopyDst,
                                       .size = frameBytes * SLOTS};
-        constants = gpu.CreateBuffer(&frames);
+        for (auto& set : constants)
+            set = gpu.CreateBuffer(&frames);
         const BufferDescriptor histogram{.usage = BufferUsage::Storage, .size = gpu::detail::outputBins * 8};
         bins = gpu.CreateBuffer(&histogram); // WebGPU zeroes new buffers.
         const BufferDescriptor state{.usage = BufferUsage::Storage | BufferUsage::CopySrc, .size = SLOTS * STRIDE};
@@ -74,7 +76,8 @@ class OutputPass {
         adaptGroups.resize(SLOTS);
         stateGroups.resize(SLOTS);
         for (unsigned i = 0; i < SLOTS; ++i) {
-            adaptGroups[i] = group(adaptLayout, {slice(i), bind(2, bins), bind(3, states)});
+            for (unsigned turn = 0; turn < TURNS; ++turn)
+                adaptGroups[i][turn] = group(adaptLayout, {slice(i, turn), bind(2, bins), bind(3, states)});
             auto entry = bind(0, states);
             entry.offset = i * STRIDE;
             entry.size = 32;
@@ -135,13 +138,16 @@ class OutputPass {
         if (known == view.sources.end()) {
             if (view.sources.size() == BloomPyramid::SOURCES)
                 view.sources.erase(view.sources.begin());
-            view.sources.push_back(
-                {image, group(meterLayout, {slice(slot), bind(1, image), bind(2, bins)}),
-                 group(showLayout, {slice(slot), bind(1, image), bind(4, states), bind(5, glow), bind(6, edges)})});
+            Source next{.view = image};
+            for (unsigned turn = 0; turn < TURNS; ++turn) {
+                next.meter[turn] = group(meterLayout, {slice(slot, turn), bind(1, image), bind(2, bins)});
+                next.show[turn] = group(showLayout, {slice(slot, turn), bind(1, image), bind(4, states), bind(5, glow),
+                                                     bind(6, edges)});
+            }
+            view.sources.push_back(std::move(next));
             known = view.sources.end() - 1;
         }
-        view.meter = known->meter;
-        view.show = known->show;
+        view.source = unsigned(known - view.sources.begin());
     }
     void release(unsigned slot) {
         auto& view = views.at(slot);
@@ -158,14 +164,25 @@ class OutputPass {
                 const wgpu::TextureView& output, bool hdrOutput, std::uint32_t generation) {
         const unsigned slot = frame.view.x;
         auto& view = views.at(slot);
-        queue.WriteBuffer(constants, slot * 256, &frame, sizeof(frame));
+        // This is the last pass of a frame. A write to constants it still reads would hold the whole next
+        // frame back until it ends, so write only changes, and those to the set the last frame did not read.
+        auto next = frame;
+        if (next.exposure.y <= 0)
+            next.frame.x = 0; // Only an adapting view uses the frame number.
+        if (!view.written || std::memcmp(&view.shown, &next, sizeof(next)) != 0) {
+            view.turn = (view.turn + 1) % TURNS;
+            queue.WriteBuffer(constants[view.turn], slot * 256, &next, sizeof(next));
+            view.shown = next;
+            view.written = true;
+        }
+        const auto& source = view.sources.at(view.source);
         if (frame.exposure.y > 0) {
             auto pass = encoder.BeginComputePass();
             pass.SetPipeline(meter);
-            pass.SetBindGroup(0, view.meter);
+            pass.SetBindGroup(0, source.meter[view.turn]);
             pass.DispatchWorkgroups((frame.view.y / 2 + 16) / 16, (frame.view.z / 2 + 16) / 16, 1);
             pass.SetPipeline(adapt);
-            pass.SetBindGroup(0, adaptGroups[slot]);
+            pass.SetBindGroup(0, adaptGroups[slot][view.turn]);
             pass.DispatchWorkgroups(1, 1, 1);
             pass.End();
             pending = take();
@@ -184,7 +201,7 @@ class OutputPass {
                                               .colorAttachments = &color};
         auto pass = encoder.BeginRenderPass(&desc);
         pass.SetPipeline(hdrOutput ? hdr : sdr);
-        pass.SetBindGroup(0, view.show);
+        pass.SetBindGroup(0, source.show[view.turn]);
         pass.Draw(3);
         pass.End();
     }
@@ -221,16 +238,21 @@ class OutputPass {
     }
 
   private:
+    static constexpr unsigned TURNS = 2; // Sets of constants, so a frame never writes what the last one reads.
+    using Groups = std::array<wgpu::BindGroup, TURNS>;
     struct Source {
         wgpu::TextureView view;
-        wgpu::BindGroup meter, show;
+        Groups meter, show;
     };
     struct View {
         wgpu::Texture texture;
         wgpu::TextureView view, glow;
         unsigned width = 0, height = 0;
         std::vector<Source> sources; // Groups for each image the view has read.
-        wgpu::BindGroup meter, show; // Those of this frame.
+        unsigned source = 0;         // The one read this frame.
+        unsigned turn = 0;           // The set of constants that holds shown.
+        gpu::detail::OutputFrame shown{};
+        bool written = false;
     };
     struct Inbox {
         struct Arrived {
@@ -252,18 +274,20 @@ class OutputPass {
     wgpu::BindGroupLayout meterLayout, adaptLayout, showLayout, stateLayout;
     wgpu::PipelineLayout showPipelineLayout;
     wgpu::ShaderModule vertexModule, pixelModule;
-    wgpu::Buffer constants, bins, states;
+    std::array<wgpu::Buffer, TURNS> constants;
+    wgpu::Buffer bins, states;
     std::vector<View> views;
     BloomPyramid bloom;
     wgpu::TextureView noGlow;
     wgpu::Sampler edges;
-    std::vector<wgpu::BindGroup> adaptGroups, stateGroups;
+    std::vector<Groups> adaptGroups;
+    std::vector<wgpu::BindGroup> stateGroups;
     std::shared_ptr<Inbox> inbox;
     Pending pending;
     unsigned created = 0;
 
-    wgpu::BindGroupEntry slice(unsigned slot) const {
-        auto entry = bind(0, constants);
+    wgpu::BindGroupEntry slice(unsigned slot, unsigned turn) const {
+        auto entry = bind(0, constants[turn]);
         entry.offset = slot * 256;
         entry.size = sizeof(gpu::detail::OutputFrame);
         return entry;

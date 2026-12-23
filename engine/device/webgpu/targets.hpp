@@ -35,6 +35,7 @@ struct ViewImages {
     std::array<Image, 2> history;
     TemporalBuffers temporal;
     std::array<wgpu::BindGroup, 2> resolve; // Indexed by write, reads the other history.
+    std::array<wgpu::Buffer, 2> frames;     // The constants each of those reads.
     ReflectionImages reflect;               // Quality::screenReflections only.
     unsigned write = 0;
     std::shared_ptr<SceneColour> colour; // Quality::lobes only.

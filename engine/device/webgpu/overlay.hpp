@@ -32,7 +32,8 @@ class HudPass {
         layout = pipelineLayout;
         auto nextState = makeState(OUTPUT);
         const BufferDescriptor constants{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
-        frame = gpu.CreateBuffer(&constants);
+        for (auto& set : sets)
+            set.frame = gpu.CreateBuffer(&constants);
         const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear};
         clamp = gpu.CreateSampler(&linear);
         // Untextured batches sample white. The shader ignores it, but the group must be bound.
@@ -77,19 +78,22 @@ class HudPass {
         if (hdr && !hdrState)
             throw std::logic_error("Enable the HDR HUD before drawing it");
         if (!quads.empty()) {
+            // The HUD ends a frame. Writing what the last one still reads would hold this whole frame back.
+            turn = (turn + 1) % unsigned(sets.size());
+            auto& set = sets[turn];
             const auto bytes = quads.size_bytes();
-            if (bytes > capacity) {
-                capacity = std::bit_ceil(bytes);
+            if (bytes > set.capacity) {
+                set.capacity = std::bit_ceil(bytes);
                 const wgpu::BufferDescriptor desc{
-                    .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = capacity};
-                records = gpu.CreateBuffer(&desc);
-                frameGroup = makeGroup(frameLayout, {bind(0, frame), bind(1, records), bind(2, clamp)});
+                    .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = set.capacity};
+                set.records = gpu.CreateBuffer(&desc);
+                set.group = makeGroup(frameLayout, {bind(0, set.frame), bind(1, set.records), bind(2, clamp)});
             }
             scratch.resize(quads.size());
             gpu::detail::encodeHud(quads, scratch.data(), modes);
-            queue.WriteBuffer(records, 0, scratch.data(), bytes);
+            queue.WriteBuffer(set.records, 0, scratch.data(), bytes);
             const Constants constants{{1.f / float(size.width), 1.f / float(size.height)}, 0, 0};
-            queue.WriteBuffer(frame, 0, &constants, sizeof(constants));
+            queue.WriteBuffer(set.frame, 0, &constants, sizeof(constants));
             if (sheet)
                 copyGlyphs(queue, sheet);
             if (textureGroups.size() != sources.size())
@@ -103,7 +107,7 @@ class HudPass {
         auto pass = encoder.BeginRenderPass(&desc);
         if (!quads.empty()) {
             pass.SetPipeline(hdr ? hdrState : state);
-            pass.SetBindGroup(0, frameGroup);
+            pass.SetBindGroup(0, sets[turn].group);
             // WebGPU instance_index includes firstInstance, so the shader base stays zero.
             gpu::Hud::forEachBatch(quads, [&](size_t first, size_t count, uint32_t key) {
                 pass.SetBindGroup(1, source(key, sources));
@@ -143,10 +147,15 @@ class HudPass {
             .fragment = &fragment};
         return gpu.CreateRenderPipeline(&desc);
     }
-    wgpu::Buffer frame, records;
-    size_t capacity = 0;
+    struct Set {
+        wgpu::Buffer frame, records;
+        size_t capacity = 0;
+        wgpu::BindGroup group;
+    };
+    std::array<Set, 2> sets; // Frames take turns.
+    unsigned turn = 0;
     wgpu::Sampler clamp;
-    wgpu::BindGroup frameGroup, blank, glyphGroup;
+    wgpu::BindGroup blank, glyphGroup;
     wgpu::Texture glyphs;
     gpu::detail::GlyphUploads uploads;
 

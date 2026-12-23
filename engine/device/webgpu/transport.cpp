@@ -1376,6 +1376,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             v.colour = sceneColour(extent, v.hdr, v.motion);
         for (auto& buffer : v.history)
             buffer = image(extent, HDR, ATTACH);
+        for (auto& own : v.frames)
+            own = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::Constants));
         completeView(view, extent, v, allowMirror, extra);
         return v;
     }
@@ -1386,7 +1388,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         const auto& detail = v.temporal.bytes ? v.temporal.fields : noDetail;
         for (unsigned i = 0; i < 2; ++i) {
             const auto groupFor = [&](const auto&... extra) {
-                return skyGroup(view.postLayout, 5, bind(0, frame), bind(1, v.hdr.view), bind(2, v.motion.view),
+                return skyGroup(view.postLayout, 5, bind(0, v.frames[i]), bind(1, v.hdr.view), bind(2, v.motion.view),
                                 bind(3, v.history[1 - i].view), bind(4, clamp), extra...);
             };
             v.resolve[i] = reconstruction ? groupFor(bind(6, detail[1 - i]), bind(7, detail[i])) : groupFor();
@@ -1755,6 +1757,11 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             detail::enableReflections(uniforms, effects.screenReflections, packet.mirror.moving);
         }
         writeFrame(std::as_bytes(std::span(&uniforms, 1)), packet.instances);
+        // The resolve reads its own copy, one for each history. The next frame can then write the shared
+        // constants and start while this resolve still runs.
+        for (unsigned i = 0; i < 2; ++i)
+            if (i == images.write || !thin.features.empty()) // The foreground composite binds the other group.
+                queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
         auto encoder = gpu.CreateCommandEncoder();
         unsigned fieldRead = field.read;
         if (field.program.enabled()) {

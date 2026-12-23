@@ -421,6 +421,18 @@ On Apple and NVIDIA GPUs the WebGPU Pipeline therefore draws the opaque surfaces
 
 Direct3D 12 has [its own way](#depth-before-colour-on-direct3d-12). Measurements: [solid surfaces](../progress.md#shade-only-the-front-surface-in-the-browser), [cut-outs](../progress.md#shade-only-the-front-leaf-in-the-browser) and [the parts a frame uses](../progress.md#leave-out-of-the-camera-program-what-a-frame-does-not-use).
 
+### Frames that overlap in the browser
+
+A GPU can start the next frame while the last passes of this one still run, because their work is of different kinds. In WebGPU the queued writes to buffers happen before the passes of the submission that follows. A write to a buffer that the frame before still reads has to wait, and the whole new frame waits with it. One small write to the constants of the last pass is enough to keep two frames apart.
+
+The browser player therefore never writes what the last passes of a frame read:
+
+- The temporal resolve has its own copy of the frame's constants, one for each of the two histories.
+- The output pass writes its constants only when they change, and then to the one of two sets that the last frame did not read.
+- The HUD has two sets of rectangles that take turns.
+
+A host that adds a pass at the end of a frame should give it two sets of buffers too. Direct3D 12 writes to upload memory of its own for each frame in flight, so it does not have this wait.
+
 ### Loops a browser can see the end of
 
 A web page must not be able to hang the GPU. Chromium therefore adds a 64-bit countdown to every shader loop that it cannot prove will end, and tests it in every round. Slang writes a counted loop as `loop { if(i < n) { } else { break; } .. i = i + 1; }`, which Chromium cannot prove. A `for` with its own counter and a fixed limit needs no countdown.
