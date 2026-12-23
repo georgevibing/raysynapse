@@ -1205,6 +1205,10 @@ void validateFinish(const Finish& finish) {
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");
 }
+bool showsHistory(const Constants& frame) noexcept {
+    return frame.ambientExposure.w == 1.f && frame.reserved[0].y == 0.f && frame.finishBloom.x == 0.f &&
+           frame.finishBloom.y == 0.f && frame.optics.y <= 0.f && frame.optics.z <= 0.f;
+}
 bool pyramidBloom(const Finish& finish) noexcept {
     return finish.bloomFilter == BloomFilter::pyramid && finish.bloom > 0 && finish.debug == 0;
 }

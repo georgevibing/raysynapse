@@ -140,7 +140,7 @@ struct Pipeline::Impl final : MapScene {
         unsigned samples;
         ViewImages window; // Direct path. Active depth is shared with ScenePass.
         wgpu::BindGroupLayout postLayout;
-        Prepared post, postLinear; // postLinear feeds the output pass.
+        Prepared post, postLinear, postKept; // The last two feed the output pass. postKept writes the history alone.
         Sides solids, blends, support;
         std::optional<Sides> depth;                // Depth alone of solids without an alpha cutoff.
         std::optional<Sides> holes;                // The same for cut-outs, through their alpha test.
@@ -872,6 +872,10 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 static constexpr std::array linearTargets{HDR, HDR};
                 view.postLinear = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
                                             post(true), linearTargets, "vsResolve", "psResolve", true});
+                static constexpr std::array keptTargets{wgpu::TextureFormat::Undefined, HDR};
+                if (!atmosphere.view && !field.program.enabled())
+                    view.postKept = pipeline({pipelineLayout({view.postLayout, mapping.viewStateLayout()}), resolve,
+                                              post(true), keptTargets, "vsResolve", "psResolve", true});
             }
         });
         resize(cfg.width, cfg.height);
@@ -1648,10 +1652,6 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             exposed.exposure = track.begin(outputSlot, lights.exposure, packet.hostCut, automatic);
             historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
-        if (linear)
-            linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
-        if (linear && pyramid)
-            mapping.prepareBloom(queue, outputSlot);
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         if (packet.temporal.scale != TemporalScale::off) {
             const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
@@ -1711,7 +1711,16 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         if (pageTable)
             uniforms.reserved[2].x = 1;
         detail::OutputFrame finalPass{};
+        // The history holds the picture already unless a display effect, the sky, a caller's program or
+        // thin draws over it change what is shown.
+        const bool kept = linear && !atmosphere.view && !field.program.enabled() && !useCustom &&
+                          (thin.features.empty() || packet.temporal.scale == TemporalScale::off) &&
+                          detail::showsHistory(uniforms);
         if (linear) {
+            if (!kept)
+                linearTarget = mapping.prepare(outputSlot, viewWidth, viewHeight);
+            mapping.read(queue, outputSlot, kept ? images.history[images.write].view : linearTarget, viewWidth, viewHeight,
+                         pyramid);
             const auto pre = exposed.exposure;
             // Positive while adapting: the resolve then extracts bloom at the displayed gain.
             uniforms.temporal.w = automatic && !packet.hostCut ? historyScale : -historyScale;
@@ -1721,7 +1730,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                              pyramid ? .25f * effects.finish.bloom : 0.f, effects.finish.sharpen},
                                             pre, packet.hostCut, outputSlot, viewWidth, viewHeight, hdrView,
                                             hdrView ? state.peak / state.paperWhite : 1.f, 1.f,
-                                            track.views[outputSlot].frames);
+                                            track.views[outputSlot].frames, kept);
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
         const auto occlude = detail::supportedOcclusion(effects.ambientOcclusion, packet.diffuseField != 0);
@@ -2060,7 +2069,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         pass("Temporal resolve", bindings, linear ? linearTarget : output,
              images.history[images.write].view, {},
              [&](auto& cmds) {
-                 cmds.SetPipeline(useCustom ? extension.post : linear ? camera.postLinear : camera.post);
+                 cmds.SetPipeline(useCustom ? extension.post : kept ? camera.postKept : linear ? camera.postLinear : camera.post);
                  if (linear)
                      cmds.SetBindGroup(1, mapping.viewState(outputSlot));
                  cmds.Draw(3);

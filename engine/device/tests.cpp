@@ -1446,6 +1446,21 @@ void options() {
     require(f.ambientExposure == glm::vec4(0, 0, 0, 1) && f.clear == glm::vec4(2, 4, 8, 1) &&
                 f.reserved[1].x == 16 && f.reserved[0] == glm::vec4(1, 2, 0, 1),
             "Expose exactly once");
+    {
+        // The resolve stores its picture twice only where the display differs from the history.
+        gpu::detail::Constants plain{};
+        gpu::detail::configurePhotometry(plain, {}, true, true);
+        require(gpu::detail::showsHistory(plain), "A sharp picture is the history");
+        const auto differs = [&](auto change) {
+            auto shown = plain;
+            change(shown);
+            return !gpu::detail::showsHistory(shown);
+        };
+        require(differs([](auto& p) { p.optics.y = 4; }) && differs([](auto& p) { p.optics.z = .5f; }) &&
+                    differs([](auto& p) { p.finishBloom.x = .2f; }) && differs([](auto& p) { p.finishBloom.y = 1; }) &&
+                    differs([](auto& p) { p.reserved[0].y = 1; }) && differs([](auto& p) { p.ambientExposure.w = .5f; }),
+                "Blur, local bloom, inspection views, measurements and a later exposure need their own image");
+    }
     const render::Perspective c{{0, 0, 3}, {0, 0, -1}, .9f, 1.5f, .01f, 50.f};
     f.vp = c.projection() * c.view();
     const auto previous = f.vp;

@@ -47,7 +47,7 @@ struct OutputFrame {
     float4 tone;     // Finish: filmic, temperature, contrast, saturation
     float4 display;  // x HDR, y headroom, z output scale, w finish active
     uint4 view;      // x state slot, y width, z height, w bloom pyramid levels (0 without)
-    uint4 frame;     // x this view's frame number, y bloom mix and z sharpening as float bits
+    uint4 frame;     // x this view's frame number, y bloom mix and z sharpening as float bits, w alpha is a depth
 };
 [[vk::binding(0,0)]] ConstantBuffer<OutputFrame> output : register(b0);
 
@@ -68,7 +68,8 @@ void meterScene(uint3 id:SV_DispatchThreadID,uint index:SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     uint2 pixel=id.xy*2u;
     if(all(pixel<output.view.yz)) {
-        float exposed=scene.Load(int3(int2(pixel),0)).a;
+        float4 c=scene.Load(int3(int2(pixel),0));
+        float exposed=output.frame.w!=0u ? dot(max(0,c.rgb),float3(.2126,.7152,.0722)) : c.a;
         float position=exposed>=0. ? meterPosition(exposed/output.exposure.x) : -1.;
         if(position>=0.) {
             uint bin=uint(position);
@@ -144,17 +145,17 @@ void adaptExposure(uint index:SV_GroupIndex) {
 
 // The normalized pyramid blur at a view pixel: a 3x3 tent over level 0, whose texel
 // centres lie at half the view's pixel coordinates, divided by the number of levels.
+// Four filtered samples, as bloomTent in bloom.slang.
 float3 bloomGlow(float2 pixel) {
     uint w,h;
     bloomSum.GetDimensions(w,h);
     float2 texel=1./float2(w,h);
-    float2 uv=pixel*.5*texel;
-    float3 sum=bloomSum.SampleLevel(bloomEdges,uv,0).rgb*4.;
-    sum+=(bloomSum.SampleLevel(bloomEdges,uv+float2(-texel.x,0),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(texel.x,0),0).rgb+
-          bloomSum.SampleLevel(bloomEdges,uv+float2(0,-texel.y),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(0,texel.y),0).rgb)*2.;
-    sum+=bloomSum.SampleLevel(bloomEdges,uv-texel,0).rgb+bloomSum.SampleLevel(bloomEdges,uv+texel,0).rgb+
-         bloomSum.SampleLevel(bloomEdges,uv+float2(texel.x,-texel.y),0).rgb+bloomSum.SampleLevel(bloomEdges,uv+float2(-texel.x,texel.y),0).rgb;
-    return sum*(1./(16.*float(output.view.w)));
+    float2 at=pixel*.5-.5, base=floor(at), f=at-base;
+    float2 a=(base-.5+(2.-f)/(3.-2.*f))*texel, b=(base+1.5+f/(1.+2.*f))*texel;
+    float2 share=(3.-2.*f)*.25;
+    float3 low=lerp(bloomSum.SampleLevel(bloomEdges,b,0).rgb,bloomSum.SampleLevel(bloomEdges,float2(a.x,b.y),0).rgb,share.x);
+    float3 high=lerp(bloomSum.SampleLevel(bloomEdges,float2(b.x,a.y),0).rgb,bloomSum.SampleLevel(bloomEdges,a,0).rgb,share.x);
+    return lerp(low,high,share.y)*(1./float(output.view.w));
 }
 
 // Exposed light to 0 to 1 and back, close to equal steps for the eye.
@@ -191,7 +192,7 @@ float3 encodeHdr(float3 display) {
 float4 psOutput(float4 position:SV_Position):SV_Target0 {
     float4 c=scene.Load(int3(int2(position.xy),0));
     bool hdr=output.display.x>0.;
-    if(c.a<0.) {
+    if(output.frame.w==0u && c.a<0.) {
         // Inspection views are display codes already. Show them at paper white.
         if(!hdr) return float4(c.rgb,1);
 #ifdef WEB

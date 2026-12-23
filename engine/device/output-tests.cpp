@@ -267,6 +267,8 @@ void tracking() {
            "frame exposure fields");
     expect(f.display == glm::vec4(1, 4.9f, 2.5f, 1) && f.view == glm::uvec4(2, 640, 360, 0) && f.frame.x == 9,
            "frame display and view fields");
+    expect(f.frame.w == 0 && detail::outputFrame(e, {}, 1, false, 0, 64, 64, false, 1, 1, 1, true).frame.w == 1,
+           "the alpha of a history is a depth");
 }
 
 // The sharpened middle pixel of a plus of five values from 0 to 1.

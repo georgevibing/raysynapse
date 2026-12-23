@@ -218,7 +218,7 @@ inline unsigned bloomLevels(unsigned width, unsigned height) {
 // Constants of one view. pre is the pre-exposure the scene passes used.
 inline OutputFrame outputFrame(const Exposure& e, OutputFinish finish, float pre, bool cut, unsigned slot,
                                unsigned width, unsigned height, bool hdr, float headroom, float scale,
-                               std::uint64_t frame) {
+                               std::uint64_t frame, bool depthInAlpha = false) {
     const bool automatic = e.mode == ExposureMode::automatic;
     return {{pre, automatic ? 1.f : 0.f, cut ? 1.f : 0.f, e.seconds},
             {e.brighter, e.darker, e.compensation, float(evOf(pre))},
@@ -226,7 +226,8 @@ inline OutputFrame outputFrame(const Exposure& e, OutputFinish finish, float pre
             finish.tone,
             {hdr ? 1.f : 0.f, hdr ? headroom : 1.f, scale, finish.active ? 1.f : 0.f},
             {slot, width, height, finish.bloomMix > 0 ? bloomLevels(width, height) : 0u},
-            {unsigned(frame), std::bit_cast<std::uint32_t>(finish.bloomMix), std::bit_cast<std::uint32_t>(finish.sharpen), 0}};
+            {unsigned(frame), std::bit_cast<std::uint32_t>(finish.bloomMix), std::bit_cast<std::uint32_t>(finish.sharpen),
+             depthInAlpha ? 1u : 0u}};
 }
 
 // Parse the 32 bytes the adapt pass writes per slot.

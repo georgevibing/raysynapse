@@ -29,7 +29,7 @@ float3 bloomTap(float2 uv) {
 // the format's largest value, so the sum stays finite. Infinite input is held there too.
 static const float bloomBound=65504./6.;
 float3 bloomDownTap(float2 uv) {
-    return min(bloomTap(uv),bloomBound);
+    return clamp(bloomTap(uv),0.,bloomBound);
 }
 
 // Halve the source. Every bilinear tap lands on a texel corner and averages 2x2
@@ -50,14 +50,14 @@ void bloomDown(uint3 id:SV_DispatchThreadID) {
     bloomTarget.Store(id.xy,float4(sum,1));
 }
 
-// 3x3 tent over the coarser level, at a point given in its own texels' uv.
+// 3x3 tent over the coarser level, at a point given in its own texels' uv. Filtered, it reaches four
+// texels an axis with the weights 1-f, 2-f, 1+f and f, over 4. Two filtered samples an axis give those.
 float3 bloomTent(float2 uv,float2 texel) {
-    float3 sum=bloomTap(uv)*4.;
-    sum+=(bloomTap(uv+float2(-texel.x,0))+bloomTap(uv+float2(texel.x,0))+
-          bloomTap(uv+float2(0,-texel.y))+bloomTap(uv+float2(0,texel.y)))*2.;
-    sum+=bloomTap(uv-texel)+bloomTap(uv+texel)+bloomTap(uv+float2(texel.x,-texel.y))+
-         bloomTap(uv+float2(-texel.x,texel.y));
-    return sum*(1./16.);
+    float2 at=uv/texel-.5, base=floor(at), f=at-base;
+    float2 a=(base-.5+(2.-f)/(3.-2.*f))*texel, b=(base+1.5+f/(1.+2.*f))*texel;
+    float2 share=(3.-2.*f)*.25;
+    return lerp(lerp(bloomTap(b),bloomTap(float2(a.x,b.y)),share.x),
+                lerp(bloomTap(float2(b.x,a.y)),bloomTap(a),share.x),share.y);
 }
 
 // Finish a level: its own downsample plus the tent-filtered coarser sum. A target

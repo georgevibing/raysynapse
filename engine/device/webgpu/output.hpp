@@ -1,7 +1,8 @@
 #pragma once
 // Output pass of the WebGPU Pipeline: automatic exposure and the extended-range
 // canvas. Mirrors d3d12/output.hpp. The resolve writes exposed linear colour and
-// its luminance into a view-sized RGBA16F image. This pass meters it, adapts the
+// its luminance into a view-sized RGBA16F image, or its history alone where that is
+// the same picture (detail::showsHistory). This pass meters the image, adapts the
 // view's exposure on the GPU and maps it to the canvas or target. Readings come
 // back through mapAsync and never block the page.
 
@@ -9,6 +10,7 @@
 #include "scene-pass.hpp"
 #include "../hud.hpp"
 #include "../output.hpp"
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -98,7 +100,7 @@ class OutputPass {
             hdr = show(HDR);
     }
 
-    // The resolve target for a view, made again when its size changes.
+    // The resolve target for a view, made on first use and again when its size changes.
     const wgpu::TextureView& prepare(unsigned slot, unsigned width, unsigned height) {
         auto& view = views.at(slot);
         if (view.texture && view.texture.GetWidth() == width && view.texture.GetHeight() == height)
@@ -108,17 +110,38 @@ class OutputPass {
                                            .dimension = wgpu::TextureDimension::e2D,
                                            .size = {width, height, 1},
                                            .format = HDR};
-        if (view.texture) {
-            view.texture.Destroy();
-            if (bloom.ready()) // The pyramid's groups read the image being replaced.
-                bloom.release(slot);
-        }
+        if (view.texture)
+            release(slot); // The groups read the image being replaced.
         view.texture = gpu.CreateTexture(&desc);
         view.view = view.texture.CreateView();
-        view.meter = group(meterLayout, {slice(slot), bind(1, view.view), bind(2, bins)});
-        view.glow = noGlow;
-        view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states), bind(5, noGlow), bind(6, edges)});
         return view.view;
+    }
+    // The image encode() reads this frame: the view's resolve target, or the resolved history when
+    // that already is the picture. levels makes the bloom pyramid's images for it on first use.
+    // Throws if Quality::bloomPyramid was not reserved.
+    void read(const wgpu::Queue& queue, unsigned slot, const wgpu::TextureView& image, unsigned width, unsigned height,
+              bool levels) {
+        if (levels && !bloom.ready())
+            throw std::logic_error("The bloom pyramid was not created");
+        auto& view = views.at(slot);
+        const auto& glow = levels ? bloom.prepare(queue, slot, image, width, height) : noGlow;
+        if (view.glow.Get() != glow.Get() || view.width != width || view.height != height) {
+            view.glow = glow;
+            view.width = width;
+            view.height = height;
+            view.sources.clear(); // Never keep the images of another size alive.
+        }
+        auto known = std::ranges::find(view.sources, image.Get(), [](const auto& s) { return s.view.Get(); });
+        if (known == view.sources.end()) {
+            if (view.sources.size() == BloomPyramid::SOURCES)
+                view.sources.erase(view.sources.begin());
+            view.sources.push_back(
+                {image, group(meterLayout, {slice(slot), bind(1, image), bind(2, bins)}),
+                 group(showLayout, {slice(slot), bind(1, image), bind(4, states), bind(5, glow), bind(6, edges)})});
+            known = view.sources.end() - 1;
+        }
+        view.meter = known->meter;
+        view.show = known->show;
     }
     void release(unsigned slot) {
         auto& view = views.at(slot);
@@ -128,19 +151,6 @@ class OutputPass {
         if (bloom.ready())
             bloom.release(slot);
     }
-    // Before encoding a frame with bloom levels: the pyramid's images for the view's
-    // linear image, made on first use. Throws if Quality::bloomPyramid was not reserved.
-    void prepareBloom(const wgpu::Queue& queue, unsigned slot) {
-        if (!bloom.ready())
-            throw std::logic_error("The bloom pyramid was not created");
-        auto& view = views.at(slot);
-        const auto& sum = bloom.prepare(queue, slot, view.view, view.texture.GetWidth(), view.texture.GetHeight());
-        if (sum.Get() != view.glow.Get()) {
-            view.glow = sum;
-            view.show = group(showLayout, {slice(slot), bind(1, view.view), bind(4, states), bind(5, sum), bind(6, edges)});
-        }
-    }
-
     // After the resolve pass. Writes the view's constants, meters and adapts when
     // automatic, then maps the linear image into output.
     // generation stamps the reading so a slot given to another view drops it.
@@ -211,10 +221,16 @@ class OutputPass {
     }
 
   private:
+    struct Source {
+        wgpu::TextureView view;
+        wgpu::BindGroup meter, show;
+    };
     struct View {
         wgpu::Texture texture;
         wgpu::TextureView view, glow;
-        wgpu::BindGroup meter, show;
+        unsigned width = 0, height = 0;
+        std::vector<Source> sources; // Groups for each image the view has read.
+        wgpu::BindGroup meter, show; // Those of this frame.
     };
     struct Inbox {
         struct Arrived {

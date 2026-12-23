@@ -53,7 +53,7 @@ Metering makes every scene average out to mid-grey. A scene lit bright on purpos
 ## Cost
 
 - **At construction.** `Quality::outputPass` allocates two small buffers and the output pipelines. A frame with manual exposure and no HDR output takes the original path and draws the same pixels as without it.
-- **Each automatic frame.** One RGBA16F image per view (8 bytes a pixel, created on first use and again on resize), a histogram dispatch over a quarter of the pixels, one 128-thread dispatch, a full-screen pass and a 32-byte readback.
+- **Each automatic frame.** One RGBA16F image per view (8 bytes a pixel, created on first use and again on resize; the browser needs it only with lens or shutter blur, local bloom or a computed sky), a histogram dispatch over a quarter of the pixels, one 128-thread dispatch, a full-screen pass and a 32-byte readback.
 - **No stalls.** Readbacks never wait. On D3D12 a frame whose readback slot is busy skips its copy.
 - **Per view.** A histogram and reduction run for every metered view. Keep the same view ID across frames.
 

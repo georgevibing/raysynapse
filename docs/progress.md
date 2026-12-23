@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Finish a browser frame with less work
+
+23 December 2026 · WebGPU resolve, bloom and output passes · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal
+
+**Outcome.** The last passes of a browser frame take a little less time and memory with the same picture. In the starter and District they gain 0.1 to 0.2 ms at Medium. A view that shows a sharp picture needs one full-size image less, 8 bytes a pixel. No call or setting changes.
+
+**Change.** The resolve wrote the same picture twice, as the history for the next frame and as the image for the output pass. It now writes it once where nothing sets the two apart. The output pass then reads the history. The bloom pyramid adds its levels with four filtered reads in place of nine, which give the same weights. [How it works](engineering/how-it-works.md).
+
+**Method.** As for [the resolve's loop](#rebuild-fine-detail-with-less-work-in-the-browser), and on top of it. Median GPU ms of each round, Medium:
+
+| | Before | After |
+|---|---|---|
+| Starter | 4.39, 4.84, 4.97 | 4.39, 4.66, 4.80 |
+| District | 5.01, 5.28, 5.32 | 4.98, 5.16, 5.23 |
+
+The rounds vary by more than the gain. Pass by pass, the starter's resolve goes from 1.97 to 1.86 ms, its bloom from 0.25 to 0.20 and its output from 0.26 to 0.23.
+
+**Pictures.** Checked together with [the resolve's loop](#rebuild-fine-detail-with-less-work-in-the-browser), with the same result.
+
+**Tests.** The device tests check that blur, the local bloom, inspection views, measurements and a later exposure keep an image of their own.
+
+**Limits.** The second image stays with lens or shutter blur, the local bloom filter, a sky integrated in the resolve, a custom resolve, a measurement or an inspection view. Direct3D 12 keeps it always. It shares the bloom and output shaders and was not run here.
+
 ## Rebuild fine detail with less work in the browser
 
 23 December 2026 · WebGPU temporal resolve and shader build · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, mains power · Chromium, WebGPU over Metal

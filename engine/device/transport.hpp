@@ -80,6 +80,9 @@ inline void mirrorTrace(ReflectionConstants& c, const Mirror& m, const Constants
 
 void validateFinish(const Finish& finish);
 bool finishEnabled(const Finish& finish) noexcept;
+// Whether the resolved history already is the picture the output pass shows, so the resolve need not
+// store it twice: no lens or shutter blur, first bloom filter, measurement or inspection view changes it.
+bool showsHistory(const Constants& frame) noexcept;
 // Finish::bloomFilter pyramid with a visible strength: the output pass draws the glow.
 bool pyramidBloom(const Finish& finish) noexcept;
 // Finish::sharpen in a finished picture: the output pass sharpens.

@@ -45,7 +45,7 @@ The browser maps display value 1 to its own SDR white, so there `paperWhite` cha
 
 ## Cost
 
-- **Every frame.** An HDR window runs the output pass: one RGBA16F image the size of the window and a full-screen pass. The FP16 swap chain doubles the bytes of each back buffer.
+- **Every frame.** An HDR window runs the output pass: one RGBA16F image the size of the window and a full-screen pass. In the browser the image is there only when [automatic exposure](exposure.md#cost) needs one. The FP16 swap chain doubles the bytes of each back buffer.
 - **Display checks.** A check on the same monitor reuses the last answer and costs almost nothing. After displays or their HDR mode change, it lists every adapter and output again, a fraction of a millisecond.
 - **Switching.** The swap chain change drains the GPU once.
 
