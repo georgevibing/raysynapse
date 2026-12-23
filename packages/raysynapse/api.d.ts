@@ -333,7 +333,7 @@ export interface MeshInput {
     readonly positions: Float32Array | readonly number[];
     /** Three corners a triangle. Without them every three vertices are one. */
     readonly indices?: Uint32Array | Uint16Array | readonly number[];
-    /** Three numbers a vertex. Worked out from the triangles by default. */
+    /** Three numbers a vertex. Worked out by default, when every vertex is part of a triangle and no triangle is flat. */
     readonly normals?: Float32Array | readonly number[];
     /** Two numbers a vertex. */
     readonly uvs?: Float32Array | readonly number[];

@@ -241,22 +241,64 @@ class Renderer {
     double createMesh(const std::string& name, unsigned vertices, Address positions, Address normals, Address uvs,
                       Address colours, unsigned indices, Address index) {
         const auto some = [&]<class T>(Address data, T) { return data ? view<T>(data, vertices) : std::span<const T>{}; };
-        auto mesh = render::triangles(view<glm::vec3>(positions, vertices), view<std::uint32_t>(index, index ? indices : 0),
-                                      some(uvs, glm::vec2()), some(colours, glm::vec4()));
-        if (normals)
-            for (unsigned i = 0; i < vertices; ++i) {
-                auto& v = mesh.vertices[i];
-                const auto given = view<glm::vec3>(normals, vertices)[i];
-                const float length = glm::length(given);
-                if (!(length > 0) || !std::isfinite(length))
-                    throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name + " has no direction");
-                v.normal = given / length;
-                auto along = glm::vec3(v.tangent) - v.normal * glm::dot(glm::vec3(v.tangent), v.normal);
-                if (!(glm::dot(along, along) > 1e-12f))
-                    along = glm::cross(v.normal, std::abs(v.normal.x) < .8f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0));
-                v.tangent = glm::vec4(glm::normalize(along), v.tangent.w);
+        const auto places = view<glm::vec3>(positions, vertices);
+        const auto corners = view<std::uint32_t>(index, index ? indices : 0);
+        return build(normals ? withNormals(places, view<glm::vec3>(normals, vertices), corners, some(uvs, glm::vec2()), some(colours, glm::vec4()), name)
+                             : render::triangles(places, corners, some(uvs, glm::vec2()), some(colours, glm::vec4())),
+                     name);
+    }
+    // Triangles with the page's own normals. render::triangles() refuses vertices that nothing uses and
+    // triangles without an area, because it cannot work out their normals. Spheres of other libraries
+    // have both at their poles.
+    static render::Geometry withNormals(std::span<const glm::vec3> positions, std::span<const glm::vec3> normals, std::span<const std::uint32_t> indices,
+                                   std::span<const glm::vec2> uvs, std::span<const glm::vec4> colours, const std::string& name) {
+        const auto count = indices.empty() ? positions.size() : indices.size();
+        render::mesh_detail::sizes(positions.size(), count);
+        struct Sum {
+            glm::dvec3 u{0}, v{0};
+            bool used = false;
+        };
+        std::vector<Sum> sums(positions.size());
+        for (std::size_t i = 0; i < count; i += 3) {
+            std::array<std::size_t, 3> at;
+            for (std::size_t k = 0; k < 3; ++k) {
+                at[k] = indices.empty() ? i + k : indices[i + k];
+                if (at[k] >= positions.size())
+                    throw std::invalid_argument("Index " + std::to_string(i + k) + " of " + name + " asks for vertex " + std::to_string(at[k]) + ". There are " + std::to_string(positions.size()));
             }
-        return build(std::move(mesh), name);
+            const glm::dvec3 p = positions[at[0]], e = glm::dvec3(positions[at[1]]) - p, f = glm::dvec3(positions[at[2]]) - p;
+            const auto area = glm::cross(e, f);
+            if (!(glm::dot(area, area) > 0))
+                continue;
+            const auto uv = [&](std::size_t k) { return uvs.empty() ? glm::dvec2(0) : glm::dvec2(uvs[at[k]]); };
+            const auto s = uv(1) - uv(0), t = uv(2) - uv(0);
+            const double det = s.x * t.y - s.y * t.x;
+            for (const auto k : at) {
+                sums[k].used = true;
+                if (det != 0) {
+                    sums[k].u += (e * t.y - f * s.y) / det;
+                    sums[k].v += (f * s.x - e * t.x) / det;
+                }
+            }
+        }
+        render::Geometry mesh;
+        mesh.vertices.reserve(positions.size());
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            const auto& sum = sums[i];
+            const double length = glm::length(glm::dvec3(normals[i]));
+            const bool given = length > 0 && std::isfinite(length);
+            if (!given && sum.used)
+                throw std::invalid_argument("Normal " + std::to_string(i) + " of " + name + " has no direction");
+            const auto n = given ? glm::dvec3(normals[i]) / length : glm::dvec3(0, 1, 0);
+            auto u = sum.u - n * glm::dot(sum.u, n);
+            if (!(glm::dot(u, u) > 1e-12 * glm::dot(sum.u, sum.u)))
+                u = glm::cross(n, std::abs(n.x) < .8 ? glm::dvec3(1, 0, 0) : glm::dvec3(0, 1, 0));
+            u = glm::normalize(u);
+            mesh.vertices.push_back({positions[i], glm::vec3(n), uvs.empty() ? glm::vec2(0) : uvs[i],
+                                     glm::vec4(glm::vec3(u), glm::dot(glm::cross(n, u), sum.v) < 0 ? -1.f : 1.f), colours.empty() ? glm::vec4(1) : colours[i]});
+        }
+        mesh.indices.assign(indices.begin(), indices.end()); // Without any, the builder counts up.
+        return mesh;
     }
     // Sizes in metres. n is a count of segments, or 0 for the default.
     double createShape(const std::string& shape, const std::string& name, float a, float b, float c, unsigned n) {
