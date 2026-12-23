@@ -66,32 +66,42 @@ using Sides = std::array<Prepared, 2>;
 // One camera program in versions that leave out what a frame does not use. The whole program is
 // prepared at once. The browser compiles another version in the background when a frame first
 // asks for it. Until it is ready the whole program draws, with the same picture. With `wait` the
-// version is compiled on the spot instead, see Config::repeatable.
+// version is compiled on the spot instead, see Config::repeatable. A version has a one-sided and a
+// two-sided program. Each is made when a frame first draws such a surface, so a material that
+// changes in play gets its own.
 class Versions {
   public:
-    // `drawn` holds the sides that have lean versions. The whole program draws the other one.
-    Versions(std::function<Sides(unsigned)> create, std::array<bool, 2> drawn, bool wait)
-        : make(std::move(create)), drawn(drawn), wait(wait) {
-        made[ALL] = make(ALL);
+    using Drawn = std::array<bool, 2>; // One-sided and two-sided.
+    Versions(std::function<Sides(unsigned, Drawn)> create, bool wait) : make(std::move(create)), wait(wait) {
+        made[ALL] = {make(ALL, {true, true}), {true, true}};
     }
-    const Sides& whole() const { return *made[ALL]; }
-    const Sides& pick(unsigned parts) {
+    const Sides& whole() const { return made[ALL].sides; }
+    // `drawn` holds the sides of the surfaces that this program is about to draw.
+    const Sides& pick(unsigned parts, Drawn drawn) {
         auto& version = made.at(parts);
-        if (!version) {
-            version = make(parts);
+        if (!version.sides[0]) // Until a side is made, the whole program stands in for it.
+            version.sides = whole();
+        const Drawn missing{drawn[0] && !version.made[0], drawn[1] && !version.made[1]};
+        if (missing[0] || missing[1]) {
+            auto added = make(parts, missing);
             for (unsigned side = 0; side < 2; ++side)
-                if (!drawn[side])
-                    (*version)[side] = whole()[side];
+                if (missing[side]) {
+                    version.sides[side] = std::move(added[side]);
+                    version.made[side] = true;
+                }
         }
-        const auto ready = [&](unsigned side) { return !drawn[side] || (*version)[side].ready(); };
-        return wait || (ready(0) && ready(1)) ? *version : whole();
+        const auto ready = [&](unsigned side) { return !drawn[side] || version.sides[side].ready(); };
+        return wait || (ready(0) && ready(1)) ? version.sides : whole();
     }
 
   private:
     static constexpr unsigned ALL = 255; // detail::PART_ALL.
-    std::function<Sides(unsigned)> make;
-    std::array<std::optional<Sides>, ALL + 1> made;
-    std::array<bool, 2> drawn;
+    std::function<Sides(unsigned, Drawn)> make;
+    struct Version {
+        Sides sides;
+        Drawn made{};
+    };
+    std::array<Version, ALL + 1> made;
     bool wait;
 };
 using render::MaterialMaps;
