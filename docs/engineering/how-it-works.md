@@ -441,7 +441,7 @@ A web page must not be able to hang the GPU. Chromium therefore adds a 64-bit co
 
 A loop up to a value from a buffer keeps its countdown as a `for` too, and so does a loop over the bits of a word. Fixed limits for those gained nothing in the camera program.
 
-A `for` with a `continue` can still be slow. The temporal resolve looks at nine neighbours of every pixel, and one `continue` in that loop cost over a quarter of the pass on an Apple GPU. That loop is written without one. [Measurements](../progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
+A `for` with a `continue` can still be slow. The temporal resolve looks at nine neighbours of every pixel, and one `continue` in that loop cost over a quarter of the pass on an Apple GPU. In the browser that loop is written without one. Direct3D 12 keeps the `continue`, because [an RTX 4090 is slower without it](../progress.md#keep-the-resolves-old-loop-on-direct3d-12). [Measurements](../progress.md#rebuild-fine-detail-with-less-work-in-the-browser).
 
 The form of a loop changes how a GPU compiler rounds the numbers around it, and WGSL has no `precise`. Where a tiny difference decides something, as in the depth test of the plain sun map, the browser's program compares whole numbers. [Measurements](../progress.md#write-loops-a-browser-can-see-the-end-of).
 

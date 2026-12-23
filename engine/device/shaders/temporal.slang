@@ -122,8 +122,14 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
             // The plane forbids reuse of its own reflection, not a
             // neighbour's foreground surface in front of it.
             mirrored=max(mirrored,s.z==-2. ? s.w : 0.);
-            // Written without `continue`, which cost over a quarter of this pass on an Apple GPU in the browser.
-            if(s.z!=-2. || mv.z<=0. || before(s.w,mv.w)) {
+            // One test in two forms. In the browser `continue` cost over a quarter of this pass on an Apple
+            // GPU. On Direct3D 12 the form without it costs an RTX 4090 11 to 40% more.
+#ifdef WEB
+            if(s.z!=-2. || mv.z<=0. || before(s.w,mv.w))
+#else
+            if(s.z==-2. && mv.z>0. && !before(s.w,mv.w)) continue;
+#endif
+            {
                 mixed=mixed || s.z<=0;
                 seen|=s.z<=0 && s.z!=-2. ? 2u : 0u;
                 spread=max(spread,length((s.xy-mv.xy)*size));
