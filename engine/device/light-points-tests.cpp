@@ -23,7 +23,7 @@ void roundTrip(const char* name, glm::mat4 projection, bool reverse) {
             projection[c][2] = projection[c][3] - projection[c][2];
     const glm::vec3 eye(12, 3, -7), target(9, 1, 4);
     const glm::mat4 vp = projection * glm::lookAtRH(eye, target, glm::vec3(0, 1, 0));
-    const auto points = pointFrame(vp, eye, 1919, 1079, reverse, 7, 11, {.enabled = true, .radius = .75f});
+    const auto points = pointFrame(vp, eye, 1919, 1079, reverse, 7, 11, {.enabled = true, .radius = .75f}, 13);
     const auto& f = points.view;
     const bool parallel = projection[2][3] == 0;
     expect((f.forward.w > 0) == parallel, std::string(name) + " knows its projection");
@@ -36,7 +36,7 @@ void roundTrip(const char* name, glm::mat4 projection, bool reverse) {
         const float axial = glm::dot(p - eye, glm::vec3(f.forward)), key = ndc.z * f.depth.x + f.depth.y;
         expect(std::abs((parallel ? key : 1 / key) - axial) < .002f * axial, std::string(name) + " finds the axial depth");
     }
-    expect(points.layout == glm::uvec4(11, 480, 270, 0) && f.depth.w == 7, std::string(name) + " covers the last pixels");
+    expect(points.layout == glm::uvec4(11, 480, 270, 13) && f.depth.w == 7, std::string(name) + " covers the last pixels");
     expect(f.right.w == .75f && f.control.x == 6 && f.control.y == 10, std::string(name) + " searches as its tier says");
 }
 } // namespace

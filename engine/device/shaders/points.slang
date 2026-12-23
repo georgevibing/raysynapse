@@ -4,7 +4,8 @@
 // A point is twelve words: 0 its key (the inverse axial depth, or the axial depth of a parallel view,
 // 0 for none), 1 its normal, place in the block and unsmoothed openness, 2 to 9 light as in a probe,
 // 10 the share of that light that does not come straight from emitters and the openness, both as
-// halves, 11 the hue of the emitters.
+// halves, 11 the hue of the emitters and the share of their light that bodies leave, a byte each and
+// as square roots, which keep dark values fine.
 static const uint pointStride=12u;
 static const float pointReach=.03; // Metres off a point's plane that make another surface.
 

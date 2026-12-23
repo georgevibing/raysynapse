@@ -2346,7 +2346,7 @@ struct Pipeline::Impl {
                                *localData.Get(),
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, diffuseBegin / 4,
-                                                  unsigned(pointsBegin / 4), occlude),
+                                                  unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                atPoints);
             // Every table must lie in the heap that is set.
             list.SetDescriptorHeaps(1, heaps);

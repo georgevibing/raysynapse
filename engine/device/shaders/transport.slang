@@ -698,12 +698,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     FieldLight field;
     field.bounce=0.;
     field.sky=1.;
-    [branch] if(useField) {
 #ifdef WEB
-        bool search=holds(PART_PROBES);
+    bool search=holds(PART_PROBES);
 #else
-        bool search=command.points==0;
+    bool search=command.points==0;
 #endif
+    [branch] if(useField) {
         [branch] if(search) field=fieldLight(uint(-frame.bounce.w),i.position,s.n,v);
         else field=fieldPoints(uint(-frame.bounce.w),pointView,s.n);
     }
@@ -911,7 +911,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float whole=dot(diffuse,grey);
         if(!split) lampless=whole-frame.bounce.x*s.ao*(dot(field.bounce,grey)-field.rest);
         float3 lamp=min(diffuse,field.lamp*(clamp(whole-lampless,0.,whole)/max(dot(field.lamp,grey),1.e-9)));
-        float3 lit=(diffuse-lamp)*body+lamp*min(screen,shadePanels(uint(-frame.bounce.w),i.position,unit(i.normal)*(front?1:-1)));
+        float panels=field.panels;
+        [branch] if(panels<0.) panels=shadePanels(uint(-frame.bounce.w),i.position,unit(i.normal)*(front?1:-1));
+        float3 lit=(diffuse-lamp)*body+lamp*min(screen,panels);
         field.bounce*=dot(lit,grey)/max(whole,1.e-9);
         diffuse=lit;
 #ifdef BAKED_LIGHT

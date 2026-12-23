@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Work out the shadow from glowing surfaces at light points
+
+23 December 2026 · rendering P4.1, row 4 · `Pipeline::setBodyShade` with probes · MacBook Air M5, Chromium WebGPU · RTX 4090, Windows D3D12, pictures only
+
+**Outcome.** [The soft shadow of a character](#give-characters-a-shadow-from-glowing-surfaces) in the light of a glowing panel costs a MacBook Air 0.4 ms in the light room in place of 3.9, and looks the same.
+
+**Cause.** Every pixel near a body asked up to four emitters and every limb. On the RTX 4090 that took 0.24 ms. On the M5 the camera pass went from 2.7 to 6.7 ms.
+
+**Change.** Each [light point](engineering/how-it-works.md#probes) works out the open share once and keeps it beside the colour of the lamps, in the same twelve words. The camera mixes it like the rest. Where the points around a pixel differ by more than 0.06, that pixel still works it out itself.
+
+**Cost.** Whole frame on the GPU at Medium, 2027 × 1023, median of three rounds with the builds taking turns. Without a character and with a block that slides, all three take the same.
+
+| | Even shade only | Every pixel | Light points |
+|---|---:|---:|---:|
+| Light room, one robot | 4.26 ms | 8.19 ms | 4.69 ms |
+| District, probes and lamp, walk | 11.72 ms | 14.23 ms | 12.19 ms |
+| District, turn | 11.19 ms | 11.61 ms | 11.46 ms |
+| District, 120 more robots | 17.82 ms | 23.75 ms | 20.05 ms |
+
+**Picture.** At 1920 × 1080 at most 0.006% of the pixels differ from the shadow at every pixel by more than 4 of 255, in four frames of the light room and three of District. All 126 readings of `kit-check --shade` hold. The other modes draw the same frames as before, and `--indirect` differs no more than two runs of one build.
+
+**On Direct3D 12.** `--shade` and `--indirect` pass on the RTX 4090. In `--shade` 30 frames are the same to the last bit, and the four with a panel differ by at most 0.3% of the mean light. In `--indirect` no probe frame differs by more than 1.3% of the mean. With traced contact about 0.003% of the pixels differ by more than 2%, the largest by 18%. One build was not run twice there to see how much of that is its own noise. The cost was not timed.
+
+**Left over.** In the light room at 1280 × 720 on Direct3D 12, 13 pixels differ by more than 4 of 255. One pixel between a wheel and the floor differs by 75. It seems to find no light point on its own surface.
+
+**Tried first.** Light points alone took 4.45 ms, and 19.6 in the crowd. At 960 × 540 the shadow at the feet turned into blocks, up to 94% off in single pixels. Now the largest difference there is 7%. The check did not see the blocks, because it reads places farther from the feet.
+
 ## Drop the indents from browser shaders
 
 23 December 2026 · adoption P1.1 · every browser player · RTX 4090, Chromium
@@ -119,7 +146,7 @@ Six of the nine runs of the Choir came straight after each other. One more run e
 | Probes | 0.29 | 0.39 | 0.63 |
 | Probes and traced contact | 1.26 | 1.37 | 1.61 |
 
-About 0.06 ms of the increase looks the panel up and 0.17 ms goes through the capsules. The MacBook Air was not timed.
+About 0.06 ms of the increase looks the panel up and 0.17 ms goes through the capsules. [The MacBook Air](#work-out-the-shadow-from-glowing-surfaces-at-light-points) paid 3.9 ms, which the entry above brings down to 0.4.
 
 **Known limits.** Emitters behind a wall count as if they were visible, so near a bright room a shadow is a little lighter. Right under a round body the core is up to 0.01 brighter than the traced one.
 

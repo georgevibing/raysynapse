@@ -15,7 +15,7 @@ struct OcclusionFrame {
     float4 depth;       // Key of a depth value: x * depth + y. Clear depth (z).
     float4 eye;         // The eye in the world.
 #ifdef LIGHT_POINTS
-    uint4 layout;       // First word of the points, blocks across and down.
+    uint4 layout;       // First word of the points, blocks across and down, first word of the body shade or 0.
 #endif
 };
 [[vk::binding(0,0)]] ConstantBuffer<OcclusionFrame> occlusion : register(b0);

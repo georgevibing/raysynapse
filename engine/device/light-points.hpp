@@ -41,20 +41,21 @@ constexpr OcclusionTier pointTier(OcclusionQuality quality) {
 // Constants of shaders/light-points.slang, one block per view and frame.
 struct alignas(16) PointFrame {
     OcclusionFrame view; // The grid that holds the probes in depth.w. No history.
-    glm::uvec4 layout;   // First word of the points, blocks across and down.
+    glm::uvec4 layout;   // First word of the points, blocks across and down, first word of the body shade or 0.
 };
 static_assert(sizeof(PointFrame) == 208);
 
 // viewProjection is the jittered matrix the depth was drawn with, reversed or not.
 inline PointFrame pointFrame(const glm::mat4& viewProjection, glm::vec3 eye, unsigned width, unsigned height,
-                             bool reverse, unsigned grid, unsigned first, const AmbientOcclusion& occlusion = {}) {
+                             bool reverse, unsigned grid, unsigned first, const AmbientOcclusion& occlusion = {},
+                             unsigned bodies = 0) {
     PointFrame f{occlusionFrame(viewProjection, eye, {}, width, height, occlusion, false, false, 0, reverse), {}};
     const auto tier = pointTier(occlusion.quality);
     f.view.control.x = float(tier.slices);
     f.view.control.y = float(tier.steps);
     f.view.depth.w = float(grid);
     const auto blocks = pointLayout(width, height);
-    f.layout = {first, blocks.across, blocks.down, 0};
+    f.layout = {first, blocks.across, blocks.down, bodies};
     return f;
 }
 // Constants::occlusion for a view whose points hold the occlusion. Floats keep both words exactly.
