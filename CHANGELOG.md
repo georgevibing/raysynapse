@@ -4,6 +4,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.6...HEAD)
 
+### Fixed
+
+- The image history survives a changing `Effects::environmentScale` when `Effects::continuousLighting` is on. [Day and night](docs/recipes/day-and-night.md) restarted it on every frame.
+- A game starts when none of its quality rows uses sun cascades.
+
 ## [0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · 2026-12-22
 
 This is a developer prerelease. See the [changes since alpha 5](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.5...v0.1.0-alpha.6).

@@ -48,7 +48,7 @@ engine::gpu::Pipeline pipeline(scene, config, q);
 
 The panorama is twice as wide as it is high and covers every direction. The top row is straight up. The middle of the picture is +X, and +Z is three quarters of the way across. `turnPanorama` moves what stood at +X towards +Z.
 
-Colours are linear and use the same units as your lights. A `.hdr` file holds them as they are. `Effects::environmentScale` dims the picture together with its light and reflections, for example as night falls.
+Colours are linear and use the same units as your lights. A `.hdr` file holds them as they are. `Effects::environmentScale` dims the picture together with its light and reflections, for example as night falls. Set `Effects::continuousLighting` while it changes, or every frame restarts the image history.
 
 ### Add a sun
 

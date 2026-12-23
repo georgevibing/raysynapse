@@ -327,6 +327,15 @@ struct Check {
                 if (pipeline->rasterProfile() != next)
                     throw std::runtime_error("Wrong raster profile after switch");
             }
+            if (!q.shadowPages && !q.sunCascades && k == 1) {
+                // A quality row may name a page size although no row casts a sun shadow from pages.
+                pipeline->selectRaster(pipeline->rasterProfile(), 0, 0, 512);
+                try {
+                    pipeline->selectRaster(pipeline->rasterProfile(), 0, 0, 300);
+                    throw std::runtime_error("A page side of 300 was accepted");
+                } catch (const std::invalid_argument&) {
+                }
+            }
             if (q.lobes && pair.has(cascades) && (k == 4 || k == 6)) {
                 pane.lobes.specularMap = k == 4 ? scalar : -1;
                 (void)pipeline->edit({});

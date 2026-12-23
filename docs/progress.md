@@ -27,6 +27,16 @@ The whole frame varies more between rounds than the starter gains.
 
 **Limits.** Measured on one Apple GPU. Direct3D 12 keeps the whole program and was not run here.
 
+## Dim the sky without losing the history
+
+23 December 2026 · Rendering P1.3 · RTX 4090, Direct3D 12 with the debug layer
+
+**The history restarted on every frame of a sunset.** `Effects::continuousLighting` promises that light changes smoothly. The check behind it covered `Lighting` and the light list and left out `Effects::environmentScale`, which the [day and night recipe](recipes/day-and-night.md) changes each frame. Fine detail was never rebuilt while the sun moved. The scale now follows the same promise. Without `continuousLighting` a change still restarts the history.
+
+**A game without sun cascades did not start.** The starter names a page size in every quality row. `Pipeline::selectRaster` refused it when no row reserved shadow pages. It now ignores the size there and still refuses one that no page can have.
+
+The device unit tests cover the first. `kit-check --options` asks for a page size on Pipelines without pages and passes. Its 106 pictures and the 3,231 of the base mode match the release, apart from one step in a probe frame that varies between runs. The browser was not run. Both changes are in shared code.
+
 ## Release alpha 6
 
 23 December 2026 · Adoption P0.1 · [v0.1.0-alpha.6](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.6) · [Release checklist](releases.md#maintain-a-release)

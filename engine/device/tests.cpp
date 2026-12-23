@@ -1609,6 +1609,14 @@ void finish() {
     dimmer.reflections = .5f;
     require(!dimmer.sharesHistory(base) && dimmer.sharesHistory(base, true) && !layers.sharesHistory(base, true),
             "Reflection strength keeps colour history only when screen reflections are reserved");
+    auto dusk = base, night = base;
+    dusk.environmentScale = .5f;
+    require(!dusk.sharesHistory(base), "A jump of the environment must restart colour history");
+    dusk.continuousLighting = true;
+    require(!dusk.sharesHistory(base), "Declaring continuous light restarts colour history once");
+    night.environmentScale = .4f;
+    night.continuousLighting = true;
+    require(night.sharesHistory(dusk), "A smoothly dimmed environment keeps colour history");
 
     // A sun map that follows a walking player moves its footprint every frame. History must survive.
     auto walked = base;

@@ -365,7 +365,8 @@ struct Effects {
     bool shadows = true;       // Enable sun shadow casting.
     unsigned samples = 16;     // Sampling count for indirect/shadow integration.
     InferredFlag packedMotion{}; // Decode previous position and RGB8 in a suffix of the dynamic draws.
-    float environmentScale = 1; // Multiplier for Quality::environment sky/IBL radiance.
+    // Multiplier for Quality::environment sky/IBL radiance. Set continuousLighting while it changes.
+    float environmentScale = 1;
     Measurement measurement = Measurement::none;
     unsigned channel = 0;
     bool traceLocalShadows = false; // Automatic tracing uses shadow pages when queries are unavailable.
@@ -441,6 +442,8 @@ struct Effects {
         previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
+        if (continuousLighting && previous.continuousLighting)
+            previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
         if (reflectionsReserved)
             previous.reflections = reflections;
         return *this == previous;

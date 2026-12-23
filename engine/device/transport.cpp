@@ -439,8 +439,9 @@ void Pipeline::selectRaster(RasterProfile profile, unsigned cascades, float dist
     if (cascades > pageCount || cascades > 4 || !std::isfinite(distance) ||
         (cascades ? distance <= 0 : distance != 0))
         throw std::invalid_argument("Pipeline::selectRaster needs enough Quality::shadowPages for 1..4 cascades and positive metres, or both zero");
-    const auto side = pageSide ? pageSide : reservedPageSize;
-    if (side > reservedPageSize || (side && !render::shadows::capacity(side)))
+    // Without reserved pages there is nothing to size, so a level that casts no sun may name any size.
+    const auto side = pageSide && pageCount ? pageSide : reservedPageSize;
+    if (side > reservedPageSize || (pageSide && !render::shadows::capacity(pageSide)))
         throw std::invalid_argument("Pipeline::selectRaster needs a supported pageSide within Quality::pageSize. Use zero for the reserved size");
     if (shadowSet) {
         setSunCascades(cascades, distance);
