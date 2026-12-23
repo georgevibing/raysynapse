@@ -151,11 +151,16 @@ struct Pipeline::Impl final : MapScene {
         struct Surface {
             Sides opaque, blended;
             std::optional<Versions> lean; // opaque without what a frame does not use.
+            // For a host surface shader that never discards: depth alone, and the shading after it.
+            // Draws with an alpha cutoff do not use them.
+            std::optional<Sides> depth;
+            std::optional<Versions> front;
         };
         std::vector<Surface> surfaces;
     };
     Camera camera;
     bool reconstruction = false; // Quality::temporalScale prepared the programs.
+    bool repeatable = false;     // Config::repeatable. Compile on the spot where a frame would otherwise draw another way.
     ViewProfile profile;
     // A view without a history binds these to the reconstruction layout. The stock path reads neither.
     std::array<wgpu::Buffer, 2> noDetail;
@@ -610,8 +615,27 @@ struct Pipeline::Impl final : MapScene {
         reverse = quality.reversedDepth;
         program.reversed = reverse;
         // The program borrows its parts, so each version keeps its own.
-        const auto versions = [&](const Program& of) {
-            return Versions([this, layout = of.layout, vertex = of.vertex, pixel = of.fragment, samples = of.samples,
+        // The draws of the scene say which programs the first frame can need. The others compile afterwards.
+        // A triangle with its corners in one point shows nothing. A stage holds such draws for later
+        // models. A scene with no other draws says nothing about what will come, so every program counts.
+        const auto shows = [&](const render::Draw& draw) {
+            const auto corner = [&](unsigned i) { return scene.vertices[scene.indices[draw.firstIndex + i]].position; };
+            return draw.indexCount != 3 || corner(0) != corner(1) || corner(0) != corner(2);
+        };
+        const bool known = std::ranges::any_of(scene.draws, shows);
+        // Reflections also draw blended surfaces with the opaque program. See `capture` in the frame.
+        const auto used = [&](int shader, bool blend, bool captured = false) {
+            Counted sides{!known, !known};
+            for (const auto& draw : scene.draws)
+                if (const auto& m = scene.materials[draw.material]; shows(draw) && std::max(m.shader, -1) == shader && (m.blend == blend || captured))
+                    sides[m.doubleSided] = true;
+            return sides;
+        };
+        // A program with the same shaders waits for this one, so that the browser compiles them once.
+        const auto lead = [](const Sides& sides, Counted counted) { return &sides[counted[0] ? 0 : 1]; };
+        // `drawn` holds the sides that the scene draws. Only those get lean versions.
+        const auto versions = [&](const Program& of, Counted drawn, Counted counted, const Prepared* after = nullptr) {
+            return Versions([this, counted, after, drawn, layout = of.layout, vertex = of.vertex, pixel = of.fragment, samples = of.samples,
                              reversed = of.reversed, afterDepth = of.afterDepth, baked = of.bakedLight](unsigned parts) {
                 static constexpr std::array colours{HDR, HDR};
                 Program version{layout, vertex, pixel, colours, "vsScene", "psScene"};
@@ -619,11 +643,11 @@ struct Pipeline::Impl final : MapScene {
                 version.reversed = reversed;
                 version.afterDepth = afterDepth;
                 version.bakedLight = baked;
-                if (parts == detail::PART_ALL)
-                    return pipelines(version);
+                if (parts == detail::PART_ALL) // Asked for by the constructor alone, so `after` is alive.
+                    return pipelines(version, false, counted, after);
                 version.parts = parts;
-                return spare(version);
-            }, cfg.repeatable);
+                return spare(version, drawn);
+            }, drawn, cfg.repeatable);
         };
         const auto prepare = [&](auto create) {
             create(camera);
@@ -634,7 +658,7 @@ struct Pipeline::Impl final : MapScene {
             auto opaque = program;
             opaque.samples = view.samples;
             if (quality.photometric)
-                view.solids = view.lean.emplace(versions(opaque)).whole();
+                view.solids = view.lean.emplace(versions(opaque, used(-1, false), used(-1, false, quality.screenReflections))).whole();
             else
                 view.solids = pipelines(opaque);
         });
@@ -646,11 +670,13 @@ struct Pipeline::Impl final : MapScene {
         gpu.GetAdapterInfo(&info);
         const std::string_view vendor(info.vendor);
         tiled = vendor == "apple";
+        repeatable = cfg.repeatable;
+        wgpu::ShaderModule depthPixel;
         if (quality.photometric && !quality.differentialMotion && (vendor == "apple" || vendor == "nvidia")) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
-            const auto depthPixel = gpu.CreateShaderModule(&desc);
+            depthPixel = gpu.CreateShaderModule(&desc);
             // The alpha test of readSurface in mesh.slang, on the scene program's bindings and
             // interpolants. Multiply in the same order, so that both cut exactly the same pixels.
             wgpu::ShaderSourceWGSL holes;
@@ -683,7 +709,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 auto after = program;
                 after.samples = view.samples;
                 after.afterDepth = true;
-                view.front.emplace(versions(after));
+                const auto counted = used(-1, false);
+                view.front.emplace(versions(after, counted, counted, lead(view.solids, counted)));
             });
         }
         if (widths) {
@@ -734,10 +761,11 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         prepare([&](Camera& view) {
             auto transparent = program;
             transparent.samples = view.samples;
-            view.blends = pipelines(transparent, true);
+            const auto counted = used(-1, true);
+            view.blends = pipelines(transparent, true, counted);
             if (quality.photometric && !quality.separateCoverage) {
                 transparent.invalidateMotion = true;
-                view.emitters = pipelines(transparent, true);
+                view.emitters = pipelines(transparent, true, counted, lead(view.blends, counted));
             }
         });
         for (const auto& name : quality.shaders) {
@@ -779,9 +807,25 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 auto& states = view.surfaces.emplace_back();
                 auto material = colour;
                 material.samples = view.samples;
-                states.opaque = states.lean.emplace(versions(material)).whole();
+                const int index = int(view.surfaces.size()) - 1;
+                states.opaque = states.lean.emplace(versions(material, used(index, false), used(index, false, quality.screenReflections))).whole();
+                // Both passes must reach exactly the same depth. For a host vertex function that has not been
+                // tested on an Apple GPU, so such a surface draws once there.
+                const bool sameDepth = !tiled || !moves;
+                if (depthPixel && !terrain && sameDepth && detail::neverDiscards(cfg.shaderDirectory, name)) {
+                    // The same vertex program as the shading, so that both reach the same depth.
+                    Program first{shaders, colour.vertex, depthPixel, outputs, "vsScene", "psDepth"};
+                    first.bakedLight = bakedLight;
+                    first.samples = view.samples;
+                    first.reversed = reverse;
+                    first.depthFirst = true;
+                    states.depth = pipelines(first, false, {false, false});
+                    auto after = material;
+                    after.afterDepth = true;
+                    states.front.emplace(versions(after, used(index, false), {false, false}));
+                }
                 material.emitterPass = true; // Host shaders are always photometric.
-                states.blended = pipelines(material, true);
+                states.blended = pipelines(material, true, used(index, true));
             });
             if (quality.layerInspection) {
                 auto count = colour;
@@ -1979,12 +2023,21 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                  const bool depthFirst = camera.depth && !inspect && !effects.jointFiltering &&
                                          (tiled || detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
                                                                      packet.temporal.width, packet.temporal.height, 2));
+                 // Until both programs are ready the surface draws once, with the same picture.
+                 const auto hostFirst = [&](int shader) {
+                     const auto ready = [](const Sides& sides) { return sides[0].ready() && sides[1].ready(); };
+                     const auto& host = camera.surfaces[size_t(shader)];
+                     return depthFirst && host.depth && (repeatable || (ready(*host.depth) && ready(host.front->whole())));
+                 };
                  const Sides* const front = depthFirst ? &camera.front->pick(parts) : nullptr;
                  if (depthFirst)
                      detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
-                         if (shader >= 0) // May cut holes. The depth in front of it still hides it.
+                         // A host surface that may cut holes draws once. The depth in front still hides it.
+                         const auto* const host = shader >= 0 ? &camera.surfaces[size_t(shader)] : nullptr;
+                         if (host && !hostFirst(shader))
                              return;
-                         const Sides *cut = camera.holes && !cutouts ? &*camera.holes : nullptr, *first = &*camera.depth;
+                         const Sides *cut = camera.holes && !cutouts && !host ? &*camera.holes : nullptr,
+                                     *first = host ? &*host->depth : &*camera.depth;
                          detail::drawOpaque(run, packet.instances, cut, std::optional<const Sides*>{},
                                             [&](auto ids, const Sides* states) {
                                                 if (states)
@@ -2002,6 +2055,11 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                              detail::holdTransmissive(run, scene, held, [&](auto ids) {
                                  draw(cmds, ids, chosen, nullptr, opaqueStats, true);
                              });
+                         else if (hostFirst(shader))
+                             detail::drawOpaque(
+                                 run, packet.instances, chosen, std::optional<Sides>{},
+                                 [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
+                                 nullptr, &camera.surfaces[index].front->pick(parts));
                          else
                              layered(cmds, run, shader, [&](auto part) { draw(cmds, part, chosen, nullptr, opaqueStats, shader == lobeProgram); });
                          return;

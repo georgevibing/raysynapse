@@ -6,6 +6,7 @@
 #include "../../render/frame.hpp"
 #include <webgpu/webgpu_cpp.h>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::webgpu {
 constexpr auto HDR = wgpu::TextureFormat::RGBA16Float;
@@ -54,6 +56,8 @@ class Prepared {
     struct State {
         wgpu::RenderPipeline pipeline;
         std::function<wgpu::RenderPipeline()> now;
+        std::vector<std::function<void()>> then; // Programs that wait for this one: its twin, or the next version.
+        bool done = false;                       // The browser answered.
     };
     std::shared_ptr<State> state;
 };
@@ -65,21 +69,29 @@ using Sides = std::array<Prepared, 2>;
 // version is compiled on the spot instead, see Config::repeatable.
 class Versions {
   public:
-    Versions(std::function<Sides(unsigned)> create, bool wait) : make(std::move(create)), wait(wait) {
+    // `drawn` holds the sides that have lean versions. The whole program draws the other one.
+    Versions(std::function<Sides(unsigned)> create, std::array<bool, 2> drawn, bool wait)
+        : make(std::move(create)), drawn(drawn), wait(wait) {
         made[ALL] = make(ALL);
     }
     const Sides& whole() const { return *made[ALL]; }
     const Sides& pick(unsigned parts) {
         auto& version = made.at(parts);
-        if (!version)
+        if (!version) {
             version = make(parts);
-        return wait || ((*version)[0].ready() && (*version)[1].ready()) ? *version : whole();
+            for (unsigned side = 0; side < 2; ++side)
+                if (!drawn[side])
+                    (*version)[side] = whole()[side];
+        }
+        const auto ready = [&](unsigned side) { return !drawn[side] || (*version)[side].ready(); };
+        return wait || (ready(0) && ready(1)) ? *version : whole();
     }
 
   private:
     static constexpr unsigned ALL = 255; // detail::PART_ALL.
     std::function<Sides(unsigned)> make;
     std::array<std::optional<Sides>, ALL + 1> made;
+    std::array<bool, 2> drawn;
     bool wait;
 };
 using render::MaterialMaps;
@@ -209,10 +221,14 @@ class ScenePass {
                           std::initializer_list<wgpu::BindGroupEntry> entries) const;
 
     wgpu::ShaderModule shader(const std::filesystem::path& directory, const char* name) const;
-    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false, bool counted = true) const;
-    Sides pipelines(const Program& program, bool blend = false) const;
-    // Another version of a program that can already draw. compiling() leaves it out.
-    Sides spare(const Program& program) const;
+    // `after` starts the compiler only when that program is ready. The browser then finds the shared
+    // shader in its cache. Without `counted` it starts when nothing that counts is on its way, one at a time.
+    Prepared pipeline(const Program& program, bool blend = false, bool bothSides = false, bool lines = false, bool counted = true,
+                      const Prepared* after = nullptr) const;
+    using Counted = std::array<bool, 2>; // One-sided and two-sided.
+    Sides pipelines(const Program& program, bool blend = false, Counted counted = {true, true}, const Prepared* after = nullptr) const;
+    // Another version of a program that can already draw, for the given sides. compiling() leaves it out.
+    Sides spare(const Program& program, std::array<bool, 2> sides) const;
 
     // An array is a list of compatible source texture IDs. The first ID
     // receives the array view. Other IDs in that list have no standalone view.
@@ -243,6 +259,20 @@ class ScenePass {
 
   private:
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
+    // Programs that wait until nothing counted is on its way. One of them compiles at a time.
+    struct Idle {
+        std::deque<std::function<void()>> waiting;
+        bool busy = false;
+        void next() {
+            if (busy || waiting.empty())
+                return;
+            busy = true;
+            const auto start = std::move(waiting.front());
+            waiting.pop_front();
+            start();
+        }
+    };
+    std::shared_ptr<Idle> idle = std::make_shared<Idle>();
     std::span<const uint32_t> triangles;
     size_t uniformSize, instanceCapacity, spareInstances, vertexCount = 0;
     uint64_t vertexCapacity = 0, indexCapacity = 0, bakedCapacity = 0; // bytes

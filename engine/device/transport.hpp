@@ -128,6 +128,11 @@ inline constexpr size_t maxShaders = 16;
 inline std::string materialVertexProgram(const std::string& name, const char* pass) {
     return "material-" + name + "-" + pass + "-vs";
 }
+// engine_stage_material leaves this file in a browser build beside a surface shader that never
+// discards by itself. Only its draws with an alpha cutoff can then have holes.
+inline bool neverDiscards(const std::filesystem::path& directory, const std::string& name) {
+    return std::filesystem::exists(directory / ("material-" + name + "-solid.txt"));
+}
 inline bool movesVertices(const std::filesystem::path& directory, const std::string& name) {
 #ifdef __EMSCRIPTEN__
     return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".wgsl"));

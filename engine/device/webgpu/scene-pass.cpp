@@ -273,40 +273,72 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
 } // namespace
 
 Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
-                             bool counted) const {
+                             bool counted, const Prepared* after) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
-    // The program borrows its parts. Keep them for a pipeline that is asked for before it is ready.
-    result.state->now = [gpu = gpu, most = limits.maxColorAttachments, layout = program.layout, vertex = program.vertex,
-                         fragment = program.fragment, colors = std::vector(program.colors.begin(), program.colors.end()),
-                         vs = std::string(program.vs), ps = std::string(program.ps), program, transparent, bothSides,
-                         lines] {
+    // The program borrows its parts. Keep them, it may start later or be asked for before it is ready.
+    const auto make = [gpu = gpu, most = limits.maxColorAttachments, layout = program.layout, vertex = program.vertex,
+                       fragment = program.fragment, colors = std::vector(program.colors.begin(), program.colors.end()),
+                       vs = std::string(program.vs), ps = std::string(program.ps), fullscreen = program.fullscreen,
+                       bias = program.bias, invalidate = program.invalidateMotion, samples = program.samples,
+                       reversed = program.reversed, mask = program.mask, count = program.countLayers,
+                       emitter = program.emitterPass, thin = program.thin, split = program.splitCoverage,
+                       depthFirst = program.depthFirst, afterDepth = program.afterDepth, parts = program.parts,
+                       baked = program.bakedLight, transparent, bothSides,
+                       lines](std::function<void(RenderPipeline)> later) {
         return build(gpu, most,
-                     {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), program.fullscreen, program.bias,
-                      program.invalidateMotion, program.samples, program.reversed, program.mask, program.countLayers,
-                      program.emitterPass, program.thin, program.splitCoverage, program.depthFirst,
-                      program.afterDepth, program.parts,
-                      program.bakedLight},
-                     transparent, bothSides, lines);
+                     {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidate, samples,
+                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked},
+                     transparent, bothSides, lines, std::move(later));
+    };
+    result.state->now = [make] { return make({}); };
+    // The queue holds this, so it must not hold the queue.
+    const bool waits = !counted && *pending;
+    const auto finish = [pending = pending, idle = std::weak_ptr(idle), counted, waits](const std::shared_ptr<Prepared::State>& state) {
+        if (counted)
+            --*pending;
+        state->done = true;
+        for (auto& next : std::exchange(state->then, {}))
+            next();
+        if (const auto queue = idle.lock()) {
+            if (waits)
+                queue->busy = false;
+            if (!*pending)
+                queue->next();
+        }
+    };
+    const auto start = [make, finish, state = result.state] {
+        if (state->pipeline) // It was needed sooner and made on the spot.
+            return finish(state);
+        make([finish, state](RenderPipeline made) {
+            if (!state->pipeline)
+                state->pipeline = std::move(made);
+            finish(state);
+        });
     };
     if (counted)
         ++*pending;
-    build(gpu, limits.maxColorAttachments, program, transparent, bothSides, lines,
-          [state = result.state, pending = pending, counted](RenderPipeline made) {
-              if (counted)
-                  --*pending;
-              if (!state->pipeline) // Unless it was needed sooner and made on the spot.
-                  state->pipeline = std::move(made);
-          });
+    if (counted && after && !after->state->done)
+        after->state->then.push_back(start);
+    else if (waits)
+        idle->waiting.push_back(start);
+    else
+        start();
     return result;
 }
 
-Sides ScenePass::spare(const Program& program) const {
-    return {pipeline(program, false, false, false, false), pipeline(program, false, true, false, false)};
+Sides ScenePass::spare(const Program& program, std::array<bool, 2> sides) const {
+    Sides made;
+    for (unsigned side = 0; side < 2; ++side)
+        if (sides[side])
+            made[side] = pipeline(program, false, side == 1, false, false);
+    return made;
 }
 
-Sides ScenePass::pipelines(const Program& program, bool blend) const {
-    return {pipeline(program, blend), pipeline(program, blend, true)};
+Sides ScenePass::pipelines(const Program& program, bool blend, Counted counted, const Prepared* after) const {
+    auto one = pipeline(program, blend, false, false, counted[0], after);
+    auto both = pipeline(program, blend, true, false, counted[1], counted[0] ? &one : after);
+    return {std::move(one), std::move(both)};
 }
 
 BindGroupLayoutEntry uniform(unsigned id, ShaderStage stage) {

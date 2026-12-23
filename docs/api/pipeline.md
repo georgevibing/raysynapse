@@ -240,7 +240,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `TextureStats textureStats() const` — Uploaded texture counts, memory bytes and selected compression formats.
 - `render::CompressionSupport compressionSupport() const` — Hardware block-compression support detected on this adapter.
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
-- `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero.
+- `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero. A material that needs one sooner holds the page, so give the scene one draw of each kind that will come: your shader, blended or not, one-sided or not.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer and the peak acceleration payload, excluding driver alignment and shader binaries.

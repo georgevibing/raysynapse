@@ -510,7 +510,10 @@ class Pipeline final {
     // where they are ready when the constructor returns. Drawing while this is not zero is
     // correct, and compiles what the frame needs at that moment, which can hold the page for
     // a second. To avoid that, skip drawing until it is zero. It can rise again after a
-    // quality or shader change that makes new pipelines.
+    // quality or shader change that makes new pipelines. It counts what the draws of the
+    // scene use when the Pipeline is made. The browser compiles the rest afterwards, one at a
+    // time. A material that needs one sooner holds the page, so give the scene one draw of
+    // each kind that will come: your shader, blended or not, one-sided or not.
     [[nodiscard]] unsigned compiling() const noexcept;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;

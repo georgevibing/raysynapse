@@ -2,6 +2,35 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Start sooner and shade only the front of your own surfaces in the browser
+
+23 December 2026 · WebGPU camera pass and program start · RTX 4090, Chromium
+
+**Outcome.** A browser game with its own surface shaders draws faster and starts sooner. The rebuilt Heliopause flight, which is not published yet and has six such shaders, takes less than half the GPU time, and its first picture on a first visit comes after 6 s instead of 12. No call or setting changes.
+
+**Cause.** The browser [draws the front surface only](#shade-only-the-front-surface-in-the-browser) with the stock shader. A game's own shader ran for every hidden surface too, because the Pipeline could not know whether it cuts holes. And each shader got four camera programs at the start, whether the scene used them or not.
+
+**Change.** The build reads the shader, as it already did for Direct3D 12, and tells the player when it never says `discard`. Its solid surfaces then draw their depth first. The Pipeline compiles the programs that the draws of the scene use, and the others one at a time behind the game. [How it works](engineering/how-it-works.md#depth-before-colour-in-the-browser).
+
+**Method.** An unfinished copy of Heliopause at High, 1920 × 1080. The GPU time is the median of 400 frames over all passes, in ms, and the middle one of three rounds. The first visit uses shaders that neither the browser nor the driver has seen.
+
+| | Before | After |
+|---|---|---|
+| Opening view, GPU | 3.20 | 1.45 |
+| At 11 s, GPU | 6.79 | 3.08 |
+| Camera pass at 11 s | 6.13 | 2.46 |
+| First picture on a first visit, s | 11.4, 11.9 | 6.1, 6.2 |
+
+District and the starter have no such surface at work and keep their times: 0.37 and 0.62 ms for District at Medium and High, 1.09 and 1.97 to 2.00 ms for the starter. The compiled Direct3D 12 programs are the same bytes as before.
+
+**No stutter from the programs that wait.** The first version let several of them compile at once, and one frame in the seventh second took 139 to 153 ms. One at a time, the longest frame of the first 30 seconds is 35 to 42 ms, in the first second, and 21 to 28 before. A change from High to Medium after 3 s and to Low after 20 s holds the page for 236 to 278 ms, and 215 to 417 before.
+
+**Pictures.** All 15 modes of `kit-check` in Chrome give the same verdicts as the release. The 3,231 pictures of the default run are identical, and with four samples they are identical to the build before this change. Identical to the release are also those of `--receiver`, `--terrain`, `--lobes`, `--occlusion`, `--reflections`, `--temporal`, `--shade`, `--baked` and `--panes`. `--bloom`, `--exposure` and `--fog` are identical to the build before this change. The pictures of `--indirect` differ from run to run in both builds. Heliopause at five moments is within one step when both builds have drawn the same number of frames.
+
+**Reflections count too.** Screen reflections draw blended surfaces with the opaque program. An early version did not wait for it, and a world with an aurora stood still for 2.9 s before its first picture. The Pipeline counts it now.
+
+**Limits.** A material that needs a waiting program too early holds the page for up to about two seconds. [Keep one model with that shader in the scene](shaders.md#cost) from the start. Shaders that say `discard`, materials with an alpha cutoff, lobes, thin features and terrain layers draw as before. After 45 s of play a later visit still compiles nearly everything again and takes about 5 s, and 5 to 7 before: the programs no draw uses push the others out of the browser's store. An Apple GPU has not run this yet. Shaders that move vertices draw once there until it has.
+
 ## Shade creases with fewer reads
 
 23 December 2026 · Ambient occlusion · RTX 4090, Direct3D 12 and Chromium
