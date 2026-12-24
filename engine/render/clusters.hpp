@@ -83,7 +83,7 @@ struct Set {
 
 inline Cluster cluster(std::span<const std::uint32_t> page, std::uint32_t slot) {
     Cluster out;
-    std::memcpy(&out, page.data() + std::size_t(slot) * (sizeof(Cluster) / 4), sizeof(Cluster));
+    std::memcpy(static_cast<void*>(&out), page.data() + std::size_t(slot) * (sizeof(Cluster) / 4), sizeof(Cluster));
     return out;
 }
 
@@ -194,7 +194,7 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> pick(const Data& mesh, Fits
     std::vector<std::pair<std::uint32_t, std::uint32_t>> out, now{{0, mesh.head.roots}}, next;
     while (!now.empty()) {
         next.clear();
-        for (const auto [first, count] : now)
+        for (const auto& [first, count] : now)
             for (auto i = first; i < first + count; ++i) {
                 const auto& r = mesh.records[i];
                 if (fits(r.sphere, r.error))

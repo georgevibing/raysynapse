@@ -552,7 +552,13 @@ class Lists {
         const auto size = [](const glm::mat4& m) { return float(render::ErrorScale::stretch(m)); };
         const float now = size(instance.world);
         const float before = std::memcmp(&instance.previous, &instance.world, sizeof(glm::mat4)) ? size(instance.previous) : now;
-        const unsigned bits = (glm::determinant(glm::mat3(instance.world)) < 0 ? MIRRORED : 0) | (bothSides ? BOTH_SIDES : 0) | (choice.reach > 0 ? WHOLE : 0);
+        unsigned bits = 0;
+        if (glm::determinant(glm::mat3(instance.world)) < 0)
+            bits |= MIRRORED;
+        if (bothSides)
+            bits |= BOTH_SIDES;
+        if (choice.reach > 0)
+            bits |= WHOLE;
         entries.push_back({{id, choice.mesh, bits, std::bit_cast<unsigned>(choice.reach)},
                            {now / choice.pixels, now / choice.texels, now, before}});
         return entryOf[id];
