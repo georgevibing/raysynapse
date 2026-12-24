@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## See under roofs
+
+24 December 2026 · `Effects::cutaways`, `DrawStyle::cutaway` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540
+
+**Outcome.** A soft hole opens in marked objects where they hide a place from the camera, and moves with that place. No timer runs, so nothing appears or goes at once. Off until a game gives a radius.
+
+**How it was checked.** [`kit-check --marks`](../examples/kit-check/README.md#light-layers-outlines-and-cutaways) draws 108 shots, and both backends pass.
+
+| Test | Result |
+|---|---|
+| 15 holes in a stock, a host-shaded, a pierced, a glossy and a see-through roof. Sun map, shadow pages, four samples, screen reflections, native size and 67% | Each pixel is the roof or what is behind it, within 2 codes. The share in ten rings follows the formula within 0.03, or 0.06 after temporal reconstruction |
+| How far single pixels stray from their share | 0.50 in one frame, as dots must. 0.08 after temporal reconstruction, 0.01 on a pane |
+| The picture outside the hole | No change |
+| The sun's shadow of an open roof, with the map and with pages | The same light as below a whole roof |
+| A radius, a softness or a position out of range | Refused by name |
+
+**One expectation was wrong at first.** The grader mixed roof and floor after the tone curve. Light mixes before it, so temporal pictures and panes read up to 0.07 too low. With the curve taken back every ring fits, and no picture changed.
+
+**In a new game.** The [starter](../examples/starter/README.md) with the edits of [the guide](cutaways.md#turn-it-on) opens a crate of its yard in front of the robot.
+
+**Cost on D3D12.** The scripted views of [Fires](../examples/fires/README.md) at 1920 × 1080 on High with the gas off, the median of 241 frames each, in turns, three times. Other programs used the card, so only the difference says something.
+
+| View | Without | Marked, no hole | With a hole |
+|---|---|---|---|
+| A yard, everything in it marked, a hole of 3 m | 2.82 to 2.85 ms | 2.81 to 2.93 ms | 2.72 to 2.90 ms |
+| Logs close to the camera, a hole over most of them | 2.36 to 2.46 ms | not measured | 2.42 to 2.66 ms |
+
+The fastest rounds differ by less than 0.06 ms, which is within the spread.
+
+**Next check.** Browser times on a quiet card, and a look on an Apple GPU.
+
 ## Turn bounce light on in new games
 
 24 December 2026 · rendering P4.1, row 1 · [Starter](../examples/starter/README.md) · RTX 4090, Direct3D 12 and Chrome WebGPU
@@ -147,7 +178,7 @@ The processor takes 2.3 to 2.8 ms for a frame, as before. The first version took
 
 **Outcome.** A lamp or the sun can light chosen objects and leave the rest alone. A chosen object can carry a line and a tint, also through what stands in front of it. Both are off until a game asks, and a frame without them draws as before.
 
-**How it was checked.** [`kit-check --marks`](../examples/kit-check/README.md#light-layers-and-outlines) draws 57 shots, and both backends pass.
+**How it was checked.** [`kit-check --marks`](../examples/kit-check/README.md#light-layers-outlines-and-cutaways) draws 57 shots, and both backends pass.
 
 | Test | Result |
 |---|---|

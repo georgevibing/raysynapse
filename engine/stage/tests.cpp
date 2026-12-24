@@ -249,18 +249,19 @@ void statics() {
     check(found, "The moved copy is drawn");
 
     // Light layers and outlines belong to a copy. The instance keeps what is not in a layer.
-    check(stage.layers(planks[3], 0x8002) && stage.outline(planks[3], 7), "Choose layers and an outline");
+    check(stage.layers(planks[3], 0x8002) && stage.outline(planks[3], 7) && stage.cutaway(planks[3], true), "Choose layers, an outline and a hole");
     ids = view.frame();
     for (const auto id : ids) {
         const bool chosen = view.instance(id).world[3].x == 100;
-        check(std::abs(view.instance(id).emissive.w) == (chosen ? 32770.f : 1.f), "The layers reach the instance");
+        check(std::abs(view.instance(id).emissive.w) == (chosen ? 65536.f + 32770.f : 1.f), "The layers and the mark for holes reach the instance");
         render::DrawStyle style;
         stage.policy().configure(id, {}, style);
         check(style.outline == (chosen ? 7u : 0u), "The outline reaches the draw");
+        check(style.cutaway == chosen, "The mark for holes reaches the draw");
     }
     check(throws([&] { (void)stage.layers(planks[3], 1u << 16); }) && throws([&] { (void)stage.outline(planks[3], 8); }),
           "Refuse a layer or an outline that does not exist");
-    check(stage.layers(planks[3], 1) && stage.outline(planks[3], 0) && !stage.layers({}, 1) && !stage.outline({}, 1), "Back to the defaults");
+    check(stage.layers(planks[3], 1) && stage.outline(planks[3], 0) && stage.cutaway(planks[3], false) && !stage.cutaway({}, true) && !stage.layers({}, 1) && !stage.outline({}, 1), "Back to the defaults");
     check(stage.move(planks[3], at(-50), stage::Motion::teleport), "Teleport");
     ids = view.frame();
     for (const auto id : ids)

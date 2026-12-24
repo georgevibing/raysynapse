@@ -49,6 +49,7 @@ export interface NativeRenderer {
   glow(object: number, r: number, g: number, b: number): boolean;
   layers(object: number, mask: number): boolean;
   outline(object: number, number: number): boolean;
+  cutaway(object: number, opens: boolean): boolean;
   opacity(object: number, value: number): boolean;
   show(object: number, visible: boolean): boolean;
   showPart(object: number, part: number, visible: boolean): boolean;

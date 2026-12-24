@@ -4,6 +4,7 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "outline.hpp"
+#include "cutaway.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "reflections.hpp"
@@ -445,6 +446,9 @@ struct Effects {
     // Needs Quality::outlineSamples. See docs/outlines.md.
     std::array<Outline, maxOutlines> outlines{};
     float outlineMargin = .05f; // Metres in front of a draw from which something counts as hiding it.
+    // Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that
+    // has to stay in sight. Shadows stay whole. See docs/cutaways.md.
+    std::array<Cutaway, maxCutaways> cutaways{};
     // 1..8 cells per axis. Active draws require grid² × reflecting or emitting
     // rectangles × all rectangles <= 256, including blockers in the last count.
     unsigned indirectGrid = 4;
@@ -488,6 +492,7 @@ struct Effects {
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
         previous.outlines = outlines; // Drawn over the finished picture.
         previous.outlineMargin = outlineMargin;
+        previous.cutaways = cutaways; // They follow somebody who walks. The resolve settles each pixel.
         if (continuousLighting && previous.continuousLighting)
             previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
         if (reflectionsReserved)

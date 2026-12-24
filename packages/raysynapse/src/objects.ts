@@ -25,6 +25,7 @@ export interface SpawnOptions {
   readonly glow?: Vec3;
   readonly layers?: number;
   readonly outline?: number;
+  readonly cutaway?: boolean;
   readonly opacity?: number;
   readonly visible?: boolean;
   /** Clip to start with. */
@@ -151,6 +152,7 @@ export class SceneObject {
   #glow: Vector3Tuple = Object.freeze([0, 0, 0] as const);
   #layers = 1;
   #outline = 0;
+  #cutaway = false;
   #opacity = 1;
   #visible = true;
   #jump = true;
@@ -216,6 +218,13 @@ export class SceneObject {
     if (!(Number.isInteger(value) && value >= 0 && value <= 7)) fail('option', `outline takes a whole number from 0 to 7, not ${String(value)}`);
     this.#owner._inside.native.run('outline', this._id, value);
     this.#outline = value;
+  }
+  /** Opens where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a hero. Its shadow stays whole. */
+  get cutaway(): boolean { return this.#cutaway; }
+  set cutaway(value: boolean) {
+    if (typeof value !== 'boolean') fail('option', `cutaway takes true or false, not ${String(value)}`);
+    this.#owner._inside.native.run('cutaway', this._id, value);
+    this.#cutaway = value;
   }
   /** From 0 to 1. */
   get opacity(): number { return this.#opacity; }

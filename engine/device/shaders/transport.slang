@@ -11,6 +11,7 @@
 #define SURFACE_SAMPLES 1
 #endif
 #include "mesh.slang"
+#include "cutaway.slang"
 #ifdef BAKED_LIGHT
 #if defined(RAY) || defined(INDIRECT_SURFACES) || defined(DIFFUSE_GRID) || defined(JOINT_FILTER)
 #error "Baked light has no variant of this camera program"
@@ -338,6 +339,39 @@ float3 reflectWeight(float3 f0,float rough,float nv) {
 bool parallelProjection() {return all(float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w)==0);}
 float3 cameraZ() {return float3(frame.vp.x.z,frame.vp.y.z,frame.vp.z.z);}
 float rowScale(float3 r) {return max(max(abs(r.x),abs(r.y)),max(abs(r.z),1e-30));}
+// How much of a surface at `p` the holes of Effects::cutaways take, from 0 to 1. The depth-first program
+// of the browser repeats this in WGSL. See scene-pass in webgpu/transport.cpp.
+float cutawayAt(Instance a,float3 p) {
+    float gone=0;
+    [branch] if(holds(PART_CUTAWAYS) && cutsAway(a)) {
+        for(uint k=0;k<4u && frame.cutaways[2*k].w>0;++k) {
+            float4 place=frame.cutaways[2*k],shape=frame.cutaways[2*k+1];
+            float3 to=place.xyz-p;
+            float gap,off;
+            if(parallelProjection()) {
+                float3 along=unit(cameraZ()/rowScale(cameraZ()));
+                gap=dot(to,along);
+                off=length(to-along*gap);
+            } else {
+                float3 sight=place.xyz-frame.eyeTime.xyz;
+                float reach=max(length(sight),1e-3);
+                float3 ray=p-frame.eyeTime.xyz;
+                float at=dot(ray,sight)/reach;
+                gap=reach-at;
+                // The hole is a cone with its tip at the eye, so it looks as wide on whatever it opens.
+                off=length(ray-sight*(at/reach))*reach/max(at,1e-3);
+            }
+            gone=max(gone,cutawayShare(gap,off,place.w,shape.x,shape.y,shape.z));
+        }
+    }
+    return gone;
+}
+// Whether this pixel is one of the gone ones. A program that shades behind its own depth passes a small
+// `lenience`: it must never cut a pixel whose depth is there already, or nothing would fill it.
+bool cutawayHole(Instance a,float3 p,float2 pixel,float lenience) {
+    float gone=cutawayAt(a,p);
+    return gone>0 && gone>cutawayGrain(floor(pixel.x),floor(pixel.y),frame.cutaways[1].w)+lenience;
+}
 
 // The WebGPU opaque and transparent pipelines share one module. Only
 // transparent draws can carry a footprint. Specialize at pipeline creation.
@@ -557,6 +591,9 @@ void psCutDepth(Varying i
     float alpha=albedo.Sample(wrap,i.uv).a*tint.a*a.base.a;
     if(alpha<a.surface.w) discard;
 #endif
+#ifdef PHOTOMETRIC
+    if(cutawayHole(a,i.position,i.clip.xy,0.)) discard;
+#endif
 #ifdef REFLECT
     // A mirrored view cuts what stands behind its plane, as psScene does.
     if(frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && alpha<.5))) discard;
@@ -651,6 +688,11 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef SHADOW_PAGES
     [branch] if(s.lobe.hair>0) plane=face*(dot(face,v)<0?-1:1);
 #endif
+#endif
+#ifdef PHOTOMETRIC
+    // What is seen through anyway thins out evenly.
+    [branch] if(a.surface.w<0) s.base.a*=1-cutawayAt(a,i.position);
+    else if(cutawayHole(a,i.position,i.clip.xy,1./512.)) discard;
 #endif
 #ifdef REFLECT
     bool currentReflection=false;

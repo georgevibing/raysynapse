@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [See under roofs](docs/cutaways.md). A soft hole opens in marked roofs and walls where they hide a character, and moves with them. `Effects::cutaways` takes up to four places and `stage.cutaway(roof, true)` marks what may open. Shadows stay whole.
 - [Outlines around objects](docs/outlines.md). A line and a tint around chosen objects, also through what stands in front of them. `stage.outline(object, 1)` picks one of seven looks in `Effects::outlines`, and `Quality::outlineSamples` reserves the feature.
 - [Light layers](docs/many-lights.md#light-only-chosen-objects). `layers` on a lamp, the sun or an object says which lights reach which objects, in 16 layers. A lamp can give a character an edge without touching the floor.
 - [Live fire and smoke](docs/volumes.md) in the stock pipeline. `Pipeline::setVolumes` takes boxes with sources, solids, movers and wind, up to 16 at once. The fire burns around logs, leans, tears when something runs through it, lights its own smoke, drives lamps, bends the air above it and throws sparks. It draws on D3D12 and WebGPU with everything a stock game uses. A weaker device draws fewer cells, and `volumeState()` says so. Off by default. Set `Quality::volumes` and call `engine_stage_volumes`. [Fires](examples/fires/README.md) shows logs, barrels and tyres. [Times](docs/progress.md#live-fire-and-smoke-on-the-stock-pipeline).

@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Light layers and outlines on both players: kit-check --marks (docs/many-lights.md, docs/outlines.md).
+// Light layers, outlines and cutaways on both players: kit-check --marks (docs/many-lights.md,
+// docs/outlines.md, docs/cutaways.md).
 // Cards and balls in different layers stand under one lamp and one sun, and must take exactly the
 // light of the ones that reach them. A card half behind another one shows its outline, whose place,
 // width and colour follow from the camera. Shapes that a shader moves or cuts must have the outline
-// of what the picture shows. baked.mjs compares the readings and pairs, marks.mjs the outlines.
+// of what the picture shows. A roof with a soft hole must show itself or what stands behind it at every
+// pixel, in the share that the formula gives, and keep its shadow. baked.mjs compares the readings and
+// pairs, marks.mjs the outlines and the holes.
 #include "baked.hpp"
 
 namespace markscheck {
 using namespace engine;
 using bakedcheck::width, bakedcheck::height;
 
-enum Setup { one, four, native, scale67, samples, pages, output };
+enum Setup { one, four, native, scale67, samples, pages, output, glossy };
 enum Route { window, hdr, target };
 
 struct Style {
     std::uint32_t layers = 1, outline = 0;
+    bool cutaway = false;
 };
 struct Policy : render::ScenePolicy {
     std::vector<Style> styles;
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         style.layers = styles[id].layers;
         style.outline = styles[id].outline;
+        style.cutaway = styles[id].cutaway;
     }
 };
 
@@ -41,7 +46,12 @@ struct Check {
         float width;
         bool two; // The second card is there too.
     };
+    struct Hole {
+        std::string shot, closed, gone, mode;
+        bool lens;
+    };
     std::vector<Shot> shots;
+    std::vector<Hole> holes;
     std::vector<Read> reads;
     std::vector<Mark> marks;
     std::vector<std::array<std::string, 2>> shapes;
@@ -56,6 +66,8 @@ struct Check {
     std::array<unsigned, 5> cards{};
     enum Kind { ball, wave, cut, lobed, moved, kinds };
     std::array<unsigned, kinds> bodies{};
+    enum Roof { stockRoof, hostRoof, piercedRoof, sheenRoof, paneRoof, litRoof, roofs };
+    std::array<unsigned, roofs> covers{};
     std::unique_ptr<gpu::Pipeline> pipeline;
     std::optional<Setup> current;
 
@@ -64,6 +76,8 @@ struct Check {
     static glm::vec2 pixel(glm::vec2 p) { return {width / 2.f + p.x * scale, height / 2.f - p.y * scale}; }
     static constexpr glm::vec4 heroPlace{-1.503f, .017f, 1.21f, 1.53f}, coverPlace{-1.6f, -.9f, 2.2f, 1.6f},
         otherPlace{1.8f, .31f, .97f, .83f};
+    static constexpr float roofHeight = 2;
+    static constexpr gpu::Cutaway opening{.position = {.31f, -.23f, 0}, .radius = 1.3f, .softness = .6f, .margin = .5f};
     static glm::vec2 cardAt(unsigned i) { return {(float(i) - 2) * 1.5f, 1.7f}; }
 
     Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
@@ -98,6 +112,20 @@ struct Check {
         for (unsigned kind = 0; kind < kinds; ++kind)
             bodies[kind] = draw(render::sphere(1, 96, 48), kind == wave ? waving : kind == cut ? holes : kind == lobed ? glossy : flat("Ball", glm::vec3(1)),
                                 {kind == moved ? 1.3f : .2f, .1f, 0});
+        // Roofs over the whole picture, of every kind of program.
+        const auto tiles = flat("Roof", {.6f, .3f, .1f});
+        for (unsigned kind = 0; kind < roofs; ++kind) {
+            auto roof = kind == litRoof ? matte : tiles;
+            if (kind == hostRoof)
+                roof.shader = 0;
+            if (kind == piercedRoof)
+                roof.shader = 2, roof.cutoff = .5f;
+            if (kind == sheenRoof)
+                roof.lobes.sheenColour = {.3f, .3f, .3f};
+            if (kind == paneRoof)
+                roof.blend = true, roof.base.a = .8f;
+            covers[kind] = draw(render::plane(9, 6), roof, {0, 0, roofHeight});
+        }
         scene = b.finish();
         policy.styles.resize(scene.draws.size());
         makeShots();
@@ -117,6 +145,7 @@ struct Check {
         if (setup == pages)
             q.shadowPages = 4, q.sunCascades = 2, q.sunDistance = 20;
         q.outputPass = setup == output;
+        q.screenReflections = setup == glossy;
         q.fogTile = setup == four ? 16 : 0;
         return q;
     }
@@ -236,6 +265,40 @@ struct Check {
             throw std::runtime_error("Pipeline::outlineState does not say what was drawn");
     }
 
+    // --- Holes: a roof hides everything, but for a soft hole in front of one place.
+    enum State { closed, open, gone };
+    static render::Perspective steep() { return {{.4f, .5f, 6}, glm::normalize(glm::vec3(-.05f, -.1f, -1)), .8f, float(width) / height, .1f, 40}; }
+    void roofed(Setup setup, Roof kind, State state, bool lens, bool sun) {
+        use(setup);
+        if (state == gone)
+            show({wall, hero, cover, other});
+        else
+            show({wall, hero, cover, other, covers[kind]});
+        policy.styles.assign(policy.styles.size(), {});
+        policy.styles[covers[kind]].cutaway = true;
+        pipeline->setLights({});
+        gpu::Lighting light;
+        light.direction = {.1f, .15f, 1};
+        light.radiance = glm::vec3(sun ? 1.f : 0.f);
+        light.ambient = glm::vec3(sun ? 0.f : .3f);
+        light.exposure = 1;
+        auto fx = effects();
+        fx.reflections = setup == glossy ? 1.f : 0.f;
+        fx.shadows = sun;
+        if (sun)
+            fx.measurement = gpu::Measurement::exposed;
+        if (state == open)
+            fx.cutaways[2] = opening;
+        const bool temporal = setup == native || setup == scale67;
+        if (setup == pages)
+            pipeline->reset();
+        const int frames = temporal ? 32 : 2;
+        for (int i = 0; i < frames; ++i)
+            pipeline->draw({.camera = lens ? steep() : flatLens(), .width = width, .height = height, .time = float(i) / 60,
+                            .sampling = temporal ? render::Sampling::temporal : render::Sampling::single, .cut = i == 0},
+                           light, fx, policy);
+    }
+
     // --- Shapes: what a body covers against what its fill covers, through a lens.
     void body(Kind kind, bool marked) {
         use(four);
@@ -287,6 +350,9 @@ struct Check {
         attempt("eighth outline", "DrawStyle::outline", [&] { draw(forward, fx, {.outline = 8}); });
         attempt("seventeenth layer", "DrawStyle::layers", [&] { draw(forward, fx, {.layers = 1u << 16}); });
         attempt("sun layers", "lowest 16 bits", [&] { draw(forward, fx, {}, {.layers = 1u << 16}); });
+        auto sharp = fx;
+        sharp.cutaways[0].softness = 0;
+        attempt("hard hole", "Effects::cutaways", [&] { draw(forward, sharp, {}); });
         auto wide = fx;
         wide.outlines[0].width = 40;
         attempt("wide line", "0.5 to 16", [&] { draw(forward, wide, {}); });
@@ -353,6 +419,37 @@ struct Check {
             shot(base + "-fill", [this, kind] { body(kind, true); });
             shapes.push_back({base, base + "-fill"});
         }
+        const auto hole = [&](const std::string& name, Setup setup, Roof kind, bool lens, const char* mode) {
+            const std::string base = "cutaway-" + name;
+            for (const auto& [state, end] : {std::pair{closed, "-closed"}, {gone, "-gone"}, {open, ""}})
+                shot(base + end, [this, setup, kind, lens, state] { roofed(setup, kind, state, lens, false); });
+            holes.push_back({base, base + "-closed", base + "-gone", mode, lens});
+        };
+        hole("map", one, stockRoof, false, "dots");
+        hole("map-host", one, hostRoof, true, "dots");
+        hole("map-pierced", one, piercedRoof, true, "dots");
+        hole("map-sheen", one, sheenRoof, true, "dots");
+        hole("map-pane", one, paneRoof, true, "even");
+        hole("pages", pages, stockRoof, true, "dots");
+        hole("pages-host", pages, hostRoof, false, "dots");
+        hole("pages-pierced", pages, piercedRoof, true, "dots");
+        hole("pages-sheen", pages, sheenRoof, true, "dots");
+        hole("samples", samples, stockRoof, true, "samples");
+        hole("samples-host", samples, hostRoof, true, "samples");
+        hole("glossy", glossy, stockRoof, true, "dots");
+        hole("glossy-host", glossy, hostRoof, true, "dots");
+        hole("native", native, stockRoof, true, "temporal");
+        hole("scale67-host", scale67, hostRoof, true, "temporal");
+        // The hole lets the eye through and no light: the wall behind it stays in the shadow of the whole roof.
+        for (const auto& [name, setup] : {std::pair{"map", one}, {"pages", pages}}) {
+            const std::string base = std::string("cutaway-sun-") + name;
+            shot(base, [this, setup] { roofed(setup, litRoof, open, false, true); });
+            shot(base + "-closed", [this, setup] { roofed(setup, litRoof, closed, false, true); });
+            shot(base + "-gone", [this, setup] { roofed(setup, litRoof, gone, false, true); });
+            const auto middle = pixel({opening.position.x + .02f, opening.position.y}), aside = pixel({2.6f, -1.4f});
+            reads.push_back({base, middle, 0, 1e-6f, "the wall through the hole", ""});
+            reads.push_back({base, aside, 1, 1e-5f, "the roof beside the hole", base + "-closed"});
+        }
         shot("refused", [this] {
             refuse();
             outlined({.setup = one, .marked = false});
@@ -387,6 +484,16 @@ struct Check {
         list("marks", marks, [&](const Mark& m) {
             text << R"({"shot":")" << m.shot << R"(","plain":")" << m.plain << R"(","width":)" << m.width << R"(,"two":)"
                  << (m.two ? "true" : "false") << '}';
+        });
+        const auto eye = steep().eye;
+        const auto forward = steep().forward;
+        text << R"(,"opening":{"position":[)" << opening.position.x << ',' << opening.position.y << ',' << opening.position.z << R"(],"radius":)"
+             << opening.radius << R"(,"softness":)" << opening.softness << R"(,"margin":)" << opening.margin << R"(,"roof":)" << roofHeight
+             << R"(,"eye":[)" << eye.x << ',' << eye.y << ',' << eye.z << R"(],"forward":[)" << forward.x << ',' << forward.y << ',' << forward.z
+             << R"(],"fov":)" << steep().fovY << R"(,"height":5})";
+        list("holes", holes, [&](const Hole& h) {
+            text << R"({"shot":")" << h.shot << R"(","closed":")" << h.closed << R"(","gone":")" << h.gone << R"(","mode":")" << h.mode
+                 << R"(","lens":)" << (h.lens ? "true" : "false") << '}';
         });
         // An HDR window on Direct3D 12 blends its HUD in linear light, a browser in display values.
 #ifdef __EMSCRIPTEN__

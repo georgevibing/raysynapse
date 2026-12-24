@@ -424,6 +424,7 @@ class Renderer {
     bool glow(double id, float r, float g, float b) { return stage.glow(object(id), {r, g, b}); }
     bool layers(double id, unsigned mask) { return stage.layers(object(id), mask); }
     bool outline(double id, unsigned number) { return stage.outline(object(id), number); }
+    bool cutaway(double id, bool opens) { return stage.cutaway(object(id), opens); }
     bool opacity(double id, float value) { return stage.opacity(object(id), value); }
     bool show(double id, bool visible) { return stage.show(object(id), visible); }
     bool showPart(double id, unsigned part, bool visible) { return stage.show(object(id), part, visible); }
@@ -717,7 +718,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
-        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(opacity)
+        METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(layers) METHOD(outline) METHOD(cutaway) METHOD(opacity)
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)

@@ -34,10 +34,13 @@ struct alignas(16) Constants {
     glm::vec4 fog, optics;
     materials::Probes probes;
     glm::vec4 occlusion{}; // Ambient occlusion: x strength or 0, zw field size. Zero while off.
+    std::array<CutawayData, maxCutaways> cutaways{}; // The turn of the grain is in shape.w.
+    glm::vec4 spare[8]{};
 };
-static_assert(sizeof(Constants) == 768 && sizeof(Constants) % 256 == 0 &&
+static_assert(sizeof(Constants) == 1024 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
-              offsetof(Constants, finishBloom) == 528 && offsetof(Constants, occlusion) == 752);
+              offsetof(Constants, finishBloom) == 528 && offsetof(Constants, occlusion) == 752 &&
+              offsetof(Constants, cutaways) == 768);
 inline void enableReflections(Constants& frame, const ScreenReflections& settings, bool moving = false) {
     frame.occlusion.y += moving ? 6.f : 2.f;
     // The clear has no alpha in the resolve. Keep the two range limits in
@@ -69,6 +72,7 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.screen = {size, 1.f / size};
     frame.occlusion = {0, -2, ratio};
     frame.clear = m.equation();
+    frame.cutaways = {}; // A mirror shows the whole roof.
     return frame;
 }
 
@@ -585,13 +589,14 @@ enum CameraPart : unsigned {
     PART_EFFECTS = 512,    // Fog, ambient occlusion and the reflection box of a room.
     PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
     PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
-    PART_ALL = 4095,
+    PART_CUTAWAYS = 8192,  // Soft holes in what hides a place from the camera.
+    PART_ALL = 4095 | PART_CUTAWAYS,
     // The reflection pass alone: the program ends with the surface that it records. No camera has it.
     PART_SURFACE = 4096
 };
 // The parts that lead to the surface of a pixel, of those a frame needs.
 inline unsigned surfaceParts(unsigned camera) {
-    return (camera & (PART_RARE | PART_COATS | PART_DETAIL)) | PART_REFLECT | PART_SURFACE;
+    return (camera & (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS)) | PART_REFLECT | PART_SURFACE;
 }
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
@@ -614,7 +619,8 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (pages && localPages(*pages) ? PART_LAMP_PAGES : 0u) | (sun && !wholeSun(*pages) ? PART_SUN_PAGES : 0u) |
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
            (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
-           (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u);
+           (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u) |
+           (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their
@@ -634,10 +640,28 @@ inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Dra
 // up to 0.1 ms where they do not.
 constexpr float SURFACE_PAYS = 2;
 
+// Which draws a program with an alpha test has to draw: those with a cutoff and, while a view opens
+// Effects::cutaways, those with DrawStyle::cutaway.
+class Holes {
+    std::span<const render::Instance> instances;
+    bool cutaways;
+
+  public:
+    template <class Range>
+        requires std::convertible_to<Range&&, std::span<const render::Instance>>
+    Holes(Range&& all, bool open = false) : instances(std::forward<Range>(all)), cutaways(open) {}
+    Holes(std::span<const render::Instance> all, const Constants& frame) : Holes(all, frame.cutaways[0].place.w > 0) {}
+    [[nodiscard]] bool operator()(unsigned id) const {
+        if (id >= instances.size())
+            throw std::out_of_range("Invalid opaque draw ID");
+        return instances[id].surface.w > 0 || (cutaways && render::detail::packedCutaway(instances[id].emissive.w));
+    }
+};
+
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and
 // split before the backend can batch consecutive draws by material alone.
 template <class States, class Emit>
-void drawOpaque(std::span<const unsigned> ids, std::span<const render::Instance> instances,
+void drawOpaque(std::span<const unsigned> ids, const Holes& masked,
                 const States& ordinary, const std::optional<States>& cutouts, Emit&& emit,
                 const std::type_identity_t<States>* integrated = nullptr,
                 const std::type_identity_t<States>* uncut = nullptr) {
@@ -651,11 +675,6 @@ void drawOpaque(std::span<const unsigned> ids, std::span<const render::Instance>
     // uncut holds the states for draws without a cutoff, where the backend has its own for them.
     const auto& solid = integrated ? *integrated : uncut ? *uncut : ordinary;
     const auto& coverage = cutouts ? *cutouts : ordinary;
-    const auto masked = [&](unsigned id) {
-        if (id >= instances.size())
-            throw std::out_of_range("Invalid opaque draw ID");
-        return instances[id].surface.w > 0;
-    };
     size_t first = 0;
     bool active = masked(ids.front());
     for (size_t i = 1; i < ids.size(); ++i) {

@@ -43,9 +43,10 @@ export const structs = [
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
     },
-    lists: { outlines: true }, // Always all of them.
+    lists: { outlines: true, cutaways: true }, // Always all of them.
   },
   { name: 'Outline', cpp: 'engine::gpu::Outline', file: 'engine/device/outline.hpp' },
+  { name: 'Cutaway', cpp: 'engine::gpu::Cutaway', file: 'engine/device/cutaway.hpp' },
   { name: 'Finish', cpp: 'engine::gpu::Finish', file: pipeline },
   { name: 'Exposure', cpp: 'engine::gpu::Exposure', file: 'engine/device/output.hpp' },
   { name: 'AmbientOcclusion', cpp: 'engine::gpu::AmbientOcclusion', file: 'engine/device/ambient-occlusion.hpp' },
@@ -133,7 +134,7 @@ export const classes = [
       reserve: 'Renderer.reserve', load: { to: 'Renderer.load, Renderer.createMesh', overloads: 2 }, unload: 'Model.unload',
       spawn: 'Renderer.spawn', remove: 'SceneObject.remove', alive: 'SceneObject.alive', loaded: 'Model.loaded', visible: 'SceneObject.visible',
       modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
-      move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow', layers: 'SceneObject.layers', outline: 'SceneObject.outline',
+      move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow', layers: 'SceneObject.layers', outline: 'SceneObject.outline', cutaway: 'SceneObject.cutaway',
       opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
       materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', fitCornea: 'Model.fitCornea', clip: 'SceneObject.play', clips: 'Model.clips',
       shareClips: 'Model.shareClips', fitBodyShade: 'Model.fitBodyShade', bodyShade: skipped('inside the frame loop'), duration: 'Model.duration',

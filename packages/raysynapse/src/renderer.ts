@@ -383,7 +383,7 @@ export class Renderer {
   spawn(model: Model, options: SpawnOptions = {}): SceneObject {
     this.#alive();
     if (!(model instanceof Model) || !model._belongs(this)) fail('option', 'spawn takes a model that this renderer loaded');
-    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'opacity', 'visible', 'play'];
+    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'cutaway', 'opacity', 'visible', 'play'];
     for (const key of Object.keys(options)) if (!allowed.includes(key)) fail('option', `spawn has no option ${key}. It takes ${allowed.join(', ')}`);
     const id = this.#native.run('spawn', model._id), object = new SceneObject(this, model, id);
     this.#objects.set(id, object);

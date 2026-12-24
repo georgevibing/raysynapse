@@ -2304,7 +2304,7 @@ struct Pipeline::Impl {
             detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                 using Choice = const TransportStates::Sides*;
                 const auto emit = [&](std::span<const unsigned> part, Choice whole, Choice cut) {
-                    detail::drawOpaque(part, packet.instances, whole, std::optional<Choice>(cut), [&](auto ids, Choice chosen) {
+                    detail::drawOpaque(part, detail::Holes(packet.instances, frame), whole, std::optional<Choice>(cut), [&](auto ids, Choice chosen) {
                         if (chosen && marks)
                             mark(ids);
                         else if (chosen)
@@ -2341,7 +2341,7 @@ struct Pipeline::Impl {
                                    const TransportStates::Sides& shaded, bool whole, FrameStats::Pass* counts = nullptr) {
             const auto emit = [&](std::span<const unsigned> part, bool first) {
                 using Choice = const TransportStates::Sides*;
-                detail::drawOpaque(part, packet.instances, Choice(first && whole ? &shaded : &once),
+                detail::drawOpaque(part, detail::Holes(packet.instances, frame), Choice(first && whole ? &shaded : &once),
                                    first ? std::optional<Choice>(&shaded) : std::nullopt,
                                    [&](auto some, Choice chosen) {
                                        list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded, 1);
@@ -2527,7 +2527,7 @@ struct Pipeline::Impl {
                         hostDraws(run, shader, own ? host.records->opaque : host.opaque,
                                   own ? host.records->shaded : host.shaded, mirror || after);
                     } else
-                        detail::drawOpaque(run, packet.instances, !stock ? states.opaque : clip || after ? stock->shaded : stock->opaque,
+                        detail::drawOpaque(run, detail::Holes(packet.instances, frame), !stock ? states.opaque : clip || after ? stock->shaded : stock->opaque,
                                            cutsFirst ? std::optional(stock->shaded) : states.masked,
                                            [&](auto ids, const auto& psos) { draw(ids, psos); },
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
@@ -2662,7 +2662,7 @@ struct Pipeline::Impl {
                     hostDraws(run, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
                 return;
             }
-            detail::drawOpaque(run, packet.instances, solid, cutouts,
+            detail::drawOpaque(run, detail::Holes(packet.instances, frame), solid, cutouts,
                                [&](auto ids, const auto& statesForPart) {
                                    // Only the surfaces in front have points. All others look for probes themselves.
                                    const bool front = pointsDrawn && statesForPart[0] == stock->shaded[0];

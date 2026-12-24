@@ -40,6 +40,7 @@ const sources = [
   ["Features", "Image", "exposure", "Automatic exposure", "docs/exposure.md", "The picture adapts from a dark hall to daylight."],
   ["Features", "Image", "finish", "Bloom and colour", "docs/finish.md", "Glow, tone and the final look of the frame."],
   ["Features", "Image", "outlines", "Outlines around objects", "docs/outlines.md", "Show a character behind a wall, or mark what can be used."],
+  ["Features", "Image", "cutaways", "See under roofs", "docs/cutaways.md", "A soft hole keeps a character in sight below a roof."],
   ["Features", "Image", "hdr-display", "HDR screens", "docs/hdr-display.md", "Brighter highlights on screens that can show them."],
   ["Features", "Image", "lighting-motion", "Stable detail in motion", "docs/lighting-motion.md", "Keep thin detail and small lights steady while the camera moves."],
   ["Features", "Image", "optics", "Camera settings", "docs/optics.md", "Lens, exposure and clean edges for a studio camera."],

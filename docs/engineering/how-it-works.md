@@ -333,6 +333,22 @@ Two searches along lines read `4w` pixels where a search in a circle reads `πw�
 
 **Memory.** The images fit the rectangle, not the screen. They grow in steps of a half, so a character that walks closer does not ask for new ones in each frame. All views share them.
 
+## See under roofs
+
+Guide: [See under roofs](../cutaways.md).
+
+**Sources.** [Setting](../../engine/device/cutaway.hpp) · [Maths](../../engine/device/shaders/cutaway.slang) · [Camera program](../../engine/device/shaders/transport.slang) · [Hardware check](../../examples/kit-check/marks.hpp) · [Grader](../../examples/kit-check/marks.mjs)
+
+Games from above usually fade a whole roof, or cut a ball or a cone around the character. A fade needs a trigger and a time, and the switch shows. A ball around the character opens only what is close, so a high roof stays shut. This version cuts a cone from the eye to the place, so the hole has the same size in the picture whatever it opens.
+
+**Shape.** For each pixel of a marked draw the program finds how far the surface lies in front of the place along the line of sight, and how far from that line, scaled to the distance of the place. The share that goes falls smoothly over the outer part of the radius. It also grows over one more `margin` behind the first, so a roof that slopes down to the character gets no hard line. No time enters, so the hole is as steady as the camera and the character are.
+
+**Dots, not blending.** A blended roof would need sorting, another program and its own history. Here each pixel is cut or kept against an [interleaved gradient](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/) threshold. The threshold turns by the golden ratio in each temporal frame, so the history holds an even mix after a few frames. Surfaces that blend anyway lower their opacity by the same share.
+
+**Every depth agrees.** The programs that write depth first cut the same dots. The colour program that follows is lenient by 1/512, so a difference in rounding never leaves a pixel whose depth is there and whose colour is not. While a hole is open, marked draws use the programs of cutouts, which already have this order.
+
+**What stays whole.** Shadow pages, the sun map, probes, light points of other views and mirrored cameras never see the hole. The mark on a draw is constant, so a kept shadow page stays valid while the character walks.
+
 ## HDR screens
 
 Guide: [HDR display output](../hdr-display.md). See also the [tests and sources](measurements.md#hdr-display-70).

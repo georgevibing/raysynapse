@@ -35,6 +35,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
 | [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
 | [Outline objects, also behind walls](outlines.md) | Yes | Yes | Opt-in | `Quality::outlineSamples`, `Effects::outlines`, `Effects::outlineMargin` | Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState. |
+| [See under roofs](cutaways.md) | Yes | Yes | Opt-in | `Effects::cutaways` | A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open. |
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Burn a fire and let it smoke](volumes.md) | Yes | Yes | Opt-in | `Quality::volumes`, `Quality::volumeCells`, `Quality::volumeTechnique`, `Pipeline::setVolumes` | About 1 ms for one fire that fills the view, 30 MB each at the default cells. A weaker device draws fewer cells. No fire in mirrored views. |
@@ -172,6 +173,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::finish` | Display finish | — |
 | `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
+| `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |
 | `Effects::probes` | Requires `Quality::environment`. Supply a baked environment or clear the probes | — |

@@ -8,6 +8,13 @@
 // Direct3D 12 blends in linear light, as its HUD does. A browser blends in display values there too.
 //  - a line is as wide as asked within 0.3 pixels, averaged along each straight side;
 //  - part of a card behind another one has the hidden line and fill, up to 3 pixels from the border;
+// For the soft holes, also chosen before their first run:
+//  - every pixel shows the roof or what is behind it, within 2 codes. Nothing may be left empty;
+//  - in each ring of the hole the share that is gone is that of cutaway.slang within 0.03;
+//  - outside the hole nothing changes. With history a ring may miss its share by 0.06, and its pixels
+//    may scatter around it by 0.12, where the dots of a single frame scatter by up to 0.5;
+// Changed after that run: the grader mixed colours after the tone curve, and light mixes before it. A pane
+// thins out evenly, so each of its pixels is compared, within 2 codes;
 //  - the fill of a moved, cut or lobed shape covers the pixels the shape covers, but for its rim.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -89,6 +96,67 @@ export function checkMarks(dir) {
     assert(covered > 10000, `${shape}: covers only ${covered} pixels`);
     if (missed) failures.push(`${shape}: the fill misses or adds ${missed} pixels`);
   }
+  // The formula of cutawayShare and cutawayAt, for a pixel of a roof that faces the camera.
+  const { position, radius, softness, margin, roof, eye, forward, fov, height } = log.opening;
+  const sub = (a, b) => a.map((v, k) => v - b[k]), dot = (a, b) => a.reduce((t, v, k) => t + v * b[k], 0);
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => a.map((v) => v / Math.hypot(...a));
+  const right = unit(cross(forward, [0, 1, 0])), up = cross(right, forward);
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  // Light mixes before the tone curve v / (1 + v) of toFinishedDisplay in display.slang, so take that back too.
+  const light = (codes) => codes.map(decode).map((v) => v / (1 - Math.min(v, 0.999)));
+  const seen = (colour) => colour.map((v) => encode(v / (1 + v))); // And forwards again.
+  const share = (px, py, W, H, lens) => {
+    let gap, off;
+    if (lens) {
+      const x = ((2 * px) / W - 1) * Math.tan(fov / 2) * (W / H), y = (1 - (2 * py) / H) * Math.tan(fov / 2);
+      const ray = forward.map((v, k) => v + x * right[k] + y * up[k]), t = (roof - eye[2]) / ray[2];
+      const to = ray.map((v) => v * t), sight = sub(position, eye), reach = Math.hypot(...sight), at = dot(to, sight) / reach;
+      gap = reach - at;
+      off = (Math.hypot(...sub(to, sight.map((v) => (v * at) / reach))) * reach) / at;
+    } else {
+      gap = roof - position[2];
+      off = Math.hypot(((px - W / 2) * height) / H - position[0], ((H / 2 - py) * height) / H - position[1]);
+    }
+    if (!(gap > margin) || off >= radius) return 0;
+    const edge = clamp((radius - off) / (radius * softness));
+    return edge * edge * (3 - 2 * edge) * clamp((gap - margin) / Math.max(margin, 0.05));
+  };
+  for (const { shot, closed, gone, mode, lens } of log.holes) {
+    const a = image(shot), b = image(closed), c = image(gone), { width: W, height: H } = a;
+    const rings = Array.from({ length: 10 }, () => ({ count: 0, want: 0, got: 0, square: 0 }));
+    let strange = 0, outside = 0, first = '';
+    for (let y = 0; y < H; ++y)
+      for (let x = 0; x < W; ++x) {
+        const at = (y * W + x) * 4, want = share(x + 0.5, y + 0.5, W, H, lens);
+        const [now, whole, behind] = [a, b, c].map((p) => [0, 1, 2].map((k) => p.data[at + k]));
+        const far = (p, q) => Math.max(...p.map((v, k) => Math.abs(v - q[k])));
+        const fromRoof = far(now, whole), fromBehind = far(now, behind);
+        if (want === 0) {
+          if (fromRoof > (mode === 'temporal' ? 6 : 2)) outside++;
+          continue;
+        }
+        if (mode === 'dots' && Math.min(fromRoof, fromBehind) > 2 && !strange++) first = `${x},${y} is ${now}, roof ${whole}, behind ${behind}`;
+        const under = light(whole), axis = sub(light(behind), under), length = dot(axis, axis);
+        if (mode === 'even' && far(now, seen(under.map((v, k) => v + want * axis[k]))) > 2 && !strange++) first = `${x},${y} is ${now}, not ${want.toFixed(3)} of the way from ${whole} to ${behind}`;
+        if (length < 0.002) continue; // Holes of the roof itself show the same in both.
+        const got = dot(axis, sub(light(now), under)) / length;
+        const ring = rings[Math.min(9, Math.floor(want * 10))];
+        ring.count++; ring.want += want; ring.got += got; ring.square += (got - want) ** 2;
+      }
+    if (strange) failures.push(`${shot}: ${strange} pixels show neither the roof nor what is behind it in the right share, the first at ${first}`);
+    if (outside > (mode === 'temporal' ? 40 : 0)) failures.push(`${shot}: ${outside} pixels outside the hole changed`);
+    const most = mode === 'temporal' ? 0.06 : 0.03;
+    const scatter = [];
+    for (const [i, { count, want, got, square }] of rings.entries()) {
+      if (count < 300) { failures.push(`${shot}: ring ${i} has only ${count} pixels`); continue; }
+      if (Math.abs(want - got) / count > most) failures.push(`${shot}: ring ${i} is ${(got / count).toFixed(3)} open, not ${(want / count).toFixed(3)}`);
+      scatter.push(Math.sqrt(square / count));
+    }
+    const worst = Math.max(...scatter);
+    if (mode === 'temporal' && worst > 0.12) failures.push(`${shot}: its pixels scatter by ${worst.toFixed(3)}`);
+    if (process.env.MARKS_LOG) console.log(shot, 'scatter', worst.toFixed(3), 'outside', outside);
+  }
   assert.equal(failures.length, 0, `\n${failures.join('\n')}`);
-  console.log(`marks: ${log.marks.length} outlines and ${log.shapes.length} shapes passed`);
+  console.log(`marks: ${log.marks.length} outlines, ${log.shapes.length} shapes and ${log.holes.length} holes passed`);
 }

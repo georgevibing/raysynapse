@@ -329,6 +329,7 @@ export interface SpawnOptions {
     readonly glow?: Vec3;
     readonly layers?: number;
     readonly outline?: number;
+    readonly cutaway?: boolean;
     readonly opacity?: number;
     readonly visible?: boolean;
     /** Clip to start with. */
@@ -411,6 +412,9 @@ export declare class SceneObject {
     /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
     get outline(): number;
     set outline(value: number);
+    /** Opens where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a hero. Its shadow stays whole. */
+    get cutaway(): boolean;
+    set cutaway(value: boolean);
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);
@@ -956,6 +960,12 @@ export interface Effects {
      */
     outlineMargin: number;
     /**
+     * Soft holes in the draws with `DrawStyle.cutaway`, where they stand between the camera and a
+     * place that has to stay in sight.
+     */
+    get cutaways(): readonly Cutaway[];
+    set cutaways(value: readonly Input<Cutaway>[]);
+    /**
      * 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all
      * rectangles <= 256, including blockers in the last count.
      * @defaultValue 4
@@ -1018,6 +1028,38 @@ export interface Outline {
      * @defaultValue 2
      */
     width: number;
+}
+/**
+ * A round hole in every draw with render::`DrawStyle.cutaway` that stands between the camera and
+ * `position`.
+ */
+export interface Cutaway {
+    /**
+     * What has to stay in sight, in the world. The middle of a body suits.
+     * @defaultValue [0, 0, 0]
+     */
+    get position(): Vector3Tuple;
+    set position(value: Vec3);
+    /**
+     * Metres around it that stay in sight, up to 1000. Zero opens nothing.
+     * @defaultValue 0
+     */
+    radius: number;
+    /**
+     * The share of the radius over which the edge fades, 0.01 to 1.
+     * @defaultValue 0.5
+     */
+    softness: number;
+    /**
+     * Metres in front of `position` that stay whole, 0 to 1000.
+     * @defaultValue 0.5
+     */
+    margin: number;
+    /**
+     * How much of the surface goes in the middle, 0 to 1.
+     * @defaultValue 1
+     */
+    strength: number;
 }
 /** Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output. */
 export interface Finish {
@@ -1956,6 +1998,7 @@ export interface Structs {
     Quality: Quality;
     Effects: Effects;
     Outline: Outline;
+    Cutaway: Cutaway;
     Finish: Finish;
     Exposure: Exposure;
     AmbientOcclusion: AmbientOcclusion;

@@ -28,6 +28,12 @@ using std::clamp;
 using std::sqrt;
 #include "shaders/outline.slang"
 } // namespace outlineMath
+namespace cutawayMath {
+using std::clamp;
+using std::floor;
+using std::max;
+#include "shaders/cutaway.slang"
+} // namespace cutawayMath
 
 // CPU mirror of parallelView, parallelAxis, spotFalloff and the fog blend in
 // shaders/forward.slang. Change both together.
@@ -467,6 +473,7 @@ void cameraVersions() {
     require(one([](auto& f) { f.reserved[0].x = 2; }) == PART_SPOTS && one([](auto& f) { f.reserved[0].x = 1; }) == 0,
             "Spots without shadows have their own loop");
     require(one([](auto& f) { f.bounce = {1, 1.5f, 0, 8}; }) == PART_BOUNCE, "Bounce map");
+    require(one([](auto& f) { f.cutaways[0].place.w = 1; }) == PART_CUTAWAYS, "A soft hole");
     require(one([](auto& f) { f.bounce = {1, 1.5f, 0, -40}; }) == 0 && one([](auto& f) { f.bounce = {0, 1.5f, 0, 8}; }) == 0 &&
                 one([](auto& f) { f.bounce = {1, 0, 0, 8}; }) == 0,
             "A probe grid, no weight or no radius leaves the bounce map unread");
@@ -485,7 +492,7 @@ void cameraVersions() {
     // The reflection pass keeps what finds the surface of a pixel and leaves out all light.
     static_assert((PART_SURFACE & PART_ALL) == 0);
     require(surfaceParts(0) == (PART_REFLECT | PART_SURFACE), "A plain surface");
-    require(surfaceParts(PART_ALL) == (PART_RARE | PART_COATS | PART_DETAIL | PART_REFLECT | PART_SURFACE),
+    require(surfaceParts(PART_ALL) == (PART_RARE | PART_COATS | PART_DETAIL | PART_CUTAWAYS | PART_REFLECT | PART_SURFACE),
             "Filtered normals, coats and widened features change the surface. Lamps, pages and fog do not");
 }
 void transport() {
@@ -1573,7 +1580,7 @@ void submission() {
 
 void finish() {
     using namespace engine;
-    static_assert(sizeof(gpu::detail::Constants) == 768 && sizeof(gpu::detail::Constants) % 256 == 0);
+    static_assert(sizeof(gpu::detail::Constants) == 1024 && sizeof(gpu::detail::Constants) % 256 == 0);
     static_assert(offsetof(gpu::detail::Constants, reserved) == 448);
     static_assert(offsetof(gpu::detail::Constants, finishTone) == 512);
     static_assert(offsetof(gpu::detail::Constants, finishBloom) == 528);
@@ -2415,9 +2422,87 @@ void outlines() {
     rejects([&] { gpu::detail::validateQuality(quality); });
 }
 
+// Soft holes in what hides a place: the setting, the maths the shaders share and the draws it picks.
+void cutaways() {
+    using namespace engine;
+    using cutawayMath::cutawayGrain;
+    using cutawayMath::cutawayShare;
+    // A roof 3 m in front of the place, with a hole of 2 m that fades over its outer half.
+    const auto share = [](float off, float gap = 3) { return cutawayShare(gap, off, 2, .5f, .5f, 1); };
+    require(share(0) == 1 && share(1) == 1 && share(2) == 0 && share(5) == 0, "Open in the middle, whole outside");
+    require(share(1.5f) == .5f, "Half gone in the middle of the edge");
+    for (float off = 0, last = 1; off < 2.2f; off += .01f) {
+        const float now = share(off);
+        require(now <= last && last - now < .02f, "The edge falls evenly, without a step");
+        last = now;
+    }
+    require(share(0, .5f) == 0 && share(0, -2) == 0 && share(0, .75f) == .5f && share(0, 1) == 1,
+            "What stands beside or behind the place stays, and what leans towards it opens gradually");
+    require(cutawayShare(3, 0, 0, .5f, .5f, 1) == 0 && cutawayShare(3, 0, 2, .5f, .5f, .25f) == .25f &&
+                cutawayShare(1e30f, 0, 2, .5f, 0, 1) == 1,
+            "No radius opens nothing, and the strength limits the middle");
+    // The grain spreads its thresholds evenly over a few pixels and over the frames.
+    for (const float turn : {0.f, .618034f, .4f}) {
+        std::array<int, 8> found{};
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const float grain = cutawayGrain(float(x), float(y), turn);
+                require(grain >= 0 && grain < 1, "A threshold is a share");
+                ++found[size_t(grain * 8)];
+            }
+        for (const int n : found)
+            require(std::abs(n - 512) < 30, "Every threshold is as frequent");
+    }
+
+    gpu::Effects effects;
+    require(!effects.cutaways[0].opens() && gpu::detail::cutawayData(effects.cutaways)[0].place.w == 0, "Closed by default");
+    effects.cutaways[1] = {.position = {1, 2, 3}, .radius = 2.5f, .softness = .4f, .margin = .6f};
+    effects.cutaways[2] = {.position = {4, 5, 6}, .radius = 1, .strength = 0};
+    effects.cutaways[3] = {.position = {7, 8, 9}, .radius = 3};
+    const auto data = gpu::detail::cutawayData(effects.cutaways, .25f);
+    require(data[0].place == glm::vec4(1, 2, 3, 2.5f) && data[0].shape == glm::vec4(.4f, .6f, 1, .25f) &&
+                data[1].place == glm::vec4(7, 8, 9, 3) && data[2].place.w == 0 && data[3].place.w == 0,
+            "The holes that open come first, without gaps");
+    require(effects.sharesHistory({}), "A hole that follows somebody keeps the history");
+    gpu::detail::validateCutaways(effects.cutaways);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const auto& wrong : {gpu::Cutaway{.radius = -1}, gpu::Cutaway{.radius = nan}, gpu::Cutaway{.softness = 0},
+                              gpu::Cutaway{.softness = 1.1f}, gpu::Cutaway{.margin = -1}, gpu::Cutaway{.strength = 2},
+                              gpu::Cutaway{.position = {nan, 0, 0}}})
+        rejects([&] { gpu::detail::validateCutaways({&wrong, 1}); });
+
+    // The mark shares a number with the light layers and the switch for reflections.
+    for (const std::uint32_t layers : {0u, 1u, 0x8000u, 0xffffu})
+        for (const bool reflects : {false, true})
+            for (const bool cut : {false, true}) {
+                const float word = render::detail::packLayers(layers, reflects, cut);
+                require((std::uint32_t(std::abs(word)) & 0xffff) == layers && (word > 0) == reflects &&
+                            render::detail::packedCutaway(word) == cut,
+                        "Layers, reflections and the mark do not disturb one another");
+            }
+    std::vector<render::Instance> instances(3);
+    instances[1].surface.w = .5f;
+    instances[2].emissive.w = render::detail::packLayers(1, true, true);
+    gpu::detail::Constants frame{};
+    const auto holes = [&] {
+        const gpu::detail::Holes masked(instances, frame);
+        return std::array{masked(0), masked(1), masked(2)};
+    };
+    require(holes() == std::array{false, true, false}, "Nothing changes for a roof while no hole is open");
+    frame.cutaways[0].place.w = 1;
+    require(holes() == std::array{false, true, true}, "An open hole draws the roof with an alpha test");
+    try {
+        (void)gpu::detail::Holes(instances)(3);
+        require(false, "Accepted a draw that does not exist");
+    } catch (const std::out_of_range&) {
+    }
+    require(gpu::detail::mirrorConstants(frame, {}).cutaways[0].place.w == 0, "A mirror shows the whole roof");
+}
+
 int main() try {
     lightLayers();
     outlines();
+    cutaways();
     widthEdits();
     mixedWidths();
     posedWidths();

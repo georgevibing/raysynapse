@@ -54,6 +54,9 @@ struct DrawStyle {
     // Draws a line around this draw, also where something hides it: 1 to 7 picks an entry of
     // gpu::Effects::outlines, zero leaves it alone. Draws of one number share one line.
     std::uint32_t outline = 0;
+    // Opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero. Its
+    // shadow and its reflection stay whole. Keep it set: a change draws its shadows again.
+    bool cutaway = false;
     // This draw moves, turns or changes its shape while the rest of the place stands still. With
     // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and
     // those whose shader moves their vertices count as moving without it. Leave it set while the draw
@@ -107,11 +110,13 @@ struct ScenePolicy {
 
 namespace detail {
 // What the programs read beside a draw's emission. The size holds its light layers and a value below
-// zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives.
-[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects) {
-    const float size = layers ? float(layers) : .5f;
+// zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives. The bit
+// above the layers marks DrawStyle::cutaway.
+[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false) {
+    const float size = (layers ? float(layers) : .5f) + (cutaway ? float(lights::LAYERS + 1) : 0.f);
     return reflects ? size : -size;
 }
+[[nodiscard]] inline bool packedCutaway(float word) { return std::abs(word) >= float(lights::LAYERS + 1); }
 
 inline void validate(const ViewInput& input) {
     if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
@@ -412,7 +417,7 @@ class Renderer {
                 throw std::invalid_argument("DrawStyle::layers of " + m.name + " names a light layer above 16");
             if (style.outline > OUTLINES)
                 throw std::invalid_argument("DrawStyle::outline of " + m.name + " must be 0 to 7");
-            const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects));
+            const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects, style.cutaway));
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
             // Below zero no sample is cut. It tells the reflection passes that the surface blends.

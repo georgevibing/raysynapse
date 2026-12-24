@@ -219,6 +219,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
 - `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
+- `std::array<Cutaway, maxCutaways> cutaways{}` — Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that has to stay in sight.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
 - `bool scatterBlur = true` — Blur the light under scattering surfaces where Quality::scatterBlur reserved it.

@@ -19,6 +19,7 @@ const rows = [
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
   ['Sharpen a soft picture','finish#sharpen-the-picture','Opt-in','','Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there.'],
   ['Outline objects, also behind walls','outlines','Opt-in','Q.outlineSamples E.outlines E.outlineMargin','Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState.'],
+  ['See under roofs','cutaways','Opt-in','E.cutaways','A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open.'],
   ['Smooth motion while walking','lighting-motion','All','E.feedback','Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet.'],
   ['Fill air with light','fog','Opt-in','Q.fogTile Q.fogSlices E.fog','Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans.'],
   ['Burn a fire and let it smoke','volumes','Opt-in','Q.volumes Q.volumeCells Q.volumeTechnique P.setVolumes','About 1 ms for one fire that fills the view, 30 MB each at the default cells. A weaker device draws fewer cells. No fire in mirrored views.'],

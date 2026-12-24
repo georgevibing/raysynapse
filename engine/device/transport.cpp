@@ -851,6 +851,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     detail::validateFog(effects.fog);
     detail::validateOutlines(effects.outlines, effects.outlineMargin);
+    detail::validateCutaways(effects.cutaways);
     if (screenReflections)
         detail::validateReflections(effects.reflections, effects.screenReflections);
     if (effects.fog.enabled() && lighting.fogDensity > 0)
@@ -1290,6 +1291,8 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
     const auto& f = effects.finish;
     // Keep the frame ABI. z is 0 for disabled, 1 for stock, 2 for per-sample extraction.
     const float finishMode = f.coverageBloom && f.bloom > 0 ? 2.f : finishEnabled(f) ? 1.f : 0.f;
+    // The golden ratio spreads the turns evenly, however many frames the resolve keeps.
+    const float turn = temporal ? glm::fract(float(view.sample % 1024) * .61803399f) : 0.f;
     const float temporalFlags = (effects.recenter ? 1.f : 0.f) + (effects.guardHistory ? 2.f : 0.f);
     return {view.viewProjection,
             view.previousVP,
@@ -1314,7 +1317,9 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             {pyramidBloom(f) ? 0.f : f.bloom, float(f.debug), finishMode, temporalFlags},
             {lighting.fogColor, lighting.fogDensity},
             {f.focusDistance, f.defocus, f.shutter, f.maxBlurPixels},
-            effects.probes};
+            effects.probes,
+            {},
+            cutawayData(effects.cutaways, turn)};
 }
 SkinUpload::SkinUpload(const render::Scene& source)
     : scene(source), count(scene.vertices.size()), draws(scene.draws.size()), first(scene.deform.firstVertex),

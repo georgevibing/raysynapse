@@ -242,6 +242,7 @@ class Stage {
         glm::vec3 glow{0};
         bool visible = true;
         std::uint32_t layers = 1, outline = 0;
+        bool cutaway = false;
     };
     struct Pose {
         animation::Player player;
@@ -268,6 +269,7 @@ class Stage {
         glm::vec3 glow{0};
         std::uint32_t on = 0;
         std::uint32_t layers = 1, outline = 0;
+        bool cutaway = false;
     };
 
     // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
@@ -548,7 +550,8 @@ class Stage {
         const std::uint32_t on = part && thing.look.visible && thing.look.opacity > 0 ? 1 : 0;
         shownDraws += on;
         shownDraws -= shown[id].on;
-        shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on, thing.look.layers, thing.look.outline};
+        shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on, thing.look.layers, thing.look.outline,
+                     thing.look.cutaway};
     }
     void restyle(const Thing& thing) {
         for (std::size_t i = 0; i < thing.slots.size(); ++i)
@@ -1270,6 +1273,16 @@ class Stage {
         restyle(*thing);
         return true;
     }
+    // Whether it opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above
+    // a hero. Its shadow stays whole. Set it once for a roof and leave it. See docs/cutaways.md.
+    bool cutaway(Object object, bool opens) {
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.cutaway = opens;
+        restyle(*thing);
+        return true;
+    }
     // 1 is solid and 0 is hidden. Anything between is drawn blended and casts no shadow.
     bool opacity(Object object, float value) {
         auto* thing = find(object);
@@ -1870,6 +1883,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     style.emissive += look.glow;
     style.layers = look.layers;
     style.outline = look.outline;
+    style.cutaway = look.cutaway;
     if (look.opacity < 1) {
         style.cutoffScale *= look.opacity; // Match base alpha so a cutout keeps its mask.
         style.blend = true;

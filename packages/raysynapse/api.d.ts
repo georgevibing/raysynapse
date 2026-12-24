@@ -137,6 +137,7 @@ export interface SpawnOptions {
     readonly glow?: Vec3;
     readonly layers?: number;
     readonly outline?: number;
+    readonly cutaway?: boolean;
     readonly opacity?: number;
     readonly visible?: boolean;
     /** Clip to start with. */
@@ -221,6 +222,9 @@ export declare class SceneObject {
     /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
     get outline(): number;
     set outline(value: number);
+    /** Opens where it hides one of `renderer.effects.cutaways` from the camera, such as a roof above a hero. Its shadow stays whole. */
+    get cutaway(): boolean;
+    set cutaway(value: boolean);
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);

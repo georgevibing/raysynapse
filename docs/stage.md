@@ -83,6 +83,7 @@ The bytes are not kept. Copies of a static model share one mesh and draw in one 
 | `glow(object, {r, g, b})` | Adds light, in the units of `Material::emissive` |
 | `layers(object, mask)` | Which lamps reach it, one bit for each of 16 [light layers](many-lights.md#light-only-chosen-objects). 1 by default |
 | `outline(object, number)` | Which [outline](outlines.md) it shows, 1 to 7. 0 is none |
+| `cutaway(object, opens)` | Whether it opens where it [hides a character](cutaways.md) from the camera. False by default |
 | `opacity(object, value)` | 1 is solid and 0 is hidden. Between them the copy is blended and casts no shadow |
 | `show(object, visible)` | Hides or shows it and keeps everything else |
 | `show(object, part, visible)` | Hides or shows one of the model's draws, in load order. False for a stale handle or a part past the end |

@@ -777,15 +777,52 @@ struct Pipeline::Impl final : MapScene {
             depthPixel = gpu.CreateShaderModule(&desc);
             // The alpha test of readSurface in mesh.slang, on the scene program's bindings and
             // interpolants. Multiply in the same order, so that both cut exactly the same pixels.
+            // Then cutawayHole of transport.slang, which leaves room for a difference in rounding.
             wgpu::ShaderSourceWGSL holes;
             holes.code = R"(
 struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<f32>, surface: vec4<f32>, detail: vec4<f32> }
+struct Frame { vp: mat4x4<f32>, others: array<vec4<f32>, 12>, eye: vec4<f32>, more: array<vec4<f32>, 31>, cutaways: array<vec4<f32>, 8> }
+@group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> draws: array<Draw>;
 @group(0) @binding(2) var wrap: sampler;
 @group(1) @binding(0) var albedo: texture_2d<f32>;
-@fragment fn psDepth(@location(2) uv: vec2<f32>, @location(4) color: vec4<f32>, @interpolate(flat) @location(5) id: u32) {
+fn gone(p: vec3<f32>) -> f32 {
+    var most = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let place = frame.cutaways[2u * k];
+        let shape = frame.cutaways[2u * k + 1u];
+        if (!(place.w > 0.0)) { break; }
+        var gap: f32;
+        var off: f32;
+        if (all(vec3<f32>(frame.vp[0].w, frame.vp[1].w, frame.vp[2].w) == vec3<f32>(0.0))) {
+            let z = vec3<f32>(frame.vp[0].z, frame.vp[1].z, frame.vp[2].z);
+            let along = normalize(z / max(max(abs(z.x), abs(z.y)), max(abs(z.z), 1e-30)));
+            gap = dot(place.xyz - p, along);
+            off = length(place.xyz - p - along * gap);
+        } else {
+            let sight = place.xyz - frame.eye.xyz;
+            let reach = max(length(sight), 1e-3);
+            let ray = p - frame.eye.xyz;
+            let at = dot(ray, sight) / reach;
+            gap = reach - at;
+            off = length(ray - sight * (at / reach)) * reach / max(at, 1e-3);
+        }
+        if (gap > shape.y && off < place.w) {
+            let edge = clamp((place.w - off) / max(place.w * shape.x, 1e-4), 0.0, 1.0);
+            let front = clamp((gap - shape.y) / max(shape.y, 0.05), 0.0, 1.0);
+            most = max(most, shape.z * edge * edge * (3.0 - 2.0 * edge) * front);
+        }
+    }
+    return most;
+}
+@fragment fn psDepth(@builtin(position) clip: vec4<f32>, @location(0) position: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) color: vec4<f32>, @interpolate(flat) @location(5) id: u32) {
     let base = textureSample(albedo, wrap, uv) * color * draws[id].base;
     if (base.a < draws[id].surface.w) { discard; }
+    if (abs(draws[id].emissive.w) >= 65536.0) {
+        let pixel = floor(clip.xy);
+        let share = gone(position);
+        if (share > 0.0 && share > fract(52.9829189 * fract(0.06711056 * pixel.x + 0.00583715 * pixel.y) + frame.cutaways[1].w)) { discard; }
+    }
 })";
             const wgpu::ShaderModuleDescriptor holesDesc{.nextInChain = &holes, .label = "depth-first cut-outs"};
             const auto holesPixel = gpu.CreateShaderModule(&holesDesc);
@@ -2232,7 +2269,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             const auto* const shade = host.front->ready(frontParts, sidesOf(run));
             return depth ? shade : nullptr;
         };
-        const auto cutOut = [&](unsigned id) { return packet.instances[id].surface.w > 0; };
+        const detail::Holes cutOut(packet.instances, uniforms);
         const auto viewport = [&](auto& cmds) {
             if (packet.temporal.scale != TemporalScale::off)
                 cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
@@ -2250,7 +2287,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 const Sides *cut = camera.holes && !cutouts && !host ? &*camera.holes : nullptr,
                             *first = host ? &*host->depth : &*camera.depth;
                 const auto emit = [&](std::span<const unsigned> part) {
-                    detail::drawOpaque(part, packet.instances, cut, std::optional<const Sides*>{},
+                    detail::drawOpaque(part, cutOut, cut, std::optional<const Sides*>{},
                                        [&](auto ids, const Sides* states) {
                                            if (states && !marks)
                                                draw(cmds, ids, *states);
@@ -2285,7 +2322,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                      shader == lobeProgram);
                             });
                         else
-                            detail::drawOpaque(run, packet.instances, camera.solids, masked,
+                            detail::drawOpaque(run, cutOut, camera.solids, masked,
                                 [&](auto part, const Sides& states) { draw(cmds, part, states); },
                                 effects.jointFiltering ? &integrated.value() : nullptr);
                     });
@@ -2467,7 +2504,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                  const auto* const after = depthFirst && !glass ? host.front->ready(frontParts, sidesOf(ids)) : nullptr;
                                  const Sides *const solid = after ? after : &host.opaque,
                                              *const cut = after && camera.holes && !cutouts ? after : &host.opaque;
-                                 detail::drawOpaque(ids, packet.instances, solid, std::optional<const Sides*>(cut),
+                                 detail::drawOpaque(ids, cutOut, solid, std::optional<const Sides*>(cut),
                                                     [&](auto some, const Sides* states) { draw(cmds, some, *states, nullptr, opaqueStats, true); });
                              };
                              detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
@@ -2485,7 +2522,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                                [&](auto ids) { draw(cmds, ids, chosen, nullptr, opaqueStats, true); });
                          else if (after)
                              detail::drawOpaque(
-                                 run, packet.instances, chosen, std::optional<Sides>{},
+                                 run, cutOut, chosen, std::optional<Sides>{},
                                  [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                                  nullptr, after);
                          else
@@ -2494,7 +2531,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                      }
                      const Sides* const front = depthFirst ? &camera.front->pick(frontParts, sidesOf(run)) : nullptr;
                      detail::drawOpaque(
-                         run, packet.instances, depthFirst && camera.holes && !cutouts ? *front : solid(run), cutouts,
+                         run, cutOut, depthFirst && camera.holes && !cutouts ? *front : solid(run), cutouts,
                          [&](auto ids, const Sides& states) { draw(cmds, ids, states, nullptr, opaqueStats); },
                          effects.jointFiltering ? &integrated.value() : nullptr,
                          front);

@@ -123,6 +123,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `bool glow(Object object, glm::vec3 light)` — Added light, in the units of Material::emissive.
 - `bool layers(Object object, std::uint32_t mask)` — Light layers it is in, one bit for each of 16. Throws std::invalid_argument for a higher bit.
 - `bool outline(Object object, std::uint32_t number)` — Which of gpu::Effects::outlines it shows, from 1 to 7. Throws std::invalid_argument for a higher number.
+- `bool cutaway(Object object, bool opens)` — Whether it opens where it hides one of gpu::Effects::cutaways from the camera, such as a roof above a hero.
 - `bool opacity(Object object, float value)` — 1 is solid and 0 is hidden.
 - `bool show(Object object, bool visible)`
 - `bool show(Object object, std::uint32_t part, bool visible)` — Hide or show one part of a copy of a static model, in the order of the model's draws, for example a terrain chunk that is not drawn. False for a copy that is gone, an animated copy or a part it does not have.

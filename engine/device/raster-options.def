@@ -77,6 +77,7 @@ RS_OPTION(Effects, exposedPeak, fx.exposedPeak != 0, "Positive photometric peak"
 RS_OPTION(Effects, finish, true, "Display finish")
 RS_OPTION(Effects, outlines, std::ranges::any_of(fx.outlines, &Outline::shows), "Requires outlineSamples")
 RS_OPTION(Effects, outlineMargin, fx.outlineMargin != .05f, "Metres from 0 to 1000")
+RS_OPTION(Effects, cutaways, std::ranges::any_of(fx.cutaways, &Cutaway::opens), "Up to four soft holes")
 RS_OPTION(Effects, recenter, fx.recenter, "Temporal view with jitter")
 RS_OPTION(Effects, firstPackedDraw, fx.firstPackedDraw != UINT32_MAX, "Start in the packed dynamic suffix")
 RS_OPTION(Effects, probes, fx.probes != materials::Probes{}, "Requires environment")
