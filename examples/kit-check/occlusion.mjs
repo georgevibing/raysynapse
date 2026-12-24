@@ -37,11 +37,13 @@ const WIDTH = 960, HEIGHT = 540;
 // step shares the record of the step it repeats.
 // One record per card, since the noise falls a little differently on each: pixels over the limit, then
 // the worst. d3d12 and web come from an RTX 4090, apple from an M5 in the browser. Other cards use web.
+// The pan, and the roll and roll-pan at light points, were raised once by the owner's decision, when outlines
+// got smooth without temporal scaling (docs/progress.md, "Smooth the outlines at Low").
 const FLICKER = `0 pixels over ${FLICKER_CODES} code`, GHOST = `0 pixels over ${GHOST_CODES} codes`;
 const PAN = 'S2 · Ambient occlusion in a pan', TRAIL = 'S2 · Ambient occlusion trails a moving occluder';
 const PARKED = {
   still: { entry: PAN, limit: FLICKER, d3d12: [1, 1.128], web: [1, 1.128], apple: [1, 1.043] },
-  pan: { entry: PAN, limit: GHOST, d3d12: [423, 5], web: [426, 5], apple: [442, 4] },
+  pan: { entry: PAN, limit: GHOST, d3d12: [561, 7], web: [562, 7], apple: [565, 7] },
   roll: { entry: TRAIL, limit: GHOST, d3d12: [12196, 26], web: [12196, 26], apple: [12167, 26] },
   'roll-pan': { entry: TRAIL, limit: GHOST, d3d12: [11895, 20], web: [11895, 20], apple: [11907, 14] },
 };
@@ -49,8 +51,8 @@ const PARKED = {
 const PARKED_POINTS = {
   still: { entry: PAN, limit: FLICKER, d3d12: [43, 2.974], web: [43, 2.974], apple: [46, 2.993] },
   pan: { entry: PAN, limit: GHOST, d3d12: [98, 8], web: [101, 8], apple: [102, 8] },
-  roll: { entry: TRAIL, limit: GHOST, d3d12: [133, 6], web: [134, 6], apple: [124, 6] },
-  'roll-pan': { entry: TRAIL, limit: GHOST, d3d12: [59, 5], web: [62, 5], apple: [60, 4] },
+  roll: { entry: TRAIL, limit: GHOST, d3d12: [164, 7], web: [167, 7], apple: [154, 6] },
+  'roll-pan': { entry: TRAIL, limit: GHOST, d3d12: [101, 4], web: [103, 4], apple: [91, 4] },
 };
 
 const read = (dir, name) => {
