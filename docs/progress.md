@@ -111,7 +111,9 @@ The first version looked for the front surface at every pixel. Now only outlines
 | [Hills](../examples/hills/README.md), eight views | Pass | Pass |
 | [Salt Flats](../examples/worlds/flats.md) at Low and High, at rest | Edge at Low, blur at High | The same. At most 0.06 steps from D3D12 on average |
 
-**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium and the owner's own look, first of all at the glints on the forehead. For the run, [Salt Flats at Medium](https://raysynapse.com/?world=flats&quality=medium) draws at most 1920 × 1080 like the starter, with a car beside the character. It is the harder test. If it misses 60 frames a second, time the character alone in the starter.
+**The owner's look.** On 24 December 2026 the owner approved the look, with the glints on the forehead as they are.
+
+**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium. For it, [Salt Flats at Medium](https://raysynapse.com/?world=flats&quality=medium) draws at most 1920 × 1080 like the starter, with a car beside the character. It is the harder test. If it misses 60 frames a second, time the character alone in the starter.
 
 ## Light the outline of hair from outside
 
