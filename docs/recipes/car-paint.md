@@ -31,7 +31,7 @@ In the constructor of `MyGame` call `paintCar(*world, world->models.front(), "Bo
 
 ## What you should see
 
-A small, sharp highlight of the sun on the paint and a wide, coloured one below it. On Low, the coat follows the paint, so its highlight is wider and duller.
+A small, sharp highlight of the sun on the paint and a wide, coloured one below it.
 
 ## Likely mistakes
 

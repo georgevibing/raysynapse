@@ -86,24 +86,31 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.fogTile = level().fogTile;
     return q;
 }
-// Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them.
-// Low and switchQuality draw them as plain surfaces. A pipeline with lobes keeps a scene copy of
+// Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is
+// one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of
 // about 10.7 bytes a pixel per view. See docs/surfaces.md#glass-cloth-and-brushed-metal.
 inline bool wantsLobes(const engine::render::Scene& scene) {
     return !switchQuality &&
            std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.active(); });
 }
+// True when light spreads below a surface of the scene, as in skin. Medium and High blur that light in the
+// picture and Low softens the edge of the shadow instead. See docs/skin.md.
+inline bool wantsScatter(const engine::render::Scene& scene) {
+    return wantsLobes(scene) &&
+           std::ranges::any_of(scene.materials, [](const auto& m) { return m.lobes.scatter > 0; });
+}
 // Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
 inline engine::gpu::Quality quality(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
     auto q = quality(sky);
     q.lobes = wantsLobes(scene);
+    q.scatterBlur = wantsScatter(scene) && host::preset != host::Preset::low;
     return q;
 }
-// True when a model saved while the game runs brings the first lobed material. The game then
+// True when a model saved while the game runs brings the first lobed material or the first skin. The game then
 // starts the renderer again, as for a saved shader, so the lobes draw. Removing them later keeps
-// the scene copy until the next restart.
+// the scene copy until the next restart. For a pipeline made with prepared(), which holds every level.
 inline bool needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene) {
-    return !pipeline.hasLobes() && wantsLobes(scene);
+    return (!pipeline.hasLobes() && wantsLobes(scene)) || (!pipeline.hasScatterBlur() && wantsScatter(scene));
 }
 
 // True when a level asks for reflections and the scene has a surface glossy enough to show them.
@@ -124,9 +131,11 @@ inline bool needsReflections(const engine::gpu::Pipeline& pipeline, const engine
 
 // Prepare the programs of every level once. select() then keeps only the chosen level's images,
 // history and shadow pages in memory.
-inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false) {
+inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false,
+                                     bool scatter = false) {
     auto q = quality(sky);
     q.lobes = lobes;
+    q.scatterBlur = scatter;
     q.screenReflections = reflections;
     q.shaders = looks::shaders;
 #ifdef ENGINE_STUDIO_BENCHMARK
@@ -149,7 +158,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
 }
 
 inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene) {
-    return prepared(sky, wantsLobes(scene), wantsReflections(scene));
+    return prepared(sky, wantsLobes(scene), wantsReflections(scene), wantsScatter(scene));
 }
 
 inline void select(engine::gpu::Pipeline& pipeline) {
@@ -163,6 +172,7 @@ inline engine::gpu::Effects effects() {
         fx.fog.extinction = level().fogExtinction;
     fx.reflections = level().reflections ? 1.f : 0.f;
     fx.ambientOcclusion = level().occlusion;
+    fx.scatterBlur = host::preset != host::Preset::low; // Low softens the edge of a shadow on skin instead.
     return fx;
 }
 // Bloom of every frame. The pyramid keeps the light of small moving highlights steady. Key 4 (the
@@ -189,7 +199,6 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
                                   engine::gpu::Pipeline& pipeline) {
     auto fx = effects();
     fx.center = player;
-    fx.disableLobes = pipeline.hasLobes() && host::preset == host::Preset::low;
     fx.extent = 12;
     fx.bias = .01f;
     // The sun's width in the shadow pages is penumbra over the side of the one sun map, whichever

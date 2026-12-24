@@ -30,7 +30,7 @@ In the constructor of `MyGame` call `makeHair(*world, world->models.front(), "Ha
 
 ## What you should see
 
-Walk round the head in the sun. A white band and a wider band in the colour of the hair lie across the strands and slide as you move. With the sun behind the head its edge lights up and the middle stays dark. On Low, the hair keeps one plain highlight.
+Walk round the head in the sun. A white band and a wider band in the colour of the hair lie across the strands and slide as you move. With the sun behind the head its edge lights up and the middle stays dark.
 
 ## Likely mistakes
 

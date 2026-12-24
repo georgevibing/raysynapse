@@ -471,16 +471,6 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
   assert(cmakeText.includes(lastMaterial));
   if (!cmakeText.includes('engine_stage_diffuse_grid(game)'))
     cmakeText = cmakeText.replace(lastMaterial, lastMaterial + '\nengine_stage_diffuse_grid(game)');
-  // The lines that docs/skin.md adds to a starter game, for the skin recipe.
-  const guide = readFileSync(join(root, 'docs/skin.md'), 'utf8');
-  const insert = (text, before, added) => {
-    assert(guide.includes(`\`${added}\` after \`${before}\``), `docs/skin.md no longer adds ${added}`);
-    assert(text.includes(before));
-    return text.replace(before, `${before}\n${added}`);
-  };
-  cmakeText = insert(cmakeText, 'engine_stage_lobes(game)', 'engine_stage_scatter(game)');
-  const rasterPath = join(project, 'raster.hpp');
-  writeFileSync(rasterPath, insert(readFileSync(rasterPath, 'utf8'), 'q.lobes = lobes;', 'q.scatterBlur = lobes;'), 'utf8');
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
   // Build one starter driver whose active recipe is selected at runtime so all 28
@@ -696,8 +686,16 @@ class RecipeHarness final : public host::Game {
             if (!(skin.scatter > 0.f) || skin.scatterMap < 0 || !(skin.thickness > 0.f)) throw std::runtime_error("The skin has no thickness");
             showSkin(pipeline, tierControls, *world, config, sky);
             if (!pipeline->hasLobes()) throw std::runtime_error("The skin draws as a plain surface");
+        } else if (mode == "skin" && tick == 4) {
+            if (pipeline->scatterMode() != gpu::ScatterMode::blur) throw std::runtime_error("The starter does not spread the light");
+            host::preset = host::Preset::low;
+            raster::select(*pipeline);
         } else if (mode == "skin" && tick == 6) {
-            if (pipeline->scatterMode() != gpu::ScatterMode::blur) throw std::runtime_error("The guide's three lines do not spread the light");
+            if (pipeline->scatterMode() != gpu::ScatterMode::edge) throw std::runtime_error("Low does not soften the edge of the shadow");
+            host::preset = host::Preset::high;
+            raster::select(*pipeline);
+        } else if (mode == "skin" && tick == 9) {
+            if (pipeline->scatterMode() != gpu::ScatterMode::blur) throw std::runtime_error("High does not spread the light again");
         } else if (mode == "eyes" && !didOneShot) {
             didOneShot = true;
             render::MeshBuilder b;
@@ -774,6 +772,7 @@ class RecipeHarness final : public host::Game {
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
         effects.samples = 1;
         effects.packedMotion = true;
+        effects.scatterBlur = raster::effects().scatterBlur;
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         effects.exposure = mode == "automatic-exposure"

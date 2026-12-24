@@ -27,12 +27,13 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky)` — For a game that uses only the chosen level, including the recipe examples.
-- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth and brushed metal at Medium and High when a model in the scene uses them. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
+- `inline bool raster::wantsLobes(const engine::render::Scene& scene)` — Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is one of them. switchQuality draws them as plain surfaces. A pipeline with lobes keeps a scene copy of about 10.7 bytes a pixel per view.
+- `inline bool raster::wantsScatter(const engine::render::Scene& scene)` — True when light spreads below a surface of the scene, as in skin.
 - `inline engine::gpu::Quality raster::quality(const engine::materials::Environment& sky, const engine::render::Scene& scene)` — Hosts with a fixed tier can enable scene lobes without reserving alternate profiles.
-- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material. Removing them later keeps the scene copy until the next restart.
+- `inline bool raster::needsLobes(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — True when a model saved while the game runs brings the first lobed material or the first skin. Removing them later keeps the scene copy until the next restart.
 - `inline bool raster::wantsReflections(const engine::render::Scene& scene)` — True when a level asks for reflections and the scene has a surface glossy enough to show them. A roughness map can hold glossy texels under any factor, so a mapped material counts. switchQuality prepares four samples beside one, which reflections cannot share.
 - `inline bool raster::needsReflections(const engine::gpu::Pipeline& pipeline, const engine::render::Scene& scene)` — Like needsLobes, for a material that a save has made glossy.
-- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false)` — Prepare the programs of every level once. select() then keeps only the chosen level's images, history and shadow pages in memory.
+- `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, bool lobes = false, bool reflections = false, bool scatter = false)` — Prepare the programs of every level once. select() then keeps only the chosen level's images, history and shadow pages in memory.
 - `inline engine::gpu::Quality raster::prepared(const engine::materials::Environment& sky, const engine::render::Scene& scene)`
 - `inline void raster::select(engine::gpu::Pipeline& pipeline)`
 - `inline engine::gpu::Effects raster::effects()`

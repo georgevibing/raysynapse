@@ -271,6 +271,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += reflection.movingMirror ? "true" : "false";
     out += ",\"glassFallback\":";
     out += reflection.glassFallback ? "true" : "false";
+    using Scatter = engine::gpu::ScatterMode;
+    const auto scatter = game.renderer().scatterMode();
+    out += ",\"scatterMode\":"; // How the last view drew skin, wax and marble.
+    appendJsonString(out, scatter == Scatter::blur ? "blur" : scatter == Scatter::edge ? "edge" : "none");
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";

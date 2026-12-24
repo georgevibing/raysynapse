@@ -4,7 +4,7 @@ Give a surface what plain paint cannot show: glass that bends the view behind it
 
 ## Turn it on
 
-**Glass, sheen, anisotropy and clear coat follow the model** on Medium and High. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
+**Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
 Supply the floor in `q.reflectionPlanes` to retain off-screen objects behind the glass. Check a lit lens in motion for bright flecks.
 
@@ -77,7 +77,7 @@ It draws with lamps, the sun, the environment and [screen reflections](reflectio
 
 ## Limits
 
-- **Lobes draw only in a photometric raster Pipeline.** Elsewhere, and on Low, the stock surface draws: brushed metal keeps its stretched highlight, glass is opaque with a full shadow, and sheen and specular are ignored. Ray tracing does not see the lobes.
+- **Lobes draw only in a photometric raster Pipeline.** Elsewhere, and with `Effects::disableLobes`, the stock surface draws: brushed metal keeps its stretched highlight, glass is opaque with a full shadow, and sheen and specular are ignored. Ray tracing does not see the lobes.
 - **Glass sees only the opaque scene** behind it, so smoke behind a window disappears. It bends the view by one screen offset of at most an eighth of the view (`lobes::maxScreenOffset`).
 - **Glass casts a full shadow or none.** Its strength is `1 − transmission × (1 − metallic)`. Below 0.5 it casts none. Shadows ignore colour, attenuation and maps. For a window that shadows its frame but not its pane, give the frame and the glass two materials.
 

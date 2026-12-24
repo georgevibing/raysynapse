@@ -4,7 +4,7 @@ Give hair two highlights, one white and one in its own colour, and let light tra
 
 ## Turn it on
 
-**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
+**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
 
 ### Set up hair
 
@@ -48,7 +48,7 @@ view.sampling = engine::render::Sampling::temporal;
 
 ## Limits
 
-- **A brushed surface draws instead** without `Quality::lobes`, with `Effects::disableLobes`, and on Low in the starter. It keeps one highlight across the strands, and no light comes through.
+- **A brushed surface draws instead** without `Quality::lobes` and with `Effects::disableLobes`. It keeps one highlight across the strands, and no light comes through.
 - **The mesh is yours.** The renderer lights cards, shells and closed shapes. It grows no strands and moves none.
 - **Light through hair needs a shadow map.** A lamp without shadow pages guesses the depth from the way the surface faces.
 - **Anything in front counts as hair.** The shadow map gives a distance, so a wall close behind a head darkens it as so much hair would.

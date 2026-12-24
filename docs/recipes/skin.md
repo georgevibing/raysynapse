@@ -28,11 +28,11 @@ inline void showSkin(std::unique_ptr<engine::gpu::Pipeline>& pipeline, raster::C
 }
 ```
 
-In the constructor of `MyGame` call `makeSkin(*world, world->models.front(), "Face");` with a name from [your model](change-material-runtime.md), then `showSkin(pipeline, controls, *world, config, sky);`. Add the [three lines of the guide](../skin.md#turn-it-on) to spread the light in the picture too.
+In the constructor of `MyGame` call `makeSkin(*world, world->models.front(), "Face");` with a name from [your model](change-material-runtime.md), then `showSkin(pipeline, controls, *world, config, sky);`.
 
 ## What you should see
 
-The edge between light and shade on the face is soft and a little red. With the sun behind the head, the ears glow orange and the rest stays dark. On Low, the face draws as a plain surface.
+The edge between light and shade on the face is soft and a little red. With the sun behind the head, the ears glow orange and the rest stays dark. On Low, only the edge of the shadow is soft.
 
 ## Likely mistakes
 
