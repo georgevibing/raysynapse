@@ -340,6 +340,8 @@ export interface RendererStats {
     };
     /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
     readonly scatter: 'none' | 'edge' | 'blur';
+    /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
+    readonly focus: 'none' | 'compact' | 'layered';
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {

@@ -94,4 +94,4 @@ A film runs on the CPU in under a microsecond a frame and allocates only when yo
 - **Nothing is blurred.** Set `stop` on the keys and call `effects.finish.blur(shot.blur)`.
 - **The moment never passes.** Call `intro.update` once in every frame, also while it does not play.
 
-[Compiled recipe](recipes/cutscene.md) · [How this was measured](progress.md#film-shots-lenses-and-shaking) · [How it works](engineering/how-it-works.md#film-shots)
+[Watch one live](https://raysynapse.com/?world=flats&variant=film) · [Compiled recipe](recipes/cutscene.md) · [How this was measured](progress.md#film-shots-lenses-and-shaking) · [How it works](engineering/how-it-works.md#film-shots)

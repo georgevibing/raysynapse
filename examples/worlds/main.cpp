@@ -116,6 +116,12 @@ public:
                glm::dot(glm::normalize(at.target - at.eye), glm::normalize(last.target - last.eye)) < .7f;
     view.still = shown >= 0 && step < 1e-9;
     view.camera = {at.eye, glm::normalize(at.target - at.eye), glm::radians(at.fov), aspect, .08f, 900.f};
+    if (at.film) {
+      view.camera = at.film->view(aspect, .08f, 900.f);
+      view.blur = at.film->blur(float(h), aspect, view.seconds);
+      // A film says where its cuts are. Only a jump in time adds one.
+      view.cut = shown < 0 || step > .3 || !last.film || at.shot != last.shot;
+    }
     if (w != width || h != height)
       pipeline->resize(w, h);
     world->draw(*pipeline, view);
@@ -192,7 +198,8 @@ EMSCRIPTEN_KEEPALIVE int drawWorld(double t, double seconds, unsigned width, uns
 EMSCRIPTEN_KEEPALIVE int cameraWorld(double t, double aspect, const char *variant, double *out) {
   return guarded([&] {
     const auto p = active().get().shot(host::wrap(t), float(aspect), variant ? variant : "");
-    const std::array<double, 8> values{p.eye.x, p.eye.y, p.eye.z, p.target.x, p.target.y, p.target.z, p.fov, p.speed};
+    const float fov = p.film ? glm::degrees(p.film->view(float(aspect)).fovY) : p.fov;
+    const std::array<double, 8> values{p.eye.x, p.eye.y, p.eye.z, p.target.x, p.target.y, p.target.z, fov, p.speed};
     std::ranges::copy(values, out);
   });
 }

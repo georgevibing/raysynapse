@@ -17,6 +17,7 @@ const rows = [
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
+  ['Blur what a lens leaves out of focus','game-optics','All, with a lens stop','Q.focusBlur','About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it.'],
   ['Sharpen a soft picture','finish#sharpen-the-picture','Opt-in','','Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there.'],
   ['Outline objects, also behind walls','outlines','Opt-in','Q.outlineSamples E.outlines E.outlineMargin','Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState.'],
   ['See under roofs','cutaways','Opt-in','E.cutaways','A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open.'],

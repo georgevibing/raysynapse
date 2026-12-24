@@ -22,6 +22,7 @@
 #include "sky.hpp"
 #include "hud-check.hpp"
 #include "views.hpp"
+#include "focus.hpp"
 #include "marks.hpp"
 #include "clusters.hpp"
 #include "panes.hpp"
@@ -1368,6 +1369,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* marksLog() {
     bakedText = marked->describe();
     return bakedText.c_str();
 }
+// Focus blur: the same page protocol.
+std::unique_ptr<focuscheck::Check> focused;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawFocus(int shot) try {
+    if (!focused)
+        focused = std::make_unique<focuscheck::Check>("/shaders", false);
+    focused->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* focusLog() {
+    if (!focused)
+        focused = std::make_unique<focuscheck::Check>("/shaders", false);
+    bakedText = focused->describe();
+    return bakedText.c_str();
+}
 // Clusters: the same page protocol.
 std::unique_ptr<clustercheck::Check> clustered;
 clustercheck::Check& clusterShots() {
@@ -1822,6 +1840,7 @@ int main(int argc, char** argv) try {
     const bool blended = std::ranges::find(args, "--panes") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
     const bool marks = std::ranges::find(args, "--marks") != args.end();
+    const bool focus = std::ranges::find(args, "--focus") != args.end();
     const bool clusters = std::ranges::find(args, "--clusters") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
     const bool views = std::ranges::find(args, "--views") != args.end();
@@ -1835,10 +1854,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky + marks + clusters + overlay + views ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + clusters + overlay + views > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky + marks + focus + clusters + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + focus + clusters + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --clusters | --hud | --views] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --focus | --clusters | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -1973,6 +1992,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "marks.json") << check.describe();
         std::cout << "marks " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (focus) {
+        focuscheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "focus.json") << check.describe();
+        std::cout << "focus " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (clusters) {

@@ -60,7 +60,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::optional<Projection> project(glm::vec3 point) const` — Uses the same unjittered matrices as the rasterized image. Returns no value for an invalid lens, a nonfinite point, a perspective point on or behind the eye plane or a result that overflows.
 
 ### `engine::render::LensBlur` — Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
-- `static constexpr float widest = 32` — What the renderer can draw.
+- `static constexpr float widest = 128` — What gpu::Finish takes.
 - `static constexpr float longest = 8`
 - `float focusDistance = 1` — Depth in metres that stays sharp.
 - `float defocus = 0` — Radius in pixels at an endless distance.

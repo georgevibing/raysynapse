@@ -7,6 +7,7 @@
 #include "outline.hpp"
 #include "cutaway.hpp"
 #include "output.hpp"
+#include "focus.hpp"
 #include "fog.hpp"
 #include "reflections.hpp"
 #include "raster-rules.hpp"
@@ -308,6 +309,10 @@ struct Quality {
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
+    // Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of
+    // small lamps kept. Requires outputPass and engine_stage_focus. Without it a compact filter draws.
+    // About 7 bytes a pixel of each view that blurs, from its first blurred frame on. See docs/game-optics.md.
+    bool focusBlur = false;
     // Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires
     // photometric raster and engine_stage_outlines. See docs/outlines.md.
     unsigned outlineSamples = 0;
@@ -367,9 +372,11 @@ struct Finish {
     float bloom = 0;       // Local HDR bloom in [0, 1].
     int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
     float focusDistance = 1;  // Depth in metres that stays sharp. See docs/game-optics.md.
-    float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 32].
+    float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 128].
     float shutter = 0;        // Motion blur: how many frames of motion one streak covers, in [0, 8].
-    float maxBlurPixels = 12; // Limit in pixels for the radius and for half a streak, in [1, 32].
+    // Limit in pixels for the radius and for half a streak, in [1, 128]. Streaks, and the radius without
+    // Quality::focusBlur, stop at 32.
+    float maxBlurPixels = 12;
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
     bool coverageBloom = false;
@@ -514,6 +521,12 @@ struct Effects {
         return *this == previous;
     }
 };
+namespace detail {
+// Whether a view with these effects blurs what lies out of focus. Inspection and measurements stay sharp.
+inline bool defocuses(const Effects& effects) noexcept {
+    return effects.finish.defocus > 0 && effects.finish.debug == 0 && effects.measurement == Measurement::none;
+}
+} // namespace detail
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects);
 
@@ -628,6 +641,8 @@ class Pipeline final {
     [[nodiscard]] DiffuseTechnique diffuseLight() const noexcept { return activeDiffuse; }
     // True when the last submitted view used a reduced region or incomplete geometry.
     [[nodiscard]] bool diffuseLimited() const noexcept { return activeDiffuseLimited; }
+    // Which filter drew Finish::defocus in the last submitted view.
+    [[nodiscard]] FocusTechnique focusBlur() const noexcept { return activeFocus; }
     // What the last submitted view worked out at light points and not at every pixel.
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
     // True when the last submitted view ran OcclusionQuality::traced and not its fallback.
@@ -1053,6 +1068,7 @@ class Pipeline final {
     glm::vec3 fieldEye{0};    // Where the main view last centred it.
     std::array<glm::vec3, 4> distantLight{}; // Quality::environment for the probes.
     bool activeDiffuseLimited = false, activeTraced = false;
+    FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;
     ScatterMode activeScatter = ScatterMode::none;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
@@ -1158,7 +1174,7 @@ class Pipeline final {
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
     void storeHud(const Hud& hud, std::span<const std::uint8_t> declared);
-    bool outputPass = false, hdrRequested = false, bloomPyramid = false;
+    bool outputPass = false, hdrRequested = false, bloomPyramid = false, focusReserved = false;
     bool screenReflections = false; // Quality::screenReflections.
     ReflectionState activeReflection{};
     detail::VolumePlan volumePlan;
@@ -1381,6 +1397,8 @@ class Pipeline final {
                                     technique == ReflectionTechnique::planar && filtered &&
                                         packet.mirror.plane.maxRoughness > .25f};
                 activeReflection.movingMirror = packet.mirror.moving;
+                activeFocus = !detail::defocuses(effects)  ? FocusTechnique::none
+                              : focusReserved ? FocusTechnique::layered : FocusTechnique::compact;
                 activeOutline = {unsigned(packet.outline.draws.size()), packet.outline.area, outlineSamples};
                 activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
                 for (const auto* list : {&packet.receivers, &packet.panes})

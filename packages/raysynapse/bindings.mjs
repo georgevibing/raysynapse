@@ -151,7 +151,7 @@ export const classes = [
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats',
-      hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats',
+      hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
       reset: 'Renderer.resetHistory', setTargets: targets, targetStorage: targets, rasterStorage: 'Renderer.stats', present: targets, renderTo: targets,
       setOutput: 'Renderer.output', output: 'Renderer.stats', exposure: { to: 'Renderer.stats', overloads: 2 },

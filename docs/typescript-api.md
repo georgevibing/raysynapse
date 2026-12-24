@@ -83,6 +83,8 @@ export interface RendererStats {
     };
     /** How light under skin, wax and marble draws: `'none'` in view, a softer `'edge'` of the shadow, or a `'blur'`. */
     readonly scatter: 'none' | 'edge' | 'blur';
+    /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
+    readonly focus: 'none' | 'compact' | 'layered';
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -791,6 +793,13 @@ export interface Quality {
      */
     bloomPyramid: boolean;
     /**
+     * Draw `Finish.defocus` in near and far layers after the resolve: wider, smoother and with the
+     * light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of
+     * each view that blurs, from its first blurred frame on.
+     * @defaultValue false
+     */
+    focusBlur: boolean;
+    /**
      * Reserve `Effects.outlines`, with 1 or 4 samples of the outlined shapes. Zero keeps none.
      * Requires photometric raster and engine_stage_outlines.
      * @defaultValue 0
@@ -1106,7 +1115,7 @@ export interface Finish {
      */
     focusDistance: number;
     /**
-     * Focus blur: radius in pixels at an endless distance, in [0, 32].
+     * Focus blur: radius in pixels at an endless distance, in [0, 128].
      * @defaultValue 0
      */
     defocus: number;
@@ -1116,7 +1125,7 @@ export interface Finish {
      */
     shutter: number;
     /**
-     * Limit in pixels for the radius and for half a streak, in [1, 32].
+     * Limit in pixels for the radius and for half a streak, in [1, 128].
      * @defaultValue 12
      */
     maxBlurPixels: number;

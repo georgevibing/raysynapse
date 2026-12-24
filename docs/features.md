@@ -33,6 +33,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
+| [Blur what a lens leaves out of focus](game-optics.md) | Yes | Yes | All, with a lens stop | `Quality::focusBlur` | About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it. |
 | [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
 | [Outline objects, also behind walls](outlines.md) | Yes | Yes | Opt-in | `Quality::outlineSamples`, `Effects::outlines`, `Effects::outlineMargin` | Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState. |
 | [See under roofs](cutaways.md) | Yes | Yes | Opt-in | `Effects::cutaways` | A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open. |
@@ -139,6 +140,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::volumeCells` | Cells of each volume | — |
 | `Quality::volumeTechnique` | Ask for the fallback of volumes | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
+| `Quality::focusBlur` | Requires `Quality::outputPass`. Stage output before focus | — |
 | `Quality::outlineSamples` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |

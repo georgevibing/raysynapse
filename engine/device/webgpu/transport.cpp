@@ -9,6 +9,7 @@
 #include "field-copies.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
+#include "focus.hpp"
 #include "outline.hpp"
 #include "output.hpp"
 #include "fog.hpp"
@@ -295,6 +296,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     webgpu::OutputPass mapping;
+    webgpu::FocusPass focus; // Quality::focusBlur.
     webgpu::OutlinePass outlines;
     Sides outlined; // Stock draws with an outline.
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
@@ -1031,6 +1033,8 @@ fn gone(p: vec3<f32>) -> f32 {
                            shader(cfg.shaderDirectory, "output-vs"), shader(cfg.shaderDirectory, "output-ps"));
         if (quality.bloomPyramid)
             mapping.createBloom(shader(cfg.shaderDirectory, "bloom-down"), shader(cfg.shaderDirectory, "bloom-up"));
+        if (quality.focusBlur)
+            focus.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, webgpu::OutputPass::SLOTS);
         constexpr std::array targets{OUTPUT, HDR};
         const auto resolve = load("resolve-vs");
         profile = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
@@ -1952,6 +1956,8 @@ fn gone(p: vec3<f32>) -> f32 {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (focus.ready())
+                focus.release(i);
             if (occlusion.ready())
                 occlusion.release(i);
             if (fog.ready())
@@ -2035,7 +2041,8 @@ fn gone(p: vec3<f32>) -> f32 {
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         chosen = packet.ranges;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
-        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid || detail::sharpens(effects.finish));
+        const bool defocused = focus.ready() && detail::defocuses(effects); // It requires the output pass.
+        const bool linear = mapping.ready() && (automatic || (!target && hdrActive) || pyramid || defocused || detail::sharpens(effects.finish));
         const unsigned outputSlot = target ? 1 + packet.target : 0;
         const unsigned viewWidth = target ? target->shape.width : size.width;
         const unsigned viewHeight = target ? target->shape.height : size.height;
@@ -2052,6 +2059,8 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
         uniforms.temporal.x = std::min(uniforms.temporal.x, packet.memory);
+        if (defocused)
+            uniforms.optics.y = 0; // The resolve then draws the motion streaks alone.
         if (packet.temporal.scale != TemporalScale::off) {
             const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
             const float historyMode = packet.accumulate ? 28.f : entering ? 20.f : 12.f;
@@ -2128,7 +2137,7 @@ fn gone(p: vec3<f32>) -> f32 {
         detail::OutputFrame finalPass{};
         // The history holds the picture already unless a display effect, the sky, a caller's program or
         // thin draws over it change what is shown.
-        const bool kept = linear && !atmosphere.view && !field.program.enabled() && !useCustom &&
+        const bool kept = linear && !defocused && !atmosphere.view && !field.program.enabled() && !useCustom &&
                           (thin.features.empty() || packet.temporal.scale == TemporalScale::off) &&
                           detail::showsHistory(uniforms);
         if (linear) {
@@ -2796,6 +2805,11 @@ fn gone(p: vec3<f32>) -> f32 {
             cmds.Draw(3);
             cmds.End();
         }
+        if (defocused)
+            focus.encode(queue, encoder, outputSlot,
+                         detail::focusFrame(viewWidth, viewHeight, effects.finish.focusDistance, effects.finish.defocus,
+                                            effects.finish.maxBlurPixels),
+                         linearTarget, images.history[images.write].view);
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
         if (packet.outline.active()) {
@@ -2860,6 +2874,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
+    focusReserved = quality.focusBlur;
     initShadows(scene, quality);
     geometryAsked = quality.virtualGeometry != 0;
     geometryReason = impl_->clusterReason;

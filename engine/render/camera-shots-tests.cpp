@@ -36,11 +36,15 @@ void checkLens() {
     close(small.focusDistance, 3, 1e-5f, "It is sharp at the subject");
     close(small.defocus, 9.534f, .01f, "The radius of a 50 mm lens at f/2");
     close(large.defocus, 2 * small.defocus, 1e-3f, "The same part of the picture at twice the height");
-    check(!small.limited && small.shutter == 0 && small.maxBlurPixels == 32, "Without a shutter nothing streaks");
+    check(!small.limited && small.shutter == 0, "Without a shutter nothing streaks");
+    close(small.maxBlurPixels, 97.2f, 1e-3f, "At most 9% of the height");
     s.lens.stop = 4;
     close(s.blur(1080, 1.78f, 0).defocus, small.defocus / 2, 1e-3f, "f/4 blurs half as much as f/2");
     s.lens = {.focal = 85, .stop = 1.2f};
-    check(s.blur(2160, 1.78f, 0).limited && s.blur(2160, 1.78f, 0).defocus == 32, "A blur past the limit says so");
+    check(!s.blur(2160, 1.78f, 0).limited, "f/1.2 at three metres fits");
+    s.focus = {0, 0, 2};
+    check(s.blur(2160, 1.78f, 0).limited && s.blur(2160, 1.78f, 0).maxBlurPixels == 128, "A blur past the limit says so");
+    s.focus.reset();
     s.lens.stop = 0;
     check(s.blur(1080, 1.78f, 0).defocus == 0, "Without a stop all is sharp");
     s.lens = {.focal = 50, .frame = 16 / 9.f, .stop = 2};

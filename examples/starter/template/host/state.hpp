@@ -282,6 +282,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     const auto scatter = game.renderer().scatterMode();
     out += ",\"scatterMode\":"; // How the last view drew skin, wax and marble.
     appendJsonString(out, scatter == Scatter::blur ? "blur" : scatter == Scatter::edge ? "edge" : "none");
+    // Which filter drew what a lens leaves out of focus.
+    constexpr const char* blurs[]{"none", "compact", "layered"};
+    out += ",\"focusBlur\":";
+    appendJsonString(out, blurs[unsigned(game.renderer().focusBlur())]);
     // Which technique drew bounce light in the last view.
     constexpr const char* bounces[]{"off", "surface", "rayTraced", "probes"};
     out += ",\"bounceLight\":";

@@ -28,6 +28,7 @@ export const reserved: Input<Quality> = {
   shadowResolution: sunMap,
   outputPass: true,
   bloomPyramid: true,
+  focusBlur: true,
   temporalScale: 'native',
   shadowPages: Math.max(...Object.values(levels).map((l) => l.cascades)),
   pageSize: Math.max(...Object.values(levels).map((l) => l.pageSize)),

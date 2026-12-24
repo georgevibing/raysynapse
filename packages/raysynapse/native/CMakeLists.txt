@@ -68,7 +68,7 @@ function(shader_group name)
 endfunction()
 add_custom_target(shader-programs)
 shader_group(base engine-pipeline-shaders engine-photometric-shaders engine-output-shaders
-             engine-bloom-shaders engine-sky-shaders engine-skinning-shaders)
+             engine-bloom-shaders engine-focus-shaders engine-sky-shaders engine-skinning-shaders)
 shader_group(lobes engine-lobe-shaders)
 shader_group(scatter engine-scatter-shaders)
 shader_group(reflections engine-reflection-shaders)

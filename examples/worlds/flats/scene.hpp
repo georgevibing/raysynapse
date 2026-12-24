@@ -83,6 +83,32 @@ inline Pose onTable(Pose pose, double t) {
   return pose;
 }
 
+// The film: five shots with real lenses, on the table like the route. The eyes, the headlight and the
+// front wheel are places in the models. A key without a focus is sharp at its target.
+constexpr vec3 eyes{1.455f, 1.695f, 1.06f}, headlight{.12f, .80f, 1.93f}, rim{.32f, .50f, 1.15f};
+constexpr std::array<camera::Key, 3> pull{{ // From the headlight to the driver behind it.
+    {.at = 0, .eye = {-.55f, .98f, 3.25f}, .target = {.55f, 1.05f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
+    {.at = 1.5f, .eye = {-.49f, 1.00f, 3.24f}, .target = {.62f, 1.10f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
+    {.at = 4, .eye = {-.40f, 1.05f, 3.22f}, .target = {.76f, 1.22f, 1.30f}, .focal = 46, .stop = 1.8f, .focus = eyes},
+}};
+constexpr std::array<camera::Key, 2> close{{
+    {.at = 0, .eye = {2.05f, 1.68f, 2.06f}, .target = {1.44f, 1.672f, 1.02f}, .focal = 85, .stop = 2, .focus = eyes},
+    {.at = 4, .eye = {1.92f, 1.68f, 1.90f}, .target = {1.44f, 1.676f, 1.02f}, .focal = 85, .stop = 2, .focus = eyes},
+}};
+constexpr std::array<camera::Key, 2> behind{{
+    {.at = 0, .eye = {2.55f, 1.78f, .02f}, .target = {1.36f, 1.60f, .90f}, .focal = 70, .stop = 2},
+    {.at = 3.5f, .eye = {2.42f, 1.76f, -.12f}, .target = {1.34f, 1.60f, .88f}, .focal = 70, .stop = 2},
+}};
+constexpr std::array<camera::Key, 2> wheel{{ // Past the legs of the driver, close to the lens.
+    {.at = 0, .eye = {2.75f, .52f, 1.45f}, .target = {.55f, .55f, 1.15f}, .focal = 50, .stop = 1.8f, .focus = rim},
+    {.at = 3, .eye = {2.45f, .50f, 2.75f}, .target = {.45f, .56f, 1.20f}, .focal = 50, .stop = 1.8f, .focus = rim},
+}};
+constexpr std::array<camera::Key, 2> leave{{
+    {.at = 0, .eye = {3.3f, .55f, 4.3f}, .target = {.35f, .95f, .35f}, .roll = .02f, .focal = 32, .stop = 4, .focus = eyes},
+    {.at = 3.5f, .eye = {5.0f, 1.75f, 5.6f}, .target = {.25f, .85f, .2f}, .focal = 32, .stop = 4, .focus = eyes, .rest = true},
+}};
+constexpr std::array<camera::Shot, 5> shots{{{pull}, {close}, {behind}, {wheel}, {leave}}}; // 18 seconds.
+
 // The Stage policy, except that the ground casts no shadow.
 struct Sight : stage::Policy {
   explicit Sight(const stage::Policy &base) : stage::Policy(base) {}
@@ -105,6 +131,8 @@ class Flats final : public worlds::World {
   gpu::TemporalState active;
   std::string skinBy = "none";
   Tier tier = Tier::high, made = Tier::high;
+  mutable camera::Film film{shots};
+  gpu::FocusTechnique blurred{};
 
   render::Material &find(stage::Model model, std::string_view name) {
     if (auto *m = stage.material(model, name))
@@ -208,7 +236,7 @@ public:
     gpu::Quality q{.photometric = true};
     q.environment = &light;
     q.sky = &picture;
-    q.outputPass = q.bloomPyramid = q.ambientOcclusion = q.lobes = true;
+    q.outputPass = q.bloomPyramid = q.focusBlur = q.ambientOcclusion = q.lobes = true;
     q.scatterBlur = t != Tier::low; // Without it the shadow on skin still has a soft edge.
     q.temporalScale = t == Tier::high ? gpu::TemporalScale::native : gpu::TemporalScale::percent67;
     q.sunCascades = t == Tier::high ? 4 : 3;
@@ -280,29 +308,33 @@ public:
     fx.ambientOcclusion = {.enabled = true, .radius = .5f, .strength = .9f,
                            .quality = tier == Tier::high ? gpu::OcclusionQuality::high : gpu::OcclusionQuality::medium};
     fx.scatterBlur = tier != Tier::low;
+    fx.finish.blur(view.blur);
     pipeline.draw({.camera = view.camera, .width = view.width, .height = view.height, .time = t,
                    .sampling = render::Sampling::temporal, .cut = view.cut},
                   sun, fx, Sight(stage.policy()));
     active = pipeline.temporalState();
+    blurred = pipeline.focusBlur();
     skinBy = std::array{"none", "edge", "blur"}[std::size_t(pipeline.scatterMode())];
   }
 
   std::string state() const override {
     constexpr std::array names{"single", "stock", "shared", "supersampled"};
-    return std::string(",\"smoothing\":\"") + names[std::size_t(active.technique)] + "\",\"skin\":\"" + skinBy + "\"";
+    return std::string(",\"smoothing\":\"") + names[std::size_t(active.technique)] + "\",\"skin\":\"" + skinBy + "\",\"focus\":\"" +
+           std::array{"none", "compact", "layered"}[std::size_t(blurred)] + "\"";
   }
 
   Pose camera(double t, float aspect) const override { return onTable(route(t, aspect), t); }
-  // face, eye, hair, paint and wide stay in one place on the table. The film and the checks use them.
+  // film cuts between the shots above. face, eye, hair, paint and wide stay in one place on the table. The film and the checks use them.
   Pose shot(double t, float aspect, std::string_view name) const override {
     if (name.empty())
       return camera(t, aspect);
+    if (name == "film") return worlds::filmed(film, t, tableAt(t));
     if (name == "face") return onTable({{2.02f, 1.62f, 1.92f}, {1.42f, 1.66f, .97f}, 20, 1}, t);
     if (name == "eye") return onTable({{1.70f, 1.70f, 1.46f}, {1.45f, 1.695f, 1.05f}, 14, .5f}, t);
     if (name == "hair") return onTable({{2.35f, 1.75f, .30f}, {1.42f, 1.62f, .88f}, 24, 1}, t);
     if (name == "paint") return onTable({{.75f, 1.05f, 3.1f}, {-.3f, .68f, 1.2f}, 34, 1}, t);
     if (name == "wide") return onTable({{4.6f, 1.25f, 4.2f}, {.2f, .86f, .1f}, 34, 2}, t);
-    throw std::invalid_argument("Salt Flats has the cameras face, eye, hair, paint and wide. Received " + std::string(name));
+    throw std::invalid_argument("Salt Flats has the cameras film, face, eye, hair, paint and wide. Received " + std::string(name));
   }
 };
 

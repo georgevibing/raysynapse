@@ -11,6 +11,20 @@ Every surface is a stock material of the renderer. The scene has no shader of it
 | 9–13 s | Both against the sun. The table lies in shade and its bare metal rings catch a long streak of light. |
 | 13–18 s | The light comes round again. The ponytail glows at its edge, then shows its own highlight. |
 
+## Watch the film
+
+[Play the film](https://raysynapse.com/?world=flats&variant=film). The same 18 seconds, cut into five shots with real lenses. It is not a video: your graphics card draws it, and you can pause it and fly away from any moment.
+
+| Time | Lens | What it shows |
+| --- | --- | --- |
+| 0–4 s | 46 mm, f/1.8 | The focus moves from the headlight to the driver |
+| 4–8 s | 85 mm, f/2 | A close-up with the salt far out of focus |
+| 8–11.5 s | 70 mm, f/2 | From behind, with the low sun in the hair |
+| 11.5–14.5 s | 50 mm, f/1.8 | The legs of the driver pass close to the lens and uncover the wheel |
+| 14.5–18 s | 32 mm, f/4 | The camera rises and comes to rest |
+
+The shots are a few keys at the top of [scene.hpp](flats/scene.hpp). [Film shots](../../docs/film-shots.md) says how to make your own, and [focus and motion blur](../../docs/game-optics.md) what the lens does. In the player it is `--variant film`.
+
 ## Look closer
 
 Press **Space** to pause and **backtick** to fly. Go close to an eye: the iris lies below the cornea and moves against it. Look at an ear with the sun behind it. Look along the brushed rings of the table. Press **R** to return. There is no collision detection.

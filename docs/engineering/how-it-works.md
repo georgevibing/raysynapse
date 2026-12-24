@@ -388,7 +388,16 @@ Guide: [Studio camera settings](../optics.md).
 
 Guide: [Add depth of field and motion blur](../game-optics.md).
 
-**Where the blur runs.** The [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
+**The layers.** With `Quality::focusBlur` the passes of [focus.slang](../../engine/device/shaders/focus.slang) run after the resolve and before bloom, on the finished linear picture. They work in half the pixels each way:
+
+1. The picture with its signed radius, and three smaller copies. A texel takes the radius of the nearest surface around it, because antialiasing spreads a silhouette over a pixel. A texel that touches a sharp edge gives no colour.
+2. The widest near and far radius of each 16 × 16 tile, and how far near surfaces reach into it.
+3. A gather along rings of 8, 16, 24 and 32 samples, and 40 for the widest blurs. Every sample stands for the same area and gives its light over the area of its own disc. Nine pixels share nine turns of the pattern.
+4. One draw over the picture. It averages each 3 × 3 block, which holds every turn once, so no noise is left to hide.
+
+What is far takes only samples that lie as far or whose own disc reaches the pixel. What is near is drawn over it by the share of the lens that it covers. The pixels under it take the colour of what its surroundings show further back.
+
+**Where the compact blur runs.** Without the layers the [resolve shader](../../engine/device/shaders/resolve.slang) writes the sharp linear history first. It then filters the displayed colour before local bloom is added and tone mapping runs, so blur never accumulates from frame to frame.
 
 **How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
 

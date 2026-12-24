@@ -111,7 +111,8 @@ struct State {
     }
     // The blur of the lens in a picture of this size, `seconds` after the one before.
     [[nodiscard]] render::LensBlur blur(float height, float aspect, float seconds) const {
-        render::LensBlur b{.maxBlurPixels = std::clamp(height * render::LensBlur::widest / 1080, 1.f, render::LensBlur::widest)};
+        // At most 9% of the height, so that a wide blur looks alike at every resolution up to 1440 lines.
+        render::LensBlur b{.maxBlurPixels = std::clamp(height * .09f, 1.f, render::LensBlur::widest)};
         if (const float far = focusing(); lens.stop > 0 && far > 0 && !(orthoHeight > 0)) {
             const float open = lens.frame > aspect ? lens.frame / aspect : 1;
             const float metres = std::max(far, .002f * lens.focal); // Never closer than twice the focal length.
@@ -119,7 +120,7 @@ struct State {
                                  (2 * lens.stop * lens.sensor * open * (1000 * metres - lens.focal));
             b.focusDistance = metres;
             b.defocus = std::min(radius, render::LensBlur::widest);
-            b.limited = radius > render::LensBlur::widest;
+            b.limited = radius > b.maxBlurPixels;
         }
         if (lens.shutter > 0 && seconds > 0)
             b.shutter = std::min(lens.shutter / (360 * 24 * seconds), render::LensBlur::longest);

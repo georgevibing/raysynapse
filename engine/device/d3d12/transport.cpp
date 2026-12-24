@@ -10,6 +10,7 @@
 #include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
+#include "focus.hpp"
 #include "outline.hpp"
 #include "output.hpp"
 #include "fog.hpp"
@@ -948,6 +949,7 @@ struct Pipeline::Impl {
     std::filesystem::path shaderDirectory;
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
+    d3d12::FocusPass focus; // Quality::focusBlur.
     d3d12::OutlinePass outlines;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
@@ -1236,6 +1238,8 @@ struct Pipeline::Impl {
         resize(config.width, config.height);
         if (quality.outputPass)
             mapping.create(context, config.shaderDirectory, quality.bloomPyramid);
+        if (quality.focusBlur)
+            focus.create(context, config.shaderDirectory, d3d12::OutputPass::SLOTS);
         if (quality.outlineSamples)
             outlines.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
         if (primary.states.fogVolume)
@@ -1862,6 +1866,8 @@ struct Pipeline::Impl {
                     track.forget(i);
                     if (mapping.ready())
                         mapping.release(i);
+                    if (focus.ready())
+                        focus.release(i);
                     if (occlusion.ready())
                         occlusion.release(i);
                     if (fog.ready())
@@ -1928,6 +1934,8 @@ struct Pipeline::Impl {
             track.forget(i);
             if (mapping.ready())
                 mapping.release(i);
+            if (focus.ready())
+                focus.release(i);
             if (occlusion.ready())
                 occlusion.release(i);
             if (fog.ready())
@@ -2082,7 +2090,8 @@ struct Pipeline::Impl {
             checkDisplay();
         const bool automatic = effects.exposure.mode == ExposureMode::automatic;
         const bool pyramid = detail::pyramidBloom(effects.finish); // Validated: needs the output pass.
-        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid || detail::sharpens(effects.finish));
+        const bool defocused = focus.ready() && detail::defocuses(effects); // It requires the output pass.
+        const bool linear = mapping.ready() && (automatic || (!offscreen && hdrActive) || pyramid || defocused || detail::sharpens(effects.finish));
         const UINT outputSlot = offscreen ? 1 + packet.target : 0;
         Lighting exposed = lights;
         D3D12_CPU_DESCRIPTOR_HANDLE linearTarget{};
@@ -2102,12 +2111,17 @@ struct Pipeline::Impl {
             linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
+        if (defocused)
+            focus.prepare(context, outputSlot, historyWrite, mapping.image(outputSlot),
+                          *surface(*raster, HISTORY0 + historyWrite, offscreen).Get(), viewWidth, viewHeight);
         if (packet.outline.active()) {
             outlines.reserve(context, packet.outline.area, {viewWidth, viewHeight}, largestView());
             if (!offscreen && hdrActive)
                 outlines.enableHdr(context);
         }
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
+        if (defocused)
+            frame.optics.y = 0; // The resolve then draws the motion streaks alone.
         frame.temporal.x = std::min(frame.temporal.x, packet.memory);
         if (packet.temporal.scale != TemporalScale::off) {
             const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
@@ -3070,6 +3084,11 @@ struct Pipeline::Impl {
             list.SetGraphicsRootDescriptorTable(1, active.gpu(raster->srv + POST_INPUTS + 3 * (1 - historyWrite)));
             list.DrawInstanced(3, 1, 0, 0);
         }
+        if (defocused)
+            focus.record(list, outputSlot, historyWrite,
+                         detail::focusFrame(viewWidth, viewHeight, effects.finish.focusDistance, effects.finish.defocus,
+                                            effects.finish.maxBlurPixels),
+                         linearTarget);
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (packet.outline.active()) {
@@ -3164,6 +3183,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
+    focusReserved = quality.focusBlur;
     initShadows(scene, quality);
     geometryAsked = quality.virtualGeometry != 0;
     geometryReason = impl_->clusterReason;

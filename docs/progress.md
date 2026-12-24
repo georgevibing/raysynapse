@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Blur what is out of focus in layers
+
+25 December 2026 · [Focus and motion blur](game-optics.md) · New games reserve it · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
+
+**Outcome.** A close-up has a soft, clean background and a sharp outline. Before, wide blur was grainy, speckled where dark met bright, and drew streaks around hair.
+
+| Test, 960 × 540 | Result | Limit |
+|---|---|---:|
+| Radius of a small lamp, far and near, 6 to 64 pixels | Within 1.1 pixels | 1.5 pixels or 6% |
+| Its light against the sharp lamp | 93.6 to 105.0% | ±8% |
+| The light of a lamp that moves by quarter pixels | Within 1.6% | 3% |
+| Evenness of a near disc | 7.2 to 11.8% | 12% |
+| Evenness of a far disc before a sky that blurs twice as wide | 0 to 19.7% | 12%, **not met** by 4 of 7 |
+| A sharp card before a blurred wall | Unchanged, the wall within 1 code | 1 and 2 codes |
+| A blurred card before a sharp wall | Covers 0.50 to 0.51 at its edge and never grows denser outwards | 0.38 to 0.62, 0.02 |
+| A slanted near edge that blurs by 1.5 pixels, with 4 samples, at native size and at 67% | Pixels at one distance from it differ by 0.058 to 0.075. In focus it is 0.117 to 0.142 | 0.085 |
+| No blur, a render target, a resize, automatic exposure | The same picture as without the feature or by the direct way | |
+
+Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver sharp and everything behind blurred. Median of 60 frames each, in turns with the same view without blur:
+
+| Filter | Without blur | With blur | Difference |
+|---|---:|---:|---:|
+| Layers | 26.3 ms | 30.7 ms | 4.4 ms |
+| Compact | 26.0 ms | 35.1 ms | 9.1 ms |
+
+[Watch it in motion](https://raysynapse.com/?world=flats&variant=film): five shots with the layers in every one.
+
+**Changed limits.** Three limits were wrong for what they compared. A moving lamp covers more or fewer pixels by itself, so its light is now compared with its own sharp picture. The card after reconstruction is compared with the sharp card after reconstruction. The layers have half the pixels, so the last four pixels of a disc belong to its edge.
+
+**Found in the film.** While the bonnet was only just out of focus, light specks ran along its edge. The part of the surface that is still sharp had the colour of the background. Its own colour stands there now, and the check has a case for it.
+
+**Open.** The far discs. A finer sample level and a fifth ring moved the unevenness around and did not remove it. The rings are spaced for the blur of the sky, so a lamp before it gets a quarter of the samples. It shows in a picture enlarged six times. The check holds it at 22%. Drawing small lamps as discs of their own would remove it, and is worth it when a game shows strings of lights out of focus.
+
 ## Film shots, lenses and shaking
 
 25 December 2026 · [Film shots](film-shots.md), [focus and motion blur](game-optics.md) and [game cameras](game-cameras.md) · CPU tests

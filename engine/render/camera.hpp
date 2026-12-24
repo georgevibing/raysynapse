@@ -177,7 +177,7 @@ struct Perspective {
 }
 // Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
 struct LensBlur {
-    static constexpr float widest = 32, longest = 8; // What the renderer can draw.
+    static constexpr float widest = 128, longest = 8; // What gpu::Finish takes.
     float focusDistance = 1; // Depth in metres that stays sharp.
     float defocus = 0;       // Radius in pixels at an endless distance.
     float shutter = 0;       // How many frames of motion one streak covers.
