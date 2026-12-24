@@ -2,7 +2,8 @@
 // Project creation, pinning, packaging, options, messages and model import. No compiler, browser or GPU starts.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { cpSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -52,6 +53,22 @@ test('a project made without a checkout holds only the pin', (t) => {
   const { folder } = createProject(join(temporary(t), 'solo'), { renderer: pin, local: false });
   assert(!existsSync(join(folder, 'raysynapse.local.json')));
   assert.throws(() => createProject(join(temporary(t), 'none'), { renderer: { ...pin, revision: 'main' }, local: false }), /40-character commit/);
+});
+
+// On Windows the copy of Node 24 ends the program without a message when its target is D:\my-game and its
+// source is on the same drive. A test cannot write there, so it checks that the project folder is never the target.
+test('a project can sit right under a drive letter', (t) => {
+  const targets = [], copy = fs.cpSync, folder = join(temporary(t), 'my-game');
+  t.mock.method(fs, 'cpSync', (from, to, options) => { targets.push(resolve(to)); copy(from, to, options); });
+  syncBuiltinESMExports();
+  try {
+    createProject(folder, { renderer: pin, local: false });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert(targets.includes(join(folder, 'main.cpp')));
+  assert(!targets.includes(folder));
 });
 
 test('the renderer knows its own address and revision', (t) => {

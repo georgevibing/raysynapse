@@ -88,7 +88,8 @@ export function createProject(target, options = {}) {
     fail('The renderer revision is unknown. Pass --revision with a full 40-character commit, or create the project from a git clone.');
   const credits = gameCredits(from);
   mkdirSync(folder, { recursive: true });
-  cpSync(template, folder, { recursive: true });
+  // One entry at a time. Node 24 ends without a message when it copies a folder to a place like D:\my-game.
+  for (const name of readdirSync(template)) cpSync(join(template, name), join(folder, name), { recursive: true });
   // Ship the offline API digest and recipes beside the pinned renderer under .raysynapse/ (git-ignored, excluded from dist/).
   const apiSource = options.api ?? (from?.root ? join(from.root, 'docs/api') : join(here, 'api'));
   const recipesSource = options.recipes ?? (from?.root ? join(from.root, 'docs/recipes') : join(here, 'recipes'));
