@@ -779,6 +779,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         localLit=frame.pointIntensity.rgb*scatterLit/max(.001,dot(d,d));
 #endif
     }
+#if defined(LOBES) && defined(SHADOW_PAGES)
+    pageContact=s.lobe.scatter>0 || any(s.lobe.sheen>0) ? 1. : 0.;
+#endif
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
 #ifdef BAKED_LIGHT
     diffuse*=baked.sky;

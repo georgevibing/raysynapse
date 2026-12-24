@@ -812,6 +812,6 @@ quality.differentialMotion = true;
 
 Use that quality at pipeline construction. Request temporal sampling on the view and keep consecutive frames in the same pipeline. Compare with a fresh pipeline setting `differentialMotion` to false. Restore the original path by omitting the option and its staging call. The [meter](../sample/README.md#compare-differential-motion) exercises this without a consumer.
 
-Keep `Effects::continuousLighting` false for moving lights. Retaining history across a fast change of illumination produced visible lag at a moving boundary, even when both devices agreed.
+Set `Effects::continuousLighting` for a sun that turns smoothly. A fast one keeps less history by itself. Leave it false for a fast lamp. Retaining history across a fast change of its light produced visible lag at a moving boundary, even when both devices agreed.
 
 This pilot covers ordinary photometric raster on both APIs and the Windows ray-query path. The default stays off. Missing programs are setup errors. The profile rejects atmosphere, shadow pages, directional refinement, sample-frequency cutouts and the joint filtering pipeline. Changing a depth calculation cannot distinguish separate objects with indistinguishable depth and velocity. Evaluate disocclusions, deformation and transparency on your own content before using it.

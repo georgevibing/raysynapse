@@ -1647,6 +1647,14 @@ void finish() {
     night.continuousLighting = true;
     require(night.sharesHistory(dusk), "A smoothly dimmed environment keeps colour history");
 
+    // Light that turns keeps less, so that shading does not trail far behind it.
+    const auto turned = [](float degrees) {
+        const float a = glm::radians(degrees);
+        return gpu::detail::turningMemory({0, -2, 0}, {std::sin(a), -std::cos(a), 0});
+    };
+    require(turned(0) == 1 && turned(.01f) > .99f && turned(1) > base.feedback, "A day keeps its whole history");
+    require(std::abs(turned(3) - .7925f) < .001f && turned(90) < .12f, "A fast sun keeps less history");
+
     // A sun map that follows a walking player moves its footprint every frame. History must survive.
     auto walked = base;
     walked.center += glm::vec3(.07f, 0, -.03f);

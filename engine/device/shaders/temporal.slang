@@ -66,6 +66,7 @@ struct Reconstruction {
     float2 outline; // The same of the nearer surface at an outline that moves apart, or zero.
     float nearest; // Its previous depth at an outline that moves with what is behind, or zero.
     bool open; // The outline stands before sky.
+    float memory; // The largest share of history at an outline.
 #ifdef ATMOSPHERE
     float sky;
 #endif
@@ -173,7 +174,29 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     // Blended and replaced samples have no motion to follow.
     bool stands=front.z>0. && !veiled && (open || before(front.w,mirrored));
     bool contour=valid && !mixed ? !coherent || stands : !valid && stands;
-    float2 travel=contour || !mixed ? front.xy : mv.xy;
+    float2 travel=contour || !mixed && !valid ? front.xy : mv.xy;
+    // The outline of a body that turns is not a fixed line on it, so its motion is wrong by about as much as
+    // the motion varies there. Keep only as much memory as holds the sum of that error below half a pixel.
+    result.memory=1.;
+    // On such a body the nearest sample moves faster than the outline, and that error would add up over the
+    // history. Follow the sample of the front surface next to this pixel.
+    [branch] if(contour || valid && !mixed && before(front.w,backNow)) {
+        float2 slowest=front.xy,fastest=front.xy;
+        float closest=1e10;
+        [unroll] for(int j=0;j<9;++j) {
+            int2 d=int2(j%3-1,j/3-1);
+            float4 s=surfaceAt(clamp(home+d,0,last));
+            if(s.w>0. && s.z!=-2. && !before(front.w,s.w)) {
+                slowest=min(slowest,s.xy);
+                fastest=max(fastest,s.xy);
+                float2 dist=float2(d)-offset;
+                float away=dot(dist,dist);
+                travel=away<closest ? s.xy : travel;
+                closest=min(closest,away);
+            }
+        }
+        if(contour) result.memory=.5/(.5+length((fastest-slowest)*size));
+    }
     // Depths apart that move together: an outline at rest, or a floor seen at a low angle.
     // Four samples smooth those within the frame.
 #ifdef FOUR_SAMPLES
@@ -299,6 +322,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float trust=frame.temporal.x*min(1.,2.*support)*(1.-reactive);
     // There a long memory blurs an outline more than it smooths it.
     if(frame.finishBloom.w<12. && contour) trust*=.6;
+    trust=min(trust,result.memory);
     float area=(frame.screen.x*frame.screen.y)/(size.x*size.y);
     float current=lerp(max(.05,1.-4.*dot(offset,offset)),1.,area);
     result.weight=trust/max(.001,trust+(1.-trust)*current);
@@ -311,6 +335,12 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
 // output space, with separate current-sample distances and reprojection
 // footprints for the four positions. The ordinary colour history remains
 // at display size for other passes.
+// May this pixel take a finer sample that saw a surface at this depth?
+bool fits(Reconstruction r,float depth) {
+    if(r.outline.x>0.) return depth!=0. ? !before(abs(depth),r.outline.x) : r.open;
+    if(r.nearest>0.) return depth>0. && !before(depth,r.nearest) && !before(r.anchor.x,depth);
+    return depth>0. && abs(depth-r.anchor.x)<max(.005,.015*r.anchor.x);
+}
 float3 supersample(Reconstruction r,float2 pixel) {
     float2 size=frame.reserved[2].zw;
     float2 fine=size*2.;
@@ -337,20 +367,41 @@ float3 supersample(Reconstruction r,float2 pixel) {
             if(before(r.outline.y,seen)) seen=-seen;
         }
         if(reusable && all(uv+r.travel>=0.) && all(uv+r.travel<1.)) {
-            float3 history=0.;
+            float3 history=0.,least=1e10,most=0.;
+            float3 inner[4];
             float support=0.;
             [unroll] for(int k=0;k<4;++k) {
                 int2 step=int2(k%2,k/2);
                 int2 p=clamp(sub+base+step,0,int2(fine)-1);
                 float4 tap=unpackDetail(priorDetail[first+detailIndex(p,fine)]);
                 float2 w=1.-abs(float2(step)-fraction);
-                bool kept=tap.w>0. && abs(tap.w-r.anchor.x)<max(.005,.015*r.anchor.x);
-                if(r.nearest>0.) kept=tap.w>0. && !before(tap.w,r.nearest) && !before(r.anchor.x,tap.w);
-                if(r.outline.x>0.) kept=tap.w!=0. ? !before(abs(tap.w),r.outline.x) : r.open;
-                if(kept) {
+                inner[k]=tap.rgb;
+                if(fits(r,tap.w)) {
+                    least=min(least,tap.rgb);
+                    most=max(most,tap.rgb);
                     history+=tap.rgb*(w.x*w.y);
                     support+=w.x*w.y;
                 }
+            }
+            // Linear reads would blur moving detail a little more in each frame. Where the four samples
+            // differ, read a cubic held to their range. A flat area has nothing to lose.
+            [branch] if(support>.99999 && any(fraction>0.) && any(most-least>.03*most)) {
+                float4 wx=catmullWeights(fraction.x),wy=catmullWeights(fraction.y);
+                float3 cubic=0.;
+                bool whole=true;
+                [unroll] for(int k=0;k<16;++k) {
+                    int2 step=int2(k%4,k/4);
+                    float weight=wx[step.x]*wy[step.y];
+                    if(step.x%3!=0 && step.y%3!=0) {
+                        cubic+=inner[step.y*2+step.x-3]*weight;
+                        continue;
+                    }
+                    int2 p=clamp(sub+base+step-1,0,int2(fine)-1);
+                    float4 tap=unpackDetail(priorDetail[first+detailIndex(p,fine)]);
+                    whole=whole && fits(r,tap.w);
+                    cubic+=tap.rgb*weight;
+                }
+                if(whole) history=clamp(cubic,least,most)*support;
             }
             if(support>.5) {
                 float2 error=pos-(float2(point)+.5);
@@ -368,7 +419,7 @@ float3 supersample(Reconstruction r,float2 pixel) {
                 // One frame already holds four samples of the outline.
                 if(r.outline.x>0.) observation*=4.;
 #endif
-                float trust=frame.temporal.x*support;
+                float trust=min(frame.temporal.x*support,r.memory);
                 float fresh=(1.-trust)*observation;
                 value=lerp(safe,bloomPixel(point),fresh/max(1e-5,trust+fresh));
             }

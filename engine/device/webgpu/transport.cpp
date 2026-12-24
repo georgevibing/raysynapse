@@ -1873,6 +1873,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             historyScale = track.historyScale(outputSlot, exposed.exposure);
         }
         auto uniforms = detail::constants(packet, exposed, effects, sun.resolution, skin.firstDraw());
+        uniforms.temporal.x = std::min(uniforms.temporal.x, packet.memory);
         if (packet.temporal.scale != TemporalScale::off) {
             const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
             const float historyMode = packet.accumulate ? 28.f : entering ? 20.f : 12.f;

@@ -1934,6 +1934,7 @@ struct Pipeline::Impl {
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
+        frame.temporal.x = std::min(frame.temporal.x, packet.memory);
         if (packet.temporal.scale != TemporalScale::off) {
             const bool entering = packet.temporal.splitCoverage && packet.unchangedSurfaces;
             const float historyMode = packet.accumulate ? 28.f : entering ? 20.f : 12.f;

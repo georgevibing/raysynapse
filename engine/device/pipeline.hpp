@@ -7,6 +7,7 @@
 #include "fog.hpp"
 #include "reflections.hpp"
 #include "raster-rules.hpp"
+#include <cmath>
 #include <optional>
 #include <map>
 #include "../materials/probes.hpp"
@@ -486,6 +487,13 @@ namespace detail {
                                   ExposureMode now) {
     return viewCut || fresh || stored != size || was != now;
 }
+// The largest share of colour history while the sun turns. Kept colour shows light from an earlier
+// direction, turn * share / (1 - share) behind on average. This holds that below 0.2 radians, about
+// 11 degrees. At 60 frames a second a sun slower than 75 degrees a second keeps the whole default share.
+[[nodiscard]] inline float turningMemory(glm::vec3 was, glm::vec3 now) {
+    constexpr float behind = .2f;
+    return behind / (behind + std::atan2(glm::length(glm::cross(was, now)), glm::dot(was, now)));
+}
 } // namespace detail
 
 // What one scene edit cost on the GPU.
@@ -781,6 +789,7 @@ class Pipeline final {
         bool unchangedSurfaces = false;
         bool accumulate = false;
         bool resetDetail = false;
+        float memory = 1; // The largest share of colour history. See detail::turningMemory.
         unsigned target = UINT32_MAX;
         glm::vec2 clipPlanes{};
         bool hostCut = false;   // Automatic exposure. See detail::hostCut.
@@ -1131,6 +1140,7 @@ class Pipeline final {
         }();
         output.accumulate = integrate && output.unchangedSurfaces;
         output.resetDetail = output.accumulate != history.accumulated;
+        output.memory = detail::turningMemory(history.light.direction, lighting.direction);
         if (bend)
             active.output().bend = render::BendProfile::pose(*bend, lastBend, bendSize, packet.view.reset);
         try {
