@@ -197,15 +197,32 @@ With every surface left out the picture is the one without reflections, to the b
 | --- | ---: | ---: |
 | Values that vary by more than 4 codes at rest, clear sky, 480×300 | 6,315 | 320 |
 | The same with a picture as sky | 6,181 | 292 |
-| Outline of a moving card before a wall, share of the error of single sampling | 1.353 | 0.847 |
-| The same before open sky | 1.394 | 0.848 |
-| The same before a mirroring wall | 1.266 | 0.853 |
+| Outline of a moving card before a wall, share of the error of single sampling | 1.353 | 0.747 |
+| The same before open sky | 1.394 | 0.771 |
+| The same before a mirroring wall | 1.266 | 0.638 |
 | Contrast of thin wires in a pan | 80.2% | 80.9% |
 | Fog at rest, 99th percentile of the change per pixel, limit 1 code | 1.438 | 0.742 |
 
-Nothing stays behind the moving card. The short modes of the kit found no new miss, and 99.7% of the pixels that changed in the `lobes` pictures lie at an edge. The pictures of Medium, High and four samples are identical. `kit-check --temporal` now fails when the plain filter goes above 0.9 at an outline or below 75% contrast in the wires.
+Nothing stays behind the moving card, and 99.7% of the pixels that changed in the `lobes` pictures lie at an edge. The pictures of Medium, High and four samples are identical. `kit-check --temporal` now fails when the plain filter goes above 0.9 at an outline or below 75% contrast in the wires.
 
-**Cost.** GPU time of a frame at Low, 1920×1080, median of four runs taking turns. With 40 crates the filter takes 0.67 instead of 0.52 ms. In the worst case, 1,500 thin posts with an outline nearly everywhere, it takes 1.40 instead of 0.54 ms, and the frame 2.62 instead of 1.77 ms. Medium takes 3.8 and 4.4 ms for the same two scenes. The TypeScript package grows by 1.2 kB on a first visit.
+**Corrected the same day.** The first version, `ff30dcb`, failed two modes of the kit that had not been run before it was pushed. A session on an RTX 4090 found it.
+
+- The base suite saw 3 codes beside a moving wave, where 2 are allowed. Two or three pixels lay 1.51 pixels from the edge and touched it at a corner alone. While an edge moves, such a pixel is no longer part of the outline. The check reads 0 again.
+- An outline that moves also keeps less history now, as in the newer filter. That took the error of the moving card from 0.85 to the figures above.
+- `--occlusion` counts more pixels than its records, see below.
+
+**Occlusion at an outline.** In motion [ambient occlusion](ambient-occlusion.md) is now about twice as close to the view held still, but `--occlusion` reports four figures above their records. The records stay as they are until the owner decides.
+
+| 120-frame pan, MacBook Air, Chromium | Before | After |
+| --- | ---: | ---: |
+| Darkening against the view held still, RMS over all pixels, in codes | 0.709 | 0.365 |
+| Pixels more than 16 codes off in the finished picture | 1,546 | 0 |
+| Pixels more than 2 codes too dark, all | 1,311 | 1,657 |
+| The same as the check counts them, record 442 | 442 | 565 |
+
+An edge that jumped was either right or far off. Blended, it is a little off in more pixels. The check also leaves out pixels whose colour moved without occlusion. That hid many edges before and hides fewer now: 54 of the 158 new pixels in the pan. At light points the roll counts 154 pixels, record 124, and the panned roll 91, record 60. The pan there is below its record, 92 against 102.
+
+**Cost.** GPU time of a frame at Low, 1920×1080, median of three runs taking turns. With 40 crates the filter takes 0.69 instead of 0.53 ms. In the worst case, 1,500 thin posts with an outline nearly everywhere, it takes 1.47 instead of 0.54 ms, and the frame 2.72 instead of 1.77 ms. Medium takes 3.8 and 4.4 ms for the same two scenes. The TypeScript package grows by 1.2 kB on a first visit.
 
 **Tried and dropped.**
 

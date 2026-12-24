@@ -421,18 +421,20 @@ bool outlined(float2 position,int2 pixel,float own) {
 
 // Is the front surface at least two pixels wide here? A thinner one is missed in some frames, and
 // blending its few samples with what is behind would wash it out.
-bool wide(int2 pixel,float front,float4 around[9]) {
+bool wide(int2 pixel,float front,bool still,float4 around[9]) {
     int2 last=int2(frame.screen.xy)-1;
     bool covers[9];
     [unroll] for(int k=0;k<9;++k) covers[k]=around[k].w>0. && !before(front,around[k].w);
     if(covers[4]) return (covers[3] || covers[5]) && (covers[1] || covers[7]);
+    // A pixel that meets it at a corner alone belongs to the outline only while that stands still.
+    bool straight=covers[1] || covers[3] || covers[5] || covers[7];
+    bool result=straight || still;
     // From beside it, look one pixel further in every direction that meets it.
-    bool straight=covers[1] || covers[3] || covers[5] || covers[7],result=true;
     [unroll] for(int j=0;j<4;++j) {
         int at=straight ? 2*j+1 : (j<2 ? 2*j : 2*j+2);
-        [branch] if(covers[at]) {
+        [branch] if(result && covers[at]) {
             float beyond=motion.Load(int3(clamp(pixel+2*int2(at%3-1,at/3-1),0,last),0)).w;
-            result=result && beyond>0. && !before(front,beyond);
+            result=beyond>0. && !before(front,beyond);
         }
     }
     return result;
@@ -493,7 +495,7 @@ Outline outline(float2 position,int2 pixel,float4 mv) {
     // Depths apart that move together: an outline at rest, or a floor seen at a low angle.
     bool stair=coherent && valid && !contour && before(front.w,backNow);
     Outline result=(Outline)0;
-    result.found=(contour || stair) && wide(pixel,front.w,around);
+    result.found=(contour || stair) && wide(pixel,front.w,length(front.xy*size)<.05,around);
     if(!result.found) return result;
     // On a body that turns the nearest sample moves faster than the outline. Follow the front sample
     // next to this pixel, and keep only as much memory as the motion there allows.
@@ -539,7 +541,10 @@ Outline outline(float2 position,int2 pixel,float4 mv) {
     mean/=9;
     float3 span=1.5*sqrt(abs(second/9-mean*mean));
     result.history=max(0,fromYCoCg(clamp(yCoCg(old),max(lo,mean-span),min(hi,mean+span))));
-    result.weight=min(frame.temporal.x*min(1.,2.*reuse.w)/(1.+.05*length(travel*size)),memory);
+    // Every read between two pixels blurs a little more, so an outline that moves keeps less.
+    float between=4.*max(f.x*(1.-f.x),f.y*(1.-f.y));
+    float trust=frame.temporal.x*min(1.,2.*reuse.w)/(1.+.05*length(travel*size));
+    result.weight=min(trust*(contour ? lerp(1.,.6,between) : 1.),memory);
     return result;
 }
 #endif
