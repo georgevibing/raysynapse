@@ -68,6 +68,28 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Mix music, speech and effects
+
+25 December 2026 · [Mix music, speech and effects](sound-mix.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#mixing)
+
+**Outcome.** One line turns music down under speech. Saved mixes blend and leave the volumes of the player alone. Files can be brought to one loudness. The state shows the loudness of the game in the unit that stores and broadcasters use.
+
+**Tested without a sound card.**
+
+| Check | Result |
+|---|---|
+| EBU Tech 3341, signals 1 to 6 | Within 0.1 LU, as the standard asks |
+| Music at 25% under speech, in a pause of 0.3 s and after it | Within 0.3% of the level that was asked for |
+| The same scene at 12 and 60 frames a second | The same samples |
+| Muffling at the cutoff and two octaves above | 3.0 and 24.3 dB, as the curve says |
+| Two mixes at once, one by half | The product of both, and as before when they are gone |
+| Quiet and loud files at one level | Both within 0.1 LU, and the limiter stays idle |
+| macOS and WebAssembly against the stored mix | −144 dB |
+
+**Cost.** The meter takes 28,000 cycles for 21.3 ms of sound, about 0.007 ms. 64 sounds with a place take 0.05 ms, 0.10 ms when all of them are muffled.
+
+**Not tested.** Whether the default times suit real music and speech was judged from other tools and not by listeners.
+
 ## Place sounds in the world
 
 25 December 2026 · [Place sounds in the world](sound-space.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-in-space)

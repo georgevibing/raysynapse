@@ -87,6 +87,7 @@ const sources = [
   ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
   ["Features", "Game kit", "sound", "Play sounds", "docs/sound.md", "Effects, loops and volume groups on Windows and the web."],
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
+  ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],

@@ -1599,6 +1599,20 @@ Guide: [Play sounds](../sound.md).
 
 **Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
 
+## Mixing
+
+Guide: [Mix music, speech and effects](../sound-mix.md).
+
+**No buses.** Usual mixers add the sounds of a group into a buffer and work on that. Here a group is a volume and a cutoff. The core works out both for the whole tree once in each block of 2.7 ms and each voice applies the result to itself. A group costs nothing, and a voice is filtered once, at the lowest cutoff of its place, its group and the mixes.
+
+**Saved mixes.** The core holds a table of each mix and group, and one amount for each mix. The volume of a group is multiplied by a line from 1 to the volume of the mix. Cutoffs move in octaves. Amounts glide in the core, so mixes that overlap in time do not disturb each other and the frame rate plays no part.
+
+**Ducking.** The core adds up the power of the voices in the group that is listened for, after all volumes and distances. So it reacts to what players hear and not to what the game started. Above the threshold it starts the timer of the pause. The gain moves evenly in decibels, eased at both ends. Of several rules for one group the strongest counts.
+
+**The muffling filter.** It is a state-variable filter of second order. Its memory holds the sound and not a mix of sound and settings. The first version was a common biquad. It ticked when the cutoff moved near 20 kHz, 1.6 times as steep as the tone itself.
+
+**Loudness.** The [meter](../../engine/sound/core.hpp) follows ITU-R BS.1770-5 and is checked with the first six signals of EBU Tech 3341. It keeps a table of 1,000 loudness steps in place of the whole history, so it never grows. The same measure is taken of each file when it is read. `level` uses it, and turns a file up only until its peak reaches the ceiling of the limiter.
+
 ## Sounds in space
 
 Guide: [Place sounds in the world](../sound-space.md).

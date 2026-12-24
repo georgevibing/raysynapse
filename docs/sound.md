@@ -47,6 +47,7 @@ A voice that has ended ignores these calls and they return false. It never touch
 | `volume` | Factor. `decibels(-6)` gives 0.5 | 1 |
 | `pitch` | Speed, 1/16 to 8. 2 is an octave higher | 1 |
 | `pan` | -1 is left, 1 is right | 0 |
+| `treble` | Highest tone in hertz. 800 is behind a wall | 24000 |
 | `at` | A [place in the world](sound-space.md) | At the player |
 | `loop` | Repeat between the loop points of the file, or all of it | false |
 | `fade`, `delay`, `from` | Seconds to fade in, to wait and to skip | 0 |
@@ -62,7 +63,7 @@ sounds.volume(sound::groups::music, .4f);
 sounds.pause(sound::groups::effects); // The menu is open. Music plays on.
 ```
 
-The groups are `all`, `music`, `effects`, `speech` and `menus`. Make your own with `sounds.group("engines")`.
+The groups are `all`, `music`, `effects`, `speech` and `menus`. Make your own with `sounds.group("engines")`. [Mixing](sound-mix.md) turns music down under speech.
 
 ### Load before the first use
 

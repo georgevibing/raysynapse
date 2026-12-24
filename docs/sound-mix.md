@@ -1,0 +1,83 @@
+# Mix music, speech and effects
+
+Keep speech clear and the whole game at the right loudness. Music goes down by itself while somebody talks. Saved mixes change many volumes at once, for a menu, a cave or under water. Files from different sources play equally loud. A limiter keeps the sum from clipping, and a meter shows the loudness that players hear.
+
+## Use it
+
+Turn music down while there is speech. Say it once, after you made the `Mixer`:
+
+```cpp
+sounds.duck(sound::groups::music, sound::groups::speech);
+```
+
+Play each sound in its [group](sound.md#set-the-volume-of-music-effects-and-speech):
+
+```cpp
+sounds.play("theme", {.loop = true, .group = sound::groups::music});
+sounds.play("hello", {.group = sound::groups::speech});
+```
+
+`Duck` sets how far and how fast. By default music falls by 9 dB in 0.15 seconds, waits 0.4 seconds in a pause and comes back in 0.8 seconds. Speech from far away that nobody can hear changes nothing.
+
+### Save a mix and blend it in
+
+A saved mix says what happens to some groups. Blend it in and out:
+
+```cpp
+sounds.save("under water", {{sound::groups::effects, .6f, 700}, {sound::groups::music, .5f}});
+
+sounds.blend("under water", 1, .4f); // All of it, in 0.4 seconds.
+sounds.blend("under water", 0, .8f); // Gone again.
+```
+
+Each part has a group, a volume and the highest tone in hertz that still passes. A mix works on top of the volumes that the player chose, so the settings menu keeps its values. Several mixes can be in use at once, each by any amount from 0 to 1.
+
+### Muffle one sound or a group
+
+```cpp
+sounds.treble(radio, 1200, .2f);                 // Behind a door.
+sounds.treble(sound::groups::effects, 24000);    // All tones again.
+```
+
+### Bring files to one loudness
+
+Downloaded and recorded files are rarely equally loud. Give a group a level, and each file is turned to it when it starts:
+
+```cpp
+sounds.level(sound::groups::speech, -20); // LUFS, the unit of loudness.
+sounds.level(sound::groups::music, -26);
+```
+
+### Hit the loudness that players expect
+
+`state().loudness` is the loudness of all that was heard, and `loudnessNow` that of the last 3 seconds. Play for half an hour with every volume at full, then compare. `measure()` starts again.
+
+| Where people play | Aim for |
+|---|---|
+| Television and computer | -24 LUFS, 2 more or less |
+| Phone, tablet and web page | -16 to -18 LUFS |
+
+If you are off, change `Config::volume`. `state().limited` should stay near 0. When it often passes -3, sounds are too loud together.
+
+## Cost
+
+- **Processor.** The meter takes 0.007 ms of every 21 ms and always runs. A duck or a mix takes less. Muffling 64 sounds takes 0.05 ms.
+- **Memory.** 12 kB for the meter.
+
+## Limits
+
+- **Numbers.** 16 ducking rules, 16 saved mixes and 32 groups.
+- **Ducking.** It is on or off. Very quiet speech counts as silence, and `Duck::above` sets from where.
+- **Level.** A quiet file with loud peaks is only turned up until its peaks are at full level. A new level counts for sounds that start after it.
+- **The limiter.** It works on everything and cannot be turned off. It holds peaks at -1 dBFS.
+- **Other effects.** There is no equalizer or compressor for a group.
+
+## When it fails
+
+- **`It would turn down "speech" too`.** The group to duck contains the one that is listened for. Duck `music`, not `all`.
+- **`No mix of that name was saved`.** The message lists the names. Call `save` first.
+- **Music does not go down.** Speech has to play in `groups::speech`, or in a group below it, and be louder than `Duck::above`.
+- **Music pumps up and down.** Raise `hold`, so that it stays down in longer pauses.
+- **The loudness reads -70.** Nothing was heard yet, or a volume is at 0.
+
+[Compiled example](recipes/duck-the-music.md) · [How this was measured](progress.md#mix-music-speech-and-effects) · [How it works](engineering/how-it-works.md#mixing)
