@@ -72,6 +72,7 @@ export interface RendererStats {
   readonly temporal: Structs['TemporalState'] | null;
   readonly reflections: Structs['ReflectionState'] | null;
   readonly lightPoints: Structs['LightPointState'] | null;
+  readonly outlines: Structs['OutlineState'] | null;
   readonly output: Structs['OutputState'] | null;
   /** The last measured brightness, with automatic exposure. */
   readonly exposure: Structs['ExposureReading'] | null;
@@ -382,7 +383,7 @@ export class Renderer {
   spawn(model: Model, options: SpawnOptions = {}): SceneObject {
     this.#alive();
     if (!(model instanceof Model) || !model._belongs(this)) fail('option', 'spawn takes a model that this renderer loaded');
-    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'opacity', 'visible', 'play'];
+    const allowed = ['position', 'rotation', 'scale', 'tint', 'glow', 'layers', 'outline', 'opacity', 'visible', 'play'];
     for (const key of Object.keys(options)) if (!allowed.includes(key)) fail('option', `spawn has no option ${key}. It takes ${allowed.join(', ')}`);
     const id = this.#native.run('spawn', model._id), object = new SceneObject(this, model, id);
     this.#objects.set(id, object);
@@ -561,7 +562,7 @@ export class Renderer {
       quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
       scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
       temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
-      output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      outlines: state('OutlineState', 'outlines'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
     });
@@ -733,7 +734,7 @@ export class Renderer {
     this.#rebuild = false;
     const wanted = this.#missing(), quality = this.#quality as unknown as Record<string, unknown>, before = new Map(wanted.map((name) => [name, quality[name]]));
     try {
-      for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : true;
+      for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : name === 'outlineSamples' ? 4 : true;
       await this.#make((run) => this.#between(run));
       while (!this.#disposed && !this.#lost && this.#native.run('preparing')) await wait(8);
       await this.#between(() => { this.#native.run('adopt'); this.#select(); });

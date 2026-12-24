@@ -141,8 +141,9 @@ void lightMain(uint3 c:SV_DispatchThreadID) {
     float3 world=volume.origin.xyz+p*volume.origin.w;
     float3 sum=0., side=0.;
     float3 toSun=frame.direction.xyz;
-    if(any(frame.radiance.rgb>0.)) {
-        float3 e=frame.radiance.rgb*(fogSun(world)*dimmed(smokeBefore(p,toSun,1e9)));
+    float3 sunlight=airSun();
+    if(any(sunlight>0.)) {
+        float3 e=sunlight*(fogSun(world)*dimmed(smokeBefore(p,toSun,1e9)));
         sum+=e;
         side+=toSun*dot(e,float3(.2126,.7152,.0722));
     }

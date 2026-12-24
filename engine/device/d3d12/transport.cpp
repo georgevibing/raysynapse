@@ -10,6 +10,7 @@
 #include "diffuse.hpp"
 #include "slot.hpp"
 #include "overlay.hpp"
+#include "outline.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
@@ -876,6 +877,7 @@ struct Pipeline::Impl {
     std::filesystem::path shaderDirectory;
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
+    d3d12::OutlinePass outlines;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     d3d12::OcclusionPass occlusion;
@@ -1152,6 +1154,8 @@ struct Pipeline::Impl {
         resize(config.width, config.height);
         if (quality.outputPass)
             mapping.create(context, config.shaderDirectory, quality.bloomPyramid);
+        if (quality.outlineSamples)
+            outlines.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
         if (primary.states.fogVolume)
             fogOff = FogPass::offHeader(context);
         if (quality.fogTile)
@@ -2009,6 +2013,11 @@ struct Pipeline::Impl {
             linearTarget = mapping.prepare(context, outputSlot, viewWidth, viewHeight);
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
+        if (packet.outline.active()) {
+            outlines.reserve(context, packet.outline.area, {viewWidth, viewHeight});
+            if (!offscreen && hdrActive)
+                outlines.enableHdr(context);
+        }
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         frame.temporal.x = std::min(frame.temporal.x, packet.memory);
         if (packet.temporal.scale != TemporalScale::off) {
@@ -2030,6 +2039,7 @@ struct Pipeline::Impl {
                                         packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
         if (packet.plainSpots)
             frame.reserved[0].x = 2;
+        frame.radiance.w = detail::layerWord(lights, packet.layeredLamps);
         if (states.alternate)
             frame.reserved[3].w = 1;
         else if (widths && raster->profile.sceneSamples == 1 && packet.temporal.scale != TemporalScale::off)
@@ -2845,9 +2855,8 @@ struct Pipeline::Impl {
         if (field)
             field->snapshot(list, fieldResult, plan);
         transition(list, feedback, DRAWING, READ);
-        if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
-            // The camera sources are dead. Reuse the full allocation for
-            // the unjittered foreground and its independent depth/motion.
+        // Scene geometry again after the resolve, which has a root signature of its own.
+        const auto bindMesh = [&] {
             list.SetGraphicsRootSignature(states.mesh.Get());
             list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
             list.SetGraphicsRootConstantBufferView(FRAME, base);
@@ -2870,8 +2879,13 @@ struct Pipeline::Impl {
             }
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
-            start(HDR, 0, glm::vec4(0));
             geometry.bind(list);
+        };
+        if (!thin.features.empty() && packet.temporal.scale != TemporalScale::off) {
+            // The camera sources are dead. Reuse the full allocation for
+            // the unjittered foreground and its independent depth/motion.
+            bindMesh();
+            start(HDR, 0, glm::vec4(0));
             list.IASetVertexBuffers(1, 1, &widthView);
             splitDraw(thin.features, *states.thin, thin.foreground);
             finish(HDR);
@@ -2884,6 +2898,21 @@ struct Pipeline::Impl {
         }
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
+        if (packet.outline.active()) {
+            const auto flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
+            list.SetDescriptorHeaps(1, heaps);
+            bindMesh();
+            list.SetGraphicsRootConstantBufferView(
+                FRAME, outlines.begin(list, outputSlot, flightIndex, packet.outline, frame.temporal.z, frame.eyeTime.w));
+            for (const auto& run : packet.outline.runs) {
+                list.OMSetStencilRef(run.outline);
+                // Lobes change nothing in a shape, so their draws keep the stock program.
+                detail::splitShaders(std::span(packet.outline.draws).subspan(run.first, run.count), scene, custom,
+                                     [&](auto ids, int shader) { draw(ids, outlines.program(shader)); });
+            }
+            outlines.finish(context, list, outputSlot, flightIndex, packet.outline, feedback, shown,
+                            offscreen ? 0.f : hdrScale());
+        }
         if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];
@@ -2957,6 +2986,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric) {
     outputPass = quality.outputPass;
+    outlineSamples = quality.outlineSamples;
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
@@ -2980,7 +3010,7 @@ void Pipeline::reportTemporal(TemporalState& state) const noexcept {
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->temporal.bytes;
-    storage.window += impl_->scatter.bytes(0);
+    storage.window += impl_->scatter.bytes(0) + impl_->outlines.bytes();
     if (impl_->views)
         for (UINT i = 0; i < impl_->views->targets.size(); ++i)
             storage.targets += impl_->views->targets[i].temporal.bytes + impl_->scatter.bytes(1 + i);

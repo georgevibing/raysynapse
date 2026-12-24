@@ -282,6 +282,17 @@ engine_shader(bloomUp "${dir}" bloom-up "${bloom}" bloomUp compute)
 add_custom_target(engine-bloom-shaders DEPENDS "${bloomDown}" "${bloomUp}")
 set_property(TARGET engine-bloom-shaders PROPERTY FILES "${bloomDown};${bloomUp}")
 
+# Outlines around chosen draws. Staged only by engine_stage_outlines.
+set(outline "${CMAKE_CURRENT_SOURCE_DIR}/shaders/outline.slang")
+engine_shader(outlineVS "${dir}" outline-vs "${outline}" vsOutline vertex)
+engine_shader(outlineFind "${dir}" outline-find-ps "${outline}" psFind fragment -DFIND=1)
+engine_shader(outlineFind4 "${dir}" outline-find4-ps "${outline}" psFind fragment -DFIND=1 -DFOUR_SAMPLES=1)
+engine_shader(outlineSpread "${dir}" outline-spread-ps "${outline}" psSpread fragment -DSPREAD=1)
+engine_shader(outlineShow "${dir}" outline-show-ps "${outline}" psShow fragment -DSHOW=1)
+set(outlines "${outlineVS}" "${outlineFind}" "${outlineFind4}" "${outlineSpread}" "${outlineShow}")
+add_custom_target(engine-outline-shaders DEPENDS ${outlines})
+set_property(TARGET engine-outline-shaders PROPERTY FILES "${outlines}")
+
 # Same camera layouts and local-light storage. Only staged for indirect surface users.
 set(indirectPrograms)
 foreach(prefix IN ITEMS "" "occlusion-")
@@ -489,7 +500,7 @@ add_custom_target(engine-pipeline-shaders DEPENDS ${passes})
 set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
-                     engine-output-shaders engine-bloom-shaders engine-reflection-shaders
+                     engine-output-shaders engine-bloom-shaders engine-outline-shaders engine-reflection-shaders
                      engine-ambient-occlusion-shaders)
 endif()
 if(BUILD_TESTING)

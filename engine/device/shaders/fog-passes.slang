@@ -191,7 +191,7 @@ float4 fogSample(uint3 id,float3 offset) {
     float3 source=0;
     [branch] if(sigma>0.) {
         float g=fog.albedo.w;
-        source=singleScatter(frame.radiance.rgb*fogSun(p),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
+        source=singleScatter(airSun()*fogSun(p),0.,sigma,1.,dot(ray,frame.direction.xyz),g);
         source+=fog.ambient.rgb*sigma; // Uniform radiance scattered by any phase function.
         float3 d=frame.pointPosition.xyz-p;
         [branch] if(any(frame.pointIntensity.rgb>0.) && dot(d,d)>0.) {

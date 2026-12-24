@@ -40,7 +40,7 @@ float4 psMain(Varying i, bool front:SV_IsFrontFace): SV_Target0 {
     float3 v=unit(toEye);
     [branch] if(flatView) v=parallelAxis(frame.vp,toEye);
     float3 light=frame.ambientExposure.rgb*s.ao*s.base.rgb*(1-s.metal)+a.emissive.rgb;
-    light+=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
+    if(sunReaches(frame.radiance.w,a)) light+=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
     float3 d=frame.pointPosition.xyz-i.position;
     float3 beam=frame.pointIntensity.rgb;
     [branch] if(frame.reserved[0].w>0) beam*=spotFalloff(unit(d));

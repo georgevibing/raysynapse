@@ -24,6 +24,6 @@ void integrateMapped(Instance a,Surface s,float4 tint,float3 normal,float4 tange
         [branch] if(frame.reserved[0].w>0)
             indirect+=frame.reserved[0].w*environmentLight(irradianceAtlas,wrap,s,a,view,position);
     }
-    key=frame.radiance.rgb*direct/(dim*dim);
+    key=keyLight(a)*direct/(dim*dim);
     fill=indirect/(dim*dim);
 }

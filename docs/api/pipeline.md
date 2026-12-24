@@ -142,6 +142,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned volumeCells = 1u << 19`
 - `VolumeTechnique volumeTechnique = VolumeTechnique::full` — VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the device has room for more.
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
+- `unsigned outlineSamples = 0` — Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires photometric raster and engine_stage_outlines.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
@@ -216,6 +217,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
+- `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
+- `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
 - `bool scatterBlur = true` — Blur the light under scattering surfaces where Quality::scatterBlur reserved it.
@@ -266,6 +269,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `void resize(unsigned width, unsigned height)` — Resize the window targets in pixels.
 - `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
 - `ReflectionState reflectionState() const noexcept`
+- `OutlineState outlineState() const noexcept` — What Effects::outlines drew in the last submitted view.
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
 - `bool hasScatterBlur() const noexcept` — True when this pipeline reserved Quality::scatterBlur.

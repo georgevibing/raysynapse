@@ -135,6 +135,8 @@ export interface SpawnOptions {
     readonly scale?: Vec3 | number;
     readonly tint?: Vec3;
     readonly glow?: Vec3;
+    readonly layers?: number;
+    readonly outline?: number;
     readonly opacity?: number;
     readonly visible?: boolean;
     /** Clip to start with. */
@@ -213,6 +215,12 @@ export declare class SceneObject {
     /** Light that it gives off, in linear light. */
     get glow(): Vector3Tuple;
     set glow(value: Vec3);
+    /** Light layers it is in, one bit for each of 16. A light reaches it when their `layers` share a bit. 1 by default, the first layer. */
+    get layers(): number;
+    set layers(value: number);
+    /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
+    get outline(): number;
+    set outline(value: number);
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);
@@ -312,6 +320,7 @@ export interface RendererStats {
     readonly temporal: Structs['TemporalState'] | null;
     readonly reflections: Structs['ReflectionState'] | null;
     readonly lightPoints: Structs['LightPointState'] | null;
+    readonly outlines: Structs['OutlineState'] | null;
     readonly output: Structs['OutputState'] | null;
     /** The last measured brightness, with automatic exposure. */
     readonly exposure: Structs['ExposureReading'] | null;

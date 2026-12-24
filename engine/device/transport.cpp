@@ -759,6 +759,9 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
         (void)render::shadows::requirePages(pageCount, shadowOptions, lights);
     sources.assign(lights.begin(), lights.end());
     selection = options;
+    layeredLamps = std::ranges::any_of(lights, [](const auto& source) {
+        return (~source.layers & render::lights::LAYERS) != 0;
+    });
     reconstructedList = options.reconstructSpots && !lights.empty() &&
                         std::ranges::all_of(lights, [](const auto& source) { return source.outer > 0; });
     direct.lightsChanged = true;
@@ -847,6 +850,7 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
     if (lighting.fogDensity > 0 && (!photometric || atmosphereHeight > 0))
         throw std::invalid_argument("Simple fog requires photometric rendering without atmosphere");
     detail::validateFog(effects.fog);
+    detail::validateOutlines(effects.outlines, effects.outlineMargin);
     if (screenReflections)
         detail::validateReflections(effects.reflections, effects.screenReflections);
     if (effects.fog.enabled() && lighting.fogDensity > 0)
@@ -902,6 +906,37 @@ void Pipeline::checkProfile(const render::ViewInput& input, const Lighting& ligh
         throw std::invalid_argument("Effects::traceLocalShadows needs Tracing::automatic without differentialMotion or active DXR");
     if (effects.measurement != Measurement::none && input.sampling != render::Sampling::single)
         throw std::invalid_argument("Use a single sample for linear measurements");
+}
+
+// Which of the marked draws show an outline here, in the order of the outlines, and where they are.
+void Pipeline::prepareOutlines(Packet& packet, const Effects& effects, const render::Perspective& camera,
+                               glm::uvec2 size) {
+    auto& marked = packet.outlined;
+    std::erase_if(marked, [&](const auto& mark) { return !effects.outlines[mark.outline - 1].shows(); });
+    if (marked.empty())
+        return;
+    std::ranges::stable_sort(marked, {}, &detail::Outlined::outline);
+    const auto& draws = renderer.source().draws;
+    std::vector<render::Bounds> bounds;
+    for (const auto& mark : marked) {
+        bounds.push_back(render::worldBounds(draws[mark.draw].minimum, draws[mark.draw].maximum,
+                                             packet.instances[mark.draw].world));
+        bounds.back().half += mark.padding;
+    }
+    auto& work = packet.outline;
+    const auto view = detail::steadyView(packet.view.viewProjection, glm::vec2(packet.view.jitter));
+    const float reach = detail::outlineReach(effects.outlines, marked);
+    work.area = detail::outlineArea(view, bounds, size, reach);
+    if (!work.area.z)
+        return;
+    work.matrix = detail::outlineMatrix(view, camera, size, work.area);
+    work.frame = detail::outlineFrame(effects.outlines, effects.outlineMargin, camera, work.area, reach, 0);
+    for (const auto& mark : marked) {
+        if (work.runs.empty() || work.runs.back().outline != mark.outline)
+            work.runs.push_back({mark.outline, unsigned(work.draws.size()), 0});
+        work.draws.push_back(mark.draw);
+        ++work.runs.back().count;
+    }
 }
 
 render::ShadowView lightView(const Lighting& light, const Effects& effects) {
@@ -1079,6 +1114,8 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::outputPass requires Quality::photometric");
     if (quality.outputPass && quality.tracing != Tracing::raster)
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
+    if (quality.outlineSamples != 0 && quality.outlineSamples != 1 && quality.outlineSamples != 4)
+        throw std::invalid_argument("Quality::outlineSamples must be 0, 1 or 4");
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);
     if (quality.fogTile && (!quality.photometric || quality.tracing != Tracing::raster))
         throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
@@ -1261,7 +1298,7 @@ Constants constants(const render::FramePacket<1>& packet, const Lighting& lighti
             view.eyeTime,
             glm::vec4(lighting.ambient, lighting.exposure),
             glm::vec4(glm::normalize(lighting.direction), 0),
-            glm::vec4(lighting.radiance, 0),
+            glm::vec4(lighting.radiance, layerWord(lighting)),
             glm::vec4(lighting.pointPosition, 1),
             glm::vec4(lighting.pointIntensity, view.previousTime), // w: last time for materialVertex.
             view.screen,

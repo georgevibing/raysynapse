@@ -44,7 +44,7 @@ vec3 outgoing(std::span<const IndirectSurface> surfaces, const IndirectSurface& 
         return s.emission;
     const auto n = normal(s), sun = glm::normalize(light.direction);
     vec3 incoming{0};
-    if (dot(n, sun) > 0 && visible(surfaces, s, p, sun, std::numeric_limits<float>::max()))
+    if (dot(n, sun) > 0 && (light.layers & 1) && visible(surfaces, s, p, sun, std::numeric_limits<float>::max()))
         incoming += light.radiance * dot(n, sun);
     const auto point = light.pointPosition - p;
     if (light.pointIntensity != vec3(0) && dot(n, point) > 0 && visible(surfaces, s, p, point, 1))
@@ -55,7 +55,7 @@ vec3 outgoing(std::span<const IndirectSurface> surfaces, const IndirectSurface& 
     for (const auto& l : locals) {
         const auto d = l.position - p;
         const float d2 = dot(d, d), r2 = l.range * l.range;
-        if (d2 == 0 || dot(n, d) <= 0 || (r2 > 0 && d2 >= r2))
+        if (!(l.layers & 1) || d2 == 0 || dot(n, d) <= 0 || (r2 > 0 && d2 >= r2))
             continue;
         const vec3 axis = d / std::sqrt(d2);
         float weight = 1;

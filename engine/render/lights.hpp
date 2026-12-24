@@ -12,6 +12,14 @@
 #include <vector>
 
 namespace engine::render::lights {
+// Light layers: a light reaches a draw when Light::layers and DrawStyle::layers share a bit. There are
+// 16. A light may name bits above them only all at once, so that ~2u means every layer but the second.
+constexpr uint32_t LAYERS = 0xffff, EVERY_LAYER = ~0u;
+inline void checkLayers(uint32_t layers) {
+    if (const auto above = layers & ~LAYERS; above != 0 && above != ~LAYERS)
+        throw std::invalid_argument("Light layers are the lowest 16 bits");
+}
+
 // A Light uses the same world-space metres and origin as the view. Linear RGB on-axis candela.
 // radius limits near-source irradiance. A zero range means no distance cut.
 // outer == 0 selects a point. Spot half-angles are radians from the emission axis.
@@ -25,6 +33,9 @@ struct Light {
     glm::vec3 direction{0, 0, -1};
     float outer{}, inner{};
     int bakedLamp = -1;
+    // The draws this light reaches: those whose DrawStyle::layers share a bit with it. Zero reaches none.
+    // Fog, live smoke and baked light belong to the first layer.
+    uint32_t layers = EVERY_LAYER;
     bool operator==(const Light&) const = default;
 };
 
@@ -66,6 +77,7 @@ inline void validate(const Light& light) {
         throw std::invalid_argument("Invalid light, radius, range or intensity");
     if (light.bakedLamp < -1 || light.bakedLamp > 3)
         throw std::invalid_argument("Light::bakedLamp must be a channel from 0 to 3, or -1 for none");
+    checkLayers(light.layers);
     if (light.inner == 0 && light.outer == 0)
         return;
     if (!(glm::dot(light.direction, light.direction) > 1.e-12f && light.inner >= 0 &&
@@ -98,7 +110,8 @@ inline void pack(uint32_t* dest, const Light& l, bool reconstruct = false) {
                                          glm::vec4(axis, cosOuter), glm::vec4(scale, limit, inverse, 0)};
     const auto words = std::bit_cast<std::array<uint32_t, LIGHT>>(light);
     std::copy(words.begin(), words.end(), dest);
-    dest[LIGHT - 1] = uint32_t(l.bakedLamp + 1);
+    // The upper half holds the layers it leaves out, so a light for every layer stores what it always did.
+    dest[LIGHT - 1] = uint32_t(l.bakedLamp + 1) | (~l.layers & LAYERS) << 16;
 }
 
 struct Span {

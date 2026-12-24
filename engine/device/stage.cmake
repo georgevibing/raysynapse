@@ -177,6 +177,11 @@ function(engine_stage_bloom target)
     engine_stage_shaders(${target} engine-bloom-shaders)
 endfunction()
 
+# Effects::outlines. Pair with Quality::outlineSamples. See docs/outlines.md.
+function(engine_stage_outlines target)
+    engine_stage_shaders(${target} engine-outline-shaders)
+endfunction()
+
 # Ambient occlusion. Pair with Quality::ambientOcclusion, and stage host surface shaders with
 # engine_stage_material(... OCCLUSION). See docs/ambient-occlusion.md.
 function(engine_stage_ambient_occlusion target)

@@ -6,6 +6,9 @@ Headers: `engine/render/lights.hpp`, `engine/render/shadow-pages.hpp`, `engine/m
 Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engine/render/shadow-pages.hpp` and `engine/render/lights.hpp`.
 
 ## Free Functions, Enums and Constants
+- `constexpr uint32_t engine::render::lights::LAYERS = 0xffff` — Light layers: a light reaches a draw when Light::layers and DrawStyle::layers share a bit. A light may name bits above them only all at once, so that ~2u means every layer but the second.
+- `constexpr uint32_t engine::render::lights::EVERY_LAYER = ~0u`
+- `inline void engine::render::lights::checkLayers(uint32_t layers)`
 - `enum class engine::render::lights::Method { exhaustive, tiled, clustered }`
 - `constexpr uint32_t engine::render::lights::MAX_LIGHTS = 4096`
 - `constexpr uint32_t engine::render::lights::MAX_BYTES = 4 * 1024 * 1024`
@@ -41,6 +44,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `float outer{}`
 - `float inner{}`
 - `int bakedLamp = -1`
+- `uint32_t layers = EVERY_LAYER` — The draws this light reaches: those whose DrawStyle::layers share a bit with it. Zero reaches none.
 
 ### `engine::render::lights::Options`
 - `Method method = Method::clustered`

@@ -21,6 +21,7 @@
 #include "shade.hpp"
 #include "sky.hpp"
 #include "hud-check.hpp"
+#include "marks.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
@@ -1329,6 +1330,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* skyLog() {
     bakedText = skies->describe();
     return bakedText.c_str();
 }
+// Light layers and outlines: the same page protocol.
+std::unique_ptr<markscheck::Check> marked;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawMarks(int shot) try {
+    if (!marked)
+        marked = std::make_unique<markscheck::Check>("/shaders", false);
+    marked->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* marksLog() {
+    if (!marked)
+        marked = std::make_unique<markscheck::Check>("/shaders", false);
+    bakedText = marked->describe();
+    return bakedText.c_str();
+}
 // HUD quads: the same page protocol.
 std::unique_ptr<hudcheck::Check> huds;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawHud(int shot) try {
@@ -1719,6 +1737,7 @@ int main(int argc, char** argv) try {
     const bool shade = std::ranges::find(args, "--shade") != args.end();
     const bool blended = std::ranges::find(args, "--panes") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
+    const bool marks = std::ranges::find(args, "--marks") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
@@ -1730,10 +1749,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky + overlay ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + overlay > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky + marks + overlay ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + overlay > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --hud] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --hud] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -1854,6 +1873,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "sky.json") << check.describe();
         std::cout << "sky " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (marks) {
+        markscheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "marks.json") << check.describe();
+        std::cout << "marks " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (overlay) {

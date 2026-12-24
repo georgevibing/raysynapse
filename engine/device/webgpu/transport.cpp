@@ -8,6 +8,7 @@
 #include "field-copies.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
+#include "outline.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
@@ -162,7 +163,7 @@ struct Pipeline::Impl final : MapScene {
     std::optional<Sun> spareSun;
     // Both host lists follow Quality::shaders order.
     struct Host {
-        Sides light, caster;
+        Sides light, caster, outlined;
         std::optional<Sides> layers;
     };
     std::vector<Host> hosts;
@@ -268,6 +269,8 @@ struct Pipeline::Impl final : MapScene {
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
     // Quality::outputPass: automatic exposure and the extended-range canvas.
     webgpu::OutputPass mapping;
+    webgpu::OutlinePass outlines;
+    Sides outlined; // Stock draws with an outline.
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: the pass's volume, or fogOff without the pass.
@@ -635,6 +638,8 @@ struct Pipeline::Impl final : MapScene {
             std::vector<uint16_t> stacked;
             const auto atlas = detail::environmentUpload(quality, stacked);
             environment = uploadAtlas(atlas.width, atlas.height, atlas.pixels);
+            if (quality.outlineSamples)
+                makeOutlines(cfg, quality.outlineSamples);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
@@ -931,6 +936,10 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 depth.reversed = true;
                 set.caster = pipelines(depth);
             }
+            if (quality.outlineSamples) {
+                const auto pageVs = moved("page", "page-vs"), pagePs = host("page");
+                set.outlined = pipelines(outlineProgram(pageVs, pagePs, quality.outlineSamples));
+            }
         }
         if (quality.lobes)
             createLobes(quality, vs, outputs);
@@ -1164,6 +1173,37 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             oldStill.texture.Destroy();
     }
     wgpu::PipelineLayout pageLayout;
+    void bindPages() {
+        if (pageLayout)
+            return;
+        pageBindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
+        pageLayout = pipelineLayout({pageBindings, materialLayout});
+    }
+    // The programs that draw a shape as a shadow page sees it, into the image of the outlines.
+    Program outlineProgram(const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps, unsigned samples) const {
+        Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
+        program.reversed = program.marks = true;
+        program.samples = samples;
+        return program;
+    }
+    void makeOutlines(const Config& cfg, unsigned samples) {
+        bindPages();
+        outlines.create(gpu, samples);
+        const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
+        outlined = pipelines(outlineProgram(vs, ps, samples));
+        const auto cover = shader(cfg.shaderDirectory, "outline-vs");
+        const auto screen = [&](const char* name, const char* entry, const wgpu::BindGroupLayout& inputs,
+                                wgpu::TextureFormat format, bool blend, bool begin = true) {
+            return pipeline({pipelineLayout({inputs}), cover, shader(cfg.shaderDirectory, name), {&format, 1}, "vsOutline",
+                             entry, true}, blend, false, false, begin, nullptr, begin);
+        };
+        using Pass = webgpu::OutlinePass;
+        outlines.programs = {
+            screen(samples == 4 ? "outline-find4-ps" : "outline-find-ps", "psFind", outlines.findLayout, Pass::SHAPES, false),
+            screen("outline-spread-ps", "psSpread", outlines.spreadLayout, Pass::DISTANCES, false),
+            screen("outline-show-ps", "psShow", outlines.showLayout, OUTPUT, true),
+            screen("outline-show-ps", "psShow", outlines.showLayout, HDR, true, false)};
+    }
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
         const auto side = quality.pageSize;
@@ -1171,8 +1211,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES);
         pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count);
         transforms.resize(count);
-        pageBindings = layout({uniform(0, BOTH), storage(1, BOTH), sampler(2)});
-        pageLayout = pipelineLayout({pageBindings, materialLayout});
+        bindPages();
         const auto vs = shader(cfg.shaderDirectory, "page-vs"), ps = shader(cfg.shaderDirectory, "page-ps");
         Program program{pageLayout, vs, ps, {}, "vsPage", "psPage"};
         program.reversed = true;
@@ -1956,6 +1995,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                         packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
             if (packet.plainSpots)
                 uniforms.reserved[0].x = 2;
+            uniforms.radiance.w = detail::layerWord(lights, packet.layeredLamps);
             if (alternate)
                 uniforms.reserved[3].w = 1;
             else if (widths && camera.samples == 1 && packet.temporal.scale != TemporalScale::off)
@@ -2614,6 +2654,22 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
         if (linear)
             mapping.encode(queue, encoder, finalPass, output, !target && hdrActive, track.generation(outputSlot));
+        if (packet.outline.active()) {
+            const auto draws = [&](const wgpu::RenderPassEncoder& cmds, const wgpu::Buffer& page) {
+                cmds.SetBindGroup(0, group(pageBindings, {bind(0, page), bind(1, instances), bind(2, wrap)}));
+                for (const auto& run : packet.outline.runs) {
+                    cmds.SetStencilReference(run.outline);
+                    // Lobes change nothing in a shape, so their draws keep the stock program.
+                    detail::splitShaders(std::span(packet.outline.draws).subspan(run.first, run.count), scene, !hosts.empty(),
+                                         [&](auto ids, int shader) { draw(cmds, ids, shader < 0 ? outlined : hosts[size_t(shader)].outlined); });
+                }
+            };
+            outlines.encode(queue, encoder, packet.outline, uniforms.temporal.z, uniforms.eyeTime.w, {viewWidth, viewHeight},
+                            images.history[images.write].view, output, !target && hdrActive,
+                            [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned samples) {
+                                return image(extent, format, ATTACH, 1, samples);
+                            }, draws);
+        }
         if (!target && overlay && !overlay->quads.empty()) {
             if (hdrActive)
                 overlay->pass.enableHdr();
@@ -2651,6 +2707,7 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
       height(config.height), bendSize(quality.computeBend ? impl_->skin.bindPose().size() : 0),
       photometric(quality.photometric) {
     outputPass = quality.outputPass;
+    outlineSamples = quality.outlineSamples;
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
@@ -2752,7 +2809,8 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 }
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
-    storage.window += impl_->camera.window.reflect.extraBytes + impl_->scatter.bytes(0);
+    storage.window += impl_->camera.window.reflect.extraBytes + impl_->scatter.bytes(0) +
+                      impl_->outlines.bytes();
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
         storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes + impl_->scatter.bytes(++slot);

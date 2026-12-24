@@ -67,6 +67,7 @@ export interface RendererStats {
     readonly temporal: Structs['TemporalState'] | null;
     readonly reflections: Structs['ReflectionState'] | null;
     readonly lightPoints: Structs['LightPointState'] | null;
+    readonly outlines: Structs['OutlineState'] | null;
     readonly output: Structs['OutputState'] | null;
     /** The last measured brightness, with automatic exposure. */
     readonly exposure: Structs['ExposureReading'] | null;
@@ -326,6 +327,8 @@ export interface SpawnOptions {
     readonly scale?: Vec3 | number;
     readonly tint?: Vec3;
     readonly glow?: Vec3;
+    readonly layers?: number;
+    readonly outline?: number;
     readonly opacity?: number;
     readonly visible?: boolean;
     /** Clip to start with. */
@@ -402,6 +405,12 @@ export declare class SceneObject {
     /** Light that it gives off, in linear light. */
     get glow(): Vector3Tuple;
     set glow(value: Vec3);
+    /** Light layers it is in, one bit for each of 16. A light reaches it when their `layers` share a bit. 1 by default, the first layer. */
+    get layers(): number;
+    set layers(value: number);
+    /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
+    get outline(): number;
+    set outline(value: number);
     /** From 0 to 1. */
     get opacity(): number;
     set opacity(value: number);
@@ -768,6 +777,12 @@ export interface Quality {
      */
     bloomPyramid: boolean;
     /**
+     * Reserve `Effects.outlines`, with 1 or 4 samples of the outlined shapes. Zero keeps none.
+     * Requires photometric raster and engine_stage_outlines.
+     * @defaultValue 0
+     */
+    outlineSamples: number;
+    /**
      * Reserve screen-space reflections of the previous frame for `Effects.screenReflections`. Requires
      * photometric raster and engine_stage_reflections.
      * @defaultValue false
@@ -932,6 +947,14 @@ export interface Effects {
      */
     get screenReflections(): ScreenReflections;
     set screenReflections(value: Input<ScreenReflections>);
+    /** Lines around chosen draws, also through what hides them. Needs `Quality.outlineSamples`. */
+    get outlines(): readonly Outline[];
+    set outlines(value: readonly Input<Outline>[]);
+    /**
+     * Metres in front of a draw from which something counts as hiding it.
+     * @defaultValue 0.05
+     */
+    outlineMargin: number;
     /**
      * 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all
      * rectangles <= 256, including blockers in the last count.
@@ -960,6 +983,41 @@ export interface Effects {
      * @defaultValue 8
      */
     diffuseSamples: number;
+}
+/**
+ * How the draws look that name it in render::`DrawStyle.outline`. No light, exposure or bloom
+ * changes them, and an alpha of zero leaves a part out.
+ */
+export interface Outline {
+    /**
+     * Around the draws, where they are in sight.
+     * @defaultValue [0, 0, 0, 0]
+     */
+    get line(): Vector4Tuple;
+    set line(value: Vec4);
+    /**
+     * Around them, where something stands in front.
+     * @defaultValue [0, 0, 0, 0]
+     */
+    get hiddenLine(): Vector4Tuple;
+    set hiddenLine(value: Vec4);
+    /**
+     * Over the draws, where they are in sight.
+     * @defaultValue [0, 0, 0, 0]
+     */
+    get fill(): Vector4Tuple;
+    set fill(value: Vec4);
+    /**
+     * Over the shape they would have, where something stands in front.
+     * @defaultValue [0, 0, 0, 0]
+     */
+    get hiddenFill(): Vector4Tuple;
+    set hiddenFill(value: Vec4);
+    /**
+     * Of the line, in pixels of the output. 0.5 to 16.
+     * @defaultValue 2
+     */
+    width: number;
 }
 /** Optional display-stage finishing. Defaults preserve the stock Reinhard sRGB output. */
 export interface Finish {
@@ -1227,6 +1285,8 @@ export interface Lighting {
      */
     get radiance(): Vector3Tuple;
     set radiance(value: Vec3);
+    /** The draws the directional light reaches, as lights::`Light.layers`. */
+    layers: number;
 }
 export interface ViewSettings {
     /**
@@ -1349,6 +1409,11 @@ export interface LightSettings {
     outer: number;
     /** @defaultValue 0 */
     inner: number;
+    /**
+     * The draws this light reaches: those whose `DrawStyle.layers` share a bit with it. Zero reaches
+     * none.
+     */
+    layers: number;
 }
 /** Opaque rectangular proxy. */
 export interface IndirectSurface {
@@ -1769,6 +1834,19 @@ export interface ReflectionState {
      */
     readonly triangles: number;
 }
+/** What the last frame of a view outlined. */
+export interface OutlineState {
+    /**
+     * Drawn once more for their outline.
+     * @defaultValue 0
+     */
+    readonly draws: number;
+    /**
+     * `Quality.outlineSamples`, 0 without the feature.
+     * @defaultValue 0
+     */
+    readonly samples: number;
+}
 /**
  * What the last view read at light points. False for a term that is off or was read at every
  * pixel.
@@ -1877,6 +1955,7 @@ export interface TextureStats {
 export interface Structs {
     Quality: Quality;
     Effects: Effects;
+    Outline: Outline;
     Finish: Finish;
     Exposure: Exposure;
     AmbientOcclusion: AmbientOcclusion;
@@ -1900,6 +1979,7 @@ export interface Structs {
     BodyShadeStats: BodyShadeStats;
     TemporalState: TemporalState;
     ReflectionState: ReflectionState;
+    OutlineState: OutlineState;
     LightPointState: LightPointState;
     OutputState: OutputState;
     ExposureReading: ExposureReading;

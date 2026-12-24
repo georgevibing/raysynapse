@@ -22,6 +22,13 @@
 [[vk::binding(11,0)]] Texture2D<float4> atmosphereAtlas : register(t4,space1);
 #endif
 
+// The colour of the sun on this draw. None where the two share no light layer.
+float3 keyLight(Instance a) {
+    float3 key=frame.radiance.rgb;
+    [flatten] if(!sunReaches(frame.radiance.w,a)) key=0;
+    return key;
+}
+
 Varying vsLight(Input v,uint id:SV_InstanceID) {
     return vertex(v,id,frame.sun);
 }
@@ -43,7 +50,7 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
     if(lobeHair(a) && dot(s.n,frame.direction.xyz)<0) s.n=-s.n;
 #endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));
-    float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
+    float3 reflected=keyLight(a)*s.base.rgb*(1-s.metal)*cosine/PI;
 #ifdef ATMOSPHERE
     reflected*=atmosphereSun(atmosphereAtlas,wrap,i.position);
 #endif
@@ -698,14 +705,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         return inspection;
     }
     float3 d=frame.pointPosition.xyz-i.position;
-    float3 direct=frame.radiance.rgb*litSurface(s,a,v,frame.direction.xyz);
+    float3 key=keyLight(a);
+    float3 direct=key*litSurface(s,a,v,frame.direction.xyz);
 #ifdef LOBES
-    float3 directBack=frame.radiance.rgb*scatterBack, localBack=0;
+    float3 directBack=key*scatterBack, localBack=0;
     float2 directEntry=irisEntry, localEntry=0;
 #endif
 #ifdef SCATTER
     // Every term of the light once more, diffuse and without the colour of the surface.
-    float3 directLit=frame.radiance.rgb*scatterLit, localLit=0, lit=0;
+    float3 directLit=key*scatterLit, localLit=0, lit=0;
     scatterLamps=0;
 #endif
 // The footprint integral reads the stock maps and would undo a host normal.
@@ -744,15 +752,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #endif
                 && frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
 #ifdef SAMPLE_CUTOUTS
-        direct=frame.radiance.rgb*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
+        direct=key*sampleFootprint(sampleID,s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
 #else
     {
-        direct=frame.radiance.rgb*keyFootprint(s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
+        direct=key*keyFootprint(s,a,i.normal,i.tangent,i.uv,du,dv,front,v,frame.direction.xyz);
 #ifdef LOBES
-        directBack=frame.radiance.rgb*scatterBack;
+        directBack=key*scatterBack;
 #endif
 #ifdef SCATTER
-        directLit=frame.radiance.rgb*scatterLit;
+        directLit=key*scatterLit;
 #endif
     }
 #endif
@@ -907,7 +915,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float3 plane=unit(s.lobe.hair>0 ? facePlane : i.normal*(front?1:-1));
 #endif
         [branch] if(s.lobe.hair>0) {
-            direct=frame.radiance.rgb*hairLight(s.lobe,s.rough,s.n,v,frame.direction.xyz,hairSun(s.lobe,i.position,s.n,plane));
+            direct=key*hairLight(s.lobe,s.rough,s.n,v,frame.direction.xyz,hairSun(s.lobe,i.position,s.n,plane));
 #ifdef ATMOSPHERE
             direct*=beam;
 #endif
@@ -1264,7 +1272,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Encode the requested lux channel in two linear half lanes. Dim
         // values retain their mantissa and sunlight keeps its old range.
         // Alpha blending and MSAA can mix both scales before the resolve.
-        float3 sunLux=frame.radiance.rgb*saturate(dot(s.n,frame.direction.xyz));
+        float3 sunLux=key*saturate(dot(s.n,frame.direction.xyz));
 #ifdef ATMOSPHERE
         sunLux*=beam;
 #endif

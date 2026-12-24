@@ -346,6 +346,14 @@ The picture is a formula of the direction, so each reading has a known value: ah
 
 Quads without a style must match within one code. Turned, swept and rounded ones may miss an edge pixel by 16 codes, or 24 where a line is thinner than a pixel, and their total light by 0.5%. A quad with a clip must equal the open one inside it and leave nothing outside. The lines of a grid at a third of its size must each keep their light within 20%. The forward Device and the Pipeline must agree. Hard edges, a turn the wrong way, light that covers and a grid with one level must all fail. `--exposure` reads added light and a turned box in an HDR window.
 
+## Light layers and outlines
+
+`kit-check <new folder> --marks [--debug]` draws 57 shots of [light layers](../../docs/many-lights.md#light-only-chosen-objects) and [outlines](../../docs/outlines.md) from [marks.hpp](marks.hpp). `node examples/kit-check/check.mjs --marks <folder>` compares them. In the browser use `--marks --web <player folder> <new folder>`.
+
+Five cards in different layers stand in front of a wall, one with a host shader and one with cloth sheen. A lamp and a sun for some of the layers must light each card exactly as the open one does, or not at all. The check reads 90 places with the sun map, with shadow pages and cascades, and with four samples.
+
+A card half behind another one must have its lines and tints in the right place. A pixel at least 0.75 inside a line may miss its colour by 2 codes, and the picture outside may change by 2, or 6 after temporal reconstruction. With one sample a shape covers whole pixels, so that margin is 1.25. Each straight side must be as wide as asked within 0.3 pixels. The window, an HDR window, a render target, 1 and 4 samples, native size and 67% all pass the same test. The tint of a ball that a shader moves, cuts or gives a sheen must cover the pixels that the ball covers.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

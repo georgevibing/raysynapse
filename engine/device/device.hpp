@@ -2,7 +2,9 @@
 
 #include "../render/bindings.hpp"
 #include "../render/frame.hpp"
+#include "../render/lights.hpp"
 #include "hud.hpp"
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <span>
@@ -25,8 +27,18 @@ struct Lighting {
     // Homogeneous fog. Linear in-scattered radiance and extinction per world unit. Zero density disables it.
     glm::vec3 fogColor{0};
     float fogDensity = 0;
+    // The draws the directional light reaches, as lights::Light::layers. The other terms reach every draw.
+    std::uint32_t layers = render::lights::EVERY_LAYER;
     bool operator==(const Lighting&) const = default;
 };
+
+namespace detail {
+// Zero while the sun and every lamp reach every layer. Else one more than the layers the sun leaves out.
+[[nodiscard]] inline float layerWord(const Lighting& lighting, bool lamps = false) {
+    const auto off = ~lighting.layers & render::lights::LAYERS;
+    return off || lamps ? 1.f + float(off) : 0.f;
+}
+} // namespace detail
 
 struct Config {
     // Initial drawable size in pixels. In a browser the canvas takes this size, also when a second

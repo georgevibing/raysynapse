@@ -34,6 +34,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
 | [Spread bright highlights](finish.md#bloom-pyramid) | Yes | Yes | Medium, High | `Quality::bloomPyramid`, `Effects::finish` | About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse. |
 | [Sharpen a soft picture](finish.md#sharpen-the-picture) | Yes | Yes | Opt-in | See guide | Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there. |
+| [Outline objects, also behind walls](outlines.md) | Yes | Yes | Opt-in | `Quality::outlineSamples`, `Effects::outlines`, `Effects::outlineMargin` | Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState. |
 | [Smooth motion while walking](lighting-motion.md) | Yes | Yes | All | `Effects::feedback` | Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet. |
 | [Fill air with light](fog.md) | Yes | Yes | Opt-in | `Quality::fogTile`, `Quality::fogSlices`, `Effects::fog` | Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans. |
 | [Burn a fire and let it smoke](volumes.md) | Yes | Yes | Opt-in | `Quality::volumes`, `Quality::volumeCells`, `Quality::volumeTechnique`, `Pipeline::setVolumes` | About 1 ms for one fire that fills the view, 30 MB each at the default cells. A weaker device draws fewer cells. No fire in mirrored views. |
@@ -54,6 +55,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Blend terrain layers](terrain.md#layers) | Yes | Yes | Opt-in | `Pipeline::setTerrainLayers` | Supply terrain_layers and blend weights. 11 texture slots. No triplanar projection. |
 | [Switch prepared profiles](game-api.md) | Yes | Yes | All, internal selection | `Quality::alternateRaster`, `Pipeline::selectRaster`, `Pipeline::selectViews` | A second raster profile is allocated up front. selectViews swaps history and reflection images between frames and compiles nothing. |
 | [Sample geometry four times](lighting-motion.md) | Yes | Yes | Opt-in | `Quality::sceneSamples` | Use 4 in your own loop. More sample storage. A temporal edge can flash by 78 codes. |
+| [Light only chosen objects](many-lights.md#light-only-chosen-objects) | Yes | Yes | With scene data | See guide | 16 layers on lamps, the sun and draws. Shadows, probes and baked light ignore them. |
 | [Light from many lamps](many-lights.md) | Yes | Yes | With scene data | `Pipeline::setLights` | Upload light lists. Finite range and per-view selection. |
 | [Bake bounce and lamp shadows](baked-light.md) | Yes | Yes | Opt-in | `Quality::bakedLight` | Supply values per vertex, or per draw with the side the light comes from. 12 bytes per vertex. Detail follows the mesh. Stage engine_stage_baked_light last. |
 | [Sample baked light](local-probes.md) | Yes | Yes | Opt-in | `Quality::probeEnvironment`, `Effects::probes` | Supply a box and a matching prefiltered room atlas. A static bake cannot follow a moving lamp. |
@@ -96,7 +98,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -130,13 +132,14 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::volumeCells` | Cells of each volume | — |
 | `Quality::volumeTechnique` | Ask for the fallback of volumes | — |
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
+| `Quality::outlineSamples` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
 | `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |
-| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
-| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
+| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::bakedLight` |
 | `Quality::bakedLight` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::diffuseGrid`, `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement` |
 | `Quality::indirectSurfaces` | Register opaque rectangles and stage indirect light | `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::alternateRaster`, `Quality::separateCoverage`, `Quality::materialMaps`, `Quality::computeBend`, `Quality::fogTile`, `Quality::differentialMotion`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::directionalRefinement`, `Quality::pageFilter`, `Quality::atmosphere` |
@@ -167,6 +170,8 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::jointFiltering` | Requires `Quality::jointFiltering` and `Effects::filterNormals`. Reserve the integrated shader. Leave filterNormals unset or set it true | — |
 | `Effects::exposedPeak` | Positive photometric peak | — |
 | `Effects::finish` | Display finish | — |
+| `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
+| `Effects::outlineMargin` | Metres from 0 to 1000 | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |
 | `Effects::probes` | Requires `Quality::environment`. Supply a baked environment or clear the probes | — |

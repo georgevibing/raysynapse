@@ -6,6 +6,9 @@ import type { Native } from './native.js';
 import { enums, structs, type FieldRow, type Structs } from './options.gen.js';
 import type { Box, Input } from './types.js';
 
+/** The place of a counter that a list without one has: all of its entries are always there. */
+const FULL = 0xffffffff;
+
 /** @internal */
 export interface Field { readonly name: string; readonly kind: string; readonly of: string; readonly fixed: boolean; readonly at: number; readonly count: number; readonly max: number }
 /** @internal */
@@ -52,7 +55,7 @@ function read(view: View, field: Field): unknown {
     }
     case 'struct': return child(view, field.name, field.of, field.at);
     default: {
-      const count = memory.HEAPU32[(view.address() + field.count) >> 2]!, size = native.layout.get(field.of)!.size;
+      const count = field.count === FULL ? field.max : memory.HEAPU32[(view.address() + field.count) >> 2]!, size = native.layout.get(field.of)!.size;
       return Object.freeze(Array.from({ length: count }, (_, i) => child(view, `${field.name}[${i}]`, field.of, field.at + i * size)));
     }
   }
@@ -108,7 +111,8 @@ function write(view: View, field: Field, value: unknown): void {
       const items = value as unknown[], size = native.layout.get(field.of)!.size;
       if (items.length > field.max) fail('option', `${name} holds at most ${field.max} entries, not ${items.length}`);
       items.forEach((item, i) => replace(child(view, `${field.name}[${i}]`, field.of, field.at + i * size), item));
-      memory.HEAPU32[(view.address() + field.count) >> 2] = items.length;
+      if (field.count !== FULL) memory.HEAPU32[(view.address() + field.count) >> 2] = items.length;
+      else for (let i = items.length; i < field.max; ++i) replace(child(view, `${field.name}[${i}]`, field.of, field.at + i * size), {});
     }
   }
   view.changed();

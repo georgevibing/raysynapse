@@ -2,6 +2,7 @@
 
 #include "draw-queue.hpp"
 #include "frame.hpp"
+#include "lights.hpp"
 #include <algorithm>
 #include <cmath>
 #include <concepts>
@@ -28,6 +29,9 @@ namespace engine::render {
     return padding;
 }
 
+// Looks that DrawStyle::outline can choose from.
+constexpr std::uint32_t OUTLINES = 7;
+
 struct DrawStyle {
     glm::vec4 base;
     glm::vec3 emissive;
@@ -43,6 +47,13 @@ struct DrawStyle {
     // needs them, such as rough ground with a host shader, costs less without. It keeps the light of
     // its surroundings, hides what is behind it and still shows in the reflections of others.
     bool reflects = true;
+    // The light layers this draw is in, one bit each, 16 in all. A lamp or the sun lights it only where
+    // its own layers share a bit. A hero in layers 1 and 2 takes the light of the world and that of a
+    // lamp for layer 2, which leaves the floor alone. See lights::Light::layers.
+    std::uint32_t layers = 1;
+    // Draws a line around this draw, also where something hides it: 1 to 7 picks an entry of
+    // gpu::Effects::outlines, zero leaves it alone. Draws of one number share one line.
+    std::uint32_t outline = 0;
     // This draw moves, turns or changes its shape while the rest of the place stands still. With
     // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and
     // those whose shader moves their vertices count as moving without it. Leave it set while the draw
@@ -89,6 +100,13 @@ struct ScenePolicy {
 };
 
 namespace detail {
+// What the programs read beside a draw's emission. The size holds its light layers and a value below
+// zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives.
+[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects) {
+    const float size = layers ? float(layers) : .5f;
+    return reflects ? size : -size;
+}
+
 inline void validate(const ViewInput& input) {
     if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
         !std::isfinite(input.time) || !input.camera.valid())
@@ -384,8 +402,11 @@ class Renderer {
             chosen[id] = {style.firstIndex, style.indexCount};
             const auto baked = detail::packBaked(style.baked, style.bakedLean);
             const bool enabled = visible[d.node] && style.visible;
-            // Below zero the surface shows no reflection of the picture.
-            const auto emission = glm::vec4(style.emissive, style.reflects ? std::max(m.reflection, 0.f) : -1.f);
+            if (style.layers > lights::LAYERS)
+                throw std::invalid_argument("DrawStyle::layers of " + m.name + " names a light layer above 16");
+            if (style.outline > OUTLINES)
+                throw std::invalid_argument("DrawStyle::outline of " + m.name + " must be 0 to 7");
+            const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects));
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
             // Below zero no sample is cut. It tells the reflection passes that the surface blends.

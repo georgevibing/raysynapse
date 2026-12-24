@@ -6,6 +6,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Outlines around objects](docs/outlines.md). A line and a tint around chosen objects, also through what stands in front of them. `stage.outline(object, 1)` picks one of seven looks in `Effects::outlines`, and `Quality::outlineSamples` reserves the feature.
+- [Light layers](docs/many-lights.md#light-only-chosen-objects). `layers` on a lamp, the sun or an object says which lights reach which objects, in 16 layers. A lamp can give a character an edge without touching the floor.
 - [Live fire and smoke](docs/volumes.md) in the stock pipeline. `Pipeline::setVolumes` takes boxes with sources, solids, movers and wind, up to 16 at once. The fire burns around logs, leans, tears when something runs through it, lights its own smoke, drives lamps, bends the air above it and throws sparks. It draws on D3D12 and WebGPU with everything a stock game uses. A weaker device draws fewer cells, and `volumeState()` says so. Off by default. Set `Quality::volumes` and call `engine_stage_volumes`. [Fires](examples/fires/README.md) shows logs, barrels and tyres. [Times](docs/progress.md#live-fire-and-smoke-on-the-stock-pipeline).
 - HUD rectangles, sprites and views can [turn, sweep, have round corners and add light](docs/display.md#turn-sweep-and-light-up-the-hud). Give them a `HudStyle` for cooldowns, gauges, glows and minimaps. Their edges are smooth.
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.

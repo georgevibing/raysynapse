@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light one character, and find them behind a wall
+
+24 December 2026 · `lights::Light::layers`, `Effects::outlines` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540
+
+**Outcome.** A lamp or the sun can light chosen objects and leave the rest alone. A chosen object can carry a line and a tint, also through what stands in front of it. Both are off until a game asks, and a frame without them draws as before.
+
+**How it was checked.** [`kit-check --marks`](../examples/kit-check/README.md#light-layers-and-outlines) draws 57 shots, and both backends pass.
+
+| Test | Result |
+|---|---|
+| 90 readings of six surfaces in five sets of layers, with the sun map, pages and cascades, and four samples | Each has the light of the open lamp or sun, or none |
+| 11 outlines: 1 and 4 samples, native size, 67%, the output pass, an HDR window, a render target | Lines and tints within 2 codes, 6 after temporal reconstruction. Widths within 0.3 pixels |
+| 5 balls, still, moved, cut and with sheen | The tint covers the pixels of the ball |
+| A still picture one temporal frame later | Within 3 codes, so lines do not shake |
+| 6 wrong settings | Refused by name |
+
+**Two expectations were wrong at first.** The grader wanted the exact edge of a shape with one sample, which covers whole pixels, so its margin went from 0.75 to 1.25. It also blended tints in display values in an HDR window, where Direct3D 12 blends in linear light as it does for the HUD. No picture changed for either.
+
+**In a new game.** The [starter](../examples/starter/README.md) with the five edits of [the guide](outlines.md#turn-it-on) shows its robot behind the lamp post in the yard.
+
+**Next check.** GPU times of both, and a look at them on an Apple GPU.
+
 ## Live fire and smoke on the stock pipeline
 
 24 December 2026 · `Quality::volumes`, off by default · D3D12 and Chromium WebGPU on an RTX 4090

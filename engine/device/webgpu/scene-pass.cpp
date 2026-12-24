@@ -199,6 +199,11 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         depth.depthWriteEnabled = false;
         depth.depthCompare = CompareFunction::Always;
     }
+    if (program.marks) {
+        depth.format = TextureFormat::Depth24PlusStencil8;
+        depth.stencilFront = {.compare = CompareFunction::Always, .passOp = StencilOperation::Replace};
+        depth.stencilBack = depth.stencilFront;
+    }
     depth.depthBias = program.bias.constant;
     depth.depthBiasSlopeScale = program.bias.slopeScale;
     depth.depthBiasClamp = program.bias.clamp;
@@ -294,11 +299,11 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
                        reversed = program.reversed, mask = program.mask, count = program.countLayers,
                        emitter = program.emitterPass, thin = program.thin, split = program.splitCoverage,
                        depthFirst = program.depthFirst, afterDepth = program.afterDepth, parts = program.parts,
-                       baked = program.bakedLight, transparent, bothSides,
+                       baked = program.bakedLight, marks = program.marks, transparent, bothSides,
                        lines](std::function<void(RenderPipeline)> later) {
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidate, samples,
-                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked},
+                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked, marks},
                      transparent, bothSides, lines, std::move(later));
     };
     result.state->now = [make] { return make({}); };

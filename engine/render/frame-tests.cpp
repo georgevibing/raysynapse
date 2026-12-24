@@ -65,6 +65,7 @@ void checkStaticDraws() {
     struct Style : ScenePolicy {
         bool visible = true, casts = true, page = true, reflects = true;
         float gain = 0;
+        std::uint32_t layers = 1, outline = 0;
         void configure(unsigned id, const Material&, DrawStyle& style) const {
             if (id == 1) {
                 style.visible = visible;
@@ -72,6 +73,8 @@ void checkStaticDraws() {
                 style.castsShadowMap = page;
                 style.reflects = reflects;
                 style.emissive.x = gain;
+                style.layers = layers;
+                style.outline = outline;
             }
         }
     } style;
@@ -97,6 +100,31 @@ void checkStaticDraws() {
     check(!unchanged() && unchanged(), "Reflections of a draw invalidate a hold");
     check(renderer.output().instances[1].emissive == glm::vec4(1, 0, 0, -1) && renderer.output().instances[0].emissive.w == 1,
           "A draw that opts out keeps its own light and leaves the others alone");
+    style.layers = 6;
+    check(!unchanged() && unchanged(), "Light layers invalidate a hold");
+    check(renderer.output().instances[1].emissive.w == -6, "Light layers sit beside the choice to reflect");
+    style.reflects = true;
+    style.layers = 0xffff;
+    check(!unchanged() && renderer.output().instances[1].emissive.w == 65535, "All sixteen layers fit");
+    style.layers = 0;
+    check(!unchanged() && renderer.output().instances[1].emissive.w > 0 &&
+              unsigned(renderer.output().instances[1].emissive.w) == 0,
+          "A draw in no layer still says that it reflects");
+    const auto refused = [&] {
+        try {
+            (void)unchanged();
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+        return false;
+    };
+    style.layers = 1u << 16;
+    check(refused(), "There are sixteen light layers");
+    style.layers = 1;
+    style.outline = OUTLINES + 1;
+    check(refused(), "There are seven outlines");
+    style.outline = OUTLINES;
+    check(!refused() && unchanged(), "An outline leaves the surface as it was");
     scene.nodes[2].world = at(13, 3);
     check(!unchanged() && unchanged(), "Offscreen movement invalidates a hold");
     scene.nodes[2].visible = false;

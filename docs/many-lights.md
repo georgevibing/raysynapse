@@ -23,6 +23,18 @@ In your renderer, pass the lamps and a `render::lights::Options` to `Pipeline::s
 
 A `lights::Light` takes a position in metres, a `range` in metres (zero means no distance cut), an `intensity` in linear RGB candela and a `radius` that limits light near the source (default 0.01). `outer` of zero makes a point light. Spot half-angles `inner` and `outer` are radians from `direction`. One set holds up to 4096 lights.
 
+### Light only chosen objects
+
+A lamp can light a hero and leave the floor and the crowd alone, for example to give a face an edge in a dark room. Objects and lights are in layers, one bit for each of 16, and a light reaches an object when they share one. Every object starts in the first layer and every light reaches all of them, so nothing changes until you ask.
+
+```cpp
+lamp.layers = 2;             // Reaches the second layer alone.
+stage.layers(hero, 1 | 2);   // The light of the world, and this lamp.
+light.layers = ~2u;          // The sun, for everything but the second layer.
+```
+
+Without [Stage](stage.md), set `style.layers` in the `configure` of your draw policy. Zero on a light reaches nothing, and an object with zero takes no lamp and no sun.
+
 `Quality::separateCoverage` keeps four samples and the transparency order, and draws transparent geometry a second time with disjoint sample masks.
 
 ## Cost
@@ -34,6 +46,7 @@ Budget light selection for every active view. Rebuild the list when the view or 
 - **CPU.** Some list builds take more than 0.5 ms.
 - **Memory.** One list is at most 4 MiB. A grid that would not fit checks every light instead.
 - **`separateCoverage`.** A second pass over transparent geometry.
+- **Layers.** One comparison for each lamp on a pixel, only in frames where a lamp or the sun leaves a layer out. A lamp still takes its place in the list of every tile it touches.
 
 ## Limits
 
@@ -41,6 +54,7 @@ Budget light selection for every active view. Rebuild the list when the view or 
 - **Not on by default.** The model viewer and the three browser flights do not turn on the experimental options.
 - **Candidates only.** A light on the list can still contribute nothing. The shader evaluates every candidate.
 - **Use finite ranges.** A zero range has no distance cut.
+- **Layers choose what a lamp lights, not what it shadows.** Every object casts a shadow for every lamp. Sky light, probes, baked light and [bounced light](indirect-light.md) reach every object. [Fog](fog.md), [live smoke](volumes.md) and supplied light panels are in the first layer.
 - **The far grid** needs `spotBounds`. When it would not fit in the list budget, the first grid still works.
 
 ## When it fails
@@ -49,6 +63,7 @@ Budget light selection for every active view. Rebuild the list when the view or 
 - **No photometric pipeline.** `setLights` throws `std::logic_error`: `Local light lists require the photometric pipeline`. Create the pipeline with `Quality::photometric`.
 - **Options are rejected.** `setLights` throws `std::invalid_argument` with `Invalid light set or grid options` for an unknown method, a tile size that is not a power of two from 16 to 256, a `maxPerTile` of zero or over 4096, or more than 4096 lights. The lights and options you set before stay in use.
 - **A light is rejected.** `Invalid light, radius, range or intensity` names a non-finite position, a negative intensity or a range or radius out of bounds. `Invalid spotlight axis or unresolved cone angle` means `inner` is not below `outer`, `outer` is over 90° or the direction is zero.
+- **A layer is refused.** `Light layers are the lowest 16 bits` names a light, and `DrawStyle::layers` or `Stage::layers` an object. Use `~2u` for every layer but the second.
 - **Lighting changes at spot edges.** `reconstructSpots` changes cone boundaries. Use the same setting on the exhaustive reference.
 - **Turn it off.** Rebuild the pipeline with its original quality settings and call `setLights` again with default options.
 

@@ -3,6 +3,7 @@
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
+#include "outline.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "reflections.hpp"
@@ -299,6 +300,9 @@ struct Quality {
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
+    // Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires
+    // photometric raster and engine_stage_outlines. See docs/outlines.md.
+    unsigned outlineSamples = 0;
     // Reserve screen-space reflections of the previous frame for Effects::screenReflections.
     // Requires photometric raster and engine_stage_reflections. See docs/reflections.md.
     bool screenReflections = false;
@@ -437,6 +441,10 @@ struct Effects {
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
     // defaults. See docs/reflections.md.
     ScreenReflections screenReflections{};
+    // Lines around chosen draws, also through what hides them. DrawStyle::outline n uses entry n - 1.
+    // Needs Quality::outlineSamples. See docs/outlines.md.
+    std::array<Outline, maxOutlines> outlines{};
+    float outlineMargin = .05f; // Metres in front of a draw from which something counts as hiding it.
     // 1..8 cells per axis. Active draws require grid² × reflecting or emitting
     // rectangles × all rectangles <= 256, including blockers in the last count.
     unsigned indirectGrid = 4;
@@ -478,6 +486,8 @@ struct Effects {
         previous.extent = extent;
         previous.fog = fog;           // Fog keeps its own history and changes the scene colour smoothly.
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
+        previous.outlines = outlines; // Drawn over the finished picture.
+        previous.outlineMargin = outlineMargin;
         if (continuousLighting && previous.continuousLighting)
             previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
         if (reflectionsReserved)
@@ -589,6 +599,8 @@ class Pipeline final {
     // Last submitted view (window or target). Zero extent before the first successful draw.
     [[nodiscard]] TemporalState temporalState() const noexcept { return activeTemporal; }
     [[nodiscard]] ReflectionState reflectionState() const noexcept { return activeReflection; }
+    // What Effects::outlines drew in the last submitted view.
+    [[nodiscard]] OutlineState outlineState() const noexcept { return activeOutline; }
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
@@ -868,6 +880,7 @@ class Pipeline final {
         bool plainSpots = false;
         detail::VolumePlan* volumes = nullptr; // Null without Quality::volumes.
         std::span<const render::lights::Light> lamps;
+        bool layeredLamps = false; // A lamp leaves out a light layer.
         std::vector<uint8_t> masks;
         std::vector<render::shadows::State> casters;
         std::span<const uint32_t> shadowWords;
@@ -876,6 +889,8 @@ class Pipeline final {
         render::BendProfile bend{};
         render::Perspective camera{}; // The view's camera, for passes that rebuild its rays.
         detail::VertexMotion motion;
+        std::vector<detail::Outlined> outlined; // Every visible draw with an outline, in scene order.
+        detail::OutlineWork outline;
         // A changed generation has no correspondence, even when it replaces
         // a surface at the same depth. A whole-view cut already rejects history.
         void invalidateMotion(unsigned id) {
@@ -896,6 +911,8 @@ class Pipeline final {
                 unchangedSurfaces = false;
             if (restart || switched)
                 invalidateMotion(id);
+            if (visible && style.outline)
+                outlined.push_back({id, style.outline, style.padding});
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves};
             if (masks.empty())
@@ -933,7 +950,7 @@ class Pipeline final {
     float atmosphereHeight = 0;
     std::vector<render::lights::Light> sources;
     render::lights::Options selection;
-    bool reconstructedList = false;
+    bool reconstructedList = false, layeredLamps = false;
     render::lights::Set localSet;
     std::vector<render::shade::Capsule> shadeCapsules;
     render::shade::Options shadeOptions;
@@ -1055,6 +1072,9 @@ class Pipeline final {
     detail::VolumePlan volumePlan;
     unsigned volumeLayer = 1;       // Scene pixels across a pixel of the layer in the last view.
     std::uint64_t volumeStorage = 0; // Bytes of the volumes and their layer.
+    OutlineState activeOutline{};
+    unsigned outlineSamples = 0;
+    void prepareOutlines(Packet& packet, const Effects& effects, const render::Perspective& camera, glm::uvec2 size);
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -1183,6 +1203,8 @@ class Pipeline final {
             input.jitterScale *= .25f;
         // The policy is caller code. Replacing targets or shadow options from it
         // would destroy or desynchronize the view being prepared.
+        output.outlined.clear();
+        output.outline.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
@@ -1206,6 +1228,8 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
+            if (!output.outlined.empty())
+                prepareOutlines(output, effects, input.camera, {w, h});
             output.receivers.clear();
             output.panes.clear();
             if (reflecting)
@@ -1231,6 +1255,7 @@ class Pipeline final {
                 else if (patchesReserved)
                     prepareIndirect(active.output(), lighting, effects);
                 active.output().reconstructSpots = selection.reconstructSpots;
+                active.output().layeredLamps = layeredLamps;
                 active.output().plainSpots = reconstructedList && shadowOptions.lights.empty() && !automaticPages;
             }
             if (shadowSet) {
@@ -1252,6 +1277,7 @@ class Pipeline final {
                                     technique == ReflectionTechnique::planar && filtered &&
                                         packet.mirror.plane.maxRoughness > .25f};
                 activeReflection.movingMirror = packet.mirror.moving;
+                activeOutline = {unsigned(packet.outline.draws.size()), packet.outline.area, outlineSamples};
                 activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
                 for (const auto* list : {&packet.receivers, &packet.panes})
                     for (const auto id : *list)

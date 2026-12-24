@@ -23,6 +23,8 @@ export interface SpawnOptions {
   readonly scale?: Vec3 | number;
   readonly tint?: Vec3;
   readonly glow?: Vec3;
+  readonly layers?: number;
+  readonly outline?: number;
   readonly opacity?: number;
   readonly visible?: boolean;
   /** Clip to start with. */
@@ -147,6 +149,8 @@ export class SceneObject {
   readonly #scale: Vector3;
   #tint: Vector3Tuple = Object.freeze([1, 1, 1] as const);
   #glow: Vector3Tuple = Object.freeze([0, 0, 0] as const);
+  #layers = 1;
+  #outline = 0;
   #opacity = 1;
   #visible = true;
   #jump = true;
@@ -198,6 +202,20 @@ export class SceneObject {
     const [r, g, b] = components(value, 3, 'glow') as [number, number, number];
     this.#owner._inside.native.run('glow', this._id, r, g, b);
     this.#glow = Object.freeze([r, g, b] as const);
+  }
+  /** Light layers it is in, one bit for each of 16. A light reaches it when their `layers` share a bit. 1 by default, the first layer. */
+  get layers(): number { return this.#layers; }
+  set layers(value: number) {
+    if (!(Number.isInteger(value) && value >= 0 && value <= 0xffff)) fail('option', `layers takes a whole number from 0 to 65535, one bit a layer, not ${String(value)}`);
+    this.#owner._inside.native.run('layers', this._id, value);
+    this.#layers = value;
+  }
+  /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
+  get outline(): number { return this.#outline; }
+  set outline(value: number) {
+    if (!(Number.isInteger(value) && value >= 0 && value <= 7)) fail('option', `outline takes a whole number from 0 to 7, not ${String(value)}`);
+    this.#owner._inside.native.run('outline', this._id, value);
+    this.#outline = value;
   }
   /** From 0 to 1. */
   get opacity(): number { return this.#opacity; }

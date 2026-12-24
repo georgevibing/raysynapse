@@ -71,7 +71,7 @@ export function readModel(read = (file) => readFileSync(join(root, file), 'utf8'
     const names = new Set(members.map((m) => m.name));
     for (const name of [...Object.keys(entry.skip ?? {}), ...Object.keys(entry.lists ?? {}), ...(entry.readonly ?? [])])
       if (!names.has(name)) problems.push(`${entry.cpp}::${name} is in bindings.mjs but no longer in ${entry.file}`);
-    const counters = new Set(Object.values(entry.lists ?? {}));
+    const counters = new Set(Object.values(entry.lists ?? {})); // True for a list that is always full.
     const fields = [], hidden = [];
     for (const member of members) {
       const { type: cpp, name, value } = member;
@@ -187,8 +187,9 @@ export function writeCpp({ structs: list, enums }) {
   }
   lines.push('', '// For each struct its size, then where each field is. src/options.gen.ts lists them in the same order.',
     'inline constexpr std::uint32_t layout[]{');
+  const full = '0xffffffff'; // In place of a counter, for a list whose entries are always there.
   for (const s of list) {
-    const at = s.fields.flatMap((f) => (f.kind === 'list' ? [`offsetof(${s.cpp}, ${f.name})`, `offsetof(${s.cpp}, ${f.count})`, f.max] : [`offsetof(${s.cpp}, ${f.name})`]));
+    const at = s.fields.flatMap((f) => (f.kind === 'list' ? [`offsetof(${s.cpp}, ${f.name})`, f.count === true ? full : `offsetof(${s.cpp}, ${f.count})`, f.max] : [`offsetof(${s.cpp}, ${f.name})`]));
     lines.push(`    sizeof(${s.cpp}), ${at.map((text) => `std::uint32_t(${text})`).join(', ')},`);
   }
   lines.push('};', '', '// An instance with the defaults of the headers.', 'inline const void* defaults(unsigned index) {', '    switch (index) {');

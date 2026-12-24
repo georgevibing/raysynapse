@@ -12,9 +12,9 @@ function fields(header, owner) {
   const block = header.split('struct ' + owner + ' {')[1]?.split('\n};')[0];
   if (!block) throw Error('Cannot find ' + owner + ' declarations');
   // Data members before the first method. Ignore comments, preprocessor lines
-  // and nested initializers. Keep every comma-separated declarator.
+  // nested initializers and template arguments. Keep every comma-separated declarator.
   return block.replace(/\/\/[^\n]*|^\s*#[^\n]*/gm, '').split('bool operator==')[0]
-    .replace(/\{[^{}]*\}/g, '').split(';').flatMap(line => {
+    .replace(/\{[^{}]*\}/g, '').replace(/<[^<>;]*>/g, '').split(';').flatMap(line => {
       if (!line.trim()) return [];
       return line.split(',').map(part => {
         const name = part.split('=')[0].trim().match(/\b(\w+)$/)?.[1];

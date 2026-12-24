@@ -26,6 +26,7 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `float spotOuterCos = -1`
 - `glm::vec3 fogColor{0}` — Homogeneous fog. Linear in-scattered radiance and extinction per world unit. Zero density disables it.
 - `float fogDensity = 0`
+- `std::uint32_t layers = render::lights::EVERY_LAYER` — The draws the directional light reaches, as lights::Light::layers.
 
 ### `engine::gpu::Config`
 - `unsigned width` — Initial drawable size in pixels. In a browser the canvas takes this size, also when a second Pipeline starts on it.

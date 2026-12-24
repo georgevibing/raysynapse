@@ -24,6 +24,7 @@ export const addresses = {
   scatter: () => new URL('./shaders/scatter.json', import.meta.url),
   reflections: () => new URL('./shaders/reflections.json', import.meta.url),
   fog: () => new URL('./shaders/fog.json', import.meta.url),
+  outlines: () => new URL('./shaders/outlines.json', import.meta.url),
   occlusion: () => new URL('./shaders/occlusion.json', import.meta.url),
   probes: () => new URL('./shaders/probes.json', import.meta.url),
   indirect: () => new URL('./shaders/indirect.json', import.meta.url),
@@ -61,6 +62,7 @@ export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
   for (const [on, group] of cameras) if (on) groups.push(group);
   if (quality.screenReflections) groups.push('reflections');
   if (quality.fogTile) groups.push('fog');
+  if (quality.outlineSamples) groups.push('outlines');
   if (quality.indirectSurfaces) groups.push('indirect');
   if (quality.diffuseGrid) {
     groups.push('probes', 'grid-base');

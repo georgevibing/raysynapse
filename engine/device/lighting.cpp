@@ -19,6 +19,7 @@ void validateLighting(const Lighting& lighting) {
         !glm::all(glm::greaterThanEqual(lighting.clear, glm::vec4(0))) ||
         !glm::all(glm::lessThanEqual(lighting.clear, glm::vec4(1))))
         throw std::invalid_argument("Invalid light, exposure or clear colour");
+    render::lights::checkLayers(lighting.layers);
     const float inner = lighting.spotInnerCos, outer = lighting.spotOuterCos;
     // Check both cosines even while the cone is disabled. The comparisons also reject NaN.
     const auto cosine = [](float c) { return c >= -1 && c <= 1; };
@@ -51,7 +52,7 @@ Uniforms makeUniforms(const render::FramePacket<>& packet, const Lighting& light
                     view.eyeTime,
                     glm::vec4(lighting.ambient, lighting.exposure),
                     glm::vec4(lighting.direction / length, 0),
-                    glm::vec4(lighting.radiance, 0),
+                    glm::vec4(lighting.radiance, detail::layerWord(lighting)),
                     glm::vec4(lighting.pointPosition, 1),
                     glm::vec4(lighting.pointIntensity, 0),
                     {}};

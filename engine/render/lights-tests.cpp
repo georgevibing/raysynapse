@@ -110,6 +110,8 @@ void negatives() {
     bad({.outer = 1.e-10f});
     bad({.bakedLamp = 4});
     bad({.bakedLamp = -2});
+    bad({.layers = 1u << 16});
+    bad({.layers = ~(1u << 20)});
     auto invalid = view;
     invalid.screen.x = 0;
     rejects([&] { assign(invalid, l); });
@@ -594,6 +596,12 @@ int main(int argc, char** argv) {
             const Light lamp{.bakedLamp = channel};
             set.build(frame(camera, 0), std::span(&lamp, 1));
             require(set.words()[8 + 15] == uint32_t(channel + 1), "Baked lamp channel");
+        }
+        // The same word names the layers a lamp leaves out, so an ordinary lamp keeps its old bits.
+        for (const uint32_t layers : {EVERY_LAYER, LAYERS, 1u, ~2u, 0u}) {
+            const Light lamp{.bakedLamp = 2, .layers = layers};
+            set.build(frame(camera, 0), std::span(&lamp, 1));
+            require(set.words()[8 + 15] == (3 | (~layers & 0xffffu) << 16), "Light layers share the word of the baked lamp");
         }
     }
     negatives();

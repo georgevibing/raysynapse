@@ -23,6 +23,11 @@ using std::min;
 using std::pow;
 #include "shaders/display.slang"
 } // namespace finishMath
+namespace outlineMath {
+using std::clamp;
+using std::sqrt;
+#include "shaders/outline.slang"
+} // namespace outlineMath
 
 // CPU mirror of parallelView, parallelAxis, spotFalloff and the fog blend in
 // shaders/forward.slang. Change both together.
@@ -2299,7 +2304,120 @@ void lobes() {
     gpu::detail::checkForwardLobes(brushed);
 }
 
+void lightLayers() {
+    using namespace engine;
+    using render::lights::EVERY_LAYER;
+    const gpu::Lighting plain;
+    require(plain.layers == EVERY_LAYER && gpu::detail::layerWord(plain) == 0, "The sun reaches every layer");
+    require(gpu::detail::layerWord(plain, true) == 1, "A lamp that leaves out a layer turns the test on");
+    for (const std::uint32_t layers : {1u, 2u, ~2u, 0u, 0x8000u}) {
+        auto sun = plain;
+        sun.layers = layers;
+        for (const std::uint32_t draw : {1u, 2u, 3u, 0u, 0xffffu}) {
+            // Mirrors sunReaches in shaders/types.slang.
+            const float word = gpu::detail::layerWord(sun), packed = render::detail::packLayers(draw, false);
+            const bool reaches = word <= 1 || (unsigned(std::abs(packed)) & 0xffffu & ~(unsigned(word) - 1)) != 0;
+            require(reaches == ((layers & draw) != 0), "The sun reaches the draws that share a layer");
+        }
+    }
+    auto wrong = plain;
+    wrong.layers = 1u << 16;
+    rejects([&] { gpu::validateLighting(wrong); });
+}
+
+void outlines() {
+    using namespace engine;
+    const glm::uvec2 size(1280, 720);
+    render::Perspective lens{{1, 2, 6}, glm::normalize(glm::vec3(-.1f, -.2f, -1)), .8f, 16.f / 9, .05f, 200};
+    for (const bool parallel : {false, true}) {
+        lens.orthoHeight = parallel ? 7.f : 0.f;
+        const auto straight = lens.projection() * lens.view();
+        // The shift that temporal sampling adds to a projection.
+        auto shifted = lens.projection();
+        const glm::vec2 offset(.37f / float(size.x), -.21f / float(size.y));
+        for (int axis = 0; axis < 2; ++axis)
+            shifted[parallel ? 3 : 2][axis] += (parallel ? -2 : 2) * offset[axis];
+        const auto jitter = parallel ? glm::vec2(.5f * shifted[3][0], -.5f * shifted[3][1])
+                                     : glm::vec2(-.5f * shifted[2][0], .5f * shifted[2][1]);
+        const auto steady = gpu::detail::steadyView(shifted * lens.view(), jitter);
+        for (int i = 0; i < 4; ++i)
+            require(glm::length(steady[i] - straight[i]) < 1e-5f, "An outline does not shake with the samples");
+
+        const render::Bounds box{{.4f, 1, 0}, {.5f, 1, .3f}};
+        const auto area = gpu::detail::outlineArea(steady, {&box, 1}, size, 4);
+        require(area.z > 8 && area.w > 8 && area.x + area.z <= size.x && area.y + area.w <= size.y, "The area lies in the picture");
+        const auto matrix = gpu::detail::outlineMatrix(steady, lens, size, area);
+        const auto depth = gpu::detail::outlineDepth(lens);
+        for (int corner = 0; corner < 8; ++corner) {
+            const auto world = box.center + box.half * glm::vec3(corner & 1 ? 1 : -1, corner & 2 ? 1 : -1, corner & 4 ? 1 : -1);
+            const auto place = [](glm::vec4 p, glm::vec2 view) { return (glm::vec2(p.x, -p.y) / p.w * .5f + .5f) * view; };
+            const auto whole = place(straight * glm::vec4(world, 1), size);
+            const auto drawn = matrix * glm::vec4(world, 1);
+            const auto part = place(drawn, {area.z, area.w});
+            require(glm::length(part + glm::vec2(area) - whole) < .01f, "The area holds the pixels of the picture");
+            require(part.x >= 4 && part.y >= 4 && part.x <= float(area.z) - 4 && part.y <= float(area.w) - 4,
+                    "The area leaves room for the line");
+            const float d = drawn.z / drawn.w, away = glm::dot(world - lens.eye, lens.forward);
+            require(d > 0 && d < 1 && std::abs((depth.x > 0 ? depth.x / d : depth.y + depth.z * d) - away) < 1e-3f,
+                    "The depth gives back the distance");
+        }
+        const render::Bounds aside{{400, 0, 0}, {1, 1, 1}}, behind{lens.eye - lens.forward * 20.f, {1, 1, 1}},
+            around{lens.eye, {3, 3, 3}};
+        require(gpu::detail::outlineArea(steady, {&aside, 1}, size, 4) == glm::uvec4(0), "Nothing to do beside the view");
+        if (!parallel) {
+            require(gpu::detail::outlineArea(steady, {&behind, 1}, size, 4) == glm::uvec4(0), "Nothing to do behind the eye");
+            require(gpu::detail::outlineArea(steady, {&around, 1}, size, 4) == glm::uvec4(0, 0, size.x, size.y),
+                    "A draw around the eye takes the whole picture");
+        }
+    }
+
+    // A straight edge that covers part of a pixel gets a line of exactly its width beside it.
+    for (const float width : {1.f, 2.f, 3.5f, 16.f})
+        for (const float cover : {.25f, .5f, 1.f}) {
+            float sum = 0;
+            for (int x = 0; x < 20; ++x)
+                sum += outlineMath::outlineCover(outlineMath::outlineEdge(float(x), 0, cover), width, x ? 0.f : cover);
+            require(std::abs(sum - width) < 1e-4f, "A line has its width wherever the edge falls");
+        }
+    require(!outlineMath::outlineHides(0, 5, 0) && !outlineMath::outlineHides(4.96f, 5, .05f) &&
+                outlineMath::outlineHides(4.9f, 5, .05f) && !outlineMath::outlineHides(6, 5, .05f),
+            "Open sky, the surface itself and what lies behind it hide nothing");
+
+    // The images grow in steps and never shrink while the picture keeps its size.
+    using gpu::detail::outlineImage;
+    const auto first = outlineImage({0, 0}, {0, 0, 200, 300}, size);
+    require(first.x >= 200 && first.y >= 300 && first.x <= size.x && first.y <= size.y &&
+                outlineImage(first, {5, 5, 100, 100}, size) == first && outlineImage(first, {0, 0, size.x, size.y}, size) == size,
+            "Images hold the area and no more than the picture");
+
+    gpu::Effects effects;
+    require(!effects.outlines[0].shows(), "No outline by default");
+    effects.outlines[2] = {.line = {1, .6f, .2f, 1}, .width = 3};
+    require(effects.sharesHistory({}), "An outline lies over the finished picture");
+    const std::vector<gpu::detail::Outlined> marks{{4, 3, 0}};
+    const float reach = gpu::detail::outlineReach(effects.outlines, marks);
+    require(reach == 4, "Search one pixel past the line");
+    const auto frame = gpu::detail::outlineFrame(effects.outlines, .05f, lens, {1, 2, 30, 40}, reach, 0);
+    require(frame.looks[8] == effects.outlines[2].line && frame.widths[0].z == 3 && frame.place == glm::vec4(1, 2, 30, 40),
+            "Each outline keeps its place in the constants");
+    gpu::detail::validateOutlines(effects.outlines, .05f);
+    rejects([&] { gpu::detail::validateOutlines(effects.outlines, -1); });
+    for (const auto& wrong : {gpu::Outline{.line = {2, 0, 0, 1}}, gpu::Outline{.fill = {0, 0, 0, -1}},
+                              gpu::Outline{.width = 0}, gpu::Outline{.width = 17}})
+        rejects([&] { gpu::detail::validateOutlines({&wrong, 1}, 0); });
+    gpu::Quality quality{.photometric = true};
+    quality.outlineSamples = 4;
+    gpu::detail::validateQuality(quality);
+    quality.outlineSamples = 2;
+    rejects([&] { gpu::detail::validateQuality(quality); });
+    quality.outlineSamples = 1;
+    quality.photometric = false;
+    rejects([&] { gpu::detail::validateQuality(quality); });
+}
+
 int main() try {
+    lightLayers();
+    outlines();
     widthEdits();
     mixedWidths();
     posedWidths();

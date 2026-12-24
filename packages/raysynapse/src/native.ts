@@ -47,6 +47,8 @@ export interface NativeRenderer {
   applyMoves(count: number): void;
   tint(object: number, r: number, g: number, b: number): boolean;
   glow(object: number, r: number, g: number, b: number): boolean;
+  layers(object: number, mask: number): boolean;
+  outline(object: number, number: number): boolean;
   opacity(object: number, value: number): boolean;
   show(object: number, visible: boolean): boolean;
   showPart(object: number, part: number, visible: boolean): boolean;

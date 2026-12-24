@@ -34,9 +34,11 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #else
     if(cosine<=0) return 0;
 #endif
+    // Most frames have no lamp that leaves out a layer, and read nothing here.
+    [branch] if(frame.radiance.w>0. && (lightLayers(a)&~(lightSet[offset+15]>>16u))==0u) return 0;
 #ifdef BAKED_LIGHT
     // A closed lamp costs nothing beyond this point.
-    uint channel=lightSet[offset+15];
+    uint channel=lightSet[offset+15]&255u;
     float open=channel==0u ? 1. : bakedLamps[channel-1u];
     if(open<=0) return 0;
 #endif

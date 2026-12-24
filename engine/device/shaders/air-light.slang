@@ -34,6 +34,8 @@ float fogSun(float3 p) {
 #endif
     return fogSunMap(p);
 }
+// The sun in the air, before its shadow. The air is in the first light layer, which the word of the sun may leave out.
+float3 airSun() { return (uint(max(frame.radiance.w-1.,0.))&1u)!=0u ? float3(0) : frame.radiance.rgb; }
 
 // Local lights from the view's clustered list. Mirrors localContribution in lights.slang
 // without a surface: irradiance at the point, windowed and coned as the surfaces see it.
@@ -49,6 +51,8 @@ float3 airLamp(uint id,float3 p,out float3 direction) {
     float3 delta=point.xyz-p;
     float dist2=dot(delta,delta);
     if(dist2<=0. || (point.w>0. && dist2>=point.w)) return 0;
+    // The air is in the first light layer.
+    if(frame.radiance.w>0. && (lightSet[offset+15]&0x10000u)!=0u) return 0;
     direction=delta*rsqrt(dist2);
     float4 power=fogRecord(offset+4);
     float weight=1./max(power.w,dist2);

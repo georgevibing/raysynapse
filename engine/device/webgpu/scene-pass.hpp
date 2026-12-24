@@ -149,6 +149,7 @@ struct Program {
     bool afterDepth = false; // Shades what depthFirst left in front. Writes no depth.
     unsigned parts = ~0u;    // What a camera program holds: detail::CameraPart. All by default.
     bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
+    bool marks = false;      // Writes the stencil reference beside its depth, for OutlinePass.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);

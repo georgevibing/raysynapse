@@ -8,6 +8,10 @@ struct Instance {
     Transform world, normal, previous;
     float4 base, emissive, surface, detail;
 };
+// DrawStyle::layers. The sign of this value says whether the draw reflects.
+uint lightLayers(Instance a) { return uint(abs(a.emissive.w))&0xffffu; }
+// `word` is zero or one more than the layers the sun leaves out. See gpu::detail::layerWord.
+bool sunReaches(float word,Instance a) { return word<=1. || (lightLayers(a)&~(uint(word)-1u))!=0u; }
 struct Input {
     float3 position : POSITION;
     float3 normal : NORMAL;

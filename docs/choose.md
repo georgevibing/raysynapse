@@ -26,6 +26,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Sharpening is off by default** because it also raises grain. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.finish.sharpen = .5f;`. The starter already sets `q.outputPass = true;`. No shader needs staging. Set it to zero to stop.
 
+### [Outlines](outlines.md)
+
+**Outlines are off by default** because each outlined object is drawn once more. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.outlineSamples = 4;`. After the line that starts with `fx.finish =` in `frame`, add `fx.outlines[0] = {.hiddenLine = {1, .5f, .1f, 1}, .hiddenFill = {1, .5f, .1f, .35f}};`. Add `engine_stage_outlines(game)` to CMakeLists.txt. In `main.cpp`, at the end of the constructor and of `reload`, add `(void)world->stage.outline(world->models.front().object, 1);`. Walk behind something: the player's shape shows through it. Call `outline` with 0 to stop.
+
 ### [Screen-space reflections](reflections.md)
 
 **Screen-space reflections are on at High** when the scene has a material under the `.5f` roughness cutoff or one with a roughness map. Low and Medium skip the extra surface draw. To turn them off, write `false` after `.01f` in the High row of `raster.hpp`. For a wet yard, lower Paving to `.3f`. Keep `engine_stage_reflections(game)` in CMakeLists.txt. In your loop set `q.screenReflections = true;` and `fx.reflections = 1;`. Keep glass and occlusion enabled. Zero strength restores the baked reflection.

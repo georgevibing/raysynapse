@@ -94,6 +94,18 @@ Measured on an RTX 4090 at 1672 × 941 with four samples. Each number is the med
 
 **Status.** Experimental in 0.1.0-alpha.2 (roadmap item L03).
 
+### Light layers
+
+**Sources.** [Lights](../../engine/render/lights.hpp) · [Draws](../../engine/render/renderer.hpp) · [Shaders](../../engine/device/shaders/types.slang) · [Hardware check](../../examples/kit-check/marks.hpp)
+
+Unreal Engine calls these [lighting channels](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-lighting-channels-in-unreal-engine) and has three of them. The lights of Unity's HDRP use 16 of its [rendering layers](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.0/manual/Rendering-Layers.html). This version has 16 too, on lamps and on the sun.
+
+**Where the bits are.** The record of a lamp had 24 free bits beside its baked channel. The upper 16 hold the layers that it leaves out, so a lamp for every layer stores the same words as before. The instance of a draw keeps its layers as a whole number in the unused fourth value beside its emission. The sign of that value already said that a draw never shows in a mirror. No buffer grows and no program is added.
+
+**What an unmasked frame pays.** One word of the frame says whether any lamp or the sun leaves a layer out. While it is zero, the shaders skip the comparison with a uniform branch.
+
+**What stays out.** Masked shadows would need a shadow map for each set of layers, so every object casts for every lamp. Light that arrives from the surroundings has no lamp to ask. Fog holds one value for all the air at a place, so it takes the light of the first layer.
+
 ## A picture as the sky
 
 [Guide](../sky.md) · [Test log](../progress.md#put-a-picture-behind-the-scene)
@@ -299,6 +311,27 @@ This is a two-pixel local glow. The separately integrated atmospheric sky contri
 **Weight.** Each neighbour gets the same negative weight w and the sum is divided by `4w + 1`. For low and high over the pixel and its neighbours, w is the larger of `-low / (4 high)` and `(1 - high) / (4 low - 4)`, so no channel can leave 0 to 1. The mildest channel decides for all three, which keeps the hue. The weight stops at -0.1875 and scales with the strength. A pixel that stands out from the mean of its neighbours by their whole range is likely grain and gets half.
 
 **Tests.** `engine-output-tests` runs the shader's own functions on 200,000 random pixels. `kit-check --bloom` compares whole pictures with the formula.
+
+## Outlines around objects
+
+Guide: [Outlines around objects](../outlines.md).
+
+**Sources.** [Settings and maths](../../engine/device/outline.hpp) · [Shader](../../engine/device/shaders/outline.slang) · [D3D12](../../engine/device/d3d12/outline.hpp) · [WebGPU](../../engine/device/webgpu/outline.hpp) · [Hardware check](../../examples/kit-check/marks.hpp) · [Grader](../../examples/kit-check/marks.mjs)
+
+Three ways are common. A hull that is drawn larger costs no image but breaks at hard edges and changes its width with distance. An edge filter over depth finds every edge in the picture, not those of one object. A mask with a distance search draws a line of any width around chosen objects only, and Unreal Engine's [custom depth and stencil](https://dev.epicgames.com/documentation/en-us/unreal-engine/post-process-materials-in-unreal-engine) is used that way. This version is the third.
+
+### The steps
+
+1. **Draw the shapes.** The outlined draws go into a depth and stencil image of their own with the programs of a [shadow page](#sun-shadows). Those already follow skinning, vertex motion and cutouts. The stencil holds the number of the outline. The matrix has no temporal shift, so a line at rest does not shake, and it is cropped to the rectangle that the draws can cover.
+2. **Find what is hidden.** Each pixel keeps the covered share and the number of the nearest sample. The resolved picture holds the distance of the visible surface beside its colour. The shape is hidden where that surface is nearer by more than the margin in all of 3 × 3 pixels. The scene keeps one distance for a pixel, and a sloped surface would hide parts of itself without the wider test.
+3. **Spread along rows.** Each pixel finds the nearest covered pixel in its row.
+4. **Spread along columns and draw.** The nearest of those in the column gives the distance to the shape, with a part of a pixel taken from its coverage. The colour goes over the finished picture and below the HUD, blended as the HUD is.
+
+Two searches along lines read `4w` pixels where a search in a circle reads `πw²`. The result can differ from the exact distance only where a farther row has a nearer pixel, by less than the softness of the edge.
+
+**Order.** The passes run after temporal reconstruction, exposure, bloom and the output pass. A line therefore keeps its colour and its width in pixels of the output at every render scale, and history never holds one.
+
+**Memory.** The images fit the rectangle, not the screen. They grow in steps of a half, so a character that walks closer does not ask for new ones in each frame. All views share them.
 
 ## HDR screens
 

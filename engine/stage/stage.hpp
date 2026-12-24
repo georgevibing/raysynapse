@@ -245,6 +245,7 @@ class Stage {
         float opacity = 1;
         glm::vec3 glow{0};
         bool visible = true;
+        std::uint32_t layers = 1, outline = 0;
     };
     struct Pose {
         animation::Player player;
@@ -270,6 +271,7 @@ class Stage {
         float opacity = 1;
         glm::vec3 glow{0};
         std::uint32_t on = 0;
+        std::uint32_t layers = 1, outline = 0;
     };
 
     // Like game::World, issue one identity at construction. Zero is reserved for empty handles.
@@ -550,7 +552,7 @@ class Stage {
         const std::uint32_t on = part && thing.look.visible && thing.look.opacity > 0 ? 1 : 0;
         shownDraws += on;
         shownDraws -= shown[id].on;
-        shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on};
+        shown[id] = {thing.look.tint, thing.look.opacity, thing.look.glow, on, thing.look.layers, thing.look.outline};
     }
     void restyle(const Thing& thing) {
         for (std::size_t i = 0; i < thing.slots.size(); ++i)
@@ -1246,6 +1248,31 @@ class Stage {
         restyle(*thing);
         return true;
     }
+    // Light layers it is in, one bit for each of 16. A light reaches it when they share a bit with
+    // render::lights::Light::layers or gpu::Lighting::layers. Every copy starts in the first layer,
+    // which is 1. Throws std::invalid_argument for a higher bit. See docs/many-lights.md.
+    bool layers(Object object, std::uint32_t mask) {
+        if (mask > render::lights::LAYERS)
+            throw std::invalid_argument("Stage::layers takes the lowest 16 bits");
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.layers = mask;
+        restyle(*thing);
+        return true;
+    }
+    // Which of gpu::Effects::outlines it shows, from 1 to 7. 0 is none. Throws std::invalid_argument
+    // for a higher number. See docs/outlines.md.
+    bool outline(Object object, std::uint32_t number) {
+        if (number > render::OUTLINES)
+            throw std::invalid_argument("Stage::outline takes a number from 0 to " + std::to_string(render::OUTLINES));
+        auto* thing = find(object);
+        if (!thing)
+            return false;
+        thing->look.outline = number;
+        restyle(*thing);
+        return true;
+    }
     // 1 is solid and 0 is hidden. Anything between is drawn blended and casts no shadow.
     bool opacity(Object object, float value) {
         auto* thing = find(object);
@@ -1844,6 +1871,8 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     }
     style.base = glm::vec4(glm::vec3(style.base) * look.tint, style.base.a * look.opacity);
     style.emissive += look.glow;
+    style.layers = look.layers;
+    style.outline = look.outline;
     if (look.opacity < 1) {
         style.cutoffScale *= look.opacity; // Match base alpha so a cutout keeps its mask.
         style.blend = true;
