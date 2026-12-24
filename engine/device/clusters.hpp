@@ -78,7 +78,7 @@ class Growth {
     // seldom needs more than three triangles for each pixel.
     [[nodiscard]] unsigned before(unsigned now, std::size_t seeds, std::uint64_t detail, glm::uvec2 pixels) const {
         if (!now)
-            now = unsigned(std::clamp<std::uint64_t>((std::min)(2 * detail, 3ull * pixels.x * pixels.y), Room::LEAST, Room::MOST));
+            now = unsigned(std::clamp((std::min)(2 * detail, std::uint64_t(3) * pixels.x * pixels.y), std::uint64_t(Room::LEAST), std::uint64_t(Room::MOST)));
         while (now < most && seeds * 4 > Room(now).queue)
             now *= 2;
         return (std::min)(now, most);
