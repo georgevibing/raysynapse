@@ -152,7 +152,7 @@ float3 fieldEmitter(uint base,uint emitter,float3 p,float2 xi,float3 faint,out f
     uint hit=firstSurface(base,miss,p,d,distance);
     return hit!=miss&&hit!=emitter?float3(0.):light;
 }
-groupshared float4 fieldSums[fieldRays*4u];
+groupshared float4 fieldSums[fieldRays*7u];
 groupshared float fieldShares[fieldRays];
 groupshared float4 fieldHits[fieldRays];
 groupshared float3 fieldEmitted[fieldRays],fieldTowards[fieldRays];
@@ -284,7 +284,7 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
 
     // Sum all 256 directions, eight in each lane. A new probe counts only those it has.
     uint rounds=min(age+1u,8u);
-    float4 sums[4]={float4(0.),float4(0.),float4(0.),float4(0.)};
+    float4 sums[7]={float4(0.),float4(0.),float4(0.),float4(0.),float4(0.),float4(0.),float4(0.)};
     float share=0.;
     [loop] for(uint part=0u;part<8u;++part) {
         uint2 at=uint2((lane&3u)*4u,(lane>>2u)*2u)+turns[part];
@@ -299,19 +299,29 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
         sums[1]+=value*way.x;
         sums[2]+=value*way.y;
         sums[3]+=value*way.z;
+        float bright=dot(value.rgb,fieldGrey);
+        float3 squares=way*way,mixed=way*way.yzx;
+        sums[4]+=float4(bright*squares,value.a*squares.x);
+        sums[5]+=float4(bright*mixed,value.a*squares.y);
+        sums[6]+=value.a*float4(mixed,squares.z);
         share+=w;
     }
-    [unroll] for(uint m=0u;m<4u;++m) fieldSums[4u*lane+m]=sums[m];
+    [unroll] for(uint m=0u;m<7u;++m) fieldSums[7u*lane+m]=sums[m];
     fieldShares[lane]=share;
     GroupMemoryBarrierWithGroupSync();
     if(lane!=0u) return;
     float3 mean=0.,x=0.,y=0.,w=0.;
     float4 open=0.;
+    FieldMoments shine,gap;
+    shine.squares=shine.mixed=gap.squares=gap.mixed=0.;
     float whole=0.;
     uint backs=0u,nearest=0u,out=0u;
     float close=1.e5,exit=1.e5;
     [loop] for(uint i=0u;i<fieldRays;++i) {
-        float4 a=fieldSums[4u*i],b=fieldSums[4u*i+1u],c=fieldSums[4u*i+2u],e=fieldSums[4u*i+3u];
+        float4 a=fieldSums[7u*i],b=fieldSums[7u*i+1u],c=fieldSums[7u*i+2u],e=fieldSums[7u*i+3u];
+        float4 f=fieldSums[7u*i+4u],g=fieldSums[7u*i+5u],h=fieldSums[7u*i+6u];
+        shine.squares+=f.xyz; shine.mixed+=g.xyz;
+        gap.squares+=float3(f.w,g.w,h.w); gap.mixed+=h.xyz;
         mean+=a.rgb; x+=b.rgb; y+=c.rgb; w+=e.rgb;
         open+=float4(a.a,b.a,c.a,e.a);
         whole+=fieldShares[i];
@@ -321,16 +331,25 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     }
     whole=1./max(whole,1.e-6);
     mean*=whole; x*=whole; y*=whole; w*=whole; open*=whole;
+    shine.squares*=whole; shine.mixed*=whole; gap.squares*=whole; gap.mixed*=whole;
+    float3 narrow;
+    narrow.y=shine.narrow(dot(mean,fieldGrey),float3(dot(x,fieldGrey),dot(y,fieldGrey),dot(w,fieldGrey)));
+    narrow.z=gap.narrow(open.x,open.yzw);
     float4 lamps=0.;
     float3 lamp=0.;
     [loop] for(uint j=0u;j<fieldRays;++j) {
-        lamps+=dot(fieldEmitted[j],float3(.2126,.7152,.0722))*float4(1.,fieldTowards[j]);
+        float3 to=fieldTowards[j];
+        float bright=dot(fieldEmitted[j],fieldGrey);
+        lamps+=bright*float4(1.,to);
+        shine.add(to,bright);
         lamp+=fieldEmitted[j];
         mean+=fieldEmitted[j];
         x+=fieldEmitted[j]*fieldTowards[j].x;
         y+=fieldEmitted[j]*fieldTowards[j].y;
         w+=fieldEmitted[j]*fieldTowards[j].z;
     }
+    float total=dot(mean,fieldGrey);
+    narrow.x=shine.narrow(total,float3(dot(x,fieldGrey),dot(y,fieldGrey),dot(w,fieldGrey)));
     uint2 h0=halves(float4(mean,x.x)),h1=halves(float4(x.yz,y.xy)),h2=halves(float4(y.z,w)),h3=halves(open),h4=halves(lamps);
     diffuseData[slot]=key;
     // Step out of a solid through its nearest side, or away from a surface that is too close.
@@ -355,6 +374,7 @@ void captureField(uint3 group:SV_GroupID,uint lane:SV_GroupIndex) {
     diffuseData[slot+523u]=h4.x;
     diffuseData[slot+524u]=h4.y;
     diffuseData[slot+525u]=fieldPack(lamp);
+    diffuseData[slot+526u]=fieldShapePack(narrow,lamps.x/max(total,1.e-9));
     diffuseData[slot+1u]=(age<65535u?age+1u:65528u)|(steps<<16u)|(solid?1u<<31u:0u);
 }
 #endif

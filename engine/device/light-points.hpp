@@ -19,7 +19,7 @@ struct LightPointState {
 };
 
 namespace detail {
-inline constexpr unsigned pointBlock = 4, pointWords = 12, pointLayers = 2; // points.slang, pointStride.
+inline constexpr unsigned pointBlock = 4, pointWords = 13, pointLayers = 2; // points.slang, pointStride.
 
 struct PointLayout {
     unsigned across = 0, down = 0;
@@ -45,7 +45,7 @@ constexpr OcclusionTier pointTier(OcclusionQuality quality) {
 
 // Constants of shaders/light-points.slang, one block per view and frame.
 struct alignas(16) PointFrame {
-    OcclusionFrame view; // The grid that holds the probes in depth.w. No history.
+    OcclusionFrame view; // The grid that holds the probes in depth.w, 0 for a view that reads none. No history.
     glm::uvec4 layout;   // First word of the points, blocks across and down, first word of the body shade or 0.
 };
 static_assert(sizeof(PointFrame) == 208);

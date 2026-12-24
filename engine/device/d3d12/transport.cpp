@@ -2490,7 +2490,7 @@ struct Pipeline::Impl {
             lightPoints.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), samples, depth,
                                *localData.Get(),
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
-                                                  packet.temporal.height, reverse, diffuseBegin / 4,
+                                                  packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
             // Every table must lie in the heap that is set.

@@ -2,6 +2,49 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light walls and ground right under an open sky
+
+24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · RTX 4090, Direct3D 12 and Chrome WebGPU · no MacBook run yet
+
+**Outcome.** Probe light under an open sky no longer makes the ground too bright and walls too dark. Contact shadows are sharper on surfaces seen at a flat angle. In full sun the change is small to the eye.
+
+| Half a sky of brightness 1 | Exact | Before | Now |
+|---|---:|---:|---:|
+| Ground | 1 | 1.167 | 1.000 |
+| Wall | 0.5 | 0.417 | 0.500 |
+| Underside | 0 | 0.167 | 0.000 |
+
+**Cause.** A probe kept its light as a mean and three slopes, and one curve turned them to a surface. That curve fits a lamp in a room. Half a sky has the same mean and slopes as a lamp in a grey room, so it got the lamp's light.
+
+**How.** Each probe now measures how narrow its light is with the rays it already has, and [the first three bands](engineering/how-it-works.md#probes) follow from that. What comes straight from mesh lights keeps the old curve.
+
+| `kit-check --indirect`, light room against Cycles, mean error | Before | Now |
+|---|---:|---:|
+| Traced contact: floor | 0.042 | 0.050 |
+| Ceiling | 0.106 | 0.087 |
+| Tall box | 0.069 | 0.060 |
+| Short box | 0.087 | 0.050 |
+| Probes alone: floor, ceiling, tall, short | 0.209, 0.132, 0.237, 0.339 | 0.211, 0.137, 0.241, 0.330 |
+
+**Light points.** Two old faults showed up when the yard passed the limit of 1% by three pixels. The limit stayed and the faults went.
+
+| Share of pixels over 4 codes, light points against every pixel | Before | Now |
+|---|---:|---:|
+| Yard, one sample | 0.97% | 0.40% |
+| Yard, four samples | 0.73% | 0.63% |
+| Traced contact | 0.97% | 0.61% |
+
+- On a plane at a flat angle a block had one point in its middle and one at its far end. The near end took too much of the light farther back. Now the points stand at both ends.
+- The step that evens out traced contact averaged 5 × 5 blocks on the screen, which reach far in depth on a floor or a ceiling. A limit in metres now ends it. A still view flickers no more than before.
+
+**Checks.** Chrome gives the light room the same errors within 0.002. `--indirect`, `--shade` and `--occlusion` end as before on both backends, `--receiver` and `--lobes` on Direct3D 12, without a debug layer message. [A new test](../tools/light-shape/main.cpp) runs the shader on the CPU against the sum over all directions, for five kinds of light and 64 normals. It fails with the old curve.
+
+**Cost.** The light room at 1920 × 1080 takes 0.76 ms of GPU time with traced contact on an RTX 4090, before 0.74, and 0.45 with probes alone, before 0.43. The median of 6 rounds in turns. A probe takes one word more, 32 KiB in all, and a light point one word, 1 MB at 1920 × 1080.
+
+**Tried first.** The new bands for lamps as well: the ceiling beside the lamp and the side of the tall box missed their limits, because a probe half a metre away sees a near lamp at another angle than the surface does. A term for the fifth band did not help. All second-order terms, nine numbers for each colour, were no closer to the exact light than this one number for all.
+
+**Limits.** Light from two opposite sides, as between two windows, has no main direction and stays less exact, 21% off in the test. Some closed rooms are a little further off than before, because the old curve hid part of another error there.
+
 ## Draw only what reflects a second time
 
 24 December 2026 · Every pipeline with `Quality::screenReflections` · Chromium WebGPU and D3D12 on an RTX 4090 at 1920 × 1080 on High

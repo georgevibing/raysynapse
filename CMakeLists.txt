@@ -60,3 +60,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND TARGET engine-assets AND TARGET en
         endif()
     endif()
 endif()
+
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32 AND ENGINE_BUILD_DEVICE)
+    add_subdirectory(tools/light-shape)
+endif()
