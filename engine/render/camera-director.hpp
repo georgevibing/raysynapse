@@ -45,7 +45,7 @@ class Director {
 
     // How far a ray gets until something blocks the view: the distance to the hit, or ray.distance when
     // the way is free. Leave out the subject itself. Without it no camera avoids anything. It is asked
-    // five times a step, from the pivot to the eye and its surroundings, while a camera with State::walls
+    // five times a step, from the subject to the eye and its surroundings, while a camera with State::walls
     // has the picture. The view comes closer at once, so that no picture shows the inside of a wall.
     std::function<float(const render::Ray&)> walls;
     float margin = .15f; // Metres to keep from a wall.
@@ -111,9 +111,9 @@ class Director {
     // From 0 at the start of a blend to 1 when the live camera has the view for itself.
     [[nodiscard]] float progress() const { return length > 0 ? std::min(clock / length, 1.f) : 1; }
     [[nodiscard]] Change changed() const { return change; }
-    // Metres that a wall has moved the camera towards its pivot. Fade the subject when little room is left.
+    // Metres that a wall has moved the camera towards its subject. Fade the subject when little room is left.
     [[nodiscard]] float pulled() const { return pull.value; }
-    [[nodiscard]] float room() const { return picture.pivot ? glm::distance(picture.eye, *picture.pivot) : 0; }
+    [[nodiscard]] float room() const { return picture.pivot ? glm::distance(picture.eye, seen(picture)) : 0; }
 
     // Forget the last picture. The next step cuts.
     void cut() { started = false; }
@@ -163,7 +163,7 @@ class Director {
     std::uint64_t number = 0, drawn = 0, starts = 0; // `drawn` is the number of `picture`.
     std::size_t offers = 0;
     Change change = Change::none;
-    glm::vec3 pace{0}, other{0}; // Travel of the live camera in its last frame, and the one before a change.
+    glm::vec3 pace{0}, other{0}; // Travel of the live camera, or what it keeps in sight, in its last frame, and the one before a change.
     unsigned held = 0;
     Smooth<float> pull;          // How much closer a wall keeps the camera.
     float clear = 0;             // Seconds since something was in the way.
@@ -230,9 +230,11 @@ class Director {
         return a.pivot && b.pivot && glm::distance(*a.pivot, *b.pivot) <=
                .5f * std::max(glm::distance(a.eye, *a.pivot), glm::distance(b.eye, *b.pivot));
     }
+    static glm::vec3 seen(const State& s) { return s.sight ? *s.sight : *s.pivot; }
     [[nodiscard]] glm::vec3 center(const State& s) const { return curved && s.pivot ? *s.pivot : s.eye; }
 
-    // Movement of the live camera that neither its last pace nor the other recent one explains.
+    // Movement of the live camera that neither its last pace nor the other recent one explains. A camera
+    // that turns around something in sight swings far and fast, so there the thing in sight counts.
     bool leaps(glm::vec3 travel, float seconds, float was) {
         const auto near = [&](glm::vec3 a) {
             const float ratio = seconds > 0 && was > 0 ? std::min(seconds / was, 16.f) : 1;
@@ -306,9 +308,9 @@ class Director {
         }
         if (!started || switched || change == Change::jump)
             paced = false;
-        else if (leaps(s.eye - was.eye, seconds, gone)) {
+        else if (const auto travel = s.sight && was.sight ? *s.sight - *was.sight : s.eye - was.eye; leaps(travel, seconds, gone)) {
             char text[96];
-            std::snprintf(text, sizeof(text), "Cut on a guess: the camera leapt %.1f m", double(glm::distance(s.eye, was.eye)));
+            std::snprintf(text, sizeof(text), "Cut on a guess: the camera leapt %.1f m", double(glm::length(travel)));
             restart(Change::guess, text);
         }
         const bool kept = started && number == drawn;
@@ -351,7 +353,7 @@ class Director {
     }
 
     void avoid(State& out, float seconds, bool cut) {
-        const auto way = out.eye - *out.pivot;
+        const auto from = seen(out), way = out.eye - from;
         const float full = glm::length(way);
         if (!(full > 1e-3f))
             return pull.snap(0);
@@ -362,7 +364,7 @@ class Director {
             const auto side = i ? axes[0] * (i & 1 ? margin : -margin) + axes[1] * (i & 2 ? margin : -margin) : glm::vec3(0);
             const auto to = way + side;
             const float reach = glm::length(to);
-            const float got = walls({*out.pivot, to / reach, reach});
+            const float got = walls({from, to / reach, reach});
             if (got < reach)
                 open = std::min(open, std::max(got, 0.f) / reach);
         }

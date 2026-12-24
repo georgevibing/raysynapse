@@ -67,6 +67,24 @@ You can also leave all of this out and hand the renderer a [`Perspective`](camer
 
 `lens.stop` and `lens.shutter` add [focus and motion blur](game-optics.md). `lens.frame` keeps a scene whole in a narrow window. With `.frame = 16.f / 9` the view opens up on a phone held upright until the full width shows.
 
+### Keep several in the picture
+
+Pass whoever belongs in the picture as the last argument. The camera moves back and to the side until all of them show, and eases back when you stop passing them.
+
+```cpp
+std::vector<cam::Body> company; // Fill it each frame: {.position = enemy, .radius = 1}.
+cameras.offer(View::play, follow.update(hero, look, seconds, company), {.name = "fight"});
+```
+
+| Field of `Orbit` | Default | Effect |
+|---|---|---|
+| `farthest` | 20 | It never stands further back than this. Then the others drop out, never the subject |
+| `gather` | 1.2 | How softly it makes room, as `settle` |
+| `roam` | 0 | Metres the subject can move before the camera follows. Calms small steps and hops |
+| `recentre` | 0 | Seconds without look input until it turns behind a walking subject. 0 never does |
+
+Walls and focus count from the subject, not from the middle. [A recipe](recipes/keep-everyone-in-view.md) has a whole fight. Offer `recentre` as a setting, because players differ.
+
 ### Shake the picture, and let players turn it off
 
 `cameras.shake(.3f)` is a heavy step and `cameras.shake(1)` an explosion beside the camera. It dies away within a second. `State::handheld` sways the picture all the time, like a camera on a shoulder. Both turn the view and never move it, and `cameras.shown()` leaves them out, so aiming stays steady.
@@ -97,6 +115,7 @@ The cameras run on the CPU, without a buffer or a shader, in under a microsecond
 ## Limits
 
 - A camera with perspective and one without cannot blend. The picture cuts.
+- The company fits a window at least as wide as `lens.frame`, or a square one without it.
 - Walls push a camera towards its subject and nowhere else. It does not look for a better side.
 - All cameras share `nearClip` and `farClip` of the director, so a blend cannot make shadows and fog jump.
 - A blend goes straight or around the subject. It checks walls only for a camera with `walls` set.
@@ -108,6 +127,7 @@ The cameras run on the CPU, without a buffer or a shader, in under a microsecond
 - **`Cut on a guess`.** A camera leapt without saying so. Call `teleport` on its subject, or raise `State::jumps` on your own camera.
 - **`Nothing was offered, so the last view stays`.** Offer at least one camera in every frame.
 - **`Camera follow was offered twice in one frame`.** Each name takes one camera a frame. Use another value of your enum.
+- **The camera stands far back all the time.** The list of others holds somebody far away. Pass only who counts now.
 - **The camera sits inside the player.** The `walls` function reports the player. Leave it out, with everything it carries.
 - **The player shakes against a still world.** Offer the camera after the player has moved, with the position that this frame draws.
 

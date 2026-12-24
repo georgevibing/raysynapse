@@ -170,6 +170,142 @@ void checkOrbit() {
     close(fly.update({0, 0, 1}, {}, 1).eye, s.eye + s.forward() * 5.f, 1e-4f, "Forward is into the picture");
 }
 
+// Where a point is in the picture. 1 is the edge.
+float edge(const cam::State& s, vec3 point, float aspect) {
+    const auto v = s.view(aspect);
+    const auto at = (point - s.eye) * s.axes();
+    const float half = std::tan(v.fovY / 2);
+    return at.z < 0 ? std::max(std::abs(at.x / (at.z * half * aspect)), std::abs(at.y / (at.z * half))) : 99;
+}
+
+void checkFraming() {
+    // A fight. Enemies come, die and stand far away while the hero runs in circles.
+    const auto company = [](float t) {
+        std::vector<cam::Body> all;
+        if (t > 1 && t < 6)
+            all.push_back({{4 + t, 1, -6}});
+        if (t > 2 && t < 4)
+            all.push_back({{-9, 3, 5 - t}, .5f});
+        if (t > 5 && t < 8)
+            all.push_back({{0, 1, -70}, 2}); // Too far away for any picture.
+        return all;
+    };
+    for (const auto [aspect, farthest] : {std::pair{16 / 9.f, 20.f}, {1.f, 20.f}, {.6f, 20.f}, {1.f, 60.f}, {.6f, 60.f}}) {
+        std::vector<vec3> ends;
+        for (const auto& [name, steps] : clocks(9)) {
+            cam::Subject hero;
+            cam::Orbit follow{.lens = {.frame = aspect < 1 ? aspect : 0}, .farthest = farthest};
+            cam::Director d;
+            float t = 0, together = 0, worst = 0, whole = 0;
+            std::size_t before = 0;
+            for (const float dt : steps) {
+                t += dt;
+                hero.move({6 * std::sin(t), 1, 6 * std::cos(t)}); // 6 m/s.
+                const auto all = company(t);
+                together = all.size() == before ? together + dt : 0;
+                before = all.size();
+                const auto s = follow.update(hero, vec2(.5f, 0) * dt, dt, all);
+                d.offer(0, s);
+                d.step(dt);
+                check(d.changed() == cam::Change::none || t < .2f, "Company never cuts the picture: " + d.why());
+                worst = std::max(worst, edge(s, hero.position, aspect));
+                if (together > 1.2f && t < 5 && farthest > 20)
+                    for (const auto& o : all)
+                        whole = std::max(whole, edge(s, o.position, aspect));
+                check(glm::distance(s.eye, *s.pivot) <= farthest + 1e-2f, "It moves no further back than `farthest`");
+            }
+            check(worst < 1, "The hero never leaves the picture, at " + std::to_string(worst));
+            check(whole < 1 && (whole > .3f || farthest == 20), "Everybody who fits is in the picture, at " + std::to_string(whole));
+            ends.push_back(follow.place.value + follow.aside.value);
+            close(ends.back(), ends.front(), .003f * farthest, std::string("The same framing at every rate, ") + name);
+        }
+    }
+    // Alone it is the plain camera, bit for bit, and after a fight it comes back to it.
+    cam::Subject hero;
+    cam::Orbit plain, fight;
+    const cam::Body enemy[] = {{{3, 0, -8}}};
+    for (int i = 0; i < 400; ++i) {
+        hero.move(runner(i / 60.f));
+        const auto a = plain.update(hero, {.01f, 0}, 1 / 60.f);
+        const auto b = fight.update(hero, {.01f, 0}, 1 / 60.f, i > 60 && i < 120 ? std::span(enemy) : std::span<const cam::Body>());
+        if (i <= 60)
+            check(a.eye == b.eye && a.yaw == b.yaw, "Without company nothing changes");
+        if (i > 120 + 2 * 72)
+            close(a.eye, b.eye, .02f, "It comes back when the fight is over");
+    }
+
+    // A pillar in the middle of the fight does not count. What hides the hero does.
+    cam::Director d;
+    std::vector<vec3> origins;
+    d.walls = [&](const render::Ray& ray) { origins.push_back(ray.origin); return ray.distance; };
+    fight.snap();
+    const auto s = fight.update(hero, {}, 0, enemy);
+    d.offer(0, s);
+    d.step((1 / 60.f));
+    check(!origins.empty() && origins.front() == *s.sight && *s.sight != *s.pivot, "Walls count from the hero, not from the middle");
+    close(s.focusing(), glm::dot(*s.sight - s.eye, s.forward()), 1e-6f, "The hero is sharp, not the middle");
+
+    // A flick of the mouse is not a cut. A hero that is moved far without teleport() is.
+    cam::Orbit quick;
+    cam::Director eyes;
+    hero = {};
+    for (int i = 0; i < 40; ++i) {
+        eyes.offer(0, quick.update(hero, {i == 20 ? 2.5f : 0, 0}, 1 / 60.f));
+        eyes.step(1 / 60.f);
+        check(i == 0 || eyes.changed() == cam::Change::none, "A flick of the mouse does not cut: " + eyes.why());
+    }
+    hero.move({40, 0, 0});
+    eyes.offer(0, quick.update(hero, {}, 1 / 60.f));
+    eyes.step(1 / 60.f);
+    check(eyes.changed() == cam::Change::guess, "A forgotten teleport still cuts");
+
+    // Small steps inside `roam` leave the picture alone.
+    cam::Orbit calm{.roam = 1};
+    hero = {};
+    const auto rest = calm.update(hero, {}, (1 / 60.f));
+    for (int i = 0; i < 240; ++i) {
+        hero.move({.95f * std::sin(i * .1f), 0, 0});
+        check(calm.update(hero, {}, (1 / 60.f)).eye == rest.eye, "Steps inside `roam` do not move the camera");
+    }
+    for (int i = 0; i < 240; ++i) {
+        hero.move({i * .05f, 0, 0});
+        const auto now = calm.update(hero, {}, (1 / 60.f));
+        check(glm::distance(*now.pivot, hero.position) < 1 + 1.5f + 1e-3f, "Outside it the camera follows");
+    }
+
+    // It turns behind a hero that walks, softly and the same at every rate.
+    std::vector<float> yaws;
+    for (const auto& [name, steps] : clocks(4)) {
+        cam::Orbit lazy{.recentre = 1};
+        cam::Subject walker;
+        float last = 0, spin = 0, t = 0, step = 0;
+        for (const float dt : steps) {
+            t += dt;
+            walker.position.x += 4 * dt; // To the right: the goal is a yaw of 90 degrees.
+            const float now = lazy.update(walker, {}, dt).yaw;
+            if (t < .99f)
+                check(now == 0, "It waits before it turns");
+            if (dt < 1e-3f)
+                continue; // Too short to measure a speed.
+            const float fast = (now - last) / dt;
+            check(fast >= -1e-3f && fast < 1.6f, "It never spins");
+            check(std::abs(fast - spin) <= 3.2f * (dt + step) / 2 + 2e-3f, "It sets off softly"); // 3 rad/s2.
+            spin = fast, last = now, step = dt;
+        }
+        yaws.push_back(last);
+        close(yaws.back(), yaws.front(), 2e-3f, std::string("The same turn at every rate, ") + name);
+    }
+    check(yaws.front() > 1.2f && yaws.front() < 1.571f, "It ends up behind the hero");
+    cam::Orbit busy{.recentre = 1}, still{.recentre = 1}, towards{.recentre = 1};
+    cam::Subject walker, waiter, comer;
+    for (int i = 0; i < 180; ++i) {
+        walker.position.x += .07f, comer.position.z += .07f;
+        check(std::abs(busy.update(walker, {i % 40 ? 0 : 1e-6f, 0}, (1 / 60.f)).yaw) < 1e-4f, "Looking around stops it");
+        check(still.update(waiter, {}, (1 / 60.f)).yaw == 0, "A hero that stands does not turn it");
+        check(std::abs(towards.update(comer, {}, (1 / 60.f)).yaw) < .1f, "A hero that walks towards it does not turn it");
+    }
+}
+
 enum class View : unsigned { play, aim, gate, map, mine };
 constexpr float tick = 1 / 60.f;
 
@@ -520,6 +656,7 @@ int main() {
         checkSmooth();
         checkStates();
         checkOrbit();
+        checkFraming();
         checkChoice();
         checkJumps();
         checkBlends();

@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <stdexcept>
+#include <utility>
 
 // Cameras for a game: what a camera is, how it moves and how it follows. GLM only, no allocation.
 // Lengths are in metres, times in seconds, angles in radians and focal lengths in millimetres.
@@ -88,10 +90,12 @@ struct State {
     float orthoHeight = 0; // A positive height in metres draws without perspective.
     // The point the camera turns around. A blend between two cameras around one point curves around it.
     std::optional<glm::vec3> pivot;
-    // The point in the world that is sharp when the lens has a stop. Without it the pivot is.
+    // What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
+    std::optional<glm::vec3> sight;
+    // The point in the world that is sharp when the lens has a stop. Without it the one in sight is.
     std::optional<glm::vec3> focus;
     float handheld = 0; // 1 moves the picture like a camera on a shoulder. 0 is a tripod.
-    bool walls = false; // Stay in sight of the pivot. Director::walls says what is in the way.
+    bool walls = false; // Keep `sight` in sight. Director::walls says what is in the way.
     std::uint64_t jumps = 0; // Raise it when this camera jumps to another place. The picture then cuts.
 
     [[nodiscard]] glm::vec3 forward() const {
@@ -106,7 +110,7 @@ struct State {
     }
     // How far in front of the camera it is sharp, in metres. 0 when there is nothing to focus on.
     [[nodiscard]] float focusing() const {
-        const auto& sharp = focus ? focus : pivot;
+        const auto& sharp = focus ? focus : sight ? sight : pivot;
         return sharp ? std::max(glm::dot(*sharp - eye, forward()), 0.f) : 0;
     }
     // The blur of the lens in a picture of this size, `seconds` after the one before.
@@ -176,6 +180,12 @@ struct Subject {
     }
 };
 
+// Something that belongs in the picture beside the subject: an enemy, a friend, a goal.
+struct Body {
+    glm::vec3 position{0};
+    float radius = 1; // Metres around the position that must show.
+};
+
 // Follows a subject and turns around it. A distance of 0 is a first-person view and a shoulder
 // to the side looks past the subject.
 struct Orbit {
@@ -189,31 +199,95 @@ struct Orbit {
     float yaw = 0, pitch = -.35f;
     Lens lens;
     bool walls = true; // Comes closer when something is in the way. See Director::walls.
+    float roam = 0;    // The subject can move this far, in metres, before the camera follows.
+    float recentre = 0; // Seconds without look input until it turns behind a moving subject. 0 never does.
+    float gather = 1.2f;  // How softly it makes room for the others in the picture, as `settle`.
+    float farthest = 20;  // It moves no further back than this for them. The subject stays in the picture.
 
     // Kept from frame to frame. Leave them alone.
-    Smooth<glm::vec3> place;
+    Smooth<glm::vec3> place, aside; // `aside` goes from the subject to the middle of the picture.
+    Smooth<float> back;             // Metres further back than `distance`.
+    glm::vec3 goal{0}, was{0};
+    float idle = 0;
     std::uint64_t seen = 0, jumps = 0;
 
     // Once a frame, after the subject has moved. `turn` is the look input of this frame, in radians.
-    [[nodiscard]] State update(const Subject& subject, glm::vec2 turn, float seconds) {
+    // `others` belong in the picture too. Pass whoever counts in this frame: the camera eases in and out.
+    [[nodiscard]] State update(const Subject& subject, glm::vec2 turn, float seconds, std::span<const Body> others = {}) {
         yaw = std::remainder(yaw + turn.x, 2 * std::numbers::pi_v<float>);
         pitch = std::clamp(pitch + turn.y, lowest, highest);
+        const auto [middle, more] = around(subject.position, others);
         if (!place.started || seen != subject.teleports) {
             jumps += place.started;
             seen = subject.teleports;
-            place.snap(subject.position);
+            place.snap(goal = subject.position);
+            aside.snap(middle);
+            back.snap(more);
+            idle = 0;
         } else {
-            place.update(subject.position, settle, seconds);
-            const auto behind = place.value - subject.position;
-            if (const float far = glm::length(behind); far > slack)
-                place.value = subject.position + behind * (slack / far);
+            behind(subject.position - was, turn, seconds);
+            const auto off = goal - subject.position;
+            const float gone = glm::length(off);
+            goal = gone > roam ? subject.position + off * (std::max(roam, 0.f) / gone) : goal;
+            place.update(goal, settle, seconds);
+            const auto trail = place.value - subject.position;
+            if (const float far = glm::length(trail), most = slack + std::max(roam, 0.f); far > most)
+                place.value = subject.position + trail * (most / far);
+            aside.update(middle, gather, seconds);
+            back.update(more, gather, seconds);
         }
-        State s{.yaw = yaw, .pitch = pitch, .lens = lens, .pivot = place.value, .walls = walls, .jumps = jumps};
-        s.eye = place.value + s.axes() * (shoulder + glm::vec3(0, 0, distance));
+        was = subject.position;
+        const auto pivot = place.value + aside.value;
+        State s{.yaw = yaw, .pitch = pitch, .lens = lens, .pivot = pivot, .sight = place.value,
+                .walls = walls, .jumps = jumps};
+        s.eye = pivot + s.axes() * (shoulder + glm::vec3(0, 0, distance + back.value));
         return s;
     }
     // Catches up with the subject at once.
     void snap() { place.started = false; }
+
+  private:
+    // The middle of a ball around everybody, from the subject, and how much further back shows all of it.
+    [[nodiscard]] std::pair<glm::vec3, float> around(glm::vec3 subject, std::span<const Body> others) const {
+        if (others.empty())
+            return {glm::vec3(0), 0.f};
+        constexpr float self = 1; // Metres around the subject that show.
+        glm::vec3 low(-self), high(self);
+        for (const auto& o : others) {
+            const auto at = o.position - subject;
+            low = glm::min(low, at - o.radius), high = glm::max(high, at + o.radius);
+        }
+        auto middle = (low + high) * .5f;
+        float radius = glm::length(middle) + self;
+        for (const auto& o : others)
+            radius = std::max(radius, glm::distance(o.position - subject, middle) + o.radius);
+        // A picture is at least `frame` times as wide as high. Without a frame it counts as square.
+        const float half = std::tan(lens.fov() * .5f) * std::min(lens.frame > 0 ? lens.frame : 1, 1.f);
+        const float share = half / std::sqrt(1 + half * half), side = glm::length(glm::vec2(shoulder));
+        // What does not fit drops out at the far side, never the subject.
+        const float most = std::max(std::max(farthest, distance) * share - side, self);
+        if (radius > most) {
+            const float far = glm::length(middle);
+            middle *= far > most - self ? (most - self) / far : 1;
+            radius = most;
+        }
+        return {middle, std::max((radius + side) / share - distance - shoulder.z, 0.f)};
+    }
+    // Turns behind a subject that walks, unless the player looks around. The further it walks to the side,
+    // the faster. One that walks towards the camera does not turn it.
+    void behind(glm::vec3 step, glm::vec2 turn, float seconds) {
+        idle = turn == glm::vec2(0) ? idle + seconds : 0;
+        const float pace = seconds > 0 ? std::hypot(step.x, step.z) / seconds : 0;
+        if (!(recentre > 0) || !(idle > recentre) || !(pace > 0))
+            return;
+        // It sets off softly within half a second, and slower for a slow walk.
+        const auto turned = [](float t) { return t < 0 ? 0 : t < .5f ? t * t : t - .25f; };
+        const float time = (turned(idle - recentre) - turned(idle - recentre - seconds)) * std::min(pace / 3, 1.f);
+        const float off = std::remainder(yaw - std::atan2(step.x, -step.z), 2 * std::numbers::pi_v<float>);
+        // The exact way for the length of the frame, so that it is the same at every frame rate.
+        const float left = 2 * std::atan(std::tan(std::clamp(off * .5f, -1.57f, 1.57f)) * std::exp(-1.5f * time));
+        yaw = std::remainder(yaw + left - off, 2 * std::numbers::pi_v<float>);
+    }
 };
 
 // Flies freely. Start it from the view on screen with begin(cameras.shown()).

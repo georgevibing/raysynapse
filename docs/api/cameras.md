@@ -38,9 +38,10 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `Lens lens`
 - `float orthoHeight = 0` — A positive height in metres draws without perspective.
 - `std::optional<glm::vec3> pivot` — The point the camera turns around.
+- `std::optional<glm::vec3> sight` — What must stay in sight when it is not in the middle, like the player in a fight. Without it the pivot must.
 - `std::optional<glm::vec3> focus` — The point in the world that is sharp when the lens has a stop.
 - `float handheld = 0` — 1 moves the picture like a camera on a shoulder. 0 is a tripod.
-- `bool walls = false` — Stay in sight of the pivot. Director::walls says what is in the way.
+- `bool walls = false` — Keep `sight` in sight. Director::walls says what is in the way.
 - `std::uint64_t jumps = 0` — Raise it when this camera jumps to another place. The picture then cuts.
 - `glm::vec3 forward() const`
 - `glm::mat3 axes() const` — The columns point right, up and back.
@@ -54,6 +55,10 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `void move(glm::vec3 to)`
 - `void teleport(glm::vec3 to)` — The subject is somewhere else at once.
 
+### `engine::camera::Body` — Something that belongs in the picture beside the subject: an enemy, a friend, a goal.
+- `glm::vec3 position{0}`
+- `float radius = 1` — Metres around the position that must show.
+
 ### `engine::camera::Orbit` — Follows a subject and turns around it.
 - `float distance = 4.6f`
 - `glm::vec3 shoulder{0}` — Moves the eye right, up and back, in the axes of the picture.
@@ -65,10 +70,19 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `float pitch = -.35f`
 - `Lens lens`
 - `bool walls = true` — Comes closer when something is in the way. See Director::walls.
+- `float roam = 0` — The subject can move this far, in metres, before the camera follows.
+- `float recentre = 0` — Seconds without look input until it turns behind a moving subject. 0 never does.
+- `float gather = 1.2f` — How softly it makes room for the others in the picture, as `settle`.
+- `float farthest = 20` — It moves no further back than this for them. The subject stays in the picture.
 - `Smooth<glm::vec3> place` — Kept from frame to frame.
+- `Smooth<glm::vec3> aside`
+- `Smooth<float> back` — Metres further back than `distance`.
+- `glm::vec3 goal{0}`
+- `glm::vec3 was{0}`
+- `float idle = 0`
 - `std::uint64_t seen = 0`
 - `std::uint64_t jumps = 0`
-- `State update(const Subject& subject, glm::vec2 turn, float seconds)` — Once a frame, after the subject has moved. `turn` is the look input of this frame, in radians.
+- `State update(const Subject& subject, glm::vec2 turn, float seconds, std::span<const Body> others = {})` — Once a frame, after the subject has moved. `turn` is the look input of this frame, in radians.
 - `void snap()` — Catches up with the subject at once.
 
 ### `engine::camera::Fly` — Flies freely.
@@ -112,7 +126,7 @@ Headers: `engine/render/camera-rig.hpp`, `engine/render/camera-director.hpp`, `e
 - `template <class Id> bool live(Id id) const`
 - `float progress() const` — From 0 at the start of a blend to 1 when the live camera has the view for itself.
 - `Change changed() const`
-- `float pulled() const` — Metres that a wall has moved the camera towards its pivot.
+- `float pulled() const` — Metres that a wall has moved the camera towards its subject.
 - `float room() const`
 - `void cut()` — Forget the last picture.
 - `std::string why() const` — One line for a debug view: who has the picture and what happened last.

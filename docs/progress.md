@@ -100,11 +100,15 @@ WebAssembly takes 10 to 20% more on the same computer. Chromium reports 29 ms fr
 | A wall behind, a corridor, a corner, a low ceiling, a row of posts and a doorway, at 30 and 144 frames a second | The subject stays in sight, the eye 5 cm out of every wall |
 | A teleport, a camera change and a leap that nobody declared | One new shot number each, and none for running or looking around |
 
+| A hero at 6 m/s with enemies that come, die and stand 70 m away, in wide, square and upright windows, at the same rates | The hero stays inside 88% of the picture. Whoever fits shows. Nothing cuts or jumps |
+| Turn behind a walking hero after a second without look input | The same turn at every rate, at most 1.5 rad/s, and it sets off softly |
+
 Time for one step with a blend in every second part of the run, median of 6,000 frames:
 
 | Walls | Time |
 |---|---:|
 | None | 0.1 µs |
+| None, with eight others in the picture | 0.4 µs |
 | `stage.pick` in the starter's yard, 73 triangles | 1.2 µs |
 | The same over one ground of 10,000 triangles | 163 µs |
 | The same over one ground of 100,000 triangles | 1,570 µs |

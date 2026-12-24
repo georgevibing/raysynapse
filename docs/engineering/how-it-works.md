@@ -425,9 +425,13 @@ Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine
 
 **Blending.** A blend does not mix two cameras. At its start the director takes the difference between the picture on screen and the new camera, with its speed, and lets that difference fade to nothing. The old camera may stop or disappear. An interrupted blend starts again from what is on screen, so there is no jump in place or speed. The fade is a fifth-degree curve with no speed and no acceleration at both ends. The leftover speed runs out within half a second. Both cameras are written as a pivot, an arm in the axes of the picture, yaw, pitch, roll and the logarithm of the zoom. With the same subject the arm swings around it, and the horizon stays level.
 
-**Cuts.** Every shot has a number from one counter for the whole program. The renderer compares it with the last one and restarts all history together. The director also looks for leaps that nobody declared. It compares the travel of the live camera with the last two paces it had, so physics at a low rate is no leap. Only travel counts, because a fast look with the mouse is no cut.
+**Cuts.** Every shot has a number from one counter for the whole program. The renderer compares it with the last one and restarts all history together. The director also looks for leaps that nobody declared. It compares the travel of the live camera with the last two paces it had, so physics at a low rate is no leap. For a camera around a subject it takes the travel of the subject, because a fast look with the mouse swings the eye far and is no cut.
 
-**Walls.** Five rays go from the pivot to the eye and to four points around it. The shortest free part decides. The camera comes closer in the same frame, waits, then eases back. Easing in would draw the inside of the wall.
+**Several in the picture.** A box around everybody gives a middle and a ball. From its radius and the angle of view follows how far back shows all of it. The way from the subject to the middle and the extra distance pass through one spring each. The value of such a spring is a weighted mean of its past goals. Every goal keeps the subject in the picture and the set of such goals is convex, so every value between them does too. When the ball does not fit, it shrinks towards the subject.
+
+**Turning behind.** The yaw falls to the direction of travel with a speed that follows the sine of the angle between them. That has an exact solution, `tan(a / 2)` times an exponential, so the frame rate does not matter. A subject that walks towards the camera gives almost no turn.
+
+**Walls.** Five rays go from the subject to the eye and to four points around it. The shortest free part decides. The camera comes closer in the same frame, waits, then eases back. Easing in would draw the inside of the wall.
 
 **Shaking.** Blows add up to one strength that falls to zero in 0.9 seconds. Its square scales smooth noise in yaw, pitch and roll. The noise is a function of time and an axis number, so the same blow looks the same at every frame rate and in every run. It turns the view in `frame()` only.
 
