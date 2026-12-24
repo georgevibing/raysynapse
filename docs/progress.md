@@ -2,6 +2,39 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep a clean picture at any speed
+
+25 December 2026 · [History and jitter](cameras.md#history-and-jitter), on by default · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 shares the code and was only built and tested without a picture
+
+**Outcome.** A camera that is fast, rolls or zooms keeps what earlier frames know about the picture. Before, every move of more than 0.25 m between two frames started it again, which is 15 m/s at 60 frames a second and 7.5 at 30. So did any change of the up vector. Now a jump is movement that the frames before do not explain.
+
+How often the picture started again, on the CPU:
+
+| Camera | Before | After |
+|---|---:|---:|
+| Car up to 60 m/s, 180 frames at 60 a second | 150 | 0 |
+| The same car, 90 frames at 30 a second | 83 | 0 |
+| A roll with a shake, 180 frames | 180 | 0 |
+| A camera change beside the fast car | 180 | 1 |
+| A respawn one metre away, a look behind, another lens | 1 | 1 |
+
+The [picture check](../examples/kit-check/README.md#thin-detail-in-motion) draws a pan over thin wires at walking pace and again in a world 100 times larger, where the camera covers 22.5 m/s. Error against a reference with 16 × 16 samples, in codes of 255:
+
+| | Walking pace | 22.5 m/s, before | 22.5 m/s, after |
+|---|---:|---:|---:|
+| One sample a pixel, no history | 10.6 | 10.6 | 10.6 |
+| Native scale | 3.4 | 10.4 | 3.4 |
+| 67% | 4.3 | 8.8 | 4.3 |
+| 50% | 5.4 | 10.6 | 5.4 |
+
+A camera that rolls 6 degrees to each side was as far from its reference as a picture without history, 10.3 against 10.5. It is now at 3.6.
+
+**Ambient occlusion** had the same limit of its own in views that look at every pixel. It dropped out for each frame of a fast move. It now follows the renderer. A stale field also stayed marked as good when occlusion was switched off and on again, and no longer does.
+
+**What did not change.** The other runs of the temporal check give the same results. Fog, reflections and baked light draw the same pictures as before, bit for bit. Materials stay within one code. Shade and bounce light differ from the old build as much as the old build differs from itself.
+
+**Limits.** A camera that jumps by the same step again within eight frames looks like physics at a low rate and keeps its history. The renderer still checks every pixel against its old depth. A jump that the game does not declare does not move automatic exposure at once.
+
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)

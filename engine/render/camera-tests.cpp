@@ -6,6 +6,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -385,6 +386,153 @@ void checkExtremes() {
 // Device::render draws the packet's unjittered single-sample matrix with
 // [0,1] depth. Its forward shaders detect a parallel view from an exactly zero
 // W row and look along the null space of the X and Y rows.
+// How often a view starts again while a camera moves along `pose`, after its first frame.
+// `pose` takes the time in seconds. `steps` are the lengths of the frames.
+unsigned restarts(auto pose, const std::vector<float>& steps, bool frozen = false) {
+    Scene empty;
+    Renderer<> renderer(empty);
+    float time = 0;
+    unsigned count = 0;
+    auto in = input(pose(0.f));
+    in.time = 5;
+    renderer.prepare(in);
+    for (const float step : steps) {
+        time += step;
+        in.camera = pose(time);
+        in.time = frozen ? 5 : 5 + time;
+        count += renderer.prepare(in).view.reset;
+    }
+    return count;
+}
+
+// A jump is movement that the frames before do not explain. Speed alone is none.
+void checkFastCamera() {
+    const Perspective still{{0, 2, 0}, {0, 0, -1}, 1.f, 1.5f, .1f, 500};
+    const std::vector<float> smooth(180, 1.f / 60), slow(90, 1.f / 30);
+    std::vector<float> uneven;
+    for (int i = 0; i < 120; ++i)
+        uneven.push_back(i % 17 == 9 ? .05f : i % 3 ? 1.f / 60 : 1.f / 90); // Hitches and an unsteady clock.
+    const auto expect = [](unsigned count, unsigned wanted, const char* what) {
+        if (count != wanted)
+            throw std::runtime_error(std::string(what) + ": " + std::to_string(count) + " restarts, not " +
+                                     std::to_string(wanted));
+    };
+    // From rest to 60 m/s in one second, then steady.
+    const auto drive = [&](float t) {
+        auto c = still;
+        c.eye.z = t < 1 ? -30 * t * t : -30 - 60 * (t - 1);
+        return c;
+    };
+    expect(restarts(drive, smooth), 0, "A car at 60 frames a second");
+    expect(restarts(drive, slow), 0, "A car at 30 frames a second");
+    expect(restarts(drive, uneven), 0, "A car through hitches");
+    expect(restarts(drive, smooth, true), 0, "A flight while the clock of the game stands");
+    const auto brake = [&](float t) {
+        auto c = still;
+        c.eye.z = -60 * std::min(t, 1.f); // Hits a wall after a second.
+        return c;
+    };
+    expect(restarts(brake, smooth), 1, "A start at full speed restarts once, a sudden stop never");
+    // Physics at a fixed rate, drawn without interpolation. It judders, and it keeps its history.
+    for (const float screen : {50.f, 144.f, 165.f, 240.f})
+        for (const float rate : {30.f, 60.f}) {
+            const auto stepped = [&](float t) {
+                auto c = still;
+                c.eye.z = -40 * std::floor(t * rate + .01f) / rate;
+                return c;
+            };
+            const auto count = restarts(stepped, std::vector<float>(std::size_t(2 * screen), 1 / screen));
+            if (count > 2)
+                throw std::runtime_error("Physics at " + std::to_string(int(rate)) + " Hz on a screen at " +
+                                         std::to_string(int(screen)) + " Hz: " + std::to_string(count) + " restarts");
+        }
+    const auto roll = [&](float t) {
+        auto c = still;
+        const float angle = 1.5f * std::sin(2 * t) + .02f * std::sin(47 * t); // A bank with a shake on top.
+        c.up = {std::sin(angle), std::cos(angle), 0};
+        return c;
+    };
+    expect(restarts(roll, smooth), 0, "A rolling, shaking view");
+    expect(restarts(roll, uneven), 0, "A rolling view through hitches");
+    const auto spin = [&](float t) {
+        auto c = still;
+        const float angle = 14 * t * t; // Reaches 84 radians a second, 80 degrees a frame.
+        c.forward = {std::sin(angle), 0, -std::cos(angle)};
+        return c;
+    };
+    expect(restarts(spin, smooth), 0, "A spin that gathers speed");
+    const auto zoom = [&](float t) {
+        auto c = still;
+        c.fovY = 1.f - .7f * std::cos(4 * t); // Up to 160 degrees a second.
+        return c;
+    };
+    expect(restarts(zoom, smooth), 0, "A fast zoom");
+    // An up vector of another length or tilt in the plane of the view is the same picture.
+    const auto tilted = [&](float t) {
+        auto c = still;
+        c.up = glm::vec3(0, 1 + t, -t);
+        return c;
+    };
+    expect(restarts(tilted, smooth), 0, "The same view from another up vector");
+
+    const auto once = [&](auto pose, const char* what) {
+        expect(restarts(pose, smooth), 1, what);
+        expect(restarts(pose, uneven), 1, what);
+        expect(restarts(pose, smooth, true), 1, what);
+    };
+    once([&](float t) {
+        auto c = still;
+        c.eye.x = t > .5f ? 1.f : 0.f;
+        return c;
+    }, "A respawn one metre away");
+    // The same jump again after a while is a jump again.
+    expect(restarts([&](float t) {
+        auto c = still;
+        c.eye.x = 5 * std::floor(2 * t);
+        return c;
+    }, std::vector<float>(130, 1.f / 60)), 4, "Four leaps half a second apart");
+    once([&](float t) {
+        auto c = drive(t);
+        c.eye.x = t > 1.5f ? 12.f : 0.f;
+        return c;
+    }, "A camera change beside a fast car");
+    once([&](float t) {
+        auto c = still;
+        c.forward.z = t > .5f ? 1.f : -1.f;
+        return c;
+    }, "A sudden look behind");
+    once([&](float t) {
+        auto c = still;
+        c.up = t > .5f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+        return c;
+    }, "A sudden quarter roll");
+    once([&](float t) {
+        auto c = still;
+        c.fovY = t > .5f ? .4f : 1.f;
+        return c;
+    }, "Another lens");
+
+    // The game knows better than any guess.
+    Scene empty;
+    Renderer<> renderer(empty);
+    auto in = input(still);
+    renderer.prepare(in);
+    in.cut = true;
+    check(renderer.prepare(in).view.reset, "A declared cut restarts a view that stands still");
+    in.cut = false;
+    check(!renderer.prepare(in).view.reset, "The frame after a declared cut goes on");
+    // A cut to a camera on a fast car costs one frame, not two.
+    in.cut = true;
+    in.camera.eye.x = 500;
+    renderer.prepare(in);
+    in.cut = false;
+    for (int i = 0; i < 4; ++i) {
+        in.time += 1.f / 60;
+        in.camera.eye.x += 1;
+        check(!renderer.prepare(in).view.reset, "A declared cut to a fast camera restarts once");
+    }
+}
+
 void checkForwardDevice() {
     Scene empty;
     Renderer<> renderer(empty);
@@ -484,6 +632,7 @@ int main() try {
     checkJitter();
     checkLensTransitions();
     checkHistory();
+    checkFastCamera();
     checkForwardDevice();
     checkParallelReceivers();
     checkCulling();

@@ -7,6 +7,9 @@
 #include <cmath>
 #include <concepts>
 #include <cstring>
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -129,27 +132,91 @@ inline void validate(const ViewInput& input) {
         throw std::invalid_argument("Invalid render view");
 }
 
-inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, const CutPolicy& cuts,
-                    bool fresh) {
+// How a view moved from one frame to the next.
+struct ViewStep {
+    glm::vec3 travel{0};
+    glm::quat turn{1, 0, 0, 0}; // The whole rotation, a roll included.
+    float zoom = 0;             // fovY in radians, or the share of a parallel height.
+    float seconds = 0;
+    bool open = false; // The host declared a cut. It knows the pace of what follows, the renderer does not.
+};
+
+[[nodiscard]] inline glm::quat orientation(const Perspective& c) {
+    const auto side = glm::normalize(glm::cross(c.forward, c.up));
+    return glm::normalize(glm::quat_cast(glm::mat3(side, glm::cross(side, c.forward), -c.forward)));
+}
+
+[[nodiscard]] inline ViewStep viewStep(const ViewInput& in, const ViewInput& last) {
+    const auto &c = in.camera, &prev = last.camera;
+    const float zoom = c.orthographic() != prev.orthographic() ? 0
+                       : c.orthographic() ? (c.orthoHeight - prev.orthoHeight) / prev.orthoHeight
+                                          : c.fovY - prev.fovY;
+    return {c.eye - prev.eye, orientation(c) * glm::conjugate(orientation(prev)), zoom, in.time - last.time};
+}
+
+// Repeating the last step, over the time that passed or once more, comes close enough to this one.
+[[nodiscard]] inline bool explains(const ViewStep& last, const ViewStep& now, const CutPolicy& cuts) {
+    const float ratio =
+        now.seconds > 0 && last.seconds > 0 ? std::min(now.seconds / last.seconds, 16.f) : 1.f;
+    const float angle = glm::angle(last.turn) > glm::pi<float>() ? glm::angle(last.turn) - glm::two_pi<float>()
+                                                                 : glm::angle(last.turn);
+    float travel = std::numeric_limits<float>::infinity(), zoom = travel, cosine = -1;
+    for (const float pace : {1.f, ratio}) {
+        travel = std::min(travel, glm::length(now.travel - pace * last.travel));
+        zoom = std::min(zoom, std::abs(now.zoom - pace * last.zoom));
+        const float w = glm::dot(now.turn, glm::angleAxis(pace * angle, glm::axis(last.turn)));
+        cosine = std::max(cosine, 2 * w * w - 1);
+    }
+    return travel <= cuts.translation && zoom <= cuts.verticalFov && cosine >= cuts.directionCosine;
+}
+
+// The last step and the different one before it. A car goes on after the camera beside it changed. A game
+// that moves 60 times a second stands and steps by turns on a faster screen. Neither is a second jump.
+struct ViewPace {
+    static constexpr unsigned memory = 8; // Frames until only the last pace counts.
+    ViewStep last{}, other{};
+    unsigned held = 0;
+};
+
+// A jump is movement that the frames before do not explain. A view may always rest.
+// So neither speed nor a slow frame is one.
+[[nodiscard]] inline bool jumped(ViewPace& pace, const ViewStep& now, const CutPolicy& cuts) {
+    if (pace.last.open) {
+        pace = {now, now};
+        return false;
+    }
+    const bool steady = explains(pace.last, now, cuts);
+    const bool known = steady || explains({}, now, cuts) || explains(pace.other, now, cuts);
+    if (!steady) {
+        pace.other = pace.last;
+        pace.held = 0;
+    } else if (++pace.held > ViewPace::memory) {
+        pace.other = now;
+    }
+    pace.last = now;
+    return !known;
+}
+
+inline void advance(FrameView& out, ViewPace& pace, const ViewInput& in, const ViewInput& last,
+                    const CutPolicy& cuts, bool fresh) {
     const auto& c = in.camera;
     const auto& prev = last.camera;
     const bool progressive = in.sampling == Sampling::progressive;
-    // A parallel lens ignores fovY. Its zoom tolerance is a fraction of the
-    // previous height, compared only when both frames are parallel.
+    // A parallel lens ignores fovY. Its zoom is a fraction of the previous
+    // height, compared only when both frames are parallel.
     const bool parallel = c.orthographic();
-    const bool lensCut =
-        prev.orthographic() != parallel ||
-        (parallel ? !(std::abs(prev.orthoHeight - c.orthoHeight) <= cuts.verticalFov * prev.orthoHeight)
-                  : std::abs(prev.fovY - c.fovY) > cuts.verticalFov);
+    const bool jump = !fresh && jumped(pace, viewStep(in, last), cuts);
     const bool lensMoved = parallel ? prev.orthoHeight != c.orthoHeight : prev.fovY != c.fovY;
     const bool reset =
         fresh || in.cut || last.width != in.width || last.height != in.height ||
         last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
         last.jitterScale != in.jitterScale || last.sobol != in.sobol || last.movingPeriod != in.movingPeriod ||
-        prev.up != c.up || prev.aspect != c.aspect || prev.nearClip != c.nearClip ||
-        prev.farClip != c.farClip || glm::length(c.eye - prev.eye) > cuts.translation ||
-        glm::dot(prev.forward, c.forward) < cuts.directionCosine || lensCut ||
-        (progressive && (out.eyeTime != glm::vec4(c.eye, in.time) || prev.forward != c.forward || lensMoved));
+        prev.aspect != c.aspect || prev.nearClip != c.nearClip || prev.farClip != c.farClip ||
+        prev.orthographic() != parallel || jump ||
+        (progressive && (out.eyeTime != glm::vec4(c.eye, in.time) || prev.forward != c.forward ||
+                         prev.up != c.up || lensMoved));
+    if (in.cut || fresh)
+        pace = {.last = {.open = in.cut}};
     out.sampling = in.sampling;
     out.reset = reset;
     if (reset)
@@ -167,7 +234,7 @@ inline void advance(FrameView& out, const ViewInput& in, const ViewInput& last, 
         // Change only the next sample. The saved projection and jitter
         // delta still refer to the sample actually used by the last view.
         const bool moving = in.movingPeriod &&
-                            (reset || (!out.recovering && (prev.eye != c.eye || prev.forward != c.forward || lensMoved)));
+                            (reset || (!out.recovering && (prev.eye != c.eye || prev.forward != c.forward || prev.up != c.up || lensMoved)));
         const unsigned phase = (out.sample - 1) % (moving ? in.movingPeriod : in.period);
         const auto offset = progressive ? haltonJitter(out.sample)
                             : in.sobol && !moving ? sobolJitter(phase) * in.jitterScale
@@ -225,6 +292,7 @@ class Renderer {
     std::vector<unsigned> reborn;      // Appended or reused draws that start without motion.
     Packet packet{};
     ViewInput previous{};
+    detail::ViewPace pace{};
     CutPolicy cuts;
     bool fresh = true;
 
@@ -321,7 +389,7 @@ class Renderer {
             if (fresh || !reborn.empty())
                 packet.unchangedSurfaces = false;
         }
-        detail::advance(packet.view, input, previous, cuts, fresh);
+        detail::advance(packet.view, pace, input, previous, cuts, fresh);
         fresh = true; // A failed host callback invalidates the partial frame.
         for (size_t i = 0; i < Layers; ++i) {
             packet.refreshShadows[i] = shadows[i].refresh;

@@ -34,8 +34,13 @@ struct ViewInput {
     unsigned movingPeriod = 0;               // Optional Halton cycle at restart and in motion.
 };
 
+// How far one frame may go beyond the pace of the frame before it until the view counts as a jump.
+// Speed alone is no jump, so a fast car, a roll and a zoom keep their history. Declare a real
+// jump with ViewInput::cut. This guess stays for the ones a host forgets.
 struct CutPolicy {
-    float translation = .25f, directionCosine = .94f, verticalFov = .02f;
+    float translation = .25f;     // World units the eye may move beyond its pace.
+    float directionCosine = .94f; // Cosine of the angle the view may turn or roll beyond its pace.
+    float verticalFov = .02f;     // Radians beyond the pace of a zoom. Parallel: share of the height.
 };
 
 struct FrameView {

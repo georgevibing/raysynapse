@@ -204,10 +204,13 @@ void history() {
     expect(!occlusionStep(track, on, 64, 33, false, false, at, true).apply, "a new size drops it");
     expect(!occlusionStep(track, {.enabled = true, .radius = 1}, 64, 32, false, false, at, true).apply,
            "new settings drop it");
-    expect(!occlusionStep(track, on, 64, 32, false, false, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply, "a jump drops it");
+    // The renderer kept its motion, so this is speed and no jump.
+    step = occlusionStep(track, on, 64, 32, false, false, {{1, 1.7f, 0}, {0, 0, -1}}, true);
+    expect(step.apply && step.history && !step.reproject, "a fast camera keeps it");
     expect(!occlusionStep(track, on, 64, 32, false, true, {{1, 1.7f, 0}, {0, 0, -1}}, true).apply,
            "a jump with a reset drops it");
-    expect(!occlusionStep(track, on, 64, 32, false, false, {at.eye, {1, 0, 0}}, true).apply, "a turn drops it");
+    expect(occlusionStep(track, on, 64, 32, false, false, {at.eye, {1, 0, 0}}, true).apply, "a fast turn keeps it");
+    expect(!occlusionStep(track, on, 64, 32, false, true, {at.eye, {1, 0, 0}}, true).apply, "a turn with a reset drops it");
     step = occlusionStep(track, on, 64, 32, false, false, at, false);
     expect(step.apply && !step.history, "single sampling applies without blending");
     expect(!occlusionStep(track, {}, 64, 32, false, false, at, true).run, "off runs nothing");

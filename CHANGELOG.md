@@ -35,6 +35,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- A camera that is fast, rolls or zooms keeps a [clean picture](docs/cameras.md#history-and-jitter). Edges and soft shade started again in every frame above 15 m/s at 60 frames a second, and above half of that at 30. [Pictures and numbers](docs/progress.md#keep-a-clean-picture-at-any-speed).
 - `dev new` works right under a drive letter on Windows, for example `D:\my-game`. It ended there without a message.
 - Thin hair, wires and rails no longer leave dark specks beside them for a moment when the camera [sets off](docs/progress.md#a-face-and-a-car-on-a-macbook-air).
 - Outlines no longer flicker at Low and wherever [temporal scaling](docs/lighting-motion.md) is off. The edge of every object jumped by about a pixel in every frame, even at rest. Lines thinner than a pixel still flicker. [Cost and check](docs/progress.md#smooth-the-outlines-at-low).

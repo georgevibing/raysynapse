@@ -382,7 +382,7 @@ Guide: [Studio camera settings](../optics.md).
 
 **Verification.** Build and run [`examples/model-viewer/optics-tests.cpp`](../../examples/model-viewer/optics-tests.cpp) against `engine::render` (C++23 + GLM, CPU-only). Use the [capture guide](viewer-review.md) for device checks and consult the [test log](../progress.md) for open comparisons.
 
-**When the renderer cuts history.** `engine::render::Renderer` (constructed by `Pipeline` with default `CutPolicy`) resets history when eye movement exceeds `0.25` world units/frame (fixed world-space threshold, so large-radius models can reset during fast orbit), direction dot `< 0.94`, `|ΔfovY| > 0.02`, or `nearClip`/`farClip` changes. `makePerspective` keeps clip planes bitwise constant during fixed-zoom orbit and close free flight; zoom changes or distant free flight update clip planes and reset history.
+**When the renderer cuts history.** `engine::render::Renderer` compares each step of the view with the step before it (`detail::jumped` in [renderer.hpp](../../engine/render/renderer.hpp)). A step is the travel of the eye, the whole rotation with its roll, and the change of zoom. The view may rest, repeat its last step, or repeat it over the time that passed. What remains after the closest of these must stay within `CutPolicy`: `0.25` world units, a cosine of `0.94` and `0.02` of zoom. Anything else is a jump and resets history. The renderer also remembers the other pace of the last eight frames. So a camera change beside a fast car costs one reset, and a camera that moves with 60 Hz physics on a 144 Hz screen keeps its history. After a declared cut any pace is accepted once, because only the host knows it. A change of `nearClip`, `farClip`, aspect, size or sampling always resets. An equivalent `up` vector never does. The [camera tests](../../engine/render/camera-tests.cpp) hold every case. The resolve still checks each pixel against its old depth, so kept history that does not fit is rejected there.
 
 ## Focus and motion blur
 
@@ -1872,7 +1872,7 @@ With [shared temporal reconstruction](../lighting-motion.md), the field matches 
 |---|---|---|
 | Nothing changed but the camera and objects | Last frame's field through each surface's motion, blended with earlier fields under temporal sampling | Two dispatches |
 | Motion restarted with `TemporalScale::off`, for example after a lens change | The camera stored in the previous field projects each surface's world position. The new field uses only the current frame and keeps its noise pattern still | Two dispatches without a history read |
-| First frame, `ViewInput::cut`, `Pipeline::reset()`, a shared history reset, new size or occlusion settings, or a camera jump of more than 0.25 m or about 20° | No occlusion. The next frame has it again | Two dispatches |
+| First frame, `ViewInput::cut`, `Pipeline::reset()`, a shared history reset, new size or occlusion settings, or a camera jump that the [renderer detects](#camera-settings) | No occlusion. The next frame has it again | Two dispatches |
 
 Moving `Effects::center` with a walking player keeps history. The trail behind a moving occluder can persist while the field accumulates. In kit-check, a ball rolling past a camera with the centre following it measures the same as with a fixed centre.
 

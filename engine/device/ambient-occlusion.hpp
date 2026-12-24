@@ -150,7 +150,8 @@ struct OcclusionStep {
     OcclusionCamera camera{}; // Of this frame.
 };
 // A cut, a new size, new settings or a jump of the camera start again: no occlusion for one
-// frame, never stale. A jump uses render::CutPolicy's default limits. Packet::effectCut
+// frame, never stale. The renderer decides what a jump is. While it keeps the motion of the
+// frame, that motion finds the field at any speed. Packet::effectCut
 // follows host cuts, plus any colour-history reset when using shared reconstruction.
 // `reset` is the renderer's FrameView::reset: it also follows a change of lens or effects,
 // and it sets every motion of the frame to zero. Then the field applies through the camera
@@ -161,9 +162,10 @@ inline OcclusionStep occlusionStep(const OcclusionTrack& track, const AmbientOcc
                                    bool accumulate) {
     if (!settings.enabled)
         return {};
+    // A reset hides whether the camera jumped or only the lens or an effect changed.
     constexpr float translation = .25f, directionCosine = .94f;
-    const bool still = glm::length(camera.eye - track.camera.eye) <= translation &&
-                       glm::dot(camera.forward, track.camera.forward) >= directionCosine;
+    const bool still = !reset || (glm::length(camera.eye - track.camera.eye) <= translation &&
+                                  glm::dot(camera.forward, track.camera.forward) >= directionCosine);
     const bool same = track.valid && track.settings == settings && track.width == width &&
                       track.height == height && !cut && still;
     // A few rays a pixel need the frames before, also in a view that itself keeps none.

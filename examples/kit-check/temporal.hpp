@@ -67,12 +67,15 @@ constexpr auto scaleFor(Mode m) {
 //  skyline, mirror: the same card before open sky, and before a wall that mirrors the sky.
 //  start: thin wires halfway to a wall, seen in perspective. The camera hardly moves for 12 frames and then
 //  passes them at 4 pixels a frame on the wall and 8 on the wires. leave: the wires go and the camera stays.
+//  drive: the first half of the pan with everything 100 times larger. The camera covers 0.375 m a frame, 22.5 m/s
+//  at 60 frames a second, and nothing on the screen may tell. roll: the camera leans 6 degrees to either side and
+//  passes level at frames 20 and 40, at its fastest.
 enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail, slide, skyline, mirror,
-             start, leave };
+             start, leave, drive, roll };
 constexpr bool parts(Event e) { return e == start || e == leave; }
 constexpr bool slides(Event e) { return e == slide || e == skyline || e == mirror; }
 constexpr std::array eventNames{"pan", "occluder", "light", "exposure", "automatic", "resize", "cut", "walk", "cold",
-                                "reference", "still", "trail", "slide", "skyline", "mirror", "start", "leave"};
+                                "reference", "still", "trail", "slide", "skyline", "mirror", "start", "leave", "drive", "roll"};
 // window: Pipeline::draw. target: Pipeline::renderTo target 0, shown by the HUD.
 // targets: the same, while target 1 draws the pan backwards with its own history.
 enum Route { window, target, targets };
@@ -95,6 +98,8 @@ constexpr std::array slideFrames{9, 14, 20, 27, 33, 39}; // Compared with a 16 x
 constexpr int partFrame = 12, partFrames = 20; // When start and leave set off.
 constexpr std::array partedFrames{15, 17, 19};
 // Pixels that start and leave have moved on the wall by frame i.
+constexpr float large = 100; // How much larger drive is.
+constexpr int rollFrames = 41;
 constexpr float parted(int i) { return i < partFrame ? .04f * float(i) : .44f + 4.f * float(i - partFrame + 1); }
 
 inline std::vector<Step> makeSteps() {
@@ -106,7 +111,8 @@ inline std::vector<Step> makeSteps() {
         if (route == targets)
             name += "-targets";
         steps.push_back({name, e, m, samples, route,
-                         e == pans || e == still ? 120 : e == walk ? 30 : parts(e) ? partFrames : eventFrames});
+                         e == pans || e == still ? 120 : e == drive ? 60 : e == roll ? rollFrames : e == walk ? 30
+                         : parts(e) ? partFrames : eventFrames});
     };
     for (unsigned samples : {1u, 4u}) {
         for (Mode m : {single, stock, nativeScale, scale67, scale50})
@@ -139,6 +145,9 @@ inline std::vector<Step> makeSteps() {
         add(mirror, m, 1);
     for (Mode m : {nativeScale, scale67, scale50})
         for (Event e : {start, leave})
+            add(e, m, 1);
+    for (Mode m : {single, stock, nativeScale, scale67, scale50})
+        for (Event e : {drive, roll})
             add(e, m, 1);
     // References: the still scene, and the turning sun at four frames.
     for (unsigned scale : {8u, 16u})
@@ -275,7 +284,7 @@ struct Check {
     }
 
     static float shift(const Step& step, int i) {
-        if (step.event == still || step.event == trail)
+        if (step.event == still || step.event == trail || step.event == roll)
             return 0;
         if (parts(step.event))
             return step.event == start ? parted(i) : 0;
@@ -288,6 +297,20 @@ struct Check {
         const float x = (shifted + float(extra) * .5f) * pixel;
         render::Perspective c{{x, 0, 5}, {0, 0, -1}, .8f, float(w + extra) / float(h), .1f, 20};
         c.orthoHeight = float(height) * pixel;
+        return c;
+    }
+    // The camera of frame i of a run that moves faster than a walk.
+    static render::Perspective moved(Event e, int i, render::Perspective c) {
+        if (e == drive) {
+            c.eye *= large;
+            c.orthoHeight *= large;
+            c.nearClip *= large;
+            c.farClip *= large;
+        }
+        if (e == roll) {
+            const float angle = .105f * std::sin(.314159265f * float(i));
+            c.up = {std::sin(angle), std::cos(angle), 0};
+        }
         return c;
     }
     // The same view of the wall in perspective, with `extra` pixels shared between both sides.
@@ -355,6 +378,8 @@ struct Check {
             const auto pose = glm::translate(glm::mat4(1), {(24.f + 4.f * float(i)) * pixel, -72 * pixel, 1});
             lamp.local = lamp.world = glm::scale(pose, {16, 16, 1});
         }
+        for (auto& node : scene.nodes)
+            node.world = e == drive ? glm::scale(glm::mat4(1), glm::vec3(large)) * node.local : node.local;
         effects.extent = 4;
         effects.shadows = e == walk;
         effects.indirect = effects.bounceRadius = effects.reflections = 0;
@@ -508,7 +533,7 @@ struct Check {
         w = w * scale / columns;
         h *= scale;
         const float at = shift(step, frame);
-        render::ViewInput view{.camera = parts(e) ? lens(at, w, h) : camera(at + offset, w, h), .width = w, .height = h,
+        render::ViewInput view{.camera = parts(e) ? lens(at, w, h) : moved(e, frame, camera(at + offset, w, h)), .width = w, .height = h,
                                .sampling = step.mode == single || step.mode == ceiling ? render::Sampling::single
                                                                                      : render::Sampling::temporal,
                                .cut = frame == 0 || (e == cut && frame == eventFrame)};

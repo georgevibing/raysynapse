@@ -59,8 +59,10 @@ class OcclusionPass {
                       bool cut, bool reset, const detail::OcclusionCamera& camera, bool accumulate) {
         auto& view = views.at(slot);
         step = detail::occlusionStep(view.track, settings, width, height, cut, reset, camera, accumulate);
-        if (!step.run)
+        if (!step.run) {
+            view.track.valid = false; // The motion of a later frame does not lead back to this field.
             return glm::vec4(0);
+        }
         if (view.width != width || view.height != height) {
             if (view.raw)
                 context.drain();
