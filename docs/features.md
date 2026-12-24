@@ -81,7 +81,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Inspect lighting](frame-stats.md) | Yes | Yes | Experimental | `Quality::benchmark`, `Quality::layerInspection`, `Effects::measurement`, `Effects::channel`, `Effects::exposedPeak` | Diagnostics and readbacks affect timing. Disable for play. |
 | [Tune sampling](game-api.md) | Yes | Yes | Opt-in | `Effects::samples`, `Effects::filterNormals`, `Effects::continuousLighting` | Cost depends on shading, samples and the active path. Measure with the same view. |
 | [Load a Blender level](levels.md) | Yes | Yes | Starter yard | See guide | Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use. |
-| [Draw distant models with fewer triangles](lod.md) | Yes | Yes | All | See guide | Static models from a file on a stage. Stage::detail sets the error, half a pixel by default. Indices take about twice the memory. |
+| [Draw distant models with fewer triangles](lod.md) | Yes | Yes | All | See guide | Static models from a file on a stage. Stage::detail sets the error, one pixel by default. Each shadow page picks its own version. Indices take about twice the memory. |
 | [Import FBX, OBJ, USD, STL, PLY and VRM](import-support.md) | Yes | Yes | All | See guide | Converted once, when you build. The picture is the same as from a GLB. A level is a GLB. |
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
 | [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |

@@ -73,6 +73,12 @@ struct DrawStyle {
     // Draw these triangles of the scene in place of the draw's own, such as a simpler version. They must
     // stay inside its bounds. Zero indexCount keeps its own, and so do wireframes, bounce light and rays.
     std::uint32_t firstIndex = 0, indexCount = 0;
+    // Simpler versions of these triangles for shadow pages, finest first. Each page draws the simplest
+    // one whose error is at most levelError of its own texels, whatever the camera draws. levelShift is
+    // added to each firstIndex. The list has to live until the frame is drawn.
+    std::span<const MeshLevel> levels{};
+    std::uint32_t levelShift = 0;
+    float levelError = 0;
     // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
     // see the sky. A material with active lobes keeps its vertices' values alone.

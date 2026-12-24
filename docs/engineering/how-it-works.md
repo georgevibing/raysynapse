@@ -1032,9 +1032,11 @@ Guide: [Draw distant meshes with fewer triangles](../lod.md).
 
 **Models on a stage.** The importer simplifies each static mesh with [meshoptimizer](https://github.com/zeux/meshoptimizer), over the same vertices, and measures each version from the one before. Changes of normal, UV and colour count as distance, so creases and seams last longer. The versions travel in an optional `LODS` chunk of the model file, which older readers skip.
 
-Each frame the stage's policy turns the error into pixels at the nearest point of the copy's bounding sphere and names a triangle range in `DrawStyle`. `Renderer` collects these ranges in `FramePacket::ranges`, and only the raster passes read them. The scene keeps its draws, so probes and ray tracing never see a version change. A caster that changes version redraws its cached shadow. A copy refines at once and coarsens when the error falls a quarter below the limit, so a small movement does not switch back and forth.
+Each frame the stage's policy turns the error into pixels at the nearest point of the copy's bounding sphere and names a triangle range in `DrawStyle`. `Renderer` collects these ranges in `FramePacket::ranges`, and only the raster passes read them. The scene keeps its draws, so probes and ray tracing never see a version change. A copy refines at once and coarsens when the error falls a quarter below the limit, so a small movement does not switch back and forth.
 
-[Measurements](../progress.md#draw-simpler-versions-of-distant-models).
+**Models in shadows.** The policy also hands `DrawStyle::levels` to the shadow pages. Each page measures the error in its own texels and draws the simplest version below the limit. A texel of a far cascade covers centimetres, so most casters there need few triangles. The choice depends on the page and the caster alone. A camera that switches a version therefore redraws no shadow.
+
+[Measurements](../progress.md#draw-simpler-versions-of-distant-models) and [the dense scene](dense-scenes.md).
 
 ## Culling
 

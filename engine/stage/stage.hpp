@@ -212,11 +212,7 @@ class Stage {
         std::vector<Range> flippedChunks;
         std::vector<std::uint32_t> flippedSpare;
         // Simpler versions from fine to coarse, as scene indices.
-        struct Level {
-            std::uint32_t firstIndex, indexCount;
-            float error; // In the part's own units.
-        };
-        std::vector<Level> simpler;
+        std::vector<render::MeshLevel> simpler;
     };
     struct Asset {
         std::uint32_t version = 0;
@@ -306,10 +302,10 @@ class Stage {
     std::vector<Source> sources;
     mutable std::vector<std::uint8_t> drawn;
     mutable std::uint32_t simplified = 0;
-    float detailError = .5f;
+    float detailError = 1;
 
     // The simpler version a draw can use while its error stays below detailError pixels, or null.
-    const Part::Level* simpler(std::uint32_t id, const render::ErrorScale& scale) const {
+    const render::MeshLevel* simpler(std::uint32_t id, const render::ErrorScale& scale) const {
         const auto& source = sources[id];
         if (source.model == none || detailError <= 0)
             return nullptr;
@@ -768,7 +764,8 @@ class Stage {
     [[nodiscard]] const render::Scene& scene() const noexcept { return scene_; }
     [[nodiscard]] Policy policy() const noexcept { return Policy(*this); }
     // Far away, draw the simpler versions the importer made of a static model. The surface moves by
-    // at most `pixels` on screen, half a pixel by default. Zero always draws every triangle.
+    // at most `pixels` on screen, one by default. A shadow page picks its own version by the size of
+    // its texels, with the same number. Zero always draws every triangle.
     void detail(float pixels) {
         if (!std::isfinite(pixels) || pixels < 0)
             throw std::invalid_argument("Stage::detail takes a finite error of zero pixels or more");
@@ -1878,10 +1875,20 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         style.blend = true;
         style.castsShadow = false;
     }
+    const auto& source = stage->sources[id];
+    if (source.model == Stage::none || stage->detailError <= 0)
+        return;
+    const auto& asset = stage->assets[source.model];
+    const auto& part = asset.parts[source.part];
+    if (part.simpler.empty())
+        return;
+    // A mirrored copy has the same triangles, turned round, in a place of their own.
+    const std::uint32_t shift = source.mirrored ? asset.flipped.first - asset.indices.first : 0;
+    style.levels = part.simpler;
+    style.levelShift = shift;
+    style.levelError = stage->detailError;
     if (const auto* level = stage->simpler(id, scale)) {
-        const auto& source = stage->sources[id];
-        const auto& asset = stage->assets[source.model];
-        style.firstIndex = source.mirrored ? level->firstIndex - asset.indices.first + asset.flipped.first : level->firstIndex;
+        style.firstIndex = level->firstIndex + shift;
         style.indexCount = level->indexCount;
         ++stage->simplified;
     }

@@ -914,7 +914,8 @@ class Pipeline final {
             if (visible && style.outline)
                 outlined.push_back({id, style.outline, style.padding});
             if (!casters.empty())
-                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves};
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves,
+                               style.levels, style.levelShift, style.levelError};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.

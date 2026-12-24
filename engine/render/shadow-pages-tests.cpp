@@ -1250,6 +1250,92 @@ struct Layers {
 
 // With what stands still kept apart each page holds the same casters, each in its latest pose, as a page
 // that is drawn new for this view alone. It never costs more draws than a Set that keeps nothing apart.
+// Each page draws the simplest version whose error stays below the limit in its own texels.
+void ownDetail() {
+    static constexpr std::array<engine::render::MeshLevel, 3> levels{{{1000, 18, .004f}, {2000, 9, .03f}, {3000, 3, .2f}}};
+    Fitted f;
+    f.scene.indices.resize(4000);
+    const auto far = f.add({-3, 0, -60}, {-1, 3, -58});
+    const auto detailed = [&](unsigned id, float texels, uint32_t shift = 0) {
+        f.states[id].levels = levels;
+        f.states[id].levelShift = shift;
+        f.states[id].levelError = texels;
+    };
+    detailed(1, .5f);
+    detailed(far, .5f, 100);
+    f.build();
+    require(f.set.updates().size() == 4, "Expected four new cascades");
+    std::array<uint32_t, 2> before{UINT32_MAX, UINT32_MAX};
+    unsigned seen = 0, simpler = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const auto& page = f.set.updates()[i];
+        const float texel = 2 / (glm::length(glm::vec3(glm::transpose(page.matrix)[0])) * float(f.size));
+        require(!page.ranges.empty(), "A page with detailed casters names their triangles");
+        for (const auto id : page.draws) {
+            const auto& range = page.ranges[id];
+            require(range.material == f.scene.draws[id].material && range.minimum == f.scene.draws[id].minimum,
+                    "A page changed more than the triangles");
+            if (id == 0) {
+                require(range.firstIndex == 0 && range.indexCount == 36, "A plain caster changed");
+                continue;
+            }
+            auto want = f.scene.draws[id].indexCount, first = f.scene.draws[id].firstIndex;
+            for (const auto& level : levels)
+                if (level.error <= .5f * texel)
+                    want = level.indexCount, first = level.firstIndex + (id == far ? 100 : 0);
+            require(range.indexCount == want && range.firstIndex == first, "Wrong version for the size of a texel");
+            auto& last = before[id == far];
+            require(want <= last, "A coarser cascade drew a finer version");
+            last = want;
+            ++seen;
+            simpler += want != 36;
+        }
+    }
+    require(seen >= 4 && simpler >= 2, "The test did not reach a simpler version");
+    f.build();
+    require(f.set.updates().empty(), "Unchanged versions redrew a page");
+    // The camera's own choice says nothing about a page.
+    f.states[1].firstIndex = 1000;
+    f.states[1].indexCount = 18;
+    f.build();
+    require(f.set.updates().empty(), "The camera's choice redrew a sun page");
+    // Another limit does, and so does a larger copy.
+    f.states[1].levelError = 0;
+    f.build();
+    require(!f.set.updates().empty(), "A new limit kept the old shadow");
+    for (const auto& page : f.set.updates())
+        for (const auto id : page.draws)
+            if (id == 1)
+                require(page.ranges[1].indexCount == 36, "Without an allowed error every triangle draws");
+    // A lamp's page measures at the caster's nearest point.
+    Fixture lamp;
+    lamp.scene.indices.resize(4000);
+    lamp.options = {.lights = {0}, .directional = false, .point = false};
+    lamp.options.allPages = true;
+    const auto range = [&](float height) {
+        lamp.set.reset();
+        lamp.instances[1].world[3].z = height;
+        lamp.states[1].levels = levels;
+        lamp.states[1].levelError = 1;
+        lamp.build();
+        for (const auto& page : lamp.set.updates())
+            for (const auto id : page.draws)
+                if (id == 1)
+                    return page.ranges[1].indexCount;
+        throw std::runtime_error("The lamp lost its caster");
+    };
+    require(range(1.2f) == 36, "A caster around the lamp keeps every triangle");
+    require(range(-1.f) < 36, "A caster far from the lamp draws a simpler version");
+    f.scene.indices.resize(3000);
+    f.states[1].levelError = .5f;
+    rejects([&] { f.build(); });
+    // Without versions a page names nothing and the camera's choice stays in force.
+    Fitted plain;
+    plain.build();
+    for (const auto& page : plain.set.updates())
+        require(page.ranges.empty(), "A plain scene copied its draws");
+}
+
 void stillLayers() {
     std::mt19937 random(11);
     const auto any = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); };
@@ -1420,6 +1506,7 @@ int main(int argc, char** argv) try {
     fittedCost();
     fittedReaders();
     fittedReaderCache();
+    ownDetail();
     stillLayers();
     stillCost();
     return 0;

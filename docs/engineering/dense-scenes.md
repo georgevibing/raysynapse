@@ -1,0 +1,139 @@
+# Dense scenes plan
+
+24 December 2026 · [Roadmap row 6](../roadmap.md#one-build-a-shared-baseline-more-on-capable-hardware) · P3.1, P4.5 · [Release gate](../qualification.md)
+
+This page fixes what "done" means for scenes with very many triangles. It says how RaySynapse stands beside other engines, what to build first and how much each step can save. Results go in the [test log](../progress.md). A limit here never moves to fit a result.
+
+## The scene
+
+A generated stone town that every renderer draws from the same files: 6,303 objects made of eight meshes, one sun, no textures. It comes in two sizes. The placement, the light and the three camera paths are the same in both.
+
+| | Triangles placed | Triangles in the street view | Largest mesh |
+|---|---:|---:|---:|
+| Town | 81 million | 52 million | 21,248 |
+| Scan | 1.6 billion | 1.0 billion | 424,960 |
+
+The town has more than a hundred times the triangles of Meridian. The scan stands for models from a scanner or a sculpting tool that nobody has reduced. The [scripts](../../examples/kit-check/reference/README.md#dense-scenes) make both.
+
+- **Street.** A walk between two rows of houses. Most of the town is in view and hidden behind the first houses.
+- **Roofs.** A flight above the town. Little is hidden.
+- **Close.** A slow pass along a carved wall. Nearly everything is hidden.
+
+## Where we stand
+
+Times on the graphics card in ms, median of the path at 1920 × 1080 on an RTX 4090 with Direct3D 12. Every renderer leaves out bounce light, reflections and ambient occlusion and rebuilds its picture over time at native size.
+
+| | Street | Roofs | Close |
+|---|---:|---:|---:|
+| **Town** | | | |
+| RaySynapse before this work | 3.40 | 3.74 | 2.75 |
+| RaySynapse now | 2.39 | 2.72 | 1.90 |
+| Unreal Engine 5.9, Nanite and virtual shadow maps | 2.10 | 1.98 | 1.94 |
+| Unreal Engine 5.9, its own detail levels and shadow cascades | 1.57 | 1.41 | 1.50 |
+| **Scan** | | | |
+| RaySynapse before this work | 10.73 | 8.89 | 8.67 |
+| RaySynapse now | 4.50 | 4.48 | 3.66 |
+| Unreal Engine 5.9, Nanite and virtual shadow maps | 2.19 | 2.07 | 2.01 |
+
+Unreal could not be timed with its own detail levels on the scan. Its importer had not finished the second mesh after twelve minutes.
+
+A fast picture is only worth something if it is the same picture. So each renderer is also compared with its own picture at full detail. The number is the share of blocks of 8 × 8 pixels that differ by more than 2 of 255, over three pictures of each path.
+
+| | Street | Roofs | Close |
+|---|---:|---:|---:|
+| **Town** | | | |
+| RaySynapse now, one pixel | 0.02–0.03% | 0.12–0.22% | 0.00–0.09% |
+| Unreal, Nanite | 0.00–0.04% | 0.00–0.04% | 0.00–0.04% |
+| Unreal, its own detail levels | 0.11–0.18% | 4.90–5.18% | 0.03–0.19% |
+| **Scan** | | | |
+| RaySynapse now, one pixel | 0.31–0.57% | 0.21–0.47% | 0.07–0.32% |
+| Unreal, Nanite | 0.03–0.11% | 0.09–0.11% | 0.00–0.17% |
+
+**What it says.** With ordinary models the graphics card is close to Nanite. With scanned models Nanite takes half our time. Unreal's own detail levels are the fastest on the town and change the view over the roofs visibly, so they are not the bar. The bar is Nanite, in time and in picture.
+
+## Where the time can go
+
+The study draws the town in software and counts what each step leaves for the camera to draw. Millions of triangles at half a pixel:
+
+| | Town: street | roofs | close | Scan: street | roofs | close |
+|---|---:|---:|---:|---:|---:|---:|
+| In the view, every triangle | 52.6 | 65.0 | 35.8 | 1,052 | 1,301 | 717 |
+| One detail level for each object, as today | 20.3 | 22.8 | 15.1 | 65.8 | 64.6 | 51.1 |
+| Leave out objects that are hidden | 4.0 | 18.5 | 0.9 | 18.5 | 52.8 | 7.0 |
+| Leave out clusters of 128 triangles that are hidden | 1.6 | 6.5 | 0.1 | 5.0 | 13.8 | 0.6 |
+
+- **Skip what is hidden.** It takes away three quarters to nine tenths of what is left. No other step comes near.
+- **Test small pieces.** Over the roofs few objects are hidden as a whole, but most of their triangles are.
+- **Let every page of a shadow choose for itself.** It was half of the frame in the scan and is done.
+- **Choose the detail for each piece.** It matters where an object reaches from the camera into the distance.
+
+A cheaper triangle comes after that. A million triangles cost about 0.05 ms on this card.
+
+## Done means
+
+All of this holds from one build and one set of settings.
+
+### 1. The camera and the shadows skip what is hidden
+
+- On both backends an object behind a wall costs no triangles. A game does nothing for it.
+- The picture is the same, byte for byte, as without the test. That holds through a walk, a fast turn, a cut, a teleport and a door that opens.
+- A device that cannot do it draws as today and reports that.
+
+### 2. A game can switch on virtual geometry
+
+A game that wants scanned models asks for it once, with one setting. It is off by default.
+
+- The importer cuts a model into clusters of at most 128 triangles and joins and simplifies them step by step. Every cluster knows the error it makes.
+- The graphics card chooses the clusters for each view and each shadow page, by their own error and by what is hidden. One model can be fine near the camera and coarse at its far end. No crack opens between the two.
+- Where the card allows it, very small triangles are drawn in a compute shader and the rest through mesh shaders.
+- Clusters load from disk when a view needs them and leave when memory is short.
+- Without the setting, or on a device that cannot do it, the [detail levels](../lod.md) of the same file draw. The state says which technique drew and why.
+- Every opaque material works with it, with skin, paint, probes, fog and reflections.
+
+### 3. It is at least as good as what ships
+
+Unreal Engine 5.9 with Nanite is the shipped reference, on the same files and the same card.
+
+| On each of the three paths, in both sizes | Limit |
+|---|---|
+| Whole frame on the graphics card, Direct3D 12 | No more than Unreal's |
+| Share of changed blocks against full detail | No more than Unreal's |
+| Largest jump of a block between two frames that full detail does not make | No more than Unreal's |
+| Processor time for a frame of the town | Less than the detail levels take today, 2.7 ms |
+| Memory for travel through four times the budget of clusters | Stays inside the budget, with no hole and no wait above 33 ms |
+
+No shipped engine draws this scene in a browser on this computer. There the limit is our own renderer: less time than its detail levels take on every path, with the same picture as Direct3D 12 within 3 of 255.
+
+### 4. A small device gains too
+
+The town at Medium takes less time on a MacBook Air M5 with hidden objects skipped than without. A scene in which nothing is hidden loses no more than 0.3 ms there.
+
+### 5. Others can check it
+
+- The scene, the scripts for every engine and the measuring player are public.
+- Each part has a guide with cost, limits and errors, a row in the feature matrix and tests with a control that fails.
+- An independent review of real footage beside Unreal finds nothing a player would notice. The owner has the last word.
+
+## Order of work
+
+Each stage lands on `main` by itself, with its fallback, tests and guide. The largest saving comes first.
+
+| Stage | Delivers | State |
+|---|---|---|
+| 1 | Shadow pages that choose their own detail | [Done](../progress.md#let-every-shadow-page-choose-its-detail) on 24 December 2026 |
+| 2 | Clusters from the importer | Started |
+| 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | |
+| 4 | Hidden objects skipped for every scene, without clusters | |
+| 5 | Mesh shaders and small triangles in compute, on cards that allow it | |
+| 6 | Clusters that stream from disk | |
+
+## How it is built
+
+- **Groups are the unit.** The importer joins about 16 neighbouring clusters into a group, simplifies the group with its border held in place and cuts the result into new clusters. So a group is drawn fine or coarse as a whole and its border always fits. A group lies in one page of the file, which is also what streaming loads.
+- **A tree finds them.** The groups of a model hang in a tree with 32 branches at each step. The graphics card walks it one step for each dispatch, for the camera and all shadow pages at once. It visits only what is in the view and fine enough to matter.
+- **One formula for the error.** The test measures the error as the detail levels do, at the nearest point of a sphere. The sphere of a coarser group encloses those of the finer ones, so both sides of a border always decide alike.
+- **One list, one draw for each material.** A compute pass writes the corners of the chosen triangles into one index buffer. The vertex shader reads the vertex from a buffer. The processor then encodes as many draws as there are materials, however many objects there are. That matters most in a browser, where every indirect draw has a cost of its own.
+- **The programs that draw stay the same.** Only the first step of the vertex shader differs. So every opaque material works, and both backends share one design. Mesh shaders later read the same list of clusters.
+- **Two rounds.** The first draws the depth of what last frame's depth does not hide. The second tests the rest against the depth of the first. Then the colour is drawn once for each pixel. Nothing that comes into view is missing for a frame.
+- **A full list never leaves a hole.** If the triangles do not fit, the card walks the tree again with twice the error, in the same frame. That pass has no work otherwise.
+- **Small vertices.** A cluster stores its own vertices in 28 bytes each instead of 64. All clusters of a model use one grid for positions, so shared corners stay exactly shared.

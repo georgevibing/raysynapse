@@ -130,6 +130,11 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::uint32_t indexCount`
 - `float error`
 
+### `engine::render::MeshLevel` — The same after loading: triangles in Scene::indices.
+- `std::uint32_t firstIndex`
+- `std::uint32_t indexCount`
+- `float error`
+
 ### `engine::render::Texture`
 - `std::string name`
 - `std::uint32_t width`

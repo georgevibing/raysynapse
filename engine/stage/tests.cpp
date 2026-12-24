@@ -1500,6 +1500,8 @@ void distant() {
         return mesh;
     };
     stage::Stage stage;
+    check(stage.detail() == 1, "One pixel by default");
+    stage.detail(.5f);
     const auto plank = stage.load(model(), "plank");
     const auto bytes = (strip(1, 1, 0, 0).indices.size() + 6) * sizeof(std::uint32_t);
     check(stage.stats().indexBytes == bytes, "Simpler versions count as indices");
@@ -1531,6 +1533,16 @@ void distant() {
         check(stage.scene().draws[i].firstIndex == scene[i].firstIndex &&
                   stage.scene().draws[i].indexCount == scene[i].indexCount,
               "The scene keeps every triangle, for bounce light and rays");
+    // A shadow page picks for itself, so it gets every version and the limit.
+    const auto offered = [&](unsigned id) {
+        render::DrawStyle style{};
+        stage.policy().configure(id, stage.scene().materials[scene[id].material], style);
+        return style;
+    };
+    const auto style = offered(idAt(-3));
+    check(style.levels.size() == 2 && style.levels[0].firstIndex + style.levelShift == fine &&
+              style.levels[1].indexCount == 3 && style.levels[1].error == .1f && style.levelError == .5f,
+          "Shadow pages get the versions and the limit");
     camera.eye.z = -2.9f;
     packet = &frame();
     check(first(-3) == whole, "Close by, a copy draws all its triangles at once");
@@ -1555,10 +1567,13 @@ void distant() {
             check(from != normal && indices[from] == indices[normal] && indices[from + 1] == indices[normal + 2] &&
                       indices[from + 2] == indices[normal + 1],
                   "The mirrored version winds the other way");
+            const auto turned = offered(id);
+            check(turned.levels[1].firstIndex + turned.levelShift == from, "Its shadow finds the same triangles");
         }
     stage.detail(0);
     check(second.prepare({camera, 100, 100}, {}, stage.policy()).ranges.empty() && stage.stats().simplified == 0,
           "Zero draws every triangle");
+    check(offered(idAt(-3)).levels.empty(), "In shadows too");
     stage.detail(.5f);
     bool refused = false;
     try {

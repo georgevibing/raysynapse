@@ -6,11 +6,12 @@ Near objects keep every triangle and far ones draw a simpler version that looks 
 
 ### Models on a stage
 
-There is nothing to turn on. The importer adds up to six simpler versions to a static model, each with at most half the triangles of the one before. The stage draws the simplest one that moves the surface by at most half a pixel. The camera and the shadows use the same version. Import a model again if an older version of RaySynapse made its file.
+There is nothing to turn on. The importer adds up to six simpler versions to a static model, each with at most half the triangles of the one before. The stage draws the simplest one that moves the surface by at most one pixel. Shadows pick their own version, one that moves the shadow by at most one of its texels. Import a model again if an older version of RaySynapse made its file.
 
 ```cpp
-stage.detail(1);  // Allow one pixel. Fewer triangles for a slower device.
-stage.detail(0);  // Always draw every triangle.
+stage.detail(2);    // Allow two pixels. Fewer triangles for a slower device.
+stage.detail(.5f);  // Half a pixel, for still pictures.
+stage.detail(0);    // Always draw every triangle.
 ```
 
 `stage.stats().simplified` counts the parts the last frame drew with fewer triangles.
@@ -124,7 +125,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 - **Meshes under 128 triangles** and blended surfaces have no simpler version from the importer.
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
 - **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. So do scans whose faces were never joined. Join them in your modelling tool first. Pole fans and points where several seams meet also stay fixed.
-- **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. Shadows use the level chosen by the camera.
+- **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. On a stage the default of one pixel hides the change and two pixels can show it.
 - **Cutout textures have no coverage test.** Compare foliage and fences before using a coarse level.
 - **Skinned meshes are measured in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.
 - **Projection decides.** An orthographic projection selects by scale and ignores distance. If the bounding sphere crosses the eye plane, the finest allowed level is used.
@@ -133,7 +134,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 ## When it fails
 
 - **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again.
-- **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.25.
+- **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.5.
 - **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
 - **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.
 

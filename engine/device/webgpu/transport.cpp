@@ -1246,12 +1246,12 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             pass.SetBindGroup(0, pageGroups[size_t(&page - packet.changes.data())]);
             detail::splitShaders(casting, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
                 if (shader >= 0)
-                    draw(pass, ids, hosts[size_t(shader)].caster);
+                    draw(pass, ids, hosts[size_t(shader)].caster, nullptr, nullptr, false, page.ranges);
                 else
                     detail::drawOpaque(
                         ids, packet.instances, casters, std::optional<Sides>{},
-                        [&](auto run, const Sides& states) { draw(pass, run, states); }, nullptr,
-                        &solidCasters);
+                        [&](auto run, const Sides& states) { draw(pass, run, states, nullptr, nullptr, false, page.ranges); },
+                        nullptr, &solidCasters);
             });
             pass.End();
         };

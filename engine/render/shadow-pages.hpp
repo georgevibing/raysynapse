@@ -1,4 +1,5 @@
 #pragma once
+#include "error-scale.hpp"
 #include "lights.hpp"
 #include "visibility.hpp"
 #include <cstring>
@@ -146,9 +147,14 @@ struct State {
     bool dynamic = false;
     uint64_t revision{}; // Bump when replacing geometry, alpha texels or any map a host shader cuts with.
     // DrawStyle::firstIndex and indexCount. A caster that draws other triangles redraws its shadow.
+    // Ignored with `levels`.
     uint32_t firstIndex = 0, indexCount = 0;
     // DrawStyle::moves. A dynamic draw counts as moving without it. Read by a Set that keeps still depth.
     bool moves = false;
+    // DrawStyle::levels, levelShift and levelError. Each page picks its own version.
+    std::span<const MeshLevel> levels{};
+    uint32_t levelShift = 0;
+    float levelError = 0;
 };
 
 struct Stats {
@@ -179,6 +185,9 @@ struct Update {
     std::vector<unsigned> draws; // With Still::none and Still::draw. Clear depth to zero, even when empty.
     Still still = Still::none;   // Only a Set(true) asks for more.
     std::vector<unsigned> movers{};
+    // The triangles of this page's draws, by draw ID. Only the entries of `draws` and `movers` are set.
+    // Empty when no caster of the scene has State::levels. Valid until the next build or reset.
+    std::span<const Draw> ranges{};
     [[nodiscard]] bool clears() const { return still == Still::none || still == Still::draw; }
     [[nodiscard]] bool saves() const { return still == Still::draw || still == Still::save; }
 };
@@ -243,13 +252,37 @@ struct Stamp {
     glm::vec4 parameters, base, emissive, surface, detail;
     int normal, orm;
     uint32_t chosenIndex, chosenCount;
+    const MeshLevel* levels;
+    uint32_t levelCount, levelShift;
+    float levelError;
     bool operator==(const Stamp&) const = default;
 };
 struct Object {
     Stamp stamp;
     Bounds bounds;
     bool receiver, caster, dynamic, moves;
+    float stretch; // Of its world transform. Zero without levels.
 };
+// The simplest version whose error stays below the caster's limit in texels of this page. It depends on
+// the page and the caster alone, so a page that both leave as they are never has to draw again.
+inline Draw version(Draw draw, const Object& object, const ErrorScale& texels) {
+    const auto& stamp = object.stamp;
+    if (!stamp.levelCount) {
+        if (stamp.chosenCount)
+            draw.firstIndex = stamp.chosenIndex, draw.indexCount = stamp.chosenCount;
+        return draw;
+    }
+    const auto& box = object.bounds;
+    const double unit = object.stretch * texels.pixels(glm::dvec3(box.center), glm::length(glm::dvec3(box.half)));
+    for (uint32_t i = 0; i < stamp.levelCount; ++i) {
+        const auto& level = stamp.levels[i];
+        if (level.error > 0 && !(level.error * unit <= stamp.levelError))
+            break;
+        draw.firstIndex = level.firstIndex + stamp.levelShift;
+        draw.indexCount = level.indexCount;
+    }
+    return draw;
+}
 // Old and new bounds are separate. A moved or removed caster cannot be
 // lost by testing only its latest position against a persistent shadow.
 // An animated draw reaches every page, except a fitted sun cascade and the pages of a Set that keeps
@@ -347,6 +380,7 @@ struct Slot {
         second,
     } still = Layer::nowhere;
     bool stale = false; // Something moved in it while no view asked for the page.
+    std::vector<Draw> ranges{}; // See Update::ranges.
 
     [[nodiscard]] bool holds(uint32_t id) const {
         return drawn.empty() || (id / 64 < drawn.size() && (drawn[id / 64] >> (id % 64) & 1));
@@ -375,6 +409,7 @@ class Set {
     uint32_t size{};
     const Scene* owner{};
     bool apart = false;
+    bool detailed = false; // Some caster has State::levels.
 
     void gather(const Scene& scene, std::span<const Instance> instances, std::span<const State> states,
                 const FrameView& view);
@@ -508,16 +543,19 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
     const Frustum camera(view.viewProjection);
     const bool fresh = objects.empty();
     edits.clear();
+    detailed = false;
     objects.resize(count);
     for (size_t i = 0; i < count; ++i) {
         const auto& d = scene.draws[i];
         const auto& inst = instances[i];
         const auto& state = states[i];
         if (d.material >= scene.materials.size() || !(state.padding >= 0 && std::isfinite(state.padding)) ||
+            !(state.levelError >= 0) ||
             !std::isfinite(inst.base.a) || !std::isfinite(inst.surface.w) || !detail::finite(inst.world) ||
             (scene.materials[d.material].shader >= 0 && !detail::finite(inst.inverseTranspose[3])) ||
             !glm::all(glm::lessThanEqual(d.minimum, d.maximum)))
             throw std::invalid_argument("Invalid shadow geometry or material");
+        const bool levelled = !state.levels.empty();
         const auto& m = scene.materials[d.material];
         auto box = worldBounds(d.minimum, d.maximum, inst.world);
         box.half += state.padding;
@@ -530,9 +568,21 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                                   d.indexCount, m.albedo,    m.doubleSided,  state.revision,
                                   m.shader,     host(inst.inverseTranspose[3]), host(inst.base),
                                   host(inst.emissive), host(inst.surface), host(inst.detail),
-                                  m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0, state.firstIndex,
-                                  state.indexCount};
+                                  m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0,
+                                  levelled ? 0 : state.firstIndex, levelled ? 0 : state.indexCount,
+                                  levelled ? state.levels.data() : nullptr,
+                                  levelled ? uint32_t(state.levels.size()) : 0, levelled ? state.levelShift : 0,
+                                  levelled ? state.levelError : 0};
         auto& object = objects[i];
+        const bool same = !fresh && stamp == object.stamp;
+        if (levelled && !same)
+            for (const auto& level : state.levels) {
+                const uint32_t first = level.firstIndex + state.levelShift; // Wraps for a negative shift.
+                if (!(level.error >= 0) || !level.indexCount || level.indexCount % 3 ||
+                    first > scene.indices.size() || level.indexCount > scene.indices.size() - first)
+                    throw std::invalid_argument("DrawStyle::levels lie outside the scene");
+            }
+        detailed |= levelled;
         const bool moves = apart && (state.moves || dynamic);
         const bool receiver = state.visible && (dynamic || camera.intersects(box));
         const bool caster = state.visible && state.castsShadow;
@@ -540,8 +590,7 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
             const bool resized = box.center != object.bounds.center || box.half != object.bounds.half ||
                                  dynamic != object.dynamic;
             const bool updateReceiver = resized || object.receiver != receiver;
-            const bool updateCaster = resized || dynamic || object.caster != caster || stamp != object.stamp ||
-                                      object.moves != moves;
+            const bool updateCaster = resized || dynamic || object.caster != caster || !same || object.moves != moves;
             if ((updateReceiver && object.receiver) || (updateCaster && object.caster))
                 edits.push_back({object.bounds, uint32_t(i), object.dynamic, updateReceiver && object.receiver,
                                  updateCaster && object.caster, false, object.moves});
@@ -549,7 +598,13 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                 edits.push_back({box, uint32_t(i), dynamic, updateReceiver && receiver, updateCaster && caster, true,
                                  moves});
         }
-        object = {stamp, box, receiver, caster, dynamic, moves};
+        if (!same)
+            object.stamp = stamp, object.stretch = levelled ? float(ErrorScale::stretch(inst.world)) : 0;
+        object.bounds = box;
+        object.receiver = receiver;
+        object.caster = caster;
+        object.dynamic = dynamic;
+        object.moves = moves;
     }
 }
 
@@ -837,6 +892,9 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         else if (!slot.drawn.empty())
             slot.drawn.resize(objects.size() / 64 + 1, 0);
         bool movers = false;
+        if (detailed)
+            slot.ranges.resize(objects.size());
+        const ErrorScale texels(page.matrix, glm::vec2(float(size)));
         for (unsigned id = 0; id < objects.size(); ++id) {
             const auto& object = objects[id];
             if (!still && !object.moves)
@@ -853,6 +911,8 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
                 slot.drawn[id / 64] |= uint64_t(1) << (id % 64);
             }
             movers |= object.moves;
+            if (detailed)
+                slot.ranges[id] = detail::version(owner->draws[id], object, texels);
             (split && object.moves ? update.movers : update.draws).push_back(id);
         }
         if (!split)
@@ -864,6 +924,8 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
             slot.still = Layer::second;
             ++info.kept;
         }
+        if (detailed)
+            update.ranges = slot.ranges;
         info.draws += uint32_t(update.draws.size() + update.movers.size());
     }
     info.bytes = uint32_t(table.size() * 4);

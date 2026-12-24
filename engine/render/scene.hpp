@@ -41,6 +41,11 @@ struct DrawLevel {
     std::uint32_t draw, firstIndex, indexCount; // firstIndex addresses Scene::levelIndices.
     float error;
 };
+// The same after loading: triangles in Scene::indices.
+struct MeshLevel {
+    std::uint32_t firstIndex, indexCount;
+    float error;
+};
 struct Texture {
     std::string name;
     std::uint32_t width, height, levels;

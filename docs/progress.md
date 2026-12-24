@@ -2,6 +2,38 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Let every shadow page choose its detail
+
+24 December 2026 · [Detail levels](lod.md) on a stage, on by default · D3D12 on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
+
+**Outcome.** Detailed models cost less than half in shadows. A walk through a town of 81 million triangles takes 2.4 ms a frame on the graphics card instead of 3.4. The same town from scanned models, 1.6 billion triangles, takes 4.5 ms instead of 10.7.
+
+**Cause.** Every page of the sun map drew the version that the camera had picked. A house beside the camera has all its triangles there. A page of a far cascade covers 80 m with 1,024 texels, so that house got thousands of triangles for a few texels. The camera also allowed only half a pixel of error, which costs a third more triangles than one pixel.
+
+**What changed.**
+
+- [Each page picks the version of each caster](engineering/how-it-works.md#level-of-detail) by the size of its own texels. A camera that switches a version no longer redraws a shadow.
+- `Stage::detail` allows one pixel by default, before half a pixel.
+
+Median on the graphics card, ms:
+
+| | Shadows before | now | Whole frame before | now |
+|---|---:|---:|---:|---:|
+| Town, street | 1.10 | 0.46 | 3.40 | 2.39 |
+| Town, roofs | 0.99 | 0.43 | 3.74 | 2.72 |
+| Town, close | 0.92 | 0.24 | 2.75 | 1.90 |
+| Scan, street | 5.66 | 1.06 | 10.73 | 4.50 |
+| Scan, roofs | 3.83 | 0.98 | 8.89 | 4.48 |
+| Scan, close | 4.54 | 0.60 | 8.67 | 3.66 |
+
+The processor takes 2.3 to 2.8 ms for a frame, as before. The first version took 0.4 ms more, because it compared the state of every caster twice.
+
+**The picture.** Against full detail, 0.00 to 0.22% of the blocks of 8 × 8 pixels in the town differ by more than 2 of 255, and 0.07 to 0.57% in the scan. In films of 60 frames of each path, at most 0.014% of the blocks jump by more than 4 of 255 from one frame to the next because a version changed. At two pixels it was 1.08%, with shadows that visibly moved. That is why the default stops at one.
+
+**What did not help.** More than six versions for each mesh save less than 2% of the triangles at these limits. Six other ways to weigh normals and texture coordinates in the error gave the same picture for the same number of triangles.
+
+**Next.** Most of what is left in the camera pass is hidden behind houses. [The plan](engineering/dense-scenes.md#where-the-time-can-go) has the order.
+
 ## Light one character, and find them behind a wall
 
 24 December 2026 · `lights::Light::layers`, `Effects::outlines` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540
@@ -241,7 +273,6 @@ Chromium gives the same numbers. On both backends every older frame of `--tempor
 **Tried first.** The new bands for lamps as well: the ceiling beside the lamp and the side of the tall box missed their limits, because a probe half a metre away sees a near lamp at another angle than the surface does. A term for the fifth band did not help. All second-order terms, nine numbers for each colour, were no closer to the exact light than this one number for all.
 
 **Limits.** Light from two opposite sides, as between two windows, has no main direction and stays less exact, 21% off in the test. Some closed rooms are a little further off than before, because the old curve hid part of another error there.
-
 
 ## Draw only what reflects a second time
 

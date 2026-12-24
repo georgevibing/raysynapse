@@ -1,4 +1,4 @@
-# Clear coat, skin, eyes and hair beside Cycles and Unreal
+# Beside Cycles and Unreal
 
 ## Clear coat
 
@@ -82,3 +82,18 @@ node motion-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/motion unreal-co
 ```
 
 `ours` is the starter's High level. `unreal` uses its virtual shadow maps and `unreal-cascades` its older ones. The smaller number of the two is the limit. A set takes 2,040 pictures at 1920 × 1080 and about 0.6 GB.
+
+## Dense scenes
+
+A stone town of 6,303 objects made of eight meshes, in two sizes. `town` has 81 million triangles and `scan` has twenty times as many in the same places. Three camera paths of 120 frames go down a street, over the roofs and along a wall. [The plan](../../../docs/engineering/dense-scenes.md) has the results and the limits.
+
+```sh
+node dense-scene.mjs out/town                                            # meshes, scene.json and scene.txt
+node dense-scene.mjs out/scan scan                                       # the same places, finer meshes
+kit-check out/town --dense-scene                                         # ours-*.png, and full-*.png with every triangle
+kit-check out/town --dense-cost                                          # times. Needs -DKIT_CHECK_COST=ON
+node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town      # Nanite, unreal-*.png and its times
+node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-lods
+```
+
+`unreal` has the settings of a new project, with Nanite and virtual shadow maps. `unreal-lods` has neither and uses detail levels that Unreal makes, with sun cascades. Add `-full` to either name for the same pictures with every triangle. Nothing else may use the graphics card while times are taken. Unreal's importer needs more than twelve minutes for one mesh of the scan without Nanite, so that pair is not part of the results. Nothing of Unreal is stored here.

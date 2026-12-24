@@ -1,0 +1,41 @@
+// Draw and time the dense comparison with an installed Unreal Engine 5.9:
+//   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-lods | unreal-full | unreal-lods-full]
+// `unreal` has the settings of a new project: Nanite and virtual shadow maps. `unreal-lods` has neither, and
+// switches detail levels that Unreal makes, with sun cascades. Both leave out what ours leaves out: bounce
+// light, reflections and ambient occlusion. The -full runs keep every triangle, to show what the levels change.
+// Writes <name>-<shot>-<frame>.png and the profile into <name>.log.
+// A folder that holds <name>-done.f32 already is only read again.
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { draw } from './unreal.mjs';
+
+const [, , engine, folder, name = 'unreal'] = process.argv, nanite = !name.includes('lods'), full = name.endsWith('full');
+if (!existsSync(join(resolve(folder), `${name}-done.f32`))) draw(engine, folder, {
+  script: 'dense-unreal.py', name, shots: ['done'], options: { nanite, full }, frames: 60,
+  settings: ['r.AntiAliasingMethod=4', `r.Nanite.ProjectEnabled=${nanite}`, ...(full ? ['r.Nanite.MaxPixelsPerEdge=0.05'] : []), `r.Shadow.Virtual.Enable=${nanite ? 1 : 0}`, 'r.Substrate=True'],
+});
+
+// Every sample profiles a few pictures. A row of the profile ends with the time of the pass with all it holds,
+// and its name, where three spaces are one level. The passes stand below "Scene" on the graphics queue.
+const log = readFileSync(join(resolve(folder), `${name}.log`), 'utf8').split(/\r?\n/), shots = {};
+let shot = '', level = 0, queue = false, picture = null;
+for (const line of log) {
+  const sample = /DENSE sample (\w+)/.exec(line);
+  if (sample) { shot = sample[1]; shots[shot] ??= []; queue = false; continue; }
+  if (line.includes('Graphics Pipe') || line.includes('Compute Pipe')) queue = false;
+  const row = /([\d.]+) ms ┃([^┃│]*)┃?\s*$/u.exec(line);
+  if (!shot || !row) continue;
+  const label = row[2].trim(), at = (row[2].length - row[2].trimStart().length - 1) / 3, time = Number(row[1]);
+  if (label === '<root>') queue = false;
+  if (label === 'WorldTick') queue = true; // Only the graphics queue has it.
+  if (label === 'SceneRender' && queue) shots[shot].push(picture = { all: time, shadows: 0, scene: 0, resolve: 0 });
+  if (label === 'Scene') level = at + 1;
+  else if (picture && queue && at === level)
+    picture[/Shadow/.test(label) ? 'shadows' : label === 'PostProcessing' ? 'resolve' : 'scene'] += time;
+}
+console.log(`${name}, graphics card, median and highest of the pictures, ms: shadows, scene, resolve, all`);
+for (const [which, pictures] of Object.entries(shots)) {
+  if (pictures.length < 12) throw Error(`Only ${pictures.length} profiles of ${which} in ${name}.log.`);
+  const at = (key) => { const t = pictures.map((p) => p[key]).sort((a, b) => a - b); return `${t[t.length >> 1].toFixed(2)} ${t.at(-1).toFixed(2)}`; };
+  console.log(`  ${which.padEnd(7)}  ${['shadows', 'scene', 'resolve', 'all'].map(at).join('  ')}  (${pictures.length} pictures)`);
+}

@@ -2282,9 +2282,9 @@ struct Pipeline::Impl {
         geometry.bind(list);
         geometry.chosen = packet.ranges;
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
-                                  FrameStats::Pass* counts = nullptr) {
+                                  FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
             geometry.draw(list, maps, ids, DRAW, MATERIAL,
-                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts);
+                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts, ranges);
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
             drawWith(active, ids, pipelines, counts);
@@ -2391,7 +2391,8 @@ struct Pipeline::Impl {
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
                     detail::splitShaders(casting, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
-                        drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster);
+                        drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster, nullptr,
+                                 update.ranges);
                     });
                 };
                 for (const auto& update : packet.changes)

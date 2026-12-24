@@ -96,7 +96,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `render::Scene& scene() noexcept` — Create devices from this scene.
 - `const render::Scene& scene() const noexcept`
 - `Policy policy() const noexcept`
-- `void detail(float pixels)` — Far away, draw the simpler versions the importer made of a static model. The surface moves by at most `pixels` on screen, half a pixel by default. Zero always draws every triangle.
+- `void detail(float pixels)` — Far away, draw the simpler versions the importer made of a static model. The surface moves by at most `pixels` on screen, one by default. A shadow page picks its own version by the size of its texels, with the same number. Zero always draws every triangle.
 - `float detail() const noexcept`
 - `const render::Skinning* skinning() const noexcept` — With Skin::gpu, give this to Quality::skinning of every device that draws the scene. Null with Skin::cpu.
 - `const Budget& budget() const noexcept`
