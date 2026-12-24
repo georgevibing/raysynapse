@@ -92,11 +92,12 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `Sampling sampling = Sampling::single` — Single-frame, temporal TAA, or progressive sampling.
 - `bool gpuDriven = false` — Forward Device::render only; rejected by Pipeline.
 - `bool jitter = true` — Sub-pixel jitter when Sampling::temporal.
-- `bool cut = false` — Discontinuity in host state, e.g. a lighting change.
+- `bool cut = false` — This frame shows another place, or the host state jumped, e.g. a lighting change.
 - `unsigned period = 32` — Temporal sequence length in frames.
 - `float jitterScale = 1` — Fraction of a pixel, (0, 1]. Temporal sampling only.
 - `bool sobol = false` — Stratified 256-phase temporal sequence instead of Halton.
 - `unsigned movingPeriod = 0` — Optional Halton cycle at restart and in motion.
+- `std::uint64_t shot = 0` — The shot this frame belongs to, from camera::Director or a counter of your own. While it stays the same the renderer does not guess a cut from movement.
 
 ### `engine::render::Vertex`
 - `glm::vec3 position`

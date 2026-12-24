@@ -1,6 +1,6 @@
 # Frame a scene with a camera
 
-A [Perspective](../engine/render/camera.hpp) value is the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens.
+A [Perspective](../engine/render/camera.hpp) value is the view the renderer culls, sorts and jitters. The same value places HUD labels and casts pick rays, so the overlay, the cursor and the image agree. It has a perspective lens and a parallel (orthographic) lens. [Game cameras](game-cameras.md) follow, blend and cut on top of it.
 
 ## Use it
 
@@ -90,7 +90,7 @@ Temporal and progressive frames jitter the image by less than a pixel. Both lens
 
 A jump is movement that the frames before do not explain. `CutPolicy` says how far one frame may go beyond the pace of the last one: 0.25 world units, about 20 degrees and 0.02 radians of zoom, or 2% of a parallel height. A car at any speed keeps its history. A respawn one metre away does not.
 
-Set `ViewInput::cut` for one frame when you change cameras, teleport or respawn. The renderer guesses only the jumps you forget, and a guess does not move [automatic exposure](exposure.md) at once.
+Say when you change cameras, teleport or respawn. Give every shot a number in `ViewInput::shot`, and a new number cuts. [Game cameras](game-cameras.md) count for you. Or set `ViewInput::cut` for one frame. Without a number the renderer guesses the jumps you forget, and a guess does not move [automatic exposure](exposure.md) at once.
 
 Draw the camera where the frame shows it. A camera that moves only with a fixed physics step judders on a faster screen. Interpolate it between two steps.
 

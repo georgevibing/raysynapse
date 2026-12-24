@@ -205,18 +205,19 @@ inline void advance(FrameView& out, ViewPace& pace, const ViewInput& in, const V
     // A parallel lens ignores fovY. Its zoom is a fraction of the previous
     // height, compared only when both frames are parallel.
     const bool parallel = c.orthographic();
-    const bool jump = !fresh && jumped(pace, viewStep(in, last), cuts);
+    const bool cut = in.cut || (in.shot && in.shot != last.shot);
+    const bool jump = !fresh && jumped(pace, viewStep(in, last), cuts) && !in.shot;
     const bool lensMoved = parallel ? prev.orthoHeight != c.orthoHeight : prev.fovY != c.fovY;
     const bool reset =
-        fresh || in.cut || last.width != in.width || last.height != in.height ||
+        fresh || cut || last.width != in.width || last.height != in.height ||
         last.sampling != in.sampling || last.jitter != in.jitter || last.period != in.period ||
         last.jitterScale != in.jitterScale || last.sobol != in.sobol || last.movingPeriod != in.movingPeriod ||
         prev.aspect != c.aspect || prev.nearClip != c.nearClip || prev.farClip != c.farClip ||
         prev.orthographic() != parallel || jump ||
         (progressive && (out.eyeTime != glm::vec4(c.eye, in.time) || prev.forward != c.forward ||
                          prev.up != c.up || lensMoved));
-    if (in.cut || fresh)
-        pace = {.last = {.open = in.cut}};
+    if (cut || fresh)
+        pace = {.last = {.open = cut}};
     out.sampling = in.sampling;
     out.reset = reset;
     if (reset)
@@ -227,7 +228,7 @@ inline void advance(FrameView& out, ViewPace& pace, const ViewInput& in, const V
     // cut, cover the full footprint for one cycle before resuming the
     // shorter moving pattern. Re-entering it does not reset history.
     out.recovering = in.sampling == Sampling::temporal && in.jitter && in.sobol && in.movingPeriod &&
-                     (reset ? !fresh && in.cut : out.recovering && out.sample <= in.movingPeriod);
+                     (reset ? !fresh && cut : out.recovering && out.sample <= in.movingPeriod);
     const auto w = float(in.width), h = float(in.height);
     auto proj = c.projection();
     if (progressive || (in.sampling == Sampling::temporal && in.jitter)) {

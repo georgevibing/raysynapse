@@ -521,6 +521,18 @@ void checkFastCamera() {
     check(renderer.prepare(in).view.reset, "A declared cut restarts a view that stands still");
     in.cut = false;
     check(!renderer.prepare(in).view.reset, "The frame after a declared cut goes on");
+    // A shot number says the same without a flag that a skipped frame could lose. The renderer stops guessing.
+    in.shot = 7;
+    check(renderer.prepare(in).view.reset, "The first shot number is a cut");
+    in.camera.eye.x += 30;
+    check(!renderer.prepare(in).view.reset, "Nothing else is a cut within a shot");
+    in.shot = 9;
+    check(renderer.prepare(in).view.reset, "A new shot number is a cut");
+    check(!renderer.prepare(in).view.reset, "Once");
+    in.shot = 0;
+    check(!renderer.prepare(in).view.reset, "Giving up the numbers is no cut");
+    in.camera.eye.x += 30;
+    check(renderer.prepare(in).view.reset, "Without a number the renderer guesses again");
     // A cut to a camera on a fast car costs one frame, not two.
     in.cut = true;
     in.camera.eye.x = 500;

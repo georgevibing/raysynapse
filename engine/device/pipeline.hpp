@@ -1117,7 +1117,7 @@ class Pipeline final {
         unsigned age = 0; // Submitted since the last restart.
         bool stockMirror = false;
         glm::uvec2 size{};
-        std::uint64_t frames = 0;
+        std::uint64_t frames = 0, shot = 0;
         // The light list of the last draw. Views can take turns with setLights.
         std::vector<render::lights::Light> lights;
         render::lights::Options selection;
@@ -1171,6 +1171,7 @@ class Pipeline final {
              Policy&& policy, const render::Bend* bend, FrameStats::Totals* stats,
              FieldFrame field = {}) {
         field.validate(fieldProgram);
+        input.cut |= input.shot && input.shot != history.shot;
         if (!field.inputs.empty() && effects.measurement != Measurement::none)
             throw std::invalid_argument("Disable the field for photometric measurement");
         if ((!field.inputs.empty() || effects.resolve.enabled) &&
@@ -1451,6 +1452,7 @@ class Pipeline final {
         history.stockMirror = stockMirror;
         history.effects = effects;
         history.light = lighting;
+        history.shot = input.shot;
         history.exposureFresh = false;
         history.size = {w, h};
         ++history.frames;
