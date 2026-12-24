@@ -35,7 +35,7 @@
 | Start, stop, delay, fade, loop | At the exact sample, largest step no more than the sound itself makes |
 | 200 full volume sounds together | Peak at −1 dBFS, no sample above |
 | The same game at 15 to 375 frames a second | Same samples |
-| Windows, macOS, Linux and WebAssembly against one stored mix | Limit −80 dB. macOS −144 dB, WebAssembly −87 dB |
+| Windows, macOS, Linux and WebAssembly against one stored mix | Limit −80 dB, met on all four. macOS and WebAssembly −117 dB |
 | Loudness against the EBU Tech 3341 tones | Within 0.1 LU |
 | Thousands of damaged files | Refused or read, no crash, with address and undefined behaviour checks |
 | One sound replaced 3,000 times while the game runs | Nothing leaks |
