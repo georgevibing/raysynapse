@@ -22,7 +22,17 @@
 
 **In a new game.** The [starter](../examples/starter/README.md) with the five edits of [the guide](outlines.md#turn-it-on) shows its robot behind the lamp post in the yard.
 
-**Next check.** GPU times of both, and a look at them on an Apple GPU.
+**Cost on D3D12.** The scripted views of [Fires](../examples/fires/README.md) at 1920 × 1080 on High with the gas off, 241 frames each, in turns, twice.
+
+| View | Without | With |
+|---|---|---|
+| Five barrels outlined, four samples | 1.29 ms | 1.31 ms |
+| One object over most of the picture outlined, one or four samples | 0.85 and 0.91 ms | 0.97 ms |
+| Lamps that leave out a layer nothing is in | 1.29 ms | 1.29 ms |
+
+**Cost in the browser is open.** Other programs used the card, and the same view took between 1.8 and 4.5 ms from round to round. The quietest rounds had 1.8 ms without the five outlines and 2.1 ms with them.
+
+**Next check.** Browser times on a quiet card, and a look at both on an Apple GPU.
 
 ## Live fire and smoke on the stock pipeline
 

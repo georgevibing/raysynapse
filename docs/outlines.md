@@ -47,7 +47,7 @@ Several objects with the same number share one line around all of them, so a cha
 
 ## Cost
 
-You pay for the triangles of the outlined objects a second time, and for three short passes over the rectangle of the picture that holds them. Far away that is close to nothing. An object that fills the screen, or two at opposite corners, takes the whole screen. A wider line reads more pixels.
+You pay for the triangles of the outlined objects a second time, and for three short passes over the rectangle of the picture that holds them. Far away that is close to nothing. An object that fills the screen, or two at opposite corners, takes the whole screen, still about a tenth of a millisecond at 1920 × 1080 on a fast card. A wider line reads more pixels.
 
 The images are as large as that rectangle too: 22 bytes a pixel with four samples and 10 with one. A character 300 by 600 pixels takes about 6 MB. A frame without an outlined object in view skips all of it. [How it works](engineering/how-it-works.md#outlines-around-objects) describes the passes.
 
