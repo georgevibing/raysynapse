@@ -15,6 +15,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float engine::sound::curves::natural(float metres, float close, float reach)` — Half as loud at twice the distance.
 - `float engine::sound::curves::linear(float metres, float close, float reach)`
 - `float engine::sound::curves::flat(float metres, float close, float reach)` — Full volume up to `reach`.
+- `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Who is heard when too much plays at once.
 - `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
 - `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
 - `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — Speakers of this computer or this page.
@@ -61,6 +62,12 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float volume = 1` — On top of the volume that the game or the player chose.
 - `float treble = 24000` — Hertz. Higher tones are cut, as behind a wall or under water.
 
+### `engine::sound::Limit` — How many copies of a sound, or of all sounds in a group, may play at once.
+- `enum class Stop { quietest, oldest, none }` — What makes room for a new copy: the quietest, which may be the new one, or the one that began first. With `none` the new one does not start.
+- `std::uint32_t copies = 8`
+- `Stop stop = Stop::quietest`
+- `float apart = 0` — Seconds between two starts. What comes sooner is skipped. .03 keeps equal shots from adding up.
+
 ### `engine::sound::Play`
 - `float volume = 1`
 - `float pitch = 1` — Speed, from 1/16 to 8. 2 is an octave higher and half as long.
@@ -72,6 +79,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float from = 0` — Seconds into the file.
 - `bool paused = false` — Start with resume().
 - `Group group = groups::effects`
+- `Priority priority = Priority::automatic`
 - `std::optional<glm::vec3> at{}` — Place in the world, in metres. Empty: right at the player, as music and menus.
 - `glm::vec3 facing{0, 0, -1}` — Where the cone points to.
 - `Space space{}`
@@ -85,7 +93,8 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 
 ### `engine::sound::Config`
 - `float volume = 1` — Of everything. The same as volume(groups::all, ...).
-- `std::uint32_t voices = 256` — Copies that can play at once.
+- `std::uint32_t voices = 512` — Copies that can play at once. The least important one makes room for one more.
+- `std::uint32_t heard = 64` — The most that are mixed at once. The rest go on in silence and come back in time.
 - `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB.
 - `bool keepPlaying = false` — The mix fades out and waits when update() has not been called for a second: the page is hidden, the window is minimized or a debugger stopped the game.
 - `Headphones headphones = Headphones::automatic`
@@ -109,8 +118,10 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::string device`
 - `float latency = 0` — Seconds, from the mixer to the ear.
 - `std::uint32_t gaps = 0` — Times the speakers ran out of sound.
-- `std::uint32_t playing = 0` — Copies that play, and those that were mixed.
+- `std::uint32_t playing = 0` — Copies that play, and those of them that are mixed now.
 - `std::uint32_t heard = 0`
+- `std::uint32_t skipped = 0` — Calls of play() that a limit turned away, since the start.
+- `std::uint32_t replaced = 0` — Copies that stopped to make room, since the start.
 - `std::uint32_t sounds = 0` — Files.
 - `std::uint32_t loading = 0`
 - `std::uint32_t failed = 0`
@@ -161,6 +172,10 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `bool blend(std::string_view mix, float amount = 1, float seconds = .5f)` — 0 takes it out again.
 - `void level(Group group, float lufs)` — Play every file of a group as if it was recorded at this loudness, in LUFS.
 - `void measure()` — Start State::loudness again.
+- `void limit(std::string_view file, const Limit& limit)` — Limit the copies of one sound, limit("step", {.copies = 4}), or of a whole group.
+- `void limit(Sound sound, const Limit& limit)`
+- `void limit(Group group, const Limit& limit)`
+- `void priority(Group group, Priority priority)` — Of what starts in it from now on.
 - `void listen(const Listener& listener)` — Where the player hears from. Call it every frame, before update().
 - `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
 - `void headphones(Headphones choice)` — For the settings of the game.

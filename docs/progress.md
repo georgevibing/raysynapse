@@ -68,6 +68,32 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Play many sounds at once
+
+25 December 2026 · [Play many sounds at once](sound-voices.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#many-sounds)
+
+**Outcome.** A game may start 512 sounds without care. The 64 that matter most are heard. Limits for a sound or a group keep crowds clear.
+
+**Tested without a sound card.**
+
+| Check | Result |
+|---|---|
+| A sound leaves its reach for 1.7 s, with a changing pitch | Silent, not mixed, and the same samples as one that stayed |
+| 8 mixed out of 42 | The quiet speech and the loudest effects. No click |
+| A loud sound of low priority | Waits until there is room |
+| Limits: quietest, oldest, none, time between starts, groups in groups | As described |
+| macOS and WebAssembly against the stored mix | −144 dB, unchanged by this step |
+
+**Cost.** One thread, 21.3 ms of sound, in cycles at 4 GHz:
+
+| Sounds | Mixed | Speakers | Headphones, changed pitch and air |
+|---|---|---:|---:|
+| 64 | 64 | 0.07 ms | 0.43 ms |
+| 512 | 64 | 0.12 ms | 0.52 ms |
+| 512 | None | 0.06 ms | |
+
+The limit set before was 0.1 ms for 512 silent sounds.
+
 ## Mix music, speech and effects
 
 25 December 2026 · [Mix music, speech and effects](sound-mix.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#mixing)
