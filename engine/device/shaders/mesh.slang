@@ -218,7 +218,8 @@ float3 matteNormal(Surface s) {
     // The iris of an eye lies flat behind the cornea.
     [branch] if(s.lobe.iris>0)
         return unit(lerp(s.n,s.lobe.eyeX*s.lobe.relief.x+s.lobe.eyeY*s.lobe.relief.y+s.lobe.eyeZ*s.lobe.relief.z,s.lobe.iris));
-    return s.n;
+    // Light reaches hair from outside, also where the inner side of a lock shows past the outline of a head.
+    return s.n*s.lobe.outer;
 }
 #else
 #define matteNormal(s) (s).n // A function would copy the surface, and stock programs keep their bytes.
@@ -402,6 +403,7 @@ void hairSurface(inout Surface s,Instance a,float2 du,float2 dv,float3 dx,float3
         bool shows=(dot(card,view)<0)==(dot(card,normal)<0);
         if(shows!=front) s.n=-s.n;
         front=shows;
+        s.lobe.outer=front ? 1. : -1.;
         float3 n=unit(normal), t=unit(tangent.xyz-n*dot(n,tangent.xyz));
         // The side of the texture's v, from the triangle itself, as for an eye.
         float handed=(dot(cross(dx,dy),n)<0)!=(du.x*dv.y-du.y*dv.x<0) ? -1. : 1.;
@@ -410,14 +412,15 @@ void hairSurface(inout Surface s,Instance a,float2 du,float2 dv,float3 dx,float3
         strand=unit(strand-s.n*dot(strand,s.n));
         // How far the normal turns over a metre along the strand and beside it.
         float3 beside=cross(s.n,strand);
-        float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy), reach=s.lobe.hair*(front?1.:-1.)/max(xx*yy-xy*xy,1e-20);
+        float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy), reach=s.lobe.hair*s.lobe.outer/max(xx*yy-xy*xy,1e-20);
         float2 a1=float2(dot(strand,dx),dot(strand,dy)), a2=float2(dot(beside,dx),dot(beside,dy));
         float3 turned=(bx*(yy*a1.x-xy*a1.y)+by*(xx*a1.y-xy*a1.x))*reach;
         float3 rolled=(bx*(yy*a2.x-xy*a2.y)+by*(xx*a2.y-xy*a2.x))*reach;
         s.lobe.turn=clamp(dot(turned,strand),-.5,.5);
-        // In the direction of the view. Seen from straight above there is none, and the mean stands in.
+        // In the direction of the view, as for the outer side, so that nothing changes at the outline.
+        // Seen from straight above there is none, and the mean stands in.
         float2 way=float2(dot(view,strand),dot(view,beside));
-        s.lobe.bend=clamp((dot(turned*way.x+rolled*way.y,strand*way.x+beside*way.y)+.025*(dot(turned,strand)+dot(rolled,beside)))
+        s.lobe.bend=clamp(s.lobe.outer*(dot(turned*way.x+rolled*way.y,strand*way.x+beside*way.y)+.025*(dot(turned,strand)+dot(rolled,beside)))
                           /(dot(way,way)+.05),0.,.5);
         s.lobe.strand=strand;
         s.lobe.hairColour=s.base.rgb;

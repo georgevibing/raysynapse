@@ -546,7 +546,7 @@ Guide: [Hair and fur](../hair.md). Results: [Hair that lets light through](../pr
 
 **Round an outline.** Where a head turns away, the way through the hair is short and even black hair lets light past. On a flat bed of hair it does not, however flat the view. The shader measures how fast the surface turns in the direction of the view, over the same `hair` metres, and lets that decide how much of the light behind comes through. This holds for the sun and for even light. The numbers come from bodies between 4 and 90 units of hair in radius, and from a flat bed, traced strand by strand.
 
-**Which side of a card shows.** Hair cards often have normals bent to follow the head, and many are wound against them. The plane of the triangle says which side the viewer sees and the normal says which side is out, so the winding does not matter.
+**Which side of a card shows.** Hair cards often have normals bent to follow the head, and many are wound against them. The plane of the triangle says which side the viewer sees and the normal says which side is out, so the winding does not matter. Past the outline of a head one sees the inner side of the cards behind it. Light still reaches them from outside, so the sky, probes and bounced light are taken from the outward side on both sides of a card. A lamp without shadow pages guesses its depth from that side too.
 
 **Where the values go.** Hair uses the places of the sheen, the tint of the reflection and the thickness in the lobe values, as an eye does. It needs no new binding and no other program. Without lobes the same material draws the stock brush across the strands.
 

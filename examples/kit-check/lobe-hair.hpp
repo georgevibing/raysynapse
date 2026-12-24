@@ -21,6 +21,9 @@
 //   hair-off        a pipeline without lobes: hair is a brushed surface
 //   hair-brushed    the same brushed surface, set by hand
 //   hair-disabled   Effects::disableLobes
+//   hair-outline, hair-outline-lamp   three cards seen almost edge-on, below a bright sky and below a lamp:
+//       the first shows its outer side, the second its inner side, as hair past the outline of a head does,
+//       and the third is the second with its normals turned over, so that its outer side looks down
 // Included by main.cpp.
 #pragma once
 #include "lobe-eye.hpp"
@@ -42,6 +45,7 @@ enum HairFlag : unsigned {
     hairOff = 1024,
     hairBrushed = 2048,
     hairDisabled = 4096,
+    hairOutline = 8192,
 };
 struct HairStep {
     const char* name;
@@ -64,6 +68,8 @@ constexpr std::array hairSteps{
     HairStep{"hair-off", hairOff},
     HairStep{"hair-brushed", hairOff | hairBrushed},
     HairStep{"hair-disabled", hairDisabled},
+    HairStep{"hair-outline", hairOutline},
+    HairStep{"hair-outline-lamp", hairOutline | hairLamp},
 };
 struct HairBall {
     const char* name;
@@ -92,7 +98,8 @@ struct HairCheck {
     bool debug = false;
     render::Scene scene;
     std::unique_ptr<gpu::Pipeline> pipeline;
-    std::unique_ptr<materials::Environment> room;
+    std::unique_ptr<materials::Environment> room, dusk; // One colour, and a bright sky over dark ground.
+    render::Scene edges;
     int normalMap = -1, wayMap = -1, ormMap = -1;
     float side = 1; // Tangent sign of the mesh.
 
@@ -182,9 +189,57 @@ struct HairCheck {
                 .sampling = render::Sampling::single, .jitter = false};
     }
     void release() { pipeline.reset(); }
+    void drawOutline(bool lamp) {
+        constexpr float slant = .105f;
+        render::MeshBuilder b;
+        for (int i = 0; i < 3; ++i) {
+            const glm::vec3 at(0, .36f - .36f * float(i), 0), toEye = glm::normalize(camera - at);
+            const auto up = glm::normalize(glm::vec3(0, 1, 0) - toEye * toEye.y);
+            const auto out = glm::normalize(up * std::cos(slant) + toEye * (i == 0 ? 1.f : -1.f) * std::sin(slant));
+            const auto along = glm::cross(glm::vec3(1, 0, 0), out);
+            render::Geometry g; // Its strands run along v, from side to side.
+            for (const glm::vec2 c : {glm::vec2(-1, 1), {1, 1}, {-1, -1}, {1, -1}})
+                g.vertices.push_back({at + glm::vec3(1, 0, 0) * (c.x * .7f) + along * (c.y * .8f), i == 2 ? -out : out,
+                                      {.5f + .5f * c.y, .5f + .5f * c.x}, glm::vec4(0), glm::vec4(1)});
+            g.indices = {0, 2, 1, 1, 2, 3};
+            render::recomputeFrames(g); // For the tangents. It takes the normals from the triangles.
+            for (auto& v : g.vertices)
+                v.normal = i == 2 ? -out : out;
+            render::Material m{.name = "Lock", .base = {.3f, .12f, .05f, 1}, .roughness = roughness};
+            m.doubleSided = true;
+            m.lobes.ior = 1.55f;
+            m.lobes.hair = reach;
+            b.mesh(b.geometry(g), b.material(m), glm::mat4(1));
+        }
+        edges = b.finish();
+        if (!dusk) {
+            std::vector<glm::vec3> sky(64 * 32, glm::vec3(1));
+            std::fill(sky.begin() + 64 * 16, sky.end(), glm::vec3(.02f));
+            dusk = std::make_unique<materials::Environment>(materials::bakeEnvironment(64, 32, sky, 32, 64));
+        }
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
+        config.debug = debug;
+        gpu::Quality quality{.photometric = true};
+        quality.lobes = true;
+        quality.environment = dusk.get();
+        pipeline = std::make_unique<gpu::Pipeline>(edges, config, quality);
+        gpu::Lighting light;
+        light.radiance = light.ambient = glm::vec3(0);
+        light.clear = {0, 0, 0, 1};
+        const render::lights::Light above{.position = {0, 4000, 0}, .intensity = glm::vec3(irradiance * 1.6e7f)};
+        if (lamp)
+            pipeline->setLights(std::span(&above, 1), {});
+        gpu::Effects effects{.extent = 1.4f, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+        effects.environmentScale = lamp ? 0.f : 1.f;
+        auto input = view();
+        input.cut = true;
+        pipeline->draw(input, light, effects);
+    }
     void draw(const HairStep& step) {
         pipeline.reset();
         const auto flags = step.flags;
+        if (flags & hairOutline)
+            return drawOutline(flags & hairLamp);
         const auto dress = [&](bool hairy) {
             for (std::size_t i = 0; i < balls.size(); ++i) {
                 const auto& ball = balls[i];
