@@ -38,12 +38,13 @@ function(world_program target)
     engine_stage_reflections(${target})
     engine_stage_ambient_occlusion(${target})
 endfunction()
-# world_model(NAME FILE.glb [arguments]) compiles a model into content file NAME.
+# world_model(NAME FILE.glb [arguments]) compiles a model into content file NAME. The worlds hold their frame rate
+# with detail levels, and clusters would make the download of Fjord a third longer.
 function(world_model name source)
     cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${WORLD_SOURCE}" NORMALIZE)
     add_custom_command(OUTPUT "${WORLD_CONTENT}/${name}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLD_CONTENT}"
-        COMMAND "${WORLDS_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${source}" "${WORLD_CONTENT}/${name}" ${ARGN}
+        COMMAND "${WORLDS_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${source}" "${WORLD_CONTENT}/${name}" --no-virtual-geometry ${ARGN}
         DEPENDS "${source}" ${compiler} COMMENT "Compiling ${name}" VERBATIM)
     set_property(TARGET ${WORLD_TARGET} APPEND PROPERTY WORLD_FILES "${WORLD_CONTENT}/${name}")
 endfunction()

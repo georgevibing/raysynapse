@@ -1,7 +1,8 @@
 // Make the scene of the dense comparison: a generated stone town that every renderer draws the same way.
-//   node dense-scene.mjs <new folder> [town | scan]
+//   node dense-scene.mjs <new folder> [town | scan | grove]
 // `town` has more than a hundred times the triangles of Meridian. `scan` has the same objects in the same
-// places with twenty times finer meshes. Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
+// places with twenty times finer meshes. `grove` has trees, bushes and grass on the same streets, with every
+// leaf and blade a mesh that moves in the wind. Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
 // the other renderers and scene.txt for kit-check, with the placements, the light and every camera pose.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const [, , to, size = 'town'] = process.argv;
-if (!to || !['town', 'scan'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan]');
+if (!to || !['town', 'scan', 'grove'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove]');
 const folder = resolve(to), finer = size === 'scan' ? Math.sqrt(20) : 1, turn = 2 * Math.PI;
 mkdirSync(folder, { recursive: true });
 
@@ -53,7 +54,7 @@ function glb({ position, normal, uv, index }, name) {
   const parts = [position, normal, uv, index], views = parts.map((p) => { const v = { buffer: 0, byteOffset: offset, byteLength: p.byteLength }; offset += p.byteLength; return v; });
   let text = JSON.stringify({
     asset: { version: '2.0' }, buffers: [{ byteLength: offset }], bufferViews: views, scenes: [{ nodes: [0] }], scene: 0, nodes: [{ mesh: 0, name }],
-    materials: [{ name, pbrMetallicRoughness: { baseColorFactor: [...shapes[name].colour, 1], metallicFactor: 0, roughnessFactor: .85 } }],
+    materials: [{ name, pbrMetallicRoughness: { baseColorFactor: [...shapes[name].colour, 1], metallicFactor: 0, roughnessFactor: .85 }, doubleSided: !!shapes[name].thin }],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     accessors: [{ bufferView: 0, componentType: 5126, count: position.length / 3, type: 'VEC3', min: low, max: high },
                 { bufferView: 1, componentType: 5126, count: position.length / 3, type: 'VEC3' }, { bufferView: 2, componentType: 5126, count: uv.length / 2, type: 'VEC2' },
@@ -95,7 +96,7 @@ const stone = (n, seed, size) => [[0, 1, 2], [1, 2, 0], [2, 0, 1]].flatMap(([k, 
   const d = unit(p), q = d.map((x) => x + seed), r = 1 + .75 * rough(q, 1.6, 3) + .10 * rough(q, 12, 3) - .12 * Math.abs(rough(q, 5, 2));
   return d.map((x, c) => x * r * size[c]);
 }]));
-const shapes = {
+const stones = {
   wall: { colour: [.52, .46, .38], patches: box([2, 1.5, .2], [[4, 24], [32, 8], [80, 62]], (p, k) => (k === 2 ? bricks(p[0] + 2, p[1] + 1.5, .035) : 0) + .02 * rough(p, 9, 3)) },
   arch: { colour: [.56, .50, .41], patches: [
     ...box([.35, 1.5, .3], [[20, 32], [6, 6], [22, 32]], (p) => bricks(p[0] + p[2] + 2, p[1] + 1.5, .03) + .02 * rough(p, 9, 3)).map(([a, d, at]) => [a, d, (s, t) => { const p = at(s, t); return [p[0] - 1.65, p[1], p[2]]; }]),
@@ -121,14 +122,79 @@ const shapes = {
   rubble: { colour: [.44, .42, .39], patches: stone(16, 8.7, [.26, .18, .22]) },
 };
 
-// Blocks of three by three cells of 4 m with a street between them, two storeys of wall, and a court inside.
 let state = 20261224;
 const chance = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 2 ** 32; };
+// A limb along a path, `radius` thick over its length. Its ends are open: one is inside what it grows from.
+const limb = (across, down, path, radius, relief = () => 0) => [across, down, (s, t) => {
+  const from = path(t - 1e-3), way = unit(path(t + 1e-3).map((x, k) => x - from[k])), a = unit(cross(way, Math.abs(way[1]) > .9 ? [1, 0, 0] : [0, 1, 0])), b = cross(way, a);
+  const r = radius(t) + relief(s, t), c = Math.cos(turn * s) * r, d = Math.sin(turn * s) * r;
+  return path(t).map((x, k) => x + a[k] * c + b[k] * d);
+}];
+// A leaf or a blade of grass from its foot: folded along the middle and bent by `bend` of its length.
+const leaf = (across, down, foot, way, long, wide, bend, tip) => {
+  const side = unit(cross(way, [chance() - .5, chance() + .2, chance() - .5])), up = cross(side, way);
+  return [across, down, (s, t) => {
+    const w = wide * tip(t), u = 2 * s - 1, lift = .35 * w * Math.abs(u) - bend * long * t * t;
+    return foot.map((x, k) => x + way[k] * long * t + side[k] * w * u + up[k] * lift);
+  }];
+};
+const oval = (t) => Math.max(.12, Math.sin(Math.PI * Math.min(1, .06 + .94 * t ** .8))), blade = (t) => Math.max(.08, 1 - t * t);
+function plants() {
+  const wood = [limb(48, 90, (t) => [.25 * Math.sin(3 * t), 8.2 * t, .2 * Math.sin(4 * t + 1) - .17], (t) => .24 * (1 - t) ** .8 + .02 + .12 * Math.exp(-t * 40),
+                     (s, t) => .03 * (1 - t) * (Math.abs(Math.sin(Math.PI * 14 * s + 5 * t)) - .5))], leaves = [];
+  for (let i = 0; i < 46; ++i) {
+    const h = .26 + .72 * (i + .5) / 46, a = 2.39996 * i, long = 3.4 * (1.05 - h) ** .7 * (.8 + .4 * chance()), rise = .25 + .5 * h, foot = [.25 * Math.sin(3 * h), 8.2 * h, .2 * Math.sin(4 * h + 1) - .17];
+    const bough = (t) => [foot[0] + Math.cos(a) * long * t, foot[1] + long * (rise * t - .18 * t * t), foot[2] + Math.sin(a) * long * t];
+    wood.push(limb(10, 14, bough, (t) => .055 * (1 - .8 * t)));
+    for (let k = 0; k < 6; ++k) {
+      const from = .3 + .7 * (k + chance()) / 6, start = bough(from), b = a + (k % 2 ? 1 : -1) * (.5 + .7 * chance()), length = .55 + .4 * chance(), lift = .5 * chance() - .1;
+      const twig = (t) => [start[0] + Math.cos(b) * length * t, start[1] + length * (lift * t - .15 * t * t), start[2] + Math.sin(b) * length * t];
+      wood.push(limb(5, 5, twig, (t) => .012 * (1 - .7 * t)));
+      for (let n = 0; n < 18; ++n) {
+        const c = turn * chance(), e = 1.4 * chance() - .7;
+        leaves.push(leaf(2, 3, twig(.1 + .9 * (n + chance()) / 18), unit([Math.cos(c) * Math.cos(e), Math.sin(e), Math.sin(c) * Math.cos(e)]), .13 + .07 * chance(), .045 + .02 * chance(), .3 * chance(), oval));
+      }
+    }
+  }
+  const bush = [], grass = [];
+  for (let i = 0; i < 1300; ++i) {
+    const c = turn * chance(), y = chance(), r = Math.sqrt(Math.max(0, 1 - (2 * y - 1) ** 2)) * (.72 + .28 * chance()), way = unit([Math.cos(c) * r + chance() - .5, y - .2 + .5 * chance(), Math.sin(c) * r + chance() - .5]);
+    bush.push(leaf(2, 3, [.75 * r * Math.cos(c), 1.15 * y, .75 * r * Math.sin(c)], way, .1 + .06 * chance(), .035 + .02 * chance(), .3 * chance(), oval));
+  }
+  for (let i = 0; i < 90; ++i) {
+    const c = turn * chance(), r = .3 * Math.sqrt(chance()), e = turn * chance();
+    grass.push(leaf(2, 5, [r * Math.cos(c), 0, r * Math.sin(c)], unit([.35 * Math.cos(e), 1, .35 * Math.sin(e)]), .22 + .25 * chance(), .006 + .005 * chance(), .2 + .5 * chance(), blade));
+  }
+  // `wind` is how far the top leans, how high it is, how far a leaf shakes, and how fast. See ../sway.slang.
+  return {
+    soil: { colour: [.20, .16, .11], patches: box([2, .1, 2], [[4, 12], [52, 52], [12, 4]], (p, k) => (k !== 1 || p[1] < 0 ? 0 : .05 * rough(p, 2.5, 5))) },
+    trunk: { colour: [.23, .18, .14], patches: wood, wind: [.22, 9, 0, 1.3] },
+    crown: { colour: [.13, .26, .06], patches: leaves, thin: true, wind: [.22, 9, .02, 1.3] },
+    bush: { colour: [.16, .29, .09], patches: bush, thin: true, wind: [.05, 1.2, .012, 1.9] },
+    grass: { colour: [.24, .36, .10], patches: grass, thin: true, wind: [.07, .45, .004, 2.3] },
+    rock: stones.rock, rubble: stones.rubble,
+  };
+}
+const shapes = size === 'grove' ? plants() : stones;
+
+// Blocks of three by three cells of 4 m with a street between them, two storeys of wall, and a court inside.
+state = 20261224;
 const CELL = 4, BLOCKS = 10, SPAN = BLOCKS * 4 + 1, half = SPAN * CELL / 2, placed = [];
 const put = (name, x, y, z, yaw = 0, scale = 1) => placed.push({ mesh: name, at: [x, y, z], yaw, scale });
-for (let i = 0; i < SPAN; ++i) for (let j = 0; j < SPAN; ++j) put('slab', (i + .5) * CELL - half, -.1, (j + .5) * CELL - half, Math.floor(4 * chance()) * turn / 4);
+for (let i = 0; i < SPAN; ++i) for (let j = 0; j < SPAN; ++j) put(size === 'grove' ? 'soil' : 'slab', (i + .5) * CELL - half, -.1, (j + .5) * CELL - half, Math.floor(4 * chance()) * turn / 4);
 for (let bx = 0; bx < BLOCKS; ++bx) for (let bz = 0; bz < BLOCKS; ++bz) {
   const x = (bx * 4 + 2.5) * CELL - half, z = (bz * 4 + 2.5) * CELL - half;
+  if (size === 'grove') { // Four trees with what grows between them.
+    for (const [a, b] of [[-3, -3], [-3, 3], [3, -3], [3, 3]]) {
+      const at = [x + a + 3 * chance() - 1.5, 0, z + b + 3 * chance() - 1.5], yaw = turn * chance(), scale = .8 + .4 * chance();
+      put('trunk', ...at, yaw, scale); put('crown', ...at, yaw, scale);
+    }
+    for (let k = 0; k < 9; ++k) put('bush', x + 11.6 * chance() - 5.8, 0, z + 11.6 * chance() - 5.8, turn * chance(), .7 + .7 * chance());
+    for (let k = 0; k < 70; ++k) put('grass', x + 14.4 * chance() - 7.2, 0, z + 14.4 * chance() - 7.2, turn * chance(), .7 + .8 * chance());
+    for (let k = 0; k < 2; ++k) put('rock', x + 9 * chance() - 4.5, .1, z + 9 * chance() - 4.5, turn * chance(), .4 + .4 * chance());
+    for (let k = 0; k < 6; ++k) put('rubble', x + 15.4 * chance() - 7.7, .05, z + 15.4 * chance() - 7.7, turn * chance(), .5 + chance());
+    continue;
+  }
   for (let side = 0; side < 4; ++side) for (let k = -1; k < 2; ++k) for (let floor = 0; floor < 2; ++floor) {
     const a = side * turn / 4, gone = floor && chance() < .25;
     if (!gone) put(!floor && !k && chance() < .6 ? 'arch' : 'wall', x + Math.cos(a) * k * CELL + Math.sin(a) * 6, 1.5 + 3 * floor, z - Math.sin(a) * k * CELL + Math.cos(a) * 6, a);
@@ -163,7 +229,7 @@ const shots = {
 };
 const data = {
   size, width: 1920, height: 1080, fps: 60, fov: .9, near: .05, far: 500, sun: unit([.45, .62, .35]), sunlight: [3.4, 3.1, 2.7], sky: [.42, .48, .58], triangles, placed, total,
-  materials: Object.fromEntries(Object.entries(shapes).map(([name, { colour }]) => [name, { base: colour, roughness: .85 }])),
+  materials: Object.fromEntries(Object.entries(shapes).map(([name, { colour, thin = false, wind = null }]) => [name, { base: colour, roughness: .85, thin, wind }])),
   shots: Object.fromEntries(Object.entries(shots).map(([name, at]) => [name, Array.from({ length: FRAMES }, (_, i) => at(i / (FRAMES - 1)))])),
 };
 writeFileSync(join(folder, 'scene.json'), JSON.stringify(data));
@@ -171,4 +237,6 @@ const names = Object.keys(shapes), rows = [[data.width, data.height, data.fps, d
 for (const p of placed) rows.push([names.indexOf(p.mesh), ...p.at, p.yaw, p.scale]);
 rows.push([Object.keys(shots).length, FRAMES]);
 for (const [name, frames] of Object.entries(data.shots)) { rows.push([name]); for (const f of frames) rows.push([...f.eye, ...f.look]); }
+const moving = names.filter((n) => shapes[n].wind);
+rows.push([moving.length], ...moving.map((n) => [names.indexOf(n), ...shapes[n].wind]));
 writeFileSync(join(folder, 'scene.txt'), rows.map((r) => r.join(' ')).join('\n') + '\n');

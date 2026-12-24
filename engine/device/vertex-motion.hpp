@@ -16,7 +16,7 @@ namespace engine::gpu::detail {
 // decide which pages they touch, and prepareShadows adds revision(time) so those pages
 // are drawn again whenever the time changes. Empty, and free, when no host shader moves vertices.
 class VertexMotion {
-    std::vector<std::uint8_t> moving; // By Quality::shaders index.
+    std::vector<std::uint8_t> moving; // By Quality::shaders index. 2 when it also moves clusters.
     std::vector<glm::vec4> last;      // By draw.
     std::vector<std::uint8_t> known;  // By draw. last holds the previous frame.
     std::vector<int> active;          // By draw. Moving shader index, or -1.
@@ -40,6 +40,7 @@ class VertexMotion {
     [[nodiscard]] bool moves(int shader) const noexcept {
         return shader >= 0 && std::size_t(shader) < moving.size() && moving[std::size_t(shader)];
     }
+    [[nodiscard]] bool movesClusters(int shader) const noexcept { return moves(shader) && moving[std::size_t(shader)] == 2; }
     // True when the draw ran a vertex function in the latest update.
     [[nodiscard]] bool moved(unsigned id) const noexcept { return id < active.size() && active[id] >= 0; }
     [[nodiscard]] bool switched(unsigned id, int shader) const noexcept {

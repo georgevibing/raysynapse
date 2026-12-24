@@ -1,5 +1,6 @@
 #pragma once
 #include "ambient-occlusion.hpp"
+#include "clusters.hpp"
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
@@ -227,6 +228,12 @@ struct Quality {
     // costs its own triangles and not those of the place. See DrawStyle::moves. Takes as much memory
     // again as the pages, at most 64 MiB, and nothing without shadow pages.
     bool movingShadows = false;
+    // The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. It then picks
+    // the detail of each piece of a model by itself, for the camera and every shadow page, and skips the
+    // pieces that something else hides. Zero is off. It takes memory as models with clusters arrive, and
+    // none without them. Needs photometric raster and shadow pages. Where it cannot run the ordinary
+    // triangles draw, and Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
+    unsigned virtualGeometry = 256;
     const materials::Environment* environment = nullptr; // Borrowed only during construction.
     // A panorama drawn behind the scene, borrowed only during construction. Requires environment,
     // photometric raster and engine_stage_sky. Lighting::clear then shows only in orthographic
@@ -552,6 +559,27 @@ struct DeviceLimits {
     bool operator==(const DeviceLimits&) const = default;
 };
 
+// What draws the models that have clusters.
+enum class GeometryTechnique {
+    off,     // Quality::virtualGeometry is 0.
+    levels,  // The ordinary triangles of each draw. GeometryState::reason says why.
+    clusters // Picked on the graphics card.
+};
+// What Quality::virtualGeometry does.
+struct GeometryState {
+    GeometryTechnique technique = GeometryTechnique::off;
+    std::string reason;             // The setting or limit in the way, or empty.
+    std::uint64_t capacity = 0, used = 0; // Bytes for clusters on the graphics card.
+    std::uint64_t working = 0;      // Bytes of its other buffers.
+    unsigned missing = 0;           // Meshes that found no room. Their draws keep the ordinary triangles.
+    unsigned draws = 0;             // Draws of the last view that it stood for, the camera's alone.
+    // From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
+    unsigned clusters = 0, triangles = 0;
+    // Over 1: the picture and the shadows took this much more error than asked, to make them fit.
+    float coarser = 1, coarserShadows = 1;
+    bool full = false; // Even so something was left out. Lower the detail.
+};
+
 class Pipeline final {
   public:
     Pipeline(render::Scene& scene, const Config& config, Quality quality = {});
@@ -581,6 +609,8 @@ class Pipeline final {
     // time. A material that needs one sooner holds the page, so give the scene one draw of
     // each kind that will come: your shader, blended or not, one-sided or not.
     [[nodiscard]] unsigned compiling() const noexcept;
+    // Whether Quality::virtualGeometry draws, and what the last view of the window or a target used.
+    [[nodiscard]] GeometryState virtualGeometry(unsigned target = UINT32_MAX) const;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
@@ -894,6 +924,10 @@ class Pipeline final {
         bool layeredLamps = false; // A lamp leaves out a light layer.
         std::vector<uint8_t> masks;
         std::vector<render::shadows::State> casters;
+        // Quality::virtualGeometry: what each draw asks for, and the lists of this frame.
+        std::vector<clusters::Choice> choices;
+        clusters::Lists picked;
+        clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
         std::span<const uint32_t> shadowWords;
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
@@ -927,6 +961,16 @@ class Pipeline final {
             if (!casters.empty())
                 casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves,
                                style.levels, style.levelShift, style.levelError};
+            if (!choices.empty()) {
+                // A shader may move clusters when its material says how far.
+                const bool moves = motion.moves(material.shader), told = !moves || (motion.movesClusters(material.shader) && material.displacement > 0);
+                const bool fits = told && !style.outline && !style.blend && !material.wireframe && id < firstDynamic;
+                const clusters::Choice next{fits ? style.clusters : clusters::NONE, (std::max)(style.clusterError, 1e-3f),
+                                            clusters::SHADOW * (style.levelError > 0 ? style.levelError : 1.f), moves ? material.displacement : 0.f};
+                if (next != choices[id])
+                    unchangedSurfaces = false;
+                choices[id] = next;
+            }
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
@@ -1040,6 +1084,25 @@ class Pipeline final {
     void configureViews(const ViewProfile& profile);
     void resizePages(unsigned side);
     void initShadows(const render::Scene&, const Quality&);
+    clusters::Store* clusterStore = nullptr; // Of the device. Null where Quality::virtualGeometry cannot draw.
+    unsigned clusterRoom = 0;                // Entries of its first queue.
+    bool geometryAsked = false;              // Quality::virtualGeometry.
+    std::string geometryReason;              // Why it does not draw.
+    static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
+    const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
+    unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
+    bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
+    void prepareGeometry(Packet&, const Effects&, bool reflecting);
+    void prepareGeometryPages(Packet&);
+    clusters::PageWatch geometryPages;
+    std::vector<unsigned> geometryDraws; // Of the last frame with clusters, for the window and then each target.
+    // The counters of the last finished frame of a view.
+    const clusters::Counts& geometryCounts(unsigned slot) const;
+    // The same of all frames that finished before the last one began. A browser can tell of several at once.
+    std::span<const clusters::Counts> geometryFinished(unsigned slot) const;
+    const char* geometryWaits(); // Why its programs cannot draw yet, or null. The first call starts them.
+    const clusters::Room& geometryRoom() const;
+    std::uint64_t geometryBytes() const; // Of its working buffers.
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);
     void checkShaders(const render::Scene&) const;
     void checkProfile(const render::ViewInput&, const Lighting&, const Effects&) const;
@@ -1188,6 +1251,7 @@ class Pipeline final {
         // A list that another view used meanwhile is no change for this one.
         history.lightsChanged = history.lightsChanged && !(history.frames && history.selection == selection &&
                                                            std::ranges::equal(history.lights, sources));
+        output.choices.resize(clusterStore ? active.source().draws.size() : 0);
         const auto sun = lightView(lighting, effects);
         // Automatic exposure adapts every frame. Its pre-exposure is not a lighting change.
         const bool adapting = effects.exposure.mode == ExposureMode::automatic;
@@ -1257,6 +1321,7 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
+            prepareGeometry(output, effects, reflecting);
             if (!output.outlined.empty())
                 prepareOutlines(output, effects, input.camera, {w, h});
             output.receivers.clear();
@@ -1293,6 +1358,8 @@ class Pipeline final {
                 if (!output.shadowWords.empty() && output.shadowWords[4] != 0 &&
                     (effects.indirect <= 0 || effects.bounceRadius <= 0))
                     output.shadows[0].clear();
+                if (output.store)
+                    prepareGeometryPages(output);
             }
             if (submit(packet, lighting, effects, stats)) {
                 volumePlan.recorded();

@@ -215,6 +215,10 @@ void invalidation() {
     changed();
     f.states[1].firstIndex = 3;
     changed();
+    // A device may ask for a page again, once.
+    f.set.redraw(7);
+    f.set.redraw(1000);
+    require(f.build().updates == 1 && f.set.updates().front().slot == 7 && !f.build().updates, "A page asked for did not draw once");
     f.states[1].castsShadow = false;
     require(f.build().updates > 0, "Removed blocker stayed in atlas");
     for (const auto& page : f.set.updates())

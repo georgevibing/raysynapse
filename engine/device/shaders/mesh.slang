@@ -125,6 +125,40 @@ bool alphaCut(float alpha,Instance a) {
     return max(alpha,0.)<a.surface.w;
 }
 
+#ifdef CLUSTERS
+// Quality::virtualGeometry. The index list that clusters.slang wrote names a cluster and one of its corners.
+struct DrawnCluster {
+    uint4 place; // Instance, first corner, a number that stays the same from frame to frame.
+    float4 grid; // Origin and step of the positions.
+    uint4 draw;
+};
+[[vk::binding(0,3)]] StructuredBuffer<DrawnCluster> drawnClusters : register(t0,space3);
+[[vk::binding(1,3)]] StructuredBuffer<uint> clusterWords : register(t1,space3);
+float3 packedDirection(uint p) {
+    float2 e=max(float2(int2(int(p<<16)>>16,int(p)>>16))/32767.,-1.);
+    float3 v=float3(e,1.-abs(e.x)-abs(e.y));
+    float fold=max(-v.z,0.);
+    v.x+=v.x>=0. ? -fold : fold;
+    v.y+=v.y>=0. ? -fold : fold;
+    return normalize(v);
+}
+// As render::clusters::corner. `key` stands for the vertex index of an ordinary draw.
+Input clusterCorner(uint index,out uint id,out uint key) {
+    DrawnCluster c=drawnClusters[index>>7];
+    uint corner=index&127u,at=c.place.y+7u*corner;
+    uint a=clusterWords[at],b=clusterWords[at+1u],tint=clusterWords[at+6u];
+    id=c.place.x;
+    key=c.place.z+corner;
+    Input v;
+    v.position=c.grid.xyz+c.grid.w*float3(uint3(a&0x1fffffu,(a>>21)|((b&0x3ffu)<<11),(b>>10)&0x1fffffu));
+    v.normal=packedDirection(clusterWords[at+2u]);
+    v.tangent=float4(packedDirection(clusterWords[at+3u]),(b>>31)!=0u ? -1. : 1.);
+    v.uv=asfloat(uint2(clusterWords[at+4u],clusterWords[at+5u]));
+    v.color=float4(uint4(tint&255u,(tint>>8)&255u,(tint>>16)&255u,tint>>24))/255.;
+    return v;
+}
+#endif
+
 struct Varying {
     float4 clip : SV_Position;
     float3 position : TEXCOORD0;
@@ -155,7 +189,7 @@ struct Varying {
 
 Varying vertex(Input v,uint instanceID,Transform vp) {
     Varying o;
-#ifdef WEB
+#if defined(WEB) || defined(CLUSTERS)
     o.id=instanceID;
 #else
     o.id=command.id+instanceID;

@@ -83,6 +83,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Tune sampling](game-api.md) | Yes | Yes | Opt-in | `Effects::samples`, `Effects::filterNormals`, `Effects::continuousLighting` | Cost depends on shading, samples and the active path. Measure with the same view. |
 | [Load a Blender level](levels.md) | Yes | Yes | Starter yard | See guide | Set level in game.json. One GLB, authored lights and cameras. Import and upload on first use. |
 | [Draw distant models with fewer triangles](lod.md) | Yes | Yes | All | See guide | Static models from a file on a stage. Stage::detail sets the error, one pixel by default. Each shadow page picks its own version. Indices take about twice the memory. |
+| [Draw scanned models and dense foliage](virtual-geometry.md) | Clusters, or detail levels | Clusters, or detail levels | All | `Quality::virtualGeometry` | Clusters picked on the graphics card, for static models from 10,000 triangles and plants in the wind. Memory follows the scene, 25 to 232 MB of lists. 0 turns it off. |
 | [Import FBX, OBJ, USD, STL, PLY and VRM](import-support.md) | Yes | Yes | All | See guide | Converted once, when you build. The picture is the same as from a GLB. A level is a GLB. |
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
 | [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |
@@ -108,6 +109,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
 | `Quality::movingShadows` | Keep still depth apart in shadow pages | — |
+| `Quality::virtualGeometry` | On by default for models with clusters. Where another setting is in the way, detail levels draw | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
 | `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
 | `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::volumes`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |

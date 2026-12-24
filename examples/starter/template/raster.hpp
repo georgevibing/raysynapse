@@ -90,6 +90,9 @@ inline engine::gpu::Quality quality(const engine::materials::Environment& sky) {
     q.pageSize = level().pageSize;
     q.ambientOcclusion = level().occlusion.enabled;
     q.fogTile = level().fogTile;
+#ifdef GAME_NO_VIRTUAL_GEOMETRY
+    q.virtualGeometry = 0; // Turned off in CMakeLists.txt. The renderer's default draws detailed models from clusters.
+#endif
     return q;
 }
 // Also draws glass, cloth, brushed metal, car paint, skin, eyes and hair when a material in the scene is

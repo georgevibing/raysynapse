@@ -279,6 +279,12 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     constexpr const char* bounces[]{"off", "surface", "rayTraced", "probes"};
     out += ",\"bounceLight\":";
     appendJsonString(out, bounces[std::size_t(game.renderer().diffuseLight())]);
+    using Geometry = engine::gpu::GeometryTechnique;
+    const auto geometry = game.renderer().virtualGeometry();
+    out += ",\"geometry\":"; // What Quality::virtualGeometry does, and what is in its way.
+    appendJsonString(out, geometry.technique == Geometry::clusters ? "clusters" : geometry.technique == Geometry::levels ? "levels" : "off");
+    out += ",\"geometryReason\":";
+    appendJsonString(out, geometry.reason);
     out += ",\"fog\":";
     out += snap.fog ? "true" : "false";
     out += ",\"textureFormats\":";

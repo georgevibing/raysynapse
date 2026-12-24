@@ -113,6 +113,8 @@ EnvironmentUpload environmentUpload(const Quality& quality, std::vector<uint16_t
 void validateResolve(bool staged, const Effects& effects);
 Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 ambient);
 
+// What keeps Quality::virtualGeometry from drawing, or null.
+const char* geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
 // Both backends run this before Impl creates a context, a surface or a queue.
 Quality& prepareQuality(Quality& quality);
 // Called after validating the requested profile, before allocating backend resources.
@@ -152,13 +154,24 @@ inline bool movesVertices(const std::filesystem::path& directory, const std::str
     return std::filesystem::exists(directory / (materialVertexProgram(name, "scene") + ".dxil"));
 #endif
 }
-// One flag per Quality::shaders entry, or empty when none moves vertices. Throws before any
+// Whether such a shader can also move what Quality::virtualGeometry draws.
+inline bool movesClusters(const std::filesystem::path& directory, const std::string& name) {
+#ifdef __EMSCRIPTEN__
+    const char* const extension = ".wgsl";
+#else
+    const char* const extension = ".dxil";
+#endif
+    return std::filesystem::exists(directory / (materialVertexProgram(name, "cluster-scene") + extension)) &&
+           std::filesystem::exists(directory / (materialVertexProgram(name, "cluster-page") + extension));
+}
+// One entry per Quality::shaders entry, or empty when none moves vertices: 1 when it does and 2 when it
+// also moves clusters. Throws before any
 // GPU work for a combination the vertex programs do not support.
 inline std::vector<uint8_t> movingShaders(const std::filesystem::path& directory, const Quality& quality) {
     std::vector<uint8_t> moving;
     bool any = false;
     for (const auto& name : quality.shaders) {
-        moving.push_back(movesVertices(directory, name) ? 1 : 0);
+        moving.push_back(!movesVertices(directory, name) ? 0 : movesClusters(directory, name) ? 2 : 1);
         if (moving.back() && quality.computeBend)
             throw std::invalid_argument("Quality::computeBend cannot be combined with host shader " + name +
                                         ", which moves vertices with materialVertex");

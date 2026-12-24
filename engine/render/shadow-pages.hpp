@@ -380,6 +380,7 @@ struct Slot {
         second,
     } still = Layer::nowhere;
     bool stale = false; // Something moved in it while no view asked for the page.
+    bool again = false; // See Set::redraw.
     std::vector<Draw> ranges{}; // See Update::ranges.
 
     [[nodiscard]] bool holds(uint32_t id) const {
@@ -448,6 +449,12 @@ class Set {
         pending.clear();
         info = {};
         owner = nullptr;
+    }
+
+    // Draw this page again when a view next asks for it, though nothing in it changed.
+    void redraw(uint32_t slot) {
+        if (slot < slots.size())
+            slots[slot].again = true;
     }
 
     // Consume every update on one ordered queue. Call reset() after a failed
@@ -871,7 +878,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         };
         const bool resident = slot.key == page.key, same = cache && resident && slot.matrix == page.matrix;
         // Whether what stands still in the page changed, and whether something that moves did.
-        bool changed = !same, moved = same && slot.stale;
+        bool changed = !same || slot.again, moved = same && slot.stale;
         if (same)
             for (const auto& edit : edits) {
                 if (!(edit.moves ? moved : changed) && edit.caster && slot.holds(edit.id) && edit.touches(volume, padded))
@@ -899,7 +906,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         slot.history = current ? 0 : resident ? slot.history << 1 | 1 : 1;
         slot.key = page.key;
         slot.matrix = page.matrix;
-        slot.stale = false;
+        slot.stale = slot.again = false;
         auto& update = changes.emplace_back(Update{index, page.matrix, {}});
         // Only movers changed: draw them again over the depth of the rest, once that is apart.
         using Layer = detail::Slot::Layer;

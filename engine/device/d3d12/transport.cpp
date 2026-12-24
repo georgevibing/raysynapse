@@ -18,6 +18,7 @@
 #include "reflections.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "clusters.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -26,6 +27,7 @@
 #include <bit>
 #include <cstdio>
 #include <optional>
+#include <unordered_map>
 
 namespace engine::gpu {
 namespace d3d12 {
@@ -127,7 +129,7 @@ struct StudioTimestamps {
 // the scene colour table (t10 on) is unbounded. With ambient occlusion or lobes the signature ends with
 // the occlusion field, at root parameter *field (t5 in space 1).
 ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
-                                               bool occlusion, UINT* field, bool reflect = false) {
+                                               bool occlusion, UINT* field, bool reflect = false, UINT* clusters = nullptr) {
     const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
         D3D12_DESCRIPTOR_RANGE{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, UINT(std::tuple_size_v<render::LobeMaps>), 0, 2, 3}};
@@ -191,6 +193,13 @@ ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical,
         *field = UINT(chosen.size());
         chosen.push_back(parameter);
     }
+    if (clusters) { // Quality::virtualGeometry: what is drawn and the pool, for its vertex programs.
+        *clusters = UINT(chosen.size());
+        for (UINT i = 0; i < 2; ++i) {
+            chosen.push_back(srv(i));
+            chosen.back().Descriptor.RegisterSpace = 3;
+        }
+    }
     return signature(gpu, chosen, std::span(samplers).first(pages ? 3 : 1));
 }
 
@@ -233,6 +242,44 @@ struct TransportStates {
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
     UINT fogVolume = 0;     // Root parameter of the fog volume. Zero when the programs have none.
     UINT reflectTable = 0;
+    // Quality::virtualGeometry: the root parameter of its two buffers, and the same programs with the
+    // vertex stage that reads clusters, by the program they stand for.
+    UINT clusterRoot = 0;
+    struct Twins {
+        std::vector<std::pair<Shader, Shader>> pairs;
+        Twins(const std::filesystem::path& dir, const Quality& quality) {
+            const auto add = [&](const std::string& own, const std::string& other) {
+                pairs.emplace_back(Shader(dir / (own + ".dxil")), Shader(dir / (other + ".dxil")));
+            };
+            add("physical-scene-vs", "cluster-scene-vs");
+            add("page-vs", "cluster-page-vs");
+            for (const auto& name : quality.shaders)
+                if (detail::movesClusters(dir, name)) {
+                    add(detail::materialVertexProgram(name, "scene"), detail::materialVertexProgram(name, "cluster-scene"));
+                    add(detail::materialVertexProgram(name, "page"), detail::materialVertexProgram(name, "cluster-page"));
+                }
+        }
+    };
+    std::shared_ptr<const Twins> twins; // While create() runs.
+    std::unordered_map<ID3D12PipelineState*, Pipeline> clustered;
+    Pipeline build(Context& ctx, const D3D12_GRAPHICS_PIPELINE_STATE_DESC& desc) {
+        auto made = d3d12::build(ctx, desc);
+        if (!twins || desc.BlendState.RenderTarget[0].BlendEnable)
+            return made;
+        const auto same = [&](const Shader& other) {
+            const auto code = other.code();
+            return desc.VS.BytecodeLength == code.BytecodeLength &&
+                   !std::memcmp(desc.VS.pShaderBytecode, code.pShaderBytecode, code.BytecodeLength);
+        };
+        const auto other = std::ranges::find_if(twins->pairs, same, [](const auto& pair) -> const Shader& { return pair.first; });
+        if (other != twins->pairs.end() && !clustered.contains(made.Get())) {
+            auto twin = desc;
+            twin.VS = other->second.code();
+            twin.InputLayout = {};
+            clustered.emplace(made.Get(), d3d12::build(ctx, twin));
+        }
+        return made;
+    }
     // One set per host shader, in Quality::shaders order.
     struct Host {
         Sides light, opaque, blended, caster;
@@ -310,13 +357,16 @@ struct TransportStates {
         }
         return out;
     }
-    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality, bool hasThin = false) {
+    void create(Context& ctx, const std::filesystem::path& dir, bool trace, const Quality& quality, bool hasThin = false,
+                bool withClusters = false) {
         const bool physical = quality.photometric, pages = quality.shadowPages != 0,
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
         const bool reflect = physical && !sky && !trace;
         mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
-                                  &occlusionField, reflect);
+                                  &occlusionField, reflect, withClusters ? &clusterRoot : nullptr);
+        if (withClusters)
+            twins = std::make_shared<const Twins>(dir, quality);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         if (reflect)
             reflectTable = fogVolume + 1;
@@ -649,6 +699,7 @@ struct TransportStates {
                 }
             }
         }
+        twins.reset();
         const D3D12_DESCRIPTOR_RANGE inputs{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0};
         const auto* program = quality.resolve;
         const UINT textures = program ? static_cast<UINT>(program->textures.size()) : (sky ? 1u : 0u);
@@ -800,6 +851,13 @@ struct Pipeline::Impl {
     d3d12::LightPointPass lightPoints; // Quality::diffuseGrid or ambientOcclusion.
     LightPointState lastPoints;
     d3d12::ScatterPass scatter; // Quality::scatterBlur.
+    // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
+    std::optional<clusters::Store> clusterStore;
+    std::string clusterReason;
+    d3d12::ClusterPass picks;
+    clusters::Current standing;
+    std::unique_ptr<clusters::Constants> clusterFrame;
+    std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
@@ -986,7 +1044,18 @@ struct Pipeline::Impl {
                 splitView = {splitIndices->GetGPUVirtualAddress(), size, DXGI_FORMAT_R32_UINT};
             }
         }
-        primary.states.create(context, config.shaderDirectory, trace, quality, hasThin);
+        if (quality.virtualGeometry) {
+            if (const auto* obstacle = detail::geometryObstacle(quality, scene, config.shaderDirectory)) {
+                clusterReason = obstacle;
+            } else {
+                clusterStore.emplace(std::uint64_t(quality.virtualGeometry) << 20, clusters::ENTRIES);
+                clusterFrame = std::make_unique<clusters::Constants>();
+                picks.create(context, config.shaderDirectory,
+                             quality.sceneSamples == 4 || (quality.alternateRaster && quality.alternateRaster->sceneSamples == 4));
+                readableDepth = true;
+            }
+        }
+        primary.states.create(context, config.shaderDirectory, trace, quality, hasThin, clusterStore.has_value());
         if (quality.field.enabled())
             field = std::make_unique<FieldPass>(context, config.shaderDirectory, quality.field);
         if (quality.photometric)
@@ -1040,7 +1109,7 @@ struct Pipeline::Impl {
                 other.sceneSamples = alternate->profile.sceneSamples;
                 other.shadowResolution = alternate->profile.shadowResolution;
                 other.alternateRaster.reset();
-                alternate->states.create(context, config.shaderDirectory, false, other, hasThin);
+                alternate->states.create(context, config.shaderDirectory, false, other, hasThin, clusterStore.has_value());
             }
         }
         auto bindings = render::bindMaterials(scene);
@@ -2270,6 +2339,19 @@ struct Pipeline::Impl {
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
+        const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
+        const auto instances = resolveBase + sizeof(frame);
+        const bool picking = packet.store && packet.picked.active();
+        if (picking) {
+            auto& all = *clusterFrame;
+            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+            all.views[clusters::Lists::CAMERA] = {frame.vp, glm::vec2(pixels)};
+            for (std::size_t i = 0; i < packet.changes.size(); ++i)
+                for (const bool movers : {false, true})
+                    if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
+                        all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
+            picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, packet.view.reset);
+        }
         if (packet.diffuseOffset)
             diffuse.encode(list, *localData.Get(), base, packet.diffuseCells, packet.diffuseWide, technique,
                            packet.diffuseReuse, packet.masks, packet.instances, deformed, packet.diffuseField);
@@ -2278,7 +2360,20 @@ struct Pipeline::Impl {
         list.SetGraphicsRootSignature(states.mesh.Get());
         list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1); // Draw::cutDone and points.
         list.SetGraphicsRootConstantBufferView(FRAME, base);
-        list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
+        list.SetGraphicsRootShaderResourceView(INSTANCES, instances);
+        const auto bindClusters = [&] {
+            if (!picking)
+                return;
+            list.SetGraphicsRootShaderResourceView(states.clusterRoot, picks.drawnAddress());
+            list.SetGraphicsRootShaderResourceView(states.clusterRoot + 1, picks.poolAddress());
+        };
+        bindClusters();
+        // What the next draws take from the clusters. Without a view the lists hold ordinary draws alone.
+        const auto view = [&](unsigned index, clusters::Current::Rounds rounds = clusters::Current::Rounds::both) {
+            if (picking)
+                standing.enter(packet.picked, index, scene.draws.size(), rounds);
+        };
+        standing.leave();
         if (localData) {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
@@ -2305,8 +2400,29 @@ struct Pipeline::Impl {
         geometry.chosen = packet.ranges;
         const auto drawWith = [&](const d3d12::Descriptors& maps, const auto& ids, const auto& pipelines,
                                   FrameStats::Pass* counts = nullptr, std::span<const render::Draw> ranges = {}) {
-            geometry.draw(list, maps, ids, DRAW, MATERIAL,
-                          [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts, ranges);
+            const auto ordinary = [&](std::span<const unsigned> some) {
+                geometry.draw(list, maps, some, DRAW, MATERIAL,
+                              [&](unsigned, unsigned, unsigned side) { return Binding{pipelines[side].Get()}; }, counts, ranges);
+            };
+            if (!standing.any())
+                return ordinary(ids);
+            own.clear();
+            stand.clear();
+            for (const auto id : ids)
+                (standing.bin(id) == clusters::NONE ? own : stand).push_back(id);
+            if (standing.rounds != clusters::Current::Rounds::second)
+                ordinary(own);
+            if (stand.empty())
+                return;
+            const auto triangles = picks.indexView();
+            list.IASetIndexBuffer(&triangles);
+            for (const auto id : stand) {
+                const auto material = scene.draws[id].material;
+                list.SetPipelineState(states.clustered.at(pipelines[geometry.twoSided.at(material) ? 1 : 0].Get()).Get());
+                list.SetGraphicsRootDescriptorTable(MATERIAL, maps.gpu(geometry.materialOffset[material]));
+                picks.draw(list, standing.bin(id), unsigned(packet.picked.parts[clusters::PICTURE].bins.size()), standing.rounds);
+            }
+            list.IASetIndexBuffer(&geometry.ibv);
         };
         const auto draw = [&](const auto& ids, const auto& pipelines, FrameStats::Pass* counts = nullptr) {
             drawWith(active, ids, pipelines, counts);
@@ -2406,6 +2522,7 @@ struct Pipeline::Impl {
                 viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 const auto render = [&](const render::shadows::Update& update, std::span<const unsigned> casting, bool clear) {
+                    view(clusters::Lists::page(std::size_t(&update - packet.changes.data()), !clear), clusters::Current::Rounds::first);
                     const auto layer = dsv.cpu(2 + update.slot);
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
                     if (clear)
@@ -2417,17 +2534,28 @@ struct Pipeline::Impl {
                                  update.ranges);
                     });
                 };
-                for (const auto& update : packet.changes)
-                    if (update.clears())
-                        render(update, update.draws, true);
-                copyPages(list, packet.changes);
-                for (const auto& update : packet.changes)
-                    if (!update.movers.empty())
-                        render(update, update.movers, false);
+                const auto drawPages = [&](std::span<const render::shadows::Update> some) {
+                    for (const auto& update : some)
+                        if (update.clears())
+                            render(update, update.draws, true);
+                    copyPages(list, some);
+                    for (const auto& update : some)
+                        if (!update.movers.empty())
+                            render(update, update.movers, false);
+                };
+                if (!picking)
+                    drawPages(packet.changes);
+                else
+                    for (unsigned turn = clusters::SHADOWS; turn < packet.picked.turns(); ++turn) {
+                        if (packet.picked.parts[turn].active())
+                            picks.pick(list, outputSlot, flightIndex, turn, instances);
+                        drawPages(packet.picked.changed(turn));
+                    }
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
                 if (offscreen)
                     select(active);
+                standing.leave();
             }
             list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +
                                                                    render::lights::MAX_BYTES);
@@ -2505,6 +2633,7 @@ struct Pipeline::Impl {
             }
             if (states.fogVolume)
                 list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+            bindClusters();
             geometry.bind(list);
         };
         if (smoke.any()) {
@@ -2521,7 +2650,41 @@ struct Pipeline::Impl {
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
         const bool points = atPoints.probes || atPoints.occlusion;
-        bool depthDrawn = false; // The reflection pass left the depth that the camera pass starts with.
+        bool depthDrawn = false; // Its depth is there already, from the clusters or the reflection pass.
+        // Give the graphics root its tables again after a compute pass with a heap of its own.
+        const auto restore = [&](bool reflections) {
+            list.SetDescriptorHeaps(1, heaps);
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
+            if (atmosphere)
+                list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
+            if (colour)
+                list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            if (states.reflectTable) {
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflections ? reflectBase : RESERVED));
+                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
+                                                    active.gpu(reflections && packet.mirror.moving ? reflectBase + 1 : RESERVED));
+            }
+            if (shadowDepth)
+                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+        };
+        if (picking) {
+            // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
+            // for what it held back, so nothing that shows is missing.
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            picks.pick(list, outputSlot, flightIndex, clusters::PICTURE, instances);
+            list.OMSetRenderTargets(0, nullptr, FALSE, &z);
+            list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, reverse ? 0.f : 1.f, 0, 0, nullptr);
+            view(clusters::Lists::CAMERA, clusters::Current::Rounds::first);
+            depthFirst(opaqueDraws, true);
+            picks.pickAgain(context, list, outputSlot, flightIndex,
+                            offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get(), samples, instances);
+            restore(false);
+            view(clusters::Lists::CAMERA, clusters::Current::Rounds::second);
+            depthFirst(opaqueDraws, true);
+            view(clusters::Lists::CAMERA);
+            depthDrawn = true;
+        }
         if (reflecting) {
             const auto& source = reflect.source(outputSlot);
             auto cfg = detail::reflectionConstants(source, source.usable(packet.effectCut, {viewWidth, viewHeight}),
@@ -2532,7 +2695,6 @@ struct Pipeline::Impl {
             cfg.march.w = float(ReflectionPass::levels(viewWidth, viewHeight));
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
-            const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
             // `after` says that the depth of all of them is there.
             const auto capture = [&](const auto& visible, bool mirror = false, bool after = false) {
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
@@ -2573,27 +2735,30 @@ struct Pipeline::Impl {
                     FRAME, address + ReflectionPass::STRIDE);
                 viewport(list, packet.mirror.size.x, packet.mirror.size.y);
                 targetMirror.begin(list, reverse);
+                standing.leave();
                 capture(packet.mirrorDraws, true);
+                view(clusters::Lists::CAMERA);
                 if (pictured)
                     sky.draw(list, active, MATERIAL, DRAW, reverse);
                 targetMirror.end(list);
                 viewport(list, packet.temporal.width, packet.temporal.height);
             }
             list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
-            start(HDR, 0, glm::vec4(0));
+            start(HDR, 0, glm::vec4(0), depthDrawn);
             if (packet.captureFront()) {
                 // Surfaces that cannot reflect write their depth alone. The others run a program. Where their
                 // triangles are large, their depth goes first too, so that only the pixels in front run it.
                 receivers.ahead.assign(scene.draws.size(), 0);
                 depthFirst(packet.opaque, true, false, &receivers.ahead);
                 receivers.split(packet.opaque, packet.receivers);
-                depthFirst(receivers.depth, true);
+                if (!depthDrawn)
+                    depthFirst(receivers.depth, true);
                 capture(receivers.whole);
                 const bool twice = detail::depthPays(receivers.behind, triangleDraws, packet.temporal.width,
                                                      packet.temporal.height, detail::SURFACE_PAYS);
-                if (twice)
+                if (twice && !depthDrawn)
                     depthFirst(receivers.behind, true);
-                capture(receivers.behind, false, twice);
+                capture(receivers.behind, false, twice || depthDrawn);
                 capture(packet.panes);
                 // The camera pass starts with the same depth, unless a blended surface or a thin one adds to
                 // it. Light points stand for surfaces that have a depth program alone.
@@ -2629,7 +2794,7 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = depthDrawn || points ||
+        const bool whole = depthDrawn || points || picking ||
                            (early && !inspect && !effects.jointFiltering &&
                             detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
@@ -2640,27 +2805,13 @@ struct Pipeline::Impl {
             depthFirst(opaqueDraws, whole);
         if (points) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
-            lightPoints.record(context, list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), samples, depth,
+            lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
                                *localData.Get(),
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
-            // Every table must lie in the heap that is set.
-            list.SetDescriptorHeaps(1, heaps);
-            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
-            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
-            if (atmosphere)
-                list.SetGraphicsRootDescriptorTable(ATMOSPHERE, active.gpu(firstMaterial - 1));
-            if (colour)
-                list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
-            if (states.reflectTable) {
-                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflecting ? reflectBase : RESERVED));
-                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
-                                                    active.gpu(reflecting && packet.mirror.moving ? reflectBase + 1 : RESERVED));
-            }
-            if (shadowDepth)
-                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+            restore(reflecting);
             pointsDrawn = atPoints.probes;
         }
         lastPoints = atPoints;
@@ -2922,7 +3073,6 @@ struct Pipeline::Impl {
         if (linear)
             mapping.record(list, finalPass, shown, !offscreen && hdrActive, track.generation(outputSlot));
         if (packet.outline.active()) {
-            const auto flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
             list.SetDescriptorHeaps(1, heaps);
             bindMesh();
             list.SetGraphicsRootConstantBufferView(
@@ -3015,6 +3165,12 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    geometryAsked = quality.virtualGeometry != 0;
+    geometryReason = impl_->clusterReason;
+    if (impl_->clusterStore) {
+        clusterStore = &*impl_->clusterStore;
+        clusterRoom = impl_->picks.queue();
+    }
     if (quality.diffuseGrid && quality.environment)
         distantLight = detail::environmentLobes(*quality.environment);
     solidWidths = impl_->thin.solidFallback;
@@ -3098,6 +3254,11 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
     impl_->requireUsable();
     return impl_->terrainLayers.paint(impl_->context, slot, column, row, columns, rows, rgba);
 }
+const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
+std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
+const char* Pipeline::geometryWaits() { return nullptr; }
+const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
+std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }

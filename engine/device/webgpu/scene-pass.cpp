@@ -147,7 +147,17 @@ ShaderModule ScenePass::shader(const std::filesystem::path& directory, const cha
     ShaderSourceWGSL wgsl;
     wgsl.code = std::string_view(source);
     ShaderModuleDescriptor desc{.nextInChain = &wgsl, .label = name};
-    return gpu.CreateShaderModule(&desc);
+    auto made = gpu.CreateShaderModule(&desc);
+    if (collecting[0])
+        for (unsigned page = 0; page < 2; ++page)
+            if (const std::string_view own = name, pass = page ? "page-vs" : "scene-vs"; own == pass) {
+                twins.push_back({made, collecting[page]});
+            } else if (own.starts_with("material-") && own.ends_with(pass)) { // A host shader that moves vertices.
+                const auto other = std::string(own.substr(0, own.size() - pass.size())) + "cluster-" + std::string(pass);
+                if (std::filesystem::exists(directory / (other + ".wgsl")))
+                    twins.push_back({made, shader(directory, other.c_str(), invariant)});
+            }
+    return made;
 }
 
 namespace {
@@ -268,8 +278,8 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                    .entryPoint = program.vs,
                    .constantCount = constants ? 1u : 0u,
                    .constants = constants,
-                   .bufferCount = post ? 0u : streamCount,
-                   .buffers = post ? nullptr : streams.data()},
+                   .bufferCount = post || program.collects ? 0u : streamCount,
+                   .buffers = post || program.collects ? nullptr : streams.data()},
         .primitive = {.topology = lines ? PrimitiveTopology::LineList : PrimitiveTopology::TriangleList,
                       .frontFace = FrontFace::CCW,
                       .cullMode = post || bothSides ? CullMode::None : CullMode::Back},
@@ -287,8 +297,59 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
 }
 } // namespace
 
+void ScenePass::enableCollected(const std::filesystem::path& directory, bool awake) {
+    doze = std::make_shared<Prepared::Doze>(awake);
+    const auto corners = [](unsigned id) { return storage(id, ShaderStage::Vertex); };
+    cornerLayout = layout({corners(0), corners(1)});
+    noneLayout = layout({});
+    collected.none = group(noneLayout, {});
+    // The depth goes first and the camera program follows it, so both must reach the same place.
+    const auto camera = shader(directory, "cluster-scene-vs", true), page = shader(directory, "cluster-page-vs");
+    collecting = {camera, page};
+}
+void ScenePass::wakeCollected() {
+    doze->awake = true;
+    for (const auto& state : doze->wanted)
+        if (state->start && !state->pipeline)
+            std::exchange(state->start, {})();
+}
+bool ScenePass::collectedReady() const {
+    std::erase_if(doze->wanted, [](const auto& state) { return state->done || state->pipeline; });
+    return doze->wanted.empty();
+}
+void ScenePass::bindCollected(const Buffer& drawn, const Buffer& pool, const Buffer& indices, const Buffer& arguments) {
+    collected.corners = group(cornerLayout, {bind(0, drawn), bind(1, pool)});
+    collected.indices = indices;
+    collected.arguments = arguments;
+}
+
 Prepared ScenePass::pipeline(const Program& program, bool transparent, bool bothSides, bool lines,
                              bool counted, const Prepared* after, bool begin) const {
+    auto result = single(program, transparent, bothSides, lines, counted, after, begin);
+    if (transparent || lines || program.fullscreen || program.countLayers || program.marks)
+        return result;
+    const auto vertex = std::ranges::find(twins, program.vertex.Get(), [](const Twin& twin) { return twin.plain.Get(); });
+    const auto shape = std::ranges::find(twinLayouts, program.layout.Get(), [](const TwinLayout& twin) { return twin.plain.Get(); });
+    if (vertex == twins.end() || shape == twinLayouts.end())
+        return result;
+    // Both have one pixel stage, so the browser compiles it once.
+    const auto& of = program;
+    const Program other{shape->layout, vertex->vertex, of.fragment, of.colors, of.vs, of.ps, of.fullscreen, of.bias, of.invalidateMotion,
+                        of.samples, of.reversed, of.mask, of.countLayers, of.emitterPass, of.thin, of.splitCoverage, of.depthFirst,
+                        of.afterDepth, of.parts, of.bakedLight, of.marks, true};
+    const bool awake = doze->awake;
+    result.collects = single(other, false, bothSides, false, counted && awake, counted && awake ? &result : nullptr, begin && awake).state;
+    result.collects->doze = doze;
+    if (begin && !awake) {
+        result.collects->wanted = true;
+        doze->wanted.push_back(result.collects);
+    }
+    result.blank = shape->blank;
+    return result;
+}
+
+Prepared ScenePass::single(const Program& program, bool transparent, bool bothSides, bool lines,
+                           bool counted, const Prepared* after, bool begin) const {
     Prepared result;
     result.state = std::make_shared<Prepared::State>();
     // The program borrows its parts. Keep them, it may start later or be asked for before it is ready.
@@ -299,11 +360,11 @@ Prepared ScenePass::pipeline(const Program& program, bool transparent, bool both
                        reversed = program.reversed, mask = program.mask, count = program.countLayers,
                        emitter = program.emitterPass, thin = program.thin, split = program.splitCoverage,
                        depthFirst = program.depthFirst, afterDepth = program.afterDepth, parts = program.parts,
-                       baked = program.bakedLight, marks = program.marks, transparent, bothSides,
+                       baked = program.bakedLight, marks = program.marks, collects = program.collects, transparent, bothSides,
                        lines](std::function<void(RenderPipeline)> later) {
         return build(gpu, most,
                      {layout, vertex, fragment, colors, vs.c_str(), ps.c_str(), fullscreen, bias, invalidate, samples,
-                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked, marks},
+                      reversed, mask, count, emitter, thin, split, depthFirst, afterDepth, parts, baked, marks, collects},
                      transparent, bothSides, lines, std::move(later));
     };
     result.state->now = [make] { return make({}); };
@@ -514,7 +575,15 @@ unsigned ScenePass::sampledTextures(const BindGroupLayout& layout) const {
 }
 PipelineLayout ScenePass::pipelineLayout(std::initializer_list<BindGroupLayout> layouts) const {
     PipelineLayoutDescriptor d{.bindGroupLayoutCount = layouts.size(), .bindGroupLayouts = layouts.begin()};
-    return gpu.CreatePipelineLayout(&d);
+    auto made = gpu.CreatePipelineLayout(&d);
+    if (cornerLayout && (layouts.size() == 2 || layouts.size() == 3)) {
+        std::array four{layouts.begin()[0], layouts.begin()[1], noneLayout, cornerLayout};
+        if (layouts.size() == 3)
+            four[2] = layouts.begin()[2];
+        const PipelineLayoutDescriptor more{.bindGroupLayoutCount = four.size(), .bindGroupLayouts = four.data()};
+        twinLayouts.push_back({made, gpu.CreatePipelineLayout(&more), layouts.size() == 2});
+    }
+    return made;
 }
 BindGroup ScenePass::group(const BindGroupLayout& schema,
                            std::initializer_list<BindGroupEntry> entries) const {
@@ -777,6 +846,38 @@ void ScenePass::updateWires(const std::vector<bool>& selected) {
 void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
                      const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
                      std::span<const render::Draw> ranges, const Buffer* split) const {
+    if (!collected.now.any())
+        return drawOwn(pass, ids, pipelineSet, wire, stats, lobed, ranges, split);
+    using enum gpu::clusters::Current::Rounds;
+    const auto rounds = collected.now.rounds;
+    own.clear();
+    stand.clear();
+    for (const auto id : ids)
+        (collected.now.bin(id) == gpu::clusters::NONE ? own : stand).push_back(id);
+    if (rounds != second && !own.empty())
+        drawOwn(pass, own, pipelineSet, wire, stats, lobed, ranges, split);
+    if (stand.empty())
+        return;
+    pass.SetIndexBuffer(collected.indices, IndexFormat::Uint32);
+    pass.SetBindGroup(3, collected.corners);
+    for (const auto id : stand) {
+        const auto& m = materials.at(draws[id].material);
+        const auto& program = pipelineSet[m.doubleSided ? 1 : 0];
+        pass.SetPipeline(program.collecting());
+        pass.SetBindGroup(1, m.maps);
+        if (lobed)
+            pass.SetBindGroup(2, m.lobes);
+        else if (program.blank)
+            pass.SetBindGroup(2, collected.none);
+        for (unsigned round = rounds == second; round < (rounds == first ? 1u : 2u); ++round)
+            pass.DrawIndexedIndirect(collected.arguments,
+                                     4ull * (gpu::clusters::DRAW_ARGS + 5ull * (round * collected.bins + collected.now.bin(id))));
+    }
+}
+
+void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet,
+                        const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
+                        std::span<const render::Draw> ranges, const Buffer* split) const {
     pass.SetVertexBuffer(0, vertices);
     if (baked) // Only camera programs read it.
         pass.SetVertexBuffer(1, baked);

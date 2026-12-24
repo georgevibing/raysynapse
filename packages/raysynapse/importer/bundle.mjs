@@ -50,6 +50,7 @@ export async function bundleImporter(dist) {
           if (path === './sync-inflate' && importer.includes('pngjs')) return { path: join(here, 'sync-inflate.cjs') };
           if (path === './wasm.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'readers.js') };
           if (path === './usd.mjs' && /[\\/]readers[\\/]index\.mjs$/.test(importer)) return { path: join(here, 'usd.js') };
+          if (path === './clusters.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'clusters.js') };
           if (path === './basis.mjs' && importer.startsWith(join(root, 'engine'))) return { path: join(here, 'basis.js') };
           const file = Object.hasOwn(swaps, path) ? swaps[path] : null;
           // A replacement imports the package that it stands for.

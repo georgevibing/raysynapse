@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Virtual geometry](docs/virtual-geometry.md) for scanned models and dense foliage, on by default. The graphics card picks the detail of each small piece of a model and skips what is hidden, for the camera and the shadows. Leaves that a shader moves in the wind take part. The importer makes the pieces for static models with 10,000 triangles or more, so import your models again to use it. It draws on D3D12 and WebGPU. Elsewhere the detail levels of the same file draw, and `Pipeline::virtualGeometry()` says why. `Quality::virtualGeometry = 0` turns it off.
 - [See under roofs](docs/cutaways.md). A soft hole opens in marked roofs and walls where they hide a character, and moves with them. `Effects::cutaways` takes up to four places and `stage.cutaway(roof, true)` marks what may open. Shadows stay whole.
 - [Outlines around objects](docs/outlines.md). A line and a tint around chosen objects, also through what stands in front of them. `stage.outline(object, 1)` picks one of seven looks in `Effects::outlines`, and `Quality::outlineSamples` reserves the feature.
 - [Light layers](docs/many-lights.md#light-only-chosen-objects). `layers` on a lamp, the sun or an object says which lights reach which objects, in 16 layers. A lamp can give a character an edge without touching the floor.

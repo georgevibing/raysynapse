@@ -5,6 +5,7 @@
 #include "../../materials/sky.hpp"
 #include "../../render/atmosphere.hpp"
 #include "bend.hpp"
+#include "clusters.hpp"
 #include "field-copies.hpp"
 #include "skinning.hpp"
 #include "overlay.hpp"
@@ -56,6 +57,29 @@ struct Pipeline::Impl final : MapScene {
     void bindDiffuse() {
         for (auto& kernel : diffuseKernels)
             kernel.bindings = group(kernel.program.GetBindGroupLayout(0), {bind(0, frame), bind(1, localData)});
+    }
+    // Quality::virtualGeometry: the meshes and the passes that pick from them.
+    std::optional<clusters::Store> clusterStore;
+    std::string clusterReason;
+    webgpu::ClusterPass picks;
+    std::unique_ptr<clusters::Constants> clusterFrame;
+    std::array<bool, 2> clusterSamples{}; // One sample and four.
+    bool clustersAwake = false, clustersReady = false;
+    void createPicks(bool later) {
+        picks.create(gpu, [&](const char* name) { return shader(shaderDirectory, name); }, clusterSamples[0], clusterSamples[1], later);
+    }
+    // Start the programs when the first model with clusters arrives. The browser compiles them in the
+    // background, and detail levels draw until it is done. Returns why they cannot draw yet, or null.
+    const char* wakeClusters() {
+        if (clustersReady)
+            return nullptr;
+        if (!clustersAwake) {
+            createPicks(!repeatable);
+            wakeCollected();
+            clustersAwake = true;
+        }
+        clustersReady = repeatable || (picks.arrived() && collectedReady());
+        return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     webgpu::LightPointPass lightPoints;
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
@@ -535,6 +559,26 @@ struct Pipeline::Impl final : MapScene {
         detail::resolveShadowFallback(quality, false);
         if (quality.tracing == Tracing::required)
             throw std::invalid_argument("Inline ray queries are unavailable on WebGPU");
+        if (quality.virtualGeometry) { // Before the first program.
+            const auto* obstacle = detail::geometryObstacle(quality, scene, cfg.shaderDirectory);
+            if (!obstacle)
+                obstacle = picks.fit(limits);
+            if (obstacle) {
+                clusterReason = obstacle;
+            } else {
+                clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most()), clusters::ENTRIES);
+                clusterFrame = std::make_unique<clusters::Constants>();
+                for (const unsigned samples : {1u, 4u})
+                    clusterSamples[samples == 4] = quality.sceneSamples == samples ||
+                                                   (quality.alternateRaster && quality.alternateRaster->sceneSamples == samples);
+                // A scene that has none yet does not wait for the programs. See wakeClusters.
+                clustersAwake = !scene.clusters.empty();
+                shaderDirectory = cfg.shaderDirectory;
+                if (clustersAwake)
+                    createPicks(false);
+                enableCollected(cfg.shaderDirectory, clustersAwake);
+            }
+        }
         if (thin.prepare(scene, quality)) {
             std::vector<render::ThinFeature> packed;
             const auto stream = thin.upload(scene, quality, packed);
@@ -770,9 +814,9 @@ struct Pipeline::Impl final : MapScene {
         repeatable = cfg.repeatable;
         wgpu::ShaderModule depthPixel;
         // Light points need the depth first on every GPU. So does the reflection pass, which draws only
-        // the surfaces that can reflect behind it.
+        // the surfaces that can reflect behind it. So do clusters, which may come with a later model.
         if (quality.photometric && !quality.differentialMotion &&
-            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.screenReflections)) {
+            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.screenReflections || clusterStore)) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
@@ -1261,7 +1305,7 @@ fn gone(p: vec3<f32>) -> f32 {
         solidCasters = pipelines(whole);
     }
 
-    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed, float time, int lobes) {
+    void updatePages(const wgpu::CommandEncoder& encoder, const Packet& packet, float packed, float time, int lobes, unsigned view) {
         queue.WriteBuffer(pageTable, 0, packet.shadowWords.data(), packet.shadowWords.size_bytes());
         if (packet.changes.empty())
             return;
@@ -1273,7 +1317,11 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), index * sizeof(detail::PageFrame));
         const auto extent = packet.shadowWords.front();
+        const bool picking = packet.store && packet.picked.active();
         const auto render = [&](const render::shadows::Update& page, std::span<const unsigned> casting, bool clear) {
+            const auto change = size_t(&page - packet.changes.data());
+            if (picking)
+                collected.now.enter(packet.picked, clusters::Lists::page(change, !clear), scene.draws.size(), clusters::Current::Rounds::first);
             const wgpu::RenderPassDepthStencilAttachment z{.view = pageLayers.at(page.slot),
                                                            .depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
                                                            .depthStoreOp = wgpu::StoreOp::Store,
@@ -1282,7 +1330,7 @@ fn gone(p: vec3<f32>) -> f32 {
             auto pass = encoder.BeginRenderPass(&desc);
             const auto side = float(extent);
             pass.SetViewport(0, 0, side, side, 0, 1);
-            pass.SetBindGroup(0, pageGroups[size_t(&page - packet.changes.data())]);
+            pass.SetBindGroup(0, pageGroups[change]);
             detail::splitShaders(casting, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
                 if (shader >= 0)
                     draw(pass, ids, hosts[size_t(shader)].caster, nullptr, nullptr, false, page.ranges);
@@ -1294,22 +1342,33 @@ fn gone(p: vec3<f32>) -> f32 {
             });
             pass.End();
         };
-        for (const auto& page : packet.changes)
-            if (page.clears())
-                render(page, page.draws, true);
-        // Every page copies before the first one draws again, so the GPU changes between the two only once.
-        for (const auto& page : packet.changes)
-            if (page.still != render::shadows::Still::none) {
-                const auto layer = [&](const Image& pages) {
-                    return wgpu::TexelCopyTextureInfo{.texture = pages.texture, .origin = {0, 0, page.slot}};
-                };
-                const auto from = layer(page.saves() ? pageDepth : pageStill), to = layer(page.saves() ? pageStill : pageDepth);
-                const wgpu::Extent3D size{extent, extent, 1};
-                encoder.CopyTextureToTexture(&from, &to, &size);
+        const auto draw = [&](std::span<const render::shadows::Update> some) {
+            for (const auto& page : some)
+                if (page.clears())
+                    render(page, page.draws, true);
+            // Every page copies before the first one draws again, so the GPU changes between the two only once.
+            for (const auto& page : some)
+                if (page.still != render::shadows::Still::none) {
+                    const auto layer = [&](const Image& pages) {
+                        return wgpu::TexelCopyTextureInfo{.texture = pages.texture, .origin = {0, 0, page.slot}};
+                    };
+                    const auto from = layer(page.saves() ? pageDepth : pageStill), to = layer(page.saves() ? pageStill : pageDepth);
+                    const wgpu::Extent3D size{extent, extent, 1};
+                    encoder.CopyTextureToTexture(&from, &to, &size);
+                }
+            for (const auto& page : some)
+                if (!page.movers.empty())
+                    render(page, page.movers, false);
+        };
+        if (!picking)
+            draw(packet.changes);
+        else
+            for (unsigned turn = clusters::SHADOWS; turn < packet.picked.turns(); ++turn) {
+                if (packet.picked.parts[turn].active())
+                    picks.pick(encoder, view, turn);
+                draw(packet.picked.changed(turn));
             }
-        for (const auto& page : packet.changes)
-            if (!page.movers.empty())
-                render(page, page.movers, false);
+        collected.now.leave();
     }
 
     DeviceLimits largest() const noexcept {
@@ -2150,6 +2209,25 @@ fn gone(p: vec3<f32>) -> f32 {
             }
             volumes.step(queue, encoder, smoke, gas);
         }
+        const bool picking = packet.store && packet.picked.active();
+        collected.now.leave();
+        collected.bins = picking ? unsigned(packet.picked.parts[clusters::PICTURE].bins.size()) : 0;
+        if (picking) {
+            auto& all = *clusterFrame;
+            const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+            all.views[clusters::Lists::CAMERA] = {uniforms.vp, glm::vec2(pixels)};
+            for (std::size_t i = 0; i < packet.changes.size(); ++i)
+                for (const bool movers : {false, true})
+                    if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
+                        all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
+            if (picks.begin(queue, outputSlot, *packet.store, packet.picked, all, pixels, camera.samples, reverse, packet.view.reset, instances))
+                bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
+        }
+        // What the next draws of the camera take from the clusters.
+        const auto view = [&](clusters::Current::Rounds rounds) {
+            if (picking)
+                collected.now.enter(packet.picked, clusters::Lists::CAMERA, scene.draws.size(), rounds);
+        };
         unsigned fieldRead = field.read;
         if (field.program.enabled()) {
             const auto postFrame =
@@ -2174,7 +2252,7 @@ fn gone(p: vec3<f32>) -> f32 {
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
-            updatePages(encoder, packet, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram);
+            updatePages(encoder, packet, uniforms.temporal.z, uniforms.eyeTime.w, effects.disableLobes ? -1 : lobeProgram, outputSlot);
         // Cached shadow pages above always use the original materials. A target
         // with a material does too and never samples its own attachment.
         const FeedScope feeds(materials, display.monitor, target && target->shape.material == UINT32_MAX);
@@ -2261,7 +2339,7 @@ fn gone(p: vec3<f32>) -> f32 {
         const bool canDepth = camera.depth && !inspect && !effects.jointFiltering;
         // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        bool depthFirst = canDepth && (tiled || points ||
+        bool depthFirst = canDepth && (tiled || points || picking ||
                                        (measured && detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width,
                                                                       packet.temporal.height, 2)));
         // Only the surfaces in front have points. All others look for probes themselves.
@@ -2323,7 +2401,38 @@ fn gone(p: vec3<f32>) -> f32 {
         };
         auto& reflection = images.reflect;
         wgpu::BindGroup shading = sun.shading;
-        bool depthDrawn = false; // The reflection pass left the depth that the camera pass starts with.
+        // The depth of a view alone. The programs are those of the camera pass, so it has the colour targets
+        // too. It keeps none of them.
+        const auto depthPass = [&](bool begin, bool everyHost) {
+            std::array colors{attachment(images.hdr.view), attachment(images.motion.view)};
+            for (auto& color : colors)
+                color.storeOp = wgpu::StoreOp::Discard;
+            const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
+                                                                     .depthLoadOp = begin ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
+                                                                     .depthStoreOp = wgpu::StoreOp::Store,
+                                                                     .depthClearValue = reverse ? 0.f : 1.f};
+            const wgpu::RenderPassDescriptor desc{.label = "Depth",
+                                                  .colorAttachmentCount = colors.size(),
+                                                  .colorAttachments = colors.data(),
+                                                  .depthStencilAttachment = &depthTarget};
+            auto cmds = encoder.BeginRenderPass(&desc);
+            cmds.SetBindGroup(0, shading);
+            viewport(cmds);
+            depthDraws(cmds, opaqueDraws, everyHost);
+            cmds.End();
+        };
+        bool depthDrawn = picking; // Its depth is there already, from the clusters or the reflection pass.
+        if (picking) {
+            // What stood in front a frame ago goes first. Behind its depth the graphics card looks again
+            // for what it held back, so nothing that shows is missing.
+            picks.pick(encoder, outputSlot, clusters::PICTURE);
+            view(clusters::Current::Rounds::first);
+            depthPass(true, true);
+            picks.pickAgain(encoder, outputSlot, images.depth.view, camera.samples);
+            view(clusters::Current::Rounds::second);
+            depthPass(false, true);
+            view(clusters::Current::Rounds::both);
+        }
         if (reflections) {
             const auto capture = [&](auto& cmds, std::span<const unsigned> ids) {
                 detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram,
@@ -2340,7 +2449,7 @@ fn gone(p: vec3<f32>) -> f32 {
                     });
             };
             // Glass writes depth here, so the trace starts at the front surface.
-            const auto front = [&](auto& cmds, unsigned row) {
+            const auto front = [&](auto& cmds, unsigned row, bool ahead) { // `ahead` says that all of their depth is there.
                 cmds.SetViewport(0, float(row), float(packet.temporal.width), float(packet.temporal.height), 0, 1);
                 if (!packet.captureFront())
                     return;
@@ -2351,10 +2460,11 @@ fn gone(p: vec3<f32>) -> f32 {
                     receivers.ahead.assign(scene.draws.size(), 0);
                     depthDraws(cmds, packet.opaque, true, &receivers.ahead);
                     receivers.split(packet.opaque, packet.receivers);
-                    const bool twice = tiled || detail::depthPays(receivers.behind, triangleDraws, packet.temporal.width,
-                                                                  packet.temporal.height, detail::SURFACE_PAYS);
-                    depthDraws(cmds, receivers.depth, true);
-                    if (twice)
+                    const bool twice = tiled || ahead || detail::depthPays(receivers.behind, triangleDraws, packet.temporal.width,
+                                                                           packet.temporal.height, detail::SURFACE_PAYS);
+                    if (!ahead)
+                        depthDraws(cmds, receivers.depth, true);
+                    if (twice && !ahead)
                         depthDraws(cmds, receivers.behind, true);
                     capture(cmds, receivers.whole);
                     const auto wanted = detail::surfaceParts(parts);
@@ -2376,7 +2486,9 @@ fn gone(p: vec3<f32>) -> f32 {
             };
             const auto mirror = [&](auto& cmds) {
                 cmds.SetViewport(0, 0, float(packet.mirror.size.x), float(packet.mirror.size.y), 0, 1);
+                collected.now.leave();
                 capture(cmds, packet.mirrorDraws);
+                view(clusters::Current::Rounds::both);
                 if (pictured)
                     sky.draw(cmds, reverse);
             };
@@ -2386,7 +2498,7 @@ fn gone(p: vec3<f32>) -> f32 {
                      reflection.depth.view, [&](auto& cmds) {
                          mirror(cmds);
                          cmds.SetBindGroup(0, sun.surface);
-                         front(cmds, reflection.frontRow);
+                         front(cmds, reflection.frontRow, false);
                      }, {0, 0, 0, 0});
             } else {
                 if (active)
@@ -2396,7 +2508,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 const bool same = canDepth && packet.captureFront() && packet.panes.empty() &&
                                   opaqueDraws.size() == packet.opaque.size();
                 pass("Reflection surfaces", sun.surface, images.hdr.view, images.motion.view, images.depth.view,
-                     [&](auto& cmds) { front(cmds, 0); }, {0, 0, 0, 0}, same);
+                     [&](auto& cmds) { front(cmds, 0, picking); }, {0, 0, 0, 0}, same, picking);
                 // Light points stand for surfaces that have a depth program alone.
                 depthDrawn = same && (!points || receivers.whole.empty());
                 depthFirst |= depthDrawn;
@@ -2472,27 +2584,10 @@ fn gone(p: vec3<f32>) -> f32 {
         lastPoints = atPoints;
         lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
         if (points) {
-            // The same programs as below, so this pass has the colour targets too. It keeps none of them.
-            if (!depthDrawn) {
-                std::array colors{attachment(images.hdr.view), attachment(images.motion.view)};
-                for (auto& color : colors)
-                    color.storeOp = wgpu::StoreOp::Discard;
-                const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
-                                                                         .depthLoadOp = wgpu::LoadOp::Clear,
-                                                                         .depthStoreOp = wgpu::StoreOp::Store,
-                                                                         .depthClearValue = reverse ? 0.f : 1.f};
-                const wgpu::RenderPassDescriptor desc{.label = "Depth",
-                                                      .colorAttachmentCount = colors.size(),
-                                                      .colorAttachments = colors.data(),
-                                                      .depthStencilAttachment = &depthTarget};
-                auto cmds = encoder.BeginRenderPass(&desc);
-                cmds.SetBindGroup(0, shading);
-                viewport(cmds);
-                // Points that hold occlusion need the depth of every surface, also of one that cannot
-                // shade after it yet.
-                depthDraws(cmds, opaqueDraws, atPoints.occlusion);
-                cmds.End();
-            }
+            // Points that hold occlusion need the depth of every surface, also of one that cannot shade after
+            // it yet.
+            if (!depthDrawn)
+                depthPass(true, atPoints.occlusion);
             lightPoints.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
                                detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
@@ -2731,6 +2826,8 @@ fn gone(p: vec3<f32>) -> f32 {
             snapshot->submitted(packet.field.copy);
         if (linear)
             mapping.submitted();
+        if (picking)
+            picks.submitted();
         submission.submitted();
         if (reflect.ready() && profile.screenReflections) {
             // The next trace prefilters this history only if it can use it.
@@ -2764,6 +2861,12 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
     initShadows(scene, quality);
+    geometryAsked = quality.virtualGeometry != 0;
+    geometryReason = impl_->clusterReason;
+    if (impl_->clusterStore) {
+        clusterStore = &*impl_->clusterStore;
+        clusterRoom = impl_->picks.queue();
+    }
     if (quality.diffuseGrid && quality.environment)
         distantLight = detail::environmentLobes(*quality.environment);
     solidWidths = impl_->thin.solidFallback;
@@ -2799,6 +2902,11 @@ bool Pipeline::tracing() const {
 void Pipeline::switchRaster() {
     impl_->switchRaster();
 }
+const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
+std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
+const char* Pipeline::geometryWaits() { return impl_->wakeClusters(); }
+const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
+std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }

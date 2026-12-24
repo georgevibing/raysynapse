@@ -7,7 +7,13 @@ struct PageDraw {
 };
 [[vk::binding(0,0)]] ConstantBuffer<PageDraw> pageVP : register(b0);
 
+#ifdef CLUSTERS
+Varying vsPage(uint index:SV_VertexID) {
+    uint id,key;
+    Input v=clusterCorner(index,id,key);
+#else
 Varying vsPage(Input v,uint id:SV_InstanceID) {
+#endif
     Varying o=vertex(v,id,pageVP.matrix);
     // Deformation stores previous position in the vertex colour and packs the colour.
     if(pageVP.motion.x>=0 && o.id>=uint(max(0.,pageVP.motion.x))) o.color=vertexColor(v.color);

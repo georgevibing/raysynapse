@@ -2,6 +2,92 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Draw scanned models and forests from clusters
+
+24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
+
+**Outcome.** Static models with 10,000 triangles or more draw from clusters without a setting, and so do plants that a shader moves in the wind. A town of 1.6 billion triangles from scanned models takes about 2 ms a frame on the graphics card. Detail levels take 4.6 and Unreal Engine 5.9 with Nanite 2.0 to 2.2. Where clusters cannot run, detail levels draw and the state says why.
+
+Median of the path (95th percentile), whole frame on the graphics card, ms:
+
+| | Detail levels, D3D12 | Clusters, D3D12 | Nanite | Detail levels, browser | Clusters, browser |
+|---|---:|---:|---:|---:|---:|
+| Town, street | 2.42 (2.63) | 1.24 (1.34) | 2.10 | 3.36 (3.82) | 2.16 (2.43) |
+| Town, roofs | 2.78 (2.88) | 1.55 (1.60) | 1.98 | 3.57 (4.05) | 2.40 (2.80) |
+| Town, close | 1.93 (2.10) | 1.02 (1.14) | 1.94 | 2.60 (3.01) | 1.74 (2.01) |
+| Scan, street | 4.54 (4.87) | 1.77 (1.88) | 2.19 | 5.47 (5.88) | 3.05 (3.39) |
+| Scan, roofs | 4.57 (5.06) | 1.93 (2.00) | 2.07 | 5.21 (5.58) | 3.03 (3.39) |
+| Scan, close | 3.71 (4.14) | 1.40 (1.66) | 2.01 | 4.45 (4.83) | 2.39 (2.84) |
+| Grove, street | 3.16 (4.46) | 2.97 (3.06) | | 4.36 (4.72) | 4.06 (5.62) |
+| Grove, roofs | 3.37 (3.61) | 3.06 (3.32) | | 4.14 (4.37) | 4.10 (4.42) |
+| Grove, close | 2.59 (2.81) | 2.75 (2.98) | | 3.85 (5.48) | 3.80 (4.17) |
+
+**A fast technique was timed on a slower card.** The card lowers its clock when a frame leaves it idle. Detail levels ran at 2,760 MHz and clusters at 1,400 to 2,000, so clusters looked slower than they are and in a browser even slower than detail levels. Both players now [keep the card busy](../examples/kit-check/busy.hpp) between two timed frames. All numbers above were taken at 2,760 MHz or more, as Nanite was, and replace earlier ones. Other programs used the card on that day, so each row is from a round that none of them disturbed.
+
+**The limits.** [The plan](engineering/dense-scenes.md#3-it-is-at-least-as-good-as-what-ships) froze them before this work.
+
+| Limit | Result |
+|---|---|
+| D3D12 time no more than Nanite, six paths | Met on all six, by 7% over the scan's roofs and by 19 to 47% elsewhere |
+| Browser time less than detail levels, six paths | Met on all six |
+| Browser picture within 3 of 255 of D3D12 | Met. No block of the town, the scan or the grove is further apart |
+| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs |
+| Processor time under 2.7 ms | Missed. A frame takes 3.1 to 3.9 ms with either technique |
+| Largest jump between two frames no more than Nanite | Open. Unreal has not been filmed |
+| Memory while travelling | Open. Pieces do not stream yet |
+
+**In motion.** Films of 60 frames of each path. The largest jump of a block that full detail does not make, of 255, and the share of blocks that jump by more than 4:
+
+| | Detail levels | Clusters |
+|---|---:|---:|
+| Town, street | 13.5 · 0.018% | 7.9 · 0.004% |
+| Town, roofs | 8.5 · 0.012% | 5.1 · 0.001% |
+| Town, close | 15.4 · 0.015% | 8.9 · 0.006% |
+| Scan, street | 21.7 · 0.217% | 22.2 · 0.105% |
+| Scan, roofs | 7.1 · 0.023% | 10.5 · 0.011% |
+| Scan, close | 28.1 · 0.116% | 14.1 · 0.073% |
+
+**Plants in the wind.** The grove has the streets of the town with trees, bushes and grass instead of houses, 87 million triangles in 11,181 objects, and every leaf moves. Against full detail these blocks change, over three pictures of each path:
+
+| | Detail levels | Clusters |
+|---|---:|---:|
+| Street | 4.4 to 7.1% | 0.8 to 1.0% |
+| Roofs | 14.1 to 14.7% | 3.1 to 3.9% |
+| Close | 5.9 to 6.6% | 0.4 to 0.5% |
+
+Detail levels make crowns thinner in the distance, and clusters keep them as full as they are. They take about the same time here. In films 0.04 to 0.15% of the blocks jump by more than 4, against 0.08 to 0.43%. Over the roofs the grove needs more than the 16 million triangles that a frame may have, and the picture takes up to 1.5 pixels of error instead of one. This scene was not drawn in Unreal.
+
+**On by default.** What it took:
+
+- **Only models that gain.** The importer makes pieces from 10,000 triangles, or 1,000 for loose leaves. Leaving smaller meshes out changes neither time nor picture. Grass without pieces raised the changed blocks from 0.5 to 1.8%.
+- **Memory by the scene.** The lists took 257 MB whatever was loaded. They now take 25 MB in a small scene, 89 to 204 MB in the towns and 232 MB in the grove. A game without such models pays nothing.
+- **Downloads that stay small.** The importer inside the [TypeScript package](typescript.md) makes no pieces, because a player would wait up to twice as long for a detailed model. It loads those of a pack made ahead of time, and its shaders add 7 KB. The [worlds](../examples/worlds/README.md) and [Orbit](../examples/orbit/README.md) hold their frame rate without pieces and would download up to a third more, so they import with `--no-virtual-geometry`.
+- **A browser that does not wait.** The programs take up to half a second to compile. A scene without such models starts as before, and they compile behind the detail levels when the first one arrives.
+
+**Causes found on the way.**
+
+- **A slow browser frame lost its report.** The renderer learns from each frame which shadow pages came out too coarse. After a hitch a browser reports several frames at once, and only the last one counted. A page could stay coarse for ever, and 1.2% of the blocks of a still picture differed instead of 0.07%.
+- **The state spoke too soon.** Between loading the first model with clusters and the first frame that draws it, a browser game that read the state got an error, because the counters it reads did not exist yet. Until that frame the state now says that the detail levels draw, and why.
+- **A sudden view left holes.** When a wall goes away, all that it hid is picked again in the same frame. If that did not fit, the retry asked for coarser clusters, which nothing had kept, and 18% of the blocks were wrong for one frame. The retry now walks down from the whole models again and takes enough error to fit. The same frame now differs in none.
+- **A browser on an AMD or Intel card never changed over** when its first model with clusters came after the start. It needs a pass for the depth that was only prepared for cards we had measured. Checked with the name of the card changed, not on such a card.
+- **Shadows of cut-out objects.** In a browser, two objects of one material with a different `DrawStyle::cutoffScale` shared the shadow program of the first, so one that is cut away could cast a solid shadow.
+- **Models that came and went without being seen stayed in memory** until a frame drew clusters.
+- **Glass drawn after smoke** missed two bindings on Direct3D 12. The rules ask for them. This card drew the right picture without them too, so no check here can fail for it.
+- **A late start kept the old shadows.** Pages that detail levels had filled while the browser compiled stayed until something in them moved. They are now drawn again when clusters take over.
+- **Triangles that show nothing.** Most of the smallest ones face away or pass between the samples. The pass that writes them now leaves those out, 2.5 million instead of 9.4 over the scan's roofs. The picture differs from the one before by no more than two runs of the same build do.
+- **Every reader of a counter wrote to it.** A browser turns the read of an atomic number into a write on Direct3D. Reading a plain copy took picking from 2.5 to 0.5 ms.
+- **Relief gained contrast in the distance.** The importer stretched the mean of several normals back to length one, which makes it lean too far. It now keeps the lean. The changed blocks over the scan's roofs fell from 1.40–1.55% to 0.6–0.9%.
+
+**How it is checked.** [`kit-check --clusters`](../examples/kit-check/README.md#virtual-geometry) compares clusters with every triangle on both backends: near, far, in the wind, in motion, through a cutaway, in a render target, in a window beside one, behind smoke and glass, with cut-outs, after models left and came back, after a wall in front of 96 objects went away, and after a late start. At most 0.24% of the blocks change, and 0.85 to 1.55% with detail levels. The check fails without the fixes for the late start and the sudden view and failed before the ones for lost reports and cut-out shadows. An independent review of the code by Codex found the sudden view and the four points after it.
+
+**In a game.** The [starter](../examples/starter/README.md) with a wall, a column and a rock added draws them from clusters at Low, Medium and High, with bounce light, on both players. Its Windows and browser pictures have no pixel more than 8 of 255 apart.
+
+**What did not help.** Two other normals for a simplified corner, the mean over the area it stands for and the direction of the triangles around it, are both further from full detail. Half the error for leaves draws a third more triangles, and enlarged twice the pictures look the same.
+
+**Limits.** One graphics card. No Apple GPU and no small device yet. The models share eight meshes without textures, so memory for many different scans is not tested.
+
+**Next.** Skip hidden objects in every scene, without clusters. Then cheaper small triangles, which would pay for half the error.
+
 ## Show a live view in the HUD
 
 24 December 2026 · `Pipeline::setTargets`, `renderTo`, `setHud`, `draw` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090

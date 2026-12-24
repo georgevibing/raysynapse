@@ -23,6 +23,7 @@
 #include "hud-check.hpp"
 #include "views.hpp"
 #include "marks.hpp"
+#include "clusters.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
@@ -57,8 +58,8 @@
 #include "eye-scene.hpp"
 #include "hair-scene.hpp"
 #include "motion-scene.hpp"
-#include "dense-scene.hpp"
 #endif
+#include "dense-scene.hpp"
 #include "lobe-occlusion.hpp"
 #include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
@@ -1165,6 +1166,24 @@ roomcheck::Images& roomImages() {
     static roomcheck::Images images("/shaders", false);
     return images;
 }
+std::unique_ptr<densecheck::Browser> dense;
+extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters) try {
+    if (!dense)
+        dense = std::make_unique<densecheck::Browser>();
+    dense->open(clusters != 0);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int denseDraw(unsigned shot, unsigned pose, int cut) try {
+    dense->draw(shot, pose, cut != 0);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE void denseReport() { densecheck::report(*dense->pipeline); }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* roomNames() {
     static std::string files;
     files.clear();
@@ -1347,6 +1366,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* marksLog() {
     if (!marked)
         marked = std::make_unique<markscheck::Check>("/shaders", false);
     bakedText = marked->describe();
+    return bakedText.c_str();
+}
+// Clusters: the same page protocol.
+std::unique_ptr<clustercheck::Check> clustered;
+clustercheck::Check& clusterShots() {
+    if (!clustered)
+        clustered = std::make_unique<clustercheck::Check>("/shaders", "/clusters", false);
+    return *clustered;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawClusters(int shot) try {
+    return clusterShots().draw(std::size_t(shot)) ? 2 : 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* clustersLog() {
+    bakedText = clusterShots().describe();
     return bakedText.c_str();
 }
 // HUD quads: the same page protocol.
@@ -1700,6 +1736,10 @@ int terrainMain(const fs::path& root, const fs::path& out, bool debug) {
 }
 
 int main(int argc, char** argv) try {
+    if (argc == 3 && std::string_view(argv[2]) == "--dense-film") {
+        densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true);
+        return 0;
+    }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
@@ -1782,6 +1822,7 @@ int main(int argc, char** argv) try {
     const bool blended = std::ranges::find(args, "--panes") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
     const bool marks = std::ranges::find(args, "--marks") != args.end();
+    const bool clusters = std::ranges::find(args, "--clusters") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
     const bool views = std::ranges::find(args, "--views") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
@@ -1794,10 +1835,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky + marks + overlay + views ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + overlay + views > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky + marks + clusters + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + clusters + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --hud | --views] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --clusters | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -1816,7 +1857,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (denseScene) {
-        densecheck::draw(fs::absolute(argv[0]).parent_path(), out, debug);
+        densecheck::draw(fs::absolute(argv[0]).parent_path(), out, debug, false);
         return 0;
     }
     if (eyeScene) {
@@ -1932,6 +1973,17 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "marks.json") << check.describe();
         std::cout << "marks " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (clusters) {
+        clustercheck::Check check(root / "shaders", root / "clusters", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            while (check.draw(i)) {
+            }
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "clusters.json") << check.describe();
+        std::cout << "clusters " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (overlay) {

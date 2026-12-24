@@ -1,6 +1,7 @@
 #pragma once
 
 #include "baked.hpp"
+#include "clusters.hpp"
 #include "material.hpp"
 #include "texture-format.hpp"
 #include <array>
@@ -140,6 +141,8 @@ struct Scene {
     // importer makes them. stage::Stage draws them at a distance and everything else ignores them.
     std::vector<DrawLevel> levels;
     std::vector<std::uint32_t> levelIndices;
+    // Optional clusters of static draws, for Quality::virtualGeometry. The importer makes them.
+    render::clusters::Set clusters;
 
     void updateWorld() {
         for (auto& n : nodes)

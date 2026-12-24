@@ -33,6 +33,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
     endif()
 endif()
 
+# The graphics card picks what to draw of very detailed static models. The import makes the clusters for it where a
+# model has enough triangles. OFF draws detail levels alone. See docs/virtual-geometry.md in the renderer.
+set(GAME_VIRTUAL_GEOMETRY ON)
+
 set(GAME_TEXTURES "fast" CACHE STRING "Texture packing mode: fast or compressed")
 if(NOT GAME_TEXTURES STREQUAL "fast" AND NOT GAME_TEXTURES STREQUAL "compressed")
     message(FATAL_ERROR "Unknown GAME_TEXTURES=\"${GAME_TEXTURES}\". Use fast or compressed.")
@@ -106,6 +110,11 @@ engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
 engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)
+set(import_options)
+if(NOT GAME_VIRTUAL_GEOMETRY)
+    target_compile_definitions(game PRIVATE GAME_NO_VIRTUAL_GEOMETRY=1) # Read in raster.hpp.
+    set(import_options --no-virtual-geometry)
+endif()
 # Your surface shaders. List the same names in looks.hpp, used by raster.hpp.
 engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
@@ -135,6 +144,8 @@ if(EXISTS "${engine}/engine/assets/CMakeLists.txt")
         "${engine}/engine/assets/formats.mjs"
         "${engine}/engine/assets/levels.mjs"
         "${engine}/engine/assets/simpler.mjs"
+        "${engine}/engine/assets/clusters.mjs"
+        "${engine}/engine/assets/cluster-pack.mjs"
         "${engine}/engine/assets/tool-revision.mjs"
         "${engine}/engine/animation/pack.mjs"
         "${engine}/engine/animation/model.mjs"
@@ -181,10 +192,10 @@ foreach(model IN LISTS models)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/models/${model}")
     # Replacing a GLB from an archive can move its modification time backwards.
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}${part_names}")
+    file(GENERATE OUTPUT "${stage}/${pack}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}${part_names}${import_options}")
     # game.json names the player and the clips its actions need. A missing clip stops here.
     add_custom_command(OUTPUT "${stage}/${pack}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" "${source}" "${stage}/${pack}" --project "${CMAKE_CURRENT_SOURCE_DIR}" --textures "${GAME_TEXTURES}" ${import_options}
         DEPENDS "${source}" ${parts} "${stage}/${pack}.sha256" "${importer}" ${import_writers} "${CMAKE_CURRENT_SOURCE_DIR}/game.json"
         COMMENT "Importing models/${model}" VERBATIM)
     list(APPEND packs "${stage}/${pack}")
@@ -200,9 +211,9 @@ foreach(level IN LISTS levels)
     cmake_path(REPLACE_EXTENSION level LAST_ONLY level OUTPUT_VARIABLE file)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/levels/${level}")
     file(SHA256 "${source}" digest)
-    file(GENERATE OUTPUT "${stage}/${file}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}")
+    file(GENERATE OUTPUT "${stage}/${file}.sha256" CONTENT "${digest}:${GAME_TEXTURES}:${tool_revision_digest}${import_options}")
     add_custom_command(OUTPUT "${stage}/${file}"
-        COMMAND "${NODE_EXECUTABLE}" "${importer}" --level "${source}" "${stage}/${file}" --textures "${GAME_TEXTURES}"
+        COMMAND "${NODE_EXECUTABLE}" "${importer}" --level "${source}" "${stage}/${file}" --textures "${GAME_TEXTURES}" ${import_options}
         DEPENDS "${source}" "${stage}/${file}.sha256" "${importer}" ${import_writers}
         COMMENT "Importing levels/${level}" VERBATIM)
     list(APPEND packs "${stage}/${file}")

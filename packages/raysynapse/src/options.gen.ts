@@ -13,6 +13,8 @@ export type ExposureMode = 'manual' | 'automatic';
 export type FogShape = 'box' | 'sphere';
 /** Values 5..10 are 4x4 16-byte block formats. */
 export type TextureFormat = 'rgba8' | 'srgb8' | 'rgba16f' | 'bc7' | 'bc7srgb' | 'astc4x4' | 'astc4x4srgb' | 'etc2' | 'etc2srgb' | 'uastc' | 'uastcsrgb';
+/** What draws the models that have clusters. */
+export type GeometryTechnique = 'off' | 'levels' | 'clusters';
 export type Hdr = 'off' | 'available' | 'always';
 /**
  * Where a view works out light that changes slowly over a surface: `DiffuseLight.probes` and
@@ -72,6 +74,12 @@ export interface Quality {
    * @defaultValue false
    */
   movingShadows: boolean;
+  /**
+   * The most megabytes of clusters on the graphics card, for draws with `DrawStyle.clusters`. Zero
+   * is off. Needs photometric raster and shadow pages.
+   * @defaultValue 256
+   */
+  virtualGeometry: number;
   /**
    * Four explicit alpha tests per pixel in the 4x photometric scene pass.
    * @defaultValue false
@@ -1293,6 +1301,56 @@ export interface OutlineState {
   readonly samples: number;
 }
 
+/** What `Quality.virtualGeometry` does. */
+export interface GeometryState {
+  /** @defaultValue 'off' */
+  readonly technique: GeometryTechnique;
+  /** The setting or limit in the way, or empty. */
+  readonly reason: string;
+  /**
+   * Bytes for clusters on the graphics card.
+   * @defaultValue 0
+   */
+  readonly capacity: number;
+  /** @defaultValue 0 */
+  readonly used: number;
+  /**
+   * Bytes of its other buffers.
+   * @defaultValue 0
+   */
+  readonly working: number;
+  /**
+   * Meshes that found no room. Their draws keep the ordinary triangles.
+   * @defaultValue 0
+   */
+  readonly missing: number;
+  /**
+   * Draws of the last view that it stood for, the camera's alone.
+   * @defaultValue 0
+   */
+  readonly draws: number;
+  /**
+   * From a frame the graphics card has finished, a few back: the camera and the shadow pages
+   * together.
+   * @defaultValue 0
+   */
+  readonly clusters: number;
+  /** @defaultValue 0 */
+  readonly triangles: number;
+  /**
+   * Over 1: the picture and the shadows took this much more error than asked, to make them fit.
+   * @defaultValue 1
+   */
+  readonly coarser: number;
+  /** @defaultValue 1 */
+  readonly coarserShadows: number;
+  /**
+   * Even so something was left out. Lower the detail.
+   * @defaultValue false
+   */
+  readonly full: boolean;
+}
+
 /**
  * What the last view read at light points. False for a term that is off or was read at every
  * pixel.
@@ -1432,6 +1490,7 @@ export interface Structs {
   TemporalState: TemporalState;
   ReflectionState: ReflectionState;
   OutlineState: OutlineState;
+  GeometryState: GeometryState;
   LightPointState: LightPointState;
   OutputState: OutputState;
   ExposureReading: ExposureReading;
@@ -1449,6 +1508,7 @@ export const enums: Readonly<Record<string, readonly (readonly [name: string, va
   ExposureMode: [['manual', 0], ['automatic', 1]],
   FogShape: [['box', 0], ['sphere', 1]],
   TextureFormat: [['rgba8', 0], ['srgb8', 1], ['rgba16f', 2], ['bc7', 3], ['bc7srgb', 4], ['astc4x4', 5], ['astc4x4srgb', 6], ['etc2', 7], ['etc2srgb', 8], ['uastc', 9], ['uastcsrgb', 10]],
+  GeometryTechnique: [['off', 0], ['levels', 1], ['clusters', 2]],
   Hdr: [['off', 0], ['available', 1], ['always', 2]],
   LightPoints: [['automatic', 0], ['everyPixel', 1]],
   Measurement: [['none', 0], ['illuminance', 1], ['exposed', 2]],
@@ -1472,6 +1532,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['shadowPages', 'u32'],
     ['pageSize', 'u32'],
     ['movingShadows', 'bool'],
+    ['virtualGeometry', 'u32'],
     ['sampleCutouts', 'bool'],
     ['directionalRefinement', 'bool'],
     ['pageFilter', 'enum', 'PageFilter'],
@@ -1785,6 +1846,20 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
   ['OutlineState', [
     ['draws', 'u32'],
     ['samples', 'u32'],
+  ]],
+  ['GeometryState', [
+    ['technique', 'enum', 'GeometryTechnique'],
+    ['reason', 'string'],
+    ['capacity', 'u64'],
+    ['used', 'u64'],
+    ['working', 'u64'],
+    ['missing', 'u32'],
+    ['draws', 'u32'],
+    ['clusters', 'u32'],
+    ['triangles', 'u32'],
+    ['coarser', 'f32'],
+    ['coarserShadows', 'f32'],
+    ['full', 'bool'],
   ]],
   ['LightPointState', [
     ['probes', 'bool'],

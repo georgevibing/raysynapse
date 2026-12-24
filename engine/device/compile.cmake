@@ -48,7 +48,7 @@ function(engine_shader output directory name source entry stage)
         endif()
     endif()
     foreach(option IN ITEMS BAKED_LIGHT DIFFUSE_GRID INDIRECT_SURFACES RAY PLAIN_MATERIAL JOINT_FILTER
-            SAMPLE_CUTOUTS DIFFERENTIAL_MOTION BARE_CAMERA SURFACE_ONLY)
+            SAMPLE_CUTOUTS DIFFERENTIAL_MOTION BARE_CAMERA SURFACE_ONLY CLUSTERS)
         if("-D${option}=1" IN_LIST ARGN)
             set(eligible FALSE)
         endif()

@@ -19,6 +19,8 @@ The town has more than a hundred times the triangles of Meridian. The scan stand
 - **Roofs.** A flight above the town. Little is hidden.
 - **Close.** A slow pass along a carved wall. Nearly everything is hidden.
 
+A third size, the **grove**, puts trees, bushes and grass on the same streets, 87 million triangles that all move in the wind. It has no limits of its own yet and was not drawn in Unreal. [Its results](../progress.md#draw-scanned-models-and-forests-from-clusters) are in the log.
+
 ## Where we stand
 
 Times on the graphics card in ms, median of the path at 1920 × 1080 on an RTX 4090 with Direct3D 12. Every renderer leaves out bounce light, reflections and ambient occlusion and rebuilds its picture over time at native size.
@@ -27,29 +29,46 @@ Times on the graphics card in ms, median of the path at 1920 × 1080 on an RTX 4
 |---|---:|---:|---:|
 | **Town** | | | |
 | RaySynapse before this work | 3.40 | 3.74 | 2.75 |
-| RaySynapse now | 2.39 | 2.72 | 1.90 |
+| RaySynapse, detail levels | 2.39 | 2.72 | 1.90 |
+| RaySynapse, virtual geometry | **1.24** | **1.55** | **1.02** |
 | Unreal Engine 5.9, Nanite and virtual shadow maps | 2.10 | 1.98 | 1.94 |
 | Unreal Engine 5.9, its own detail levels and shadow cascades | 1.57 | 1.41 | 1.50 |
 | **Scan** | | | |
 | RaySynapse before this work | 10.73 | 8.89 | 8.67 |
-| RaySynapse now | 4.50 | 4.48 | 3.66 |
+| RaySynapse, detail levels | 4.50 | 4.48 | 3.66 |
+| RaySynapse, virtual geometry | **1.77** | **1.93** | **1.40** |
 | Unreal Engine 5.9, Nanite and virtual shadow maps | 2.19 | 2.07 | 2.01 |
 
 Unreal could not be timed with its own detail levels on the scan. Its importer had not finished the second mesh after twelve minutes.
 
-A fast picture is only worth something if it is the same picture. So each renderer is also compared with its own picture at full detail. The number is the share of blocks of 8 × 8 pixels that differ by more than 2 of 255, over three pictures of each path.
+All of these ran at 2,760 MHz or more. A card lowers its clock when a frame leaves it idle, so a fast technique looks slower than it is unless [something keeps the card busy](../progress.md#draw-scanned-models-and-forests-from-clusters) between two timed frames.
+
+The same frames in Chromium with WebGPU, on the same card. No shipped engine draws this scene there.
+
+| | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Town, detail levels | 3.36 | 3.57 | 2.60 |
+| Town, virtual geometry | **2.16** | **2.40** | **1.74** |
+| Scan, detail levels | 5.47 | 5.21 | 4.45 |
+| Scan, virtual geometry | **3.05** | **3.03** | **2.39** |
+
+A fast picture is only worth something if it is the same picture. So each renderer is also compared with its own picture at full detail. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour, over three pictures of each path. An earlier version of this table measured the mean of the three colours, which gives smaller numbers.
 
 | | Street | Roofs | Close |
 |---|---:|---:|---:|
 | **Town** | | | |
-| RaySynapse now, one pixel | 0.02–0.03% | 0.12–0.22% | 0.00–0.09% |
-| Unreal, Nanite | 0.00–0.04% | 0.00–0.04% | 0.00–0.04% |
-| Unreal, its own detail levels | 0.11–0.18% | 4.90–5.18% | 0.03–0.19% |
+| RaySynapse, detail levels | 0.02–0.04% | 0.21–0.42% | 0.00–0.15% |
+| RaySynapse, virtual geometry | 0.01–0.02% | 0.04–0.08% | 0.00–0.06% |
+| Unreal, Nanite | 0.01–0.05% | 0.04–0.05% | 0.00–0.01% |
+| Unreal, its own detail levels | 0.12–0.21% | 6.00–6.39% | 0.03–0.27% |
 | **Scan** | | | |
-| RaySynapse now, one pixel | 0.31–0.57% | 0.21–0.47% | 0.07–0.32% |
-| Unreal, Nanite | 0.03–0.11% | 0.09–0.11% | 0.00–0.17% |
+| RaySynapse, detail levels | 0.38–0.69% | 0.40–0.71% | 0.09–0.47% |
+| RaySynapse, virtual geometry | 0.19–0.28% | 0.63–0.86% | 0.02–0.16% |
+| Unreal, Nanite | 0.04–0.12% | 0.10–0.12% | 0.00–0.19% |
 
-**What it says.** With ordinary models the graphics card is close to Nanite. With scanned models Nanite takes half our time. Unreal's own detail levels are the fastest on the town and change the view over the roofs visibly, so they are not the bar. The bar is Nanite, in time and in picture.
+**What it says.** Unreal's own detail levels are the fastest on the town and change the view over the roofs visibly, so they are not the bar. The bar is Nanite, in time and in picture. Virtual geometry takes less time than Nanite on all six paths. In the picture it is close to level on the town: ahead on the street, a few hundredths of a percent behind over the roofs and in one picture of the wall. On the scan it is behind.
+
+**How to read the scan.** Unreal's full detail is not every triangle there. Its picture with all detail asked for takes as long as the ordinary one, 2.0 to 2.6 ms, which is not enough for hundreds of millions of triangles. So its number says how far two of its settings are apart, and ours how far we are from the whole model. The limit below stays as it was written.
 
 ## Where the time can go
 
@@ -79,9 +98,9 @@ All of this holds from one build and one set of settings.
 - The picture is the same, byte for byte, as without the test. That holds through a walk, a fast turn, a cut, a teleport and a door that opens.
 - A device that cannot do it draws as today and reports that.
 
-### 2. A game can switch on virtual geometry
+### 2. A game has virtual geometry
 
-A game that wants scanned models asks for it once, with one setting. It is off by default.
+It is on by default since the owner's decision of 24 December 2026, and one setting turns it off. The first version of this plan had it off. Models that gain nothing from it cost nothing.
 
 - The importer cuts a model into clusters of at most 128 triangles and joins and simplifies them step by step. Every cluster knows the error it makes.
 - The graphics card chooses the clusters for each view and each shadow page, by their own error and by what is hidden. One model can be fine near the camera and coarse at its far end. No crack opens between the two.
@@ -89,6 +108,7 @@ A game that wants scanned models asks for it once, with one setting. It is off b
 - Clusters load from disk when a view needs them and leave when memory is short.
 - Without the setting, or on a device that cannot do it, the [detail levels](../lod.md) of the same file draw. The state says which technique drew and why.
 - Every opaque material works with it, with skin, paint, probes, fog and reflections.
+- Plants that a shader moves in the wind draw from clusters too, with their shadows and their motion, and keep their leaves in the distance.
 
 ### 3. It is at least as good as what ships
 
@@ -121,11 +141,11 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 | Stage | Delivers | State |
 |---|---|---|
 | 1 | Shadow pages that choose their own detail | [Done](../progress.md#let-every-shadow-page-choose-its-detail) on 24 December 2026 |
-| 2 | Clusters from the importer | Started |
-| 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | |
+| 2 | Clusters from the importer | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026 |
+| 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. The picture of the scan and the processor time miss their limits |
 | 4 | Hidden objects skipped for every scene, without clusters | |
-| 5 | Mesh shaders and small triangles in compute, on cards that allow it | |
-| 6 | Clusters that stream from disk | |
+| 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | |
+| 6 | Clusters and textures that stream from disk | |
 
 ## How it is built
 

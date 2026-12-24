@@ -455,7 +455,7 @@
         "rendering": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "bounceLight", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
+          "required": ["cascades", "autoExposure", "ambientOcclusion", "screenReflections", "reflectionTechnique", "reflectionPlane", "reflectionProbe", "roughFallback", "movingMirror", "glassFallback", "scatterMode", "bounceLight", "geometry", "geometryReason", "receiverHistory", "splitCoverage", "solidFallback", "radialCoverage", "recovering", "historyFrames", "fog", "textureFormats", "temporal", "temporalCoverage", "internalSize", "imageBytes"],
           "oneOf": [
             { "properties": { "reflectionTechnique": { "const": "planar" }, "reflectionPlane": { "type": "integer" } } },
             { "properties": { "reflectionTechnique": { "enum": ["off", "screen"] }, "reflectionPlane": { "type": "null" } } }
@@ -473,6 +473,8 @@
             "glassFallback": { "type": "boolean" },
             "scatterMode": { "enum": ["none", "edge", "blur"], "description": "How the last view drew light that spreads under skin, wax or marble. none when it showed no such surface" },
             "bounceLight": { "enum": ["off", "surface", "rayTraced", "probes"], "description": "Which technique drew light that bounces off the scene in the last view. probes at Medium and High of an unchanged game, off at Low" },
+            "geometry": { "enum": ["off", "levels", "clusters"], "description": "What draws detailed static models. levels where no model has clusters or something is in the way, off when the game turned virtual geometry off" },
+            "geometryReason": { "type": "string", "description": "What is in the way when geometry is levels. Otherwise empty" },
             "receiverHistory": { "type": "boolean" },
             "splitCoverage": { "type": "boolean" },
             "solidFallback": { "type": "boolean" },

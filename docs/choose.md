@@ -42,6 +42,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Bounce light is on at Medium and High.** `bounceLight` in `raster.hpp` turns on probes, which light a whole level. Low leaves it off. Set it to `false` and remove `engine_stage_diffuse_grid` from `CMakeLists.txt` to save graphics memory and part of the download. In the game, look at a shaded wall beside sunlit ground. In your own loop set `q.diffuseGrid = true;` for the Pipeline and `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::probes;` for each draw. Set `fx.indirect = 0;` to compare.
 
+### [Virtual geometry](virtual-geometry.md)
+
+**Virtual geometry is on by default.** The next build gives each static model with 10,000 triangles or more the pieces it needs, and plants from 1,000. Put a detailed model in `models/` and walk around it. To compare, change `set(GAME_VIRTUAL_GEOMETRY ON)` to `OFF` in CMakeLists.txt and detail levels draw everything. In your own loop `q.virtualGeometry = 0;` does the same.
+
 ### [Glass, cloth and metal](surfaces.md)
 
 **Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.

@@ -34,7 +34,7 @@ export async function importFile(bytes, name, { base, address, files: given = []
   const input = 'in/' + name.replaceAll('/', ' '), output = 'out/model.pack';
   const read = finder(address, given), run = async () => {
     files.set(input, bytes);
-    return importModel(input, output, { read });
+    return importModel(input, output, { read, virtualGeometry: false }); // See clusters.js.
   };
   tangents.missed = false;
   try {

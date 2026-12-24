@@ -14,6 +14,13 @@ uint lightLayers(Instance a) { return uint(abs(a.emissive.w))&0xffffu; }
 bool cutsAway(Instance a) { return abs(a.emissive.w)>=65536.; }
 // `word` is zero or one more than the layers the sun leaves out. See gpu::detail::layerWord.
 bool sunReaches(float word,Instance a) { return word<=1. || (lightLayers(a)&~(uint(word)-1u))!=0u; }
+#ifdef CLUSTERS // Read from buffers. The WGSL target takes every semantic for a vertex attribute.
+struct Input {
+    float3 position,normal;
+    float2 uv;
+    float4 tangent,color;
+};
+#else
 struct Input {
     float3 position : POSITION;
     float3 normal : NORMAL;
@@ -21,3 +28,4 @@ struct Input {
     float4 tangent : TANGENT;
     float4 color : COLOR0;
 };
+#endif

@@ -1,0 +1,475 @@
+// Quality::virtualGeometry. The graphics card walks the cluster trees of all objects, for every shadow page at once
+// and then for the camera, and writes one index list for each group of draws. Lists, limits and the
+// processor reference: ../clusters.hpp. Mesh data: ../../render/clusters.hpp.
+#include "types.slang"
+
+struct View {
+    Transform vp;
+    float4 sides;  // How long the planes x + w, w - x, y + w and w - y are, for the distance to a sphere.
+    float4 depths; // The planes z and w - z, then pixels for a unit at clip w 1, and the length of w.
+};
+static const uint VIEWS=512;
+struct Frame {
+    uint4 sizes;   // Bins, triangles that fit, visible clusters that fit, samples of a pixel.
+    uint4 lists;   // Where the groups, the later records and the later clusters start in items, and end.
+    uint4 tree;    // Where the meshes, the records and the page table start in tree, in uint4. The triangles to aim for while
+                   // the error is at most SPARED times what was asked.
+    float4 screen; // Drawn pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use. -1 for
+                   // shadows, which have one round.
+    uint4 mips[16]; // Of the pyramid: start, width, height.
+    Transform before; // The camera a frame ago.
+    View views[VIEWS];
+};
+[[vk::binding(0,0)]] ConstantBuffer<Frame> frame : register(b0);
+
+// Numbers in `counters`. ../clusters.hpp has the same list.
+static const uint QUEUE_FROM=0,QUEUE_COUNT=1,QUEUE_NEXT=2,QUEUE_TAIL=3;
+static const uint GROUP_FROM=4,GROUP_COUNT=5,GROUP_NEXT=6,GROUP_TAIL=7;
+static const uint LATER_RECORDS=8,LATER_CLUSTERS=9;
+static const uint DRAWN_FROM=10,DRAWN_COUNT=11,DRAWN_TAIL=12,TRIANGLES=13;
+static const uint ROUND=14; // 0, then 1 for what the first round found hidden.
+static const uint FULL=15;  // One bit for each list that was too short.
+static const uint COARSER=16; // A float: how much more error than asked, to make everything fit.
+static const float SPARED=3;  // Shadows that are coarser still darken the surfaces that cast them.
+static const uint QUEUE_BASE=17,GROUP_BASE=18; // The tails when the frame began.
+static const uint TRIES=19; // How often a round began again.
+static const uint SERIAL=20; // The number of the frame, for the processor.
+static const uint SEEDS=21;  // Entries of the first queue, for the processor.
+static const uint SHOWN=22;  // Triangles that the draws got, for the processor.
+static const uint BINS=23;
+// Places in `args`, in words.
+static const uint RECORD_ARGS=0,GROUP_ARGS=4,LATER_ARGS=8,INDEX_ARGS=12;
+// Copies of the counters that every thread of a step reads. A browser turns each read of an atomic number into a
+// write on Direct3D, and thousands of threads then wait for each other.
+static const uint NOW=16,NOW_QUEUE_FROM=16,NOW_QUEUE_COUNT=17,NOW_GROUP_FROM=18,NOW_GROUP_COUNT=19,NOW_LATER=20,NOW_ROUND=21,NOW_COARSER=22;
+static const uint NOW_DRAWN_FROM=16,NOW_DRAWN_COUNT=17; // For clusterIndices, which reads none of the others above NOW_ROUND.
+static const uint DRAW_ARGS=24;
+static const uint WIDE=32768; // A browser starts at most 65535 groups in a row.
+static const uint GROUP=0x80000000u,NONE=0xffffffffu;
+
+struct Entry {
+    uint4 place;  // Instance, mesh, bits, and a float: how far its shader moves a corner, in mesh units.
+    float4 scale; // Its error in pixels and in shadow texels, its size, and its size a frame ago.
+};
+static const uint MIRRORED=1,BOTH_SIDES=2,WHOLE=4; // Bits of an entry. WHOLE draws all triangles of a cluster.
+struct Mesh {
+    float4 grid;   // Origin and step of its corners.
+    uint4 records; // The first record, the roots, steps down the tree, and the first place in the page table.
+};
+struct Record { float4 bounds,sphere; uint4 rest; };
+struct Drawn {
+    uint4 place; // Instance, first corner in pool, a number that stays the same, view and the bits above it.
+    float4 grid; // Origin and step of its mesh.
+    uint4 draw;  // Bin and mirrored, triangles and corners, first triangle in pool, unused.
+};
+
+#if defined(RECORDS) || defined(CLUSTERS_PASS) || defined(LATER)
+[[vk::binding(1,0)]] StructuredBuffer<Instance> instances : register(t0);
+[[vk::binding(2,0)]] StructuredBuffer<uint4> tree : register(t1);
+[[vk::binding(3,0)]] StructuredBuffer<uint> pool : register(t2);
+[[vk::binding(4,0)]] StructuredBuffer<float> pyramid : register(t3);
+[[vk::binding(5,0)]] RWStructuredBuffer<Atomic<uint>> counters : register(u0);
+[[vk::binding(6,0)]] RWStructuredBuffer<uint4> items : register(u1);
+[[vk::binding(7,0)]] RWStructuredBuffer<Drawn> drawn : register(u2);
+[[vk::binding(12,0)]] StructuredBuffer<uint> now : register(t7); // The start of `args`.
+
+Entry entryAt(uint i) { Entry e; e.place=tree[2*i]; e.scale=asfloat(tree[2*i+1]); return e; }
+Mesh meshAt(uint i) {
+    uint at=frame.tree.x+3*i;
+    Mesh m; m.grid=asfloat(tree[at]); m.records=tree[at+1]; return m;
+}
+Record recordAt(uint i) {
+    uint at=frame.tree.y+3*i;
+    Record r; r.bounds=asfloat(tree[at]); r.sphere=asfloat(tree[at+1]); r.rest=tree[at+2]; return r;
+}
+// Where a page lies in pool, or NONE while it is not there.
+uint pageAt(uint page) { return tree[frame.tree.z+(page>>2)][page&3]; }
+
+float4 sphereOf(Transform world,float stretch,float4 local) {
+    return float4(world.apply(float4(local.xyz,1)).xyz,local.w*stretch);
+}
+// Whether an error around a sphere is small enough to show. As ErrorScale in ../../render/error-scale.hpp.
+bool fits(View v,float4 s,float error) {
+    float w=v.vp.apply(float4(s.xyz,1)).w,spread=v.depths.w*s.w;
+    float depth=w-spread>0 ? w-spread : w+spread<0 ? -(w+spread) : 0;
+    return min(error,1e28)*v.depths.z<=depth;
+}
+bool outside(View v,float4 s) {
+    float4 p=v.vp.apply(float4(s.xyz,1));
+    return any(float4(p.w+p.x,p.w-p.x,p.w+p.y,p.w-p.y)<-s.w*v.sides) || any(float2(p.z,p.w-p.z)<-s.w*v.depths.xy);
+}
+// Whether the depth in the pyramid hides a sphere. The bounds are exact for every projection.
+bool hidden(Transform vp,float4 s) {
+    float4 p=vp.apply(float4(s.xyz,1));
+    float3 rw=float3(vp.x.w,vp.y.w,vp.z.w);
+    float nearest=p.w-s.w*length(rw);
+    if(nearest<=0 || frame.mips[0].y==0) return false;
+    float3 at=p.xyz/p.w,reach=s.w/nearest*float3(length(float3(vp.x.x,vp.y.x,vp.z.x)-at.x*rw),
+                                                 length(float3(vp.x.y,vp.y.y,vp.z.y)-at.y*rw),
+                                                 length(float3(vp.x.z,vp.y.z,vp.z.z)-at.z*rw));
+    float2 lo=(float2(at.x-reach.x,-at.y-reach.y)*.5+.5)*frame.screen.xy,hi=(float2(at.x+reach.x,-at.y+reach.y)*.5+.5)*frame.screen.xy;
+    if(any(hi<=0) || any(lo>=frame.screen.xy)) return false;
+    uint2 last=frame.mips[0].yz-1;
+    uint2 from=min(uint2(max(lo,0))>>1,last),to=min(uint2(max(hi,0))>>1,last);
+    uint span=max(to.x-from.x,to.y-from.y),level=0;
+    [loop] while((span>>level)>2 && level<15 && frame.mips[level+1].y!=0) ++level;
+    from>>=level; to>>=level;
+    float farthest=3e38;
+    uint4 mip=frame.mips[level];
+    [loop] for(uint y=from.y;y<=to.y;++y)
+        [loop] for(uint x=from.x;x<=to.x;++x) farthest=min(farthest,pyramid[mip.x+y*mip.y+x]);
+    float front=frame.screen.z>0 ? at.z+reach.z : reach.z-at.z;
+    return front<farthest;
+}
+// Leave out what the view does not see. In the first round, `later` says that last frame's depth hides it.
+bool gone(uint view,Entry e,float4 bounds,out bool later) {
+    later=false;
+    Instance a=instances[e.place.x];
+    bounds.w+=asfloat(e.place.w);
+    float4 s=sphereOf(a.world,e.scale.z,bounds);
+    if(outside(frame.views[view],s)) return true;
+    if(view!=0) return false;
+    if(now[NOW_ROUND]!=0) return hidden(frame.views[0].vp,s);
+    later=frame.screen.w>0 && hidden(frame.before,sphereOf(a.previous,e.scale.w,bounds));
+    return false;
+}
+bool replaced(uint view,Entry e,float4 sphere,float error) {
+    float seen=error*(view==0 ? e.scale.x : e.scale.y)/asfloat(now[NOW_COARSER]);
+    sphere.w+=asfloat(e.place.w);
+    return fits(frame.views[view],sphereOf(instances[e.place.x].world,e.scale.z,sphere),seen);
+}
+void full(uint list) { counters[FULL].or(1u<<list); }
+
+// One cluster of a group: `draw` names its entry and its view and bin.
+void test(uint2 draw,uint record,uint number) {
+    uint view=draw.y>>16;
+    Entry e=entryAt(draw.x);
+    Mesh m=meshAt(e.place.y);
+    Record r=recordAt(record);
+    uint page=pageAt(m.records.w+r.rest.z);
+    if(page==NONE) return;
+    uint head=page+16*(r.rest.w+number);
+    float4 bounds=asfloat(uint4(pool[head],pool[head+1],pool[head+2],pool[head+3]));
+    float4 sphere=asfloat(uint4(pool[head+4],pool[head+5],pool[head+6],pool[head+7]));
+    uint finer=pool[head+12];
+    // Something finer replaces it, if that is there.
+    if(!replaced(view,e,sphere,asfloat(pool[head+8])) && finer!=NONE && pageAt(m.records.w+finer)!=NONE) return;
+    bool later;
+    if(gone(view,e,bounds,later)) return;
+    if(later) {
+        uint slot=counters[LATER_CLUSTERS].add(1);
+        if(slot<frame.lists.w-frame.lists.z) items[frame.lists.z+slot]=uint4(draw,record,number);
+        else full(3);
+        return;
+    }
+    uint slot=counters[DRAWN_TAIL].add(1);
+    if(slot>=frame.sizes.z) { full(4); return; }
+    uint size=pool[head+9],triangles=size&0xffffu,bin=draw.y&0xffffu;
+    Drawn d;
+    d.place=uint4(e.place.x,page+pool[head+10],head*2654435761u,view|e.place.z<<16);
+    d.grid=m.grid;
+    d.draw=uint4(bin|e.place.z<<31,size,page+pool[head+11],0);
+    drawn[slot]=d;
+    counters[BINS+now[NOW_ROUND]*frame.sizes.x+bin].add(triangles);
+}
+#endif
+
+#ifdef RECORDS
+[numthreads(32,1,1)]
+void clusterRecords(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
+    uint i=at.y*WIDE+at.x;
+    if(i>=now[NOW_QUEUE_COUNT]) return;
+    uint4 item=items[now[NOW_QUEUE_FROM]+i];
+    if(thread>=item.w) return;
+    uint view=item.y>>16,number=item.z+thread;
+    Entry e=entryAt(item.x);
+    Record r=recordAt(number);
+    if(replaced(view,e,r.sphere,asfloat(r.rest.x))) return;
+    bool later;
+    if(gone(view,e,r.bounds,later)) return;
+    if(later) {
+        uint slot=counters[LATER_RECORDS].add(1);
+        if(slot<frame.lists.z-frame.lists.y) items[frame.lists.y+slot]=uint4(item.xy,number,1);
+        else full(2);
+        return;
+    }
+    if((r.rest.y&GROUP)!=0) {
+        uint slot=counters[GROUP_TAIL].add(1);
+        if(slot<frame.lists.y-frame.lists.x) items[frame.lists.x+slot]=uint4(item.xy,number,r.rest.y&~GROUP);
+        else full(1);
+        return;
+    }
+    uint slot=counters[QUEUE_TAIL].add(1);
+    if(slot<frame.lists.x) items[slot]=uint4(item.xy,meshAt(e.place.y).records.x+r.rest.z,r.rest.y);
+    else full(0);
+}
+#endif
+
+#ifdef CLUSTERS_PASS
+[numthreads(32,1,1)]
+void clusterGroups(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
+    uint i=at.y*WIDE+at.x;
+    if(i>=now[NOW_GROUP_COUNT]) return;
+    uint4 item=items[frame.lists.x+now[NOW_GROUP_FROM]+i];
+    if(thread<item.w) test(item.xy,item.z,thread);
+}
+#endif
+
+#ifdef LATER
+[numthreads(64,1,1)]
+void clusterLater(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
+    uint i=(at.y*WIDE+at.x)*64+thread;
+    if(i>=now[NOW_LATER]) return;
+    uint4 item=items[frame.lists.z+i];
+    test(item.xy,item.z,item.w);
+}
+#endif
+
+#if defined(STEP) || defined(PLAN) || defined(BIN) || defined(DRAWS) || defined(AGAIN) || defined(RETRY)
+[[vk::binding(5,0)]] RWStructuredBuffer<Atomic<uint>> counters : register(u0);
+[[vk::binding(8,0)]] RWStructuredBuffer<uint> args : register(u3);
+void groups(uint at,uint count) {
+    args[at]=min(count,WIDE);
+    args[at+1]=(count+WIDE-1)/WIDE;
+    args[at+2]=1;
+}
+void tell() {
+    static const uint shared[7]={QUEUE_FROM,QUEUE_COUNT,GROUP_FROM,GROUP_COUNT,LATER_CLUSTERS,ROUND,COARSER};
+    [unroll] for(uint i=0;i<7;++i) args[NOW+i]=counters[shared[i]].load();
+    args[NOW_LATER]=min(args[NOW_LATER],frame.lists.w-frame.lists.z);
+}
+// The records that the last step added.
+#ifdef STEP
+[numthreads(1,1,1)]
+void clusterStep() {
+    uint from=counters[QUEUE_NEXT].load(),to=min(counters[QUEUE_TAIL].load(),frame.lists.x);
+    counters[QUEUE_FROM].store(from);
+    counters[QUEUE_COUNT].store(to-from);
+    counters[QUEUE_NEXT].store(to);
+    groups(RECORD_ARGS,to-from);
+    tell();
+}
+#endif
+// The groups that the records led to.
+#ifdef PLAN
+[numthreads(1,1,1)]
+void clusterPlan() {
+    uint from=counters[GROUP_NEXT].load(),to=min(counters[GROUP_TAIL].load(),frame.lists.y-frame.lists.x);
+    counters[GROUP_FROM].store(from);
+    counters[GROUP_COUNT].store(to-from);
+    counters[GROUP_NEXT].store(to);
+    groups(GROUP_ARGS,to-from);
+    tell();
+}
+#endif
+// The second round starts from what the first found hidden.
+#ifdef AGAIN
+[numthreads(1,1,1)]
+void clusterAgain() {
+    counters[ROUND].store(1);
+    uint tail=min(counters[QUEUE_TAIL].load(),frame.lists.x),group=min(counters[GROUP_TAIL].load(),frame.lists.y-frame.lists.x);
+    counters[QUEUE_TAIL].store(tail);
+    counters[GROUP_TAIL].store(group);
+    uint shown=min(counters[DRAWN_TAIL].load(),frame.sizes.z);
+    counters[DRAWN_FROM].store(shown); counters[DRAWN_TAIL].store(shown);
+    uint records=min(counters[LATER_RECORDS].load(),frame.lists.z-frame.lists.y);
+    counters[QUEUE_FROM].store(frame.lists.y);
+    counters[QUEUE_COUNT].store(records);
+    groups(RECORD_ARGS,records);
+    groups(LATER_ARGS,(min(counters[LATER_CLUSTERS].load(),frame.lists.w-frame.lists.z)+63)/64);
+    tell();
+}
+#endif
+// When a list was too short the round begins again with more error. Otherwise the steps after this find
+// nothing to do.
+#ifdef RETRY
+[numthreads(1,1,1)]
+void clusterRetry() {
+    bool second=counters[ROUND].load()!=0;
+    uint first=second ? frame.sizes.x : 0,wanted=0;
+    [loop] for(uint i=0;i<frame.sizes.x;++i) wanted+=counters[BINS+first+i].load();
+    // The first round of the camera leaves a quarter for its second.
+    float keep=frame.screen.w<0 || second ? 1. : .75,over=0,taken=float(counters[TRIANGLES].load());
+    float room=keep*float(frame.sizes.y)-taken,aim=keep*float(frame.tree.w)-taken,more=asfloat(counters[COARSER].load());
+    over=max(over,float(counters[DRAWN_TAIL].load())/(keep*float(frame.sizes.z)));
+    over=max(over,float(counters[QUEUE_TAIL].load())/float(frame.lists.x));
+    over=max(over,float(counters[GROUP_TAIL].load())/float(frame.lists.y-frame.lists.x));
+    over=max(over,float(counters[LATER_RECORDS].load())/float(frame.lists.z-frame.lists.y));
+    over=max(over,float(counters[LATER_CLUSTERS].load())/float(frame.lists.w-frame.lists.z));
+    if(over<=1 && float(wanted)<=(more<SPARED ? aim : room)) {
+        groups(LATER_ARGS,0);
+        groups(RECORD_ARGS,0);
+        return;
+    }
+    // The second round then draws everything once more.
+    if(second) {
+        uint from=counters[DRAWN_FROM].load();
+        wanted+=uint(taken);
+        over=max(over,float(counters[DRAWN_TAIL].load())/float(max(frame.sizes.z-min(from,frame.sizes.z),1)));
+    }
+    // Twice the error leaves about half of the triangles, but fewer go where even the finest ones show little of it.
+    // The last try of a picture takes more, because a picture that is coarser for a frame is better than one with holes.
+    bool last=frame.screen.w>=0 && (second || counters[TRIES].load()!=0);
+    float most=max(over,float(wanted)/max(aim,1.)),least=max(over,float(wanted)/max(room,1.));
+    float slim=more*1.25*(last ? most*max(most,1.) : most);
+    if(slim>SPARED) slim=max(SPARED,more*1.25*(last ? least*max(least,1.) : least));
+    counters[COARSER].store(asuint(max(slim,1.15*more)));
+    counters[TRIES].add(1);
+    counters[FULL].store(0);
+    [loop] for(uint k=0;k<frame.sizes.x;++k) counters[BINS+first+k].store(0);
+    uint tail=counters[QUEUE_BASE].load(),group=counters[GROUP_BASE].load();
+    counters[QUEUE_TAIL].store(tail);
+    counters[QUEUE_NEXT].store(second ? tail : 0);
+    counters[GROUP_TAIL].store(group);
+    counters[GROUP_NEXT].store(group);
+    counters[DRAWN_TAIL].store(counters[DRAWN_FROM].load());
+    counters[LATER_RECORDS].store(0);
+    counters[LATER_CLUSTERS].store(0);
+    if(second) {
+        // With more error something coarser stands for what was hidden, and the first round left that out. So this
+        // walks down from the roots again, and for one frame also draws what is there already.
+        counters[QUEUE_FROM].store(0);
+        counters[QUEUE_COUNT].store(tail);
+        groups(RECORD_ARGS,tail);
+        groups(LATER_ARGS,0);
+        tell();
+    }
+}
+#endif
+// Give every bin its place in the index list, with room for all its triangles, and write its draw.
+#ifdef BIN
+[numthreads(1,1,1)]
+void clusterBins() {
+    uint first=counters[ROUND].load()*frame.sizes.x,next=counters[TRIANGLES].load();
+    [loop] for(uint i=0;i<frame.sizes.x;++i) {
+        uint count=counters[BINS+first+i].load(),fit=min(count,frame.sizes.y-next);
+        if(fit<count) counters[FULL].or(32);
+        counters[BINS+first+i].store(next); // Where its next triangle goes.
+        uint at=DRAW_ARGS+5*(first+i);
+        args[at]=0; args[at+1]=1; args[at+2]=3*next; args[at+3]=0; args[at+4]=0;
+        next+=fit;
+    }
+    counters[TRIANGLES].store(next);
+    uint from=counters[DRAWN_FROM].load(),to=min(counters[DRAWN_TAIL].load(),frame.sizes.z);
+    counters[DRAWN_COUNT].store(to-from);
+    groups(INDEX_ARGS,to-from);
+    args[NOW_DRAWN_FROM]=from; args[NOW_DRAWN_COUNT]=to-from;
+}
+#endif
+// The draws take what clusterIndices left.
+#ifdef DRAWS
+[numthreads(1,1,1)]
+void clusterDraws() {
+    uint first=counters[ROUND].load()*frame.sizes.x,shown=0;
+    [loop] for(uint i=0;i<frame.sizes.x;++i) {
+        uint at=DRAW_ARGS+5*(first+i),from=args[at+2]/3,to=min(counters[BINS+first+i].load(),frame.sizes.y);
+        args[at]=3*(max(from,to)-from);
+        shown+=max(from,to)-from;
+    }
+    counters[SHOWN].add(shown);
+}
+#endif
+#endif
+#ifdef INDEX
+[[vk::binding(1,0)]] StructuredBuffer<Instance> instances : register(t0);
+[[vk::binding(3,0)]] StructuredBuffer<uint> pool : register(t2);
+[[vk::binding(5,0)]] RWStructuredBuffer<Atomic<uint>> counters : register(u0);
+[[vk::binding(7,0)]] StructuredBuffer<Drawn> drawn : register(t5);
+[[vk::binding(9,0)]] RWStructuredBuffer<uint> indices : register(u4);
+[[vk::binding(12,0)]] StructuredBuffer<uint> now : register(t7);
+static const float FINE=256; // The rasterizer rounds corners to this part of a pixel.
+groupshared float3 corners[128]; // On the screen in those parts, y upward, and 1 when that says where it lies.
+groupshared Atomic<uint> kept[4];
+groupshared uint base;
+// Whether a triangle may cover a sample. The rasterizer decides the same with its own rounding, so whatever is
+// close stays.
+bool shows(float3 a,float3 b,float3 c,bool turned,bool both) {
+    if(a.z*b.z*c.z==0) return true;
+    float2 u=b.xy-a.xy,v=c.xy-a.xy,low=min(a.xy,min(b.xy,c.xy))-1,high=max(a.xy,max(b.xy,c.xy))+1;
+    float area=u.x*v.y-u.y*v.x,close=abs(u.x)+abs(u.y)+abs(v.x)+abs(v.y);
+    if(!both && (turned ? -area : area)<-close) return false;
+    if(any(high<0) || any(low>frame.screen.xy*FINE)) return false;
+    return frame.sizes.w>1 || all(ceil(low/FINE-.5)<=floor(high/FINE-.5));
+}
+// Write the triangles of a cluster that face the view and cover something. An index is the place of the cluster in
+// `drawn` and the number of its corner.
+[numthreads(128,1,1)]
+void clusterIndices(uint3 at:SV_GroupID,uint thread:SV_GroupIndex) {
+    uint i=at.y*WIDE+at.x;
+    bool used=i<now[NOW_DRAWN_COUNT];
+    uint slot=now[NOW_DRAWN_FROM]+(used ? i : 0);
+    Drawn d=drawn[slot];
+    uint triangles=used ? d.draw.y&0xffffu : 0,bits=d.place.w>>16;
+    Instance a=instances[d.place.x];
+    bool whole=(bits&WHOLE)!=0 || a.detail.w==2.; // Its shader moves or widens it.
+    if(thread<4) kept[thread].store(0);
+    if(used && !whole && thread<(d.draw.y>>16)) {
+        uint word=d.place.y+7*thread,x=pool[word],y=pool[word+1];
+        float3 p=d.grid.xyz+d.grid.w*float3(uint3(x&0x1fffff,(x>>21)|((y&0x3ff)<<11),(y>>10)&0x1fffff));
+        float4 clip=frame.views[d.place.w&0xffffu].vp.apply(float4(a.world.apply(float4(p,1)).xyz,1));
+        float2 on=clip.w>1e-6 ? round((clip.xy/clip.w*.5+.5)*frame.screen.xy*FINE) : 0;
+        corners[thread]=float3(on,clip.w>1e-6 && all(abs(on)<16384*FINE) ? 1 : 0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint names=pool[d.draw.z+min(thread,max(triangles,1)-1)];
+    bool turned=(d.draw.x>>31)!=0;
+    if(thread<triangles && (whole || shows(corners[names&127],corners[(names>>8)&127],corners[(names>>16)&127],turned,(bits&BOTH_SIDES)!=0)))
+        kept[thread>>5].or(1u<<(thread&31));
+    GroupMemoryBarrierWithGroupSync();
+    uint4 mask=uint4(kept[0].load(),kept[1].load(),kept[2].load(),kept[3].load());
+    uint4 sums=uint4(countbits(mask.x),countbits(mask.y),countbits(mask.z),countbits(mask.w));
+    if(thread==0) {
+        uint all=sums.x+sums.y+sums.z+sums.w;
+        base=all>0 ? counters[BINS+now[NOW_ROUND]*frame.sizes.x+(d.draw.x&0xffffu)].add(all) : 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    uint part=thread>>5,bit=1u<<(thread&31);
+    if((mask[part]&bit)==0) return;
+    uint to=base+countbits(mask[part]&(bit-1))+(part>0 ? sums.x : 0)+(part>1 ? sums.y : 0)+(part>2 ? sums.z : 0);
+    if(to>=frame.sizes.y) return;
+    uint name=slot<<7;
+    indices[3*to]=name|(names&127);
+    indices[3*to+1]=name|((turned ? names>>16 : names>>8)&127);
+    indices[3*to+2]=name|((turned ? names>>8 : names>>16)&127);
+}
+#endif
+
+// The farthest depth of ever larger squares of the picture. Farther is always smaller here.
+#ifdef PYRAMID
+[[vk::binding(4,0)]] RWStructuredBuffer<float> pyramid : register(u5);
+#ifdef FIRST
+#ifdef FOUR_SAMPLES
+[[vk::binding(10,0)]] Texture2DMS<float> depth : register(t6);
+#else
+[[vk::binding(10,0)]] Texture2D<float> depth : register(t6);
+#endif
+[numthreads(8,8,1)]
+void clusterDepth(uint2 p:SV_DispatchThreadID) {
+    uint4 mip=frame.mips[0];
+    if(any(p>=mip.yz)) return;
+    int2 last=int2(frame.screen.xy)-1;
+    float farthest=3e38;
+    [unroll] for(int i=0;i<4;++i) {
+        int2 q=min(int2(2*p)+int2(i&1,i>>1),last);
+#ifdef FOUR_SAMPLES
+        [unroll] for(int s=0;s<4;++s) { float d=depth.Load(q,s).x; farthest=min(farthest,frame.screen.z>0 ? d : -d); }
+#else
+        float d=depth.Load(int3(q,0)).x;
+        farthest=min(farthest,frame.screen.z>0 ? d : -d);
+#endif
+    }
+    pyramid[mip.x+p.y*mip.y+p.x]=farthest;
+}
+#else
+// Two levels in one step: a square of 4 by 4 for the second.
+[[vk::binding(11,0)]] ConstantBuffer<uint4> level : register(b1); // The level that is there.
+float finer(uint4 mip,uint2 p) { p=min(p,mip.yz-1); return pyramid[mip.x+p.y*mip.y+p.x]; }
+[numthreads(8,8,1)]
+void clusterDepth(uint2 p:SV_DispatchThreadID) {
+    uint4 from=frame.mips[level.x],to=frame.mips[level.x+1];
+    if(any(p>=to.yz)) return;
+    pyramid[to.x+p.y*to.y+p.x]=min(min(finer(from,2*p),finer(from,2*p+uint2(1,0))),
+                                   min(finer(from,2*p+uint2(0,1)),finer(from,2*p+1)));
+}
+#endif
+#endif

@@ -85,15 +85,20 @@ node motion-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/motion unreal-co
 
 ## Dense scenes
 
-A stone town of 6,303 objects made of eight meshes, in two sizes. `town` has 81 million triangles and `scan` has twenty times as many in the same places. Three camera paths of 120 frames go down a street, over the roofs and along a wall. [The plan](../../../docs/engineering/dense-scenes.md) has the results and the limits.
+A stone town of 6,303 objects made of eight meshes, in two sizes. `town` has 81 million triangles and `scan` has twenty times as many in the same places. `grove` puts trees, bushes and grass on the same streets, 87 million triangles that move in the wind. Three camera paths of 120 frames go down a street, over the roofs and along a wall. [The plan](../../../docs/engineering/dense-scenes.md) has the results and the limits.
 
 ```sh
 node dense-scene.mjs out/town                                            # meshes, scene.json and scene.txt
 node dense-scene.mjs out/scan scan                                       # the same places, finer meshes
+node dense-scene.mjs out/grove grove                                     # plants in the wind
 kit-check out/town --dense-scene                                         # ours-*.png, and full-*.png with every triangle
+kit-check out/town --dense-film                                          # the first 60 frames of each path instead
 kit-check out/town --dense-cost                                          # times. Needs -DKIT_CHECK_COST=ON
+node dense-web.mjs out/web/player out/town out/town-web                  # the same pictures in a browser, or --time
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town      # Nanite, unreal-*.png and its times
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-lods
 ```
+
+`ours-*.png` come from detail levels, `clusters-*.png` from [virtual geometry](../../../docs/virtual-geometry.md) and `full-*.png` from every triangle. The browser needs a player built with Emscripten and `PLAYWRIGHT_PATH`.
 
 `unreal` has the settings of a new project, with Nanite and virtual shadow maps. `unreal-lods` has neither and uses detail levels that Unreal makes, with sun cascades. Add `-full` to either name for the same pictures with every triangle. Nothing else may use the graphics card while times are taken. Unreal's importer needs more than twelve minutes for one mesh of the scan without Nanite, so that pair is not part of the results. Nothing of Unreal is stored here.

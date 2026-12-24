@@ -151,6 +151,77 @@ void testCoatChunk(const std::vector<std::byte>& bytes) {
     refused(both("COAT", coat, "COAT", coat), "repeated chunk");
 }
 
+// The CLUS chunk (version 1): one cluster of one triangle for the first draw. Read, skipped as another
+// version, and refused by name when it is damaged.
+void testClusterChunk(const std::vector<std::byte>& bytes) {
+    const auto plain = loadScene(bytes, {.sourceName = "scan.pack"});
+    const auto real = [](float f) { return std::bit_cast<uint32_t>(f); };
+    const auto draws = uint32_t(plain.draws.size());
+    // Where the words of the chunk are, for the damaged copies.
+    enum : size_t { RECORD = 12 + 1, PAGES = RECORD + 12 + 1, PAGE = PAGES + 1, CORNER = PAGE + 16, TRIANGLE = CORNER + 21 };
+    std::vector<uint32_t> words{draws, 0u};
+    words.resize(1 + draws, engine::render::clusters::NONE);
+    words.push_back(1);
+    const auto at = words.size();
+    for (const uint32_t w : {real(-1.f), real(0.f), real(2.f), real(.25f), 0u, 1u, 1u, 0u, 1u, 1u, 1u, 0u, // The mesh
+                             1u, real(0.f), real(0.f), real(0.f), real(9.f), real(0.f), real(0.f), real(0.f), real(9.f),
+                             real(std::numeric_limits<float>::max()), 1u | engine::render::clusters::GROUP, 0u, 0u, // Its group
+                             1u, 38u, // Its page
+                             real(0.f), real(0.f), real(0.f), real(9.f), real(0.f), real(0.f), real(0.f), real(9.f),
+                             real(0.f), 1u | 3u << 16, 16u, 37u, engine::render::clusters::NONE, 0u, 0u, 0u})
+        words.push_back(w);
+    for (uint32_t i = 0; i < 3; ++i) // Corners 4, 8 and 12 steps along x, all 3 up y and 2,000,000 along z.
+        for (const uint32_t w : {4u * (i + 1) | 3u << 21, 2'000'000u << 10 | (i == 1 ? 1u << 31 : 0u), 0u, 32767u, real(float(i)), real(-1.5f), 0xff0000ffu})
+            words.push_back(w);
+    words.push_back(0u | 1u << 8 | 2u << 16);
+    const auto chunk = [](const std::vector<uint32_t>& from) {
+        std::vector<std::byte> out;
+        for (const auto w : from)
+            appendU32(out, w);
+        return out;
+    };
+    const auto good = chunk(words);
+    const auto scene = loadScene(withExtension(bytes, "CLUS", 1u, 0, good), {.sourceName = "scan.pack"});
+    const auto& set = scene.clusters;
+    check(set.meshes.size() == 1 && set.draws[0] == 0 && scene.indices == plain.indices, "CLUS v1 did not load beside the scene's own triangles");
+    const auto& mesh = *set.meshes[0];
+    check(mesh.records.size() == 1 && mesh.pages.size() == 2 && mesh.words.size() == 38, "A mesh of CLUS v1 lost a part");
+    const auto c = engine::render::clusters::cluster(mesh.page(0), 0);
+    const auto corner = engine::render::clusters::corner(mesh.head, mesh.page(0), c, 1);
+    check(corner.position == glm::vec3(-1 + 8 * .25f, 3 * .25f, 2 + 2'000'000 * .25f) && corner.normal == glm::vec3(0, 0, 1) &&
+              corner.tangent == glm::vec3(1, 0, 0) && corner.handed == -1 && corner.uv == glm::vec2(1, -1.5f) && corner.color == glm::vec4(1, 0, 0, 1),
+          "A packed corner did not come back");
+    check(engine::render::clusters::pick(mesh, [](const glm::vec4&, float error) { return error < 1; }).size() == 1 &&
+              engine::render::clusters::pick(mesh, [](const glm::vec4&, float) { return true; }).empty(),
+          "The only cluster draws until its own replacement would do");
+    check(loadScene(withExtension(bytes, "CLUS", 2u, 0, good), {.sourceName = "scan.pack"}).clusters.empty(),
+          "Another version of CLUS is optional");
+    const auto refused = [&](std::span<const std::byte> damaged, std::string_view reason) {
+        const auto error = expectFailure([&] { (void)loadScene(withExtension(bytes, "CLUS", 1u, 0, damaged), {.sourceName = "scan.pack"}); },
+                                        "CLUS");
+        for (const auto needle : {std::string_view("scan.pack"), std::string_view("'CLUS' v1"), reason})
+            checkContains(error, needle, "CLUS");
+    };
+    refused(std::span(good).first(2), "shorter than its counts");
+    refused(std::span(good).first(good.size() - 4), "length does not match");
+    const auto broken = [&](size_t word, uint32_t value) {
+        auto copy = words;
+        copy[word] = value;
+        return chunk(copy);
+    };
+    refused(broken(1, 7), "a draw names a missing mesh");
+    refused(broken(at + 3, real(0.f)), "a grid without a step");
+    refused(broken(at + 5, 2), "roots outside the records");
+    refused(broken(at + RECORD + 8, real(-1.f)), "a record without a size");
+    refused(broken(at + RECORD + 8, real(3.f)), "no coarsest version");
+    refused(broken(at + RECORD + 9, 1), "a node outside its tree");
+    refused(broken(at + RECORD + 10, 1), "a group in a missing page");
+    refused(broken(at + RECORD + 11, 3), "a group outside its page");
+    refused(broken(at + PAGE + 9, 1 | 200u << 16), "a cluster outside its page");
+    refused(broken(at + PAGE + 12, 5), "a finer version in a missing page");
+    refused(broken(at + TRIANGLE, 3), "a triangle with a missing corner");
+}
+
 // The LODS chunk (version 1): simpler triangles for the first draw. Read, skipped as another version,
 // and refused by name when it is damaged.
 void testLevelChunk(const std::vector<std::byte>& bytes) {
@@ -494,6 +565,7 @@ int main(int argc, char** argv) try {
     testLobeChunk(bytes);
     testCoatChunk(bytes);
     testLevelChunk(bytes);
+    testClusterChunk(bytes);
     fuzzScenePack(withExtension(bytes, "LOBE", 1u, ExtensionFlag::none, lobePayload()));
     return 0;
 } catch (const std::exception& e) {

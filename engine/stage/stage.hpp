@@ -213,6 +213,7 @@ class Stage {
         std::vector<std::uint32_t> flippedSpare;
         // Simpler versions from fine to coarse, as scene indices.
         std::vector<render::MeshLevel> simpler;
+        std::uint32_t clusters = render::clusters::NONE; // Its mesh in Scene::clusters.
     };
     struct Asset {
         std::uint32_t version = 0;
@@ -222,6 +223,7 @@ class Stage {
         Range vertices, indices, materials; // Static models own vertices and indices.
         Range flipped;                      // Reversed triangles, made for the first mirrored copy.
         std::vector<std::uint32_t> textures; // Scene indices, one for each texture of the model. Counted in shared_.
+        std::vector<std::uint32_t> clusters; // Meshes in Scene::clusters.
         std::uint32_t objects = 0;
         // Animated models keep one skeleton and their mesh. Every copy gets its own vertices.
         std::unique_ptr<animation::Rig> rig;
@@ -949,6 +951,24 @@ class Stage {
                 if (auto& simpler = next.parts[level.draw].simpler; simpler.size() < UINT8_MAX)
                     simpler.push_back({first + level.firstIndex, level.indexCount, level.error});
         }
+        if (!animated && !source.clusters.empty()) {
+            std::vector<std::uint32_t> places(source.clusters.meshes.size(), render::clusters::NONE);
+            auto& meshes = scene_.clusters.meshes;
+            for (std::size_t i = 0; i < next.parts.size(); ++i) {
+                const auto mesh = source.clusters.draws[i];
+                if (mesh == render::clusters::NONE)
+                    continue;
+                if (places[mesh] == render::clusters::NONE) {
+                    const auto gap = std::ranges::find(meshes, nullptr);
+                    places[mesh] = std::uint32_t(gap - meshes.begin());
+                    if (gap == meshes.end())
+                        meshes.emplace_back();
+                    meshes[places[mesh]] = std::move(source.clusters.meshes[mesh]);
+                    next.clusters.push_back(places[mesh]);
+                }
+                next.parts[i].clusters = places[mesh];
+            }
+        }
         usedVertices += vertexBytes;
         usedIndices += indexBytes;
         usedTextures += images;
@@ -1002,6 +1022,8 @@ class Stage {
         }
         for (auto i = asset->materials.first; i < asset->materials.first + asset->materials.count; ++i)
             scene_.materials[i] = {.name = "free"};
+        for (const auto mesh : asset->clusters)
+            scene_.clusters.meshes[mesh].reset(); // Devices free its room when they see the gap.
         fixedVertices.give(asset->vertices);
         triangles.give(asset->indices);
         triangles.give(asset->flipped);
@@ -1342,6 +1364,7 @@ class Stage {
         editVertices.push_back({begin, std::uint32_t(vertices.size())});
         for (auto& part : asset->parts) {
             part.simpler.clear(); // Their error was measured on the old shape.
+            part.clusters = render::clusters::NONE;
             const auto indices = std::span(scene_.indices).subspan(part.firstIndex, part.indexCount);
             if (part.low == UINT32_MAX)
                 for (const auto i : indices) {
@@ -1894,13 +1917,14 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         return;
     const auto& asset = stage->assets[source.model];
     const auto& part = asset.parts[source.part];
+    style.clusters = part.clusters;
+    style.clusterError = style.levelError = stage->detailError;
     if (part.simpler.empty())
         return;
     // A mirrored copy has the same triangles, turned round, in a place of their own.
     const std::uint32_t shift = source.mirrored ? asset.flipped.first - asset.indices.first : 0;
     style.levels = part.simpler;
     style.levelShift = shift;
-    style.levelError = stage->detailError;
     if (const auto* level = stage->simpler(id, scale)) {
         style.firstIndex = level->firstIndex + shift;
         style.indexCount = level->indexCount;

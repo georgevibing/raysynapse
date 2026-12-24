@@ -82,6 +82,11 @@ struct DrawStyle {
     std::span<const MeshLevel> levels{};
     std::uint32_t levelShift = 0;
     float levelError = 0;
+    // The mesh in Scene::clusters that a Pipeline with Quality::virtualGeometry draws in place of these
+    // triangles, and the largest error it may show in pixels. Shadow pages use levelError, or a texel.
+    // Without that setting, or where it cannot draw them, the triangles above draw.
+    std::uint32_t clusters = clusters::NONE;
+    float clusterError = 1;
     // With Quality::bakedLight, the light at the place of this copy or moving object. Its sky
     // and lamp shares multiply those of the vertices, and its bounce adds to theirs where they
     // see the sky. A material with active lobes keeps its vertices' values alone.

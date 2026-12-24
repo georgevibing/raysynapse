@@ -125,6 +125,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 - **Meshes under 128 triangles** and blended surfaces have no simpler version from the importer.
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
 - **Some meshes barely reduce.** Flat-shaded meshes have their own vertices on every face. So do scans whose faces were never joined. Join them in your modelling tool first. Pole fans and points where several seams meet also stay fixed.
+- **A model has one version at a time.** A wall that reaches from the camera into the distance draws all of it finely. [Virtual geometry](virtual-geometry.md) picks the detail of each piece.
 - **Levels pop.** They switch in a single frame without a fade. Keep silhouettes compatible across levels. On a stage the default of one pixel hides the change and two pixels can show it.
 - **Cutout textures have no coverage test.** Compare foliage and fences before using a coarse level.
 - **Skinned meshes are measured in the input pose.** Shared vertices follow CPU deformation. Keep draw bounds current and test skinned meshes through their full motion. The player's skinning path has not been qualified with LOD.

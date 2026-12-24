@@ -100,6 +100,7 @@ engine_stage_page_filters(kit-check) # kit-check --receiver: compact and hard pa
 engine_stage_material(kit-check NAME toon SOURCE "${starter}/shaders/toon.slang" OCCLUSION)
 engine_stage_material(kit-check NAME dissolve SOURCE "${starter}/shaders/dissolve.slang")
 engine_stage_material(kit-check NAME wave SOURCE wave.slang VERTEX OCCLUSION)
+engine_stage_material(kit-check NAME sway SOURCE sway.slang VERTEX OCCLUSION) # The grove of kit-check --dense-scene.
 engine_stage_material(kit-check NAME cut SOURCE cut.slang)
 engine_stage_material(kit-check NAME cut_discard SOURCE cut-discard.slang)
 engine_stage_material(kit-check NAME strands SOURCE strands.slang)
@@ -129,7 +130,19 @@ add_custom_command(OUTPUT "${robot}"
 add_custom_target(kit-check-robot DEPENDS "${robot}")
 add_dependencies(kit-check kit-check-robot)
 set_property(TARGET kit-check APPEND PROPERTY LINK_DEPENDS "${robot}") # Either player takes it along when it links.
+set(clusters "${CMAKE_CURRENT_BINARY_DIR}/clusters") # The models of kit-check --clusters.
+add_custom_command(OUTPUT "${clusters}/ring.pack" "${clusters}/crown.pack" "${clusters}/plate.pack"
+    COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${clusters}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
+    COMMENT "Making the models of kit-check --clusters"
+    VERBATIM)
+add_custom_target(kit-check-clusters DEPENDS "${clusters}/ring.pack")
+add_dependencies(kit-check kit-check-clusters)
+set_property(TARGET kit-check APPEND PROPERTY LINK_DEPENDS "${clusters}/ring.pack")
 if(EMSCRIPTEN)
+    target_link_options(kit-check PRIVATE "SHELL:--preload-file \"${clusters}@/clusters\"")
     target_link_options(kit-check PRIVATE -sALLOW_MEMORY_GROWTH=1 -sENVIRONMENT=web
         -sNO_EXIT_RUNTIME=1 -sMODULARIZE=1 -sEXPORT_ES6=1 --no-entry -sEXPORTED_RUNTIME_METHODS=UTF8ToString
         "SHELL:--preload-file \"${starter}/fonts@/fonts\"" "SHELL:--preload-file \"${robot}@/robot.rig\"")
@@ -139,4 +152,6 @@ else()
         "${starter}/fonts" "${folder}/fonts" VERBATIM)
     add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${robot}" "${folder}/robot.rig" VERBATIM)
+    add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+        "${clusters}" "${folder}/clusters" VERBATIM)
 endif()

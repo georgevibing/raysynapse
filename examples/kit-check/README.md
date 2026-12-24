@@ -364,6 +364,14 @@ A card half behind another one must have its lines and tints in the right place.
 
 A roof hides a floor, and a hole opens in it. Each pixel of the open picture must show the roof or what is behind it, within 2 codes. In ten rings around the middle the share of what is behind must follow the formula within 0.03, or 0.06 after temporal reconstruction. A pane must thin out evenly instead. Nothing outside the hole may change, and the sun's shadow of the roof must stay whole. Stock, host-shaded, pierced, glossy and see-through roofs pass with the sun map, shadow pages, four samples, screen reflections, native size and 67%.
 
+## Virtual geometry
+
+`kit-check <new folder> --clusters [--debug]` draws 32 shots of [virtual geometry](../../docs/virtual-geometry.md) from [clusters.hpp](clusters.hpp). `node examples/kit-check/check.mjs --clusters <folder>` compares them. In the browser use `--clusters --web <player folder> <new folder>`. [cluster-models.mjs](cluster-models.mjs) makes the models during the build.
+
+Bumpy rings and crowns of 1,500 leaves stand between two and forty metres away. Drawn from clusters they must look as they do with every triangle: near, far, in the wind, while the camera moves, through a [cutaway](../../docs/cutaways.md), as glass in front of smoke, with a `DrawStyle::cutoffScale` for each object, and in the frame in which a wall before 96 of them goes away. At most 1% of the blocks of 8 × 8 pixels may differ by more than 2 of 255 and none by more than 16, and never more blocks than with detail levels. Without shadow pages the state must name what is missing and detail levels must draw.
+
+One scene starts with nothing that has clusters and gets its models later. D3D12 must draw them from clusters at once. A browser must say that it still compiles and draw detail levels, then change over by itself. After that the picture must be the one of a scene that had the models from the start, shadows included.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

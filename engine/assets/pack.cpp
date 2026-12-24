@@ -155,6 +155,55 @@ void readLevels(Reader& file, uint32_t byteLength, render::Scene& scene) {
     render::checkLevels(scene);
 }
 
+// Clusters of the draws. engine/assets/cluster-pack.mjs writes them.
+void readClusters(Reader& file, uint32_t byteLength, render::Scene& scene) {
+    auto& set = scene.clusters;
+    uint64_t left = byteLength;
+    const auto count = [&](uint64_t each, const char* what) {
+        require(left >= 4, "the chunk is shorter than its counts");
+        const auto n = file.scalar<uint32_t>();
+        left -= 4;
+        require(n >= 1 && uint64_t(n) * each <= left, what);
+        left -= uint64_t(n) * each;
+        return n;
+    };
+    const auto draws = count(4, "invalid draw count");
+    require(draws == scene.draws.size(), "the draw count does not match the scene");
+    file.array(set.draws, draws);
+    std::vector<render::clusters::Mesh> heads;
+    std::vector<render::clusters::Record> records;
+    std::vector<uint32_t> sizes;
+    file.array(heads, count(sizeof(render::clusters::Mesh), "invalid mesh count"));
+    file.array(records, count(sizeof(render::clusters::Record), "invalid record count"));
+    file.array(sizes, count(4, "invalid page count"));
+    uint64_t words = 0;
+    for (const auto size : sizes)
+        words += size;
+    require(words * 4 == left, "the chunk length does not match its counts");
+    // The meshes follow each other in every list.
+    for (size_t i = 0, record = 0, page = 0; i < heads.size(); ++i) {
+        const auto last = i + 1 == heads.size();
+        const size_t nextRecord = last ? records.size() : heads[i + 1].record, nextPage = last ? sizes.size() : heads[i + 1].page;
+        require(heads[i].record == record && heads[i].page == page && nextRecord > record && nextRecord <= records.size() &&
+                    nextPage > page && nextPage <= sizes.size(),
+                "a mesh outside the lists");
+        auto mesh = std::make_shared<render::clusters::Data>();
+        mesh->head = heads[i];
+        mesh->head.record = mesh->head.page = 0;
+        mesh->records.assign(records.begin() + std::ptrdiff_t(record), records.begin() + std::ptrdiff_t(nextRecord));
+        uint64_t total = 0;
+        for (; page < nextPage; ++page) {
+            require(sizes[page] >= 1 && sizes[page] <= render::clusters::PAGE_WORDS, "invalid page size");
+            mesh->pages.push_back(uint32_t(total += sizes[page]));
+        }
+        file.array(mesh->words, size_t(total));
+        render::clusters::check(*mesh);
+        set.meshes.push_back(std::move(mesh));
+        record = nextRecord;
+    }
+    render::clusters::check(set, scene.draws.size());
+}
+
 void readLobes(Reader& file, uint32_t byteLength, std::vector<render::Material>& materials, uint32_t textures) {
     constexpr uint32_t record = 4 + 17 * 4 + 6 * 4;
     require(byteLength >= 4, "the chunk is shorter than its record count");
@@ -238,12 +287,12 @@ void readCoats(Reader& file, uint32_t byteLength, std::vector<render::Material>&
     }
 }
 
-// Reads the chunks it knows (LOBE, COAT and LODS, version 1), skips and counts any other optional chunk, and
+// Reads the chunks it knows (LOBE, COAT, LODS and CLUS, version 1), skips and counts any other optional chunk, and
 // refuses a required one by name. A LOBE chunk of another version is optional data this reader
 // cannot draw: it is skipped and counted, and the materials keep their base surface.
 uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t version, std::string_view rebuild,
                         render::Scene& scene, uint32_t textures) {
-    bool lobes = false, coats = false, levels = false;
+    bool lobes = false, coats = false, levels = false, clusters = false;
     const uint32_t extCount = file.count(64, 0);
     file.requireBytes(static_cast<uint64_t>(extCount) * 16ULL);
     uint32_t skippedOptional = 0;
@@ -268,15 +317,15 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                                      std::to_string(kMinSceneVersion) + "..v" + std::to_string(kMaxSceneVersion) +
                                      ", flag mask " + hex32(ExtensionFlag::knownMask) + "). " + std::string(rebuild));
         }
-        require(byteLength <= 64u * 1024u * 1024u, "Oversized extension payload in scene pack");
+        require(byteLength <= (tagStr == "CLUS" ? 0x7fffffffu : 64u * 1024u * 1024u), "Oversized extension payload in scene pack");
         if (byteLength > file.bytesRemaining())
             throw std::runtime_error(fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                      " extension '" + tagStr + "' v" + std::to_string(chunkVersion) +
                                      " is longer than the file (Truncated asset pack). " + std::string(rebuild));
-        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS") && chunkVersion == 1) {
+        if ((tagStr == "LOBE" || tagStr == "COAT" || tagStr == "LODS" || tagStr == "CLUS") && chunkVersion == 1) {
             const std::string where = fileLabel(sourceName) + ": scene pack v" + std::to_string(version) +
                                       " extension '" + tagStr + "' v1: ";
-            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : levels;
+            auto& read = tagStr == "LOBE" ? lobes : tagStr == "COAT" ? coats : tagStr == "LODS" ? levels : clusters;
             if (read)
                 throw std::runtime_error(where + "repeated chunk. " + std::string(rebuild));
             read = true;
@@ -285,8 +334,10 @@ uint32_t readExtensions(Reader& file, std::string_view sourceName, uint32_t vers
                     readLobes(file, byteLength, scene.materials, textures);
                 else if (tagStr == "COAT")
                     readCoats(file, byteLength, scene.materials, textures);
-                else
+                else if (tagStr == "LODS")
                     readLevels(file, byteLength, scene);
+                else
+                    readClusters(file, byteLength, scene);
             } catch (const Cancelled&) {
                 throw;
             } catch (const std::runtime_error& error) {

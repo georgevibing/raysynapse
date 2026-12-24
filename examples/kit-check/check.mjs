@@ -30,6 +30,7 @@
 // Temporal antialiasing behind blended panes, the same way: --panes instead of --baked.
 // A panorama behind the scene, the same way: --sky instead of --baked.
 // Light layers and outlines, the same way: --marks instead of --baked. See marks.mjs.
+// Models drawn from clusters, the same way: --clusters. See clusters.mjs.
 // HUD quads against a CPU drawing of the same quads, the same way: --hud instead of --baked. See hud.mjs.
 // A window beside the render targets its HUD shows, the same way: --views instead of --baked. See views.mjs.
 //   node check.mjs --views --cost <player folder>   times the browser. On Windows run kit-check --views-cost
@@ -616,6 +617,11 @@ if (args[0] === '--vectors') {
   else if (args.length !== 2) throw Error(`Usage: node check.mjs --${kind} [--web <player folder>] <directory>`);
   check(args.at(-1), kind);
   if (kind === 'marks') (await import('./marks.mjs')).checkMarks(args.at(-1));
+} else if (args[0] === '--clusters') {
+  const [{ capture }, { checkClusters }] = await Promise.all([import('./baked.mjs'), import('./clusters.mjs')]);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'clusters');
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --clusters [--web <player folder>] <directory>');
+  checkClusters(args.at(-1), args[1] === '--web');
 } else if (args[0] === '--hud') {
   const [{ capture }, { check }] = await Promise.all([import('./baked.mjs'), import('./hud.mjs')]);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'hud');

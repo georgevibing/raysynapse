@@ -370,6 +370,7 @@ async function importGltf(input, output, options) {
     ...(options.uncompressedTextures ? { uncompressedTextures: options.uncompressedTextures } : {}),
     ...(options.textureCache ? { textureCache: options.textureCache } : {}),
     ...(options.storeTexture ? { storeTexture: options.storeTexture } : {}),
+    ...(options.virtualGeometry === undefined ? {} : { virtualGeometry: options.virtualGeometry }),
   };
   await MeshoptDecoder.ready;
   mkdirSync(dirname(output), { recursive: true });
@@ -442,7 +443,7 @@ async function importGltf(input, output, options) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  let textures = 'fast', basisDirectory;
+  let textures = 'fast', basisDirectory, virtualGeometry = 'auto';
   const uncompressedTextures = [];
   const positional = [];
   for (let i = 0; i < args.length; ++i) {
@@ -451,15 +452,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     else if (args[i] === '--uncompressed-texture') uncompressedTextures.push(args[++i]);
     else if (args[i].startsWith('--uncompressed-texture=')) uncompressedTextures.push(args[i].slice('--uncompressed-texture='.length));
     else if (args[i] === '--basis') basisDirectory = args[++i];
+    else if (args[i] === '--virtual-geometry') virtualGeometry = true;
+    else if (args[i] === '--no-virtual-geometry') virtualGeometry = false;
     else positional.push(args[i]);
   }
   const [input, output, ...extra] = positional;
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/model.mjs <model> out/model [--textures fast|compressed] [--uncompressed-texture <name>]');
+    console.error('Usage: node engine/animation/model.mjs <model> out/model [--textures fast|compressed] [--uncompressed-texture <name>] [--virtual-geometry|--no-virtual-geometry]');
     process.exit(2);
   }
   try {
-    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack', { textures, basisDirectory, uncompressedTextures });
+    const named = extname(output) !== '', result = await importModel(input, named ? output : output + '.pack', { textures, basisDirectory, uncompressedTextures, virtualGeometry });
     const file = named || !result.clips.length ? (named ? output : output + '.pack') : output + '.rig';
     if (!named && result.clips.length) renameSync(output + '.pack', file);
     for (const line of report(input, result)) console.log(line);

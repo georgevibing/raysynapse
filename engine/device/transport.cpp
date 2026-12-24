@@ -321,6 +321,116 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     renderer.output().casters.resize(scene.draws.size());
 }
 
+const char* detail::geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders) {
+    if (!quality.photometric || quality.tracing != Tracing::raster)
+        return "It needs photometric raster";
+    if (!quality.shadowPages)
+        return "It needs Quality::shadowPages";
+    const std::array others{
+        std::pair{quality.directionalRefinement, "Quality::directionalRefinement"},
+        std::pair{quality.jointFiltering, "Quality::jointFiltering"},
+        std::pair{quality.differentialMotion, "Quality::differentialMotion"},
+        std::pair{quality.sampleCutouts, "Quality::sampleCutouts"},
+        std::pair{quality.materialMaps, "Quality::materialMaps"},
+        std::pair{quality.bakedLight, "Quality::bakedLight"},
+        std::pair{quality.atmosphere != nullptr, "Quality::atmosphere"},
+        std::pair{quality.computeBend, "Quality::computeBend"},
+        std::pair{!scene.thin.empty(), "Scene::thin"},
+    };
+    for (const auto& [set, name] : others)
+        if (set)
+            return name;
+#ifdef __EMSCRIPTEN__
+    const char* const program = "cluster-records.wgsl";
+#else
+    const char* const program = "cluster-records.dxil";
+#endif
+    return std::filesystem::exists(shaders / program) ? nullptr : "Its shaders are not staged. Call engine_stage_virtual_geometry";
+}
+
+void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool reflecting) {
+    packet.store = nullptr;
+    packet.picked.begin(0, 0);
+    if (!clusterStore)
+        return;
+    const auto& scene = renderer.source();
+    clusterStore->follow(scene.clusters);
+    if (scene.clusters.empty()) {
+        geometryWait = UNDRAWN; // For models that come later. Until then virtualGeometry() says there are none.
+        return;
+    }
+    geometryWait = geometryWaits();
+    if (!geometryWait && effects.finish.debug == Finish::layers)
+        geometryWait = "Finish::layers counts the detail levels";
+    const bool levels = geometryWait;
+    // What detail levels drew into the shadow pages stays there until something in a page changes.
+    const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing());
+    geometryStale |= absent > geometryAbsent;
+    if (levels)
+        return;
+    packet.store = clusterStore;
+    packet.picked.begin(scene.draws.size(), scene.materials.size());
+    const float limit = effects.screenReflections.maxRoughness;
+    const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
+    // Whether it cuts holes or can reflect decides which program draws it.
+    packet.picked.add(*clusterStore, clusterRoom, scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
+        const auto& instance = packet.instances[id];
+        return unsigned(holes(id)) +
+               2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
+    });
+    const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
+    if (geometryDraws.size() <= slot)
+        geometryDraws.resize(slot + 1);
+    geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
+}
+
+GeometryState Pipeline::virtualGeometry(unsigned target) const {
+    GeometryState out;
+    if (!geometryAsked)
+        return out;
+    const char* wait = !clusterStore ? nullptr : renderer.source().clusters.empty() ? "No model in the scene has clusters" : geometryWait;
+    out.technique = clusterStore && !wait ? GeometryTechnique::clusters : GeometryTechnique::levels;
+    out.reason = wait ? wait : geometryReason;
+    if (!clusterStore || wait)
+        return out;
+    out.working = geometryBytes();
+    out.capacity = clusterStore->poolBytes();
+    out.used = clusterStore->used();
+    out.missing = clusterStore->missing();
+    const auto slot = target == UINT32_MAX ? 0 : 1 + target;
+    out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
+    const auto& all = geometryCounts(slot);
+    for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
+        const auto& counts = all[turn];
+        auto& coarser = turn == clusters::PICTURE ? out.coarser : out.coarserShadows;
+        out.clusters += counts[clusters::DRAWN_TAIL];
+        out.triangles += counts[clusters::SHOWN];
+        coarser = (std::max)(coarser, std::bit_cast<float>(counts[clusters::COARSER]));
+        out.full |= counts[clusters::FULL] != 0;
+    }
+    return out;
+}
+
+void Pipeline::prepareGeometryPages(Packet& packet) {
+    auto& picked = packet.picked;
+    picked.changes.assign(packet.changes.begin(), packet.changes.end());
+    picked.side = float(packet.shadowWords.front());
+    const auto aim = clusters::aim(clusters::SHADOWS, geometryRoom());
+    const detail::Holes holes(packet.instances); // Two draws of one material may differ in DrawStyle::cutoffScale.
+    for (auto& change : picked.changes) {
+        // A page that never drew may take a triangle for each texel, and no more than its draws have.
+        const auto most = clusters::Lists::weight(*packet.store, packet.choices, change.draws) +
+                          clusters::Lists::weight(*packet.store, packet.choices, change.movers);
+        const float guess = (std::min)(float(most), picked.side * picked.side);
+        picked.page(std::size_t(&change - picked.changes.data()), geometryPages.expects(change.slot, guess), aim);
+        for (auto* ids : {&change.draws, &change.movers})
+            picked.add(*packet.store, clusterRoom, renderer.source(), packet.instances, packet.choices, *ids,
+                       [&](unsigned id) { return unsigned(holes(id)); });
+    }
+    picked.serial = geometryPages.drew(picked);
+    packet.changes = picked.changes;
+}
+
 void Pipeline::prepareMaps(std::span<const MaterialMap> maps) const {
     preparedOptions.call(detail::Option::Pipeline_setMaterialMaps);
     checkOverrides(maps, mapState.size(), [&](unsigned i) { return mapState[i].normal; });
@@ -651,6 +761,14 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
     const auto readers = packet.mirror.index != UINT32_MAX ? render::shadows::Readers::anywhere
                          : effects.fog.enabled()           ? render::shadows::Readers::view
                                                            : render::shadows::Readers::surfaces;
+    if (packet.store) {
+        if (std::exchange(geometryStale, false))
+            for (unsigned slot = 0; slot < pageCount; ++slot)
+                shadowSet->redraw(slot);
+        const auto finished = geometryFinished(target == UINT32_MAX ? 0 : 1 + target);
+        for (const auto slot : geometryPages.again(finished, clusters::aim(clusters::SHADOWS, geometryRoom())))
+            shadowSet->redraw(slot);
+    }
     shadowSet->build(pageCount, pageSize, selected, *shadowScene,
                      packet.instances, packet.casters, sources, light.direction, light.pointPosition,
                      effects.center, effects.extent, packet.view, &camera,

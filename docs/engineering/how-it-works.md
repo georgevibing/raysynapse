@@ -1067,6 +1067,38 @@ Each frame the stage's policy turns the error into pixels at the nearest point o
 
 [Measurements](../progress.md#draw-simpler-versions-of-distant-models) and [the dense scene](dense-scenes.md).
 
+## Virtual geometry
+
+Guide: [Draw scanned and sculpted models](../virtual-geometry.md).
+
+**Clusters and groups.** The [importer](../../engine/assets/clusters.mjs) cuts a mesh into clusters of at most 128 triangles. About 16 neighbours form a group. It simplifies the group to half its triangles, holds the border in place and cuts the result into new clusters, which join new groups, until little is left. An import makes them for a static mesh from 10,000 triangles, where they begin to pay, and from 1,000 for one made of loose leaves. A cluster draws while its own error is small enough on screen and that of the simplified group is not. All clusters of a group share that second number, so a group changes over as a whole and always fits its neighbours.
+
+**Normals.** A corner of a simplified cluster gets the mean of the normals it stands for. On a rough surface that mean is short. Stretched to length one it leans too far, and the joints of a distant brick wall gain half their contrast again. The importer instead keeps the lean and adds what is missing along the surface around the corner. The next step starts from the short mean.
+
+**Leaves.** A mesh of many small loose pieces cannot get simpler edge by edge. A leaf shrinks to nothing and the crown goes bald. When the pieces of a group average fewer than 24 triangles, the importer drops whole pieces and grows the ones that stay, up to twice their size, until they cover the area that all of them did. A crowd of leaves hides what each of them loses, so their error counts half as much as that of a surface.
+
+**In the file.** The clusters travel in an optional `CLUS` chunk that older readers skip, as a tree of records and [pages](../../engine/render/clusters.hpp) of 128 KB. A cluster holds its own vertices in 28 bytes each. Positions are steps on one grid for the whole mesh, so a corner that two clusters share has the same place in both. A group lies in one page.
+
+**One walk for every view.** [The passes](../../engine/device/shaders/clusters.slang) start from a list of objects for the camera and for each shadow page that changes. Each step reads the records of the last one, leaves out what is outside the view, hidden or fine enough already, and adds their children. The number of steps is the depth of the deepest tree. Pages measure the error in their own texels. The walk runs in up to seven turns. Pages that need many triangles share up to six of them, each with the whole list to itself, and the picture has the last one.
+
+**Hidden pieces.** The first round tests against the depth of the last frame, from where things stood then. What passes draws its depth. That depth becomes a pyramid in which every number is the farthest depth of a square, and the second round tests what the first left out. So something that comes into view is there in the same frame. After a cut the first round takes everything in view.
+
+**Triangles that show nothing.** Before it writes a triangle, the pass moves its corners to the grid of 1/256 pixel that the card uses and leaves it out if it faces away, lies outside the view or passes between all samples. Over the roofs of the scan that takes 9.4 million triangles to 2.5 without changing a pixel.
+
+**One draw for each material.** The passes write the corners of all chosen triangles into one index buffer, sorted by material and view, and fill in the arguments of the draws. An index holds the number of the cluster and of the corner. The vertex program reads the vertex from a buffer and then goes on as for any other mesh, so every opaque material, fog, probes and reflections work unchanged. The clusters of one material take one indirect draw, however many objects there are.
+
+**Wind.** A shader with `materialVertex` gets a second pair of vertex programs that read clusters. `Material::displacement` widens every sphere that the walk tests, so nothing leaves the list because it moved, and such triangles skip the test above. The last position comes from the same function with the last time, which gives motion to the resolve.
+
+**When a list is too short.** The round starts again with more error, up to twice in a frame. Shadows take it first, up to three times what was asked, because a coarser one would darken the surface that casts it. Then the picture does, up to three times. Only a frame that needs still more, such as the first after a cut, draws coarser shadows, and the next frames replace them. So a walk through a scan, which redraws many shadows, does not cost the picture its detail. A second round that does not fit walks down from the whole models again, because the first one kept nothing coarser for what it found hidden. For that frame it also draws what is there already. The last try of a picture takes the square of what seems to be missing: coarser for one frame is better than a hole. The next frame starts with the error that fits. A shadow page drawn that way is noted and drawn again once there is room, because it would stay coarse for as long as nothing in it moves. The same happens when the count of a frame never comes back.
+
+**Memory.** The store starts small and grows by half as models arrive, up to `Quality::virtualGeometry`. The lists begin with room for a million triangles and grow with the detail in the scene, up to 16 million.
+
+**Two backends.** [D3D12](../../engine/device/d3d12/clusters.hpp) and [WebGPU](../../engine/device/webgpu/clusters.hpp) run the same programs over the same lists. A browser turns the read of an atomic number into a write on Direct3D. With thousands of threads reading one counter, picking took five times longer there. The threads now read a plain copy. D3D12 makes the programs with the pipeline, which takes 35 ms. A browser needs up to half a second, so a scene that starts without clusters does not wait. The first model that has some starts the compiler in the background, and detail levels draw until it is done. The shadow pages they filled are then drawn once more.
+
+**The fallback.** The stage names a cluster mesh and a detail level for every part. A pipeline without the feature draws the level. A pipeline with it takes a draw out of the ordinary list only if its mesh is on the graphics card and nothing about the draw is in the way.
+
+[Measurements](../progress.md#draw-scanned-models-and-forests-from-clusters) and [the comparison with Unreal](dense-scenes.md).
+
 ## Culling
 
 Guide: [Cull forward draws on the GPU](../culling.md).

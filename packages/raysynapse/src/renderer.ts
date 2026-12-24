@@ -73,6 +73,8 @@ export interface RendererStats {
   readonly reflections: Structs['ReflectionState'] | null;
   readonly lightPoints: Structs['LightPointState'] | null;
   readonly outlines: Structs['OutlineState'] | null;
+  /** What `virtualGeometry` does for packs imported with it. */
+  readonly geometry: Structs['GeometryState'] | null;
   readonly output: Structs['OutputState'] | null;
   /** The last measured brightness, with automatic exposure. */
   readonly exposure: Structs['ExposureReading'] | null;
@@ -562,7 +564,7 @@ export class Renderer {
       quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
       scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
       temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
-      outlines: state('OutlineState', 'outlines'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      outlines: state('OutlineState', 'outlines'), geometry: state('GeometryState', 'geometry'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
     });

@@ -3,6 +3,8 @@
 // viewer. See engine/animation/model.mjs. This file adds the game's own rules.
 //   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply .usdz .usd
 //   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
+// Detailed static models get the clusters of docs/virtual-geometry.md. --virtual-geometry makes them for every
+// static model and --no-virtual-geometry for none.
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -162,14 +164,14 @@ export async function importLevelForGame(input, output, options = {}) {
 }
 
 async function levelMain(args) {
-  const { files: [input, output, ...extra], textures } = levelArguments(args);
+  const { files: [input, output, ...extra], ...settings } = levelArguments(args);
   const name = 'levels/' + basename(input ?? '');
   if (!input || !output || extra.length) {
-    console.error('Usage: node import.mjs --level levels/yard.glb yard.level [--textures fast|compressed]');
+    console.error('Usage: node import.mjs --level levels/yard.glb yard.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry]');
     process.exit(2);
   }
   try {
-    for (const line of levelReport(name, await importLevelForGame(input, output, { textures }))) console.log(line);
+    for (const line of levelReport(name, await importLevelForGame(input, output, settings))) console.log(line);
   } catch (error) {
     console.error('\n' + [`${name} was not imported. ${error.message}`, ...(error.steps ?? [])].join('\n') + '\n');
     console.error('RS_PROBLEM ' + JSON.stringify({ code: error.code ?? 'RS-LEVEL-INVALID', stage: 'import', file: resolve(input), message: error.message,
@@ -182,12 +184,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
   await levelMain(process.argv.slice(3));
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
-  let project = null, textures = 'fast';
+  let project = null, textures = 'fast', virtualGeometry = 'auto';
   const positional = [];
   for (let i = 0; i < args.length; ++i) {
     if (args[i] === '--project') project = args[++i] ?? null;
     else if (args[i] === '--textures') textures = args[++i];
     else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else if (args[i] === '--virtual-geometry') virtualGeometry = true;
+    else if (args[i] === '--no-virtual-geometry') virtualGeometry = false;
     else positional.push(args[i]);
   }
   const [input, output] = positional;
@@ -207,7 +211,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href &
     process.exit(1);
   }
   try {
-    const result = project ? await importForGame(input, output, project, { textures }) : await importModel(input, output, { textures });
+    const settings = { textures, virtualGeometry };
+    const result = project ? await importForGame(input, output, project, settings) : await importModel(input, output, settings);
     for (const line of report(name, result)) console.log(line);
   } catch (error) {
     const lines = failure(name, error);

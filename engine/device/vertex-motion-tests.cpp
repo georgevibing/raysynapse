@@ -52,7 +52,9 @@ void motion() {
     require(!motion.update(0, moving, style, false, instance) && instance.previous == glm::mat4(0),
             "no moving shader leaves the instance alone");
 
-    motion.configure({0, 1, 1}, 4);
+    motion.configure({0, 1, 2}, 4);
+    require(!motion.movesClusters(0) && !motion.movesClusters(1) && motion.movesClusters(2) && !motion.movesClusters(-1) && motion.moves(1),
+           "a shader without the cluster programs keeps its detail levels");
     instance.previous = glm::mat4(1);
     style.parameters = {1, 2, 3, 4};
     require(motion.update(2, moving, style, false, instance), "shader 1 moves");

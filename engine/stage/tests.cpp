@@ -1490,6 +1490,44 @@ void mirrored(const std::vector<std::byte>& rig) {
 
 // A distant copy draws the simpler triangles a model came with. The scene, its bounds and the copy
 // next to the eye stay as they are.
+// Models with clusters for Quality::virtualGeometry: every draw of a part names its mesh, and the mesh goes with
+// its model.
+void clustered() {
+    const auto model = [] {
+        auto mesh = strip(1, 1, 0, 0);
+        const auto shape = std::make_shared<render::clusters::Data>();
+        mesh.clusters = {{0}, {shape}};
+        return mesh;
+    };
+    stage::Stage stage;
+    const auto none = render::clusters::NONE;
+    const auto style = [&](unsigned id) {
+        render::DrawStyle out{};
+        stage.policy().configure(id, stage.scene().materials[stage.scene().draws[id].material], out);
+        return out;
+    };
+    const auto count = [&](std::uint32_t mesh) {
+        int out = 0;
+        for (unsigned id = 0; id < stage.scene().draws.size(); ++id)
+            out += style(id).clusters == mesh;
+        return out;
+    };
+    const auto& meshes = stage.scene().clusters.meshes;
+    const auto first = stage.load(model(), "first"), second = stage.load(model(), "second"), plain = stage.load(strip(1, 1, 0, 0), "plain");
+    const auto a = stage.spawn(first, at(0, 0, 0)), b = stage.spawn(first, at(1, 0, 0)), c = stage.spawn(second, at(2, 0, 0));
+    (void)stage.spawn(plain, at(3, 0, 0)), (void)a, (void)b, (void)c;
+    check(meshes.size() == 2 && meshes[0] && meshes[1] && count(0) == 2 && count(1) == 1 && count(none) >= 1, "Each copy names the mesh of its model");
+    check(stage.scene().clusters.draws.empty(), "A stage names them in the style, not in the scene");
+    stage.detail(.5f);
+    for (unsigned id = 0; id < stage.scene().draws.size(); ++id)
+        check(style(id).clusters == none || style(id).clusterError == .5f, "Clusters follow Stage::detail");
+    check(stage.unload(first) && !meshes[0] && count(0) == 0 && count(1) == 1, "They leave with their model");
+    (void)stage.spawn(stage.load(model(), "third"), at(4, 0, 0));
+    check(meshes.size() == 2 && meshes[0] && count(0) == 1, "The next model takes the gap");
+    const auto corners = stage.scene().vertices;
+    check(stage.reshape(second, 0, std::span(corners).first(1)) && count(1) == 0, "A reshaped model draws its own triangles");
+}
+
 void distant() {
     const auto model = [] {
         auto mesh = strip(1, 1, 0, 0);
@@ -1635,6 +1673,7 @@ int main(int argc, char** argv) {
         inspectObjects(rig);
         mirrored(rig);
         distant();
+        clustered();
     } catch (const std::exception& error) {
         std::cerr << "stage tests failed: " << error.what() << '\n';
         return 1;

@@ -419,7 +419,15 @@ float2 widen(inout Varying o,Instance a,float4 axis,Input v) {
     return coverage;
 }
 #endif
+#ifdef CLUSTERS
+Varying vsScene(uint index:SV_VertexID) {
+    uint id,vertexIndex;
+    Input v=clusterCorner(index,id,vertexIndex);
+    Varying o=vertex(v,id,frame.vp);
 #ifdef SURFACE_SAMPLES
+    o.leadingVertex=vertexIndex;
+#endif
+#elif defined(SURFACE_SAMPLES)
 Varying vsScene(Input v,uint id:SV_InstanceID,uint vertexIndex:SV_VertexID
 #ifdef THIN_FOOTPRINT
                 ,float4 across:TEXCOORD1,float4 secondary:TEXCOORD2

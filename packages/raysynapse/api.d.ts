@@ -325,6 +325,8 @@ export interface RendererStats {
     readonly reflections: Structs['ReflectionState'] | null;
     readonly lightPoints: Structs['LightPointState'] | null;
     readonly outlines: Structs['OutlineState'] | null;
+    /** What `virtualGeometry` does for packs imported with it. */
+    readonly geometry: Structs['GeometryState'] | null;
     readonly output: Structs['OutputState'] | null;
     /** The last measured brightness, with automatic exposure. */
     readonly exposure: Structs['ExposureReading'] | null;

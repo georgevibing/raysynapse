@@ -30,12 +30,16 @@ const views = query.has('views'); // The shots of views.hpp, in order. ?views=co
 const viewCost = query.get('views') === 'cost';
 if (viewCost) [canvas.width, canvas.height] = [1920, 1080];
 const marks = query.has('marks'); // The shots of marks.hpp, in order.
+const clusters = query.has('clusters'); // The shots of clusters.hpp, in order.
+const dense = query.has('dense'); // The town of reference/dense-scene.mjs. See reference/dense-web.mjs.
+if (dense) [canvas.width, canvas.height] = [1920, 1080];
 const ground = query.has('terrain') ? Number(query.get('terrain')) : -1; // A mode of terrain.hpp.
 window.errors = [];
 window.ready = (async () => {
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
     if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
-    const gpu = await adapter.requestDevice(timing || viewCost ? {requiredFeatures: ['timestamp-query']} : {});
+    const gpu = await adapter.requestDevice(timing || viewCost ? {requiredFeatures: ['timestamp-query']}
+        : dense ? {requiredFeatures: ['timestamp-query'], requiredLimits: {maxBufferSize: adapter.limits.maxBufferSize, maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize}} : {});
     gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
     gpu.lost.then(info => window.errors.push(info.message));
     const { default: create } = await import('./kit-check.js');
@@ -48,6 +52,71 @@ window.ready = (async () => {
         window.roomBytes = () => mod._roomBytes();
         const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
         return { vendor, architecture, description, isFallbackAdapter };
+    }
+    if (dense) {
+        const scene = await (await fetch('dense/scene.txt')).text(), words = scene.split(/\s+/), count = Number(words[15]);
+        mod.FS_createPath('/', 'dense', true, true);
+        mod.FS_createDataFile('/dense', 'scene.txt', new TextEncoder().encode(scene), true, false, true);
+        for (const name of words.slice(16, 16 + count))
+            mod.FS_createDataFile('/dense', name + '.pack', new Uint8Array(await (await fetch(`dense/${name}.pack`)).arrayBuffer()), true, false, true);
+        const checked = drawn => { if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The town did not draw'); };
+        window.denseOpen = clusters => checked(mod._denseOpen(Number(clusters)));
+        window.denseReport = () => mod._denseReport();
+        const stamps = gpu.createQuerySet({type: 'timestamp', count: 2});
+        const found = gpu.createBuffer({size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
+        const read = gpu.createBuffer({size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
+        const stamp = i => {
+            const commands = gpu.createCommandEncoder();
+            commands.beginComputePass({timestampWrites: {querySet: stamps, [i ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: i}}).end();
+            if (i) {
+                commands.resolveQuerySet(stamps, 0, 2, found, 0);
+                commands.copyBufferToBuffer(found, 0, read, 0, 16);
+            }
+            submit([commands.finish()]);
+        };
+        // The clock starts with the first commands of the frame. Before them the graphics card only waits.
+        const submit = gpu.queue.submit.bind(gpu.queue);
+        let first = false;
+        gpu.queue.submit = commands => {
+            if (first) stamp(0);
+            first = false;
+            submit(commands);
+        };
+        // Milliseconds of the processor and of the graphics card.
+        window.denseDraw = async (shot, pose, cut) => {
+            first = true;
+            const start = performance.now();
+            const drawn = mod._denseDraw(shot, pose, Number(cut)), sent = performance.now();
+            stamp(1);
+            checked(drawn);
+            await read.mapAsync(GPUMapMode.READ);
+            const [from, to] = new BigUint64Array(read.getMappedRange());
+            read.unmap();
+            return [sent - start, Number(to - from) / 1e6];
+        };
+        // Work of some milliseconds between two frames that are timed. A card with little to do lowers its clock,
+        // and the faster way to draw would then be timed on a slower card.
+        const load = gpu.createComputePipeline({layout: 'auto', compute: {module: gpu.createShaderModule({code: `
+            @group(0) @binding(0) var<storage, read_write> last: array<f32, 64>;
+            @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) i: u32) {
+                var x = f32(id.x);
+                for (var k = 0; k < 512; k++) { x = fract(x * 1.37 + 0.21) * 3.1; }
+                if (x > 9.0) { last[i] = x; }
+            }`})}});
+        const loaded = gpu.createBindGroup({layout: load.getBindGroupLayout(0), entries: [{binding: 0, resource: {buffer: gpu.createBuffer({size: 256, usage: GPUBufferUsage.STORAGE})}}]});
+        let rounds = 1;
+        window.denseBusy = async () => {
+            const commands = gpu.createCommandEncoder(), pass = commands.beginComputePass();
+            pass.setPipeline(load);
+            pass.setBindGroup(0, loaded);
+            for (let i = 0; i < rounds; ++i) pass.dispatchWorkgroups(16384);
+            pass.end();
+            const start = performance.now();
+            submit([commands.finish()]);
+            await gpu.queue.onSubmittedWorkDone();
+            const took = performance.now() - start;
+            rounds = Math.max(1, Math.min(500, Math.round(rounds * Math.min(2, 10 / took))));
+        };
     }
     if (reach >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._reachFrames(reach)));
     if (receiver >= 0) window.frames = JSON.parse(mod.UTF8ToString(mod._receiverFrames(receiver)));
@@ -69,16 +138,21 @@ window.ready = (async () => {
         window.device = gpu;
         window.viewsTime = (...args) => mod._viewsTime(...args);
     }
-    window.shotLog = () => mod.UTF8ToString(views ? mod._viewsLog() : shade ? mod._shadeLog() : panes ? mod._panesLog() : sky ? mod._skyLog() : marks ? mod._marksLog() : hud ? mod._hudLog() : mod._bakedLog());
+    window.shotLog = () => mod.UTF8ToString(views ? mod._viewsLog() : shade ? mod._shadeLog() : panes ? mod._panesLog() : sky ? mod._skyLog() : marks ? mod._marksLog() : clusters ? mod._clustersLog() : hud ? mod._hudLog() : mod._bakedLog());
     window.reflectionLog = () => mod.UTF8ToString(mod._reflectionLog());
     if (fog && query.has('games')) mod._fogGames(); // Effects::center moves 1 mm a frame.
     window.terrainFrames = () => mod.UTF8ToString(mod._terrainFrames(ground)).split(',');
     window.terrainMask = () => mod.UTF8ToString(mod._terrainMask());
     window.terrainLog = () => mod.UTF8ToString(mod._terrainLog());
-    window.draw = async frame => {
-        const drawn = options ? mod._drawOptions(frame) : indirect ? mod._drawIndirect(frame) : fog ? mod._drawFog(frame) : reflections ? mod._drawReflections(frame) : baked ? mod._drawBaked(frame) : shade ? mod._drawShade(frame) : panes ? mod._drawPanes(frame) : sky ? mod._drawSky(frame) : marks ? mod._drawMarks(frame) : hud ? mod._drawHud(frame) : views ? mod._drawViews(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
+    window.draw = async (frame, tries = 0) => {
+        const drawn = options ? mod._drawOptions(frame) : indirect ? mod._drawIndirect(frame) : fog ? mod._drawFog(frame) : reflections ? mod._drawReflections(frame) : baked ? mod._drawBaked(frame) : shade ? mod._drawShade(frame) : panes ? mod._drawPanes(frame) : sky ? mod._drawSky(frame) : marks ? mod._drawMarks(frame) : clusters ? mod._drawClusters(frame) : hud ? mod._drawHud(frame) : views ? mod._drawViews(frame) : ground >= 0 ? mod._drawTerrain(ground, frame)
                     : reach >= 0 ? mod._drawReach(reach, frame) : receiver >= 0 ? mod._drawReceiver(receiver, frame)
                     : vertex >= 0 ? mod._drawVertex(vertex, frame) : mod._drawFrame(sun, frame);
+        if (drawn === 2 && tries < 3000) { // The shot has more frames.
+            await new Promise(requestAnimationFrame);
+            return window.draw(frame, tries + 1);
+        }
+        if (drawn === 2) throw Error('Shot ' + frame + ' does not end');
         if (!drawn) throw Error('Frame ' + frame + ' failed. ' + window.errors.join('\n'));
         await gpu.queue.onSubmittedWorkDone();
         await new Promise(requestAnimationFrame);
@@ -185,7 +259,7 @@ window.ready = (async () => {
             return { vendor, architecture, description, primitiveIndex: adapter.features.has('primitive-index') };
         return { vendor, architecture, description };
     }
-    if (reach < 0 && vertex < 0 && receiver < 0 && !options && !indirect && !fog && !reflections && !baked && !shade && !panes && !sky && !marks && !hud && !views && ground < 0) await window.draw(5);
+    if (reach < 0 && vertex < 0 && receiver < 0 && !options && !indirect && !fog && !reflections && !baked && !shade && !panes && !sky && !marks && !clusters && !hud && !views && ground < 0) await window.draw(5);
     const { vendor, architecture, description } = adapter.info;
     return { vendor, architecture, description };
 })();

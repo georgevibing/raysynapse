@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../clusters.hpp"
 #include "../device.hpp"
 #include "../frame-stats.hpp"
 #include "../transport.hpp"
@@ -47,28 +48,54 @@ class Prepared {
     Prepared() = default;
     explicit operator bool() const { return bool(state); }
     // The browser has finished it. Reading it now does not hold the page.
-    [[nodiscard]] bool ready() const { return state && state->pipeline; }
+    [[nodiscard]] bool ready() const { return state && state->pipeline && (!collects || collects->pipeline || collects->sleeps()); }
     // Starts the compiler for a program that was made to wait for its first use.
     void want() const {
-        if (state && state->start && !state->pipeline)
-            std::exchange(state->start, {})();
+        for (const auto& each : {state, collects})
+            if (each && each->start && !each->pipeline) {
+                if (!each->sleeps())
+                    std::exchange(each->start, {})();
+                else if (!std::exchange(each->wanted, true))
+                    each->doze.lock()->wanted.push_back(each);
+            }
     }
-    operator const wgpu::RenderPipeline&() const {
-        if (!state->pipeline)
-            state->pipeline = state->now();
-        return state->pipeline;
+    operator const wgpu::RenderPipeline&() const { return get(state); }
+    // Quality::virtualGeometry: the one that draws what the graphics card collected.
+    const wgpu::RenderPipeline& collecting() const {
+        if (!collects)
+            throw std::logic_error("This program cannot draw collected clusters");
+        return get(collects);
     }
 
   private:
     friend class ScenePass;
+    struct State;
+    // Programs of Quality::virtualGeometry sleep until a scene has clusters.
+    struct Doze {
+        bool awake = false;
+        std::vector<std::shared_ptr<State>> wanted; // To start then, and afterwards those still on their way.
+    };
     struct State {
         wgpu::RenderPipeline pipeline;
         std::function<wgpu::RenderPipeline()> now;
         std::function<void()> start; // Set until want() for a program that nothing has asked for.
         std::vector<std::function<void()>> then; // Programs that wait for this one: its twin, or the next version.
         bool done = false;                       // The browser answered.
+        std::weak_ptr<Doze> doze; // That holds this, and the ScenePass holds that.
+        bool wanted = false;
+        [[nodiscard]] bool sleeps() const {
+            const auto of = doze.lock();
+            return of && !of->awake;
+        }
     };
+    static const wgpu::RenderPipeline& get(const std::shared_ptr<State>& of) {
+        if (!of->pipeline)
+            of->pipeline = of->now();
+        return of->pipeline;
+    }
     std::shared_ptr<State> state;
+    std::shared_ptr<State> collects; // The same program for ScenePass::Collected.
+    bool blank = false;              // That one has nothing in group 2.
 };
 using Sides = std::array<Prepared, 2>;
 
@@ -150,6 +177,7 @@ struct Program {
     unsigned parts = ~0u;    // What a camera program holds: detail::CameraPart. All by default.
     bool bakedLight = false; // Reads the Scene::baked stream, before the widths of thin draws.
     bool marks = false;      // Writes the stencil reference beside its depth, for OutlinePass.
+    bool collects = false;   // Finds its corners by itself. See ScenePass::Collected.
 };
 
 wgpu::BindGroupLayoutEntry uniform(unsigned id, wgpu::ShaderStage stage);
@@ -265,6 +293,21 @@ class ScenePass {
     std::array<bool, 2> sidesOf(std::span<const unsigned> ids) const;
     bool onlyCounted = false; // Quality::fixedMaterials. pipelines() starts nothing else by itself.
 
+    // Quality::virtualGeometry: what the graphics card collected for one draw list. Some draws stand for others,
+    // see gpu::clusters::Lists. Their programs find the corners in group 3.
+    struct Collected {
+        gpu::clusters::Current now;
+        unsigned bins = 0; // Of the frame.
+        wgpu::Buffer indices, arguments;
+        wgpu::BindGroup corners, none;
+    } collected;
+    // Call before the first program. Each program with the stock camera or page vertex stage then has another one.
+    // Those sleep until wakeCollected() unless `awake`.
+    void enableCollected(const std::filesystem::path& directory, bool awake);
+    void wakeCollected();
+    [[nodiscard]] bool collectedReady() const; // The browser has finished those that were wanted by then.
+    void bindCollected(const wgpu::Buffer& drawn, const wgpu::Buffer& pool, const wgpu::Buffer& indices, const wgpu::Buffer& arguments);
+
     // An array is a list of compatible source texture IDs. The first ID
     // receives the array view. Other IDs in that list have no standalone view.
     std::vector<wgpu::TextureView> uploadScene(const render::Scene& scene, std::span<const MaterialMaps> maps,
@@ -293,6 +336,22 @@ class ScenePass {
     wgpu::Limits limits; // The device's.
 
   private:
+    struct Twin {
+        wgpu::ShaderModule plain, vertex; // Of a vertex stage.
+    };
+    struct TwinLayout {
+        wgpu::PipelineLayout plain, layout;
+        bool blank;
+    };
+    std::array<wgpu::ShaderModule, 2> collecting; // Camera and page.
+    std::shared_ptr<Prepared::Doze> doze;
+    wgpu::BindGroupLayout cornerLayout, noneLayout;
+    mutable std::vector<Twin> twins;
+    mutable std::vector<TwinLayout> twinLayouts;
+    mutable std::vector<unsigned> own, stand;
+    void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet, const Prepared* wire,
+                 gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const wgpu::Buffer* split) const;
+    Prepared single(const Program& program, bool blend, bool bothSides, bool lines, bool counted, const Prepared* after, bool begin) const;
     std::shared_ptr<unsigned> pending = std::make_shared<unsigned>(0);
     // Programs that wait until nothing counted is on its way. One of them compiles at a time.
     struct Idle {

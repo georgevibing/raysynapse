@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Quality::virtualGeometry on both players: kit-check --clusters (docs/virtual-geometry.md). A bumpy ring and a
+// crown of leaves (cluster-models.mjs) must look as they do with every triangle, standing still, in the wind and
+// while the camera moves. Where it cannot draw, the state says why and the detail levels do. clusters.mjs compares.
+#include "baked.hpp"
+
+#include <engine/stage/stage.hpp>
+#include <fstream>
+
+namespace clustercheck {
+using namespace engine;
+using bakedcheck::width, bakedcheck::height;
+
+struct Check {
+    struct Look {
+        unsigned most = 256; // Quality::virtualGeometry.
+        bool full = false, wind = false, moves = false, pages = true, far = false, opens = false, target = false;
+        int reloads = 0; // Every ten frames the models leave and come back.
+        int things = 24;
+        float error = 1;     // Stage::detail.
+        bool reveal = false; // A wall in front of everything goes away in the last frame.
+        bool smoke = false;  // Glass before smoke, which Pipeline::setVolumes draws in between with programs of its own.
+        bool cuts = false;   // Objects of one material with a DrawStyle::cutoffScale each.
+        int beside = 0;      // Pipeline::draw beside a target that looks from elsewhere. 1 keeps the window, 2 shows the target.
+    };
+    struct Shot {
+        std::string name;
+        Look look;
+        std::function<void()> begin;
+        int frames = 40;
+        std::string state = "null";
+    };
+    std::vector<Shot> shots;
+    std::filesystem::path shaders, models;
+    bool debug;
+    std::string canvas;
+    materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    std::unique_ptr<stage::Stage> place;
+    std::vector<stage::Model> models_;
+    std::optional<stage::Object> wall;
+    // Every second crown is solid and the others are cut away entirely, shadows too.
+    struct Cuts : stage::Policy {
+        explicit Cuts(const stage::Policy& of) : Policy(of) {}
+        void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
+            Policy::configure(id, material, style);
+            if (material.cutoff > 0)
+                style.cutoffScale = id % 2 ? 4.f : 0.f;
+        }
+    };
+
+    stage::Model load(const char* name) {
+        std::ifstream file(models / (std::string(name) + ".pack"), std::ios::binary);
+        const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
+        return place->load(std::as_bytes(std::span(bytes)), name);
+    }
+    void ground() {
+        pipeline = nullptr;
+        turn = 0;
+        place = std::make_unique<stage::Stage>();
+        (void)place->spawn(load("plate"));
+    }
+    void things(const Look& look) {
+        // The other way round every second time, so that they get each other's places.
+        const bool swap = turn++ % 2;
+        const auto first = load(swap ? "crown" : "ring"), second = load(swap ? "ring" : "crown");
+        const auto ring = swap ? second : first, crown = swap ? first : second;
+        models_ = {ring, crown};
+        place->materials(ring)[0].base = {.5f, .3f, .2f, 1};
+        auto& leaves = place->materials(crown)[0];
+        leaves.base = {.16f, .35f, .08f, 1};
+        leaves.doubleSided = true;
+        if (look.smoke)
+            place->materials(ring)[0].lobes.transmission = .8f, place->materials(ring)[0].roughness = .2f;
+        if (look.cuts)
+            leaves.base.a = .5f, leaves.cutoff = .25f;
+        if (look.wind)
+            leaves.shader = 0, leaves.parameters = {.25f, 2.2f, .02f, 1.7f}, leaves.displacement = .29f;
+        for (int i = 0; i < look.things; ++i) { // From two metres to forty and more.
+            const float back = 1.6f * float(i), side = i & 1 ? 1.3f : -1.3f;
+            const auto thing = place->spawn(i % 4 < 2 ? ring : crown,
+                               glm::scale(glm::rotate(glm::translate(glm::mat4(1), {side + .35f * float(i % 5), i % 4 < 2 ? .5f : 0.f, -back}),
+                                                      float(i), {0, 1, 0}),
+                                          glm::vec3(.8f)));
+            (void)place->cutaway(thing, look.opens);
+        }
+        if (look.reveal)
+            wall = place->spawn(load("plate"), glm::rotate(glm::translate(glm::mat4(1), {0, 1.5f, 3}), 1.5707963f, {1, 0, 0}));
+    }
+    void make(const Look& look, bool repeatable = true) {
+        gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
+        q.temporalScale = gpu::TemporalScale::native;
+        if (look.pages)
+            q.sunCascades = 3, q.pageSize = 512, q.sunDistance = 40;
+        q.virtualGeometry = look.most;
+        if (look.wind)
+            q.shaders = {"sway"};
+        if (look.smoke)
+            q.lobes = true, q.volumes = 1, q.volumeCells = 1u << 15;
+        place->detail(look.full ? 0.f : look.error);
+        pipeline = std::make_unique<gpu::Pipeline>(
+            place->scene(), gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = canvas.c_str(), .debug = debug, .repeatable = repeatable}, q);
+    }
+    void frame(const Look& look, int i) {
+        gpu::Lighting l;
+        l.direction = glm::normalize(glm::vec3(.45f, .62f, .35f));
+        l.radiance = {3.4f, 3.1f, 2.7f};
+        l.ambient = glm::vec3(0);
+        l.clear = {.42f, .48f, .58f, 1};
+        gpu::Effects e;
+        e.extent = 40;
+        e.indirect = e.bounceRadius = e.reflections = 0;
+        e.samples = 1;
+        if (look.opens) // Through the first ring and the first crown.
+            e.cutaways = {{{.position = {-1.5f, .4f, -2.5f}, .radius = .55f}, {.position = {-.6f, .9f, -8}, .radius = .8f}}};
+        if (look.reveal && i == 39)
+            (void)place->remove(*wall);
+        place->update(1 / 60.f);
+        (void)place->sync(*pipeline);
+        const gpu::VolumeSource burner{.a = {.7f, .3f, -5}, .b = {1.2f, .3f, -5}, .radius = .12f, .soot = .5f};
+        const gpu::Volume fire{.lower = {.2f, 0, -5.8f}, .upper = {1.8f, 2.4f, -4.2f}, .sources = std::span(&burner, 1)};
+        if (look.smoke)
+            pipeline->setVolumes(std::span(&fire, 1), 1. / 30);
+        const float along = look.moves ? .02f * float(i - 40) : 0.f;
+        const glm::vec3 eye = look.far ? glm::vec3(3, 9, 26) : glm::vec3(along, 1.7f, 4.5f + along);
+        render::ViewInput view{.camera = {eye, glm::normalize(glm::vec3(0, .6f, -6) - eye), .8f, float(width) / height, .05f, 200},
+                               .width = width, .height = height, .time = 2.5f + (look.moves ? float(i) / 60 : 0.f),
+                               .sampling = render::Sampling::temporal};
+        view.cut = i == 0;
+        if (look.cuts)
+            return pipeline->draw(view, l, e, Cuts(place->policy()));
+        if (!look.target && !look.beside)
+            return pipeline->draw(view, l, e, place->policy());
+        const gpu::RenderTarget shape{.width = width, .height = height, .clearHint = {0, 0, 0, 1}};
+        if (i == 0)
+            pipeline->setTargets({&shape, 1});
+        gpu::Hud hud;
+        hud.target(0, {0, 0, float(width), float(height)});
+        if (look.beside) {
+            auto away = view;
+            away.camera.eye = {3, 9, 26};
+            away.camera.forward = glm::normalize(glm::vec3(0, .6f, -6) - away.camera.eye);
+            if (look.beside == 2 && i == 0)
+                pipeline->setHud(hud);
+            pipeline->renderTo(0, look.beside == 2 ? view : away, l, e, place->policy());
+            return pipeline->draw(look.beside == 2 ? away : view, l, e, place->policy());
+        }
+        pipeline->renderTo(0, view, l, e, place->policy());
+        pipeline->present(hud);
+    }
+    void note(std::string& to, bool target = false) const {
+        const auto s = target ? pipeline->virtualGeometry(0) : pipeline->virtualGeometry();
+        std::ostringstream text;
+        text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
+             << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"used":)" << s.used << R"(,"working":)" << s.working
+             << R"(,"coarser":)" << s.coarser << R"(,"coarserShadows":)" << s.coarserShadows << R"(,"triangles":)" << s.triangles
+             << R"(,"smoke":)" << pipeline->volumeState().drawn << R"(,"missing":)" << s.missing << R"(,"full":)" << (s.full ? "true" : "false") << '}';
+        to = text.str();
+    }
+
+    Check(const std::filesystem::path& programs, const std::filesystem::path& folder, bool debugLayer, std::string selector = "#view")
+        : shaders(programs), models(folder), debug(debugLayer), canvas(std::move(selector)) {
+        const auto shot = [this](std::string name, Look look) {
+            shots.push_back({std::move(name), look, [this, look] {
+                                 ground();
+                                 things(look);
+                                 make(look);
+                             }});
+        };
+        for (const auto& [name, look] : {std::pair<std::string, Look>{"still", {}}, {"far", {.far = true}}, {"wind", {.wind = true}}, {"moving", {.wind = true, .moves = true}}, {"cutaway", {.opens = true}},
+                                         {"smoke", {.smoke = true}}, {"cuts", {.cuts = true}}, {"reveal", {.things = 96, .error = .02f, .reveal = true}}}) {
+            auto other = look;
+            shot(name, look);
+            other.most = 0;
+            shot(name + "-levels", other);
+            other.full = true;
+            shot(name + "-full", other);
+        }
+        shot("no-pages", {.pages = false});
+        shot("target", {.target = true});
+        shot("beside", {.beside = 1});
+        shot("shown", {.beside = 2});
+        shot("reload", {.reloads = 5});
+        shots.back().frames = 86; // With the two extra ones it ends at the same place of the jitter as the others.
+        // The scene has nothing with clusters when the Pipeline starts. A browser then compiles behind the levels.
+        shots.push_back({"late-0", {}, [this] {
+                             ground();
+                             make({}, false);
+                         }, 1});
+        shots.push_back({"late-1", {}, [this] {
+                             things({});
+                             place->update(0);
+                             (void)place->sync(*pipeline);
+                             note(loaded); // Before any frame has drawn them.
+                         }, 1});
+        shots.push_back({"late-2", {}, [] {}}); // Its frames count from the first with clusters.
+    }
+    // Draws one frame, as a page must so that answers of the graphics card arrive. False when the shot is done.
+    bool draw(std::size_t shot) {
+        auto& s = shots.at(shot);
+        if (!drawn)
+            s.begin();
+        if (drawn && drawn % 10 == 0 && drawn <= 10 * s.look.reloads) {
+            for (const auto model : models_)
+                (void)place->unload(model);
+            if (drawn % 20 == 0)
+                frame(s.look, drawn); // One frame without them, every second time.
+            things(s.look);
+        }
+        frame(s.look, drawn++);
+        note(s.state, s.look.target || s.look.beside == 2);
+        if (s.name == "late-2" && drawn == 1 && pipeline->virtualGeometry().technique != gpu::GeometryTechnique::clusters)
+            drawn = 0;
+        if (drawn < s.frames)
+            return true;
+        drawn = 0;
+        return false;
+    }
+    int drawn = 0, turn = 0;
+    std::string loaded = "null";
+    std::string describe() const {
+        std::ostringstream text;
+        text << R"({"shots":[)";
+        for (std::size_t i = 0; i < shots.size(); ++i)
+            text << (i ? "," : "") << '"' << shots[i].name << '"';
+        text << R"(],"states":{)";
+        for (std::size_t i = 0; i < shots.size(); ++i)
+            text << (i ? "," : "") << '"' << shots[i].name << "\":" << shots[i].state;
+        text << R"(},"loaded":)" << loaded << '}';
+        return text.str();
+    }
+};
+} // namespace clustercheck

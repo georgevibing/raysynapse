@@ -15,6 +15,8 @@ import { checkSurfaceBounds, checkSurfaceImage, SurfaceMeshopt } from './surface
 import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-maps.mjs';
 import { basename } from 'node:path';
 import { gltfLobes, MATERIAL_MAPS } from './lobes.mjs';
+import { packClusters } from './cluster-pack.mjs';
+import { clusterMesh, clustersReady, dense } from './clusters.mjs';
 import { simplerLevels, simplifierReady } from './simpler.mjs';
 import { orderMeshes } from './triangle-order.mjs';
 
@@ -302,9 +304,11 @@ export async function readGeometry(
     prepareTextures,
     basisDirectory,
     basisSource = basisDirectory ? 'ktx2' : 'png',
+    virtualGeometry = 'auto', // Also make the clusters of clusters.mjs: for all parts, for none, or for detailed ones.
   } = {},
 ) {
   assert.equal(typeof surfaceFiltering, 'boolean', 'Expected a surfaceFiltering boolean');
+  assert(['auto', true, false].includes(virtualGeometry), "Expected virtualGeometry to be 'auto', true or false");
   await MeshoptDecoder.ready;
   const io = new NodeIO()
     .registerExtensions(surfaceFiltering ? surfaceExtensions : ALL_EXTENSIONS)
@@ -342,6 +346,7 @@ export async function readGeometry(
   await doc.transform(corners, ...frames, weld());
   await orderMeshes(primitives);
   await simplifierReady;
+  if (virtualGeometry) await clustersReady;
   const materials = root.listMaterials();
   const textures = root.listTextures();
   const nodes = [],
@@ -353,6 +358,19 @@ export async function readGeometry(
   const cache = new Map();
   let defaultMaterial;
 
+  // Which vertices share their place with another part of the same mesh. Clusters leave them where they are.
+  function meets(primitive) {
+    const mesh = primitive.listParents().find((parent) => parent.propertyType === 'Mesh'), parts = mesh?.listPrimitives() ?? [];
+    if (parts.length < 2) return null;
+    const key = (at, i) => at.subarray(3 * i, 3 * i + 3).join(), others = new Set();
+    for (const part of parts) {
+      if (part === primitive) continue;
+      const at = part.getAttribute('POSITION').getArray();
+      for (let i = 0; i < at.length / 3; ++i) others.add(key(at, i));
+    }
+    const at = primitive.getAttribute('POSITION').getArray();
+    return Uint8Array.from({ length: at.length / 3 }, (_, i) => (others.has(key(at, i)) ? 1 : 0));
+  }
   function append(primitive, uvTransform) {
     if (!uvTransform && cache.has(primitive)) return cache.get(primitive);
     const position = primitive.getAttribute('POSITION');
@@ -366,6 +384,8 @@ export async function readGeometry(
       assert(i < position.getCount(), 'Vertex index outside primitive');
       return vertexCount + i;
     });
+    const blends = primitive.getMaterial()?.getAlphaMode() === 'BLEND';
+    const clusters = !blends && (virtualGeometry === 'auto' ? dense(vertex, index, vertexCount) : virtualGeometry);
     const draw = {
       material,
       first: indexCount,
@@ -373,7 +393,8 @@ export async function readGeometry(
       min: position.getMin([]),
       max: position.getMax([]),
       // A blended surface draws its triangles over each other in the order of its file.
-      levels: primitive.getMaterial()?.getAlphaMode() === 'BLEND' ? [] : simplerLevels(vertex, index, vertexCount),
+      levels: blends ? [] : simplerLevels(vertex, index, vertexCount),
+      clusters: !clusters ? null : packClusters(clusterMesh(vertex, index, vertexCount, meets(primitive))),
     };
     vertices.push(vertex);
     indices.push(index);

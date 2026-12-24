@@ -418,7 +418,7 @@ export function checkLevelJson(json, name) {
 }
 
 // Import a level. Writes output and returns what it holds and what was left out.
-// options are those of importModel (textures, basisDirectory, uncompressedTextures) and name,
+// options are those of importModel (textures, basisDirectory, uncompressedTextures, virtualGeometry) and name,
 // the file name refusals and the report show.
 export async function importLevel(input, output, options = {}) {
   const { Logger, NodeIO } = await import('@gltf-transform/core');
@@ -624,16 +624,18 @@ export function levelReport(name, result) {
   return lines;
 }
 
-// The files and the texture setting of a command line, for this tool and the starter's.
+// The files and the settings of a command line, for this tool and the starter's.
 export function levelArguments(args) {
   const files = [];
-  let textures = 'fast';
+  let textures = 'fast', virtualGeometry = 'auto';
   for (let i = 0; i < args.length; ++i) {
     if (args[i] === '--textures') textures = args[++i];
     else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
+    else if (args[i] === '--virtual-geometry') virtualGeometry = true;
+    else if (args[i] === '--no-virtual-geometry') virtualGeometry = false;
     else files.push(args[i]);
   }
-  return { files, textures };
+  return { files, textures, virtualGeometry };
 }
 
 export function levelFailure(name, error) {
@@ -643,13 +645,13 @@ export function levelFailure(name, error) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { files: [input, output, ...extra], textures } = levelArguments(process.argv.slice(2));
+  const { files: [input, output, ...extra], ...settings } = levelArguments(process.argv.slice(2));
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed]');
+    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry]');
     process.exit(2);
   }
   try {
-    const result = await importLevel(input, output, { textures });
+    const result = await importLevel(input, output, settings);
     for (const line of levelReport(input, result)) console.log(line);
     console.log(`Wrote ${output}`);
   } catch (error) {

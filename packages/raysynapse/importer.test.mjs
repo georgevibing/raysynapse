@@ -40,7 +40,7 @@ after(() => {
 });
 
 async function compare(file, options) {
-  const output = join(folder, 'expected.pack'), expected = await importModel(file, output);
+  const output = join(folder, 'expected.pack'), expected = await importModel(file, output, { virtualGeometry: false });
   const { bytes, notes } = await importFile(new Uint8Array(readFileSync(file)), basename(file), options);
   assert.ok(Buffer.from(bytes).equals(readFileSync(output)), `${basename(file)} differs from the engine import`);
   return { expected, notes };

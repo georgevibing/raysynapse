@@ -26,7 +26,7 @@ set(font "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Fredoka-SemiBold.ttf")
 file(GLOB compiler CONFIGURE_DEPENDS "${RAYSYNAPSE_ROOT}/engine/assets/*.mjs" "${RAYSYNAPSE_ROOT}/engine/animation/model*.mjs")
 add_custom_command(OUTPUT "${assets}/lagoon.pack" "${assets}/Fredoka-SemiBold.ttf"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${assets}"
-    COMMAND "${ORBIT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${models}" "${assets}/lagoon.pack"
+    COMMAND "${ORBIT_NODE}" "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${models}" "${assets}/lagoon.pack" --no-virtual-geometry
     COMMAND "${CMAKE_COMMAND}" -E copy "${font}" "${assets}/Fredoka-SemiBold.ttf"
     DEPENDS "${models}" "${font}" ${compiler}
     COMMENT "Compiling the lagoon models"

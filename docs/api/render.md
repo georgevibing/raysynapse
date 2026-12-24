@@ -171,6 +171,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::vector<BakedLight> baked` — Baked light in vertex order, drawn with Quality::bakedLight.
 - `std::vector<DrawLevel> levels` — Optional simpler versions of static draws, ordered by draw and then from fine to coarse.
 - `std::vector<std::uint32_t> levelIndices`
+- `render::clusters::Set clusters` — Optional clusters of static draws, for Quality::virtualGeometry.
 - `void updateWorld()`
 - `void updateVisibility(std::vector<bool>& visible) const`
 

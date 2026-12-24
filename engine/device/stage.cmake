@@ -87,6 +87,7 @@ endfunction()
 
 function(engine_stage_photometric target)
     engine_stage_shaders(${target} engine-photometric-shaders ${ARGN})
+    engine_stage_virtual_geometry(${target})
 endfunction()
 
 # Stock SDK cameras are precompiled. Source builds and application materials
@@ -170,6 +171,11 @@ endfunction()
 # See docs/reflections.md.
 function(engine_stage_reflections target)
     engine_stage_shaders(${target} engine-reflection-shaders)
+endfunction()
+
+# Quality::virtualGeometry. engine_stage_photometric stages these too. See docs/virtual-geometry.md.
+function(engine_stage_virtual_geometry target)
+    engine_stage_shaders(${target} engine-virtual-geometry-shaders)
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.
@@ -379,7 +385,9 @@ function(engine_material_vertex list target dir stem source include vertex)
             add_custom_target(${target}-${stem}-no-vertex ALL COMMAND "${CMAKE_COMMAND}" -E rm -f
                 "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-scene-vs.dxil"
                 "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-light-vs.dxil"
-                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil" VERBATIM)
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-page-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-cluster-scene-vs.dxil"
+                "$<TARGET_FILE_DIR:${target}>/shaders/${stem}-cluster-page-vs.dxil" VERBATIM)
         endif()
         return()
     endif()
@@ -396,7 +404,12 @@ function(engine_material_vertex list target dir stem source include vertex)
     engine_shader(light "${dir}" ${stem}-light-vs "${shaders}/transport.slang" vsLight vertex ${options})
     engine_shader(page "${dir}" ${stem}-page-vs "${shaders}/shadow-pages.slang" vsPage vertex
                   -DPAGE_CAST=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -I "${include}")
-    set(${list} ${${list}} "${scene}" "${light}" "${page}" PARENT_SCOPE)
+    # The same for Quality::virtualGeometry.
+    engine_shader(clusterScene "${dir}" ${stem}-cluster-scene-vs "${shaders}/transport.slang" vsScene vertex
+                  ${camera} -DCLUSTERS=1)
+    engine_shader(clusterPage "${dir}" ${stem}-cluster-page-vs "${shaders}/shadow-pages.slang" vsPage vertex
+                  -DPAGE_CAST=1 -DMATERIAL=1 -DMATERIAL_VERTEX=1 -DCLUSTERS=1 -I "${include}")
+    set(${list} ${${list}} "${scene}" "${light}" "${page}" "${clusterScene}" "${clusterPage}" PARENT_SCOPE)
 endfunction()
 
 function(engine_stage_differential_motion target)
