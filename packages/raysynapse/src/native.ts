@@ -1,7 +1,7 @@
 // The WebAssembly module: loading it, calling it and turning its exceptions into errors.
 import { fail, RaySynapseError, type ErrorCode } from './errors.js';
 import { readLayout, type Layout } from './options.js';
-import { addresses, unpack, type Group, type Packed } from './shaders.js';
+import { addresses, spare, unpack, type Group, type Packed } from './shaders.js';
 
 /** The functions of native/bridge.cpp. bindings.test.mjs compares the names. */
 export interface NativeRenderer {
@@ -21,6 +21,7 @@ export interface NativeRenderer {
   setSky(width: number, height: number, pixels: number, turn: number, visible: boolean): void;
   setSkyFile(data: number, bytes: number, name: string, turn: number, visible: boolean): void;
   clearSky(): void;
+  drawsSky(): boolean;
   load(data: number, bytes: number, name: string): number;
   createMesh(name: string, vertices: number, positions: number, normals: number, uvs: number, colours: number, indices: number, index: number): number;
   createShape(shape: string, name: string, a: number, b: number, c: number, segments: number): number;
@@ -145,9 +146,9 @@ export const fetchGroup = (group: Group, base?: string | URL): Promise<Packed> =
   const url = locate(`shaders/${group}.json`, addresses[group], base);
   return once(packs, url, async () => (await own(url)).json() as Promise<Packed>);
 };
-/** Start the downloads that every renderer needs, without waiting for them. */
-export function preload(base?: string | URL): void {
-  for (const started of [compile(base), fetchGroup('base', base)]) started.catch(() => {});
+/** Start the downloads that a renderer needs, without waiting for them. */
+export function preload(groups: readonly Group[], base?: string | URL): void {
+  for (const started of [compile(base), ...groups.map((group) => fetchGroup(group, base))]) started.catch(() => {});
 }
 
 export class Native {
@@ -192,6 +193,18 @@ export class Native {
       for (const [name, text] of unpack(rest[i]!, base)) this.call('writeShader', name, text);
       this.#written.add(group);
     });
+  }
+
+  /** Make a pipeline, with the programs of these groups at hand. The engine names one that it misses, and then the spare groups load too. */
+  async withShaders(groups: readonly Group[], make: () => void | Promise<void>): Promise<void> {
+    await this.shaders(groups);
+    try {
+      await make();
+    } catch (error) {
+      if (!(error instanceof RaySynapseError) || !error.message.startsWith('Missing shader') || spare.every((group) => this.#written.has(group))) throw error;
+      await this.shaders(spare);
+      await make();
+    }
   }
 
   call<K extends keyof Functions>(name: K, ...values: Parameters<Functions[K]>): ReturnType<Functions[K]> {

@@ -10,7 +10,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
-- The [TypeScript package](docs/typescript.md#cost) downloads a quarter less on a first visit, and 29% less with a first model. Nothing was taken out. [Sizes](docs/progress.md#make-the-typescript-package-lighter).
+- The [TypeScript package](docs/typescript.md#cost) downloads 29% less on a first visit, and a third less with a first model. Nothing was taken out. Sizes of the [first](docs/progress.md#make-the-typescript-package-lighter) and the [second step](docs/progress.md#load-only-the-shaders-that-a-page-draws-with).
 - The option `ENGINE_WEB_EXCEPTIONS` builds a C++ game for the browser with the [smaller kind of exceptions](docs/build.md#build-a-smaller-browser-module).
 - [Ambient occlusion](docs/ambient-occlusion.md) darkens skin, hair, eyes, car paint, cloth and brushed metal. They left creases bright before. A view that shows them keeps its [light points](docs/ambient-occlusion.md#cost), so probe light and shade cost less there.
 

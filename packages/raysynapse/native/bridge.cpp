@@ -242,6 +242,7 @@ class Renderer {
     void setSkyFile(Address data, std::size_t bytes, const std::string& name, float turn, bool visible) {
         useSky(materials::readRadianceHdr(view<std::byte>(data, bytes), name), turn, visible);
     }
+    bool drawsSky() const { return bool(background); }
     void clearSky() {
         light.reset();
         background.reset();
@@ -703,7 +704,7 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         .constructor<bool>()
         METHOD(root) METHOD(useBudget) METHOD(clearDraft)
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)
-        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky)
+        METHOD(setSunCascades) METHOD(resetHistory) METHOD(missing) METHOD(setSky) METHOD(setSkyFile) METHOD(clearSky) METHOD(drawsSky)
         METHOD(load) METHOD(createMesh) METHOD(createShape) METHOD(unload) METHOD(reserve) METHOD(materialNames) METHOD(materialAt)
         METHOD(clipNames) METHOD(duration) METHOD(animated) METHOD(shareClips) METHOD(fitBodyShade) METHOD(reshape) METHOD(setTexture) METHOD(bakeThickness) METHOD(fitCornea) METHOD(bounds)
         METHOD(spawn) METHOD(remove) METHOD(alive) METHOD(loaded) METHOD(moves) METHOD(applyMoves) METHOD(tint) METHOD(glow) METHOD(opacity)
