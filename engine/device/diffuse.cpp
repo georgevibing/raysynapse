@@ -198,49 +198,55 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 }
 } // namespace
 
-// Select during ordinary draw classification. Hidden slots cost no extra
-// traversal, and only the nearest region reaches the solve.
+// Collect during ordinary draw classification. Hidden slots cost no extra traversal.
 void Pipeline::Packet::considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material) {
+    const auto bright = [](vec3 c) { return glm::dot(glm::max(c, vec3(0)), vec3(.2126f, .7152f, .0722f)); };
+    const float glow = bright(vec3(instances[id].emissive));
+    // The rays of a probe pass a character. It counts only while it shines.
+    const bool posed = id >= firstDynamic;
+    if (diffuseProbes && posed && !(glow > 0))
+        return;
     const auto& draw = diffuseDraws[id];
     const auto& world = instances[id].world;
-    const auto delta = vec3(world * vec4((draw.minimum + draw.maximum) * .5f, 1)) - camera.eye;
+    const auto middle = vec3(world * vec4((draw.minimum + draw.maximum) * .5f, 1));
     const vec3 h = (draw.maximum - draw.minimum) * .5f;
-    const auto outside = glm::max(glm::abs(delta) - glm::abs(vec3(world[0])) * h.x - glm::abs(vec3(world[1])) * h.y -
-                                      glm::abs(vec3(world[2])) * h.z, vec3(0));
-    const auto glows = [](vec3 c) { return glm::any(glm::greaterThan(c, vec3(0))); };
-    const Candidate c{glm::dot(outside, outside), id,
-                      {style.levels, style.levelShift, style.clusters, glows(material.emissive) || glows(style.emissive)}};
-    if (!std::isfinite(c.distance)) {
+    const auto half = glm::abs(vec3(world[0])) * h.x + glm::abs(vec3(world[1])) * h.y + glm::abs(vec3(world[2])) * h.z;
+    if (!std::isfinite(glm::dot(middle, middle) + glm::dot(half, half))) {
         diffuseLimited = true;
         return;
     }
-    if (nearby.size() < diffuseSlots) {
-        nearby.push_back(c);
-        if (nearby.size() == diffuseSlots)
-            std::make_heap(nearby.begin(), nearby.end());
-    } else {
-        diffuseLimited = true;
-        if (c < nearby.front()) {
-            std::pop_heap(nearby.begin(), nearby.end());
-            nearby.back() = c;
-            std::push_heap(nearby.begin(), nearby.end());
-        }
-    }
+    nearby.push_back({id, style.castsShadow && !style.blend && !posed, middle - half, middle + half, glow,
+                      {style.levels, style.levelShift, style.clusters, glow > 0 || bright(material.emissive) > 0}});
 }
 
 void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects) {
     const auto& scene = renderer.source();
-    constexpr auto slots = diffuseSlots;
-    auto& chosen = packet.nearby;
-    const auto count = unsigned(chosen.size());
-    if (!count)
+    if (packet.nearby.empty())
         return;
+    // Prefer lights near this view when the bounded secondary list is full.
+    // These are indices in the existing light buffer, independent of tile order.
+    std::array<std::pair<float, unsigned>, 4> nearest;
+    nearest.fill({std::numeric_limits<float>::max(), 0});
+    for (unsigned i = 0; i < sources.size(); ++i) {
+        const auto d = sources[i].position - packet.camera.eye;
+        auto item = std::pair{glm::dot(d, d), i};
+        for (auto& spot : nearest)
+            if (item < spot)
+                std::swap(spot, item);
+    }
+    const auto lights = unsigned(std::min<size_t>(4, sources.size()));
+    std::array<vec3, 4> lampPlaces{};
+    for (unsigned i = 0; i < lights; ++i)
+        lampPlaces[i] = sources[nearest[i].second].position;
+    packet.diffuseSet.choose(packet.nearby, std::span(lampPlaces).first(lights), packet.camera.eye, diffuseMost);
+    packet.diffuseLimited |= packet.diffuseSet.limited();
+    const auto taken = packet.diffuseSet.taken();
+    const auto count = unsigned(taken.size());
+    const auto chosen = [&](unsigned i) -> const detail::DiffuseCandidate& { return packet.nearby[taken[i]]; };
 
     // Mesh data survives rigid motion. Share a tree among repeated instances.
     // A region change need only append previously unseen geometry. The device
     // sees the new suffix once. A failed submission cannot advance its cursor.
-    if (count == slots)
-        std::sort(chosen.begin(), chosen.end(), [](const auto& a, const auto& b) { return a.draw < b.draw; });
     const auto skinned = [&](unsigned id) { return skinningSetup && id >= scene.deform.firstDraw; };
     // A simpler version of a mesh stops the same light. Characters and what else changes its shape
     // keep their own triangles.
@@ -248,12 +254,12 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     meshSources.resize(count);
     bool repack = diffuseRoots.size() != count;
     for (unsigned i = 0; i < count; ++i) {
-        const auto id = chosen[i].draw;
+        const auto id = chosen(i).draw;
         const auto& draw = scene.draws[id];
         const auto& world = packet.instances[id].world;
-        const float tolerance = id < scene.deform.firstDraw ? detail::diffuseTolerance(draw, world, diffuseError, chosen[i].detail.glows) : 0.f;
+        const float tolerance = id < scene.deform.firstDraw ? detail::diffuseTolerance(draw, world, diffuseError, chosen(i).detail.glows) : 0.f;
         auto& s = meshSources[i];
-        s.mesh = detail::diffuseSource(scene, id, chosen[i].detail, tolerance);
+        s.mesh = detail::diffuseSource(scene, id, chosen(i).detail, tolerance);
         s.mirrored = glm::determinant(glm::mat3(world)) < 0;
         // The triangles, their winding and the coordinate frame of the tree. A draw can give the same
         // triangles more conservative bounds.
@@ -275,11 +281,11 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     }
     if (repack) {
         lastDiffuse.clear();
-        diffuseRoots.clear();
+        diffuseRoots.resize(count);
         const auto room = [](const detail::DiffuseSource& s) { return treeWords(detail::diffuseTriangles(s, detail::diffuseCut(s))); };
         // Reclaim nonresident trees when they would crowd out a new region.
         // Keep shared meshes across ordinary camera motion.
-        constexpr auto capacity = (fieldBegin - triangleBegin) / 4;
+        const auto capacity = triangleBytes(diffuseMost) / 4;
         bool compact = false;
         for (const auto& s : meshSources) {
             const auto found = diffuseMeshes.find(s.key);
@@ -288,10 +294,11 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         }
         // Keep admission identical to a cold build, including the worst-case
         // space check. An omitted mesh may fit after another leaves the set.
+        // What matters most comes first, so the least is left out.
         const auto fill = [&](auto& meshes, auto& geometry, bool reuse) {
             bool complete = true;
-            for (unsigned i = 0; i < count; ++i) {
-                const auto id = chosen[i].draw;
+            for (const auto i : packet.diffuseSet.order()) {
+                const auto id = chosen(i).draw;
                 const auto& s = meshSources[i];
                 auto& mesh = meshes[s.key];
                 if (!mesh.root) {
@@ -311,7 +318,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                     }
                 }
                 complete &= mesh.root != missing;
-                diffuseRoots.push_back({id, s.key, mesh.root, mesh.minimum, mesh.maximum, mesh.round});
+                diffuseRoots[i] = {id, s.key, mesh.root, mesh.minimum, mesh.maximum, mesh.round};
             }
             return complete;
         };
@@ -319,7 +326,6 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         if (!compact)
             compact = !fill(diffuseMeshes, diffuseGeometry, false) && previous;
         if (compact) {
-            diffuseRoots.clear();
             decltype(diffuseMeshes) meshes;
             decltype(diffuseGeometry) geometry;
             geometry.reserve(diffuseGeometry.size());
@@ -351,18 +357,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     const auto store = [&](unsigned at, vec4 v) { put(words, at, vec3(v), std::bit_cast<Word>(v.w)); };
     words[start] = count;
     words[start + 2] = samples;
-    // Prefer lights near this view when the bounded secondary list is full.
-    // These are indices in the existing light buffer, independent of tile order.
-    std::array<std::pair<float, unsigned>, 4> nearest;
-    nearest.fill({std::numeric_limits<float>::max(), 0});
-    for (unsigned i = 0; i < sources.size(); ++i) {
-        const auto d = sources[i].position - packet.camera.eye;
-        auto item = std::pair{glm::dot(d, d), i};
-        for (auto& spot : nearest)
-            if (item < spot)
-                std::swap(spot, item);
-    }
-    words[start + 7] = unsigned(std::min<size_t>(4, sources.size()));
+    words[start + 7] = lights;
     for (unsigned i = 0; i < words[start + 7]; ++i)
         words[start + 32 + i] = 8 + 16 * nearest[i].second;
     put(words, start + 16, lighting.direction, packet.target);
@@ -370,17 +365,22 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     store(start + 24, {lighting.pointPosition, 0});
     store(start + 28, {lighting.pointIntensity, 0});
     words[start + 8] = unsigned(effects.diffuseLight);
-    std::array<vec3, slots> sizes;
-    std::array<bool, slots> round;
-    std::array<Bounds, slots> bounds;
-    std::array<std::array<vec3, 2>, slots> places;
+    std::vector<vec3> sizes(count);
+    std::vector<std::uint8_t> round(count);
+    std::vector<Bounds> bounds(count);
+    std::vector<std::array<vec3, 2>> places(count);
+    // A wall whose triangles did not fit lets light through.
+    std::vector<detail::DiffuseCandidate> open;
+    for (unsigned id = 0; id < count; ++id)
+        if (diffuseRoots[id].root == missing && chosen(id).blocks)
+            open.push_back(chosen(id));
     unsigned emitters = 0, blockers = 0;
     std::array<std::pair<float, unsigned>, 4> nearestEmission;
     nearestEmission.fill({std::numeric_limits<float>::max(), 0});
     bool simple = !low && count <= 24 && !packet.diffuseLimited;
     bool contiguous = true;
     for (unsigned id = 0; id < count; ++id) {
-        const auto source = chosen[id].draw;
+        const auto source = chosen(id).draw;
         const auto at = start + header + stride * id;
         const auto& mesh = diffuseRoots[id];
         auto draw = scene.draws[source];
@@ -418,7 +418,8 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         store(at, {center, kind});
         store(at + 16, {glm::clamp(vec3(instance.base), 0.f, 1.f) *
                             (instance.detail.w > 0 ? 0.f : 1.f - glm::clamp(instance.surface.y, 0.f, 1.f)), 0});
-        const auto emission = vec3(instance.emissive);
+        const bool dark = packet.diffuseSet.dark(id) || (!open.empty() && chosen(id).glow > 0 && !detail::DiffuseSet::walled(open, chosen(id)));
+        const auto emission = dark ? vec3(0) : vec3(instance.emissive);
         if (glm::any(glm::greaterThan(emission, vec3(0)))) {
             const auto delta = center - packet.camera.eye;
             auto item = std::pair{glm::dot(delta, delta), id};
@@ -478,7 +479,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         constexpr unsigned levels[]{0, 1, 0, 2, 0, 1, 0, 3};
         words[start + 10] |= 8;
         words[start + 23] = tiles;
-        words[start + 27] = fieldBegin / 4;
+        words[start + 27] = fieldBegin(diffuseMost) / 4;
         const auto info = unsigned(words.size());
         constexpr unsigned movers = 4;
         words.resize(info + 32 + 8 * movers);
@@ -491,7 +492,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         put(words, info + 24, {bright(lighting.ambient), effects.environmentScale, effects.indirect}, scene.deform.firstDraw);
         // Where the light points of this view go. See shaders/light-points.slang.
         const auto blocks = detail::pointLayout(packet.temporal.width, packet.temporal.height);
-        words[info + 28] = diffuseEnd / 4;
+        words[info + 28] = diffuseEnd(diffuseMost) / 4;
         words[info + 29] = blocks.across;
         words[info + 30] = blocks.down;
         // When a cloud, a switch or a cut changes the main lights by a quarter at once, renew every
@@ -514,7 +515,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             }
             auto last = fieldPlaces.begin();
             for (unsigned id = 0; id < count; ++id) {
-                const auto draw = chosen[id].draw;
+                const auto draw = chosen(id).draw;
                 while (last != fieldPlaces.end() && last->first < draw)
                     ++last;
                 if (last == fieldPlaces.end() || last->first != draw || draw >= scene.deform.firstDraw)
@@ -539,7 +540,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             std::ranges::sort(fieldMovers, {}, far);
             fieldPlaces.resize(count);
             for (unsigned id = 0; id < count; ++id)
-                fieldPlaces[id] = {chosen[id].draw, places[id]};
+                fieldPlaces[id] = {chosen(id).draw, places[id]};
         }
         for (const auto& m : fieldMovers) {
             const auto from = glm::min(m.low[0], m.low[1]), to = glm::max(m.high[0], m.high[1]);
@@ -576,7 +577,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
                     lamps = (lamps ^ words[start + header + stride * words[start + 12 + i] + k]) * 1099511628211ull;
             fieldMoved = lamps != fieldLamps ? 12 : fieldMoved - (fieldMoved > 0);
             fieldLamps = lamps;
-            const bool posed = chosen[count - 1].draw >= scene.deform.firstDraw;
+            const bool posed = chosen(count - 1).draw >= scene.deform.firstDraw;
             fieldStill = posed || packet.hostCut || hash != fieldState ? 0 : fieldStill + 1;
             fieldState = hash;
             ++fieldUpdate;
@@ -594,7 +595,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         packet.diffuseReuse = !leads || (resting && !settle);
         packet.diffuseLeads = leads;
         packet.lightWords = words;
-        packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
+        packet.diffuseStorage = diffuseEnd(diffuseMost) - render::lights::MAX_BYTES;
         return;
     }
     fieldUpdate = 0;
@@ -648,7 +649,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     // On compatible edits replace one fourth of the links each frame. Direct
     // lighting is current on every update. Reset immediately on layout or
     // technique changes and never mix different offscreen views.
-    const bool posed = chosen[count - 1].draw >= scene.deform.firstDraw;
+    const bool posed = chosen(count - 1).draw >= scene.deform.firstDraw;
     packet.diffuseLimited |= posed; // Secondary hits use the uploaded pose.
     words[start + 11] = diffusePass;
     const bool unchanged = same && !posed && words == lastDiffuse;
@@ -661,6 +662,6 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     }
     words[start + 11] = packet.diffusePass;
     packet.lightWords = words;
-    packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
+    packet.diffuseStorage = diffuseEnd(diffuseMost) - render::lights::MAX_BYTES;
 }
 } // namespace engine::gpu

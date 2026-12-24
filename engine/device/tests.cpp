@@ -492,6 +492,81 @@ void diffuseMeshes() {
     require(near(diffuseTolerance(draw, one, .09375f, false), .09375f), "A card has no other side");
 }
 
+// A scene with more draws than live light sees keeps the large ones near the camera, and every light its walls.
+void diffuseSets() {
+    using namespace engine::gpu::detail;
+    std::vector<DiffuseCandidate> all;
+    const auto box = [&](glm::vec3 center, glm::vec3 size, float glow = 0) {
+        all.push_back({.draw = unsigned(all.size() * 3), .low = center - size * .5f, .high = center + size * .5f, .glow = glow});
+        return unsigned(all.size()) - 1;
+    };
+    const auto has = [](const DiffuseSet& set, unsigned i) { return std::ranges::binary_search(set.taken(), i); };
+    const auto dark = [](const DiffuseSet& set, unsigned i) {
+        return set.dark(std::size_t(std::ranges::lower_bound(set.taken(), i) - set.taken().begin()));
+    };
+    // A hundred bolts beside the camera, the ground far below it, and a closed room with a lamp on the ground.
+    for (int i = 0; i < 100; ++i)
+        box({float(i % 10) * .1f, 18, float(i / 10) * .1f}, glm::vec3(.05f));
+    const unsigned ground = unsigned(all.size());
+    for (int i = 0; i < 100; ++i)
+        box({float(i % 10) * 4 - 18, -.1f, float(i / 10) * -4}, {4, .2f, 4});
+    const unsigned lamp = box({30, 1.5f, -30}, glm::vec3(.3f), 5), walls = lamp + 1;
+    for (int axis = 0; axis < 3; ++axis)
+        for (const float side : {-1.5f, 1.5f}) {
+            glm::vec3 at(30, 1.5f, -30), size(3);
+            at[axis] += side, size[axis] = .1f;
+            box(at, size);
+        }
+    const glm::vec3 eye(0, 18, 0);
+    DiffuseSet set;
+    set.choose(all, {}, eye, 1024);
+    require(!set.limited() && set.taken().size() == all.size() && set.order().size() == all.size() && !dark(set, lamp), "Everything fits");
+    set.choose(all, {}, eye, 128);
+    require(set.limited() && set.taken().size() == 128 && std::ranges::is_sorted(set.taken()), "As many as there is room for, in order");
+    unsigned seen = 0;
+    for (unsigned i = 0; i < 100; ++i)
+        seen += has(set, ground + i);
+    require(seen == 100, "The ground counts more than what is small and near");
+    require(has(set, lamp) && !dark(set, lamp), "A lamp far away shines");
+    for (unsigned i = 0; i < 6; ++i)
+        require(has(set, walls + i), "And has its walls");
+    std::vector<unsigned> order(set.order().begin(), set.order().end());
+    std::ranges::sort(order);
+    require(order.front() == 0 && order.back() == 127 && std::ranges::adjacent_find(order) == order.end(), "Each has one place in the order");
+    // The same again, unless the camera travels or something moves for good.
+    const std::vector<unsigned> first(set.taken().begin(), set.taken().end());
+    all[ground].low.y -= .01f;
+    set.choose(all, {}, eye + glm::vec3(1, 0, 0), 128);
+    require(std::ranges::equal(first, set.taken()), "A step keeps the choice");
+    unsigned changes = 0;
+    std::vector<unsigned> last = first;
+    for (int i = 0; i < 200; ++i) {
+        set.choose(all, {}, eye + glm::vec3(3 * std::sin(float(i) * .3f), 0, 0), 128);
+        changes += !std::ranges::equal(last, set.taken());
+        last.assign(set.taken().begin(), set.taken().end());
+        require(!dark(set, lamp), "The lamp stays on");
+    }
+    require(changes <= 4, "A camera that sways does not make it flicker");
+    // Without room for the walls the lamp stands there and gives no light.
+    DiffuseSet small;
+    small.choose(all, {}, {30, 1.5f, -28}, 5);
+    require(small.taken().size() == 5 && (!has(small, lamp) || dark(small, lamp)), "No light without its walls");
+    // The same when the triangles of a wall did not fit, or of something behind it.
+    require(!DiffuseSet::walled(std::span(all).subspan(walls, 1), all[lamp]) && DiffuseSet::walled(std::span(all).subspan(ground, 1), all[lamp]) &&
+                DiffuseSet::walled({}, all[lamp]),
+            "A wall that is missing puts the lamp out");
+    all[walls].blocks = false;
+    require(DiffuseSet::walled(std::span(all).subspan(walls, 1), all[lamp]), "A pane does not");
+    all[walls].blocks = true;
+    // A light without a mesh keeps its walls too.
+    all[lamp].glow = 0;
+    DiffuseSet lights;
+    const glm::vec3 place(30, 1.5f, -30);
+    lights.choose(all, {&place, 1}, {0, 18, 40}, 24);
+    for (unsigned i = 0; i < 6; ++i)
+        require(has(lights, walls + i), "The walls of a local light");
+}
+
 // Every use of a part must ask for it. A part that is missed would leave its light or shadow out.
 void cameraVersions() {
     using namespace engine::gpu::detail;
@@ -761,6 +836,9 @@ void transport() {
     }
     gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = 0});
     rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = -.1f}); });
+    gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 2048});
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 0}); });
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 4096}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .bakedLight = true});
     rejects([] { gpu::detail::validateQuality({.bakedLight = true}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .bakedLight = true}); });
@@ -2595,6 +2673,7 @@ int main() try {
     mirroredViews();
     diffuseTreeRelocation();
     diffuseMeshes();
+    diffuseSets();
     cameraVersions();
     transport();
     skinRanges();

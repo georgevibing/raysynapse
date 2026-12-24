@@ -4,9 +4,9 @@
 
 ## Light a place full of detailed models
 
-24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError` · D3D12 on an RTX 4090
+24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError`, `Quality::diffuseDraws` · D3D12 on an RTX 4090
 
-**Outcome.** A room of detailed models stops the light of a lamp behind its wall.
+**Outcome.** A room of detailed models stops the light of a lamp behind its wall. A camera 18 m above a level sees bounce light on the floor. With 128 draws a street with a crowd looks as it does with 1,024.
 
 Two closed rooms of eleven slabs with 64,000 triangles each, and a glowing ball in one of them. Mean brightness of each picture without the ball, at the exposure of the scene:
 
@@ -17,7 +17,26 @@ Two closed rooms of eleven slabs with 64,000 triangles each, and a glowing ball 
 
 Before, the trees held every mesh in full. The balls and one of the slabs filled the 12 MiB that they have, and light left through the others.
 
-**How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). A room without simpler versions still lets light through and says so, which keeps the check honest.
+**What matters comes first.** Before, live light saw the 128 draws nearest to the camera, whatever their size. Now large ones near the camera come first and a lamp keeps its walls. Mean brightness without the lamp itself:
+
+| | Plain boxes, 1,024 draws | Before | Now, 128 draws | Now, 1,024 draws |
+|---|---:|---:|---:|---:|
+| Lit room beside a wall of 480 bricks and 200 small things | 1.156 | 0.665 | 0, lamp out | 1.121 |
+| Floor of 768 slabs seen from 18 m, 160 small things beside the camera | 0.0205 | 0.0000 | 0.0000 | 0.0215 |
+
+[District](../examples/district/README.md) with `probes,dusk` and 127 robots shows what the order is worth at the default size. Mean difference from the same frame with 1,024 draws, of 255:
+
+| Frame | Before, 128 draws | Now, 128 draws |
+|---|---:|---:|
+| 150 | 3.77 | 0.07 |
+| 430 | 5.66 | 0.04 |
+| 620 | 2.88 | 0.01 |
+
+The parts of the robots took most of the 128 places before, though the rays of a probe pass them.
+
+**Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. Eight times as many changed no pixel by more than two runs of one build differ.
+
+**How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). The engine before this change fails it. A room without simpler versions does not fit: the lamp goes out and `diffuseLimited()` says so.
 
 ## Draw scanned models and forests from clusters
 

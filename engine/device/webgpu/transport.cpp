@@ -82,6 +82,7 @@ struct Pipeline::Impl final : MapScene {
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     webgpu::LightPointPass lightPoints;
+    unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
     // Room for the light points of the largest view so far. False where a buffer of this device
     // cannot hold them.
@@ -651,8 +652,13 @@ struct Pipeline::Impl final : MapScene {
                            mirrorFrame);
         }
         if (quality.photometric) {
+            // The light points of a view follow the probes in this buffer.
+            diffuseDraws = quality.diffuseDraws;
+            if (diffuseEnd(diffuseDraws) + detail::pointLayout(cfg.width, cfg.height).bytes() >
+                std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
+                diffuseDraws = std::min(diffuseDraws, Quality{}.diffuseDraws);
             localData = buffer(wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc,
-                               quality.diffuseGrid ? diffuseEnd : render::lights::MAX_BYTES);
+                               quality.diffuseGrid ? diffuseEnd(diffuseDraws) : render::lights::MAX_BYTES);
             pointsBegin = localData.GetSize();
             if (quality.diffuseGrid)
                 prepareDiffusePrograms();
@@ -2860,6 +2866,8 @@ Pipeline::Pipeline(render::Scene& scene, const Config& config, Quality quality)
     patchesReserved = quality.indirectSurfaces;
     screenReflections = quality.screenReflections;
     bloomPyramid = quality.bloomPyramid;
+    if (quality.diffuseGrid)
+        quality.diffuseDraws = impl_->diffuseDraws;
     initShadows(scene, quality);
     geometryAsked = quality.virtualGeometry != 0;
     geometryReason = impl_->clusterReason;

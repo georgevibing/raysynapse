@@ -376,7 +376,9 @@ One scene starts with nothing that has clusters and gets its models later. D3D12
 
 `kit-check <new folder> --dense-light [--debug]` draws [probe light](../../docs/indirect-light.md#light-a-place-full-of-detailed-models) from [dense-light.hpp](dense-light.hpp). `node examples/kit-check/check.mjs --dense-light <folder>` grades it with [dense-light.mjs](dense-light.mjs). In the browser use `--dense-light --web <player folder> <new folder>`.
 
-Two closed rooms share a wall. A ball glows in one of them. Their eleven rough slabs have 64,000 triangles each. Seen from the dark room less than a thousandth of the light may come through, and the lit room must keep within 10% of its brightness with plain boxes. This holds with levels in the scene, levels in the draw style, clusters alone and mirrored copies. Without any simpler version the control must let light through and report it.
+Two closed rooms share a wall. A ball glows in one of them. Their eleven rough slabs have 64,000 triangles each. Seen from the dark room less than a thousandth of the light may come through, and the lit room must keep within 10% of its brightness with plain boxes. This holds with levels in the scene, levels in the draw style, clusters alone and mirrored copies. Without any simpler version the walls do not fit, and the lamp must go out and report it.
+
+A second pair of rooms has a wall of 480 bricks and 200 small things in the dark one. A third scene is a floor of 768 slabs with a glowing panel above it, seen from 18 m with 160 small things beside the camera. With 1,024 draws both must keep within 10% of plain boxes and report nothing left out. With 128 they must report it, and the floor must stay dark.
 
 ## Smooth edges behind glass
 

@@ -128,7 +128,7 @@ struct Scene {
                 }
             for (int i = 0; i < 3; ++i)
                 (void)add(models.slab, red, at({4 * float(i) - 4, 1.5f, -23}), keep, first);
-            (void)add(models.knob, glow, at({0, 1.4f, -20}, 0, {0, 1, 0}, vec3(.7f)), keep);
+            (void)add(models.slab, glow, at({0, 4, -20}, -quarter, {1, 0, 0}, {.5f, .5f, 1}), keep, first);
             const vec3 eye(0, 18, 0);
             dark = lit = look(eye, eye + vec3(0, -std::sin(glm::radians(42.f)), -std::cos(glm::radians(42.f))), .9f);
         } else {
@@ -146,10 +146,10 @@ struct Scene {
             if (place == Place::rooms) {
                 (void)add(models.slab, white, at({0, 1.5f, 0}, quarter), keep);
             } else {
-                // The same wall out of 120 bricks, and 200 small things around the camera.
+                // The same wall out of 480 bricks, and 200 small things around the camera.
                 unsigned bead = UINT32_MAX;
-                for (int i = 0; i < 120; ++i)
-                    (void)add(models.slab, white, at({0, .1f + .2f * float(i / 8), .5f * float(i % 8) - 1.75f}, quarter, {0, 1, 0}, {.125f, 1 / 15.f, 1}), Keep::boxes);
+                for (int i = 0; i < 480; ++i)
+                    (void)add(models.slab, white, at({0, .05f + .1f * float(i / 16), .25f * float(i % 16) - 1.875f}, quarter, {0, 1, 0}, {.0625f, 1 / 30.f, 1}), Keep::boxes);
                 for (int i = 0; i < 200; ++i) {
                     const auto id = add(models.knob, white, at({-3.7f + .12f * float(i % 10), .15f + .28f * float(i / 20), i % 20 < 10 ? 1.5f : 1.75f}, 0, {0, 1, 0}, vec3(.03f)), keep, bead);
                     bead = std::min(bead, id);
@@ -158,7 +158,7 @@ struct Scene {
                 while (scene.clusters.draws.size() && scene.clusters.draws.size() < scene.draws.size())
                     scene.clusters.draws.push_back(render::clusters::NONE);
             }
-            dark = look({-3.5f, 2, 1.4f}, {0, 1, -.6f});
+            dark = look({place == Place::rooms ? -3.5f : -1.6f, 2, 1.4f}, {0, 1, -.6f});
             lit = look({3.5f, 2, 1.4f}, {0, 1, -.6f});
         }
         std::ranges::stable_sort(scene.levels, {}, &render::DrawLevel::draw);

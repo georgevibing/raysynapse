@@ -8,7 +8,7 @@ A lit red wall can tint a white floor. A ceiling lamp can light a block after it
 
 ### Light a small scene
 
-Run the [light room](../examples/light-room/README.md#run), turn bloom off with **Enter**, then switch between **1** and **2**. The panel should stay bright in both views. Look for light on the ceiling beside it, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4** and change camera with **C**. Use **5** to add the walking character.
+Run the [light room](../examples/light-room/README.md#run), turn bloom off with **Enter**, then switch between **1** and **2**. Look for light on the ceiling beside the panel, colour on the floor near the walls and a darker room through the doorway. Slide the short block with **Space**, move the light with **4**, change camera with **C** and add the walking character with **5**.
 
 [![The white sphere picks up red and green light from the walls and casts a soft shadow on the floor](indirect-room.png)](../examples/light-room/README.md)
 
@@ -55,8 +55,6 @@ Read these values after each successful draw. `technique` reports the active `gp
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
 | `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
 
-Zero strength keeps the reserved memory.
-
 Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts.
 
 ### Light a level with probes
@@ -73,13 +71,15 @@ To save time the renderer reads the probes at a few **light points** of the pict
 
 Import scans and props as they are. The light traces the simplest version of each model that strays at most 9 cm from it. The [importer](lod.md) makes these versions and a [Stage](stage.md) hands them over. In your own loop they come from `DrawStyle::levels`, `Scene::levels` or `Scene::clusters`. Set `q.diffuseError = .03f;` for finer shapes. A mesh without simpler versions counts in full, and there is room for about 185,000 triangles.
 
+Live light sees 128 draws at once, large ones near the camera first. A lamp whose walls do not fit gives no bounce light. For a hall of props or a camera high above a level set `q.diffuseDraws = 1024;`, up to 2048. `diffuseLimited()` stays false once everything fits.
+
 ### Follow a moving receiver
 
 Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. [67% and 50%](lighting-motion.md) work too. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
 
 ### Check the energy
 
-Compare strength 1 with 0 at a constant exposure. In a room lit only by a panel, the ceiling beside it should darken. A metal has no diffuse return. Use [reflections](reflections.md) for it.
+Compare strength 1 with 0 at a constant exposure. In a room lit only by a panel, the ceiling beside it should darken. A metal needs [reflections](reflections.md) instead.
 
 ### Keep a supplied panel list
 
@@ -91,7 +91,7 @@ Light from a supplied list can [jump at a contact](progress.md#bound-indirect-li
 
 ### Try it in District
 
-Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dusk,bounce`. For `--web` append `?district=manual,dusk,bounce` to the player address. Walk toward the screen. The second run lights the street and the crowd below the same amber lamp. [District](../examples/district/main.cpp) shares position, axes and radiance between the visible lamp and the calculation.
+Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dusk,bounce`. For `--web` append `?district=manual,dusk,bounce` to the player address. Walk toward the screen. The second run lights the street and the crowd below the same amber lamp.
 
 ### Supply the surfaces
 
@@ -134,7 +134,7 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 ## Cost
 
-The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes beside the light list. `pipeline.diffuseBytes()` reports the renderer’s allocation and peak acceleration payload without driver overhead. See the [timing procedure](../examples/kit-check/README.md#time-the-room). Prepare the pipeline during loading, especially in Chromium. Light points add 6.5 bytes per pixel, 13.5 MB at 1920 × 1080.
+The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes beside the light list. More than 512 draws take 12 MiB more for each further 512. `pipeline.diffuseBytes()` reports the renderer’s allocation and peak acceleration payload without driver overhead. See the [timing procedure](../examples/kit-check/README.md#time-the-room). Prepare the pipeline during loading, especially in Chromium. Light points add 6.5 bytes per pixel, 13.5 MB at 1920 × 1080.
 
 On a MacBook Air, probes [hold 60 frames a second](progress.md#time-bounce-light-again-on-a-macbook-air) at Medium and High. [Colour history](lighting-motion.md#cost) costs extra. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
@@ -144,13 +144,13 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 ## Limits
 
-**Probes alone miss small contact.** A ball or a table leg casts no soft shadow, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them, and [body shade](body-shade.md) for characters. A change of light takes up to half a second to settle. Probes see the 128 nearest draws, and an animated character in its rest pose.
+**Probes alone miss small contact.** A ball or a table leg casts no soft shadow, because the probes stand 0.75 m apart. Turn on [traced contact shadows](ambient-occlusion.md#contact-shadows-for-probes) to add them, and [body shade](body-shade.md) for characters. A change of light takes up to half a second to settle. Probes see `Quality::diffuseDraws` draws, and no animated character.
 
 **Some draws read the probes at every pixel**, with the same light at a higher cost: blended surfaces, mirrored views and some cut-outs. So does a whole view with layer inspection, `Effects::jointFiltering` or, on Direct3D 12, no shadow pages. Light points soften narrow corners.
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 
-Moving contact shadows can flash. The grid can miss thin blockers or distant lamps. Secondary light uses material factors, not textures or cut-outs. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
+Moving contact shadows can flash. The grid can miss thin blockers. Secondary light uses material factors, not textures or cut-outs. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
 
 ## When it fails
 

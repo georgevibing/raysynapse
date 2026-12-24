@@ -151,6 +151,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float sunDistance = 0` — Metres. A zero shadowPages count reserves one page per cascade.
 - `bool diffuseGrid = false` — Stage engine_stage_diffuse_grid after camera and material programs.
 - `float diffuseError = .09375f` — Metres that a mesh may stray in live light. It traces the simplest version within them, from DrawStyle::levels, Scene::levels or Scene::clusters. The default is an eighth of the distance between two probes. Zero traces every mesh in full.
+- `unsigned diffuseDraws = 128` — The most draws that live light sees at once, 1 to 2048. Above 512 the light also takes room for more triangles, 12 MiB for each 512 draws.
 - `bool bakedLight = false` — Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by the caller. 12 bytes a vertex.
 - `TemporalScale temporalScale = TemporalScale::off` — Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
 - `TemporalHistory temporalHistory = TemporalHistory::automatic` — output limits storage, surface also integrates coverage on stationary views.

@@ -830,6 +830,12 @@ export interface Quality {
      */
     diffuseError: number;
     /**
+     * The most draws that live light sees at once, 1 to 2048. Above 512 the light also takes room for
+     * more triangles, 12 MiB for each 512 draws.
+     * @defaultValue 128
+     */
+    diffuseDraws: number;
+    /**
      * Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
      * @defaultValue 'off'
      */

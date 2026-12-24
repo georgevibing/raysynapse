@@ -4,7 +4,10 @@
 // from Measurement::exposed. Limits chosen before the first run:
 //  - behind a wall of detailed models a room stays as dark as behind a box, below a thousandth of the lit one;
 //  - the lit room keeps within 10% of its brightness with boxes, wherever the simpler versions come from;
-//  - without any the control still lets the light through and says so, or the shots above show nothing.
+//  - without any the walls do not fit. The lamp then goes out and says so, and no light comes through;
+//  - with Quality::diffuseDraws at 1024 a wall of 480 bricks stops the light, and the floor 18 m below the camera
+//    gets the light of its lamp, both within 10% of plain boxes. With 128 both must report what they leave out, and
+//    the floor stays dark, or the shot shows nothing.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -41,7 +44,18 @@ export function checkDenseLight(dir) {
     expect(!limited[`${name}-dark`] && !limited[`${name}-lit`], `${name}: diffuseLimited() though everything fits`);
   }
   print('rooms-full-dark');
-  expect(light('rooms-full-dark') > light(lit) / 100 && limited['rooms-full-dark'], 'rooms-full-dark: the control must let light through and report it');
+  expect(light('rooms-full-dark') < light(lit) / 1000, `rooms-full-dark: ${light('rooms-full-dark')} comes through the wall`);
+  expect(limited['rooms-full-dark'], 'rooms-full-dark: diffuseLimited() must tell of the missing walls');
+  for (const draws of [128, 1024]) {
+    const name = `bricks-${draws}`;
+    print(`${name}-dark`), print(`${name}-lit`, 'bricks-boxes-lit'), print(`high-${draws}-dark`, 'high-boxes-dark');
+    expect(light(`${name}-dark`) < light(lit) / 1000, `${name}-dark: ${light(`${name}-dark`)} comes through the bricks`);
+    for (const shot of [`${name}-dark`, `high-${draws}-dark`]) expect(limited[shot] === (draws === 128), `${shot}: diffuseLimited() is ${limited[shot]}`);
+  }
+  expect(light('high-boxes-dark') > .01, 'high-boxes-dark: no light on the floor');
+  near('bricks-1024-lit', 'bricks-boxes-lit', .1);
+  near('high-1024-dark', 'high-boxes-dark', .1);
+  expect(light('high-128-dark') < light('high-boxes-dark') / 10, 'high-128-dark: 128 draws are enough, so the floor proves nothing');
   if (failures.length) throw Error(failures.join('\n'));
   console.log(`Dense light: ${shots.length} shots pass`);
 }

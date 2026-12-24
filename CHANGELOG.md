@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level.
 - [Virtual geometry](docs/virtual-geometry.md) for scanned models and dense foliage, on by default. The graphics card picks the detail of each small piece of a model and skips what is hidden, for the camera and the shadows. Leaves that a shader moves in the wind take part. The importer makes the pieces for static models with 10,000 triangles or more, so import your models again to use it. It draws on D3D12 and WebGPU. Elsewhere the detail levels of the same file draw, and `Pipeline::virtualGeometry()` says why. `Quality::virtualGeometry = 0` turns it off.
 - [See under roofs](docs/cutaways.md). A soft hole opens in marked roofs and walls where they hide a character, and moves with them. `Effects::cutaways` takes up to four places and `stage.cutaway(roof, true)` marks what may open. Shadows stay whole.
 - [Outlines around objects](docs/outlines.md). A line and a tint around chosen objects, also through what stands in front of them. `stage.outline(object, 1)` picks one of seven looks in `Effects::outlines`, and `Quality::outlineSamples` reserves the feature.
@@ -20,6 +21,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. `Quality::diffuseError` says how far a version may stray, 9 cm by default. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
+- Bounce light sees what is large and near the camera first. Before, it took the 128 nearest draws, and a crowd or small props pushed walls out. A lamp whose walls do not fit gives no bounce light, where it used to shine through.
 - New games [bounce light](docs/indirect-light.md) at Medium and High, from probes around the camera. `bounceLight` in `raster.hpp` turns it off. Games made earlier stay as they are. The state that tools read says which technique drew, as `rendering.bounceLight`.
 - Probe light is right on walls and ground under an open sky, and a gap too narrow for the probes is dark instead of black.
 - A HUD sprite drawn smaller than its picture reads the [smaller levels](docs/display.md#hud-coordinates-and-colour) of its texture, so fine lines no longer break up. A picture with one level looks as before.

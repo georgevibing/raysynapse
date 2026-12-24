@@ -47,6 +47,7 @@ RS_OPTION(Quality, resolve, q.resolve != nullptr, "Stage a custom pixel program"
 RS_OPTION(Quality, field, q.field.enabled(), "Stage a field step or graph and its pixel program")
 RS_OPTION(Quality, diffuseGrid, q.diffuseGrid, "Stage engine_stage_diffuse_grid last")
 RS_OPTION(Quality, diffuseError, q.diffuseGrid, "Zero metres or more")
+RS_OPTION(Quality, diffuseDraws, q.diffuseGrid, "1 to 2048 draws")
 RS_OPTION(Quality, bakedLight, q.bakedLight, "Stage engine_stage_baked_light last")
 RS_OPTION(Quality, indirectSurfaces, q.indirectSurfaces, "Register opaque rectangles and stage indirect light")
 RS_OPTION(Quality, sunCascades, q.sunCascades != 0, "One to four fitted cascades")

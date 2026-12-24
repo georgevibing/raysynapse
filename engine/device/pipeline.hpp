@@ -1,7 +1,7 @@
 #pragma once
 #include "ambient-occlusion.hpp"
 #include "clusters.hpp"
-#include "diffuse-mesh.hpp"
+#include "diffuse-set.hpp"
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
@@ -326,6 +326,10 @@ struct Quality {
     // DrawStyle::levels, Scene::levels or Scene::clusters. The default is an eighth of the distance
     // between two probes. Zero traces every mesh in full. See docs/indirect-light.md.
     float diffuseError = .09375f;
+    // The most draws that live light sees at once, 1 to 2048. Those that are large and near the camera come
+    // first, and a lamp keeps the walls around it. Above 512 the light also takes room for more triangles,
+    // 12 MiB for each 512 draws. A browser whose buffers are too small stays at 128.
+    unsigned diffuseDraws = 128;
     // Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share
     // of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by
     // the caller. 12 bytes a vertex. Stage engine_stage_baked_light last. See docs/baked-light.md.
@@ -856,12 +860,13 @@ class Pipeline final {
     std::unique_ptr<Impl> impl_;
     // The local light list and D3D12 page table keep their existing addresses.
     // Extra storage is reserved only on a camera with diffuseGrid.
-    static constexpr unsigned diffuseSlots = 128;
     static constexpr unsigned diffuseBegin = render::lights::MAX_BYTES + render::shadows::MAX_BYTES;
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
-    static constexpr unsigned fieldBegin = triangleBegin + (12u << 20);
     static constexpr unsigned fieldCount = 2048, fieldLevels = 4;
-    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 527 * 4;
+    // Room for the triangles of Quality::diffuseDraws, and what follows it.
+    static constexpr unsigned triangleBytes(unsigned draws) { return (12u << 20) * ((std::max(draws, 1u) + 511) / 512); }
+    static constexpr unsigned fieldBegin(unsigned draws) { return triangleBegin + triangleBytes(draws); }
+    static constexpr unsigned diffuseEnd(unsigned draws) { return fieldBegin(draws) + fieldCount * fieldLevels * 527 * 4; }
     struct Packet : render::FramePacket<1> {
         FieldFrame field{};
         detail::Mirror mirror;
@@ -905,15 +910,9 @@ class Pipeline final {
         std::uint64_t diffuseStorage = 0;
         std::span<const uint32_t> diffuseUpload;
         unsigned diffuseDestination = triangleBegin;
-        struct Candidate {
-            float distance;
-            unsigned draw;
-            detail::DiffuseDetail detail;
-            bool operator<(const Candidate& other) const {
-                return distance != other.distance ? distance < other.distance : draw < other.draw;
-            }
-        };
-        std::vector<Candidate> nearby;
+        std::vector<detail::DiffuseCandidate> nearby;
+        detail::DiffuseSet diffuseSet;
+        bool diffuseProbes = false;
         std::span<const render::Draw> diffuseDraws;
         void considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material);
         unsigned diffusePass = 0;
@@ -1043,6 +1042,7 @@ class Pipeline final {
     std::vector<DiffuseRoot> diffuseRoots;
     std::vector<DiffuseTriangles> diffuseSources;
     float diffuseError = 0;
+    unsigned diffuseMost = 0;
     unsigned diffusePass = 0;
     // All views share one store of bounce light. This is who wrote it last, and the technique of the
     // window while it draws, which render targets beside it then use too.
@@ -1266,6 +1266,7 @@ class Pipeline final {
             output.diffuseMasks = true;
             output.camera = input.camera;
             output.nearby.clear();
+            output.diffuseProbes = effects.diffuseLight == DiffuseLight::probes;
             output.diffuseDraws = active.source().draws;
         } else if (output.diffuseMasks) {
             output.masks.clear();

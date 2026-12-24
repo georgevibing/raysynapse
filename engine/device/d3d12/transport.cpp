@@ -1162,7 +1162,7 @@ struct Pipeline::Impl {
                 resolveViews(heap);
             }
             const auto lightBytes = quality.diffuseGrid
-                                        ? diffuseEnd
+                                        ? diffuseEnd(quality.diffuseDraws)
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
@@ -2025,7 +2025,7 @@ struct Pipeline::Impl {
             throw std::invalid_argument("Prepare the view at its render target size");
         const auto lightBytes = packet.lightWords.size_bytes();
         if (packet.instances.size() != geometry.draws.size() || !lightBytes ||
-            lightBytes > render::lights::MAX_BYTES + (packet.diffuseOffset ? (256u << 10) : 0))
+            lightBytes > render::lights::MAX_BYTES + (packet.diffuseOffset ? triangleBegin - diffuseBegin : 0))
             throw std::invalid_argument("Invalid render target packet");
         (void)skin.changed(); // Reject a changed vertex or draw range here.
         return &target;
