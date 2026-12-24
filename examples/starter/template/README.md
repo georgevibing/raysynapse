@@ -53,6 +53,7 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | The level | A `.glb` laid out in Blender in [levels](levels), named under `"level"` in [game.json](game.json). Its lights, cameras and start point come with it. C cycles its cameras. See [Build a level in Blender](https://github.com/georgevibing/raysynapse/blob/main/docs/levels.md) |
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in [host/hud.hpp](host/hud.hpp) |
+| Sounds | Put a `.wav`, `.ogg` or `.mp3` in [sounds](sounds) and write `sounds.play("name")` in [main.cpp](main.cpp). See [Play sounds](https://github.com/georgevibing/raysynapse/blob/main/docs/sound.md) |
 | Keys, window and loading | [host](host) |
 | Title | `raysynapse.json` |
 
@@ -200,10 +201,11 @@ In the browser add `?smoke=180` to the address. `window.game.state` becomes `don
 - **A clip or the player's file is not found.** The message lists the clips or files that exist. Change the name in Blender or in `game.json`.
 - **An action is missing or mistyped.** The message names the action the game plays and the ones `game.json` has. Rename or add it under `player.actions`. If `main.cpp` no longer plays it, take it out of `GAME_ACTIONS` in `CMakeLists.txt`.
 - **`./dev package` says a file is missing.** The last package in `dist/` was kept. Run `./dev build` or `./dev build --web`, with `--clean` if it happens again, then package again.
+- **There is no sound.** A browser plays none before the first click, tap or key press, and the game says so. `./dev check` and other scripted runs are silent on purpose. Otherwise read `game.sound` in the state: `reason` and `problems` name the cause.
 - **A save does not reach the running game.** Read the last lines `./dev` printed. A yellow message in the game means the save was refused. In the browser, use the tab opened from the printed address. A project made before live editing has no `host/live.hpp`. It still builds and plays, and needs the newer [host](host) files to follow saves.
 - **The Windows window stops for several seconds right after it opens.** Windows starts its Game Bar for a program called `game.exe`, and on the test computer that held up about every second start for 12 seconds. This project builds `out/windows/player/playtest.exe` and `./dev package` names the program after your game, so do not rename either to `game.exe` and do not call the game "Game".
 - **An edit does not show up after a build.** Files restored from an archive can carry old dates, and the build then skips them. Run `./dev build --clean`.
 - **A build is interrupted.** Keep the last working player. If the error names a backup folder, recover those files first. Retry with one build at a time per target.
 - **The folders moved.** Correct or delete `raysynapse.local.json`.
 
-The fonts are Noto Sans under the [SIL Open Font License](fonts/OFL.txt). The robot and the shaders are MIT. Both are yours to replace.
+The fonts are Noto Sans under the [SIL Open Font License](fonts/OFL.txt). The robot, the shaders and the sounds are MIT. All of them are yours to replace.

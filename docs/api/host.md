@@ -10,6 +10,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `enum class host::Preset : unsigned { low, medium, high }` — How much the game asks of the computer.
 - `inline Preset host::preset = Preset::high` — The quality in use.
 - `inline std::string host::locale = "en-US"` — Pinned locale for deterministic automated captures (default "en-US").
+- `inline bool host::quiet = false` — True in automated runs, which make no noise.
 - `enum class host::Saved { values, models, shaders }` — What ./dev saw saved while the game runs.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
@@ -172,6 +173,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `void flag(std::string_view name, bool value)`
 - `void text(std::string_view name, std::string_view value)`
 - `void vec3(std::string_view name, glm::vec3 value)`
+- `void json(std::string_view name, std::string_view value)` — A part that writes its own JSON, for example engine::sound::Mixer::json().
 - `std::string finish() const`
 
 ### `raster::Level` — What each host::Preset asks of the renderer: low, medium, high. The host also limits pixel count.

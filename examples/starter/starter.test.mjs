@@ -38,7 +38,7 @@ test('a project is complete, named and pinned to one renderer revision', (t) => 
   const { folder, title } = createProject(join(temporary(t), 'my-first_game'), { renderer: pin });
   assert.equal(title, 'My first game');
   for (const file of ['main.cpp', 'raster.hpp', 'looks.hpp', 'CMakeLists.txt', 'dev', 'dev.cmd', 'dev.mjs', 'README.md', '.gitignore', '.gitattributes', 'raysynapse.json', 'game.json',
-    'models/robot.glb', 'host/hud.hpp', 'host/resolution.hpp', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'shaders/toon.slang', 'shaders/dissolve.slang', 'shaders/wobble.slang', 'host/web/host.js', 'host/web/support.js'])
+    'models/robot.glb', 'host/hud.hpp', 'host/resolution.hpp', 'fonts/NotoSans.ttf', 'fonts/OFL.txt', 'sounds/motor.wav', 'shaders/toon.slang', 'shaders/dissolve.slang', 'shaders/wobble.slang', 'host/web/host.js', 'host/web/support.js'])
     assert(existsSync(join(folder, file)), file);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'raysynapse.json'), 'utf8')), { title, renderer: pin });
   // The checkout that made it is used on this computer only and is never committed.
@@ -872,8 +872,8 @@ test('a mistyped action the game plays stops the build and keeps the last game',
   robot({ idle: 0, walk: 1 });
   assert.equal(run('--actions', 'idle,walk').status, 0);
   assert.equal(list(), 'robot.pack\tidle=0\twalk=1\n');
-  // The template asks for exactly what its main.cpp plays.
-  const cmake = readFileSync(join(template, 'CMakeLists.txt'), 'utf8'), played = [...readFileSync(join(template, 'main.cpp'), 'utf8').matchAll(/(?:\.|->)play\(([^)]*)\)/g)].flatMap((call) => [...call[1].matchAll(/"([\w-]+)"/g)].map((name) => name[1]));
+  // The template asks for exactly what its main.cpp plays on a model. sounds.play() names a file.
+  const cmake = readFileSync(join(template, 'CMakeLists.txt'), 'utf8'), played = [...readFileSync(join(template, 'main.cpp'), 'utf8').matchAll(/(?<!sounds)(?:\.|->)play\(([^)]*)\)/g)].flatMap((call) => [...call[1].matchAll(/"([\w-]+)"/g)].map((name) => name[1]));
   assert.deepEqual(/set\(GAME_ACTIONS ([^)]*)\)/.exec(cmake)[1].split(' ').sort(), [...new Set(played)].sort());
   assert.match(cmake, /--actions "\$\{actions\}"/);
 });
@@ -1707,6 +1707,8 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
     'add_library(engine::stage ALIAS engine_stage)',
     'add_library(engine_text INTERFACE)',
     'add_library(engine::text ALIAS engine_text)',
+    'add_library(engine_sound INTERFACE)',
+    'add_library(engine::sound ALIAS engine_sound)',
     // Every staging function the template calls, so a new one cannot break this stub.
     ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
       .map((name) => `function(${name} target)\nendfunction()`),

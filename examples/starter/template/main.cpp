@@ -8,6 +8,8 @@
 #include "raster.hpp"
 #include "views.hpp"
 
+#include <engine/sound/sound.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -24,6 +26,8 @@ class MyGame final : public host::Game {
     std::vector<stage::Object> copies; // Left behind with Space.
     Moves moves; // How the player blends Idle, Walk and Turn and follows the camera. See moves.hpp.
     host::Overlay hud;
+    sound::Mixer sounds; // Plays the files in sounds/ by name. See docs/sound.md in the RaySynapse repository.
+    sound::Voice motor;
     vec3 position{0}; // Of the player. WASD moves it.
     float heading = .5f, time = 0, resting = 0;
     Look look = looks::standard;
@@ -39,7 +43,8 @@ class MyGame final : public host::Game {
   public:
     MyGame(const gpu::Config& config, const std::filesystem::path& content)
         : config(config), content(content), world(std::make_unique<host::World>(content)),
-          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
+          hud(content), sounds(content / "sounds", {.volume = host::quiet ? 0.f : 1.f}),
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {
         raster::select(*pipeline);
         world->start(position, heading); // The level's node with spawn = "player", if it has one.
         views = std::make_unique<Views>(*world, copies);
@@ -47,6 +52,7 @@ class MyGame final : public host::Game {
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName(), views->cameras.why()); }
+    void state(host::StateWriter& out) const override { out.json("sound", sounds.json()); }
     void choose() override { controls.choose(*pipeline, problem); }
 
     // ./dev calls this when you save a model, a shader or game.json while the game runs.
@@ -74,6 +80,7 @@ class MyGame final : public host::Game {
             if (input.pressed(key)) {
                 look = next;
                 lookTime = 0;
+                sounds.play("look", {.volume = .5f, .pitch = 1 + .2f * float(next)});
             }
         };
         choose(host::Key::digit1, looks::standard);
@@ -101,11 +108,18 @@ class MyGame final : public host::Game {
             const vec3 behind = position - vec3(std::sin(heading), 0, std::cos(heading)) * 1.2f;
             copies.push_back(world->stage.spawn(player.model, world->placed(player, behind, heading)));
             (void)world->stage.tint(copies.back(), vec3(.5f, .75f, 1));
+            sounds.play("copy");
             if (copies.size() > 8) {
                 (void)world->stage.remove(copies.front());
                 copies.erase(copies.begin());
             }
         }
+        // The motor follows the speed. It repeats without a gap and is silent while the player stands.
+        if (!sounds.playing(motor))
+            motor = sounds.play("motor", {.volume = 0, .loop = true});
+        sounds.volume(motor, .35f * speed, .12f);
+        sounds.pitch(motor, .7f + .4f * speed, .2f);
+        sounds.update(seconds);
         views->update(input, *world, position, seconds);
         const vec3 eye = views->cameras.shown().eye;
         const float turning = seconds > 0 ? (heading - was) / seconds : 0; // Radians per second, left positive.
@@ -135,6 +149,8 @@ class MyGame final : public host::Game {
                                      .sampling = render::Sampling::temporal, .shot = shot.number};
         pipeline->resize(width, height);
         (void)world->stage.sync(*pipeline); // Send what was loaded, spawned or removed before HUD and draw.
+        if (!host::quiet && sounds.state().status == sound::Status::blocked) // Browsers wait for the player.
+            hud.text("Click, tap or press a key for sound", {34, host::Overlay::safeTop}, 18, vec4(1, 1, 1, .8f));
         pipeline->setHud(hud.draw(width, height, time, world->text, controls.motionFilter, animation, problem,
                                   controls.status(*pipeline)));
         observed.draw(*pipeline, view, light, effects, world->stage.policy(), raster::level().cascades);

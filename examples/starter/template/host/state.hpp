@@ -104,6 +104,11 @@ class StateWriter {
         key(name);
         appendJsonVec3(body, value);
     }
+    // A part that writes its own JSON, for example engine::sound::Mixer::json().
+    void json(std::string_view name, std::string_view value) {
+        key(name);
+        body += value;
+    }
     [[nodiscard]] std::string finish() const { return "{" + body + "}"; }
 };
 

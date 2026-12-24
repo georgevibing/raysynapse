@@ -93,6 +93,9 @@ test("the starter game and District are hosted under their own paths and check t
     // Each hosted game carries the licences of what is built into it.
     for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
       assert.ok(statSync(output+game+"/licenses/"+file).size > 0, game+"/licenses/"+file);
+    // The starter plays sound, so it carries the two readers of sound files.
+    for (const file of ["stb_vorbis.txt","dr_mp3.txt"])
+      assert.equal(existsSync(output+game+"/licenses/"+file), game === "starter", game+"/licenses/"+file);
     const notices=readFileSync(output+game+"/licenses/NOTICES.txt","utf8");
     assert.doesNotMatch(notices,/was not found/);
     // The texture transcoder is optional. Its licence ships exactly when the build has it.

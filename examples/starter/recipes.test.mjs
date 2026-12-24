@@ -2,7 +2,7 @@
 // recipe against engine/ + examples/starter/template/ on both Windows (MSVC) and Emscripten (WebGPU).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -111,6 +111,7 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
 ${objBlock}
@@ -452,19 +453,20 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
   }
   writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
+  for (const [from, to] of [['copy', 'jump'], ['motor', 'wind']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
 
   // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
   const cmakePath = join(project, 'CMakeLists.txt');
   let cmakeText = readFileSync(cmakePath, 'utf8');
   assert(cmakeText.includes('engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)'));
-  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text)'));
+  assert(cmakeText.includes('target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)'));
   cmakeText = cmakeText.replace(
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)',
     'engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)\nengine_stage_material(game NAME pulse SOURCE shaders/pulse.slang)',
   );
   cmakeText = cmakeText.replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
   );
   // day-and-night reads bounce light from the programs that the starter stages last, after every material.
   assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
@@ -552,6 +554,8 @@ class RecipeHarness final : public host::Game {
     bool loadStarted = false;
     int loadingFrames = 0, levelFrames = 0;
     std::filesystem::path zonePackPath;
+    std::unique_ptr<sound::Mixer> sounds;
+    GameSounds gameSounds;
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -595,6 +599,7 @@ class RecipeHarness final : public host::Game {
             zonePackPath = content / "models/slow_zone.pack";
             writeLargeZonePack(zonePackPath);
         }
+        if (mode == "play-a-sound") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -603,6 +608,7 @@ class RecipeHarness final : public host::Game {
         out.text("recipe", mode);
 #endif
         if (mode == "pick-under-pointer") out.flag("hit", pickedHit);
+        if (sounds) out.json("sound", sounds->json());
         if (mode == "day-and-night") {
             writeDaylight(out, *pipeline);
             out.flag("sharedDaylight", sharedDaylight);
@@ -626,6 +632,10 @@ class RecipeHarness final : public host::Game {
         time += seconds;
         ++tick;
         output.update(input, seconds);
+        if (sounds) {
+            gameSounds.update(*sounds, tick == 3, 4.f);
+            sounds->update(seconds);
+        }
         auto& player = world->models.front();
         if (mode == "input-key-pad-touch") {
             playerCtrl.step(input, seconds);
@@ -884,6 +894,11 @@ export function assertRecipeFrame(state, r, native) {
     assert(state.game.loadingFrames >= 1, `loading-state must spend >= 1 frame loading, got ${state.game.loadingFrames}`);
     assert(state.game.levelFrames >= 1, `loading-state must enter gameplay after load, got ${state.game.levelFrames}`);
     assert(state.objects.some((o) => o.model === 'zone'), `loading-state must spawn loaded "zone" model: ${JSON.stringify(state.objects)}`);
+  } else if (r.id === 'play-a-sound') {
+    // Both files are found and both sounds count, also while the browser waits for a key and on a computer without speakers.
+    const { status, playing, files, failed, problems } = state.game.sound;
+    assert.deepEqual({ playing, files, failed, problems }, { playing: 2, files: 2, failed: 0, problems: [] });
+    assert(['playing', 'starting', 'blocked', 'silent'].includes(status), status);
   } else if (r.id === 'save-screenshot') {
     assert.equal(state.game.score, 7);
     assert.equal(state.game.savedPng, native);
@@ -1071,17 +1086,19 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
     std::filesystem::path zonePackPath;`,
   );
   // The constructor may hold more lines after raster::select (the level's spawn point), so match up to it.
-  const constructorMarker = '          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n';
+  const constructorMarker = '          hud(content), sounds(content / "sounds", {.volume = host::quiet ? 0.f : 1.f}),\n          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())) {\n        raster::select(*pipeline);\n';
   assert(mainText.includes(constructorMarker), 'Expected the MyGame constructor in template main.cpp');
   mainText = mainText.replace(
     constructorMarker,
-    `          hud(content), pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
+    `          hud(content), sounds(content / "sounds", {.volume = 0}),
+          pipeline(std::make_unique<gpu::Pipeline>(world->stage.scene(), config, quality())),
           loadFont(loadFonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
         raster::select(*pipeline);
         zonePackPath = content / "models/slow_zone.pack";
         writeLargeZonePack(zonePackPath);
 `,
   );
+  mainText = mainText.replace('    void state(host::StateWriter& out) const override { out.json("sound", sounds.json()); }\n', '');
   const inspectMarker = '    void choose() override { controls.choose(*pipeline, problem); }';
   assert(mainText.includes(inspectMarker), 'Expected choose() in template main.cpp');
   mainText = mainText.replace(
@@ -1126,8 +1143,8 @@ export function buildLoadingStateProject(projectDir, rendererRoot = root, placem
 
   const cmakePath = join(projectDir, 'CMakeLists.txt');
   const cmakeText = readFileSync(cmakePath, 'utf8').replace(
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
-    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)',
+    'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::assets-stream)',
   );
   writeFileSync(cmakePath, cmakeText, 'utf8');
 

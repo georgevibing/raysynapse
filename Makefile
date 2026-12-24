@@ -69,7 +69,7 @@ core: ## Build and test the C++23 CPU render core without a GPU
 	$(call ctest,core)
 
 portable: ## Build and test CPU core, text, assets, animation and materials without a GPU
-	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
+	$(call build,portable,.,-DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_ASSETS=ON -DENGINE_BUILD_ANIMATION=ON -DENGINE_BUILD_MATERIALS=ON -DENGINE_MATERIAL_JSON=ON)
 	$(call ctest,portable)
 
 example: ## Prepare a triangle and Pocket Cosmos on the CPU

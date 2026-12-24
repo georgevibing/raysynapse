@@ -1,0 +1,153 @@
+#pragma once
+// Play sounds in a game. A Mixer reads files from one folder, plays any number of copies of them and mixes
+// them for the speakers. The same calls work on Windows and in the browser.
+//
+//     engine::sound::Mixer sounds(content / "sounds");
+//     sounds.play("jump");     // content/sounds/jump.wav, .ogg or .mp3
+//     sounds.update(seconds);  // Once a frame.
+//
+// Use a Mixer from one thread. No call waits for a file or for the speakers. Nothing here throws while the
+// game plays: a sound that cannot play is skipped, named once on stderr and kept in problems().
+// See docs/sound.md.
+
+#include "backend.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::sound {
+// A file that can be played. Keep it to save a name lookup, or play by name.
+struct Sound {
+    std::uint32_t slot = UINT32_MAX, version = 0;
+    std::uint64_t owner = 0;
+    bool operator==(const Sound&) const = default;
+};
+// One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
+struct Voice {
+    std::uint32_t slot = UINT32_MAX, version = 0;
+    std::uint64_t owner = 0;
+    bool operator==(const Voice&) const = default;
+    explicit operator bool() const noexcept { return slot != UINT32_MAX; } // Something was started.
+};
+
+// Sounds that share a volume control. A group turns down everything below it.
+struct Group {
+    std::uint32_t index = 0;
+    bool operator==(const Group&) const = default;
+};
+namespace groups {
+inline constexpr Group all{0}, music{1}, effects{2}, speech{3}, menus{4};
+} // namespace groups
+
+// Volumes are factors: 1 is as recorded, 0 is silent, .5 is 6 dB quieter. decibels(-6) gives .5.
+[[nodiscard]] float decibels(float value);
+
+struct Play {
+    float volume = 1;
+    float pitch = 1; // Speed, from 1/16 to 8. 2 is an octave higher and half as long.
+    float pan = 0;   // -1 is left, 1 is right.
+    bool loop = false;  // Again and again, without a gap, between the loop points of the file if it has them.
+    float fade = 0;     // Seconds until it is at full volume.
+    float delay = 0;    // Seconds to wait.
+    float from = 0;     // Seconds into the file.
+    bool paused = false; // Start with resume().
+    Group group = groups::effects;
+};
+
+struct Config {
+    float volume = 1; // Of everything. The same as volume(groups::all, ...).
+    std::uint32_t voices = 256;            // Copies that can play at once.
+    std::uint64_t memory = 128ull << 20;   // Bytes of samples. A second in stereo takes 192 kB.
+    // The mix fades out and waits when update() has not been called for a second: the page is hidden, the
+    // window is minimized or a debugger stopped the game. True plays on, for example in a music player.
+    bool keepPlaying = false;
+    std::shared_ptr<Backend> output{}; // Empty: the speakers. offline() mixes into a buffer.
+};
+
+struct Info {
+    enum class Stage { loading, ready, failed };
+    std::string_view name; // Valid until the next load or unload.
+    Stage stage = Stage::loading;
+    float seconds = 0;
+    std::uint32_t channels = 0, rate = 0; // rate is the file's. Every sound plays at 48 kHz.
+    std::string_view format;
+    float loudness = -70; // LUFS of the whole file.
+    std::uint64_t bytes = 0;
+    std::string_view problem; // Why it failed.
+};
+
+struct State {
+    Status status = Status::starting;
+    std::string reason, device;
+    float latency = 0;       // Seconds, from the mixer to the ear.
+    std::uint32_t gaps = 0;  // Times the speakers ran out of sound.
+    std::uint32_t playing = 0, heard = 0; // Copies that play, and those that were mixed.
+    std::uint32_t sounds = 0, loading = 0, failed = 0; // Files.
+    std::uint64_t bytes = 0; // Of samples in memory.
+    float peak = 0;          // Largest sample of the last frame, 1 is full scale.
+    float limited = 0;       // Decibels the limiter took off in the last frame, 0 or less.
+    double time = 0;         // Seconds mixed.
+};
+
+struct Problem {
+    std::string sound;   // The file or name.
+    std::string message; // What is wrong and what to do.
+    std::uint32_t times = 1;
+};
+
+class Mixer {
+  public:
+    // Lists the files in the folder. They are read when they are first played or loaded.
+    explicit Mixer(const std::filesystem::path& folder, Config config = {});
+    explicit Mixer(Config config = {}); // Without a folder. Supply every sound with load(name, bytes).
+    ~Mixer();
+    Mixer(const Mixer&) = delete;
+    Mixer& operator=(const Mixer&) = delete;
+
+    // Read a file ahead of time, so that its first play is not late. "steps/stone" finds steps/stone.wav.
+    Sound load(std::string_view file);
+    // From memory. A name that is in use gets the new samples, and copies that play go on with the old ones.
+    Sound load(std::string_view name, std::vector<std::byte> file);
+    bool unload(Sound sound); // Its copies stop.
+    [[nodiscard]] Info info(Sound sound) const;
+    [[nodiscard]] bool ready() const; // Nothing is loading any more.
+
+    Voice play(std::string_view file, const Play& play = {});
+    Voice play(Sound sound, const Play& play = {});
+    bool stop(Voice voice, float fade = .02f);
+    void stop(Group group, float fade = .02f);
+    bool pause(Voice voice);
+    bool resume(Voice voice);
+    void pause(Group group); // With everything below it.
+    void resume(Group group);
+    bool volume(Voice voice, float volume, float seconds = .02f);
+    void volume(Group group, float volume, float seconds = .02f);
+    bool pitch(Voice voice, float pitch, float seconds = .02f);
+    [[nodiscard]] bool playing(Voice voice) const; // Also while it is paused, delayed or loading.
+    [[nodiscard]] float volume(Group group) const;
+
+    // A group of your own, for example group("engines"). The same name gives the same group.
+    Group group(std::string_view name, Group parent = groups::effects);
+
+    // Open the speakers again. For a button in the settings: some phones lose the sound of a page without
+    // telling it. What plays goes on.
+    void restart();
+
+    // Once a frame, with the seconds since the last. Sends what changed and hears what ended.
+    void update(float seconds);
+
+    [[nodiscard]] State state() const;
+    [[nodiscard]] std::span<const Problem> problems() const; // Every different one, oldest first.
+    [[nodiscard]] std::string json() const; // state() and problems() for tools and agents.
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+} // namespace engine::sound

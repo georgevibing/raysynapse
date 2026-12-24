@@ -15,6 +15,9 @@
 #ifdef CHECK_text
 #include <engine/text/fonts.hpp>
 #endif
+#ifdef CHECK_sound
+#include <engine/sound/sound.hpp>
+#endif
 #ifdef CHECK_editor
 #include <engine/editor/document.hpp>
 #endif
@@ -46,6 +49,10 @@ int main() {
 #endif
 #ifdef CHECK_text
     engine::text::Fonts fonts;
+#endif
+#ifdef CHECK_sound
+    if (engine::sound::decibels(0) != 1)
+        return 6;
 #endif
 #ifdef CHECK_editor
     const engine::editor::Document document({.project = "test", .scene = "empty"});

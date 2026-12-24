@@ -152,6 +152,12 @@ const PARTS = [
   { name: 'stb_truetype', terms: 'MIT or public domain', file: 'stb_truetype.txt',
     absent: (at) => /^ENGINE_BUILD_TEXT:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache), from: (at) => join(at.fetched('stb_truetype'), 'stb_truetype.h'),
     cut: /This software is available under 2 licenses/, see: 'https://github.com/nothings/stb/blob/master/LICENSE' },
+  // The two sound readers end with their licences. A build without the sound module has neither.
+  ...[['stb_vorbis', 'MIT or public domain', 'stb_vorbis.c', /This software is available under 2 licenses/, 'https://github.com/nothings/stb/blob/master/LICENSE'],
+    ['dr_mp3', 'MIT-0 or public domain', 'dr_mp3.h', /This software is available as a choice of the following licenses/, 'https://github.com/mackron/dr_libs/blob/master/LICENSE']]
+    .map(([name, terms, source, cut, see]) => ({ name, terms, file: `${name}.txt`, cut, see,
+      absent: (at) => !['engine/sound', 'renderer/sound'].some((folder) => existsSync(join(at.build, folder))),
+      from: (at) => join(at.renderer, 'engine/sound/third-party', source) })),
   // The transcoder is optional. A build that says it is off has no Basis Universal code in it.
   { name: 'Basis Universal', terms: 'Apache-2.0', file: 'BasisUniversal.txt',
     absent: (at) => /^ENGINE_BASIS_TRANSCODER:[^=]*=(?:OFF|FALSE|NO|0)\s*$/im.test(at.cache),
@@ -191,7 +197,7 @@ export function writeNotices(folder, { project, title, web, renderer = resolve(i
     || join(build, `_deps/${name}-src`);
   mkdirSync(out, { recursive: true });
   const lines = [], missing = [];
-  for (const part of PARTS.filter((part) => (!part.web || web) && !part.absent?.({ cache }))) {
+  for (const part of PARTS.filter((part) => (!part.web || web) && !part.absent?.({ cache, build }))) {
     let text = null;
     try {
       const source = part.from({ renderer, build, emscripten, fetched });

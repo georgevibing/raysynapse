@@ -155,6 +155,7 @@ std::unique_ptr<host::Game> start(const Options& options, HWND window) {
     config.forceUncompressedTextures = options.uncompressedTextures;
     host::preset = options.quality.value_or(host::Preset::high);
     host::locale = options.locale.empty() ? "en-US" : options.locale;
+    host::quiet = options.smoke || options.tour || !options.script.empty();
     auto game = host::createGame(config, folder / "content");
     if (!options.resume.empty())
         game->restore(host::Live::saved(options.resume));
