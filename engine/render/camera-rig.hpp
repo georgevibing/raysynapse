@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/render/camera.hpp>
+#include <engine/render/photometry.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +59,17 @@ struct Lens {
     // The narrowest picture that must fit, as width / height. In a narrower window the view opens up
     // until its full width shows. 16.f / 9 always shows a whole wide shot. 0 keeps the height only.
     float frame = 0;
+    // The f-number. 2 blurs what is out of focus a lot and 16 hardly. 0 keeps everything sharp.
+    float stop = 0;
+    // How long a picture is exposed, as the angle of a film shutter at 24 pictures a second. 180 is the
+    // look of cinema, 1/48 s, at any frame rate. 0 draws no motion blur.
+    float shutter = 0;
 
+    // Aperture and shutter never change the brightness by themselves. To let them, set
+    // lighting.exposure = lens.photo(400).exposure().
+    [[nodiscard]] render::photometry::Camera photo(double iso = 100, double compensation = 0) const {
+        return {.aperture = stop, .seconds = shutter / (360. * 24), .iso = iso, .compensation = compensation};
+    }
     [[nodiscard]] float fov() const { return 2 * std::atan(sensor / (2 * focal)); }
     // The same lens with this vertical angle in radians.
     [[nodiscard]] Lens fov(float radians) const {
@@ -77,6 +88,9 @@ struct State {
     float orthoHeight = 0; // A positive height in metres draws without perspective.
     // The point the camera turns around. A blend between two cameras around one point curves around it.
     std::optional<glm::vec3> pivot;
+    // The point in the world that is sharp when the lens has a stop. Without it the pivot is.
+    std::optional<glm::vec3> focus;
+    float handheld = 0; // 1 moves the picture like a camera on a shoulder. 0 is a tripod.
     bool walls = false; // Stay in sight of the pivot. Director::walls says what is in the way.
     std::uint64_t jumps = 0; // Raise it when this camera jumps to another place. The picture then cuts.
 
@@ -89,6 +103,27 @@ struct State {
         const glm::vec3 side(cy, 0, sy), top(-sp * sy, cp, sp * cy);
         const float s = std::sin(roll), c = std::cos(roll);
         return {side * c - top * s, top * c + side * s, -forward()};
+    }
+    // How far in front of the camera it is sharp, in metres. 0 when there is nothing to focus on.
+    [[nodiscard]] float focusing() const {
+        const auto& sharp = focus ? focus : pivot;
+        return sharp ? std::max(glm::dot(*sharp - eye, forward()), 0.f) : 0;
+    }
+    // The blur of the lens in a picture of this size, `seconds` after the one before.
+    [[nodiscard]] render::LensBlur blur(float height, float aspect, float seconds) const {
+        render::LensBlur b{.maxBlurPixels = std::clamp(height * render::LensBlur::widest / 1080, 1.f, render::LensBlur::widest)};
+        if (const float far = focusing(); lens.stop > 0 && far > 0 && !(orthoHeight > 0)) {
+            const float open = lens.frame > aspect ? lens.frame / aspect : 1;
+            const float metres = std::max(far, .002f * lens.focal); // Never closer than twice the focal length.
+            const float radius = height * lens.focal * lens.focal /
+                                 (2 * lens.stop * lens.sensor * open * (1000 * metres - lens.focal));
+            b.focusDistance = metres;
+            b.defocus = std::min(radius, render::LensBlur::widest);
+            b.limited = radius > render::LensBlur::widest;
+        }
+        if (lens.shutter > 0 && seconds > 0)
+            b.shutter = std::min(lens.shutter / (360 * 24 * seconds), render::LensBlur::longest);
+        return b;
     }
     // What the renderer draws.
     [[nodiscard]] Perspective view(float aspect, float nearClip = .05f, float farClip = 1000) const {

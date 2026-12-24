@@ -83,6 +83,7 @@ const sources = [
   ["Features", "Effects", "volumes", "Fire and smoke", "docs/volumes.md", "Live flames and smoke that light your level."],
   ["Features", "Effects", "pyro", "Fire in your own passes", "docs/pyro.md", "The solver and the shaders of The Last Coal."],
   ["Features", "Game kit", "game-cameras", "Game cameras", "docs/game-cameras.md", "Follow, blend and cut, and stay out of walls."],
+  ["Features", "Game kit", "film-shots", "Film shots", "docs/film-shots.md", "Cutscenes with cuts, lenses and focus."],
   ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],

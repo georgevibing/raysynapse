@@ -530,6 +530,8 @@ class RecipeHarness final : public host::Game {
     float heading = 0.5f;
     CharacterGraph charGraph;
     FollowCamera followCam;
+    Cutscene cutscene;
+    engine::camera::Director filmCameras;
     PlayerControl playerCtrl;
     raster::Controls tierControls;
     Pickups pickups;
@@ -784,11 +786,18 @@ class RecipeHarness final : public host::Game {
 
         const float aspect = float(width) / float(height);
         if (mode == "follow-camera") followCam.update(lastInput, position, lastDt);
-        const auto follow = followCam.cameras.frame(width, height);
-        const auto shot = mode == "follow-camera" ? follow.camera : camera(aspect);
+        if (mode == "cutscene") {
+            if (tick < 2) cutscene.film.play(2.95f); // The cut to the second shot falls into the test.
+            cutscene.update(lastInput, filmCameras, lastDt);
+            filmCameras.step(lastDt);
+        }
+        const bool directed = mode == "follow-camera" || mode == "cutscene";
+        const auto follow = (mode == "cutscene" ? filmCameras : followCam.cameras).frame(width, height);
+        if (mode == "cutscene") effects.finish.blur(follow.blur);
+        const auto shot = directed ? follow.camera : camera(aspect);
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal,
-                                     .shot = mode == "follow-camera" ? follow.number : 0};
+                                     .shot = directed ? follow.number : 0};
         pipeline->resize(width, height);
         const unsigned cascades = mode == "sun-shadow-cascades" ? 4u : (raster::cascades() ? raster::level().cascades : 0u);
         const auto outStatus = output.status(*pipeline, raster::level().autoExposure);

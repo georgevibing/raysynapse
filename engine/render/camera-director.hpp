@@ -25,6 +25,13 @@ struct Offer {
 struct Frame {
     Perspective camera;
     std::uint64_t number = 0; // For ViewInput::shot. A new one restarts every kind of history together.
+    render::LensBlur blur;    // For gpu::Finish::blur. Without a stop and a shutter it draws nothing.
+};
+
+// How much the picture may do for effect, from 0 for none to 1. Give players these in the settings:
+// shaking, swaying and blurred pictures make some people ill.
+struct Comfort {
+    float shake = 1, motionBlur = 1, focusBlur = 1;
 };
 
 enum class Change { none, first, cut, jump, guess, blend }; // What the last step did to the picture.
@@ -44,6 +51,7 @@ class Director {
     float margin = .15f; // Metres to keep from a wall.
     float hold = .35f;   // Seconds to wait before it moves back out, so that a row of posts does not pump.
     float back = 1.2f;   // Seconds until it is back out, as `settle`.
+    Comfort comfort;
 
     // `id` is a name of the game's own, best an enum. One name offers one camera a frame.
     template <class Id>
@@ -73,8 +81,10 @@ class Director {
         change = Change::none;
         refused = best && !best->state.view(1, nearClip, farClip).valid();
         idle = !best;
+        frameTime = seconds;
         if (best && !refused)
             show(*best, seconds);
+        tremble(seconds);
         offers = now.size();
         std::swap(before, now);
         now.clear();
@@ -83,10 +93,19 @@ class Director {
     // The view for a window or a target of this size. Call it as often as there are targets.
     [[nodiscard]] Frame frame(unsigned width, unsigned height) const {
         const float aspect = float(std::max(width, 1u)) / float(std::max(height, 1u));
-        return {picture.view(aspect, nearClip, farClip), number};
+        auto s = picture;
+        s.yaw += quake.x, s.roll += quake.z;
+        s.pitch = std::clamp(s.pitch + quake.y, -1.5707f, 1.5707f);
+        auto blur = picture.blur(float(std::max(height, 1u)), aspect, frameTime);
+        blur.defocus *= std::clamp(comfort.focusBlur, 0.f, 1.f);
+        blur.shutter *= std::clamp(comfort.motionBlur, 0.f, 1.f);
+        return {s.view(aspect, nearClip, farClip), number, blur};
     }
-    // The camera on screen, in the middle of a blend too.
+    // The camera on screen, in the middle of a blend too. It leaves shaking out, so aim with this one.
     [[nodiscard]] const State& shown() const { return picture; }
+    // Shakes the picture. 1 is an explosion beside the camera and .3 a heavy step. Blows add up to 1 and
+    // die away within a second. Only the direction shakes, so the camera cannot leave its place.
+    void shake(float strength) { blow = std::clamp(blow + strength, 0.f, 1.f); }
     template <class Id>
     [[nodiscard]] bool live(Id id) const { return started && current.id == static_cast<std::uint64_t>(id); }
     // From 0 at the start of a blend to 1 when the live camera has the view for itself.
@@ -129,7 +148,7 @@ class Director {
         std::uint64_t started = 0;
     };
     // A camera as plain numbers around a pivot. The difference of two cameras then fades number by number.
-    enum { place = 0, arm = 3, yaw = 6, pitch, roll, zoom, frame_, count };
+    enum { place = 0, arm = 3, yaw = 6, pitch, roll, zoom, frame_, aperture, shutter, near_, sway, count };
     using Values = std::array<float, count>;
 
     std::vector<Camera> now, before;
@@ -150,6 +169,36 @@ class Director {
     float clear = 0;             // Seconds since something was in the way.
     bool easing = false;         // The camera before did not avoid walls, so the check fades in with the blend.
     std::string from, reason;
+    float frameTime = 0, blow = 0, rattled = 0, swayed = 0;
+    glm::vec3 quake{0}; // Yaw, pitch and roll on top of the picture.
+
+    // Smooth noise from -1 to 1 with about one swing a second. The same time gives the same value.
+    static float noise(float t, std::uint32_t seed) {
+        const auto slope = [&](float at) {
+            auto h = std::uint32_t(std::int32_t(at)) * 0x9E3779B9u ^ seed * 0x85EBCA6Bu;
+            h = (h ^ h >> 15) * 0xC2B2AE35u;
+            return float(h >> 16) / 32768 - 1;
+        };
+        const float cell = std::floor(t), x = t - cell, a = slope(cell) * x, b = slope(cell + 1) * (x - 1);
+        return 2 * (a + (b - a) * x * x * x * (10 - 15 * x + 6 * x * x));
+    }
+    void tremble(float seconds) {
+        const float scale = std::clamp(comfort.shake, 0.f, 1.f), hand = picture.handheld * scale;
+        // The clocks stand still without a reason to move, and wrap long before they lose precision.
+        rattled = blow > 0 ? std::fmod(rattled + seconds, 1000.f) : 0;
+        swayed = std::fmod(swayed + seconds, 1000.f);
+        const float hit = blow * blow * scale;
+        const auto part = [&](std::uint32_t axis) {
+            float a = 0;
+            if (hit > 0)
+                a += hit * .06f * (noise(rattled * 11, axis) + .5f * noise(rattled * 23, axis + 8));
+            if (hand > 0)
+                a += hand * .012f * (noise(swayed * .45f, axis + 16) + .35f * noise(swayed * 1.7f, axis + 24));
+            return a;
+        };
+        quake = hit > 0 || hand > 0 ? glm::vec3(part(1), part(2), .8f * part(3)) : glm::vec3(0);
+        blow = std::max(blow - seconds / .9f, 0.f);
+    }
 
     static std::uint64_t ticket() {
         static std::atomic<std::uint64_t> next{0};
@@ -165,8 +214,9 @@ class Director {
 
     static Values values(const State& s, glm::vec3 pivot) {
         const auto local = (s.eye - pivot) * s.axes();
-        const float open = s.orthoHeight > 0 ? s.orthoHeight : s.lens.sensor / (2 * s.lens.focal);
-        return {pivot.x, pivot.y, pivot.z, local.x, local.y, local.z, s.yaw, s.pitch, s.roll, std::log(open), s.lens.frame};
+        const float far = s.focusing(), open = s.orthoHeight > 0 ? s.orthoHeight : s.lens.sensor / (2 * s.lens.focal);
+        return {pivot.x, pivot.y, pivot.z, local.x, local.y, local.z, s.yaw, s.pitch, s.roll, std::log(open), s.lens.frame,
+                s.lens.stop > 0 ? 1 / s.lens.stop : 0, s.lens.shutter, far > 0 ? 1 / std::max(far, .05f) : 0, s.handheld};
     }
     static float wrap(float angle) { return std::remainder(angle, 2 * std::numbers::pi_v<float>); }
     static Values minus(const Values& a, const Values& b) {
@@ -215,6 +265,9 @@ class Director {
         offset = minus(was, values(s, center(s)));
         for (int i = 0; i < count; ++i)
             offset[i] += wanted[i] * seconds;
+        // A sharp picture has no focus to travel from. The blur grows where the new camera is sharp.
+        if (!(picture.lens.stop > 0))
+            offset[near_] = wanted[near_] = 0;
         drift = {};
         clock = 0;
         length = time;
@@ -249,7 +302,7 @@ class Director {
                 fresh = true;
             }
         } else if (s.jumps != was.jumps) {
-            restart(Change::jump, "Jumped with its subject");
+            restart(Change::jump, "It jumped to another place");
         }
         if (!started || switched || change == Change::jump)
             paced = false;
@@ -346,6 +399,11 @@ class Director {
         else
             out.lens.focal = s.lens.sensor / (2 * std::exp(v[zoom]));
         out.lens.frame = v[frame_];
+        out.lens.stop = v[aperture] > 1e-3f ? 1 / v[aperture] : 0;
+        out.lens.shutter = std::max(v[shutter], 0.f);
+        out.handheld = std::max(v[sway], 0.f);
+        // Focus travels as one over the distance, the way a lens turns.
+        out.focus = out.eye + out.forward() / std::max(v[near_], 1e-4f);
         if (curved)
             out.pivot = pivot;
         return out;

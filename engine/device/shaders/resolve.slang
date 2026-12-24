@@ -211,7 +211,7 @@ float4 opticsSurface(int2 p) {
     if(frame.optics.z>0. && covered && mv.z>0.) {
         // Motion already excludes the jitter delta. Bound it before taking
         // the length, since a point near the old eye plane can overflow.
-        streak=clamp(mv.xy*frame.screen.xy,-4096.,4096.)*(.5*saturate(frame.optics.z));
+        streak=clamp(mv.xy*frame.screen.xy,-4096.,4096.)*(.5*clamp(frame.optics.z,0.,8.));
         streak*=min(1.,limit/max(length(streak),1e-6));
     }
     return float4(streak,radius,covered ? min(mv.w,65504.) : OPTICS_BACKGROUND);

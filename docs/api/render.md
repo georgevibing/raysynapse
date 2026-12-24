@@ -59,6 +59,15 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::optional<Ray> ray(float u, float v) const` — Top-left normalized coordinates. Use the unjittered lens so a stationary cursor keeps the same ray as temporal samples move across a pixel.
 - `std::optional<Projection> project(glm::vec3 point) const` — Uses the same unjittered matrices as the rasterized image. Returns no value for an invalid lens, a nonfinite point, a perspective point on or behind the eye plane or a result that overflows.
 
+### `engine::render::LensBlur` — Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
+- `static constexpr float widest = 32` — What the renderer can draw.
+- `static constexpr float longest = 8`
+- `float focusDistance = 1` — Depth in metres that stays sharp.
+- `float defocus = 0` — Radius in pixels at an endless distance.
+- `float shutter = 0` — How many frames of motion one streak covers.
+- `float maxBlurPixels = 12`
+- `bool limited = false` — The lens asked for a wider blur than the renderer draws.
+
 ### `engine::render::Material` — Texture indices refer to the owning scene. A negative index means no map.
 - `std::string name` — Material identifier used by Stage::material() and retexture().
 - `glm::vec4 base{1}` — Linear RGBA base colour factor, each channel in [0, 1].

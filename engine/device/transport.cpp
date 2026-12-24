@@ -1393,7 +1393,7 @@ void validateFinish(const Finish& finish) {
         !std::isfinite(finish.bloom) || finish.bloom < 0.f || finish.bloom > 1.f || finish.debug < 0 ||
         !(finish.sharpen >= 0.f && finish.sharpen <= 1.f) ||
         finish.debug > Finish::layers || !(finish.focusDistance > 0 && std::isfinite(finish.focusDistance)) ||
-        !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= 1) ||
+        !(finish.defocus >= 0 && finish.defocus <= 32) || !(finish.shutter >= 0 && finish.shutter <= render::LensBlur::longest) ||
         !(finish.maxBlurPixels >= 1 && finish.maxBlurPixels <= 32))
         throw std::invalid_argument("Invalid display finish parameters");
 }

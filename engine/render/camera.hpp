@@ -175,4 +175,13 @@ struct Perspective {
     }
     return (glm::vec2(float(x), float(y)) + .5f) / 256.f - .5f;
 }
+// Focus and motion blur in the units of the renderer, for gpu::Finish::blur.
+struct LensBlur {
+    static constexpr float widest = 32, longest = 8; // What the renderer can draw.
+    float focusDistance = 1; // Depth in metres that stays sharp.
+    float defocus = 0;       // Radius in pixels at an endless distance.
+    float shutter = 0;       // How many frames of motion one streak covers.
+    float maxBlurPixels = 12;
+    bool limited = false; // The lens asked for a wider blur than the renderer draws.
+};
 } // namespace engine::render

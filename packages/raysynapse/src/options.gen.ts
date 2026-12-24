@@ -478,13 +478,25 @@ export interface Finish {
    * @defaultValue 0
    */
   debug: number;
-  /** @defaultValue 1 */
+  /**
+   * Depth in metres that stays sharp. See docs/game-optics.md.
+   * @defaultValue 1
+   */
   focusDistance: number;
-  /** @defaultValue 0 */
+  /**
+   * Focus blur: radius in pixels at an endless distance, in [0, 32].
+   * @defaultValue 0
+   */
   defocus: number;
-  /** @defaultValue 0 */
+  /**
+   * Motion blur: how many frames of motion one streak covers, in [0, 8].
+   * @defaultValue 0
+   */
   shutter: number;
-  /** @defaultValue 12 */
+  /**
+   * Limit in pixels for the radius and for half a streak, in [1, 32].
+   * @defaultValue 12
+   */
   maxBlurPixels: number;
   /**
    * Extract bloom before averaging raster samples. Dormant when bloom is zero.

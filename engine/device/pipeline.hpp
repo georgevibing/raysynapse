@@ -366,7 +366,10 @@ struct Finish {
     float saturation = 1;  // Display-linear chroma scale in [0, 2].
     float bloom = 0;       // Local HDR bloom in [0, 1].
     int debug = 0;         // 0=off, 1=luminance, 2=velocity, 3=depth, 4=history, 5=HDR headroom, 6=normals, 7=mip, 8=layers.
-    float focusDistance = 1, defocus = 0, shutter = 0, maxBlurPixels = 12;
+    float focusDistance = 1;  // Depth in metres that stays sharp. See docs/game-optics.md.
+    float defocus = 0;        // Focus blur: radius in pixels at an endless distance, in [0, 32].
+    float shutter = 0;        // Motion blur: how many frames of motion one streak covers, in [0, 8].
+    float maxBlurPixels = 12; // Limit in pixels for the radius and for half a streak, in [1, 32].
     // Extract bloom before averaging raster samples. For transparency over clear,
     // undo the accumulated coverage before the knee. Dormant when bloom is zero.
     bool coverageBloom = false;
@@ -376,6 +379,10 @@ struct Finish {
     // Contrast-adaptive sharpening of the finished scene in [0, 1], before bloom and the HUD.
     // Zero turns it off. Requires Quality::outputPass.
     float sharpen = 0;
+    // Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
+    void blur(const render::LensBlur& lens) {
+        focusDistance = lens.focusDistance, defocus = lens.defocus, shutter = lens.shutter, maxBlurPixels = lens.maxBlurPixels;
+    }
     [[nodiscard]] bool inspectsSurface() const { return debug == shadedNormals || debug == albedoMip || debug == layers; }
     bool operator==(const Finish&) const = default;
 };

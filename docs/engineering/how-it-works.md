@@ -392,6 +392,8 @@ Guide: [Add depth of field and motion blur](../game-optics.md).
 
 **How a pixel gathers.** Each pixel checks its own surface and 8 neighbours for a nearer blurred surface. If the radius and the half streak are both below half a pixel, the colour passes through unchanged. Otherwise 16 taps cover the lens and the shutter together. A nearer tap contributes when its own blur reaches the pixel. A farther tap contributes only as far as the surface at the pixel is blurred. Rejected taps return their weight to the centre. This limits background colour leaking onto a sharp foreground.
 
+**From a lens to pixels.** `camera::State::blur` in [camera-rig.hpp](../../engine/render/camera-rig.hpp) turns a lens into these fields. With the picture height `H` in pixels, the focal length `f`, the stop `N`, the sensor height `h` and the focus distance `D`, all in millimetres, the radius at an endless distance is `H f² / (2 N h (D − f))` pixels. The shutter is its opening time divided by the time of the frame, so a streak lasts as long at 30 frames a second as at 240.
+
 **Jitter and samples.** Taps follow the stable pixel grid under temporal jitter. With four scene samples, each tap averages the colour and takes depth and motion from its nearest covered sample. An atmospheric sky adds at most one sky integration to a pixel that did not already need one.
 
 ## Cameras and projection
@@ -417,6 +419,18 @@ Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine
 **Cuts.** Every shot has a number from one counter for the whole program. The renderer compares it with the last one and restarts all history together. The director also looks for leaps that nobody declared. It compares the travel of the live camera with the last two paces it had, so physics at a low rate is no leap. Only travel counts, because a fast look with the mouse is no cut.
 
 **Walls.** Five rays go from the pivot to the eye and to four points around it. The shortest free part decides. The camera comes closer in the same frame, waits, then eases back. Easing in would draw the inside of the wall.
+
+**Shaking.** Blows add up to one strength that falls to zero in 0.9 seconds. Its square scales smooth noise in yaw, pitch and roll. The noise is a function of time and an axis number, so the same blow looks the same at every frame rate and in every run. It turns the view in `frame()` only.
+
+## Film shots
+
+Guide: [Film shots](../film-shots.md). Source: [camera-shots.hpp](../../engine/render/camera-shots.hpp).
+
+**Between keys.** `sample` runs one cubic curve through the keys for the eye, the target, the roll, the logarithm of the focal length, one over the stop and the point in focus. The speed at a key is the mean of the two slopes beside it, weighted by their times, and at most twice the smaller one. So a camera never swings far past a key and two equal keys stand still. The picture is a function of the time alone, which makes seeking equal to playing.
+
+**The film.** `Film` maps its clock to a shot and raises `State::jumps` when the shot changes. The director turns that into a new shot number. A frame that starts exactly on a cut belongs to the new shot.
+
+**The rail.** Its points become keys whose times are the square root of their distance. That keeps loops out of tight bends. The curve is cut into 32 pieces between two points and a table of lengths turns metres into places.
 
 ## Second views, HUD and vsync
 

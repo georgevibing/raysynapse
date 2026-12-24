@@ -65,7 +65,13 @@ You can also leave all of this out and hand the renderer a [`Perspective`](camer
 | `lens` | 30.5 mm | `.focal` in millimetres on a sensor 24 mm high. `Lens{}.fov(radians)` takes an angle |
 | `walls` | true | Comes closer when something is in the way |
 
-`lens.frame` keeps a scene whole in a narrow window. With `.frame = 16.f / 9` the view opens up on a phone held upright until the full width shows.
+`lens.stop` and `lens.shutter` add [focus and motion blur](game-optics.md). `lens.frame` keeps a scene whole in a narrow window. With `.frame = 16.f / 9` the view opens up on a phone held upright until the full width shows.
+
+### Shake the picture, and let players turn it off
+
+`cameras.shake(.3f)` is a heavy step and `cameras.shake(1)` an explosion beside the camera. It dies away within a second. `State::handheld` sways the picture all the time, like a camera on a shoulder. Both turn the view and never move it, and `cameras.shown()` leaves them out, so aiming stays steady.
+
+`cameras.comfort` has `shake`, `motionBlur` and `focusBlur`, from 1 down to 0. Put them in your settings menu. Shaking and blurred pictures make some people ill.
 
 ### Stay out of walls
 

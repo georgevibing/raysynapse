@@ -1634,7 +1634,7 @@ void finish() {
 
     for (float bad : {0.f, -1.f, nan, inf, -inf})
         rejectFinish({.focusDistance = bad});
-    for (float bad : {-.01f, 1.01f, nan, inf, -inf})
+    for (float bad : {-.01f, 8.01f, nan, inf, -inf})
         rejectFinish({.shutter = bad});
     for (float bad : {-.01f, 32.01f, nan, inf, -inf}) {
         rejectFinish({.defocus = bad});

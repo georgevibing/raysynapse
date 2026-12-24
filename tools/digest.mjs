@@ -99,9 +99,9 @@ export const MODULES = Object.freeze([
     id: 'cameras',
     title: 'Game Cameras',
     target: 'engine::render',
-    include: '#include <engine/render/camera-director.hpp> // + camera-rig.hpp',
-    summary: 'Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts and keeps out of walls.',
-    headers: ['engine/render/camera-rig.hpp', 'engine/render/camera-director.hpp'],
+    include: '#include <engine/render/camera-director.hpp> // + camera-rig.hpp, camera-shots.hpp',
+    summary: 'Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots.',
+    headers: ['engine/render/camera-rig.hpp', 'engine/render/camera-director.hpp', 'engine/render/camera-shots.hpp'],
     skipSymbols: new Set(),
   },
   {

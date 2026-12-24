@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Film shots, lenses and shaking
+
+25 December 2026 · [Film shots](film-shots.md), [focus and motion blur](game-optics.md) and [game cameras](game-cameras.md) · CPU tests
+
+**Outcome.** A game can play a cutscene from a few keys, with cuts, real lenses, focus and a shutter, and glide back to the player. Focus blur no longer depends on the size of the picture and motion blur no longer on the frame rate.
+
+| Test | Result |
+|---|---|
+| Four keys with their own lens, stop, focus and roll | The camera passes through each of them, and its speed does not jump there |
+| Three keys 10 m, 0.1 m and 10 m apart | It never moves backwards |
+| Two shots at 24, 60 and 144 frames a second | One cut on time and the same pictures. Going to a moment equals playing up to it |
+| 50 mm at f/2, sharp at 3 m, at 1080 lines | 9.5 pixels, as calculated by hand, and twice that at 2160 lines |
+| A shutter of 180 degrees at 24, 30, 60, 144 and 240 frames a second | A streak of 1/48 s each time |
+| A blow of full strength | The view turns by less than 7 degrees, ends within a second and looks the same in every run |
+
+**Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
+
 ## Follow, blend and cut cameras
 
 25 December 2026 · [Game cameras](game-cameras.md) · New games use it · CPU tests, and the starter in Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 runs the same code and was only built and tested without a picture

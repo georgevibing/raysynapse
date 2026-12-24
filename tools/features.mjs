@@ -48,6 +48,7 @@ const rows = [
   ['Draw a sky from altitude','weather','Opt-in','Q.atmosphere E.atmosphereSteps E.seaLevel','Perspective view within the shell. More integration steps cost more per pixel.'],
   ['Keep a wire visible','meshes#keep-a-wire-visible','Opt-in','','Scene::thin takes 32 bytes per vertex. Opaque fixed meshes or a rigid single-joint part. With one sample, flat strips can use split coverage. Closed rods stay opaque.'],
   ['Follow, blend and cut cameras','game-cameras','New games','','Runs on the CPU. Offer your cameras each frame and the highest priority wins. A wall check asks five rays a step.'],
+  ['Film a cutscene','film-shots','All','','Runs on the CPU. Give each shot a few keys. Focus and motion blur cost time on the graphics card.'],
   ['Animate a rig','animation-graph','Starter robot','','Keep a controller per actor. Pose work grows with active layers and joints.'],
   ['Skin on the device','skinning','Opt-in','Q.skinning','Stage the skinned program. Palette buffers and pose history consume storage.'],
   ['Render another view','game-api','Opt-in','P.setTargets','Reserve render targets and retain histories per view. Each extra camera repeats its draws.'],

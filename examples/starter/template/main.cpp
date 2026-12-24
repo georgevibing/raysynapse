@@ -128,8 +128,9 @@ class MyGame final : public host::Game {
 
     void draw(unsigned width, unsigned height) override {
         const auto light = raster::lighting(*world);
-        const auto effects = raster::frame(position, controls.motionFilter, controls.output, *pipeline);
+        auto effects = raster::frame(position, controls.motionFilter, controls.output, *pipeline);
         const auto shot = views->cameras.frame(width, height);
+        effects.finish.blur(shot.blur); // Nothing until a lens has a stop or a shutter.
         const render::ViewInput view{.camera = shot.camera, .width = width, .height = height, .time = time,
                                      .sampling = render::Sampling::temporal, .shot = shot.number};
         pipeline->resize(width, height);

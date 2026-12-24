@@ -4,13 +4,26 @@ Soften surfaces away from a focus distance and streak surfaces that move. Both e
 
 ## Turn it on
 
-Start from a scene that already draws through the pipeline. Pick a subject and measure its depth along the camera's forward axis.
+Give a [game camera](game-cameras.md) a real lens and hand its blur to the renderer. A new game already has the last line.
 
 ```cpp
-const glm::vec3 toSubject = subject - view.camera.eye;
-const float depth = glm::dot(toSubject, glm::normalize(view.camera.forward));
+follow.lens.stop = 2.8f;   // The f-number. 0 keeps everything sharp.
+follow.lens.shutter = 180; // Degrees at 24 pictures a second. 0 draws no motion blur.
 
-engine::gpu::Effects effects{};
+const engine::camera::Frame shot = cameras.frame(width, height);
+effects.finish.blur(shot.blur);
+```
+
+The subject of the camera stays sharp while the distance softens. Set `State::focus` for another point. Move an object across the view to see its streak. The blur covers the same part of the picture at 1080p and 4K, and a streak lasts 1/48 s at every frame rate. A longer lens, a smaller stop and a closer subject blur more.
+
+Neither changes the brightness. If you want them to, set `lighting.exposure = lens.photo(400).exposure()` with the ISO value of your choice.
+
+### Set the blur yourself
+
+Without a game camera fill in the four fields. Changing them keeps the temporal history.
+
+```cpp
+const float depth = glm::dot(subject - view.camera.eye, glm::normalize(view.camera.forward));
 effects.finish.focusDistance = std::max(depth, .1f);
 effects.finish.defocus = 8;
 effects.finish.shutter = .5f;
@@ -18,18 +31,16 @@ effects.finish.maxBlurPixels = 12;
 pipeline.draw(view, lighting, effects);
 ```
 
-The subject stays sharp while the distance softens. Move an object across the view to see its streak. A still camera and a still scene show no motion blur. Changing these fields keeps the temporal history.
-
 | Field | Default | Accepted values and effect |
 |---|---|---|
 | `focusDistance` | 1 | Positive and finite, view depth in metres that stays sharp |
 | `defocus` | 0 | 0 to 32, blur radius in pixels at infinite distance |
-| `shutter` | 0 | 0 to 1, fraction of the last frame's motion to blur |
+| `shutter` | 0 | 0 to 8, how many frames of motion one streak covers |
 | `maxBlurPixels` | 12 | 1 to 32, limit in pixels for the lens radius and for each half of a streak |
 
 - **Focus.** The lens radius in pixels is `defocus × |1 − focusDistance / depth|`, limited by `maxBlurPixels`. At half the focus distance it equals `defocus`, and it keeps growing closer to the camera.
 - **Resolution.** Pixel radii do not scale with resolution. Double `defocus` and `maxBlurPixels` when you double the output height.
-- **Streaks.** A streak is centred on the current position and covers `shutter` times the displacement since the previous draw. A lower frame rate gives a longer streak.
+- **Streaks.** A streak is centred on the current position and covers `shutter` times the displacement since the previous draw. For the same look at every frame rate divide the shutter time by the time of the frame, as the game camera does.
 
 See also [display finish](finish.md), [studio camera settings](optics.md) and the [offline lens reference](engineering/lens-reference.md).
 
@@ -59,8 +70,9 @@ Disable one lens effect at a time to isolate blur.
 |---|---|
 | `std::invalid_argument` before the draw | Replace the nonfinite or out-of-range value and draw again |
 | Everything is soft | Compare `focusDistance` with [depth view 3](finish.md#diagnostic-modes) and lower `defocus` |
+| A close-up blurs less than the lens promises | `shot.blur.limited` is true. The lens asked for more than 32 pixels. Raise `stop` or use a shorter lens |
 | No streak on a moving object | Check [motion view 2](finish.md#diagnostic-modes). Black means no usable motion |
-| A streak across a camera cut | Set `ViewInput::cut` on the first frame of the new shot |
+| A streak across a camera cut | Pass `shot.number` as `ViewInput::shot`, or set `ViewInput::cut` on the first frame of the new shot |
 | Grain in wide blur | Lower `defocus` or `maxBlurPixels` |
 | Wrong colours after updating | Rebuild the application and its staged shaders together |
 
