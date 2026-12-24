@@ -136,20 +136,29 @@ function(engine_stage_output target)
     engine_stage_shaders(${target} engine-output-shaders)
 endfunction()
 
-# Volumetric fog. Pair with Quality::fogTile and the photometric programs. See docs/fog.md.
-function(engine_stage_fog target)
-    # Source builds have a dedicated fog folder. Installed programs share one
-    # directory, so stage only the selected files through the normal helper.
-    if(EMSCRIPTEN AND NOT TARGET RaySynapse::engine-fog-shaders)
-        get_target_property(files engine-fog-shaders FILES)
-        get_target_property(folder engine-fog-shaders ENGINE_FOLDER)
-        add_dependencies(${target} engine-fog-shaders)
+# Programs with a folder of their own. A browser build preloads it with one short link option. Installed
+# programs share one directory, so there only the selected files go through the normal helper.
+function(_engine_stage_folder target programs)
+    if(EMSCRIPTEN AND NOT TARGET RaySynapse::${programs})
+        get_target_property(files ${programs} FILES)
+        get_target_property(folder ${programs} ENGINE_FOLDER)
+        add_dependencies(${target} ${programs})
         set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${files})
         set_property(TARGET ${target} PROPERTY CXX_SCAN_FOR_MODULES OFF)
         target_link_options(${target} PRIVATE "SHELL:--preload-file \"${folder}@/shaders\"")
     else()
-        engine_stage_shaders(${target} engine-fog-shaders)
+        engine_stage_shaders(${target} ${programs})
     endif()
+endfunction()
+
+# Volumetric fog. Pair with Quality::fogTile and the photometric programs. See docs/fog.md.
+function(engine_stage_fog target)
+    _engine_stage_folder(${target} engine-fog-shaders)
+endfunction()
+
+# Live fire and smoke. Pair with Quality::volumes and the photometric programs. See docs/volumes.md.
+function(engine_stage_volumes target)
+    _engine_stage_folder(${target} engine-volume-shaders)
 endfunction()
 
 # A panorama as the sky behind the scene. Pair with Quality::sky. See docs/sky.md.

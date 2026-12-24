@@ -138,6 +138,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
+- `unsigned volumes = 0` — Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells that each may have, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
+- `unsigned volumeCells = 1u << 19`
+- `VolumeTechnique volumeTechnique = VolumeTechnique::full` — VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the device has room for more.
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
@@ -282,6 +285,8 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `OutputState output() const` — What the window presents now.
 - `std::optional<ExposureReading> exposure() const` — The newest exposure the GPU has finished for the window or a render target. Never waits. Empty before the first result.
 - `std::optional<ExposureReading> exposure(unsigned target) const`
+- `void setVolumes(std::span<const Volume> volumes, double seconds)` — Live fire and smoke. Call once a frame before drawing, after setLights, with every volume there is. The gas moves on by `seconds`: zero holds it still and 1/60 takes one step. Throws std::invalid_argument before anything changes when a volume is not usable. Needs Quality::volumes.
+- `VolumeState volumeState() const` — What the last view drew, with which technique and why.
 - `void setHud(const Hud& hud)` — Copy a HUD composited after the display resolve on every later draw.
 - `void setMaterialMaps(std::span<const MaterialMap> maps)` — Between frames only, outside policy callbacks, on the render thread. The host can release source data after the call.
 - `MaterialMapVersion cacheMaterialMaps(std::span<const MaterialMap> maps)` — A fresh nonempty replacement. A stale, foreign or unsubmitted version returns false without changing state.

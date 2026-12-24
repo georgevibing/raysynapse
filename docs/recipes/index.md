@@ -21,6 +21,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 
 ## Lighting, materials and shaders
 - [add-and-move-light](add-and-move-light.md) — Submit and animate clustered point lights and spotlights.
+- [campfire](campfire.md) — Burn a live fire with smoke, sparks and a lamp that flickers with it.
 - [day-and-night](day-and-night.md) — Cycle sun direction, sky and radiance with continuous temporal history.
 - [custom-surface-shader](custom-surface-shader.md) — Write a Slang surface shader and bind it via `Quality::shaders`.
 - [change-material-runtime](change-material-runtime.md) — Edit PBR factors and swap textures at run time with `retexture`.

@@ -291,6 +291,7 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     activeRaster = {quality.sceneSamples, quality.shadowResolution};
     spareRaster = quality.alternateRaster;
     shadowScene = &scene;
+    volumePlan.reserve(quality.volumes, quality.volumeCells, quality.volumeTechnique == VolumeTechnique::reduced);
     reversedDepth = quality.reversedDepth;
     layerInspection = quality.layerInspection;
     shaderCount = quality.shaders.size();
@@ -765,6 +766,15 @@ void Pipeline::setLights(std::span<const render::lights::Light> lights, render::
         view->history.lightsChanged = true;
 }
 
+void Pipeline::setVolumes(std::span<const Volume> volumes, double seconds) {
+    preparedOptions.call(detail::Option::Pipeline_setVolumes);
+    volumePlan.set(volumes, seconds, sources.size());
+}
+
+VolumeState Pipeline::volumeState() const {
+    return volumePlan.state(volumeLayer, volumeStorage);
+}
+
 void Pipeline::setBodyShade(std::span<const render::shade::Capsule> capsules, const render::shade::Options& options) {
     if (!photometric)
         throw std::logic_error("Body shade requires the photometric pipeline");
@@ -1072,6 +1082,11 @@ void validateQuality(const Quality& quality) {
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);
     if (quality.fogTile && (!quality.photometric || quality.tracing != Tracing::raster))
         throw std::invalid_argument("Quality::fogTile requires Quality::photometric and Tracing::raster");
+    detail::validateVolumeGrid(quality.volumes, quality.volumeCells);
+    if (quality.volumes && (!quality.photometric || quality.tracing != Tracing::raster))
+        throw std::invalid_argument("Quality::volumes requires Quality::photometric and Tracing::raster");
+    if (quality.volumes && quality.volumeTechnique != VolumeTechnique::full && quality.volumeTechnique != VolumeTechnique::reduced)
+        throw std::invalid_argument("Quality::volumeTechnique must be full or reduced. Set Quality::volumes to zero for none");
     if (!quality.reflectionPlanes.empty() && !quality.screenReflections)
         throw std::invalid_argument("Quality::reflectionPlanes needs Quality::screenReflections");
     for (const auto& p : quality.reflectionPlanes)

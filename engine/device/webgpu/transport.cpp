@@ -10,6 +10,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "volumes.hpp"
 #include "sky.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
@@ -271,6 +272,8 @@ struct Pipeline::Impl final : MapScene {
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
     // binding 12: the pass's volume, or fogOff without the pass.
     webgpu::FogPass fog;
+    webgpu::VolumePass volumes; // Quality::volumes.
+    detail::VolumeFrame smoke;  // What it does for the view being recorded.
     webgpu::SkyPass sky; // Quality::sky.
     wgpu::Buffer fogOff;
     // Surface pass and scene draw share instances but use different frame constants.
@@ -627,7 +630,7 @@ struct Pipeline::Impl final : MapScene {
                 occlusion.create(gpu, part("horizon" + four), part("filter" + four), traced, rays, quality.sceneSamples);
             }
             hasEnvironment = quality.environment != nullptr;
-            if (quality.environment && quality.fogTile)
+            if (quality.environment && (quality.fogTile || quality.volumes))
                 fogSky = detail::environmentMean(*quality.environment);
             std::vector<uint16_t> stacked;
             const auto atlas = detail::environmentUpload(quality, stacked);
@@ -659,6 +662,9 @@ struct Pipeline::Impl final : MapScene {
                             shader(cfg.shaderDirectory, "fog-sky-ps")},
                            sceneLayout, quality.shadowPages != 0, quality.sceneSamples, quality.fogTile,
                            quality.fogSlices);
+            if (quality.volumes)
+                volumes.create(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, quality.shadowPages != 0,
+                               quality.sceneSamples, quality.volumes);
             if (quality.sky)
                 sky.create(gpu, shader(cfg.shaderDirectory, "sky-vs"), shader(cfg.shaderDirectory, "sky-ps"), sceneLayout,
                            quality.sceneSamples, *quality.sky);
@@ -2032,6 +2038,31 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             if (i == images.write || !thin.features.empty()) // The foreground composite binds the other group.
                 queue.WriteBuffer(images.frames[i], 0, &uniforms, sizeof(uniforms));
         auto encoder = gpu.CreateCommandEncoder();
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        webgpu::VolumePass::Inputs gas;
+        smoke.jobs.clear();
+        if (packet.volumes && !packet.volumes->empty()) {
+            // The gas moves on in any case. It draws unless the view shows something else than light.
+            const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            packet.volumes->frame(smoke,
+                                  detail::volumeScene(uniforms, packet.camera, {packet.temporal.width, packet.temporal.height}, camera.samples,
+                                                      exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)),
+                                                      fogged, shown, packet.volumes->reduced()),
+                                  packet.lamps);
+            if (!volumes.reserve(queue, smoke, *packet.volumes)) {
+                smoke.jobs.clear();
+                packet.volumes->shrink("The browser has no graphics memory left for more cells");
+            }
+        }
+        if (!smoke.jobs.empty()) {
+            gas = {.frame = frame, .lights = localData, .pageTable = pageTable, .sunMap = sun.normals.view, .pageCompare = pageCompare};
+            if (pageTable) {
+                const wgpu::TextureViewDescriptor array{.dimension = wgpu::TextureViewDimension::e2DArray};
+                gas.pageAtlas = pageDepth.texture.CreateView(&array);
+            }
+            volumes.step(queue, encoder, smoke, gas);
+        }
         unsigned fieldRead = field.read;
         if (field.program.enabled()) {
             const auto postFrame =
@@ -2094,8 +2125,6 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
              },
              {0, 0, 0, 0});
         // After the sun map, which the fog samples, and before the scene that reads the volume.
-        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
-                            effects.finish.debug != Finish::layers;
         if (fog.ready()) {
             webgpu::FogPass::Inputs in{.frame = frame, .lights = localData, .pageTable = pageTable,
                                        .normals = sun.normals.view};
@@ -2113,6 +2142,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                            {packet.temporal.width, packet.temporal.height}, in))
                 bindScene(); // The volume grew.
         }
+        volumes.shine(encoder, smoke, gas);
         const bool pictured = sky.ready() && !packet.camera.orthographic() &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         // Recreate groups only when a fog buffer, a scene buffer or an AO field changes.
@@ -2319,8 +2349,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         };
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
         auto* const transparentStats = stats ? &stats->transparent : nullptr;
-        const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
-            if (packet.transparent.empty())
+        const auto blendedSurfaces = [&](const wgpu::RenderPassEncoder& cmds, std::span<const unsigned> some) {
+            if (some.empty())
                 return;
             const auto blendedDraws = [&](std::span<const unsigned> ids) {
                 detail::splitShaders(ids, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
@@ -2336,16 +2366,18 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 });
             };
             if (camera.emitters && !inspect)
-                detail::splitEmitters(std::span<const unsigned>(packet.transparent),
-                                      std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
+                detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
                                           if (emitter)
                                               draw(cmds, ids, *camera.emitters, nullptr, transparentStats);
                                           else
                                               blendedDraws(ids);
                                       });
             else
-                blendedDraws(packet.transparent);
-            if (alternate)
+                blendedDraws(some);
+        };
+        const auto transparentDraws = [&](const wgpu::RenderPassEncoder& cmds) {
+            blendedSurfaces(cmds, packet.transparent);
+            if (alternate && !packet.transparent.empty())
                 draw(cmds, packet.transparent, *alternate, nullptr, stats ? &stats->transparent : nullptr);
         };
         lastPoints = atPoints;
@@ -2378,7 +2410,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
         }
-        const bool split = needColour || blurs;
+        const bool smoky = smoke.any();
+        const bool split = needColour || blurs || smoky;
         pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
@@ -2454,41 +2487,85 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                            });
             heldSkin.clear();
         }
+        webgpu::VolumePass::Scene behind;
+        std::size_t gasDrawn = 0;
+        if (smoky) {
+            behind = {images.hdr.view, images.depth.view, fogged ? fog.volumeBuffer() : wgpu::Buffer{},
+                      {packet.temporal.width, packet.temporal.height}};
+            volumes.open(smoke, behind);
+            if (needColour && !held.empty()) {
+                // Fire behind glass must be in the picture that the glass bends.
+                float nearest = std::numeric_limits<float>::max();
+                for (const auto id : held)
+                    nearest = std::min(nearest, detail::drawDistance(scene, packet.instances, packet.camera, id));
+                while (gasDrawn < smoke.jobs.size() && smoke.jobs[gasDrawn].distance > nearest)
+                    ++gasDrawn;
+                volumes.draw(encoder, smoke, 0, gasDrawn, gas, behind);
+            }
+        }
         if (needColour)
             images.colour->encode(encoder, reflections ? pairState : copyState, mipState,
                                   reflections ? images.history[images.write].view : wgpu::TextureView{});
-        if (needColour || (blurs && !packet.transparent.empty())) {
+        if (needColour || smoky || (blurs && !packet.transparent.empty())) {
             // Transmissive surfaces see the copied opaque scene. Then blended surfaces draw over them.
-            std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
-            const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
-                                                                     .depthLoadOp = wgpu::LoadOp::Load,
-                                                                     // Ambient occlusion reads it after this pass.
-                                                                     .depthStoreOp = occluding ? wgpu::StoreOp::Store
-                                                                                               : wgpu::StoreOp::Discard,
-                                                                     .depthClearValue = 0}; // Unused, but must be finite.
-            const wgpu::RenderPassDescriptor desc{.label = needColour ? "Transmissive and transparent" : "Transparent",
-                                                  .colorAttachmentCount = colors.size(),
-                                                  .colorAttachments = colors.data(),
-                                                  .depthStencilAttachment = &depthTarget};
-            auto cmds = encoder.BeginRenderPass(&desc);
-            if (packet.temporal.scale != TemporalScale::off)
-                cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
-            cmds.SetBindGroup(0, shading);
+            auto bindings = shading;
+            wgpu::RenderPassEncoder cmds;
+            const auto resume = [&] {
+                if (cmds)
+                    return;
+                std::array colors{attachment(images.hdr.view, true), attachment(images.motion.view, true)};
+                const wgpu::RenderPassDepthStencilAttachment depthTarget{.view = images.depth.view,
+                                                                         .depthLoadOp = wgpu::LoadOp::Load,
+                                                                         // Smoke and ambient occlusion read it after this pass.
+                                                                         .depthStoreOp = occluding || smoky ? wgpu::StoreOp::Store
+                                                                                                            : wgpu::StoreOp::Discard,
+                                                                         .depthClearValue = 0}; // Unused, but must be finite.
+                const wgpu::RenderPassDescriptor desc{.label = needColour ? "Transmissive and transparent" : "Transparent",
+                                                      .colorAttachmentCount = colors.size(),
+                                                      .colorAttachments = colors.data(),
+                                                      .depthStencilAttachment = &depthTarget};
+                cmds = encoder.BeginRenderPass(&desc);
+                if (packet.temporal.scale != TemporalScale::off)
+                    cmds.SetViewport(0, 0, float(packet.temporal.width), float(packet.temporal.height), 0, 1);
+                cmds.SetBindGroup(0, bindings);
+            };
+            const auto pause = [&] {
+                if (cmds)
+                    cmds.End();
+                cmds = nullptr;
+            };
             if (needColour) {
                 // The copy is a scene input. Keep the same AO read field as the opaque pass.
                 const auto& copy = images.colour->image.view;
-                cmds.SetBindGroup(0, reflections
+                bindings = reflections
                     ? cachedGroup(images.colour->travel[images.write][readIndex], copy, images.history[images.write].view)
-                    : cachedGroup(images.colour->samples[readIndex], copy, {}));
+                    : cachedGroup(images.colour->samples[readIndex], copy, {});
+                resume();
                 const auto index = size_t(lobeProgram);
                 draw(cmds, held, inspect ? hosts[index].layers.value() : camera.surfaces[index].opaque, nullptr,
                      opaqueStats, true);
                 held.clear();
-                if (reflections && !packet.transparent.empty())
-                    cmds.SetBindGroup(0, cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected));
+                if (reflections && !packet.transparent.empty()) {
+                    bindings = cachedGroup(reflection.samples[1][readIndex], copy, reflection.reflected);
+                    cmds.SetBindGroup(0, bindings);
+                }
             }
-            transparentDraws(cmds);
-            cmds.End();
+            if (smoky) {
+                detail::interleave(packet.transparent, smoke, gasDrawn,
+                                   [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); },
+                                   [&](std::span<const unsigned> some) {
+                                       resume();
+                                       blendedSurfaces(cmds, some);
+                                   },
+                                   [&](std::size_t from, std::size_t to) {
+                                       pause();
+                                       volumes.draw(encoder, smoke, from, to, gas, behind);
+                                   });
+            } else {
+                resume();
+                transparentDraws(cmds);
+            }
+            pause();
         }
         if (occluding) {
             auto lens = detail::occlusionFrame(uniforms.vp, glm::vec3(uniforms.eyeTime),
@@ -2723,6 +2800,9 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activePoints = impl_->lastPoints;
     activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->lastPointBytes;
+    if (!impl_->smoke.jobs.empty())
+        volumeLayer = impl_->smoke.layerScale;
+    volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
     return true;
 }
 } // namespace engine::gpu

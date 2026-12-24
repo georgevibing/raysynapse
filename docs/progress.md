@@ -2,6 +2,50 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Live fire and smoke on the stock pipeline
+
+24 December 2026 · `Quality::volumes`, off by default · D3D12 and Chromium WebGPU on an RTX 4090
+
+**Outcome.** A stock game can burn up to sixteen fires with one call a frame. [The guide](volumes.md) has the lines and [Fires](../examples/fires/README.md) three places that use nothing else. One fire that fills the view adds 1.1 ms on D3D12 and 0.7 ms in the browser. Five barrels in a yard add as much together.
+
+**Before it.** The only live fire was [The Last Coal](../examples/last-coal/README.md), with a renderer of its own. A stock game had cards with a picture loop.
+
+**What was compared.** [NVIDIA Flow](https://nvidia-omniverse.github.io/PhysX/flow/index.html) and Unreal's [Niagara Fluids](https://dev.epicgames.com/documentation/unreal-engine/niagara-fluids-reference-in-unreal-engine) and [heterogeneous volumes](https://dev.epicgames.com/documentation/unreal-engine/heterogeneous-volumes-in-unreal-engine) gave the usual choices: steps of about three quarters of a cell, light on the smoke at a lower resolution, sources and colliders as shapes. The join by nearest depth follows [High-Speed, Off-Screen Particles](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-23-high-speed-screen-particles) and [Opacity Mapping](https://developer.download.nvidia.com/assets/gamedev/files/sdk/11/OpacityMappingSDKWhitePaper.pdf). The reference to match was The Last Coal itself, in motion, with the same logs, seed, camera and frames.
+
+**The picture beside it.** The flames have the same shapes and the same speed. The Last Coal shows a little more contrast inside a flame. It grades each colour channel by itself, which turns bright orange yellow. The stock output keeps the hue, so the yellow has to come from `FlameLook`. The default colours were set beside its frames, in three rounds.
+
+**Cost.** Time on the graphics card at 1920 × 1080 on High, 241 frames a run, median / 95%. The views took turns twice and both runs are given. [cost.mjs](../examples/fires/cost.mjs) repeats it.
+
+| View | D3D12 | WebGPU |
+|---|---:|---:|
+| Logs, no fire reserved | 0.85 / 1.04, 0.85 / 0.91 ms | 1.73 / 2.29, 1.74 / 2.22 ms |
+| Logs, one fire of 524,288 cells | 1.96 / 2.15, 1.97 / 3.42 ms | 2.41 / 3.05, 2.45 / 2.67 ms |
+| Logs, reduced | 1.04 / 1.06, 1.05 / 1.10 ms | – |
+| Logs, two million cells | 2.79 / 2.95, 2.80 / 3.01 ms | – |
+| Yard, no fire reserved | 1.29 / 1.30, 1.30 / 1.55 ms | 2.38 / 2.92, 2.34 / 2.78 ms |
+| Yard, five fires of 524,288 cells | 2.42 / 2.62, 2.43 / 2.66 ms | 3.18 / 3.84, 3.22 / 3.91 ms |
+| Yard, five reduced | 1.54 / 1.75, 1.55 / 1.65 ms | 2.41 / 2.68, 2.13 / 2.65 ms |
+| Yard, five of two million cells | 5.33 / 5.65, 5.34 / 5.91 ms | – |
+| Yard from 18 m above, off, then five fires | 1.81 / 2.02, then 2.70 / 2.94 ms | – |
+| Tyres, off, then one wide volume | 1.29 / 1.50, then 1.73 / 2.24 ms | – |
+
+The D3D12 rows hold the whole frame. The WebGPU rows run from the start of the first pass to the end of the last. The two columns do not compare. The Last Coal adds 2.5 ms on D3D12 and 3.7 ms in Chromium at 1672 × 941 with four samples, at 95%. With no fire reserved nothing is allocated, compiled or drawn.
+
+**Checks.**
+
+- `engine-volume-tests` covers the plan on the processor: cells, every refused field, one step a frame at 60, 60 a second at 144, four at most after a hitch, moved boxes, pattern edits, a list that changes order, fewer steps far away, rays and depth with four kinds of projection, the rectangles, lamps, the two fallbacks and the order among blended surfaces. Three faults put in on purpose were caught.
+- `check.mjs` plays 17 views on both backends with the debug layer on: near, cut, reduced, off, wind with a ball through the flame, fog, blended panes, bent glass, four samples, two views of one fire, a mistake, a pause and an empty list. The last frames of both backends differ by a mean of at most 0.05 of 255, and 0.23 in the close view.
+- `kit-check --options` pairs a fire with fog, ambient occlusion, reflections, supplied panels, cascades, terrain, glass and scene bounce.
+- The light of a lamp in air moved into a file that fog and fire share. The 294 pictures of `kit-check --fog` were compared with the version before it. 289 are the same to the bit and five with a lamp differ by a mean of 0.002. One parked check, `target`, is above its record in both versions, at 14.66 codes against 14.06.
+
+**Tried and dropped.** Lamps that took the colour of the flame lit a grey floor yellow-green, because the picture of a thick flame is more yellow than its light. They take its brightness alone. Level bands in the smoke stacked up as rings in still air. They lean and cross now. A wide box with the size taken from it made short clumps of flame, so `scale` can be given.
+
+**Limits that stay.** The [guide](volumes.md#limits) lists them. On a floor of middling roughness the four rays of [screen reflections](reflections.md) show grain near a flame. That belongs to small bright lights in reflections and was there before.
+
+**Open.** Chromium lost the graphics device once in seven runs of the bent glass view, at its first frame. The computer was shared with other work. Six runs passed, three of them right after it. No cause was found.
+
+**Not checked.** Apple, AMD and Intel GPUs, HDR displays, and a device that really runs out of graphics memory. The fallback for that was only tested on the plan.
+
 ## Turn, sweep and light up the HUD
 
 24 December 2026 · `HudStyle` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540

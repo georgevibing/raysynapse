@@ -10,6 +10,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Fog is off** because beams broaden during a pan. In `raster.hpp` change the `0` before `.01f` in the High row of `levels` to `8`. Use `16` for cheaper, wider cells. The `.01f` is extinction per metre. The starter stages `engine_stage_fog(game)`. In your loop set `q.fogTile = 8;` before creating the Pipeline and `fx.fog.extinction = .01f;` each frame. Zero extinction removes the fog. Restore a zero tile on every tier to release the reservation on rebuild.
 
+### [Fire and smoke](volumes.md)
+
+**Fire is off** until you reserve room for it, because each fire takes graphics memory. In `CMakeLists.txt` add `engine_stage_volumes(game)` after `engine_stage_fog(game)`. In `prepared()` of `raster.hpp` add `q.volumes = 4;` for up to four fires at once. In your loop set the same field before creating the Pipeline. Then call `pipeline->setVolumes` once a frame, after `setLights` and before `draw`. An empty list puts every fire out at once. Remove the field to give the memory back.
+
 ### [Ambient occlusion](ambient-occlusion.md)
 
 **Ambient occlusion is off** to keep the frame short on small machines. In `raster.hpp` change the empty `{}` in the High row to `{.enabled = true, .quality = engine::gpu::OcclusionQuality::high}`. Add `engine_stage_ambient_occlusion(game)` to CMakeLists.txt. Append `OCCLUSION` inside all three `engine_stage_material(...)` calls, keeping `VERTEX` on wobble. In your loop set `q.ambientOcclusion = true;` and `fx.ambientOcclusion = {.enabled = true, .quality = engine::gpu::OcclusionQuality::high};`. Clear the enabled flag to stop. Remove the reservation on every tier to reclaim memory.

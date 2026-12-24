@@ -4,7 +4,7 @@ A small wood fire burns in a 3D grid. Fuel, heat, soot and glowing gas rise and 
 
 ## Use it
 
-**Experimental example.** Start with [grid transport](flow.md) for a content-independent solver. Here [The Last Coal](../examples/last-coal/README.md) supplies its own [combustion shader](../examples/last-coal/combustion.slang), [volume shader](../examples/last-coal/pyro-render.slang) and [uniform block](../examples/last-coal/fire.hpp). The host chooses the three fuel shapes, controls and optical response. [Scattering and refraction](medium.md) take ordinary radiance and index gradients, so another application can provide its own sources, grids and shaders.
+**Experimental example.** For fire in a game use [live fire and smoke](volumes.md), which burns in the stock pipeline with one call. Start with [grid transport](flow.md) for a content-independent solver of your own. Here [The Last Coal](../examples/last-coal/README.md) supplies its own [combustion shader](../examples/last-coal/combustion.slang), [volume shader](../examples/last-coal/pyro-render.slang) and [uniform block](../examples/last-coal/fire.hpp). The host chooses the three fuel shapes, controls and optical response. [Scattering and refraction](medium.md) take ordinary radiance and index gradients, so another application can provide its own sources, grids and shaders.
 
 ### Try it
 

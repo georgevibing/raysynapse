@@ -97,6 +97,7 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `host` — `Game`, `Input`, `World`, `Model`, `FreeFlight`, `OutputSwitch`, `Overlay`, `StateWriter`, `raster::*`, `Moves`
 - `stage` — `Stage::load`, `spawn`, `move`, `tint`, `glow`, `opacity`, `retexture`, `play`, `update`, `sync`, `unload`, `Budget`
 - `pipeline` — `Pipeline`, `Quality`, `Effects`, `Finish`, `setSunCascades`, `Exposure`, `Output`, `setOutput`, `setLights`, `setTargets`
+- `volumes` — `Volume`, `VolumeSource`, `VolumeSolid`, `VolumeMover`, `FlameLook`, `SmokeLook`, `VolumeSparks`, `VolumeState` for `setVolumes`
 - `device` — `Device`, `Config`, `Lighting`, `TextureStats`, `prepareSceneTextures`, `Hud`, `RenderTarget`, `FrameStats`
 - `render` — `Perspective`, `Ray`, `Scene`, `Material`, `ViewInput`, `Format`, `CompressionSupport`, `MeshBuilder`, `raycast`
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
@@ -107,7 +108,7 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
 - Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`
-- Lighting & materials: `add-and-move-light`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `hair`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
+- Lighting & materials: `add-and-move-light`, `campfire`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `hair`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
 - HUD, input & cameras: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->

@@ -127,6 +127,14 @@ export const TARGETS = Object.freeze({
     native: {make: "hills", exe: "out/hills/player/hills.exe"},
     web: {make: "hills-web", player: "out/hills-web/player", server: "site"},
   },
+  fires: {
+    title: "Fires",
+    summary: "Burning logs, five barrels and tyre smoke on the stock pipeline, with wind, lamps and a second quality",
+    aliases: ["volumes", "smoke"],
+    guide: "examples/fires/README.md",
+    native: {make: "fires", exe: "out/fires/player/fires.exe"},
+    web: {make: "fires-web", player: "out/fires-web/player", server: "site"},
+  },
   relay: {
     title: "Relay",
     summary: "Brass telegraph keys modelled and animated in Blender, with blended calls and live replacement",

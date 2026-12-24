@@ -27,9 +27,9 @@ inline void requireTemporal(const gpu::Pipeline& pipeline, const render::ViewInp
 }
 #endif
 enum Feature : unsigned {
-    fog, occlusionField, reflections, indirect, cascades, terrain, lobes, diffuse, cloth, brush, host, vertex, pose, count
+    fog, occlusionField, reflections, indirect, cascades, terrain, lobes, fire, diffuse, cloth, brush, host, vertex, pose, count
 };
-inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes",
+inline constexpr std::array names{"fog", "occlusion", "reflections", "indirect", "cascades", "terrain", "lobes", "volumes",
                                   "diffuse", "cloth", "brush", "host", "vertex", "skin"};
 struct Pair {
     unsigned first, second;
@@ -61,6 +61,8 @@ struct Check {
 #endif
         q.indirectSurfaces = pair.has(indirect);
         q.diffuseGrid = pair.has(diffuse);
+        q.volumes = pair.has(fire) ? 1u : 0u;
+        q.volumeCells = 1u << 15;
         q.lobes = pair.has(lobes) || pair.has(cloth) || pair.has(brush);
         if (pair.has(cascades)) {
             q.sunCascades = 3;
@@ -328,7 +330,14 @@ struct Check {
             fx.diffuseLight = pair.mode;
             fx.indirect = 1;
         }
+        // A flame between the crease and the camera, half a second old in the last frame.
+        const gpu::VolumeSource burner{.a = {-.65f, .15f, -1.5f}, .b = {-.35f, .15f, -1.5f}, .radius = .12f};
+        const unsigned lit = 0;
+        const gpu::Volume burning{.lower = {-.9f, 0, -1.9f}, .upper = {-.1f, 1.2f, -1.1f}, .sources = std::span(&burner, 1),
+                                  .lamps = std::span(&lit, 1), .lampScale = 12};
         for (unsigned k = 0; k < 8; ++k) {
+            if (q.volumes)
+                pipeline->setVolumes(std::span(&burning, pair.off == fire ? 0 : 1), 1. / 15);
             if (views)
                 selectViews(pair, q, k);
             if (q.alternateRaster) {
@@ -379,6 +388,9 @@ struct Check {
             pipeline->draw(view, {}, fx);
             if (views)
                 requireViews(pair, view);
+            if (const auto state = pipeline->volumeState(); q.volumes && (state.technique != gpu::VolumeTechnique::full ||
+                                                                         state.drawn != (pair.off == fire ? 0 : 1)))
+                throw std::runtime_error("The fire of " + pair.name + " did not draw");
 #ifdef KIT_CHECK_TEMPORAL_EFFECTS
             if (q.temporalScale != gpu::TemporalScale::off)
                 requireTemporal(*pipeline, view, pair.name, k == 0);

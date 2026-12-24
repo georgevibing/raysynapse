@@ -54,6 +54,15 @@ export const MODULES = Object.freeze([
     skipSymbols: new Set(['lightView']),
   },
   {
+    id: 'volumes',
+    title: 'Live Fire and Smoke',
+    target: 'engine::device',
+    include: '#include <engine/device/pipeline.hpp>',
+    summary: 'Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState.',
+    headers: ['engine/device/volume.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
     id: 'device',
     title: 'Forward Device, HUD and Frame Stats',
     target: 'engine::device',

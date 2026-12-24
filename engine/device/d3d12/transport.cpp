@@ -12,6 +12,7 @@
 #include "overlay.hpp"
 #include "output.hpp"
 #include "fog.hpp"
+#include "volumes.hpp"
 #include "sky.hpp"
 #include "reflections.hpp"
 #include "targets.hpp"
@@ -882,6 +883,8 @@ struct Pipeline::Impl {
     // Quality::fogTile: volumetric fog. Every photometric program without atmosphere reads fogOff
     // when the pass is absent or the medium is empty.
     d3d12::FogPass fog;
+    d3d12::VolumePass volumes; // Quality::volumes.
+    detail::VolumeFrame smoke; // What it does for the view being recorded.
     d3d12::SkyPass sky; // Quality::sky.
     d3d12::Resource fogOff;
     // A view owns its result across frames. Each camera program samples the same descriptor.
@@ -1054,7 +1057,7 @@ struct Pipeline::Impl {
         if (quality.photometric) {
             hasEnvironment = quality.environment != nullptr;
             const auto* env = quality.environment;
-            if (env && quality.fogTile)
+            if (env && (quality.fogTile || quality.volumes))
                 fogSky = detail::environmentMean(*env);
             std::vector<uint16_t> stacked;
             const auto atlas = detail::environmentUpload(quality, stacked);
@@ -1079,7 +1082,7 @@ struct Pipeline::Impl {
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       quality.diffuseGrid || quality.ambientOcclusion
+                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes
                                            ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                            : D3D12_RESOURCE_FLAG_NONE);
             pointsBegin = lightBytes;
@@ -1136,6 +1139,10 @@ struct Pipeline::Impl {
         }
         if (quality.ambientOcclusion) {
             occlusion.create(context, config.shaderDirectory, quality.sceneSamples, quality.diffuseGrid);
+            readableDepth = true;
+        }
+        if (quality.volumes) {
+            volumes.create(context, config.shaderDirectory, quality.shadowPages != 0, quality.sceneSamples, quality.volumes);
             readableDepth = true;
         }
         clearHint = config.offscreenClear;
@@ -2172,6 +2179,37 @@ struct Pipeline::Impl {
             }
             transition(list, *localData.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
         }
+        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
+                            effects.finish.debug != Finish::layers;
+        VolumePass::Inputs gas;
+        smoke.jobs.clear();
+        if (packet.volumes && !packet.volumes->empty()) {
+            // The gas moves on in any case. It draws unless the view shows something else than light.
+            const bool shown = effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
+            packet.volumes->frame(smoke,
+                                  detail::volumeScene(frame, packet.camera, {packet.temporal.width, packet.temporal.height}, samples,
+                                                      exposed.ambient + (hasEnvironment ? fogSky * effects.environmentScale : glm::vec3(0)),
+                                                      fogged, shown, packet.volumes->reduced()),
+                                  packet.lamps);
+            if (!volumes.reserve(context, smoke)) {
+                smoke.jobs.clear();
+                packet.volumes->shrink("The graphics card has no memory left for more cells");
+            }
+        }
+        if (!smoke.jobs.empty()) {
+            gas.frame = slot.upload->GetGPUVirtualAddress();
+            gas.lights = localData.Get();
+            gas.sunMap = surface(*raster, NORMALS, offscreen).Get();
+            if (shadowDepth) {
+                gas.pageTable = localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES;
+                gas.pageAtlas = shadowDepth.Get();
+                gas.pages = shadowDepth->GetDesc().DepthOrArraySize;
+            }
+            gas.owner = &slot;
+            gas.view = outputSlot;
+            gas.flight = UINT(offscreen ? offscreen->cursor : cursor);
+            volumes.step(context, list, smoke, *packet.volumes, gas);
+        }
         bool deformed = packet.bend.count != 0;
         if (skinning.count || deformed) {
             (void)skin.bindPose();
@@ -2399,8 +2437,6 @@ struct Pipeline::Impl {
             finish(NORMALS);
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
         }
-        const bool fogged = fog.ready() && effects.fog.enabled() && effects.measurement != Measurement::illuminance &&
-                            effects.finish.debug != Finish::layers;
         if (fog.ready() && !fogged)
             fog.disable(outputSlot);
         D3D12_GPU_VIRTUAL_ADDRESS volume = 0;
@@ -2409,6 +2445,38 @@ struct Pipeline::Impl {
                                         {packet.temporal.width, packet.temporal.height}, offscreen)
                             : fogOff->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+        }
+        bool reflectReady = false; // The reflections of this view are there to read.
+        // Everything the scene programs read, after a pass with its own descriptors and signature.
+        const auto rebind = [&] {
+            list.SetDescriptorHeaps(1, heaps);
+            list.SetGraphicsRootSignature(states.mesh.Get());
+            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
+            list.SetGraphicsRootConstantBufferView(FRAME, base);
+            list.SetGraphicsRootShaderResourceView(INSTANCES, resolveBase + sizeof(frame));
+            list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
+            list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
+            list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
+            if (states.occlusionField)
+                list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
+            if (colour)
+                list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
+            if (states.reflectTable) {
+                list.SetGraphicsRootDescriptorTable(states.reflectTable, active.gpu(reflectReady ? reflectBase : RESERVED));
+                list.SetGraphicsRootDescriptorTable(states.reflectTable + 1,
+                                                    active.gpu(reflectReady && packet.mirror.moving ? reflectBase + 1 : RESERVED));
+            }
+            if (shadowDepth) {
+                list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() + render::lights::MAX_BYTES);
+                list.SetGraphicsRootDescriptorTable(DEPTH_PAGES, active.gpu(RESERVED + 1));
+            }
+            if (states.fogVolume)
+                list.SetGraphicsRootShaderResourceView(states.fogVolume, volume);
+            geometry.bind(list);
+        };
+        if (smoke.any()) {
+            volumes.shine(context, list, smoke, gas);
+            rebind();
         }
         const bool pictured = sky.ready() && !packet.camera.orthographic() &&
                               effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
@@ -2521,6 +2589,7 @@ struct Pipeline::Impl {
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
         }
+        reflectReady = reflecting;
         start(HDR, 0, glm::vec4(0), depthDrawn);
         // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
         const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
@@ -2629,6 +2698,32 @@ struct Pipeline::Impl {
             list.OMSetRenderTargets(2, &first, TRUE, &z);
             list.SetGraphicsRootConstantBufferView(FRAME, base);
         }
+        VolumePass::Scene behind;
+        const auto drawGas = [&](std::size_t begin, std::size_t end) {
+            volumes.draw(list, smoke, begin, end, gas, behind);
+            rebind();
+            const auto first = rtv(HDR);
+            const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
+            list.OMSetRenderTargets(2, &first, TRUE, &z);
+            viewport(list, packet.temporal.width, packet.temporal.height);
+        };
+        std::size_t gasDrawn = 0;
+        if (smoke.any()) {
+            behind = {surface(*raster, HDR, offscreen).Get(),
+                      offscreen ? offscreen->images[TargetView::DEPTH].Get() : raster->window.depth.Get(), rtv(HDR),
+                      fogged ? volume : 0, {packet.temporal.width, packet.temporal.height}};
+            volumes.open(context, smoke, gas, behind);
+            if (needColour && !held.empty()) {
+                // Fire behind glass must be in the picture that the glass bends.
+                float nearest = std::numeric_limits<float>::max();
+                for (const auto id : held)
+                    nearest = std::min(nearest, detail::drawDistance(scene, packet.instances, packet.camera, id));
+                while (gasDrawn < smoke.jobs.size() && smoke.jobs[gasDrawn].distance > nearest)
+                    ++gasDrawn;
+                if (gasDrawn)
+                    drawGas(0, gasDrawn);
+            }
+        }
         if (needColour) {
             // Transmissive surfaces see the opaque scene. Then blended surfaces draw over them.
             colour->record(list, *surface(*raster, HDR, offscreen).Get(), *surface(*raster, MOTION, offscreen).Get(),
@@ -2662,16 +2757,23 @@ struct Pipeline::Impl {
                 }
             });
         };
-        if (states.emitters && !inspect)
-            detail::splitEmitters(std::span<const unsigned>(packet.transparent), std::span(std::as_const(packet.instances)),
-                                  [&](auto ids, bool emitter) {
-                                      if (emitter)
-                                          draw(ids, *states.emitters, transparentStats);
-                                      else
-                                          blendedDraws(ids);
-                                  });
+        const auto blendedSurfaces = [&](std::span<const unsigned> some) {
+            if (states.emitters && !inspect)
+                detail::splitEmitters(some, std::span(std::as_const(packet.instances)), [&](auto ids, bool emitter) {
+                    if (emitter)
+                        draw(ids, *states.emitters, transparentStats);
+                    else
+                        blendedDraws(ids);
+                });
+            else
+                blendedDraws(some);
+        };
+        if (smoke.any())
+            detail::interleave(packet.transparent, smoke, gasDrawn,
+                               [&](unsigned id) { return detail::drawDistance(scene, packet.instances, packet.camera, id); },
+                               blendedSurfaces, drawGas);
         else
-            blendedDraws(packet.transparent);
+            blendedSurfaces(packet.transparent);
         if (states.alternate)
             draw(packet.transparent, *states.alternate, stats ? &stats->transparent : nullptr);
         finish(HDR);
@@ -3026,6 +3128,9 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = impl_->diffuse.active();
     activePoints = impl_->lastPoints;
     activeScatter = impl_->lastScatter;
+    if (!impl_->smoke.jobs.empty())
+        volumeLayer = impl_->smoke.layerScale;
+    volumeStorage = impl_->volumes.ready() ? impl_->volumes.bytes() : 0;
     activeDiffuseBytes = impl_->diffuse.bytes() + impl_->lastPointBytes;
     return true;
 }

@@ -77,7 +77,8 @@ const sources = [
   ["Features", "Effects", "medium", "Scattering and refraction", "docs/medium.md", "Smoke that scatters light and heat that bends it."],
   ["Features", "Effects", "flow", "Fluid grids", "docs/flow.md", "Move smoke and fire through a grid."],
   ["Features", "Effects", "fields", "Custom pixels and fields", "docs/fields.md", "Shade the camera image or run your own simulation on the GPU."],
-  ["Features", "Effects", "pyro", "Fire and smoke", "docs/pyro.md", "Combustion you can light a scene with."],
+  ["Features", "Effects", "volumes", "Fire and smoke", "docs/volumes.md", "Live flames and smoke that light your level."],
+  ["Features", "Effects", "pyro", "Fire in your own passes", "docs/pyro.md", "The solver and the shaders of The Last Coal."],
   ["Features", "Game kit", "text", "Text and fonts", "docs/text.md", "Draw text in any language."],
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
@@ -91,7 +92,7 @@ const sources = [
   ["Reference", "", "recipes", "Recipes", "docs/recipes/index.md", "Short tasks with code that compiles."],
   ["Reference", "", "errors", "Error codes", "docs/errors.md", "Every error the tools report, with its fix."],
   ["Reference", "", "dev", "Commands", "docs/dev.md", "What ./dev can do."],
-  ...["animation","assets","device","gameplay","host","lights","pipeline","render","stage","text"].map(name =>
+  ...["animation","assets","device","gameplay","host","lights","pipeline","render","stage","text","volumes"].map(name =>
     ["Reference", "API by module", "api-" + name, name[0].toUpperCase() + name.slice(1) + " API", "docs/api/" + name + ".md",
      (/^#\s+(.+)$/m.exec(readFileSync("docs/api/" + name + ".md", "utf8"))?.[1].trim() ?? name) + "."]),
   ["Reference", "How each module works", "render", "Frame and scene", "engine/render/README.md", "The render core: turn a scene and a camera into draws."],
@@ -130,6 +131,7 @@ const sources = [
   ["Examples", "World flights", "heliopause", "Heliopause", "examples/worlds/heliopause.md", "A solar gate in the dunes."],
   ["Examples", "World flights", "meridian", "Blue Meridian", "examples/worlds/meridian.md", "A fjord under an aurora."],
   ["Examples", "World flights", "flats", "Salt Flats", "examples/worlds/flats.md", "A face and a car in changing light."],
+  ["Examples", "Fire", "fires", "Fires", "examples/fires/README.md", "Logs, barrels and tyres that burn on the stock pipeline."],
   ["Examples", "Fire", "last-coal", "The Last Coal", "examples/last-coal/README.md", "An experimental fire you can blow on."],
   ["Examples", "Fire", "brazier", "Build the brazier", "examples/last-coal/construction.md", "The model and its materials."],
   ["Examples", "Fire", "fire-surfaces", "Scanned stone and bark", "examples/last-coal/surfaces/README.md", "Where the surfaces come from."],

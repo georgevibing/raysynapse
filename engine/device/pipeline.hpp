@@ -17,6 +17,7 @@
 #include "../render/renderer.hpp"
 #include "../render/transparency.hpp"
 #include "vertex-motion.hpp"
+#include "volume.hpp"
 
 namespace engine::render::atmosphere {
 struct Atlas;
@@ -287,6 +288,14 @@ struct Quality {
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
     unsigned fogSlices = 64;
+    // Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells
+    // that each may have, 4096 to 16777216. Half a million, such as 64 x 128 x 64, take 30 MB. Requires
+    // photometric raster and engine_stage_volumes. See docs/volumes.md.
+    unsigned volumes = 0;
+    unsigned volumeCells = 1u << 19;
+    // VolumeTechnique::reduced takes an eighth of the cells and draws in half the pixels, also where the
+    // device has room for more. A device without room does so by itself. See Pipeline::volumeState.
+    VolumeTechnique volumeTechnique = VolumeTechnique::full;
     // Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and
     // engine_stage_bloom. See docs/finish.md#bloom-pyramid.
     bool bloomPyramid = false;
@@ -641,6 +650,14 @@ class Pipeline final {
     [[nodiscard]] std::optional<ExposureReading> exposure() const;
     [[nodiscard]] std::optional<ExposureReading> exposure(unsigned target) const;
 
+    // Live fire and smoke. Call once a frame before drawing, after setLights, with every volume there is.
+    // The gas moves on by `seconds`: zero holds it still and 1/60 takes one step. Every view of the frame
+    // draws the same gas. The call copies what it gets. An empty list removes all of them. Throws
+    // std::invalid_argument before anything changes when a volume is not usable. Needs Quality::volumes.
+    void setVolumes(std::span<const Volume> volumes, double seconds);
+    // What the last view drew, with which technique and why. See docs/volumes.md.
+    [[nodiscard]] VolumeState volumeState() const;
+
     // Copy a HUD composited after the display resolve on every later draw.
     // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.
     void setHud(const Hud& hud);
@@ -849,6 +866,8 @@ class Pipeline final {
         bool hasLocalLights() const { return (shadeOffset ? shadeOffset : diffuseOffset ? diffuseOffset : patchOffset ? patchOffset : lightWords.size()) > 4; }
         bool reconstructSpots = false;
         bool plainSpots = false;
+        detail::VolumePlan* volumes = nullptr; // Null without Quality::volumes.
+        std::span<const render::lights::Light> lamps;
         std::vector<uint8_t> masks;
         std::vector<render::shadows::State> casters;
         std::span<const uint32_t> shadowWords;
@@ -1033,6 +1052,9 @@ class Pipeline final {
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool screenReflections = false; // Quality::screenReflections.
     ReflectionState activeReflection{};
+    detail::VolumePlan volumePlan;
+    unsigned volumeLayer = 1;       // Scene pixels across a pixel of the layer in the last view.
+    std::uint64_t volumeStorage = 0; // Bytes of the volumes and their layer.
     void applyOutput(const Output& output);
     [[nodiscard]] OutputState outputState() const;
     // Slot 0 is the window, slot 1 + i render target i.
@@ -1190,6 +1212,8 @@ class Pipeline final {
                 output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty());
             if (output.collectMirror && output.captureFront())
                 prepareMirror(output, effects.screenReflections);
+            active.output().volumes = volumePlan.capacity() ? &volumePlan : nullptr;
+            active.output().lamps = sources;
             active.output().hostCut = hostCut;
             active.output().effectCut = hostCut || (temporalScale != TemporalScale::off && packet.view.reset);
             if (photometric) {
@@ -1217,6 +1241,7 @@ class Pipeline final {
                     output.shadows[0].clear();
             }
             if (submit(packet, lighting, effects, stats)) {
+                volumePlan.recorded();
                 activeTemporal = packet.temporal;
                 activeTemporal.recovering = packet.view.recovering;
                 activeTemporal.solidFallback = solidWidths;
@@ -1267,6 +1292,7 @@ class Pipeline final {
                     }
                 }
             } else {
+                volumePlan.lost();
                 history.finer = history.steady = history.accumulated = false;
                 history.age = 0;
                 if (field.copy.tag)
@@ -1280,6 +1306,7 @@ class Pipeline final {
             active.output().field = {};
             lastBypass = field.inputs.empty();
         } catch (...) {
+            volumePlan.lost();
             active.output().field = {};
             lastDiffuse.clear();
             if (stats)

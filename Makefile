@@ -98,7 +98,7 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game crossing orbit district hills coal relay viewer viewer-capture station relay-models
+.PHONY: game crossing orbit district hills fires coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
@@ -114,6 +114,9 @@ district: ## Build the District level for D3D12: streamed blocks, a GPU-posed cr
 	$(call build,district,examples/district)
 hills: ## Build Hills for D3D12: the robot on heightfield terrain with a painted path
 	$(call build,hills,examples/hills)
+
+fires: ## Build Fires for D3D12: live fire and smoke on the stock pipeline
+	$(call build,fires,examples/fires)
 
 coal: ## Build the Windows fire example and test its CPU contracts
 	$(call build,coal-native,examples/last-coal)
@@ -137,7 +140,7 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web crossing-web orbit-web district-web hills-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web crossing-web orbit-web district-web hills-web fires-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
@@ -151,6 +154,9 @@ district-web: ## Build the District level for WebGPU
 	$(call build,district-web,examples/district,,emcmake)
 hills-web: ## Build Hills for WebGPU
 	$(call build,hills-web,examples/hills,,emcmake)
+
+fires-web: ## Build Fires for WebGPU
+	$(call build,fires-web,examples/fires,,emcmake)
 
 coal-web: ## Build the WebGPU fire example with Emscripten and Slang
 	$(call build,coal-web,examples/last-coal,,emcmake)

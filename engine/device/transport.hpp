@@ -219,6 +219,19 @@ void splitEmitters(std::span<const unsigned> ids, std::span<const Instance> inst
         first = i;
     }
 }
+// Distance of a draw along the view, as DrawQueue sorts the blended ones.
+inline float drawDistance(const render::Scene& scene, std::span<const render::Instance> instances, const render::Perspective& camera,
+                          unsigned id) {
+    const auto& draw = scene.draws.at(id);
+    return glm::dot(render::worldBounds(draw.minimum, draw.maximum, instances[id].world).center - camera.eye, camera.forward);
+}
+// What the volumes of a frame need to know of a view. After reverseDepth and configurePhotometry.
+inline VolumePlan::Scene volumeScene(const Constants& frame, const render::Perspective& camera, glm::uvec2 size, unsigned samples,
+                                     glm::vec3 ambient, bool fogged, bool shown, bool reduced) {
+    return {.vp = frame.vp, .eye = glm::vec3(frame.eyeTime), .ambient = ambient, .size = size, .gain = frame.reserved[1].x,
+            .samples = samples, .orthographic = camera.orthographic(), .fog = fogged, .shown = shown,
+            .layerScale = reduced ? 2u : 1u, .stepScale = reduced ? 1.6f : 1.f};
+}
 inline bool anyTransmissive(std::span<const unsigned> ids, const render::Scene& scene) {
     for (const auto id : ids) {
         const auto& m = scene.materials[scene.draws.at(id).material];

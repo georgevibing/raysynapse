@@ -1339,6 +1339,32 @@ if ($LASTEXITCODE){throw 'Flow test failed'}
 
 The [translation test](../../examples/last-coal/review/flow-tests.cpp) runs the translated kernels on the CPU. It checks all four components and a padded dispatch. It does not measure optical quality or device cost.
 
+## Live fire and smoke
+
+Guide: [Live fire and smoke](../volumes.md).
+
+**One plan, two backends.** [volume.hpp](../../engine/device/volume.hpp) holds everything that needs no graphics object: it checks the list, picks the cells, counts the steps, keeps a place for each fire, works out which pixels its box covers and in which order fires and blended surfaces draw. Each backend only allocates, binds and dispatches what the plan says. [volume-tests.cpp](../../engine/device/volume-tests.cpp) checks the plan without a graphics card.
+
+**The gas.** [volume-step.slang](../../engine/device/shaders/volume-step.slang) is the solver of [The Last Coal](#fire-and-smoke) with the content taken out: sources, solids, movers and the pattern of the skin come from the caller. Fields are 3D textures, so the filtering unit does the interpolation. A step carries the gas along the velocity with a clamped second-order correction, lets new gas in, burns fuel into heat, soot and glowing products, lifts and stirs, then takes the pressure off with eight sweeps. The start of the sweeps is 35% of the last pressure. Cells near the open sides lose their gas, so nothing is seen to hit the box.
+
+**Size.** The rates hold for a fire in a box 0.8 m wide. A fire of another size is solved as if it were that size, with times divided by the square root of the scale. This is Froude scaling: a fire four times as large flickers half as often. The box snaps to its own cells when it moves, and the noise is tied to the world, so gas and folds stay where they are.
+
+**Steps.** A volume takes 60 steps a second whatever the frame rate, four at most in one frame. Between steps the ray looks a little ahead along the velocity. A box under 140 pixels on screen takes half of them and one under 40 pixels or out of sight a quarter, with longer steps.
+
+**The flame.** Light comes from heat and glowing products together, where fuel has thinned out. Its colour goes from `edge` over `body` to `core`. The base burns blue where there is heat and no soot yet.
+
+**Light on the smoke.** One pass at half the cells on each axis gathers the sun, four lamps with their shadows, the surroundings and the flame. Each is dimmed by the smoke on its way in five growing steps. A second exponential stands for light that was scattered more than once. The mean direction goes into a second texture, for the brightness ahead of a light. Where that pass found no gas the ray takes long steps.
+
+**The picture.** Each ray starts and ends at its box, cut by the depth of the scene, with steps from 0.15 of a cell in a flame to 0.48 in smoke. The reduced version draws at half the pixels on each axis. Its layer keeps the near and the far depth in turns, and each sample of the scene then takes the pixels whose depth fits, as in [Opacity Mapping](https://developer.download.nvidia.com/assets/gamedev/files/sdk/11/OpacityMappingSDKWhitePaper.pdf). Fires that overlap draw farthest first into one layer. Blended surfaces between two fires split it. The start of a ray moves with a pattern that temporal accumulation averages out. A pixel that fire covers keeps less history the denser the fire is.
+
+**Hot air.** The slope of the heat along the ray moves the picture behind, by the index of real air. The join adds the difference between the moved and the plain picture, so nothing behind is drawn twice.
+
+**Lamps.** A compute pass adds up the light of the flame, each part for the nearest lamp of the list. Another writes the sum over the brightness of that lamp, before anything reads the list. The processor never waits for it. Shadow pages stay valid, because no lamp moves.
+
+**Sparks.** A buffer of 1,024 holds them. One pass moves them once a frame with the drag of their size, so ash follows the gas and embers fly out of it. They draw after the join as streaks as long as they fly in a moment, at least a pixel wide with the light of what they are.
+
+**No memory.** Both backends ask for the memory of a new volume and hear if there is none. The plan then goes down to the reduced version, and from there to nothing, and `volumeState()` keeps the reason.
+
 ## Fire and smoke
 
 Guide: [Fire and smoke in The Last Coal](../pyro.md).

@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { modes } from './indirect-modes.mjs';
 
-const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain', 'lobes'];
-const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders', 'lobes'];
+const features = ['fog', 'occlusion', 'reflections', 'indirect', 'cascades', 'terrain', 'lobes', 'volumes'];
+const settings = ['fogTile', 'ambientOcclusion', 'screenReflections', 'indirectSurfaces', 'shadowPages', 'shaders', 'lobes', 'volumes'];
 const rules = readFileSync(new URL('../../engine/device/raster-options.def', import.meta.url), 'utf8');
 const excluded = [];
 for (const [, left, right] of rules.matchAll(/^RS_CONFLICT\(Quality_(\w+), Quality_(\w+)\)$/gm)) {
@@ -34,6 +34,7 @@ const gates = {
   cascades:    [0, 0, 960, 540, 100],
   terrain:     [0, 250, 960, 540, 50000],
   lobes:       [0, 0, 600, 540, 5000],
+  volumes:     [0, 0, 960, 540, 2000],
   diffuse:     [0, 0, 960, 540, 10000],
   cloth:       [240, 150, 720, 540, 100],
   brush:       [240, 150, 720, 540, 100],
