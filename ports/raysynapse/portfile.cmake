@@ -12,7 +12,6 @@ vcpkg_check_features(OUT_FEATURE_OPTIONS options FEATURES
     editor ENGINE_BUILD_EDITOR
     material-json ENGINE_MATERIAL_JSON
     materials ENGINE_BUILD_MATERIALS
-    sound ENGINE_BUILD_SOUND
     text ENGINE_BUILD_TEXT
 )
 if(ENGINE_BUILD_DEVICE)
@@ -41,9 +40,5 @@ foreach(dir IN ITEMS include/engine/device/shaders include/engine/device/tests/i
         file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/${dir}")
     endif()
 endforeach()
-set(licenses "${src}/LICENSE")
-if(ENGINE_BUILD_SOUND)
-    list(APPEND licenses "${src}/engine/sound/third-party/LICENSE.txt")
-endif()
-vcpkg_install_copyright(FILE_LIST ${licenses})
+vcpkg_install_copyright(FILE_LIST "${src}/LICENSE")
 file(INSTALL "${CMAKE_CURRENT_LIST_DIR}/usage" DESTINATION "${CURRENT_PACKAGES_DIR}/share/${PORT}")

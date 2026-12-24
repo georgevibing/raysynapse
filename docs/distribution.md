@@ -101,7 +101,6 @@ The [module table](../engine/README.md#choose-modules) describes the APIs. Insta
 | `material-json` | `material-io`, plus materials and nlohmann/json |
 | `editor` | `editor`, plus `material-editor` and `material-io` when materials are enabled |
 | `text` | `text` using stb_truetype |
-| `sound` | `sound`, for Windows and the browser |
 | `device` | `device`, stock shader helpers and the SDK-free `upscale` adapter on Windows |
 
 ## Conan 2

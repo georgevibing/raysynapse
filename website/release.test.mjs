@@ -88,6 +88,22 @@ test("the port, the install guides and the release guide name the same tag and a
   assert.ok(rules.includes("## One version, one release") && rules.includes("docs/releases.md#maintain-a-release"));
 });
 
+test("the port of a new version offers every module", t => {
+  const modules = /MODULES = \(([^)]+)\)/.exec(read("packaging/conan/conanfile.py"))[1].match(/[a-z]+/g);
+  const {features} = JSON.parse(read("ports/raysynapse/vcpkg.json")), missing = modules.filter(name => !features[name]);
+  assert.ok(modules.includes("device") && modules.includes("sound"));
+  const guide = read("docs/distribution.md");
+  for (const name of Object.keys(features)) assert.ok(guide.includes("\n| `" + name + "` | "), "The install guide lists " + name);
+  // A published port stays as it is. The commit that prepares the next version adds what is new.
+  let published;
+  try {
+    const tree = execFileSync("git", ["rev-parse", "HEAD:ports/raysynapse"], {encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]}).trim();
+    published = JSON.parse(read("versions/r-/raysynapse.json")).versions.some(entry => entry["git-tree"] === tree);
+  } catch { return t.skip("This is not a checkout."); }
+  if (published && missing.length) return t.diagnostic("The next version adds: " + missing.join(", "));
+  assert.deepEqual(missing, [], "Give each module a feature in ports/raysynapse/vcpkg.json and portfile.cmake.");
+});
+
 test("npm gets the tested file of the release page, with the tag a new project expects", () => {
   assert.equal(names("0.2.0-alpha.1").npm, "raysynapse-0.2.0-alpha.1-npm.tgz");
   // [version, what latest is now] -> tag

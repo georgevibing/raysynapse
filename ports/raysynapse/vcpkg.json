@@ -53,9 +53,6 @@
     "materials": {
       "description": "Material definitions and instances"
     },
-    "sound": {
-      "description": "Sound mixer for Windows and the browser"
-    },
     "stage": {
       "description": "Scene management with assets and animation",
       "dependencies": [
