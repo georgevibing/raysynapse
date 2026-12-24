@@ -25,7 +25,6 @@
     "@gltf-transform/core": "4.5.1",
     "@gltf-transform/extensions": "4.5.1",
     "@gltf-transform/functions": "4.5.1",
-    "buffer": "6.0.3",
     "draco3dgltf": "1.5.9",
     "esbuild": "0.28.2",
     "fflate": "0.8.4",

@@ -90,7 +90,7 @@ The prebuilt browser archive (`raysynapse-0.1.0-alpha.8-web.zip`) includes a `li
 | Component | Local reference | Pinned version or build flag | Attribution pointer |
 |---|---|---|---|
 | GLM | `engine/CMakeLists.txt` | `1.0.3` (`SHA256=3aa4347b8f13cba882df1c7b61a6ca910c75a875c56ec3d75d7dc9ae8eac34df`) | `licenses/` in the browser ZIP, `<build>/_deps/glm-src/copying.txt` or host `glm::glm` checkout |
-| Emscripten and Emdawnwebgpu | `engine/device/webgpu/CMakeLists.txt` | `--use-port=emdawnwebgpu`, `-fexceptions` (plus `-msimd128` in `engine/animation/CMakeLists.txt`) | `licenses/` in the browser ZIP, `<emsdk>/upstream/emscripten/LICENSE` and local `emdawnwebgpu` port cache for `viewer.js`, `viewer.wasm` and `.data` outputs |
+| Emscripten and Emdawnwebgpu | `engine/device/webgpu/CMakeLists.txt` | `--use-port=emdawnwebgpu`, `-fexceptions` or `-fwasm-exceptions` (plus `-msimd128` in `engine/animation/CMakeLists.txt`) | `licenses/` in the browser ZIP, `<emsdk>/upstream/emscripten/LICENSE` and local `emdawnwebgpu` port cache for `viewer.js`, `viewer.wasm` and `.data` outputs |
 | Slang shader compiler (`slangc`) | `engine/device/compile.cmake` | External build tool emitting `.dxil` (SM 6.5) or `.wgsl` (`-DWEB=1`) | Installed Slang toolchain notices (and DXC / Windows SDK notices for DXIL). `slangc` itself is not bundled |
 | Windows SDK and native C++ runtimes | `engine/device/d3d12/CMakeLists.txt` | Links `d3d12`, `dxgi`, `dxguid`, `windowscodecs`, `ole32` (plus `user32` for windowed players) | Host compiler runtime and Windows SDK redistributable terms |
 
@@ -111,7 +111,7 @@ The prebuilt browser archive (`raysynapse-0.1.0-alpha.8-web.zip`) includes a `li
 
 Core pack writing (`engine/assets/pack.mjs`), procedural fixtures and `examples/model-viewer` scripts (`model.mjs`, `serve.mjs`) use built-in Node.js modules only.
 
-The [TypeScript package](packages/raysynapse/NOTICES.md) carries the glTF importer to the browser. [esbuild](https://github.com/evanw/esbuild) `0.28.2` (MIT) bundles it at build time and [TypeScript](https://github.com/microsoft/TypeScript) `7.1.2` (Apache-2.0) compiles the rest. Neither is in the package. The bundle holds the packages below except sharp and ndarray, plus [fflate](https://github.com/101arrowz/fflate) `0.8.4` (MIT) and [buffer](https://github.com/feross/buffer) `6.0.3` (MIT) in place of Node modules, and the prebuilt Basis Universal transcoder. `packages/raysynapse/build.mjs` copies the licence of everything in the bundle into `licenses/` of the package.
+The [TypeScript package](packages/raysynapse/NOTICES.md) carries the glTF importer to the browser. [esbuild](https://github.com/evanw/esbuild) `0.28.2` (MIT) bundles it at build time and [TypeScript](https://github.com/microsoft/TypeScript) `7.1.2` (Apache-2.0) compiles the rest. Neither is in the package. The bundle holds the packages below except sharp and ndarray, plus [fflate](https://github.com/101arrowz/fflate) `0.8.4` (MIT) in place of a Node module, and the prebuilt Basis Universal transcoder. `packages/raysynapse/build.mjs` copies the licence of everything in the bundle into `licenses/` of the package.
 
 The [file readers](packages/readers/build.mjs) are two WebAssembly files, `packages/readers/scene.wasm` and `sky.wasm`, and a parser in JavaScript. All are in the repository. The import tools and the TypeScript package run them. A game holds none of their code. `node packages/readers/build.mjs` makes them again from pinned sources that it checks by SHA-256, and `packages/readers/licenses/` holds the licences.
 

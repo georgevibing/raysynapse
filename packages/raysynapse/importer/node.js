@@ -1,7 +1,7 @@
 // The few parts of Node that the importer of the engine uses, for a browser. bundle.mjs puts them
 // in place of the real ones, so engine/animation/model.mjs runs here unchanged.
 // Files live in memory for the length of one import.
-import { Buffer } from 'buffer';
+import { Buffer } from './buffer.js';
 import { unzlibSync, zlibSync } from 'fflate';
 
 const files = new Map(), open = [];

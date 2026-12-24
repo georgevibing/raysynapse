@@ -203,9 +203,6 @@ importers:
       '@gltf-transform/functions':
         specifier: 4.5.1
         version: 4.5.1
-      buffer:
-        specifier: 6.0.3
-        version: 6.0.3
       draco3dgltf:
         specifier: 1.5.9
         version: 1.5.9
@@ -704,12 +701,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  base64-js@1.5.1:
-    resolution: {integrity: sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==}
-
-  buffer@6.0.3:
-    resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
-
   cwise-compiler@1.1.3:
     resolution: {integrity: sha512-WXlK/m+Di8DMMcCjcWr4i+XzcQra9eCdXIJrgh4TUgh0pIS/yJduLxS9JgefsHJ/YVLdgPtXm9r62W92MvanEQ==}
 
@@ -727,9 +718,6 @@ packages:
 
   fflate@0.8.4:
     resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
-
-  ieee754@1.2.1:
-    resolution: {integrity: sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA==}
 
   iota-array@1.0.0:
     resolution: {integrity: sha512-pZ2xT+LOHckCatGQ3DcG/a+QuEqvoxqkiL7tvE8nn3uuu+f6i1TtpB5/FtWFbxUuVr5PZCx8KskuGatbJDXOWA==}
@@ -1077,13 +1065,6 @@ snapshots:
   '@typescript/typescript-win32-x64@7.1.2':
     optional: true
 
-  base64-js@1.5.1: {}
-
-  buffer@6.0.3:
-    dependencies:
-      base64-js: 1.5.1
-      ieee754: 1.2.1
-
   cwise-compiler@1.1.3:
     dependencies:
       uniq: 1.0.1
@@ -1122,8 +1103,6 @@ snapshots:
       '@esbuild/win32-x64': 0.28.2
 
   fflate@0.8.4: {}
-
-  ieee754@1.2.1: {}
 
   iota-array@1.0.0: {}
 

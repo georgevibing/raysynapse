@@ -2,7 +2,7 @@
 import { importModel } from '../../../engine/animation/model.mjs';
 import { failure, report } from '../../../engine/animation/model-report.mjs';
 import { setBase } from './codec.js';
-import { ready } from './mikktspace.js';
+import { tangents } from './mikktspace.js';
 import { files } from './node.js';
 
 /** Find the files that a model names: among the given ones, or next to its address. */
@@ -21,14 +21,29 @@ function finder(address, given) {
   };
 }
 
+/** A quick look at the text of the file. A wrong no only costs time: importFile sees it and starts again. */
+function wantsTangents(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 20 || view.getUint32(0) !== 0x676c5446) return true; // Not a .glb, so its maps show later.
+  return /normalTexture/i.test(new TextDecoder('latin1').decode(bytes.subarray(20, 20 + view.getUint32(12, true))));
+}
+
 /** Returns { bytes, notes }, or throws an Error whose message says what to do. */
 export async function importFile(bytes, name, { base, address, files: given = [] } = {}) {
   setBase(base);
-  await ready;
   const input = 'in/' + name.replaceAll('/', ' '), output = 'out/model.pack';
-  files.set(input, bytes);
+  const read = finder(address, given), run = async () => {
+    files.set(input, bytes);
+    return importModel(input, output, { read });
+  };
+  tangents.missed = false;
   try {
-    const result = await importModel(input, output, { read: finder(address, given) });
+    if (wantsTangents(bytes)) await tangents.start();
+    const result = await run().catch(async (error) => {
+      if (!tangents.missed) throw error;
+      await tangents.start();
+      return run();
+    });
     // The lines that every tool prints, without the first one and without texture sizes.
     const notes = report(name, { ...result, textures: [] }).slice(1).map((line) => line.replace(`${name}: `, ''));
     const pack = files.get(output);

@@ -2,6 +2,40 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Make the TypeScript package lighter
+
+24 December 2026 · adoption P0.1 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** A first visit downloads 422 kB instead of 553 kB, and 541 kB instead of 762 kB with a first model. Every option, format and effect is still there. The frame costs the same.
+
+The same page built with Vite 8, every file it requests compressed with Brotli, without the page and the model:
+
+| | alpha 8 | Now | three.js 0.188 WebGPU |
+|---|---:|---:|---:|
+| Boxes, a sun and a lamp with shadows | 553 kB | 422 kB | 182 kB |
+| With an animated `.glb` character | 762 kB | 541 kB | 201 kB |
+| The second row with gzip | 1,011 kB | 678 kB | 248 kB |
+
+**What changed.**
+
+- **Module, 431 to 331 kB.** The engine is compiled for size and linked as a whole. The file with the loops over all objects stays compiled for speed. Exceptions use the WebAssembly kind. File reading no longer uses standard streams, and names of C++ types are no longer made readable in errors.
+- **Script of the module, 25 to 19 kB.** Closure minifies it.
+- **Importer, 191 to 106 kB.** The USD reader and the scripts for Draco and KTX2 download with the first file that needs them, and the tool for tangents with the first normal map. Parts of libraries that nothing calls are out.
+- **Shaders, 717 to 408 kB for all 22 groups, 79 to 53 kB for the first.** Slang numbers temporary names through a whole program. The packer now counts them in each function, so more blocks are equal. It compares every program with its source, word by word, and stops when anything but a private name differs.
+
+**Speed.** Processor time for a frame in Chromium, six frames at a time, the faster quartile of 50, four runs taking turns:
+
+| | alpha 8 | Now | All for size |
+|---|---:|---:|---:|
+| 1,000 moving boxes | 0.95 ms | 0.96 ms | 1.01 ms |
+| 40 animated robots | 3.13 ms | 3.13 ms | 3.15 ms |
+
+Compiled for the smallest size (`-Oz`) the boxes took 1.13 ms, so that was dropped.
+
+**Pictures.** 23 settings that use every shader group, with fixed time steps. 20 are identical to alpha 8 in Chromium and 17 in WebKit. In the others the walk starts a step later in one of the two, which alpha 8 also does from run to run. `sampleCutouts` was the one setting where alpha 8 had agreed with itself in both browsers. In ten more runs of each package it settled on the same one or two pictures in at least nine, and alpha 8 strays from them too. All 134 programs compile in both browsers. Imported models have the same bytes as those of the engine's importer.
+
+**Bundlers.** `.glb` with a normal map, Draco, KTX2 and Meshopt, USD and FBX load from builds of Vite 5, Vite 8 and webpack 5 in both browsers.
+
 ## Keep outdoor light out at the edges of a room
 
 24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU

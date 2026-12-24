@@ -1,12 +1,14 @@
 // engine/assets/basis.mjs with the pinned transcoder of the package instead of a download to disk.
 export { BASIS, encodeUastcMip, inspectKtx2Header } from '../../../engine/assets/basis.mjs';
-import create from 'basis_transcoder';
-import { fetchCodec } from './codec.js';
+import { fetchCodec, importCodec } from './codec.js';
 
 let made;
 export function ensureBasisTranscoder() {
   made ??= (async () => {
-    const wasmBinary = await fetchCodec('basis_transcoder.wasm', () => new URL('./codecs/basis_transcoder.wasm', import.meta.url));
+    const [{ default: create }, wasmBinary] = await Promise.all([
+      importCodec('basis_transcoder.js', () => new URL('./codecs/basis_transcoder.js', import.meta.url)),
+      fetchCodec('basis_transcoder.wasm', () => new URL('./codecs/basis_transcoder.wasm', import.meta.url)),
+    ]);
     const basis = await create({ wasmBinary, print() {}, printErr() {} });
     basis.initializeBasis();
     return basis;

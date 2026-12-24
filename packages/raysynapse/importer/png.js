@@ -1,5 +1,5 @@
 // pngjs without its streams.
-import { Buffer } from 'buffer';
+import { Buffer } from './buffer.js';
 import read from 'pngjs/lib/parser-sync.js';
 
 // The importer hands pictures from step to step as PNG, and only it reads them. Packing a large one takes

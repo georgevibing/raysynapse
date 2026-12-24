@@ -275,6 +275,12 @@ void testMetadataAndErrors(const std::filesystem::path& path, const std::vector<
               info.skippedOptionalExtensions == 0,
           "Unexpected SCENE002 header metadata");
 
+    // 0. A path that is no file names itself.
+    for (const auto& none : {path.parent_path() / "no-such.pack", path.parent_path()}) {
+        const auto err = expectFailure([&] { (void)loadScene(none); }, "no file");
+        checkContains(err, "Cannot read asset pack: " + none.string(), "no file");
+    }
+
     // 1. Newer magic version (SCENE003) must fail naming file, version, reader version, rebuild hint.
     {
         auto newer = bytes;

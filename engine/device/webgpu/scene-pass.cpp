@@ -1,9 +1,9 @@
 #include "scene-pass.hpp"
 #include "../transcode.hpp"
 #include "../../render/encode.hpp"
+#include "../../render/input-file.hpp"
 #include <algorithm>
 #include <bit>
-#include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -133,12 +133,12 @@ void ScenePass::submit(const CommandEncoder& encoder) const {
 
 ShaderModule ScenePass::shader(const std::filesystem::path& directory, const char* name, bool invariant) const {
     const auto path = directory / (std::string(name) + ".wgsl");
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    render::detail::InputFile file(path);
     if (!file)
         throw std::runtime_error("Missing shader " + path.string());
     // In one piece. Character by character these files took a sixth of the time to make a Pipeline.
-    std::string source(static_cast<size_t>(file.tellg()), '\0');
-    if (!file.seekg(0).read(source.data(), static_cast<std::streamsize>(source.size())))
+    std::string source(static_cast<size_t>(file.size()), '\0');
+    if (!file.read(source.data(), source.size()))
         throw std::runtime_error("Cannot read shader " + path.string());
     // Slang has no word for it.
     constexpr std::string_view position = "@builtin(position)";

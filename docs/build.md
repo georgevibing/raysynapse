@@ -102,6 +102,16 @@ For CPU-only frame preparation, omit both options and shader staging and link `e
 
 The [module list](../engine/README.md#choose-modules) covers every CMake target, its dependencies and the flags to set **before** `add_subdirectory`. Use the [starter build](../examples/starter/template/CMakeLists.txt) for a complete example with an animated character, text and photometric shaders. [Choose a rendering path](game-api.md) before combining features.
 
+### Build a smaller browser module
+
+C++ exceptions work in two ways in a browser. Set `ENGINE_WEB_EXCEPTIONS` to `-fwasm-exceptions` before `add_subdirectory`, or on the command line, for the smaller one:
+
+```sh
+emcmake cmake -S . -B out/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_WEB_EXCEPTIONS=-fwasm-exceptions
+```
+
+The module of the starter shrinks by 15%, or 4% after compression. Every browser with WebGPU can run it. All C++ in one module needs the same flag, so libraries that you compiled with `-fexceptions` must be compiled again. The default stays `-fexceptions`.
+
 ## Qualification and limitations
 
 - Hardware runs are confirmed only on an NVIDIA GeForce RTX 4090 under Windows Direct3D 12 and desktop Chromium WebGPU. Integrated GPUs, other discrete GPU architectures, non-Chromium browsers and mobile devices are not qualified.
