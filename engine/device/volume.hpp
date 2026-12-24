@@ -74,6 +74,9 @@ struct SmokeLook {
     glm::vec3 albedo{.54f};  // Share of the light it scatters. Dark for burning rubber, near 1 for steam.
     float density = 1;       // How much light a metre of it takes.
     float forward = .55f;    // How much of the light goes on ahead, -0.9 to 0.9.
+    // How strongly its own flame lights it, times the light of the flame as drawn. Volume::lampScale does the
+    // same for the ground. A real fire is far brighter than any screen shows it.
+    float firelight = 6;
     bool operator==(const SmokeLook&) const = default;
 };
 
@@ -195,8 +198,8 @@ inline void validateVolume(const Volume& v, std::size_t lights) {
              within(f.baseStrength, 0, 100) && within(f.haze, 0, 50) && within(v.lampScale, 0, 1e6f),
          "FlameLook needs colours, brightness and strengths of at least zero, and haze up to 50");
     need(colour(v.smoke.albedo) && glm::all(glm::lessThanEqual(v.smoke.albedo, glm::vec3(1))) && within(v.smoke.density, 0, 100) &&
-             within(v.smoke.forward, -.9f, .9f),
-         "SmokeLook needs an albedo of 0 to 1, density 0 to 100 and forward -0.9 to 0.9");
+             within(v.smoke.forward, -.9f, .9f) && within(v.smoke.firelight, 0, 1e6f),
+         "SmokeLook needs an albedo of 0 to 1, density 0 to 100, forward -0.9 to 0.9 and firelight of at least zero");
     const auto& s = v.sparks;
     need(s.count <= maxVolumeSparks && within(s.size, 1e-6f, 100) && within(s.life, .05f, 60) && within(s.ash, 0, 1) &&
              within(s.brightness, 0, 1e6f),
@@ -705,7 +708,7 @@ class VolumePlan {
         v.core = glm::vec4(s.flame.core, 10.5f * s.smoke.density);
         v.foot = glm::vec4(s.flame.base, 0);
         v.smoke = glm::vec4(s.smoke.albedo, s.smoke.forward);
-        v.follow = {float(s.lampCount), s.lampScale, 0, 0};
+        v.follow = {float(s.lampCount), s.lampScale, s.smoke.firelight, 0};
         v.sparks = {float(s.sparks.count), s.sparks.brightness, .012f / std::sqrt(s.scale), 0}; // About a shutter of 1/80 s.
         const auto end = std::span(s.lamps).first(s.lampCount);
         for (unsigned i = 0; i < s.lampCount; ++i) {

@@ -162,7 +162,7 @@ void lightMain(uint3 c:SV_DispatchThreadID) {
     if(fire.w>0.) {
         float3 d=flames[9].xyz-p;
         float far=length(d);
-        float3 e=fire.rgb*(volume.follow.y*dimmed(.6*smokeBefore(p,d/max(far,1e-4),far))/(far*far+.012));
+        float3 e=fire.rgb*(volume.follow.z*dimmed(.6*smokeBefore(p,d/max(far,1e-4),far))/(far*far+.012));
         sum+=e;
         side+=d*(dot(e,float3(.2126,.7152,.0722))/max(far,.05));
     }

@@ -20,7 +20,7 @@ struct VolumeFrame {
     float4 ambient; // light from everywhere, lamps in `lamps`
     uint4 lamps;    // Their places in the list of lamps.
     uint4 own;      // Lamps that follow the flame, their number in w of ambient's place: see ownCount.
-    float4 follow;  // number of those lamps, scale of their light, 0, 0
+    float4 follow;  // number of those lamps, scale of their light, scale of the light on its own smoke, 0
     float4 near[4]; // Where they stand, in box units.
     float4 sparks;  // number, brightness, how long one lights a point of the picture, 0
     VolumeLook look;

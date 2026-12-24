@@ -52,7 +52,7 @@ For smoke alone, use a source with `fuel = 0`, a little `heat` and `soot = 1`. T
 
 ### Colour it
 
-`flame` holds three colours from the cool edge to the hot core, the small blue flame at the foot, `brightness`, and `haze`, which bends what you see through hot air. `smoke` holds the `albedo`, `density` and how much light goes on `forward`. The defaults are a wood fire at night. Dark rubber smoke has an albedo near `.05f`, steam near 1.
+`flame` holds three colours from the cool edge to the hot core, the small blue flame at the foot, `brightness`, and `haze`, which bends what you see through hot air. `smoke` holds the `albedo`, the `density`, how much light goes on `forward`, and `firelight`, how strongly its own flame lights it. Turn `lampScale` up for a brighter floor and the smoke stays as it is. The defaults are a wood fire at night. Dark rubber smoke has an albedo near `.05f`, steam near 1.
 
 The sun, the environment, the flame itself and the four strongest lamps nearby light the smoke. All of them reach it through the smoke in between, and the sun and lamps through their [shadows](sun-shadows.md) too.
 

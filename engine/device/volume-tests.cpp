@@ -70,6 +70,7 @@ void mistakes() {
     refuse([&](auto& v) { v.wind.y = nan; }, "wind");
     refuse([](auto& v) { v.flame.haze = -1; }, "FlameLook");
     refuse([](auto& v) { v.smoke.albedo.g = 1.1f; }, "SmokeLook");
+    refuse([](auto& v) { v.smoke.firelight = -1; }, "firelight");
     refuse([](auto& v) { v.sparks.count = 1025; }, "VolumeSparks");
     refuse([](auto& v) { v.sparks.size = 0; }, "VolumeSparks");
     const std::vector<VolumeSource> many(9);
@@ -304,7 +305,7 @@ void lamps() {
     plan.set(list, 0, all.size());
     const auto f = draw(plan, view({0, 1, 5}, {0, .8f, 0}), all);
     const auto& v = f.jobs.at(0).view;
-    expect(f.follows && v.follow.x == 2 && v.follow.y == 3 && v.own.x == 0 && v.own.y == 2, "its own lamps follow the flame");
+    expect(f.follows && v.follow.x == 2 && v.follow.y == 3 && v.follow.z == 6 && v.own.x == 0 && v.own.y == 2, "its own lamps follow the flame");
     expect(std::abs(v.beside[1].x * v.origin.w + v.origin.x - 3) < 1e-4f, "each has a place in the box");
     expect(v.ambient.w == 4 && v.lamps[0] == 7 && v.lamps[1] == 3 && v.lamps[2] == 4 && v.lamps[3] == 5, "the strongest others light the smoke");
 }

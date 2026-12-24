@@ -58,6 +58,7 @@ Headers: `engine/device/volume.hpp`
 - `glm::vec3 albedo{.54f}` — Share of the light it scatters. Dark for burning rubber, near 1 for steam.
 - `float density = 1` — How much light a metre of it takes.
 - `float forward = .55f` — How much of the light goes on ahead, -0.9 to 0.9.
+- `float firelight = 6` — How strongly its own flame lights it, times the light of the flame as drawn.
 
 ### `engine::gpu::VolumeSparks` — Glowing sparks and flakes of ash that fly up where fuel comes in, carried by the gas.
 - `unsigned count = 0` — In the air at most, up to 1024. Zero for none.
