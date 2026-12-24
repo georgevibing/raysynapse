@@ -6,6 +6,7 @@
 #include "ground.hpp"
 #include "host/game.hpp"
 #include "host/world.hpp"
+#include "ram.hpp"
 #include "raster.hpp"
 
 #include <engine/render/mesh.hpp>
@@ -39,7 +40,9 @@ constexpr float walkSpeed = 3, turnSpeed = 1.8f; // Metres and radians a second.
 //   ridge  A fixed camera low in the valley, the main ridge against the sky.
 //   far    A fixed camera high over the hills, level-of-detail borders at mid distance.
 //   slope  A fixed camera beside the robot, which stands on a slope.
-//   glass  A glass pane on the path ahead of the robot, which turns lobes on at Medium and High.
+//   glass  A glass pane on the path ahead of the robot, which turns lobes on.
+//   ram    A ram beside the path that watches the robot, whose paint gets a clear coat. See ram.hpp.
+//   close  With ram: a camera that goes round its head. stock: the ram without material lobes.
 std::string options() {
 #ifdef __EMSCRIPTEN__
     return emscripten_run_script_string("new URLSearchParams(location.search).get('hills') || ''");
@@ -129,6 +132,8 @@ class Hills final : public host::Game {
     std::unique_ptr<stage::TerrainModel> land;
     stage::Model robot;
     stage::Object hero;
+    ram::Ram beast;
+    vec3 beastAt{0};
     mat4 fit{1};
     vec2 footprint{.3f, .3f}; // Half the robot's length and width, in metres.
     float contact = 0;        // Largest gap between a wheel's sample and the ground under the robot, metres.
@@ -202,6 +207,11 @@ class Hills final : public host::Game {
             return look({-60, *terrain.height(-60, 30) + 2.5f, 30}, {-80, 18, 75}, aspect);
         if (asked.contains("far"))
             return look({-120, 60, -120}, {10, 0, 10}, aspect);
+        if (asked.contains("close")) { // Round the head of the ram, once in 20 seconds.
+            const float turn = heading + 3.6f + .9f * std::sin(time * .314f);
+            const vec3 at = beastAt + vec3(0, .86f, 0) + facing(heading + 3.6f) * .42f;
+            return look(at + facing(turn) * .72f + vec3(0, .10f, 0), at, aspect);
+        }
         if (asked.contains("slope")) {
             // From the side, low, kept above the ground: the wheels against the slope.
             const vec3 at = position + vec3(0, *terrain.height(position.x, position.z), 0);
@@ -262,6 +272,17 @@ class Hills final : public host::Game {
             (void)stage.spawn(stage.load(b.finish(), "Glass pane"),
                               glm::rotate(glm::translate(mat4(1), base), heading, vec3(0, 1, 0)));
         }
+        if (asked.contains("ram")) {
+            const bool lobes = !asked.contains("stock");
+            const vec3 ahead = facing(heading);
+            beastAt = position + ahead * 4.f + vec3(ahead.z, 0, -ahead.x) * 1.5f;
+            beastAt.y = terrain.height(beastAt.x, beastAt.z).value_or(0.f);
+            beast = ram::Ram(stage, glm::rotate(glm::translate(mat4(1), beastAt), heading + 3.6f, vec3(0, 1, 0)), lobes);
+            if (lobes)
+                for (const char* part : {"Shell", "Cream"})
+                    if (auto* paint = stage.material(robot, part))
+                        paint->coat = 1, paint->lobes.coatRoughness = .04f;
+        }
         restart();
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
@@ -271,7 +292,7 @@ class Hills final : public host::Game {
     host::Input script(unsigned frame) override {
         const auto bit = [](host::Key key) { return 1u << unsigned(key); };
         host::Input input;
-        if (!asked.contains("ridge") && !asked.contains("far") && !asked.contains("slope"))
+        if (!asked.contains("ridge") && !asked.contains("far") && !asked.contains("slope") && !asked.contains("close"))
             input.held = bit(host::Key::w) | (frame % 240 > 200 ? bit(host::Key::d) : 0);
         scripted = true;
         tick = frame;
@@ -306,6 +327,8 @@ class Hills final : public host::Game {
             (void)stage.play(hero, moving ? "Walk" : "Idle");
         (void)stage.move(hero, placed(position, heading));
         paintTracks();
+        if (asked.contains("ram"))
+            beast.update(stage, position + vec3(0, *terrain.height(position.x, position.z) + .9f, 0), seconds);
         stage.update(seconds);
     }
 
@@ -357,11 +380,11 @@ class Hills final : public host::Game {
         if (scripted && (tick % 60 == 0 || tick < 2)) {
             const auto metered = pipeline->exposure();
             std::printf("hills frame=%u shown=%u rebuilt=%u bytes=%llu triangles=%llu worst=%.2f limited=%d painted=%u "
-                        "contact=%.4f build=%.1f metered=%.2f layers=%llu\n",
+                        "contact=%.4f build=%.1f metered=%.2f layers=%llu scatter=%d\n",
                         tick, cost.shown, cost.rebuilt, (unsigned long long)cost.bytes,
                         (unsigned long long)cost.triangles, double(cost.worstError), int(cost.limited), change.rebuilt,
                         double(contact), buildMs, metered ? double(metered->metered) : 0.0,
-                        (unsigned long long)layerBytes);
+                        (unsigned long long)layerBytes, int(pipeline->scatterMode()));
         }
         change = {};
         std::fflush(stdout);

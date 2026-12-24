@@ -4,7 +4,7 @@ Put the iris of an eye behind a clear cornea, from one texture on one mesh. The 
 
 ## Turn it on
 
-**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
+**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
 
 ### Set up an eye
 
@@ -48,10 +48,11 @@ In a [material library](../engine/materials/README.md#surface-contract) set the 
 - **Where the iris shows**, a pixel reads its texture a second time, and its normal map if there is one. Each light there also solves for its way through the cornea and looks up a second shadow, so it costs more than a plain light. An eye covers few pixels except in a close-up.
 - **Elsewhere** on the same model a pixel only checks that it is no eye.
 - **No pass, no image and no memory** are added. An eye uses the same shader as [glass and cloth](surfaces.md), so a scene that already has one of them loads nothing more.
+- **Laptops are not timed yet.** The [measurements](progress.md#a-face-in-motion-beside-unreal) come from a desktop RTX 4090. Test on your slowest device.
 
 ## Limits
 
-- **The painted eye draws instead** without `Quality::lobes`, with `Effects::disableLobes`, and on Low in the starter. The iris then lies on the surface, as in any painted ball.
+- **The painted eye draws instead** without `Quality::lobes` and with `Effects::disableLobes`. The iris then lies on the surface, as in any painted ball.
 - **The texture must show the eye from the front**, evenly round the iris. A texture that wraps round the ball like a map of the world does not fit, and `fitCornea` says so.
 - **One iris and one flat plane.** The pupil is a disc in the texture. A slit of a cat works as painted, but `pupil` widens it as a circle.
 - **An eye is not glass, cloth or a tinted metal.** The same material cannot set `transmission`, `thickness`, `sheenColour` or `specularColour`. A tear film can go on top with `coat`, and the white can use [`scatter`](skin.md).
@@ -76,4 +77,4 @@ In a [material library](../engine/materials/README.md#surface-contract) set the 
 | A white rim shows inside the iris | `iris` is a little too large |
 | The pupil jumps when `pupil` starts to change | `pupilPainted` is not the radius in the texture. Measure it from the centre, over that of the iris |
 
-[How it works](engineering/how-it-works.md#eyes) · [How this was measured](progress.md#an-iris-behind-a-cornea)
+[How it works](engineering/how-it-works.md#eyes) · [How this was measured](progress.md#an-iris-behind-a-cornea) · [See it on a face](../examples/worlds/flats.md)

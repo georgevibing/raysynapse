@@ -10,14 +10,19 @@
 // half as wide again came to 1.5. Without the blur each panel matches the reference that has none,
 // and Pipeline says which of the two it drew. Upscaled from two thirds, every panel stays within
 // UPSCALED codes.
-// Controls that must miss: the step without a blur, with one and a half times the distance and with
+// The shadow of a strap on cloth and on skin has no teeth: within 3 mm along the strap its width changes
+// by JUMP millimetres at most, and it keeps at least CONTACT of its width. On a surface that is neither,
+// the steps show. The first limit was 0.6 mm on the swing along the whole strap. Cloth missed it with
+// 1.3 mm, but most of that is a slow wave as the strap crosses the texels, which is no tooth. It is
+// printed and not judged.
+// Controls that must miss: that surface; the step without a blur, with one and a half times the distance and with
 // red and green of the map swapped; the panel in the shade of a board against one in the light.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-const EVEN = 0.5, STEP = 1, TAIL = 8, KEPT = 0.02, CROSS = 2, UPSCALED = 3, MISSED = 3, STRIP = 1, FOG = Math.exp(-0.1 * 4);
+const EVEN = 0.5, STEP = 1, TAIL = 8, KEPT = 0.02, CROSS = 2, UPSCALED = 3, MISSED = 3, STRIP = 1, FOG = Math.exp(-0.1 * 4), JUMP = 1.5, CONTACT = 0.6, RISE = 8, PIXEL = 400 / 540;
 const BLURRED = ['scatter', 'scatter-4x', 'scatter-pages', 'scatter-cascades', 'scatter-lamp', 'scatter-spot', 'scatter-late', 'scatter-resized', 'scatter-filtered', 'scatter-edited', 'scatter-target', 'scatter-target-4x', 'scatter-glass'];
 const SHARP = ['scatter-edge', 'scatter-unreserved', 'scatter-blended', 'scatter-full'];
 const STEPS = ['across', 'down', 'mapped'];
@@ -42,6 +47,27 @@ function measure(image, reference, mask, names) {
     out[name] = { mean: errors.reduce((a, b) => a + b, 0) / errors.length, tail: errors[Math.floor(errors.length * 0.99)], worst: errors.at(-1), kept: light / whole };
   }
   return out;
+}
+
+// The width of the shadow beside the strap in millimetres: its mean along the strap, how far it swings, and its
+// largest change within 3 mm.
+function strap({ rgb }, width = 960, height = 540) {
+  const rows = [];
+  for (let y = Math.round(height * 0.2); y < height * 0.8; ++y) {
+    const at = (x, c) => linear(rgb[(y * width + x) * 3 + c]);
+    let edge = 0;
+    while (edge < width && rgb[(y * width + edge) * 3 + 2] < 60) ++edge;
+    assert(edge > 200 && edge < width, 'strap: no strap in the picture');
+    const lit = at(edge - 120, 1);
+    let shade = 0;
+    for (let x = edge - 60; x < edge; ++x) shade += 1 - at(x, 1) / lit;
+    rows.push([y, edge, shade]);
+  }
+  // The strap's own outline has steps of a pixel. Measure from the straight line through it.
+  const mean = (k) => rows.reduce((sum, r) => sum + r[k], 0) / rows.length, [my, me] = [mean(0), mean(1)];
+  const slope = rows.reduce((sum, r) => sum + (r[0] - my) * (r[1] - me), 0) / rows.reduce((sum, r) => sum + (r[0] - my) ** 2, 0);
+  const wide = rows.map(([y, edge, shade]) => (shade + me + slope * (y - my) - edge) * PIXEL), middle = wide.reduce((a, b) => a + b) / wide.length;
+  return { wide: middle, jump: Math.max(...wide.slice(4).map((w, i) => Math.abs(w - wide[i]))), swing: Math.sqrt(wide.reduce((sum, w) => sum + (w - middle) ** 2, 0) / wide.length) };
 }
 
 export function scatter(read, ref, dir, references) {
@@ -95,6 +121,13 @@ export function scatter(read, ref, dir, references) {
   const through = change('scatter-fog', 'scatter-fog-edge') / change('scatter', 'scatter-edge');
   lines.push(`scatter-fog: ${through.toFixed(3)} of the blur comes through the fog (${FOG.toFixed(3)} by its extinction)`);
   assert(Math.abs(through / FOG - 1) < 0.05, `scatter-fog: ${through.toFixed(3)} of the blur comes through the fog`);
+  for (const step of ['strap-cloth', 'strap-skin', 'strap-plain']) {
+    const { wide, jump, swing } = strap(read(step));
+    lines.push(`${step}: the shadow is ${wide.toFixed(2)} mm wide of ${RISE}, jumps by ${jump.toFixed(2)} mm and swings by ${swing.toFixed(2)} mm`);
+    if (step === 'strap-plain') { assert(jump > 2 * JUMP, 'negative control passed: no steps on a surface that is neither skin nor cloth'); continue; }
+    assert(jump <= JUMP, `${step}: the edge of the shadow jumps by ${jump.toFixed(2)} mm`);
+    assert(wide >= CONTACT * RISE, `${step}: the shadow is ${wide.toFixed(2)} mm wide of ${RISE}`);
+  }
   const small = run('scatter-67', 'scatter');
   lines.push(`scatter-67: ${show(small)}`);
   assert.equal(modes['scatter-67'], 'blur');

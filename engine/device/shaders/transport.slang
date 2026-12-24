@@ -97,7 +97,7 @@ float surfaceSun(Surface s,float coat,float3 position,float3 surface,bool front)
 #ifdef LOBES
 // Metres of hair in front of a pixel where no shadow map says it: a lock about ten times as thick as light
 // goes straight, lit from outside.
-float hairGuess(Lobes l,float3 n,float3 toLight) { return 10*l.hair*max(-dot(n,toLight),0.); }
+float hairGuess(Lobes l,float3 n,float3 toLight) { return 10*l.hair*max(-l.outer*dot(n,toLight),0.); }
 // Depth of hair that the sun crosses to a pixel, in units of MaterialLobes::hair.
 float hairSun(Lobes l,float3 p,float3 n,float3 plane) {
     float3 toLight=frame.direction.xyz;
@@ -779,6 +779,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         localLit=frame.pointIntensity.rgb*scatterLit/max(.001,dot(d,d));
 #endif
     }
+#if defined(LOBES) && defined(SHADOW_PAGES)
+    pageContact=s.lobe.scatter>0 || any(s.lobe.sheen>0) ? 1. : 0.;
+#endif
     float3 diffuse=frame.ambientExposure.rgb*s.ao;
 #ifdef BAKED_LIGHT
     diffuse*=baked.sky;

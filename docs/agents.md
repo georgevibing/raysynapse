@@ -269,7 +269,7 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
   "elapsedSeconds": 2.01667,
   "quality": "high",
   "locale": "en-US",
-  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
+  "rendering": { "cascades": 4, "autoExposure": true, "ambientOcclusion": true, "screenReflections": false, "reflectionTechnique": "off", "reflectionPlane": null, "reflectionProbe": false, "roughFallback": false, "movingMirror": false, "glassFallback": false, "scatterMode": "none", "receiverHistory": false, "splitCoverage": false, "solidFallback": false, "radialCoverage": false, "recovering": false, "historyFrames": 119, "fog": true, "textureFormats": "srgb8", "temporal": "stock", "temporalCoverage": "none", "internalSize": { "width": 1280, "height": 720 }, "imageBytes": 180555776 },
   "renderSize": { "width": 1280, "height": 720 },
   "camera": {
     "eye": [0, 2.1, -3.8],

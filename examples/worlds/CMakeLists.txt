@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 project(WorldFlights LANGUAGES CXX)
 
-# The three worlds on the front page. Windows builds one worlds.exe with all of them on Direct3D 12.
+# The three worlds on the front page, and Salt Flats beside them. Windows builds one worlds.exe with all of them on Direct3D 12.
 # Emscripten builds one WebGPU program for each, so a visitor downloads one world only.
 # Add a world with one line here and a folder that has scene.hpp and world.cmake. See world.hpp.
 set(WORLDS_ONLY "" CACHE STRING "Build only the worlds with these ids")
@@ -96,6 +96,7 @@ endmacro()
 world(choir choir)
 world(heliopause heliopause)
 world(meridian fjord)
+world(flats flats)
 
 foreach(target IN LISTS programs)
     # Vertex light that a world baked. It comes after every shader of every world.

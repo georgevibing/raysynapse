@@ -28,6 +28,141 @@ Same page and method as in [the first step](#make-the-typescript-package-lighter
 - **The smallest size for the file that makes pipelines:** 5 kB, but the same file draws every frame.
 - **The mesh encoder and simplifier on demand.** Every imported mesh uses the first and nearly every model the second.
 
+## A face in motion beside Unreal
+
+24 December 2026 · Shading P4.2, stage 5 · one bust in both renderers, the starter's High level · D3D12 on an RTX 4090 and Unreal Engine 5.9
+
+**Outcome.** A turning head keeps its outline and its strands. The first comparison showed a trail at the outline, blurred hair, a shadow that lagged behind a turning sun and teeth in the shadow of a strap. All four are fixed in the renderer, for every game. A blind reviewer preferred RaySynapse in all four moves. Six of the sixteen numbers still miss the limit.
+
+**Method.** [The rules](engineering/character-shading.md#done-means) were fixed before the first frame, and [the scripts](../examples/kit-check/reference/README.md#motion) draw it again. Both renderers show the driver of [Salt Flats](../examples/worlds/flats.md) from the chest up in four moves of 120 frames. Each moving frame is compared with the same pose held still. *Trail* is that distance and *flicker* is how much it changes from frame to frame, in steps of 255. The limit is the smaller number of Unreal's two sets of shadow maps.
+
+| Move | Number | First run | Now | Unreal, new project | Unreal, older shadow maps | Within the limit |
+|---|---|---:|---:|---:|---:|---|
+| Camera goes round | Trail, worst hundredth | 0.91, 26.7 | 0.74, 18.9 | 0.87, 18.0 | 0.85, 18.1 | Yes, no |
+| | Flicker, worst hundredth | 0.69, 21.4 | 0.60, 17.2 | 0.91, 20.6 | 0.89, 20.8 | Yes, yes |
+| Head turns | Trail, worst hundredth | 1.42, 33.2 | 1.12, 21.0 | 1.11, 20.9 | 1.04, 19.9 | No, no |
+| | Flicker, worst hundredth | 1.23, 34.4 | 0.98, 23.5 | 1.14, 24.8 | 1.06, 24.0 | Yes, yes |
+| Sun goes round | Trail, worst hundredth | 0.73, 25.8 | 0.77, 13.6 | 0.81, 16.2 | 0.76, 11.9 | No, no |
+| | Flicker, worst hundredth | 0.15, 2.7 | 0.38, 7.1 | 0.49, 9.5 | 0.45, 5.8 | Yes, no |
+| Camera backs away | Trail, worst hundredth | 0.71, 28.9 | 0.44, 18.6 | 0.79, 19.3 | 0.76, 19.3 | Yes, yes |
+| | Flicker, worst hundredth | 1.17, 38.1 | 0.75, 25.4 | 1.18, 26.4 | 1.15, 26.5 | Yes, yes |
+
+The hair keeps 100.0 to 100.8% of its area from 0.7 to 7 metres, against 100.0 to 101.7% in Unreal. The limit is 3%.
+
+**The six misses.** The limit did not move.
+
+- Three are also above a new Unreal project, by 0.5 to 5%: the worst trail of the orbit and both trails of the turn. Our hair shows more contrast between its strands, 6.2 to 6.8 steps against 4.6 to 5.6, so there is more to lose while it moves.
+- Three are above the older shadow maps alone. Those leave out the shadow of the strap, so nothing moves there.
+- The first run of the sun had started its history again in every frame. It lacked `Effects::continuousLighting`, which the [day and night recipe](recipes/day-and-night.md) sets. Its low flicker is that of a picture without history, and so is its high trail.
+
+**What was wrong.**
+
+| Fault | Cause | Now |
+|---|---|---|
+| A trail at the outline of a turning head | Both sides of the outline followed the nearest sample, which moves faster than the outline by up to 0.6 pixels | They [follow the sample next to the pixel](engineering/how-it-works.md#reconstruct-the-camera) and keep less history where the motion varies |
+| Strands blurred while they moved | The finer history was read linearly in every frame | A cubic where its samples differ |
+| The shadow lagged behind a fast sun | The history kept light from earlier directions | A sun faster than 75 degrees a second keeps less |
+| Teeth in the shadow of a strap on skin and cloth | The edge of a shadow is one texel wide where the caster touches | [Skin and cloth](engineering/how-it-works.md#sun-shadows) start with a wide edge |
+
+**Thin detail and outlines gained too.** `kit-check --temporal` on D3D12, the larger history. The outline rows give the error against 16 × 16 samples as a share of single sampling.
+
+| One sample | Before | Now | FSR 2.2.1 |
+|---|---:|---:|---:|
+| Contrast of thin detail in a pan, native and 67% | 83.7, 79.3% | 89.1, 83.5% | |
+| Lost tile-frames there | 974, 1,252 | 629, 864 | |
+| Outline before a wall, native, 67%, 50% | 0.594, 0.776, 0.900 | 0.416, 0.567, 0.731 | 0.684, 0.815, 0.925 |
+| Outline before the sky | 0.567, 0.761, 0.895 | 0.381, 0.550, 0.723 | 0.676, 0.814, 0.938 |
+| Outline before a mirror, 67%, 50% | 0.833, 0.907 | 0.688, 0.753 | 0.849, 0.934 |
+| Frozen thin-detail limits missed | 232 | 229 | |
+
+The top edge of the dark card swings a little more: 13 codes against 12 at native and 19 against 17 at 50%. At four samples the outline before a wall falls from 1.581, 2.242 and 2.747 to 1.214, 1.982 and 2.584 of single sampling, still worse than no history.
+
+**The strap.** `kit-check --scatter` draws a strap 8 mm wide on a curved body, at the sun distance of the starter. A step of more than 1.5 mm in its shadow within 3 mm fails.
+
+| Surface | Width of the shadow | Largest step |
+|---|---:|---:|
+| Cloth with sheen | 7.05 mm | 1.19 mm |
+| Skin | 6.98 mm | 1.19 mm |
+| Plain material, the control | 8.22 mm | 3.82 mm |
+
+The first limit was a swing of 0.6 mm along the whole strap. Cloth missed it with 1.3 mm. Most of that is a slow wave as the strap crosses the texels, which is no tooth, so the check judges the step and prints the swing. Plain materials keep the narrow edge and its teeth, because a wide one fades [small casters](#smooth-the-edge-of-a-characters-shadow).
+
+**Cost** on D3D12, RTX 4090, 1920 × 1080, with the card to itself. The face fills the view.
+
+| What | RaySynapse | Unreal Engine 5.9 |
+|---|---:|---:|
+| Blur of the skin | 0.12 ms, the whole frame with it (1.910) less without (1.788) | 0.38 ms, its subsurface passes in 48 profiles |
+| Skin of any kind, against the same head without | 0.22 ms | |
+| The head without skin, blur reserved and not reserved | 1.687, 1.690 ms | |
+
+`kit-check <folder> --motion-cost` and `motion-unreal.mjs … unreal-cost` time it again.
+
+| Temporal resolve, ms | Before | First version | Now |
+|---|---:|---:|---:|
+| One wall, smaller history, which Medium uses | 0.123 | 0.157 | 0.116 |
+| One wall, larger history, which High uses | 0.270 | 0.323 | 0.305 |
+| 2,304 cards, smaller history | 0.127 | 0.162 | 0.128 |
+| 2,304 cards, larger history | 0.279 | 0.510 | 0.443 |
+
+The first version looked for the front surface at every pixel. Now only outlines do, and the picture is the same to 0.1 steps in every row above. Medium pays nothing and High up to 0.16 ms.
+
+**A blind review.** A second model saw the frames of both without names and with the sides shuffled, twice. It chose RaySynapse in all four moves both times. The first review found the teeth of the strap. After the fix one clear flaw was ours alone: broken glints on the forehead as the sun leaves. Those are the pores in the driver's own coat map. Minor ones are a pale outline below the jaw, a slightly oily shine, pointed tips at the hairline and stiff cloth. It saw no trail, ghost or swimming shadow in either renderer.
+
+**Tried and dropped.** A sun distance fitted to the head hides the teeth, but no game would set it. A tenth of a radian as the bound for the sun gave less trail and a worst flicker of 10.1 against Unreal's 9.5, so the bound is two tenths. A thinner and rougher coat of oil on the driver softens the glints on the forehead, but the face of Salt Flats then looks like wax.
+
+**A second game.** [Hills](../examples/hills/README.md) has a ram beside its path now, with `HILLS=ram`. Its fleece, skin, eyes and horns use the same four surfaces and the quality comes from the starter's `raster::quality(sky, scene)`. Its check found a fault. A game that calls it and fills in its own `Effects` drew the blur at Low too. That call no longer reserves the blur there. The check now requires the blur at High, the softer edge at Low, no blur once the robot has walked past, and none for a ram without material lobes. D3D12 and WebGPU pictures of the ram differ by 0.014 steps on average.
+
+| Regression | D3D12 | WebGPU |
+|---|---|---|
+| `kit-check`: sun map, pages and cascades, `--temporal`, `--receiver`, `--shade`, `--panes`, `--baked`, `--indirect`, `--lobes` | Pass | Pass |
+| `--fog`, `--reflections`, `--occlusion` | The same 4, 11 and 11 parked checks as before, nothing new | The same 4, 11 and 11 |
+| 81 CPU tests, 587 tests of the tools and every recipe | Pass | Recipes pass |
+| [Hills](../examples/hills/README.md), eight views | Pass | Pass |
+| [Salt Flats](../examples/worlds/flats.md) at Low and High, at rest | Edge at Low, blur at High | The same. At most 0.06 steps from D3D12 on average |
+
+**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium and the owner's own look, first of all at the glints on the forehead. For the run, [Salt Flats at Medium](https://raysynapse.com/?world=flats&quality=medium) draws at most 1920 × 1080 like the starter, with a car beside the character. It is the harder test. If it misses 60 frames a second, time the character alone in the starter.
+
+## Light the outline of hair from outside
+
+24 December 2026 · Shading P4.2, stage 5 · every material with `lobes.hair` · D3D12 on an RTX 4090 and Chromium WebGPU
+
+**Outcome.** The hair at the outline of a head no longer turns black. The strands there show their colour in the light of the sky.
+
+**How it showed.** A reviewer of a film of [Salt Flats](#a-face-and-a-car-in-changing-light) saw a black line with a hard edge round the driver's hair.
+
+**Cause.** Past the outline one looks at the inner side of the cards on the far side of the head. The shader turned the normal towards the viewer, as it does for every two-sided surface, and then asked how much sky lies in that direction. That way points into the head. Light reaches hair from outside, so the shader now asks the outward side and keeps the turned normal for the angles of the view. The guess of how much hair lies in front of a lamp without shadow pages had the same fault. So had the bend of the head, which let light through on one side of the outline and not on the other.
+
+**Check.** `--hair` gained two pictures of three cards seen six degrees from edge-on. The first shows its outer side, the second its inner side and the third has its normals turned over.
+
+| Red of the card, in codes | Outer side | Inner side before | Inner side now | Turned over |
+|---|---:|---:|---:|---:|
+| Below a bright sky and above dark ground | 159.0 | 36.1 | 159.3 | 39.6 |
+| Below a lamp | 183.9 | 17.0 | 126.1 | 16.0 |
+
+The check fails on the old shader. The six balls and the single card of the older steps keep their values, and a closed shape never shows its inner side. In a close-up of the driver the pitch-black pixels along one side of the hair fall from 5,438 to 1,101. The rest is hair in the shade of the head.
+
+## A face and a car in changing light
+
+24 December 2026 · Shading P4.2, stage 5 · [Salt Flats](../examples/worlds/flats.md) · D3D12 and Chromium WebGPU on an RTX 4090
+
+**Outcome.** A public scene shows skin, hair, eyes, cloth, car paint, glass and brushed metal together. A driver and a car stand on a table that turns once in 18 seconds in a low sun. It has no shader of its own. [Open it](https://raysynapse.com/?world=flats).
+
+![A driver in dungarees beside a red car on a salt flat at dusk](../website/media/flats.webp)
+
+**Content.** The driver comes from the CC0 data of MakeHuman and is nobody real. The hair is about 2,000 cards made by a script. The car is Car Concept, CC BY 4.0, without its logos. The sky is a CC0 photograph. The download is 25.8 million bytes, under the limit of 25 MiB for a flight. No frame of the 540 shows an isolated white dot.
+
+**What it found in the renderer.** Each was fixed there, not in the scene:
+
+- [Dark hair turned grey](#dark-hair-stays-dark-along-its-strands) along its strands.
+- [Skin, hair, eyes and paint took no shade](#shade-on-skin-hair-eyes-and-paint) in creases, and glass darkened what lies behind it.
+- [Cloth sparkled](#take-the-sparkle-off-cloth) in single pixels.
+
+**Checked.** Both backends draw the same first frame at each quality level. At High 79 of 921,600 pixels differ by more than one step of 255, at Medium 1,155 and at Low one. The largest difference is 11. In Chromium all three levels draw, the loop closes and leaving the scene gives the device back. Medium and High blur the light under the skin. Low reports the softer shadow edge instead.
+
+**Reviewed.** A second model looked at stills and strips of eight frames three times, each time without the earlier answers and with shipped games as the bar. It never saw a trail, popping or a major flicker, and noted that the strips are too short to speak for the whole loop. The first round liked the paint, the eyes, the glass and the wheels and found fault with the driver. The second and third rated every material below shipped games. What they named and we could confirm was fixed: a hand inside the overalls, a toothed hairline, eyes without shade below the lids and then too dark, an even skin, a stiff pose, paint that mirrored too little, and [a black line round the hair](#light-the-outline-of-hair-from-outside), which was a fault of the renderer. Left as they are: a smooth shirt, coarse flakes in bright reflections, a grey veil on the windscreen and headlights without a lens. The rounds contradict each other in places, so they are no verdict on the materials. The same driver drawn by a shipped engine beside ours is, and that comparison and a verdict of a person are still open.
+
+**Limits seen.** The person is made from free data and scripts, so a scanned head shows more. The edges of the headlights look stepped at 1280 × 720, where a very bright shape meets black.
+
 ## Take the sparkle off cloth
 
 24 December 2026 · Shading P4.2, stage 5 · every surface with material lobes · D3D12 on an RTX 4090 and Chromium WebGPU

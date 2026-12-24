@@ -9,7 +9,7 @@ set(ENGINE_BUILD_TEXT ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 
-# The window, the keyboard and the web page are the starter's. main.cpp and ground.hpp are this game.
+# The window, the keyboard and the web page are the starter's. main.cpp, ground.hpp and ram.hpp are this game.
 set(starter "${RAYSYNAPSE_ROOT}/examples/starter/template")
 set(GAME_TITLE "Hills")
 set(GAME_DOWNLOAD "")
@@ -28,7 +28,8 @@ engine_stage_hud(hills)
 engine_stage_skinning(hills)
 engine_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
 engine_stage_terrain_layers(hills) # Textured ground layers (Pipeline::setTerrainLayers).
-engine_stage_lobes(hills) # HILLS=glass: the glass pane (Quality::lobes on Medium and High).
+engine_stage_lobes(hills) # HILLS=glass: the glass pane. HILLS=ram: wool, eyes, horn and paint.
+engine_stage_scatter(hills) # HILLS=ram: light that spreads under skin at Medium and High.
 
 # The starter's robot, imported by the build.
 find_program(HILLS_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

@@ -17,6 +17,8 @@
 //                     material leave it out. Flat panels have no softer edge, so the step stays sharp
 //   scatter-swapped   control: a map with red and green the wrong way round
 //   scatter-fog, scatter-fog-edge   in volumetric fog, with and without the blur
+//   strap-cloth, strap-skin   the shadow of a strap 8 mm above cloth and skin, in a coarse sun page
+//   strap-plain       control: the same on a surface that is neither, where the edge keeps its steps
 // Included by main.cpp.
 #pragma once
 #include "lobes.hpp"
@@ -43,6 +45,9 @@ enum ScatterFlag : unsigned {
     scatterTarget = 32768,
     scatterFull = 65536,
     scatterFiltered = 131072,
+    scatterStrap = 262144,
+    scatterCloth = 524288,
+    scatterSkin = 1048576,
 };
 struct ScatterStep {
     const char* name;
@@ -70,6 +75,9 @@ constexpr std::array scatterSteps{
     ScatterStep{"scatter-swapped", scatterSwapped},
     ScatterStep{"scatter-fog", scatterFog},
     ScatterStep{"scatter-fog-edge", scatterFog | scatterEdge},
+    ScatterStep{"strap-cloth", scatterStrap | scatterCloth},
+    ScatterStep{"strap-skin", scatterStrap | scatterSkin},
+    ScatterStep{"strap-plain", scatterStrap},
 };
 
 struct ScatterCheck {
@@ -93,7 +101,7 @@ struct ScatterCheck {
 
     fs::path root;
     bool debug = false;
-    render::Scene scene;
+    render::Scene scene, straps;
     std::vector<Panel> panels;
     std::size_t first = 0, pane = 0, authored = 0; // The first panel, the pane, and how many materials.
     std::array<int, 3> normals{-1, -1, -1};
@@ -183,8 +191,46 @@ struct ScatterCheck {
     }
 
     void release() { pipeline.reset(); }
+    // The sheet has no blue and the strap has nothing else, so that a picture tells them apart. One pixel is
+    // 0.74 mm and one texel of the page about 6 mm.
+    void drawStrap(const ScatterStep& step) {
+        constexpr float rise = .008f;
+        render::MeshBuilder b;
+        render::Material sheet{.name = "Sheet", .base = {.6f, .6f, 0, 1}, .roughness = 1};
+        sheet.lobes.specular = 0;
+        sheet.lobes.ior = 1.45f; // Keeps the control in the same program.
+        if (step.flags & scatterCloth)
+            sheet.lobes.sheenColour = {.1f, .1f, 0}, sheet.lobes.sheenRoughness = .5f;
+        if (step.flags & scatterSkin)
+            sheet.lobes.scatter = 1, sheet.lobes.scatterDistance = {.0011f, .0004f, .0002f};
+        render::Material strap{.name = "Strap", .base = {0, 0, 0, 1}, .emissive = {0, 0, 1}};
+        strap.unlit = true;
+        b.mesh(b.geometry(render::plane(1.2f, .8f)), b.material(sheet), glm::mat4(1));
+        b.mesh(b.geometry(render::box(.05f, 1, rise)), b.material(strap),
+               glm::rotate(glm::translate(glm::mat4(1), {.1f, 0, .5f * rise}), .105f, glm::vec3(0, 0, 1)));
+        straps = b.finish();
+        gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
+        config.debug = debug;
+        gpu::Quality quality{.photometric = true, .shadowPages = 1, .pageSize = 256};
+        quality.lobes = true;
+        pipeline = std::make_unique<gpu::Pipeline>(straps, config, quality);
+        pipeline->setSunCascades(1, 1.2f);
+        gpu::Lighting light;
+        light.direction = glm::normalize(glm::vec3(1, .3f, 1));
+        light.radiance = glm::vec3(irradiance);
+        light.ambient = glm::vec3(0);
+        light.clear = {0, 0, 0, 1};
+        auto input = view();
+        input.camera = {{0, 0, 1}, {0, 0, -1}, fov, float(W) / H, .1f, 1.2f};
+        input.camera.orthoHeight = .4f;
+        input.cut = true;
+        pipeline->draw(input, light, {.extent = 1.4f, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1});
+        modes += std::string(modes.empty() ? "" : ",") + '"' + step.name + "\":\"none\"";
+    }
     void draw(const ScatterStep& step) {
         pipeline.reset();
+        if (step.flags & scatterStrap)
+            return drawStrap(step);
         scene.materials.resize(authored); // Without what an edit added.
         const auto flags = step.flags;
         for (std::size_t i = 0; i < panels.size(); ++i) {

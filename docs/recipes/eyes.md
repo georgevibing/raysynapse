@@ -44,7 +44,7 @@ To find the radius, open the texture and measure the iris from its middle to its
 
 ## What you should see
 
-Walk round the face. The iris stays inside the eye and turns away behind a clear bulge, where a painted one slides along the ball. With the sun at one side, the far side of the iris lights up. On Low, the eye draws as painted.
+Walk round the face. The iris stays inside the eye and turns away behind a clear bulge, where a painted one slides along the ball. With the sun at one side, the far side of the iris lights up.
 
 ## Likely mistakes
 

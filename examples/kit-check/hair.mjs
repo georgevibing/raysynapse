@@ -5,12 +5,15 @@
 // Effects::disableLobes draws it within SAME codes.
 // Controls that must miss by MISSED codes on average: light from behind that hair does not weaken, strands
 // a quarter turn away and hair that ignores its occlusion map. The smooth ball matches all of them.
+// Past the outline of a head one sees the inner side of the hair. The sky and a lamp still reach it from outside,
+// so it is within EDGE codes of the outer side below the same sky, and it keeps half of the lamp's light.
+// The control has its normals turned over and stays dark.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-const MEAN = 3, MISSED = 4, SAME = 1;
+const MEAN = 3, MISSED = 4, SAME = 1, EDGE = 4;
 const STEPS = {
   hair: ['hair', 'hair-4x', 'hair-pages', 'hair-cascades', 'hair-spot', 'hair-filtered', 'hair-late'],
   'hair-behind': ['hair-behind', 'hair-behind-pages', 'hair-behind-spot'],
@@ -52,6 +55,21 @@ export function hair(read, ref, dir, references) {
     lines.push(`control with ${what}: ${show(parts)}`);
     for (const name of miss) if (parts[name].mean < MISSED) wrong.push(`Control with ${what}: ${name} is only ${parts[name].mean.toFixed(2)} codes off`);
     if (parts.smooth.mean > MEAN) wrong.push(`Control with ${what}: the smooth ball changed`);
+  }
+  // Colour of a card in its middle. They hang 0.36 m apart, 4 m away, 0.29 rad from top to bottom.
+  const light = (image, card) => {
+    const row = Math.round(image.height * (.5 - (.36 - .36 * card) / 4 / Math.tan(.145) / 2)), sum = [0, 0, 0];
+    let count = 0;
+    for (let y = row - 6; y <= row + 6; ++y) for (let x = Math.round(image.width * .4); x < image.width * .6; ++x, ++count)
+      for (let c = 0; c < 3; ++c) sum[c] += image.rgb[(y * image.width + x) * 3 + c];
+    return sum.map((v) => v / count);
+  };
+  for (const step of ['hair-outline', 'hair-outline-lamp']) {
+    const [outer, inner, turned] = [0, 1, 2].map((card) => light(read(step), card));
+    lines.push(`${step}: outer side ${outer.map((v) => v.toFixed(1))}, inner side ${inner.map((v) => v.toFixed(1))}, turned over ${turned.map((v) => v.toFixed(1))}`);
+    if (step === 'hair-outline' && inner.some((v, c) => Math.abs(v - outer[c]) > EDGE)) wrong.push(`${step}: the hair changes where its other side begins to show`);
+    if (inner[0] < outer[0] * .5) wrong.push(`${step}: the inner side of the hair is dark`);
+    if (turned[0] > outer[0] * .5) wrong.push(`${step}: the control is as bright as hair below the light`);
   }
   assert(!wrong.length, [...lines, ...wrong].join('\n'));
   return lines;

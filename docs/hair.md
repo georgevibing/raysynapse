@@ -4,7 +4,7 @@ Give hair two highlights, one white and one in its own colour, and let light tra
 
 ## Turn it on
 
-**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
+**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
 
 ### Set up hair
 
@@ -45,10 +45,11 @@ view.sampling = engine::render::Sampling::temporal;
 - **Where hair shows**, every light costs more than on a plain surface, and the sun and each lamp with shadow pages read sixteen texels of their shadow map to find out how much hair lies in front.
 - **Cards that overlap** draw every layer that is not hidden yet. Draw a distant head with fewer and wider cards.
 - **Hair adds no pass and no image of its own.** It uses the same shader as [glass and cloth](surfaces.md). The first such material of a scene brings that shader and the [scene copy](surfaces.md#cost) that glass needs. After it, hair loads nothing more.
+- **Laptops are not timed yet.** The [measurements](progress.md#a-face-in-motion-beside-unreal) come from a desktop RTX 4090. Test on your slowest device.
 
 ## Limits
 
-- **A brushed surface draws instead** without `Quality::lobes`, with `Effects::disableLobes`, and on Low in the starter. It keeps one highlight across the strands, and no light comes through.
+- **A brushed surface draws instead** without `Quality::lobes` and with `Effects::disableLobes`. It keeps one highlight across the strands, and no light comes through.
 - **The mesh is yours.** The renderer lights cards, shells and closed shapes. It grows no strands and moves none.
 - **Light through hair needs a shadow map.** A lamp without shadow pages guesses the depth from the way the surface faces.
 - **Anything in front counts as hair.** The shadow map gives a distance, so a wall close behind a head darkens it as so much hair would.
@@ -72,4 +73,4 @@ view.sampling = engine::render::Sampling::temporal;
 | The hair glows everywhere | The model is not in metres, or nothing of it casts a shadow. Check `hair` against its size |
 | The ends are jagged or flicker | Rebuild the picture over time, as above, and blur the alpha of the texture a little |
 
-[How it works](engineering/how-it-works.md#hair) · [How this was measured](progress.md#hair-that-lets-light-through)
+[How it works](engineering/how-it-works.md#hair) · [How this was measured](progress.md#hair-that-lets-light-through) · [See it on a head](../examples/worlds/flats.md)

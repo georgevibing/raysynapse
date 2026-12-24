@@ -45,7 +45,8 @@ export async function play(id, signal, failed) {
   const [stamp, eventName] = {
     heliopause: [8.6, "Gate"],
     choir: [9.7, "Orrery"],
-    meridian: [8.35, "Breach"]
+    meridian: [8.35, "Breach"],
+    flats: [5.4, "Paint"]
   }[id];
   const cue = $("#moment");
   cue.style.setProperty("--cue", 100*stamp/18+"%");

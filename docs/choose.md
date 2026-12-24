@@ -1,6 +1,6 @@
 # Choose your features
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure, plain materials and no bloom. All tiers keep temporal sampling. Medium and High also rebuild fine detail from earlier frames. Thin detail can still flash.
+Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure and no bloom. All tiers keep temporal sampling. Medium and High also rebuild fine detail from earlier frames. Thin detail can still flash.
 
 ## Change one setting
 
@@ -32,19 +32,19 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Glass, cloth and metal](surfaces.md)
 
-**Glass, sheen, anisotropy and clear coat follow the model** on Medium and High. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Low uses plain surfaces. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
+**Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.
 
 ### [Skin](skin.md)
 
-**Skin is a material choice.** Set `lobes.scatter` on the material of a face and it draws with a softer shadow edge on Medium and High. To spread its light in the picture too, add `engine_stage_scatter(game)` after `engine_stage_lobes(game)` in CMakeLists.txt. In `raster.hpp`, write `q.scatterBlur = lobes;` after `q.lobes = lobes;` in `prepared`. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
+**Skin is a material choice.** Set `lobes.scatter` on the material of a face. Medium and High then spread its light in the picture and Low softens the edge of its shadow. In `raster.hpp` leave `q.scatterBlur = scatter;` in `prepared` and keep `engine_stage_scatter(game)` in CMakeLists.txt. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
 
 ### [Eyes](eyes.md)
 
-**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
+**An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
 
 ### [Hair](hair.md)
 
-**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
+**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on every tier. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
 
 ### [Moving a surface](shaders.md)
 

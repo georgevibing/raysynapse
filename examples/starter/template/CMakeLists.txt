@@ -101,7 +101,8 @@ engine_stage_pipeline(game)
 engine_stage_output(game)
 engine_stage_bloom(game) # Quality::bloomPyramid on Medium and High (raster.hpp).
 engine_stage_photometric(game)
-engine_stage_lobes(game) # Glass, cloth and brushed metal at Medium and High. See raster.hpp.
+engine_stage_lobes(game) # Glass, cloth, brushed metal, car paint, skin, eyes and hair. See raster.hpp.
+engine_stage_scatter(game) # Light that spreads under skin at Medium and High.
 engine_stage_reflections(game) # Glossy surfaces at High. See raster.hpp.
 engine_stage_fog(game)
 engine_stage_hud(game)

@@ -7,16 +7,22 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
+- A ram stands beside the path in [Hills](examples/hills/README.md), with wool, skin, eyes and horn. Start it with `HILLS=ram` or `?hills=ram`.
+- [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light. Skin, hair, eyes, cloth, paint, glass and brushed metal draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
 
 ### Changed
 
 - The [TypeScript package](docs/typescript.md#cost) downloads 29% less on a first visit, and a third less with a first model. Nothing was taken out. Sizes of the [first](docs/progress.md#make-the-typescript-package-lighter) and the [second step](docs/progress.md#load-only-the-shaders-that-a-page-draws-with).
+- The [starter](examples/starter/README.md) spreads light under [skin](docs/skin.md) on Medium and High as soon as a scene has skin. Low softens the edge of the shadow instead. The state that tools read says which one draws, as `rendering.scatterMode`.
+- [Moving detail](docs/lighting-motion.md) is sharper at every scale, and the outline of a body that turns no longer leaves a trail. [Measured beside Unreal](docs/progress.md#a-face-in-motion-beside-unreal). High pays up to 0.16 ms for it at 1080p on an RTX 4090 and Medium nothing.
+- With `Effects::continuousLighting` a sun that turns fast keeps less history, so its shadows no longer lag behind.
 - The option `ENGINE_WEB_EXCEPTIONS` builds a C++ game for the browser with the [smaller kind of exceptions](docs/build.md#build-a-smaller-browser-module).
 - [Ambient occlusion](docs/ambient-occlusion.md) darkens skin, hair, eyes, car paint, cloth and brushed metal. They left creases bright before. A view that shows them keeps its [light points](docs/ambient-occlusion.md#cost), so probe light and shade cost less there.
 
 ### Fixed
 
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
+- The shadow of a strap or a collar on [skin](docs/skin.md) and on [cloth with sheen](docs/surfaces.md) has a soft edge. It ended in teeth.
 - [Cloth with sheen](docs/surfaces.md) no longer sparkles. Single pixels turned white where it faced the camera squarely. [Cause and check](docs/progress.md#take-the-sparkle-off-cloth).
 
 ## [0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · 2026-12-23

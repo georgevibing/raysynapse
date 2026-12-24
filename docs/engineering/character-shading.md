@@ -61,6 +61,16 @@ The hair row in full, fixed on 23 December 2026 before the first line of its sha
 
 A camera orbit, a turning head and a light that circles both, for 120 frames each. Compare with Unreal on the same frames. No trail, crawl or flicker that the reference does not show as strongly. Hair keeps its coverage when the camera backs away.
 
+The row in full, fixed on 24 December 2026 before its first frame was drawn:
+
+- **The subject.** The driver of [Salt Flats](../../examples/worlds/flats.md) from the chest up: textured skin, two thousand hair cards, eyes, lashes, brows and cloth. Both renderers draw the same meshes, textures, sun, even sky and camera at 1920 × 1080, 60 frames a second. Each uses its own way to build up a frame over time at full size, with its defaults for a new project.
+- **The moves.** 120 frames each. The camera goes 60 degrees round the head. The head turns 30 degrees to each side and back. The sun goes once round. The camera backs away from 0.7 to 7 metres.
+- **The truth is each renderer's own still.** Every pose is drawn a second time, held until it settles and averaged. That takes the different looks out of the comparison and leaves what movement adds.
+- **The numbers.** In steps of 255 after the same tone curve, over the pixels of the subject. *Trail* is the mean distance of the moving frame from its still. *Flicker* is the mean change of that difference from one frame to the next. Both are also taken for the worst hundredth of the pixels. The first 20 frames of a move are left out.
+- **The hair from afar.** The share of the hair's area that is covered in the moving frame, over the share in its still. It is taken with white hair in front of black at 0.7, 2, 4 and 7 metres.
+- **Details added before the first number was taken.** The whole bust turns with the head. A rim of 8 pixels round the subject counts too, because a trail lies there. Each move starts from a pose that has settled. The background is black. Neither renderer draws bounce light, bloom or a filmic curve. Unreal draws twice, with the virtual shadow maps of a new project and with its older ones, and the smaller number of the two is the limit.
+- **The limit.** Trail and flicker no larger than Unreal's in each of the four moves, for the mean and for the worst hundredth. Hair coverage within 3% of the still or closer than Unreal's.
+
 ### 4. It fits a frame
 
 | Check | Limit |
@@ -99,7 +109,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 | 2 | Skin with a screen-space blur, two highlights and light through thin parts | [Done](../progress.md#spread-light-under-skin) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 3 | Eyes with a refracting cornea | [Done](../progress.md#an-iris-behind-a-cornea) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 4 | Hair with strand highlights and light from behind | [Done](../progress.md#hair-that-lets-light-through) on 24 December 2026. Motion, cost and the review come with stage 5 |
-| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Started. [Occlusion and light points](../progress.md#shade-on-skin-hair-eyes-and-paint) draw on all of them. A real head showed that [dark hair turned grey](../progress.md#dark-hair-stays-dark-along-its-strands), which is fixed |
+| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Started. [Occlusion and light points](../progress.md#shade-on-skin-hair-eyes-and-paint) draw on all of them. A real head showed that [dark hair turned grey](../progress.md#dark-hair-stays-dark-along-its-strands), which is fixed. [A face and a car](../progress.md#a-face-and-a-car-in-changing-light) draw in a public example. [Motion beside Unreal and cost](../progress.md#a-face-in-motion-beside-unreal) are measured, and [Hills](../../examples/hills/README.md) uses the same surfaces with other content. Six of sixteen motion numbers miss the limit. The MacBook Air run and the look of the owner are open |
 
 Stage 5 also had to give these surfaces light points. A lobed surface made the whole view look at every pixel for its [shade](how-it-works.md#shade-at-light-points), and it looked for probes itself. A character with such materials would have cost the starter about a third of what light points save. Now lobed surfaces [write their depth first](../progress.md#shade-on-skin-hair-eyes-and-paint) and use the points like any other.
 

@@ -10,6 +10,8 @@ On the [home page](https://raysynapse.com/), select a thumbnail. The small round
 | [The Drowned Choir](choir.md) | 9.7 s | A mechanical model of a planet rises from the water. Fly around the gears and look back at the stained glass. |
 | [Blue Meridian](meridian.md) | 8.35 s | A whale breaks the surface. Look along its flippers and down at the wake. |
 
+A fourth scene, [Salt Flats](flats.md), is a study of materials and stays off the home page. A face and a car turn in low sun, on stock surfaces alone. [Open it here](https://raysynapse.com/?world=flats) and pause at 5.4 s for the paint.
+
 The gate and orrery include bursts of light. For a still view, enable reduced motion on your device before opening the scene.
 
 ## Take control
@@ -30,14 +32,14 @@ There is no collision detection. If you fly through a wall or out of the lit are
 
 ## How a world is made
 
-The three worlds are ordinary RaySynapse scenes: models from Blender, the stock renderer and one C++ program for Direct3D 12 and WebGPU. Each lives in its own folder.
+The worlds are ordinary RaySynapse scenes: models from Blender, the stock renderer and one C++ program for Direct3D 12 and WebGPU. Each lives in its own folder.
 
 | Part | Where | What it does |
 | --- | --- | --- |
 | Author scripts | `author/` | Python and Node scripts that make the models and maps in Blender. You need them only to change the content. |
 | Content | `*.glb`, `*.bin`, `source/` | What the scripts made, ready to build. `sources.json` lists every picture with its licence and prompt. |
 | Scene | `scene.hpp` | Places the models, sets light, mist and quality levels, and moves everything to a given time. |
-| Shaders | `shaders/*.slang` | Surfaces that the stock materials do not cover, such as water or stained glass. |
+| Shaders | `shaders/*.slang` | Surfaces that the stock materials do not cover, such as water or stained glass. Salt Flats has none. |
 | Build | `world.cmake` | Names the shaders and content files. |
 
 The shared player does the rest. [main.cpp](main.cpp) owns the window or canvas, the clock, free flight, captures and timing. [player.mjs](player.mjs) starts the same program in a page and picks the quality. A visitor downloads only the world they enter. [shrink.mjs](shrink.mjs) packs that download and [unpack.mjs](unpack.mjs) opens it.

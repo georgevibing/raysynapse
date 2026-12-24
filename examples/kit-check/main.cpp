@@ -53,6 +53,7 @@
 #include "skin-scene.hpp"
 #include "eye-scene.hpp"
 #include "hair-scene.hpp"
+#include "motion-scene.hpp"
 #endif
 #include "lobe-occlusion.hpp"
 #include "lobe-skin.hpp"
@@ -1643,6 +1644,10 @@ int main(int argc, char** argv) try {
         bakedcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[2]) == "--motion-cost") {
+        lobecheck::motionCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--temporal-cost") {
         temporalcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1681,6 +1686,7 @@ int main(int argc, char** argv) try {
     const bool skinScene = std::ranges::find(args, "--skin-scene") != args.end();
     const bool eyeScene = std::ranges::find(args, "--eye-scene") != args.end();
     const bool hairScene = std::ranges::find(args, "--hair-scene") != args.end();
+    const bool motionScene = std::ranges::find(args, "--motion-scene") != args.end();
     const bool occlusion = std::ranges::find(args, "--occlusion") != args.end();
     const bool options = std::ranges::find(args, "--options") != args.end();
     const bool indirect = std::ranges::find(args, "--indirect") != args.end();
@@ -1701,10 +1707,10 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
 #endif
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + blended + sky ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --occlusion | --options | --indirect | --fog [--games] | "
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
@@ -1717,6 +1723,10 @@ int main(int argc, char** argv) try {
     }
     if (hairScene) {
         lobecheck::drawHairScene(fs::absolute(argv[0]).parent_path(), out, debug);
+        return 0;
+    }
+    if (motionScene) {
+        lobecheck::drawMotionScene(fs::absolute(argv[0]).parent_path(), out, debug);
         return 0;
     }
     if (eyeScene) {

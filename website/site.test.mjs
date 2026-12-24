@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {existsSync, readFileSync, readdirSync, statSync} from "node:fs";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import {site, worlds} from "./layout.mjs";
+import {guests, site, worlds} from "./layout.mjs";
 import {groups, hiddenGroups, pages, validateLlmsSite} from "./docs.mjs";
 
 const base = site;
@@ -166,13 +166,14 @@ test("first visit keeps video and GPU work optional", () => {
     assert.ok(statSync(output+"media/"+id+"-small.webp").size < 225*1024);
     assert.ok(statSync(output+"media/"+id+".webp").size < 650*1024);
   }
+  for(const [id] of guests) assert.ok(statSync(output+"media/"+id+".webp").size < 650*1024);
   assert.ok(statSync(output+"media/raysynapse.mp4").size < 18*1024*1024);
 });
 
 test("each world is one download within its budget and brings its player", async () => {
   for (const name of ["player.mjs","unpack.mjs","pace.mjs","support.js"]) assert.ok(statSync(output+"worlds/"+name).size>0,name);
   const {unpack} = await import("../examples/worlds/unpack.mjs");
-  for (const [id] of worlds) {
+  for (const [id] of [...worlds,...guests]) {
     const sizes = ["world.js","world.wasm","world.data"].map(name=>statSync(output+"worlds/"+id+"/"+name).size);
     assert.ok(sizes.every(size=>size>0) && sizes.reduce((sum,size)=>sum+size) < 25*1024*1024,id+" "+sizes);
     const packed = readFileSync(output+"worlds/"+id+"/world.data");
@@ -183,6 +184,15 @@ test("each world is one download within its budget and brings its player", async
   for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","BasisUniversal.txt","Emscripten.txt","Emdawnwebgpu.txt"])
     assert.ok(statSync(output+"worlds/licenses/"+file).size > 0,file);
   assert.doesNotMatch(readFileSync(output+"worlds/licenses/NOTICES.txt","utf8"),/was not found/);
+});
+
+test("a scene that the front page does not show opens by its address", () => {
+  const home = readFileSync(output+"home.mjs","utf8"), play = readFileSync(output+"play.mjs","utf8");
+  for (const [id,name] of guests) {
+    assert.ok(home.includes(`${id}: "${name}"`),id);
+    assert.match(play,new RegExp(`^    ${id}: \\[`,"m"),id+" has a moment on the timeline");
+    assert.ok(!readFileSync(output+"index.html","utf8").includes(name),name);
+  }
 });
 
 test("each motion preview is optional and fits its transfer budget", () => {

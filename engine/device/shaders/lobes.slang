@@ -40,6 +40,7 @@ struct Lobes {
     float bend;        // The same for the surface, in the direction of the view. Never below zero.
     float3 hairColour; // The base colour, which hairSurface replaces.
     float buried;      // Units of hair over the strand, from the occlusion map.
+    float outer;       // 1 where the outer side of the hair shows, -1 where the inner side does.
 };
 
 float lobeLow(float word) { return f16tof32(asuint(word)); }
@@ -117,6 +118,7 @@ Lobes readLobes(Transform normal) {
     l.bend=0;
     l.hairColour=0;
     l.buried=0;
+    l.outer=1;
     return l;
 }
 
