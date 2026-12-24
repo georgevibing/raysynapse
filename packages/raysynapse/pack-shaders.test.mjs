@@ -1,7 +1,9 @@
 // Shader programs get short private names before they are packed. They must stay the same programs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { packGroup, sameProgram, tidy, unpackGroup } from './pack-shaders.mjs';
+import { declarations, linesOf, packGroup, parts, rename, sameAfterPacking, sameProgram, shortNames, squeeze, tidy, unpackGroup } from './pack-shaders.mjs';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 
 const program = (n) => `struct Light_0
 {
@@ -36,7 +38,7 @@ test('private names no longer depend on the program around a function', () => {
   const text = tidy(program(3));
   assert.match(text, /light_0\.colour_0\.xyz/, 'members and shared names stay');
   assert.match(text, /fn main\(@location\(0\) uvq0 : vec2<f32>\)/);
-  assert.ok(!/\n\n/.test(text) && sameProgram(program(3), text));
+  assert.ok(sameProgram(program(3), text));
 });
 
 test('a program that means something else is noticed', () => {
@@ -53,9 +55,56 @@ test('a new name never meets one that is there already', () => {
   assert.match(text, /fn f_0\(aq1 : i32\)[^]*var aq2 : i32 = aq1 \+ aq0;/);
 });
 
-test('programs come out of a pack as they went in, and equal parts are stored once', () => {
-  const base = packGroup([['a', tidy(program(3))], ['b', tidy(program(40))]]), more = packGroup([['c', tidy(program(7)) + 'fn other_0() {}\n']], base.blocks);
-  assert.deepEqual(base.files.a, base.files.b);
-  assert.equal(more.blocks.length, 1);
-  assert.equal(unpackGroup(more, base.blocks)[0][1], tidy(program(7)) + 'fn other_0() {}\n');
+const cut = (text) => declarations(tidy(text));
+const library = () => import('data:text/javascript,' + encodeURIComponent(stripTypeScriptTypes(readFileSync(new URL('src/shaders.ts', import.meta.url), 'utf8'))
+  .replace("import { fail } from './errors.js';", 'const fail = (code, message) => { throw Error(message); };')));
+
+test('the library knows every part of the base programs and asks for it when a setting needs it', async () => {
+  const { groupsFor, spare, addresses } = await library(), usual = { shadowPages: 4, temporalScale: 'native', sceneSamples: 1, pageFilter: 'soft' };
+  assert.deepEqual([...spare].sort(), Object.keys(parts).sort());
+  for (const part of spare) assert.ok(part in addresses, part);
+  assert.deepEqual(groupsFor(usual, false), ['base']);
+  assert.deepEqual(groupsFor(usual, true), ['base', 'sky']);
+  assert.deepEqual(groupsFor({ ...usual, shadowPages: 0 }, false), ['base', 'plain']);
+  assert.deepEqual(groupsFor({ ...usual, temporalScale: 'off' }, false), ['base', 'direct']);
+  for (const temporalScale of ['off', 'native']) assert.deepEqual(groupsFor({ ...usual, temporalScale, sceneSamples: 4 }, false), ['base', 'samples']);
+  assert.deepEqual(groupsFor({ ...usual, lobes: true, diffuseGrid: true, pageFilter: 'hard' }, false), ['base', 'lobes', 'filters', 'probes', 'grid-base', 'grid-lobes', 'grid-filters']);
+});
+
+test('a declaration ends where WGSL ends it', () => {
+  const found = declarations(program(3));
+  assert.deepEqual(found.map((one) => one.split(/[\n(]/)[0]), ['struct Light_0', '@binding', 'fn shade_0', '@fragment']);
+  assert.ok(found[0].endsWith('};') && found[1].endsWith('light_0 : Light_0;') && found[3].endsWith('}'));
+  assert.throws(() => declarations('enable f16;\nfn a() {}\n'), /first line/);
+  assert.throws(() => declarations('fn a() {}\nvar<private> b : i32'), /after the last/);
+});
+
+test('only spaces that mean nothing go', () => {
+  assert.equal(squeeze('var a : vec3<f32> = b - -c;\n    // note\n  return  x ;'), 'var a:vec3<f32> =b- -c;return x;');
+  for (const [from, to] of [['a - -b;', 'a--b;'], ['a & &b;', 'a&&b;']]) assert.equal(sameProgram(from, to), false);
+  assert.ok(sameProgram(program(3), squeeze(program(3))));
+});
+
+test('short names are one for one and leave the words of WGSL alone', () => {
+  const text = tidy(program(3)), names = shortNames(text), short = rename(text, names);
+  assert.equal(new Set(names.values()).size, names.size);
+  for (const word of ['xyz', 'vec3<f32>', '@location(0)', 'fn main(', 'ptr<function']) assert.ok(short.includes(word), word);
+  assert.ok(!/_\d/.test(short) && short.length < text.length);
+  const many = shortNames(Array.from({ length: 3000 }, (_, i) => `n_${i}`).join(' ') + ' a b x');
+  for (const word of ['a', 'b', 'x', 'if', 'do', 'fn', 'let', 'var']) assert.ok(![...many.values()].includes(word), word);
+  assert.ok(sameAfterPacking(program(3), short, names) && sameAfterPacking(program(40), declarations(short).reverse().join('\n'), names));
+  assert.equal(sameAfterPacking(program(3), short.replace('1.5e-3f', '1.5e-4f'), names), false);
+  assert.equal(sameAfterPacking(program(3), declarations(short).slice(1).join('\n'), names), false);
+});
+
+test('programs come out of a pack as they went in, equal parts are stored once, and the library reads the same', async () => {
+  const extra = cut('fn other_0() {}\n' + program(7)), flat = (text) => squeeze(text);
+  const small = packGroup([['a', cut(program(3))], ['b', cut(program(40) + 'fn only_0() {}\n')]], [], flat), more = packGroup([['c', extra]], linesOf(small), flat);
+  assert.deepEqual([linesOf(small).length, linesOf(more).length], [5, 1]);
+  const text = unpackGroup(more, linesOf(small))[0][1];
+  assert.deepEqual(text.split('\n').sort(), extra.map(flat).sort());
+  const { unpack } = await library();
+  assert.deepEqual(unpack(more, small), unpackGroup(more, linesOf(small)));
+  assert.deepEqual(unpack(small, small), unpackGroup(small));
+  assert.throws(() => unpack({ ...more, format: 1 }, small), /different versions/);
 });

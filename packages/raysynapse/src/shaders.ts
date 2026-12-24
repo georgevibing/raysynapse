@@ -2,12 +2,24 @@
 import { fail } from './errors.js';
 import type { Quality } from './options.gen.js';
 
-/** One group from pack-shaders.mjs. */
-export interface Packed { readonly format: number; readonly blocks: readonly string[]; readonly files: Readonly<Record<string, readonly number[]>> }
+/** One group from pack-shaders.mjs, which explains the parts. */
+export interface Packed {
+  readonly format: number;
+  readonly files: readonly string[];
+  readonly sets: readonly (readonly number[])[];
+  readonly of: readonly number[];
+  readonly shared: readonly (readonly [set: number, from: number, count: number])[];
+  readonly text: string;
+}
 
 // Bundlers find these files because each address is written out.
 export const addresses = {
   base: () => new URL('./shaders/base.json', import.meta.url),
+  sky: () => new URL('./shaders/sky.json', import.meta.url),
+  plain: () => new URL('./shaders/plain.json', import.meta.url),
+  direct: () => new URL('./shaders/direct.json', import.meta.url),
+  samples: () => new URL('./shaders/samples.json', import.meta.url),
+  rest: () => new URL('./shaders/rest.json', import.meta.url),
   lobes: () => new URL('./shaders/lobes.json', import.meta.url),
   scatter: () => new URL('./shaders/scatter.json', import.meta.url),
   reflections: () => new URL('./shaders/reflections.json', import.meta.url),
@@ -32,16 +44,23 @@ export const addresses = {
 };
 export type Group = keyof typeof addresses;
 
-/** The groups that a pipeline with these settings draws with. base is always first. */
-export function groupsFor(quality: Quality): Group[] {
+/** What groupsFor may leave out by mistake. The engine names a program that it misses, and then these load. */
+export const spare: readonly Group[] = ['sky', 'plain', 'direct', 'samples', 'rest'];
+
+/** The groups that a pipeline with these settings draws with. base is always first. `sky` tells whether a picture is behind the scene. */
+export function groupsFor(quality: Partial<Quality>, sky: boolean): Group[] {
   const groups: Group[] = ['base'];
-  const cameras: [boolean, Group][] = [
-    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [quality.pageFilter !== 'soft', 'filters'],
+  if (sky) groups.push('sky');
+  if (!quality.shadowPages) groups.push('plain');
+  if (quality.sceneSamples === 4) groups.push('samples');
+  else if (quality.temporalScale === undefined || quality.temporalScale === 'off') groups.push('direct');
+  const cameras: [boolean | undefined, Group][] = [
+    [quality.lobes, 'lobes'], [quality.scatterBlur, 'scatter'], [quality.ambientOcclusion, 'occlusion'], [(quality.pageFilter ?? 'soft') !== 'soft', 'filters'],
     [quality.directionalRefinement, 'refinement'], [quality.sampleCutouts, 'cutouts'], [quality.differentialMotion, 'motion'], [quality.jointFiltering, 'joint'],
   ];
   for (const [on, group] of cameras) if (on) groups.push(group);
   if (quality.screenReflections) groups.push('reflections');
-  if (quality.fogTile > 0) groups.push('fog');
+  if (quality.fogTile) groups.push('fog');
   if (quality.indirectSurfaces) groups.push('indirect');
   if (quality.diffuseGrid) {
     groups.push('probes', 'grid-base');
@@ -50,5 +69,12 @@ export function groupsFor(quality: Quality): Group[] {
   return groups;
 }
 
-export const unpack = (group: Packed, base: Packed): [name: string, text: string][] =>
-  Object.entries(group.files).map(([name, row]) => [name, row.map((i) => (i < 0 ? base.blocks[-1 - i] : group.blocks[i]) ?? fail('internal', `The shader ${name} is incomplete`)).join('')]);
+export function unpack(group: Packed, base: Packed): [name: string, text: string][] {
+  const lines = group.text.split('\n'), shared = base.text.split('\n'), texts: string[][] = group.files.map(() => []);
+  const give = (set: number, some: readonly string[]): void => { for (const file of group.sets[set]!) texts[file]!.push(...some); };
+  // A cache can hold a file of another version.
+  if (group.format !== 2 || base.format !== 2 || group.shared.some(([, from, count]) => from + count > shared.length)) fail('internal', 'The shader files are from different versions of raysynapse. Install the package again and clear the bundler cache');
+  group.of.forEach((set, i) => give(set, [lines[i]!]));
+  for (const [set, from, count] of group.shared) give(set, shared.slice(from, from + count));
+  return group.files.map((name, i) => [name, texts[i]!.join('\n')]);
+}

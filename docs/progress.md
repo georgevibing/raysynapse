@@ -2,6 +2,32 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Load only the shaders that a page draws with
+
+24 December 2026 · adoption P0.1 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU and Playwright WebKit · no Windows run yet
+
+**Outcome.** A first visit downloads 395 kB instead of 424 kB, and 511 kB instead of 543 kB with a first model. With gzip it is 487 instead of 539 kB, and 625 instead of 681 kB. Nothing was taken out. The first picture comes about 10 ms sooner from a local server, 105 instead of 116 ms.
+
+Same page and method as in [the first step](#make-the-typescript-package-lighter).
+
+**What changed.**
+
+- **Shaders of the first visit, 53 to 29 kB, or 79 to 34 kB with gzip.** The base file holds the 16 programs that a usual pipeline draws with. The programs for a visible sky, four samples, no shadow pages and no temporal scaling have files of their own. Names that the compiler made up are short, and the same in all programs. A declaration is stored once with the list of programs that use it.
+- **Module, 334 to 327 kB.** The reader leaves out thin features, which nothing in the package asks for. `ENGINE_ASSETS_THIN_FEATURES` does this.
+
+**Safety.** The packer takes every program out of its pack again and compares it with its source, word by word. It stops when anything but a made-up name or the order of declarations differs. When the engine asks for a program that no file of the chosen settings holds, the library loads the other base programs and tries again. A package that was made to forget its extra files still drew the same pictures in three settings, which need all of those files.
+
+**Pictures.** All 139 programs compile in both browsers. Of 30 settings, 17 in Chromium and 14 in WebKit were identical to `main`, and two could not start with either package. The others had the walk a step earlier or later, as `main` has from run to run. In six more runs of 13 settings, 151 of the 156 new pictures had also come up with `main`.
+
+**Speed.** Medians of nine runs taking turns, in Chromium: 0.97 ms against 0.96 ms for 1,000 moving boxes, and 3.22 ms for both with 40 robots. Runs of one package differ by up to 5%.
+
+**Tried and dropped.**
+
+- **The engine in two files.** Binaryen's `wasm-split` can move functions that a recording never saw into a second file. After a recording of ordinary use the first file had 276 kB and the second 68 kB. But a call such as `spawn` cannot wait for a download, so a page would stand still when it needs the second file. Six of seven recordings of other pages needed functions that the first had missed, down to adding a texture to a list. Reopen only when calls into the engine can wait.
+- **Effect passes outside the large functions**, so that a split could move them: 4 kB.
+- **The smallest size for the file that makes pipelines:** 5 kB, but the same file draws every frame.
+- **The mesh encoder and simplifier on demand.** Every imported mesh uses the first and nearly every model the second.
+
 ## Hold a scene above 256 MB in the browser
 
 24 December 2026 · Every game that starts from the starter's page or the TypeScript package · Chromium WebGPU and D3D12 on an RTX 4090

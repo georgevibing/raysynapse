@@ -294,17 +294,19 @@ export class Renderer {
       signal?.throwIfAborted();
       started = await takeDevice();
       signal?.throwIfAborted();
-      preload(assetBase);
+      const draws = options.sky !== null && (options.skyOptions?.visible ?? options.sky !== undefined);
+      preload(groupsFor({ ...reserved, ...options.pipeline } as Partial<Quality>, draws), assetBase);
       native = await Native.create(started.device, canvas, options.animation !== 'cpu', assetBase);
       signal?.throwIfAborted();
       renderer = new Renderer(options, started, native, ending);
       renderer.#finished = finished;
       await applySky(native, options.sky === undefined ? {} : options.sky, { visible: options.sky !== undefined, ...options.skyOptions }, assetBase, signal);
-      await native.shaders(groupsFor(renderer.#quality));
+      await native.shaders(groupsFor(renderer.#quality, native.run('drawsSky')));
       signal?.throwIfAborted();
       if (options.resize !== 'manual') renderer.#follow();
       else renderer.resize(canvas.width, canvas.height);
-      native.run('prepare', '#raysynapse', renderer.#width, renderer.#height, false);
+      await renderer.#make((run) => run());
+      signal?.throwIfAborted();
       signal?.removeEventListener('abort', abort);
       signal?.addEventListener('abort', () => void renderer!.dispose(), { once: true });
       void renderer.#prepareFirst();
@@ -715,6 +717,10 @@ export class Renderer {
     if (this.#preparing || !this.#missing().length) return;
     void this.#remake().catch((error: unknown) => { if (error instanceof RaySynapseError) this.#report(error); else throw error; });
   }
+  /** Start a pipeline for the current quality. `when` picks the moment. */
+  #make(when: (run: () => void) => void | Promise<void>): Promise<void> {
+    return this.#native.withShaders(groupsFor(this.#quality, this.#native.run('drawsSky')), () => when(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false)));
+  }
   /** Make another pipeline while this one keeps drawing, and change over between two frames. */
   async #remake(): Promise<void> {
     if (this.#preparing) {
@@ -728,8 +734,7 @@ export class Renderer {
     const wanted = this.#missing(), quality = this.#quality as unknown as Record<string, unknown>, before = new Map(wanted.map((name) => [name, quality[name]]));
     try {
       for (const name of wanted) quality[name] = name === 'fogTile' ? (this.#level === 'high' ? 8 : 16) : true;
-      await this.#native.shaders(groupsFor(this.#quality));
-      await this.#between(() => this.#native.run('prepare', '#raysynapse', this.#width, this.#height, false));
+      await this.#make((run) => this.#between(run));
       while (!this.#disposed && !this.#lost && this.#native.run('preparing')) await wait(8);
       await this.#between(() => { this.#native.run('adopt'); this.#select(); });
     } catch (error) {

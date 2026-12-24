@@ -15,6 +15,7 @@ set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG -flto")
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -flto")

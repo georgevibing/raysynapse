@@ -470,8 +470,12 @@ static Scene readSceneImpl(Reader& file, ReadOptions options) {
     file.finish();
     if (options.validateSurface)
         validateSurface(scene);
+#ifdef ENGINE_ASSETS_NO_THIN_FEATURES
+    require(!options.deriveThinFeatures, "This build cannot derive thin features. Set ENGINE_ASSETS_THIN_FEATURES=ON");
+#else
     if (options.deriveThinFeatures)
         deriveThinFeatures(scene);
+#endif
     if (options.info)
         *options.info = std::move(info);
     return scene;
