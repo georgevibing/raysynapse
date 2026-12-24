@@ -185,7 +185,7 @@ With every surface left out the picture is the one without reflections, to the b
 
 ## Smooth the outlines at Low
 
-24 December 2026 · rendering P1.4 · Every view with `TemporalScale::off` and one scene sample · MacBook Air M5, Chromium WebGPU and Playwright WebKit · compiled for D3D12, not run there yet
+24 December 2026 · rendering P1.4 · Every view with `TemporalScale::off` and one scene sample · MacBook Air M5, Chromium WebGPU and Playwright WebKit · base suite and `--occlusion` on an RTX 4090, D3D12 and Chromium WebGPU
 
 **Outcome.** The edge of an object no longer jumps by about a pixel in every frame. It did so at rest too. Medium and High draw as before.
 
@@ -207,20 +207,30 @@ Nothing stays behind the moving card, and 99.7% of the pixels that changed in th
 
 **Corrected the same day.** The first version, `ff30dcb`, failed two modes of the kit that had not been run before it was pushed. A session on an RTX 4090 found it.
 
-- The base suite saw 3 codes beside a moving wave, where 2 are allowed. Two or three pixels lay 1.51 pixels from the edge and touched it at a corner alone. While an edge moves, such a pixel is no longer part of the outline. The check reads 0 again.
+- The base suite saw 3 codes beside a moving wave, where 2 are allowed. Two or three pixels lay 1.51 pixels from the edge and touched it at a corner alone. While an edge moves, such a pixel is no longer part of the outline. The check reads 0 again, on D3D12 too.
 - An outline that moves also keeps less history now, as in the newer filter. That took the error of the moving card from 0.85 to the figures above.
-- `--occlusion` counts more pixels than its records, see below.
+- `--occlusion` counted more pixels than its records, see below.
 
-**Occlusion at an outline.** In motion [ambient occlusion](ambient-occlusion.md) is now about twice as close to the view held still, but `--occlusion` reports four figures above their records. The records stay as they are until the owner decides.
+**Occlusion at an outline.** In motion [ambient occlusion](ambient-occlusion.md) is now about twice as close to the view held still, but `--occlusion` counted more pixels than on record in the pan, and at light points in the roll and the panned roll.
 
 | 120-frame pan, MacBook Air, Chromium | Before | After |
 | --- | ---: | ---: |
 | Darkening against the view held still, RMS over all pixels, in codes | 0.709 | 0.365 |
 | Pixels more than 16 codes off in the finished picture | 1,546 | 0 |
 | Pixels more than 2 codes too dark, all | 1,311 | 1,657 |
-| The same as the check counts them, record 442 | 442 | 565 |
+| The same as the check counts them | 442 | 565 |
 
-An edge that jumped was either right or far off. Blended, it is a little off in more pixels. The check also leaves out pixels whose colour moved without occlusion. That hid many edges before and hides fewer now: 54 of the 158 new pixels in the pan. At light points the roll counts 154 pixels, record 124, and the panned roll 91, record 60. The pan there is below its record, 92 against 102.
+An edge that jumped was either right or far off. Blended, it is a little off in more pixels. The check also leaves out pixels whose colour moved without occlusion. That hid many edges before and hides fewer now: 54 of the 158 new pixels in the pan.
+
+**Records raised by the owner's decision.** The other way to meet them was to bring the jumping edges back. The frozen limits stay, and so does every other record. Pixels and the worst, from single runs:
+
+| Record | D3D12, RTX 4090 | Chromium, RTX 4090 | Chromium, M5 |
+| --- | ---: | ---: | ---: |
+| Pan | 423, 5 → 561, 7 | 426, 5 → 562, 7 | 442, 4 → 565, 7 |
+| Roll at light points | 133, 6 → 164, 7 | 134, 6 → 167, 7 | 124, 6 → 154, 6 |
+| Panned roll at light points | 59, 5 → 101, 4 | 62, 5 → 103, 4 | 60, 4 → 91, 4 |
+
+The other occlusion figures are at or below their records on all three. The roll at every pixel has a worst of 14 codes, where it had 26.
 
 **Cost.** GPU time of a frame at Low, 1920×1080, median of three runs taking turns. With 40 crates the filter takes 0.69 instead of 0.53 ms. In the worst case, 1,500 thin posts with an outline nearly everywhere, it takes 1.47 instead of 0.54 ms, and the frame 2.72 instead of 1.77 ms. Medium takes 3.8 and 4.4 ms for the same two scenes. The TypeScript package grows by 1.2 kB on a first visit.
 
