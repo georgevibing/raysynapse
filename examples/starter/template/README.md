@@ -43,7 +43,8 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 
 | Change | Where |
 | --- | --- |
-| Rules and camera | [main.cpp](main.cpp) |
+| Rules | [main.cpp](main.cpp) |
+| Cameras | [views.hpp](views.hpp) follows the player, lets you look around with a drag or the right stick, stays out of walls and switches to the cameras of the level and to free flight. See [game cameras](https://raysynapse.com/docs/game-cameras/) |
 | The player and its actions | [game.json](game.json) names the player's file in [models](models) and the clip each action plays |
 | Sky, sun, scenery, material values and text | [game.json](game.json), described below |
 | Animation | [moves.hpp](moves.hpp) blends the player's clips by speed and turning and turns its head toward the camera, using the clips `game.json` gives the actions `idle`, `walk` and `turn`. See the [animation graph guide](https://github.com/georgevibing/raysynapse/blob/main/docs/animation-graph.md). `world->play(model, "walk")` in [main.cpp](main.cpp) plays a clip directly when there is no graph |
@@ -157,7 +158,7 @@ Choose Low, Medium or High. [raster.hpp](raster.hpp) sets shadow size and bloom,
 
 - **Browser.** Set `?quality=low`, `medium`, `high` or `auto` in the address, or use the menu at the top right. A manual selection is saved for this game. Auto starts from the device's reported capabilities and lowers the preset when more than 5% of the frames take longer than 25 ms for a few seconds. To forget a saved choice, pick Auto.
 - **Windows.** Start with `--quality auto`, `low`, `medium` or `high`. Auto checks available graphics memory at startup. The F5–F8 keys change the choice until you quit.
-- **Touch.** Use the stick and Space together to steer and copy. Drag elsewhere on the left to move or on the right to look around in free flight. A short right tap also presses Space. These controls have been tested with simulated touch on desktop.
+- **Touch.** Use the stick and Space together to steer and copy. Drag elsewhere on the left to move or on the right to look around. A short right tap also presses Space. These controls have been tested with simulated touch on desktop.
 - **A browser without WebGPU**, or one whose graphics device does not start, gets a message before anything large downloads.
 
 The game ran in Chromium, Edge and Firefox on one Windows computer. [Devices and browsers](https://github.com/georgevibing/raysynapse/blob/main/docs/devices.md) lists what was run and gives the steps to check another device. Type `JSON.stringify(game)` in the browser console to read the quality in use, the graphics card and the middle frame time.

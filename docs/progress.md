@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Follow, blend and cut cameras
+
+25 December 2026 · [Game cameras](game-cameras.md) · New games use it · CPU tests, and the starter in Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 runs the same code and was only built and tested without a picture
+
+**Outcome.** A new game follows its player with a soft camera that turns with the mouse, the right stick or a finger, stays out of walls and glides to free flight and back. Before, the camera was fixed to the player and every switch was a cut.
+
+| Test | Result |
+|---|---|
+| Follow a runner for two seconds at 30, 60 and 144 frames a second and with uneven frames | The camera ends within 3 cm of the same place |
+| Blend in, back, back halfway, into a third camera and between two follow cameras | No jump in place or in speed |
+| Blend halfway around one subject, 5 m away | The camera stays 4.95 to 5.05 m away and level |
+| A wall behind, a corridor, a corner, a low ceiling, a row of posts and a doorway, at 30 and 144 frames a second | The subject stays in sight, the eye 5 cm out of every wall |
+| A teleport, a camera change and a leap that nobody declared | One new shot number each, and none for running or looking around |
+
+Time for one step with a blend in every second part of the run, median of 6,000 frames:
+
+| Walls | Time |
+|---|---:|
+| None | 0.1 µs |
+| `stage.pick` in the starter's yard, 73 triangles | 1.2 µs |
+| The same over one ground of 10,000 triangles | 163 µs |
+| The same over one ground of 100,000 triangles | 1,570 µs |
+
+**Limits.** `stage.pick` reads every triangle of an object whose box the ray crosses. That is right for a click and too slow for a camera over a detailed ground. Ask a physics engine or simple shapes there. The camera does not look for a better side when a wall is in the way.
+
 ## Keep a clean picture at any speed
 
 25 December 2026 · [History and jitter](cameras.md#history-and-jitter), on by default · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 shares the code and was only built and tested without a picture

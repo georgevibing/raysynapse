@@ -124,6 +124,7 @@ struct ObjectState {
 struct StateSnapshot {
     bool hasCamera = false;
     engine::render::Perspective camera{};
+    std::string cameraWhy; // Which camera has the picture and why, or empty.
     engine::gpu::Lighting lighting{};
     engine::gpu::FrameStats::Totals stats{};
     std::uint32_t localLights = 0;
@@ -143,8 +144,9 @@ struct StateSnapshot {
 };
 
 inline void fillState(StateSnapshot& out, const World& world, const Observed& observed,
-                      std::string_view playerGraphState = {}) {
+                      std::string_view playerGraphState = {}, std::string_view cameraWhy = {}) {
     out.hasCamera = observed.hasCamera;
+    out.cameraWhy = cameraWhy;
     out.camera = observed.camera;
     out.lighting = observed.lighting;
     out.stats = observed.stats;
@@ -335,6 +337,10 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
         appendJsonNumber(out, snap.camera.nearClip);
         out += ",\"far\":";
         appendJsonNumber(out, snap.camera.farClip);
+        if (!snap.cameraWhy.empty()) {
+            out += ",\"why\":";
+            appendJsonString(out, snap.cameraWhy);
+        }
         out += '}';
     } else {
         out += "null";

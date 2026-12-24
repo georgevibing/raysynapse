@@ -100,10 +100,10 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `volumes` — `Volume`, `VolumeSource`, `VolumeSolid`, `VolumeMover`, `FlameLook`, `SmokeLook`, `VolumeSparks`, `VolumeState` for `setVolumes`
 - `device` — `Device`, `Config`, `Lighting`, `TextureStats`, `prepareSceneTextures`, `Hud`, `RenderTarget`, `FrameStats`
 - `render` — `Perspective`, `Ray`, `Scene`, `Material`, `ViewInput`, `Format`, `CompressionSupport`, `MeshBuilder`, `raycast`
+- `cameras` — `camera::Director`, `Orbit`, `Subject`, `Fly`, `State`, `Lens`, `look()`, `from()`
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
 - `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
-- `text` — `Fonts`, `Style`, `Layout`, `text::draw`
-- `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
+- `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
 - `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker`
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**

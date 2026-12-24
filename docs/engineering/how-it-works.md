@@ -406,6 +406,18 @@ Guide: [Frame a scene with a camera](../cameras.md).
 
 **Parallel jitter.** The parallel lens shifts every depth by the same amount and reports it in `frame.view.jitter` like the perspective lens.
 
+## Game cameras
+
+Guide: [Game cameras](../game-cameras.md). Source: [camera-rig.hpp](../../engine/render/camera-rig.hpp) and [camera-director.hpp](../../engine/render/camera-director.hpp). GLM only.
+
+**Following.** `Smooth` is a critically damped spring, solved exactly for the length of the frame while its goal moves in a straight line. Two half steps give the same place as one whole step, so an uneven frame rate does not show. It trails a steady goal by `2 / rate` seconds, with `rate = 6.63835 / settle`. Looking around turns the arm of the camera directly and never passes through the spring.
+
+**Blending.** A blend does not mix two cameras. At its start the director takes the difference between the picture on screen and the new camera, with its speed, and lets that difference fade to nothing. The old camera may stop or disappear. An interrupted blend starts again from what is on screen, so there is no jump in place or speed. The fade is a fifth-degree curve with no speed and no acceleration at both ends. The leftover speed runs out within half a second. Both cameras are written as a pivot, an arm in the axes of the picture, yaw, pitch, roll and the logarithm of the zoom. With the same subject the arm swings around it, and the horizon stays level.
+
+**Cuts.** Every shot has a number from one counter for the whole program. The renderer compares it with the last one and restarts all history together. The director also looks for leaps that nobody declared. It compares the travel of the live camera with the last two paces it had, so physics at a low rate is no leap. Only travel counts, because a fast look with the mouse is no cut.
+
+**Walls.** Five rays go from the pivot to the eye and to four points around it. The shortest free part decides. The camera comes closer in the same frame, waits, then eases back. Easing in would draw the inside of the wall.
+
 ## Second views, HUD and vsync
 
 Guide: [Draw several cameras and a HUD](../display.md).

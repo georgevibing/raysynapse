@@ -783,9 +783,12 @@ class RecipeHarness final : public host::Game {
         output.apply(*pipeline);
 
         const float aspect = float(width) / float(height);
-        const auto shot = mode == "follow-camera" ? followCam.update(lastInput, position, aspect, lastDt) : camera(aspect);
+        if (mode == "follow-camera") followCam.update(lastInput, position, lastDt);
+        const auto follow = followCam.cameras.frame(width, height);
+        const auto shot = mode == "follow-camera" ? follow.camera : camera(aspect);
         const render::ViewInput view{.camera = shot, .width = width, .height = height, .time = time,
-                                     .sampling = render::Sampling::temporal};
+                                     .sampling = render::Sampling::temporal,
+                                     .shot = mode == "follow-camera" ? follow.number : 0};
         pipeline->resize(width, height);
         const unsigned cascades = mode == "sun-shadow-cascades" ? 4u : (raster::cascades() ? raster::level().cascades : 0u);
         const auto outStatus = output.status(*pipeline, raster::level().autoExposure);
@@ -1070,9 +1073,11 @@ export function writeLoadingMainCpp(projectDir, baseMainText, placement = 'befor
         writeLargeZonePack(zonePackPath);
 `,
   );
+  const inspectMarker = '    void choose() override { controls.choose(*pipeline, problem); }';
+  assert(mainText.includes(inspectMarker), 'Expected choose() in template main.cpp');
   mainText = mainText.replace(
-    '    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }',
-    `    void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
+    inspectMarker,
+    `${inspectMarker}
     void state(host::StateWriter& out) const override {
         out.integer("loadingFrames", loadingFrames);
         out.integer("levelFrames", levelFrames);

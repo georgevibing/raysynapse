@@ -63,6 +63,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Put a picture behind the scene](sky.md) | Yes | Yes | Opt-in | `Quality::sky` | Supply a panorama and the environment baked from it. Takes 43 MiB at 4096 × 2048. One picture per Pipeline. |
 | [Draw a sky from altitude](weather.md) | Yes | Yes | Opt-in | `Quality::atmosphere`, `Effects::atmosphereSteps`, `Effects::seaLevel` | Perspective view within the shell. More integration steps cost more per pixel. |
 | [Keep a wire visible](meshes.md#keep-a-wire-visible) | Yes | Yes | Opt-in | See guide | Scene::thin takes 32 bytes per vertex. Opaque fixed meshes or a rigid single-joint part. With one sample, flat strips can use split coverage. Closed rods stay opaque. |
+| [Follow, blend and cut cameras](game-cameras.md) | Yes | Yes | New games | See guide | Runs on the CPU. Offer your cameras each frame and the highest priority wins. A wall check asks five rays a step. |
 | [Animate a rig](animation-graph.md) | Yes | Yes | Starter robot | See guide | Keep a controller per actor. Pose work grows with active layers and joints. |
 | [Skin on the device](skinning.md) | Yes | Yes | Opt-in | `Quality::skinning` | Stage the skinned program. Palette buffers and pose history consume storage. |
 | [Render another view](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTargets` | Reserve render targets and retain histories per view. Each extra camera repeats its draws. |

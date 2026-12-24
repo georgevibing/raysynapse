@@ -277,7 +277,8 @@ Read `rendering.temporal` (`single`, `stock`, `shared` or `supersampled`), `rend
     "fovY": 0.75,
     "aspect": 1.77778,
     "near": 0.05,
-    "far": 120
+    "far": 120,
+    "why": "follow, priority 0 of 1 offer. First picture"
   },
   "stats": {
     "draws": 7,

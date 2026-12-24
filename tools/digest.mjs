@@ -96,6 +96,15 @@ export const MODULES = Object.freeze([
     note: 'Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `Weather`, `Fx`) stays in `engine/render/README.md`.',
   },
   {
+    id: 'cameras',
+    title: 'Game Cameras',
+    target: 'engine::render',
+    include: '#include <engine/render/camera-director.hpp> // + camera-rig.hpp',
+    summary: 'Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts and keeps out of walls.',
+    headers: ['engine/render/camera-rig.hpp', 'engine/render/camera-director.hpp'],
+    skipSymbols: new Set(),
+  },
+  {
     id: 'lights',
     title: 'Local Lights, Shadow Pages and Environment',
     target: 'engine::render + engine::materials',
