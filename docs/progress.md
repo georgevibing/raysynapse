@@ -2,6 +2,37 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Smooth the outlines at Low
+
+24 December 2026 · rendering P1.4 · Every view with `TemporalScale::off` and one scene sample · MacBook Air M5, Chromium WebGPU and Playwright WebKit · compiled for D3D12, not run there yet
+
+**Outcome.** The edge of an object no longer jumps by about a pixel in every frame. It did so at rest too. Medium and High draw as before.
+
+**Cause.** The filter reused the earlier colour only where its depth matched one surface. At an outline the jittered sample lands on the front and the back in turn, so every other frame dropped its history and showed the raw sample.
+
+**What changed.** Such a pixel now follows the rule of the [newer filter](engineering/how-it-works.md#reconstruct-the-camera), without its finer samples. The history keeps its format.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| Values that vary by more than 4 codes at rest, clear sky, 480×300 | 6,315 | 320 |
+| The same with a picture as sky | 6,181 | 292 |
+| Outline of a moving card before a wall, share of the error of single sampling | 1.353 | 0.847 |
+| The same before open sky | 1.394 | 0.848 |
+| The same before a mirroring wall | 1.266 | 0.853 |
+| Contrast of thin wires in a pan | 80.2% | 80.9% |
+| Fog at rest, 99th percentile of the change per pixel, limit 1 code | 1.438 | 0.742 |
+
+Nothing stays behind the moving card. The short modes of the kit found no new miss, and 99.7% of the pixels that changed in the `lobes` pictures lie at an edge. The pictures of Medium, High and four samples are identical. `kit-check --temporal` now fails when the plain filter goes above 0.9 at an outline or below 75% contrast in the wires.
+
+**Cost.** GPU time of a frame at Low, 1920×1080, median of four runs taking turns. With 40 crates the filter takes 0.67 instead of 0.52 ms. In the worst case, 1,500 thin posts with an outline nearly everywhere, it takes 1.40 instead of 0.54 ms, and the frame 2.62 instead of 1.77 ms. Medium takes 3.8 and 4.4 ms for the same two scenes. The TypeScript package grows by 1.2 kB on a first visit.
+
+**Tried and dropped.**
+
+- **Every outline, thin ones too.** Wires and slats nearly vanished in a pan, at 46% contrast. A filter without finer samples cannot remember a line that a frame missed. The rule now needs a front surface two pixels wide.
+- **Samples moved back to the pixel centre and a cubic read of the history**, as the newer filter has them. The outline was no better, 0.842 instead of 0.836, and wires fell to 34%.
+
+**Limits.** Lines thinner than a pixel flicker as before. So do outlines before the analytic atmosphere and across glass or smoke. Four samples keep the earlier rule.
+
 ## Load only the shaders that a page draws with
 
 24 December 2026 · adoption P0.1 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU and Playwright WebKit · no Windows run yet

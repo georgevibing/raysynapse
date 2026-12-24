@@ -22,6 +22,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- Outlines no longer flicker at Low and wherever [temporal scaling](docs/lighting-motion.md) is off. The edge of every object jumped by about a pixel in every frame, even at rest. Lines thinner than a pixel still flicker. [Cost and check](docs/progress.md#smooth-the-outlines-at-low).
 - The [TypeScript package](docs/typescript.md) starts at every quality level with `pipeline: { temporalScale: 'off' }`. Only Low did before. `setQuality` can also change the level of such a renderer.
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
 - The shadow of a strap or a collar on [skin](docs/skin.md) and on [cloth with sheen](docs/surfaces.md) has a soft edge. It ended in teeth.

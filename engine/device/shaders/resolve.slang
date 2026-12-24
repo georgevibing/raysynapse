@@ -386,8 +386,162 @@ float3 layerColor(float count) {
     return lerp(c,float3(255,250,242),saturate((count-32.)*.03125))/255.;
 }
 
+// Is one depth in front of another by more than a surface moves in a frame?
+bool before(float a,float b) { return b-a>max(.005,.015*a); }
 #ifdef RECONSTRUCTION
 #include "temporal.slang"
+#endif
+
+// The samples of a pixel at an outline land on both sides of it in turn. A test against one depth
+// drops the history there in every other frame, and the outline crawls even at rest. An application
+// that replaces pixels has no depth for them, and four samples smooth an outline within the frame.
+#if defined(PHOTOMETRIC) && !defined(FOUR_SAMPLES) && !defined(CUSTOM_RESOLVE) && !defined(FIELD_PROGRAM)
+#define OUTLINES
+// Does an outline cross the 3x3 pixels around this one? Like neighbours, the browser reads the pixels
+// on its own side and takes the others from the quad, so call it in uniform control flow.
+bool outlined(float2 position,int2 pixel,float own) {
+    int2 last=int2(frame.screen.xy)-1;
+#ifdef WEB
+    int2 side=(int2(position)&1)*2-1,far=clamp(int2(position)+side,0,last);
+    float2 s=float2(side);
+    float a=own,b=motion.Load(int3(far.x,pixel.y,0)).w,c=motion.Load(int3(pixel.x,far.y,0)).w,d=motion.Load(int3(far,0)).w;
+    float ax=a-s.x*ddx_fine(a),cx=c-s.x*ddx_fine(c),ay=a-s.y*ddy_fine(a),by=b-s.y*ddy_fine(b),axy=ax-s.y*ddy_fine(ax);
+    float nearest=min(min(min(min(a,b),min(c,d)),min(min(ax,cx),min(ay,by))),axy);
+    float farthest=max(max(max(max(a,b),max(c,d)),max(max(ax,cx),max(ay,by))),axy);
+#else
+    float nearest=own,farthest=own;
+    [unroll] for(int k=0;k<9;++k) {
+        float depth=motion.Load(int3(clamp(pixel+int2(k%3-1,k/3-1),0,last),0)).w;
+        nearest=min(nearest,depth);
+        farthest=max(farthest,depth);
+    }
+#endif
+    return before(nearest,farthest);
+}
+
+// Is the front surface at least two pixels wide here? A thinner one is missed in some frames, and
+// blending its few samples with what is behind would wash it out.
+bool wide(int2 pixel,float front,float4 around[9]) {
+    int2 last=int2(frame.screen.xy)-1;
+    bool covers[9];
+    [unroll] for(int k=0;k<9;++k) covers[k]=around[k].w>0. && !before(front,around[k].w);
+    if(covers[4]) return (covers[3] || covers[5]) && (covers[1] || covers[7]);
+    // From beside it, look one pixel further in every direction that meets it.
+    bool straight=covers[1] || covers[3] || covers[5] || covers[7],result=true;
+    [unroll] for(int j=0;j<4;++j) {
+        int at=straight ? 2*j+1 : (j<2 ? 2*j : 2*j+2);
+        [branch] if(covers[at]) {
+            float beyond=motion.Load(int3(clamp(pixel+2*int2(at%3-1,at/3-1),0,last),0)).w;
+            result=result && beyond>0. && !before(front,beyond);
+        }
+    }
+    return result;
+}
+
+struct Outline {
+    float3 history; // Held to the colours around the pixel, sky included.
+    float weight;
+    bool found; // This pixel lies at an outline that has a motion to follow.
+};
+// The rule of temporal.slang, without its finer samples: both sides of an outline follow the nearer
+// surface and take any earlier colour that did not stand in front of both.
+Outline outline(float2 position,int2 pixel,float4 mv) {
+    float2 size=frame.screen.xy;
+    int2 last=int2(size)-1;
+    float4 front=0;
+    float backDepth=0,backNow=0,spread=0,mirrored=0;
+    bool mixed=false;
+    uint seen=0; // 1: open sky, 2: something blended, which has no motion to follow.
+    float3 mean=0,second=0,lo=1e10,hi=-1e10;
+    float4 around[9];
+    [unroll] for(int k=0;k<9;++k) {
+        int2 p=clamp(pixel+int2(k%3-1,k/3-1),0,last);
+        float4 s=motion.Load(int3(p,0)),c=sceneColor.Load(int3(p,0));
+        around[k]=s;
+        c.rgb=sceneUnits(c.rgb);
+#ifndef ATMOSPHERE
+        if(s.w==0) c.rgb+=frame.clear.rgb*(1-c.a);
+#endif
+        float3 colour=yCoCg(c.rgb);
+        mean+=colour;
+        second+=colour*colour;
+        lo=min(lo,colour);
+        hi=max(hi,colour);
+        if(s.w>0) {
+            mirrored=max(mirrored,s.z==-2. ? s.w : 0.);
+            if(s.z!=-2. || mv.z<=0. || before(s.w,mv.w)) {
+                mixed=mixed || s.z<=0;
+                seen|=s.z<=0 && s.z!=-2. ? 2u : 0u;
+                spread=max(spread,length((s.xy-mv.xy)*size));
+                if(front.w<=0 || s.w<front.w) front=s;
+                if(s.z>backDepth) {
+                    backDepth=s.z;
+                    backNow=s.w;
+                }
+            }
+        }
+#ifndef ATMOSPHERE
+        // The analytic sky joins after the history, so its share of a pixel is not kept.
+        else seen|=c.a>0. ? 2u : 1u;
+#endif
+    }
+    bool open=(seen&1u)!=0u,veiled=(seen&2u)!=0u;
+    bool valid=mv.w>0 && mv.z>0,coherent=spread<.25 && !mixed;
+    bool stands=front.z>0. && !veiled && (open || before(front.w,mirrored));
+    // The two sides move apart, or nothing with a motion of its own lies behind.
+    bool contour=valid && !mixed ? !coherent || stands : !valid && stands;
+    // Depths apart that move together: an outline at rest, or a floor seen at a low angle.
+    bool stair=coherent && valid && !contour && before(front.w,backNow);
+    Outline result=(Outline)0;
+    result.found=(contour || stair) && wide(pixel,front.w,around);
+    if(!result.found) return result;
+    // On a body that turns the nearest sample moves faster than the outline. Follow the front sample
+    // next to this pixel, and keep only as much memory as the motion there allows.
+    float2 travel=mv.xy;
+    float memory=1.;
+    [branch] if(contour) {
+        float2 slowest=front.xy,fastest=front.xy;
+        float closest=1e10;
+        travel=front.xy;
+        [unroll] for(int j=0;j<9;++j) {
+            float2 d=float2(j%3-1,j/3-1);
+            float4 s=around[j];
+            if(s.w>0. && s.z!=-2. && !before(front.w,s.w)) {
+                slowest=min(slowest,s.xy);
+                fastest=max(fastest,s.xy);
+                float away=dot(d,d);
+                travel=away<closest ? s.xy : travel;
+                closest=min(closest,away);
+            }
+        }
+        memory=.5/(.5+length((fastest-slowest)*size));
+    }
+    float2 from=position*frame.screen.zw+travel;
+    if(any(from<0) || any(from>=1)) return result;
+    float nearest=front.z-max(.005,.015*front.z);
+    float farthest=contour ? 1e10 : backDepth+max(.005,.015*backDepth);
+    float2 at=from*size-.5;
+    int2 start=int2(floor(at));
+    float2 f=frac(at);
+    float4 reuse=0;
+    [unroll] for(int i=0;i<4;++i) {
+        int2 offset=int2(i%2,i/2);
+        float4 c=previous.Load(int3(clamp(start+offset,0,last),0));
+        float2 w=1.-abs(float2(offset)-f);
+        bool match=c.w>0 ? c.w>nearest && c.w<farthest : contour && open;
+        reuse+=float4(c.rgb,1)*(match ? w.x*w.y : 0.);
+    }
+    if(reuse.w<.001) return result;
+    float3 old=reuse.rgb/reuse.w;
+#ifdef LINEAR_OUTPUT
+    old*=abs(frame.temporal.w);
+#endif
+    mean/=9;
+    float3 span=1.5*sqrt(abs(second/9-mean*mean));
+    result.history=max(0,fromYCoCg(clamp(yCoCg(old),max(lo,mean-span),min(hi,mean+span))));
+    result.weight=min(frame.temporal.x*min(1.,2.*reuse.w)/(1.+.05*length(travel*size)),memory);
+    return result;
+}
 #endif
 
 #ifdef CUSTOM_RESOLVE
@@ -449,6 +603,10 @@ Resolved psResolve(float4 position:SV_Position) {
 #ifdef WEB
     Neighbours around=(Neighbours)0;
     [branch] if(!sharedResolve && frame.temporal.x>0.) around=neighbours(position.xy,pixel,current.rgb);
+#endif
+#ifdef OUTLINES
+    bool contour=false;
+    [branch] if(!sharedResolve && frame.temporal.x>0.) contour=outlined(position.xy,pixel,mv.w);
 #endif
 #ifdef ATMOSPHERE
     // A single integration covers all empty samples, including those
@@ -542,7 +700,19 @@ Resolved psResolve(float4 position:SV_Position) {
 #endif
     } else
 #endif
+#ifdef OUTLINES
+    {
+        [branch] if(contour) {
+            Outline edge=outline(position.xy,pixel,mv);
+            value=lerp(value,edge.history,edge.weight);
+            historyWeight=edge.weight;
+            contour=edge.found;
+        }
+    }
+    [branch] if(!sharedResolve && !contour && weight>0 && mv.z>0 && all(uv>=0) && all(uv<1)) {
+#else
     if(weight>0&&mv.z>0&&all(uv>=0)&&all(uv<1)) {
+#endif
         int2 size=int2(frame.screen.xy);
 #ifdef PHOTOMETRIC
         // Validate every tap of the previous colour against the surface.
