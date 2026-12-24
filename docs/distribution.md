@@ -4,6 +4,15 @@ Use the C++ SDK in the [current release](https://github.com/georgevibing/raysyna
 
 ## Start with vcpkg
 
+These two lines install the default package into your vcpkg checkout, for every project that uses it. They fetch the files of the release first, because RaySynapse is not in the central registry yet.
+
+```sh
+git clone --depth 1 -b v0.1.0-alpha.8 https://github.com/georgevibing/raysynapse
+vcpkg install raysynapse --overlay-ports=raysynapse/ports
+```
+
+`find_package(RaySynapse CONFIG REQUIRED COMPONENTS render)` then finds it in a project that uses the vcpkg toolchain file. The vcpkg inside Visual Studio only installs from a manifest, so use a checkout of your own. For a game, pin the version in the project instead, as below.
+
 [Download the two ready-to-build projects](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.8/raysynapse-0.1.0-alpha.8-vcpkg.zip). Open `cpu` or `device` and follow the included README. Each directory includes both manifests with the exact pins. To set up an existing application, follow the steps below.
 
 Use a current [vcpkg checkout](https://learn.microsoft.com/en-us/vcpkg/get_started/get-started) with Git. The project maintains its own [Git registry](https://learn.microsoft.com/en-us/vcpkg/consume/git-registries). Only the name `raysynapse` comes from it. Pin the registry and commit both JSON files with your project.
@@ -96,7 +105,14 @@ The [module table](../engine/README.md#choose-modules) describes the APIs. Insta
 
 ## Conan 2
 
-Use the [recipe and external consumer test](../packaging/conan/README.md) in the [source archive](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.8/raysynapse-0.1.0-alpha.8-sdk.tar.gz). Extract it and run this from the extracted directory with a configured Conan profile.
+With a configured Conan profile and Ninja, these two lines build the package and keep it in your Conan cache.
+
+```sh
+git clone --depth 1 -b v0.1.0-alpha.8 https://github.com/georgevibing/raysynapse
+conan create raysynapse/packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
+```
+
+To work from a smaller download, use the [recipe and external consumer test](../packaging/conan/README.md) in the [source archive](https://github.com/georgevibing/raysynapse/releases/download/v0.1.0-alpha.8/raysynapse-0.1.0-alpha.8-sdk.tar.gz). Extract it and run this from the extracted directory with a configured Conan profile.
 
 ```sh
 conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing

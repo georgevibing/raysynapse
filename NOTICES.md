@@ -76,6 +76,7 @@ The site build uses [Slang 2026.24](https://github.com/shader-slang/slang/releas
 
 - [Marked 18.4.2](https://github.com/markedjs/marked) (MIT) converts repository Markdown during the build.
 - [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) by the Bricolage Grotesque Project Authors and [IBM Plex Mono](https://github.com/IBM/plex) by IBM are served locally under the SIL Open Font License 1.1. Fontsource packages and checksums are pinned in the lockfile. The site includes both licenses alongside the font files.
+- The landing page shows the logos of TypeScript, C++, npm and Conan from [Simple Icons](https://github.com/simple-icons/simple-icons) 16.41.0, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), and the one-colour mark of the [vcpkg site](https://github.com/vcpkg/vcpkg.github.io). They name the languages and tools that RaySynapse installs with. Each is a trademark of its owner, and none of them endorses this project.
 - The hosted alpha ZIP includes its own license and notices. The flight WebAssembly build uses the same Emscripten 7.0.5 and GLM toolchain. See the [deployed license files](https://raysynapse.com/viewer/NOTICES.md).
 
 ## Source and fixtures

@@ -76,3 +76,25 @@ jobs:
           conan profile detect
           cd "$SDK"
           conan create packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Run the C++ commands of the landing page as they stand there
+        shell: bash
+        run: |
+          export PATH="$RUNNER_TEMP/vcpkg:$RUNNER_TEMP/conan/bin:$PATH" VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          export CONAN_HOME="$RUNNER_TEMP/landing/home"
+          for way in vcpkg Conan; do
+            mkdir -p "$RUNNER_TEMP/landing/$way"
+            node --input-type=module -e "
+              import {installs} from './website/home.mjs';
+              console.log(installs.flatMap(row => row[2]).find(row => row[0] === '$way')[2].join('\n'));
+            " > "$RUNNER_TEMP/landing/$way.sh"
+            cat "$RUNNER_TEMP/landing/$way.sh"
+          done
+          conan profile detect
+          (cd "$RUNNER_TEMP/landing/vcpkg" && bash -e ../vcpkg.sh)
+          (cd "$RUNNER_TEMP/landing/Conan" && bash -e ../Conan.sh)
+          version="${TAG#v}"
+          grep -rq "RaySynapse_SDK_VERSION \"$version\"" "$VCPKG_ROOT/installed"
+          conan list "raysynapse/$version" | grep -q "raysynapse/$version"

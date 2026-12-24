@@ -1,5 +1,5 @@
 import {readdirSync} from 'node:fs';
-import {data, head, icon, brand, foot, repo, release, site, version, worlds} from './layout.mjs';
+import {data, head, icon, logo, brand, foot, repo, release, site, version, worlds} from './layout.mjs';
 
 // The landing page. AGENTS.md fixes its sections, its order and its word budget.
 // Every picture is a frame from a running player. Say more in a guide, not here.
@@ -18,6 +18,31 @@ const plays = [
   ['viewer/', 'media/viewer.webp', 'A rangefinder camera in the model viewer', 'Model viewer', 'Drop in your own model.', 'A tool'],
   ['tidal-relay/', 'media/tidal-relay.webp', 'A tug tows buoys past a lighthouse on a bright reef, seen from above', 'Tidal Relay', 'Tow the buoys home before the tide turns.', 'A game'],
 ];
+
+// How a project gets RaySynapse, by language. The first language and the first way are chosen when the page opens.
+// A new binding is one row here and its logo in layout.mjs. The C++ package is not in the central registries,
+// so its commands bring the recipe of the release along. sdk.yml runs them as they stand here.
+const clone = `git clone --depth 1 -b v${version} ${repo}`;
+export const installs = [
+  ['TypeScript', 'typescript', [
+    ['npm', 'npm', ['npm install raysynapse'], 'TypeScript guide', 'docs/typescript/'],
+  ]],
+  ['C++', 'cplusplus', [
+    ['vcpkg', 'vcpkg', [clone, 'vcpkg install raysynapse --overlay-ports=raysynapse/ports'], 'vcpkg guide', 'docs/distribution/#start-with-vcpkg'],
+    ['Conan', 'conan', [clone, 'conan create raysynapse/packaging/conan -s compiler.cppstd=23 -c tools.cmake.cmaketoolchain:generator=Ninja --build=missing'], 'Conan guide', 'docs/distribution/#conan-2'],
+  ]],
+];
+// Radio buttons, so the choice works with the keyboard and without the script. One way alone is not a choice.
+const tabs = (kind, group, rows) => `<div class="tabs ${kind}" style="--n:${rows.length}">${rows.map(([name, mark, body], i) =>
+  (rows.length > 1 ? `<label><input type="radio" name="${group}" autocomplete="off"${i ? '' : ' checked'}>${logo(mark)}${name}</label>` : `<span class="only">${logo(mark)}${name}</span>`) +
+  `<div class="tab">${body}</div>`).join('')}</div>`;
+const command = (name, lines, guide, href) => `<div class="command"><pre${lines.length > 1 ? ` tabindex="0" aria-label="Commands for ${name}"` : ''}><code>${lines.map(line => `<span class="ln">${line}</span>`).join('')}</code></pre>
+<button class="copy" type="button" aria-label="Copy the ${name} command${lines.length > 1 ? 's' : ''}">${icon('copy')}<span aria-live="polite">Copy</span></button></div>
+<a class="more" href="${href}">${guide}</a>`;
+const install = () => `<div class="install" role="group" aria-label="Install RaySynapse">
+${tabs('langs', 'language', installs.map(([language, mark, ways]) => [language, mark,
+  tabs('ways', mark, ways.map(([name, sign, lines, guide, href]) => [name, sign, command(name, lines, guide, href)]))]))}
+</div>`;
 
 // Each word of the headline rises from behind its own baseline when the page opens.
 const rise = words => words.map((word, i) => `<span class="w" style="--i:${i}"><span>${word}</span></span>`).join(" ");
@@ -53,6 +78,7 @@ ${worlds.map(([id,,alt],i) => `<img data-id="${id}" class="back ${i?'':'shown en
 <h1 class="display">${rise(['A', 'renderer', 'for', 'real&#8209;time', '3D&nbsp;games.'])}</h1>
 <p>RaySynapse is an open-source C++ renderer. Write your game once. Ship it to Windows, and to a link anyone can open.</p>
 <div class="actions"><a class="btn go" href="docs/starter/">Make a game</a><a class="btn" href="docs/">Read the guides</a></div>
+${install()}
 </div>
 <div class="scene">
 <div class="selection" role="group" aria-label="Choose a world">

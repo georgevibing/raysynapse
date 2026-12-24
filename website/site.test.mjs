@@ -244,6 +244,21 @@ test("the landing page keeps its sections in order, stays short and links privac
   assert.match(home, /adds its own shaders/);
   assert.match(home, />Experimental</);
 });
+test("the first screen offers npm first and C++ beside it, with logos and without the script", () => {
+  const home = readFileSync(output+"index.html","utf8"), css = readFileSync(output+"home.css","utf8");
+  const hero = home.slice(home.indexOf('<section id="worlds"'), home.indexOf('<section class="screens"'));
+  const box = hero.slice(hero.indexOf('<div class="install"'), hero.indexOf('<div class="scene"'));
+  assert.equal(home.match(/class="install"/g).length, 1);
+  assert.ok(box.length > 0, "The install box is on the first screen");
+  // A choice is a logo and a name. The first language is chosen.
+  const names = [...box.matchAll(/<(?:label|span class="only")>(?:<input type="radio"[^>]*?( checked)?>)?<svg[\s\S]*?<\/svg>([^<]+)</g)].map(match => match[2] + (match[1] ?? ""));
+  assert.deepEqual(names, ["TypeScript checked", "npm", "C++", "vcpkg checked", "Conan"]);
+  assert.match(box, /<span class="ln">npm install raysynapse<\/span>/);
+  assert.equal(box.match(/class="copy"/g).length, 3);
+  assert.equal(box.match(/<a class="more" href="docs\//g).length, 3);
+  assert.match(css, /label:has\(:checked\)\)\+\.tab\{visibility:inherit/);
+  assert.match(readFileSync("AGENTS.md","utf8"), /The first screen says how to install it/);
+});
 test("no page asks another server for anything and the privacy page says so", () => {
   const loads = [];
   for (const file of readdirSync(output,{recursive:true}).map(s => s.replaceAll("\\","/"))) {

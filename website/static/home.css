@@ -32,6 +32,7 @@
 .preview.show{opacity:1}
 /* The frame runs into the page: the bottom of the picture fades to the colour of the room. */
 .landscape:after{content:"";position:absolute;inset:0;z-index:3;background:linear-gradient(180deg,#000000a8,transparent 22%,transparent 42%,#000000b3 74%,#000),linear-gradient(90deg,#00000094,transparent 62%)}
+.pitch{min-width:0}
 .pitch h1{font-size:clamp(46px,7.3vw,116px);max-width:10.6em}
 .w{display:inline-block;overflow:hidden;vertical-align:bottom;padding:.1em .03em .16em;margin:-.1em -.03em -.16em}
 .w>span{display:inline-block;animation:rise .95s var(--arrive) calc(.18s + var(--i)*65ms) backwards}
@@ -40,6 +41,29 @@
 .actions :is(.more,.link){padding-top:5px}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px 14px;margin-top:32px}
 .pitch .actions{animation:lift .8s var(--arrive) .64s backwards}
+/* Install it: a language, then a package manager. Every panel shares one cell, so nothing moves when the choice changes. */
+.install{--row:44px;margin-top:22px;max-width:640px;font-size:15px;animation:lift .8s var(--arrive) .72s backwards}
+.tabs{display:grid;grid-template-columns:repeat(var(--n),max-content) minmax(0,1fr)}
+.tabs>:is(label,.only){grid-row:1;position:relative;display:inline-flex;align-items:center;gap:9px;min-height:var(--row);margin-right:22px;font-weight:600;color:var(--mist);transition:color .2s ease}
+.tabs>label{cursor:pointer}
+.tabs svg{width:18px;height:18px}
+.tabs input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+.tabs>label:after{content:"";position:absolute;inset:auto 0 5px;height:2px;background:currentColor;transform:scaleX(0);transform-origin:0 50%;transition:transform .25s var(--out)}
+.tabs>:is(.only,label:has(:checked)){color:var(--chalk)}
+.tabs>label:has(:checked):after{transform:none}
+.tabs>label:has(:focus-visible){outline:2px solid var(--chalk);outline-offset:3px;border-radius:3px}
+.tab{grid-row:2;grid-column:1/-1;min-width:0;visibility:hidden;opacity:0}
+.tabs>:is(.only,label:has(:checked))+.tab{visibility:inherit;opacity:1;transition:opacity .2s ease}
+/* The package managers stand at the end of the row of languages. */
+.ways{margin-top:calc(var(--row)*-1);grid-template-columns:minmax(0,1fr) repeat(var(--n),max-content);pointer-events:none}
+.ways>*{pointer-events:auto}
+.ways:before{content:"";grid-row:1}
+.ways>:is(label,.only){margin:0 0 0 22px}
+.command{display:flex;align-items:center;min-height:74px;background:var(--veil);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px}
+.command pre{flex:1;min-width:0;margin:0;padding:10px 4px 10px 18px;overflow-x:auto;scrollbar-width:thin;font:500 14px/1.8 var(--mono)}
+.command .ln:before{content:"$ ";color:var(--ember)}
+.command .copy{position:static;flex:none;margin:0 12px 0 8px}
+.install .more{display:inline-block;margin-top:12px;font-size:14.5px}
 .scene{font-size:15.5px;line-height:1.5;color:var(--mist);animation:lift .8s var(--arrive) .78s backwards}
 .scene strong{display:block;color:var(--chalk);font-size:19px;font-weight:600;letter-spacing:-.01em}
 .scene strong.swap{animation:lift .55s var(--out)}
@@ -175,6 +199,7 @@ pre code{font:inherit}
   .pair:hover .grip{transform:scale(1.08)}
   .pair.dragging .grip{transform:scale(.9)}
   #moment:hover span{opacity:1}
+  .tabs>label:hover{color:var(--chalk)}
   .copy:hover{background:var(--soft);border-color:color-mix(in srgb,var(--chalk) 42%,transparent)}
 }
 
@@ -247,6 +272,9 @@ body:has(#flight[open])>:not(#flight){visibility:hidden;transition:visibility 0s
   .compare figcaption,.term figcaption{position:static}
   .compare{margin-bottom:0}
   .term{margin-bottom:0}
+  .ways{margin-top:0;grid-template-columns:repeat(var(--n),max-content) minmax(0,1fr)}
+  .ways:before{content:none}
+  .ways>:is(label,.only){margin:0 22px 0 0}
   .copy span{display:none}
   .copy{padding:0;width:40px;justify-content:center}
   .bar{gap:0;padding:6px}.bar .btn{font-size:12px;padding:0 12px}.hints{font-size:12px}.bar .circle{width:35px}

@@ -68,7 +68,7 @@ motion.onclick = () => {
 const canPreview = () => !reduced.matches && !navigator.connection?.saveData &&
     !["slow-2g","2g","3g"].includes(navigator.connection?.effectiveType);
 hero.addEventListener("pointermove", e => {
-  if (e.pointerType === "mouse" && canPreview() && !chosen && !auto && !e.target.closest("button,a")) {
+  if (e.pointerType === "mouse" && canPreview() && !chosen && !auto && !e.target.closest("button,a,.install")) {
     auto = setTimeout(() => playPreview(true), 700);
   }
 });
@@ -224,17 +224,19 @@ const seen = new IntersectionObserver(entries => {
   }
 }, {rootMargin: "0px 0px -10% 0px", threshold: .15});
 for (const piece of document.querySelectorAll("[data-reveal]")) seen.observe(piece);
-// Copy the three commands.
-const copy = $(".copy"), copied = copy.querySelector("span");
-copy.onclick = async () => {
-  const lines = [...document.querySelectorAll(".commands .ln")].map(line => line.textContent).join("\n");
-  try {
-    await navigator.clipboard.writeText(lines);
-    copied.textContent = "Copied";
-    copy.classList.add("done");
-  } catch { copied.textContent = "Select the lines to copy"; }
-  setTimeout(() => { copied.textContent = "Copy"; copy.classList.remove("done"); }, 1800);
-};
+// Each copy button takes the commands beside it, one on each line. Every shell reads that.
+for (const copy of document.querySelectorAll(".copy")) {
+  const copied = copy.querySelector("span");
+  copy.onclick = async () => {
+    const lines = [...copy.parentElement.querySelectorAll(".ln")].map(line => line.textContent).join("\n");
+    try {
+      await navigator.clipboard.writeText(lines);
+      copied.textContent = "Copied";
+      copy.classList.add("done");
+    } catch { copied.textContent = "Select the lines to copy"; }
+    setTimeout(() => { copied.textContent = "Copy"; copy.classList.remove("done"); }, 1800);
+  };
+}
 function toggleMenu(show) {
   $("#links").classList.toggle("open", show);
   menu.setAttribute("aria-expanded", show);
@@ -246,7 +248,8 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") toggleMenu(false);
   if (e.altKey || e.ctrlKey || e.metaKey || document.querySelector("dialog[open]") || scrollY > innerHeight / 2) return;
-  if (["ArrowRight", "ArrowLeft"].includes(e.key)) {
+  // In the install box the arrows choose a language or scroll a command.
+  if (["ArrowRight", "ArrowLeft"].includes(e.key) && !e.target.closest?.(".install")) {
     e.preventDefault();
     endTour();
     select(current + (e.key === "ArrowRight" ? 1 : -1));
@@ -254,7 +257,7 @@ document.addEventListener("keydown", e => {
   }
 });
 let start;
-$(".hero").addEventListener("touchstart", e => start = e.touches[0], {passive: true});
+$(".hero").addEventListener("touchstart", e => start = e.target.closest(".install") ? null : e.touches[0], {passive: true});
 $(".hero").addEventListener("touchend", e => {
   if (!start) return;
   const dx = e.changedTouches[0].clientX - start.clientX;

@@ -6,7 +6,7 @@ import {resolve, dirname} from "node:path";
 import {repo, version, release, site} from "./layout.mjs";
 import metadata from "../package.json" with {type:"json"};
 import viewer from "./viewer.json" with {type:"json"};
-import {home} from "./home.mjs";
+import {home, installs} from "./home.mjs";
 import {channel, label, names, npmTag} from "../packaging/names.mjs";
 import {restamp} from "../packaging/release.mjs";
 
@@ -99,6 +99,18 @@ test("npm gets the tested file of the release page, with the tag a new project e
   assert.ok(!/NODE_AUTH_TOKEN|NPM_TOKEN|secrets\./.test(workflow), "The workflow stores no token");
   assert.ok(guide.includes("npm install raysynapse\n") && guide.includes("out/npm/" + names(version).npm));
   assert.ok(read("docs/releases.md").includes("npm trust github raysynapse --file npm.yml --repo georgevibing/raysynapse --allow-publish"));
+});
+
+test("the commands on the landing page are those of the guides and name this release", () => {
+  const ways = new Map(installs.flatMap(([, , rows]) => rows).map(([name, , lines, , href]) => [name, {lines, href}]));
+  assert.deepEqual([...ways.keys()], ["npm", "vcpkg", "Conan"]);
+  for (const [name, {lines, href}] of ways) {
+    const guide = read(href.startsWith("docs/typescript/") ? "docs/typescript.md" : "docs/distribution.md");
+    assert.ok(guide.includes("```sh\n" + lines.join("\n") + "\n```"), name + ": the guide shows other commands");
+  }
+  // Neither C++ command works from the central registries, so each brings the recipe of this release along.
+  for (const name of ["vcpkg", "Conan"]) assert.equal(ways.get(name).lines[0], `git clone --depth 1 -b v${sdk} ${repo}`);
+  assert.ok(read(".github/workflows/sdk.yml").includes("website/home.mjs"), "The downloads workflow runs them");
 });
 
 test("the install guide pins a commit whose registry installs this version", t => {
