@@ -226,36 +226,53 @@ void frontCapture() {
     scene.materials.resize(2);
     scene.draws.resize(2);
     scene.draws[1].material = 1;
-    render::FramePacket<1> packet;
-    packet.instances.resize(2);
-    for (auto& i : packet.instances) {
-        i.detail = {};
+    std::array<render::Instance, 2> instances{};
+    for (auto& i : instances)
         i.surface = glm::vec4(1);
-    }
-    const auto needed = [&] { return gpu::detail::needsReflectionFront(scene, packet, .5f); };
-    packet.opaque.push_back(0);
-    packet.instances[1].surface.x = .2f;
-    require(!needed(), "An invisible glossy surface cannot require a front pass");
-    packet.transparent.push_back(1);
-    require(needed() && packet.opaque.size() == 1, "Keep matte occluders when a glossy layer is visible");
-    packet.instances[1].detail.w = 1;
-    require(!needed(), "Unlit surfaces bypass reflections");
-    packet.instances[1].detail.w = 0;
-    packet.instances[1].surface.x = .5005f;
-    require(needed(), "Allow for packed roughness at the threshold");
-    packet.instances[1].surface.x = .8f;
-    require(!needed(), "A matte view can skip all front draws");
-    require(gpu::detail::needsReflectionFront(scene, packet, .5f, true),
-            "A live ORM overlay can lower roughness without an original map");
+    const auto reflects = [&](unsigned id, bool liveMaps = false) {
+        return gpu::detail::canReflect(scene, instances[id], id, .5f, liveMaps);
+    };
+    require(!reflects(0) && !reflects(1), "A matte view can skip all draws of the pass");
+    instances[1].surface.x = .2f;
+    require(reflects(1) && !reflects(0), "A glossy surface draws, a matte one beside it only hides");
+    instances[1].detail.w = 1;
+    require(!reflects(1), "Unlit surfaces bypass reflections");
+    instances[1].detail.w = 0;
+    instances[1].emissive.w = -1;
+    require(!reflects(1) && !reflects(1, true), "A draw that opts out never reflects");
+    instances[1].emissive.w = 0;
+    instances[1].surface.x = .5005f;
+    require(reflects(1), "Allow for packed roughness at the threshold");
+    instances[1].surface.x = .8f;
+    require(!reflects(1) && reflects(1, true), "A live ORM overlay can lower roughness without an original map");
     auto& m = scene.materials[0];
     m.orm = 0;
-    require(needed(), "A map can lower roughness");
+    require(reflects(0), "A map can lower roughness");
     m.orm = -1;
     m.shader = 0;
-    require(needed(), "A host surface can lower roughness");
+    require(reflects(0), "A host surface can lower roughness");
+    instances[0].emissive.w = -1;
+    require(!reflects(0), "A host surface can opt out too");
+    instances[0].emissive.w = 0;
     m.shader = -1;
     m.lobes.anisotropy = .75f;
-    require(needed(), "Keep the lobe path conservative");
+    require(reflects(0), "Keep the lobe path conservative");
+    m.lobes = {};
+    m.lobes.hair = 1;
+    require(!reflects(0, true), "No strand of hair is a mirror");
+
+    // Draws 0 to 4. Depth alone can stand for 0, 1 and 3. 1, 2 and 3 can reflect.
+    gpu::detail::ReceiverDraws draws;
+    draws.ahead = {1, 1, 0, 1, 0};
+    const std::array opaque{3u, 0u, 4u, 1u, 2u};
+    draws.split(opaque, std::array{3u, 1u, 2u});
+    require(draws.behind == std::vector{3u, 1u} && draws.depth == std::vector{0u} && draws.whole == std::vector{4u, 2u},
+            "Only what reflects runs a program. A draw without one for depth alone always runs its own");
+    draws.split(opaque, {});
+    require(draws.behind.empty() && draws.depth == std::vector{3u, 0u, 1u} && draws.whole == std::vector{4u, 2u},
+            "Matte surfaces still hide what stands behind them");
+    draws.split({}, {});
+    require(draws.behind.empty() && draws.depth.empty() && draws.whole.empty(), "An empty view draws nothing");
 }
 
 void bindings() {
@@ -460,6 +477,11 @@ void cameraVersions() {
     require(listed([](auto& w) { w[4] = 0; }) == PART_RARE, "Without sun pages there is no lookup to choose");
     require(parts([](auto&, auto&) {}, true) == PART_BODIES, "Bodies");
     require(cameraParts(still, nullptr, false, false, false, false, false) == 0, "A program without pages always has its single map");
+    // The reflection pass keeps what finds the surface of a pixel and leaves out all light.
+    static_assert((PART_SURFACE & PART_ALL) == 0);
+    require(surfaceParts(0) == (PART_REFLECT | PART_SURFACE), "A plain surface");
+    require(surfaceParts(PART_ALL) == (PART_RARE | PART_COATS | PART_DETAIL | PART_REFLECT | PART_SURFACE),
+            "Filtered normals, coats and widened features change the surface. Lamps, pages and fog do not");
 }
 void transport() {
     using namespace engine;

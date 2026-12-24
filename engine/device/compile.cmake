@@ -30,7 +30,7 @@ function(engine_shader output directory name source entry stage)
     if(entry STREQUAL "psScene" AND "-DPHOTOMETRIC=1" IN_LIST ARGN AND NOT "-DBARE_CAMERA=1" IN_LIST ARGN AND
        NOT "-DINDIRECT_SURFACES=1" IN_LIST ARGN AND NOT "-DRAY=1" IN_LIST ARGN AND
        NOT "-DDIFFUSE_GRID=1" IN_LIST ARGN AND NOT "-DPLAIN_MATERIAL=1" IN_LIST ARGN AND
-       NOT "-DBAKED_LIGHT=1" IN_LIST ARGN)
+       NOT "-DBAKED_LIGHT=1" IN_LIST ARGN AND NOT "-DSURFACE_ONLY=1" IN_LIST ARGN)
         set_property(GLOBAL PROPERTY "ENGINE_GRID_${file}" "${name};${source};${entry};${stage};${ARGN}")
         set_property(GLOBAL PROPERTY "ENGINE_GRID_DEPS_${file}" "${ENGINE_SHADER_DEPENDS}")
     endif()
@@ -48,7 +48,7 @@ function(engine_shader output directory name source entry stage)
         endif()
     endif()
     foreach(option IN ITEMS BAKED_LIGHT DIFFUSE_GRID INDIRECT_SURFACES RAY PLAIN_MATERIAL JOINT_FILTER
-            SAMPLE_CUTOUTS DIFFERENTIAL_MOTION BARE_CAMERA)
+            SAMPLE_CUTOUTS DIFFERENTIAL_MOTION BARE_CAMERA SURFACE_ONLY)
         if("-D${option}=1" IN_LIST ARGN)
             set(eligible FALSE)
         endif()
@@ -61,7 +61,7 @@ function(engine_shader output directory name source entry stage)
     # sun casts a shadow. The browser leaves the same code out with a pipeline constant.
     if(NOT EMSCRIPTEN AND entry STREQUAL "psScene" AND "-DCENTER_PAGES=1" IN_LIST ARGN)
         set(extra ${ARGN})
-        list(FILTER extra INCLUDE REGEX "^-D(MATERIAL|LOBES|SAMPLE_CUTOUTS|BARE_CAMERA)=1$")
+        list(FILTER extra INCLUDE REGEX "^-D(MATERIAL|LOBES|SAMPLE_CUTOUTS|BARE_CAMERA|SURFACE_ONLY)=1$")
         if(NOT extra)
             engine_shader(bare "${directory}" "bare-${name}" "${source}" "${entry}" "${stage}" ${ARGN} -DBARE_CAMERA=1)
             list(APPEND file "${bare}")

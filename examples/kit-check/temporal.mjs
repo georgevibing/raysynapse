@@ -32,7 +32,9 @@
 // against the reference over the pixels within one pixel of its outline, at six frames. Nothing may
 // stay behind it: uniform pixels 4 to 16 px off the outline are within two codes. The limits are the
 // share of the single-sample error that AMD FSR 2.2.1 leaves on the same frames, rounded up. They
-// hold for one scene sample and the larger history. Edge steps without history are about 1.35.
+// hold for one scene sample and the larger history. Edge steps without history are about 1.35. The
+// stock resolve has its own limits: 0.9 there, and 75% of the contrast of thin lines in the pan, which
+// a rule that blends every outline washes out to 46%.
 // Candidate limits for the card, upscaling and bright trails are in docs/engineering/temporal-plan.md.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -167,9 +169,9 @@ export function brightTrail(shots, clean) {
 }
 
 const OUTLINE = {
-  slide: { native: 0.685, scale67: 0.816, scale50: 0.926 },
-  skyline: { native: 0.677, scale67: 0.815, scale50: 0.939 },
-  mirror: { scale67: 0.85, scale50: 0.935 },
+  slide: { stock: 0.9, native: 0.685, scale67: 0.816, scale50: 0.926 },
+  skyline: { stock: 0.9, native: 0.677, scale67: 0.815, scale50: 0.939 },
+  mirror: { stock: 0.9, scale67: 0.85, scale50: 0.935 },
 };
 // The card of the slide run, in pixels of the view: its distance to the outline, negative inside.
 export const SLIDE = [9, 14, 20, 27, 33, 39];
@@ -255,6 +257,8 @@ export function checkTemporal(dir, { strict = true } = {}) {
     const spatial = panMetrics(test, i => reference('pan', i));
     const control = step.mode === 'single';
     grade(step.name, spatial, control ? spatial : table[`pan-single-${step.samples}x`], control);
+    if (step.mode === 'stock' && step.samples === 1 && spatial.contrast < 0.75)
+      fail(`${step.name}: ${(100 * spatial.contrast).toFixed(1)}% of reference edge contrast, thin lines are washed out`);
     if (step.internal && !step.route) results.push(`${step.name}: internal ${step.internal.join(' × ')} to ${W} × ${H}`);
     if (step.route || ['single', 'guarded', 'centred'].includes(step.mode)) continue;
     const { top, bottom, inside } = flash(test);
@@ -305,7 +309,7 @@ export function checkTemporal(dir, { strict = true } = {}) {
     t.ratio = t.edge / (table[`${step.event}-single-${step.samples}x`]?.edge ?? t.edge);
     results.push(`${step.name}: outline ${t.edge.toFixed(2)} codes RMS from the reference over ${n} pixels, ` +
       `${t.ratio.toFixed(3)} of single sampling; ${behind.toFixed(0)} codes near it`);
-    const limit = step.samples === 1 && ['supersampled', 'reference'].includes(step.technique) && OUTLINE[step.event][step.mode];
+    const limit = step.samples === 1 && (step.mode === 'stock' || ['supersampled', 'reference'].includes(step.technique)) && OUTLINE[step.event][step.mode];
     if (limit && t.ratio > limit) fail(`${step.name}: outline error ${t.ratio.toFixed(3)} of single sampling, above ${limit}`);
     if (limit && behind > 2) fail(`${step.name}: ${behind.toFixed(0)} codes left near a moving outline`);
   }

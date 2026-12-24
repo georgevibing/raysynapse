@@ -273,6 +273,27 @@ void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&
         emit(ids.subspan(first, i - first), clear);
     }
 }
+// What the reflection pass draws of the opaque surfaces. `ahead` marks those with a program for depth
+// alone. Of these the ones that reflect nothing are `depth`, and the ones that can reflect are `behind`:
+// they shade behind their own depth or write it while they shade. The rest goes `whole`, also what
+// reflects nothing, because its program writes the depth that hides a mirror.
+struct ReceiverDraws {
+    std::vector<std::uint8_t> ahead; // By draw.
+    std::vector<unsigned> whole, depth, behind;
+    // `receivers` is in the order of `opaque`.
+    void split(std::span<const unsigned> opaque, std::span<const unsigned> receivers) {
+        whole.clear();
+        depth.clear();
+        behind.clear();
+        auto next = receivers.begin();
+        for (const auto id : opaque) {
+            const bool receives = next != receivers.end() && *next == id;
+            if (receives)
+                ++next;
+            (!ahead[id] ? whole : receives ? behind : depth).push_back(id);
+        }
+    }
+};
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
 // With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,
@@ -551,8 +572,14 @@ enum CameraPart : unsigned {
     PART_EFFECTS = 512,    // Fog, ambient occlusion and the reflection box of a room.
     PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
     PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
-    PART_ALL = 4095
+    PART_ALL = 4095,
+    // The reflection pass alone: the program ends with the surface that it records. No camera has it.
+    PART_SURFACE = 4096
 };
+// The parts that lead to the surface of a pixel, of those a frame needs.
+inline unsigned surfaceParts(unsigned camera) {
+    return (camera & (PART_RARE | PART_COATS | PART_DETAIL)) | PART_REFLECT | PART_SURFACE;
+}
 // The parts a frame needs. A program without the others draws the same picture.
 // `pages` is the shadow page table the frame reads, or null for a program without pages.
 // `lamps` is lights::detail::general of the list it reads. `coats` says that a surface of the scene
@@ -588,6 +615,11 @@ inline bool depthPays(std::span<const unsigned> ids, std::span<const render::Dra
         triangles += draws[id].indexCount / 3;
     return float(triangles) < perPixel * float(width * height);
 }
+
+// The same choice for the reflection pass, whose short program costs less. On an RTX 4090 the depth first
+// gained 0.5 ms of 11 where many surfaces with several textures overlap at one triangle a pixel, and lost
+// up to 0.1 ms where they do not.
+constexpr float SURFACE_PAYS = 2;
 
 // Choose from the resolved instances each frame. Preserve sorted draw IDs and
 // split before the backend can batch consecutive draws by material alone.

@@ -300,6 +300,8 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 // A single screen-space result across all photometric raster materials.
 [[vk::binding(14,0)]] Texture2D<float4> reflectionImage : register(t9,space1);
 [[vk::binding(19,0)]] Texture2D<float4> reflectedMotion : register(t10,space1);
+// DrawStyle::reflects.
+bool reflects(Instance a) { return a.emissive.w>=0.; }
 // The sign identifies the nearest layer. Fully answered mirrors carry
 // a two-unit bias so the camera resolve can skip their history, too.
 float reflectConfidence(float value,Surface s,out bool current) {
@@ -662,10 +664,12 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // It keeps one surface for each pixel. A blended one counts from half opacity,
     // so what stands behind smoke or a pane is not replaced by a solid sheet.
     if(holds(PART_REFLECT) && frame.occlusion.y==-2. && (dot(frame.clear,float4(i.position,1))<=0. || (a.surface.w<0. && s.base.a<.5))) discard;
-    [branch] if(holds(PART_REFLECT) && frame.occlusion.y==-1.) {
+    [branch] if(holds(PART_SURFACE) || (holds(PART_REFLECT) && frame.occlusion.y==-1.)) {
         Result surface;
         float3 coarse=f16tof32(f32tof16(clamp(i.position,-65000.,65000.)));
         float2 packed=encodeSurface(mirrorNormal(s),mirrorRough(s),transmitting(s));
+        // DrawStyle::reflects is off: an empty pixel traces nothing.
+        if(!reflects(a)) packed=0.;
         surface.hdr=float4(coarse,packed.x);
         surface.motion=float4(i.position-coarse,packed.y);
 #ifdef SCATTER
@@ -714,7 +718,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         // Every mapped tap evaluates the environment. Replace its base lobe there,
         // or weight the resolved hit once if the scene has no environment.
         float4 mappedHit=0;
-        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && frame.reserved[0].y!=1) {
+        [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && frame.reserved[0].y!=1 && reflects(a)) {
             mappedHit=reflectionImage.Load(int3(int2(cameraPixel),0));
             mappedHit.a=reflectConfidence(mappedHit.a,s,currentReflection);
             if(frame.reserved[0].w>0)
@@ -815,7 +819,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(frame.reserved[0].x>0) {
         float contact=0.;
 #ifdef REFLECT
-        if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s))
+        if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s) && reflects(a))
             contact=saturate(reflectionImage.Load(int3(int2(cameraPixel),0)).a-4.);
 #ifdef LOBES
         if(s.lobe.hair>0) contact=0;
@@ -1104,7 +1108,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     // The previous frame along the mirror direction replaces the environment's base specular
     // lobe by its confidence, or adds to the analytic lobe without an environment.
     float4 traced=0;
-    [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter) {
+    [branch] if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter && reflects(a)) {
 #ifdef LOBES
         if(lobeLow(a.normal.w.z)>0.) {
             // The pane and the opaque capture have different correspondences.

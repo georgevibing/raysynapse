@@ -13,6 +13,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - A browser game can hold a scene of up to 1 GB where the graphics card allows it. Before, every browser stopped at 256 MB. `Pipeline::limits()` reports what the device gives, and a scene that is too large names both sizes. A project made before this needs the new [support.js](examples/starter/template/host/web/support.js). [Limits](docs/stage.md#limits).
+- [Screen reflections](docs/reflections.md) cost less in a large scene. Only what can reflect is drawn a second time, with a short program, and the rest leaves its depth alone. The picture is the same. `style.reflects = false` in the draw policy leaves out a surface that [never mirrors](docs/reflections.md#leave-out-what-never-mirrors), and `reflectionState()` counts what was drawn as `draws` and `triangles`. [Times](docs/progress.md#draw-only-what-reflects-a-second-time).
 - The [TypeScript package](docs/typescript.md#cost) downloads 29% less on a first visit, and a third less with a first model. Nothing was taken out. Sizes of the [first](docs/progress.md#make-the-typescript-package-lighter) and the [second step](docs/progress.md#load-only-the-shaders-that-a-page-draws-with).
 - The [starter](examples/starter/README.md) spreads light under [skin](docs/skin.md) on Medium and High as soon as a scene has skin. Low softens the edge of the shadow instead. The state that tools read says which one draws, as `rendering.scatterMode`.
 - [Moving detail](docs/lighting-motion.md) is sharper at every scale, and the outline of a body that turns no longer leaves a trail. [Measured beside Unreal](docs/progress.md#a-face-in-motion-beside-unreal). High pays up to 0.16 ms for it at 1080p on an RTX 4090 and Medium nothing.
@@ -24,6 +25,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Fixed
 
 - Thin hair, wires and rails no longer leave dark specks beside them for a moment when the camera [sets off](docs/progress.md#a-face-and-a-car-on-a-macbook-air).
+- Outlines no longer flicker at Low and wherever [temporal scaling](docs/lighting-motion.md) is off. The edge of every object jumped by about a pixel in every frame, even at rest. Lines thinner than a pixel still flicker. [Cost and check](docs/progress.md#smooth-the-outlines-at-low).
 - The [TypeScript package](docs/typescript.md) starts at every quality level with `pipeline: { temporalScale: 'off' }`. Only Low did before. `setQuality` can also change the level of such a renderer.
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
 - The shadow of a strap or a collar on [skin](docs/skin.md) and on [cloth with sheen](docs/surfaces.md) has a soft edge. It ended in teeth.

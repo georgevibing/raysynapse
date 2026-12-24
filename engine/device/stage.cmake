@@ -274,6 +274,10 @@ function(engine_stage_material target)
                           ${options} ${pages} -DCUT_DEPTH=1)
             list(APPEND options -DEARLY_DEPTH=1)
         endif()
+        # The camera program up to the surface it finds, for Quality::screenReflections.
+        engine_shader(surface "${dir}" ${stem}-surface-ps "${shaders}/transport.slang" psScene fragment
+                      ${options} ${pages} -DSURFACE_ONLY=1)
+        list(APPEND cut "${surface}")
     else()
         # WGSL has no early depth test. This file tells the Pipeline that the shader cuts no holes, so
         # its solid surfaces can draw their depth first. The build empties the staged folder each time.

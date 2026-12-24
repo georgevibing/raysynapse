@@ -55,6 +55,19 @@ Set the last five fields on `fx.screenReflections`.
 | `edgeFade` | 0.1 | 0.01 to 0.5. Fraction of the image over which the reflection fades at each edge. |
 | `quality` | `medium` | `low`, `medium` or `high`. Higher settings search more finely for a hit. |
 
+### Leave out what never mirrors
+
+The renderer draws what can reflect once more. It leaves out a plain material rougher than `maxRoughness` by itself. It cannot know what a roughness map or [your shader](shaders.md) returns, so say it in the draw policy:
+
+```cpp
+void configure(unsigned id, const engine::render::Material& m, engine::render::DrawStyle& style) const {
+    if (m.name.starts_with("Ground"))
+        style.reflects = false; // Default true. Keeps the light of the sky and the room.
+}
+```
+
+Such a draw still hides what is behind it and shows in the reflections of others.
+
 ### Ambient occlusion
 
 To add [contact shade](ambient-occlusion.md), stage `engine_stage_ambient_occlusion(my_game)` and add `OCCLUSION` to each `engine_stage_material` call. Set `q.ambientOcclusion = true` before construction and `fx.ambientOcclusion.enabled = true` before drawing. Contact shade affects the fallback. Hits retain their own shading.
@@ -63,19 +76,21 @@ For [indirect light](indirect-light.md) from nearby panels, stage `engine_stage_
 
 ### Check it
 
-Run `node examples/starter/review/tier.mjs ../my-game --compose` from the renderer root with a fresh starter. The [replay](../examples/starter/README.md#check-the-combined-effects) combines glass, reflections, shade, fog and [reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. Expect `rendering.screenReflections` and `rendering.ambientOcclusion` on both players. Check the reported scale in case a [width fallback](lighting-motion.md#limits) chose stock. The mirror shows this frame. The trace reads the previous one.
+Run `node examples/starter/review/tier.mjs ../my-game --compose` from the renderer root with a fresh starter. The [replay](../examples/starter/README.md#check-the-combined-effects) combines glass, reflections, shade, fog and [reconstruction](lighting-motion.md) at 67%. Add `--native --four --screen` to try four scene samples at native resolution on the shared path. Expect `rendering.screenReflections` and `rendering.ambientOcclusion` on both players.
 
-At High look for `planar` in `pipeline.reflectionState().technique` and `supersampled` in `pipeline.temporalState().technique`. The starter reports the latter as `rendering.temporal`. On `shared`, output-sized history can soften fine lines. A moving view or a glass draw keeps stationary coverage at `none`. At 67%, [the reflected lamp](progress.md#combine-a-mirrored-floor-with-67-history) can shimmer at the rim even when its centre stays bright.
+At High look for `planar` in `pipeline.reflectionState().technique` and `supersampled` in `pipeline.temporalState().technique`. The starter reports the latter as `rendering.temporal`. On `shared`, output-sized history can soften fine lines. A moving view or a glass draw keeps stationary coverage at `none`.
 
 ## Cost
 
-Each window or render target reserves about 26.5 MiB at 1920 × 1080, including the list of screen tiles. The pass reuses the camera attachments. Resizing recreates the view resources. Changing strength or march quality keeps the reservation.
+The time grows with what can reflect. `reflectionState()` counts it as `draws` and `triangles`. [Measured in a large scene](progress.md#draw-only-what-reflects-a-second-time).
+
+Each window or render target reserves about 26.5 MiB at 1920 × 1080. Changing strength or march quality keeps the reservation.
 
 ### Tiers
 
 **Shared screen trace.** Both players need a photometric raster pipeline. Use High with one scene sample. For [temporal reconstruction](lighting-motion.md), use native or 67% with automatic history. Try `medium` then `low` if the floor slows the game down. At zero strength the pipeline skips both the search and the image copies. To free the reservation, recreate the pipeline with `q.reflectionPlanes = {};` and `q.screenReflections = false;`.
 
-**Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. When [temporal reconstruction](lighting-motion.md) is reserved, allow another 17.8 MiB for mirror history at 1080p and reduced levels at four samples. The cap is 128 MiB per view. WebGPU creates two pass handles per view. Ray queries and triangle traversal remain [experiments](progress.md#reflect-a-lamp-beyond-the-screen).
+**Mirrored view.** Supply a plane and choose `automatic`. The nearest eligible rectangle gets one extra scene draw. Medium draws at half width and height over 75% of the range. High draws at three quarters over the full range. Low, a missing plane or a view over the memory budget uses the shared screen trace. At 1080p allow another 28.2 MiB for a compact mirror, 75.1 MiB for the combined WebGPU pass or 89.0 MiB at four samples. When [temporal reconstruction](lighting-motion.md) is reserved, allow another 17.8 MiB for mirror history at 1080p and reduced levels at four samples. The cap is 128 MiB per view.
 
 [Last measured additions](progress.md#follow-a-reflection-through-the-lens) in milliseconds at 1080p High on an RTX 4090, before the [new rough filter](progress.md#compare-detail-and-reflections-in-play) and the rebuilt Meridian.
 
@@ -96,11 +111,9 @@ Each window or render target reserves about 26.5 MiB at 1920 × 1080, including 
 - **Rough surfaces.** A screen trace can show diagonal grain. When `active.roughFallback` is true, broad reflections fade into the room probe or sky. This can soften or hide moving objects far from contact. A wheel can show a narrow stripe at contact. A seam can step on a wet street. Lower the plane’s `maxRoughness` to leave rougher materials to the screen trace.
 - **Motion.** `active.movingMirror` marks a matched mirror grid for moving solids fully inside both views. The ordinary mirrored view covers the rest, including objects off screen. A rolling object can leave a short trail. At native with one sample, a view using planes without lobes or marked widths selects `stock` temporal resolve to keep the edge tight. You lose finer history for that view. Read `pipeline.temporalState().technique`. Check the moving rim of a light at 67%. At 50% thin reflections lose contrast. Four samples without reconstruction use the raw mirrored samples and can show hard edges.
 
-Use [Meridian’s](progress.md#keep-the-lamp-in-the-floor) `glass` build to isolate transmission.
-
 ### Read the result
 
-After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. A mirrored view reports `planar` and a zero-based `plane` index. With no mirror the index is `UINT32_MAX`. The shared tier reports `screen`, even when a pixel falls back to the room or sky. Use `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;` to force this path. With the effect disabled the technique is `off`. A rejected request leaves the previous state intact. Prepare a replacement pipeline before releasing the old one.
+After each view, read `reflectionState()` or the starter's `rendering.reflectionTechnique` and `rendering.reflectionProbe`. A mirrored view reports `planar` and a zero-based `plane` index. With no mirror the index is `UINT32_MAX`. The shared tier reports `screen`, even when a pixel falls back to the room or sky. Use `q.reflectionTechnique = engine::gpu::ReflectionTechnique::screen;` to force this path. With the effect disabled the technique is `off`. A rejected request leaves the previous state intact.
 
 ### One frame late
 

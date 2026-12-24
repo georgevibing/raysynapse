@@ -76,8 +76,6 @@ float together(float2 uv,float2 travel,float front,float back) {
 }
 
 static const float BORROWED=32.; // In the first lane, above any count of remaining frames.
-// Is one depth in front of another by more than a surface moves in a frame?
-bool before(float a,float b) { return b-a>max(.005,.015*a); }
 
 struct Reconstruction {
     float3 color;

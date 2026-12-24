@@ -94,19 +94,17 @@ struct FieldFrame {
 namespace detail {
 struct TerrainPack;
 
-// The front layer is a depth-tested pass. A single potential receiver requires
-// the whole view, including every matte occluder. Unmapped roughness can round
-// down by .001 in encodeSurface. Programs, lobe maps and ORM can change it.
-inline bool needsReflectionFront(const render::Scene& scene, const render::FramePacket<1>& packet,
-                                 float limit, bool liveMaps = false) {
-    const auto candidate = [&](unsigned id) {
-        const auto& instance = packet.instances[id];
-        if (instance.detail.w != 0)
-            return false;
-        const auto& m = scene.materials[scene.draws[id].material];
-        return liveMaps || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
-    };
-    return std::ranges::any_of(packet.opaque, candidate) || std::ranges::any_of(packet.transparent, candidate);
+// Whether a draw can show a reflection of the picture. Unmapped roughness can round down by .001 in
+// encodeSurface. Programs, lobe maps and ORM can change it. No strand of hair is a mirror. Unlit
+// surfaces and those without DrawStyle::reflects show none.
+inline bool canReflect(const render::Scene& scene, const render::Instance& instance, unsigned id, float limit,
+                       bool liveMaps = false) {
+    if (instance.detail.w != 0 || instance.emissive.w < 0)
+        return false;
+    const auto& m = scene.materials[scene.draws[id].material];
+    if (m.shader < 0 && m.lobes.hair > 0)
+        return false;
+    return liveMaps || m.shader >= 0 || m.orm >= 0 || m.lobes.active() || instance.surface.x <= limit + .001f;
 }
 }
 // Name of the engine's terrain layer program in Quality::shaders. Stage it with
@@ -791,7 +789,20 @@ class Pipeline final {
         detail::Mirror mirror;
         std::vector<unsigned> mirrorDraws;
         std::vector<render::Bounds> mirrorBounds;
-        bool collectMirror = false, captureFront = false;
+        bool collectMirror = false;
+        // The draws in view that can show a reflection, in the order of opaque and transparent. The
+        // others only hide them.
+        std::vector<unsigned> receivers, panes;
+        bool captureFront() const { return !receivers.empty() || !panes.empty(); }
+        void collectReceivers(const render::Scene& scene, float limit, bool liveMaps) {
+            const auto collect = [&](std::vector<unsigned>& out, std::span<const unsigned> ids) {
+                for (const auto id : ids)
+                    if (detail::canReflect(scene, instances[id], id, limit, liveMaps))
+                        out.push_back(id);
+            };
+            collect(receivers, opaque);
+            collect(panes, transparent);
+        }
         void retainBounds(render::DrawQueue& queue, bool ordered) {
             if (collectMirror)
                 queue.retain(mirrorBounds, mirrorDraws, ordered);
@@ -1168,9 +1179,11 @@ class Pipeline final {
             active.output().target = target;
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
-            output.captureFront = reflecting && detail::needsReflectionFront(
-                active.source(), packet, effects.screenReflections.maxRoughness, !mapState.empty());
-            if (output.collectMirror && output.captureFront)
+            output.receivers.clear();
+            output.panes.clear();
+            if (reflecting)
+                output.collectReceivers(active.source(), effects.screenReflections.maxRoughness, !mapState.empty());
+            if (output.collectMirror && output.captureFront())
                 prepareMirror(output, effects.screenReflections);
             active.output().hostCut = hostCut;
             active.output().effectCut = hostCut || (temporalScale != TemporalScale::off && packet.view.reset);
@@ -1209,6 +1222,11 @@ class Pipeline final {
                                     technique == ReflectionTechnique::planar && filtered &&
                                         packet.mirror.plane.maxRoughness > .25f};
                 activeReflection.movingMirror = packet.mirror.moving;
+                activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
+                for (const auto* list : {&packet.receivers, &packet.panes})
+                    for (const auto id : *list)
+                        activeReflection.triangles +=
+                            (packet.ranges.empty() ? active.source().draws : packet.ranges)[id].indexCount / 3;
                 activeReflection.glassFallback = reflecting && scale != TemporalScale::off && hasLobes() &&
                                                  !effects.disableLobes;
                 if (activeTemporal.technique == TemporalTechnique::shared) {
