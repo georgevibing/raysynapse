@@ -259,6 +259,8 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     };
     unsigned i = from;
     const unsigned last = from + count;
+    for (unsigned c = 0; c < channels; ++c)
+        std::fill(source[c].begin(), source[c].begin() + from, 0.f); // Another voice was here.
     if (voice.rate == 1 && rate == 1 && !(voice.at & (one - 1))) { // As recorded.
         while (i < last) {
             wrap();

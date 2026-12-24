@@ -153,6 +153,24 @@ void playback() {
     check(s.rms(4800 + 200, s.frames()) == 0, "silence after the end is exact");
     check(s.sounds.problems().empty(), "nothing went wrong");
 }
+void together() { // One sound does not leave a trace in another.
+    const auto alone = [](bool first, bool second) {
+        Stage s;
+        s.sounds.load("hum", wav(9600, sine(300, .2)));
+        s.sounds.load("step", wav(4800, sine(700, .2), {.channels = 2}));
+        if (first)
+            s.sounds.play("hum");
+        if (second)
+            s.sounds.play("step", {.pan = .3f, .delay = .0508f});
+        s.run(.25);
+        return s.heard;
+    };
+    const auto a = alone(true, false), b = alone(false, true), both = alone(true, true);
+    double worst = 0;
+    for (std::size_t i = 0; i < both.size(); ++i)
+        worst = std::max(worst, std::abs(double(both[i]) - a[i] - b[i]));
+    check(worst < 1e-6, "two sounds together are the sum of both: off by " + std::to_string(worst));
+}
 void endings() {
     Stage s;
     s.sounds.load("cut", wav(3000, sine(440, .5))); // Ends in the middle of a wave.
@@ -588,7 +606,7 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), endings(), looping(), fades(), pausing(), placement(), speed(), loudness(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), loudness(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__
