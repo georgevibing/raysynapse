@@ -92,7 +92,7 @@ if (sounds.state().status == sound::Status::blocked)
 - **Formats.** WAV with 8 to 32 bits, Ogg Vorbis and MP3. No Opus, FLAC or AAC. Surround files fold down to stereo.
 - **Loops.** WAV and Ogg Vorbis repeat exactly. An MP3 does when its encoder wrote how much silence it added, as LAME does.
 - **Whole files.** Each file is unpacked into memory. Keep music short until streaming arrives.
-- **Voices.** 256 sounds at once. `Config::voices` changes it.
+- **Voices.** 512 sounds at once, and the [64 most important](sound-voices.md) are heard.
 - **The game stops.** The mix fades out when `update` has not been called for a second, for example in a hidden tab, and goes on afterwards. `Config::keepPlaying` turns that off.
 - **iPhone.** The silent switch mutes the page.
 - **Without speakers.** The game runs as always. The state says `silent`, and speakers that are plugged in later are used.
@@ -105,7 +105,7 @@ Nothing here throws while you play. Each problem is printed once and kept in `pr
 - **This is not a sound file**, or it is empty or compressed. Export it as WAV, Ogg Vorbis or MP3.
 - **Several files have this name.** `jump.wav` and `jump.ogg` are both there. Play `"jump.wav"`.
 - **It was still loading half a second after it was played.** Call `load` earlier.
-- **All 256 voices are in use.** Stop some sounds. A loop that starts every frame is the usual cause.
+- **All 512 voices are in use.** A loop that starts every frame is the usual cause.
 - **No sound at all.** Read `state().status` and `state().reason`. Pages need `https` or `localhost`.
 - **A phone lost the sound after a call.** `restart()` opens the speakers again. Put it in your settings.
 

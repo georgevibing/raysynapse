@@ -16,7 +16,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [lights](lights.md) | `engine::render + engine::materials` | 110 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
 | [animation](animation.md) | `engine::animation` | 199 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
 | [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
-| [sound](sound.md) | `engine::sound` | 207 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
+| [sound](sound.md) | `engine::sound` | 222 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 83 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
 
