@@ -9,10 +9,10 @@ const start = (bytes) => {
 
 if (typeof registerProcessor === 'function') {
   registerProcessor('raysynapse-sound', class extends AudioWorkletProcessor {
-    constructor({ processorOptions: { wasm, voices, sounds, groups } }) {
+    constructor({ processorOptions: { wasm, voices, sounds, groups, channels } }) {
       super()
       this.mixer = start(wasm)
-      this.mixer.open(voices, sounds, groups, sampleRate, 1024)
+      this.mixer.open(voices, sounds, groups, sampleRate, 1024, channels)
       this.port.onmessage = ({ data }) => (data.samples ? this.listen(data.samples) : this.exchange(data))
       this.port.postMessage('ready')
     }
@@ -40,10 +40,9 @@ if (typeof registerProcessor === 'function') {
       const frames = out[0].length, at = this.mixer.pull(frames), { buffer } = this.mixer.memory
       if (this.buffer !== buffer || this.frames !== frames || this.at !== at) {
         this.buffer = buffer, this.frames = frames, this.at = at
-        this.left = new Float32Array(buffer, at, frames), this.right = new Float32Array(buffer, at + frames * 4, frames)
+        this.speakers = out.map((_, i) => new Float32Array(buffer, at + i * frames * 4, frames))
       }
-      out[0].set(this.left)
-      out[1]?.set(this.right)
+      for (let i = 0; i < out.length; ++i) out[i].set(this.speakers[i])
       return true
     }
   })

@@ -47,6 +47,7 @@ A voice that has ended ignores these calls and they return false. It never touch
 | `volume` | Factor. `decibels(-6)` gives 0.5 | 1 |
 | `pitch` | Speed, 1/16 to 8. 2 is an octave higher | 1 |
 | `pan` | -1 is left, 1 is right | 0 |
+| `at` | A [place in the world](sound-space.md) | At the player |
 | `loop` | Repeat between the loop points of the file, or all of it | false |
 | `fade`, `delay`, `from` | Seconds to fade in, to wait and to skip | 0 |
 | `paused` | Start with `resume` | false |
@@ -80,10 +81,10 @@ if (sounds.state().status == sound::Status::blocked)
 
 ## Cost
 
-- **Processor.** The mix runs beside the game, never in your frame. 64 sounds take about 0.1 ms of every 21 ms, or 0.5 ms with changed pitch. The browser takes up to a third more.
+- **Processor.** The mix runs beside the game, never in your frame. 64 sounds take less than 0.1 ms of every 21 ms, or 0.15 ms with changed pitch. The browser takes up to a half more.
 - **Memory.** A second of stereo takes 192 kB, whatever the size of the file. `Config::memory` allows 128 MB.
 - **Delay.** About 20 to 30 ms from `play` to the speakers, and one frame.
-- **Download.** About 100 kB in the browser.
+- **Download.** About 120 kB in the browser.
 
 ## Limits
 

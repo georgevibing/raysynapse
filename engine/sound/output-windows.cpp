@@ -1,5 +1,5 @@
 // The speakers of a Windows computer through WASAPI, which is part of Windows. Shared mode, so other programs
-// are heard too. Windows converts from 48 kHz stereo to what the device wants.
+// are heard too. The mix has the speakers that are set up in Windows: stereo, 5.1 or 7.1. Windows converts the rest.
 #include "output.hpp"
 
 #include <algorithm>
@@ -69,12 +69,19 @@ class Watcher final : public IMMNotificationClient {
     HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 };
 
-std::string nameOf(IMMDevice* device) {
+std::string nameOf(IMMDevice* device, bool& headphones) {
     constexpr PROPERTYKEY friendly{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+    constexpr PROPERTYKEY form{{0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e}}, 0};
     Com<IPropertyStore> store;
     std::string out;
+    headphones = false;
     if (FAILED(device->OpenPropertyStore(STGM_READ, store.out())))
         return out;
+    PROPVARIANT kind;
+    PropVariantInit(&kind);
+    if (SUCCEEDED(store->GetValue(form, &kind)) && kind.vt == VT_UI4)
+        headphones = kind.ulVal == 3 || kind.ulVal == 5; // Headphones or a headset.
+    PropVariantClear(&kind);
     PROPVARIANT value;
     PropVariantInit(&value);
     if (SUCCEEDED(store->GetValue(friendly, &value)) && value.vt == VT_LPWSTR && value.pwszVal) {
@@ -94,25 +101,43 @@ std::string hex(HRESULT code) {
     return out;
 }
 
+// The speakers that are set up in Windows, or stereo.
+unsigned speakersOf(IAudioClient* client) {
+    WAVEFORMATEX* format = nullptr;
+    unsigned channels = 2;
+    if (SUCCEEDED(client->GetMixFormat(&format)) && format) {
+        if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE && format->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
+            const auto mask = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format)->dwChannelMask;
+            if (format->nChannels == 6 && (mask == 0x3F || mask == 0x60F)) // With the pair at the back or at the side.
+                channels = 6;
+            else if (format->nChannels == 8 && mask == 0x63F)
+                channels = 8;
+        }
+        CoTaskMemFree(format);
+    }
+    return channels;
+}
+
 // Plays until the device changes or goes away, or the game ends. Returns why it could not start.
 std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, HANDLE due) {
     Com<IMMDevice> device;
     if (FAILED(devices->GetDefaultAudioEndpoint(eRender, eConsole, device.out())))
         return "No speakers or headphones are connected";
     Com<IAudioClient> client;
+    HRESULT result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.any());
+    const unsigned channels = SUCCEEDED(result) ? speakersOf(client.get()) : 2;
     WAVEFORMATEXTENSIBLE format{};
     format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
-    format.Format.nChannels = 2;
+    format.Format.nChannels = WORD(channels);
     format.Format.nSamplesPerSec = core::RATE;
     format.Format.wBitsPerSample = 32;
-    format.Format.nBlockAlign = 8;
-    format.Format.nAvgBytesPerSec = core::RATE * 8;
+    format.Format.nBlockAlign = WORD(channels * 4);
+    format.Format.nAvgBytesPerSec = core::RATE * channels * 4;
     format.Format.cbSize = sizeof(format) - sizeof(format.Format);
     format.Samples.wValidBitsPerSample = 32;
-    format.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    format.dwChannelMask = channels == 8 ? 0x63F : channels == 6 ? 0x3F : SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
     format.SubFormat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}; // Float samples.
     constexpr DWORD convert = 0x80000000u | 0x08000000u; // AUTOCONVERTPCM and SRC_DEFAULT_QUALITY.
-    HRESULT result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.any());
     if (SUCCEEDED(result))
         result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK | convert, 0, 0, &format.Format, nullptr);
     if (SUCCEEDED(result))
@@ -128,7 +153,7 @@ std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, H
         const HRESULT got = render->GetBuffer(frames, &to);
         if (FAILED(got))
             return got;
-        feed.pull(reinterpret_cast<float*>(to), frames);
+        feed.pull(reinterpret_cast<float*>(to), frames, channels);
         return render->ReleaseBuffer(frames, 0);
     };
     if (SUCCEEDED(result))
@@ -140,7 +165,10 @@ std::string onDevice(Feed& feed, IMMDeviceEnumerator* devices, HANDLE changed, H
     REFERENCE_TIME engine = 0; // In 100 ns, beyond the buffer.
     client->GetStreamLatency(&engine);
     feed.latency = float(size) / float(core::RATE) + float(engine) * 1e-7f;
-    feed.tell(Status::playing, {}, nameOf(device.get()));
+    bool headphones = false;
+    auto name = nameOf(device.get(), headphones);
+    // Windows can put headphones in the middle of virtual speakers. Then it has more than two, and that is enough.
+    feed.tell(Status::playing, {}, std::move(name), channels, headphones && channels == 2);
     const HANDLE waits[]{changed, due};
     std::uint32_t rounds = 0;
     for (int stuck = 0; !feed.quit; ++rounds) {

@@ -16,7 +16,7 @@ class Buffer final : public Offline {
     const float* block = nullptr;
 
   public:
-    explicit Buffer(const core::Limits& limits) : core(limits) {}
+    Buffer(const core::Limits& limits, unsigned channels) : core(limits) { core.speakers(channels); }
     void load(std::uint32_t sound, std::uint32_t version, Source file) override {
         Pcm pcm;
         Loaded l{sound, version, file.path.empty() ? std::string() : readFile(file.path, file.bytes)};
@@ -51,19 +51,20 @@ class Buffer final : public Offline {
         }
         snapshot = core.snapshot();
     }
-    OutputState state() const override { return {Status::offline, "The host mixes into a buffer", {}, 0, 0}; }
+    OutputState state() const override { return {.status = Status::offline, .reason = "The host mixes into a buffer", .channels = core.channels()}; }
     void mix(std::span<float> out) override {
-        for (std::size_t i = 0; i + 1 < out.size(); i += 2, ++at) {
+        const std::size_t channels = core.channels();
+        for (std::size_t i = 0; i + channels <= out.size(); i += channels, ++at) {
             if (at == core::BLOCK)
                 block = core.mix(), at = 0;
-            out[i] = block[at];
-            out[i + 1] = block[core::BLOCK + at];
+            for (std::size_t c = 0; c < channels; ++c)
+                out[i + c] = block[c * core::BLOCK + at];
         }
     }
 };
 } // namespace
 
-std::shared_ptr<Offline> offline(const core::Limits& limits) {
-    return std::make_shared<Buffer>(limits);
+std::shared_ptr<Offline> offline(const core::Limits& limits, unsigned channels) {
+    return std::make_shared<Buffer>(limits, channels);
 }
 } // namespace engine::sound

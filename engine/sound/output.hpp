@@ -13,17 +13,18 @@ class Feed {
   public:
     explicit Feed(const core::Limits& limits) : core(limits) {}
 
-    // The audio thread. Interleaved stereo at 48 kHz. Never allocates, locks or waits.
-    void pull(float* out, std::uint32_t frames);
+    // The audio thread. Interleaved for 2, 6 or 8 speakers at 48 kHz. Never allocates, locks or waits.
+    void pull(float* out, std::uint32_t frames, unsigned channels = 2);
     std::atomic<bool> quit{false};
     std::atomic<std::uint32_t> gaps{0};
     std::atomic<float> latency{0};
     std::atomic<void*> signal{nullptr}; // What play() waits for, where the system needs one.
 
     // Device changes. Not while samples are due.
-    void tell(Status status, std::string reason, std::string device = {}) {
+    void tell(Status status, std::string reason, std::string device = {}, unsigned channels = 2, bool headphones = false) {
         const std::scoped_lock lock(mutex);
         state_.status = status, state_.reason = std::move(reason), state_.device = std::move(device);
+        state_.channels = channels, state_.headphones = headphones;
     }
 
     // The game's thread.

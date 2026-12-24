@@ -52,6 +52,43 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Place sounds in the world
+
+25 December 2026 · [Place sounds in the world](sound-space.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sounds-in-space)
+
+**Outcome.** A sound has a place, and the player hears it from there: louder when near, dull when far, higher as it comes and lower as it goes. Headphones play every sound through a measured head. Speakers play stereo, 5.1 or 7.1. The starter's robot and its copies are heard from where they stand.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer.
+
+| Check | Result |
+|---|---|
+| Distance, air and cone against their formulas | Within 0.05 dB, 0.3 dB for air |
+| 5.1 and 7.1: a sound at each speaker, and between them | Only that speaker. The same power everywhere |
+| Headphones, 90 degrees to the right | 0.69 ms later in the left ear, louder in the right at every tone |
+| Left against right | The same, mirrored |
+| Doppler at 20 m/s, sound or listener moving | Within 1.5 Hz of 1000 Hz |
+| Through the head, around it, a camera cut, headphones on and off | No click |
+| 30, 60 and 144 frames a second against 240 | 0.05, 0.03 and 0.02 dB |
+| macOS and WebAssembly against one stored mix, with headphones, 5.1 and 7.1 | −144 dB. The limit for every platform is −80 dB |
+| In real browsers | A sound on the right is on the right. Six channels when the computer has them |
+
+**The head.** Eight shared filters stand in for 8,802 measured directions. They are 0.9 dB off on average over the bands of hearing, 1.7 dB for the worst 5% of directions and 1.2 dB in the difference between the ears. Ten filters gave 0.7 dB and twelve 0.55 dB for a quarter and a half more work. Two people differ by several dB, so eight are enough.
+
+**Cost.** One thread, time to mix 21.3 ms of sound:
+
+| Voices | Speakers | Headphones | Headphones, changed pitch and air |
+|---|---:|---:|---:|
+| 64 | 0.03 ms | 0.15 ms | 0.30 ms |
+| 256 | 0.09 ms | 0.45 ms | 0.97 ms |
+| 64 in WebAssembly | 0.05 ms | 0.20 ms | 0.42 ms |
+| 256 in WebAssembly | 0.15 ms | 0.63 ms | 1.52 ms |
+
+The loops were written for four numbers at a time in this step. A changed pitch now takes a third of what it took before. The module for the audio thread is 205 kB, 99 kB compressed, of which the head is 10 kB.
+
+**Found on the way.** A sound that starts in the middle of a block could carry samples of another sound before it. The stored mix had the fault in it. A test with two sounds now covers it. After a change of the mixer, the first web build still held the old module.
+
+**Not tested on real hardware.** Surround speakers, the headphone sign of Windows, and what several listeners think of the headphone sound.
+
 ## Play sounds
 
 25 December 2026 · [Play sounds](sound.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sound)

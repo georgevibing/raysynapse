@@ -1585,17 +1585,41 @@ Guide: [Play sounds](../sound.md).
 
 **The audio thread.** It never allocates, locks or reads a file. Commands arrive through a ring of 32-bit words. Samples are handed over by pointer once a worker has decoded them, and memory goes back to the game to be freed.
 
+**Groups.** A group is a factor, not a mix of its own. The core multiplies the volumes from the root down once a block and each voice takes the product, so a group costs nothing while it plays.
+
 **Pitch.** A windowed sinc of 8 taps and 256 phases, with five cutoffs, reads between samples. A sound at its own pitch that starts on a sample skips the filter and is copied exactly.
 
-**The limiter.** It looks 96 samples ahead and keeps the largest sample at −1 dBFS. Below that it changes nothing, not one bit.
+**The limiter.** It looks 96 samples ahead and keeps the largest sample at −1 dBFS. Below that it changes nothing, not one bit, and does not even look at the gains.
 
-**Windows.** WASAPI in shared mode, driven by its event, at 48 kHz float stereo. Windows converts to the rate of the device. A notification says when the default device changes and the output moves over. Without a device the mix goes on at the pace of the clock, so timing in the game stays the same, and the output looks for a device every two seconds.
+**Windows.** WASAPI in shared mode, driven by its event, at 48 kHz in floats, with the two, six or eight speakers that are set up in Windows. Windows converts to the rate of the device. A notification says when the default device changes and the output moves over. Without a device the mix goes on at the pace of the clock, so timing in the game stays the same, and the output looks for a device every two seconds.
 
 **The browser.** Shared memory needs server headers that a plain web host does not send, so the page and the audio thread exchange messages. The core is compiled a second time as a small module for an `AudioWorklet`, and a worker with the same module decodes files. Both are embedded in the game and start from a blob address, so there is no other file to serve. One buffer per frame carries the commands and comes back with the snapshot. Samples go in pieces of 128 kB, each acknowledged, so that a large file never holds up the audio thread. The output accepts any device rate and converts from 48 kHz.
 
 **Blocked, interrupted and stuck.** The page listens for keys, clicks and taps for as long as it lives, because a phone can stop the sound again after a call. When the clock of the browser stands still for two seconds the page suspends and resumes it, and then builds the output again. `Backend::live()` numbers each mixer that runs. When the number changes, the ledger starts every loop and long sound again where it would be, and drops short ones that are over.
 
 **Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
+
+## Sounds in space
+
+Guide: [Place sounds in the world](../sound-space.md).
+
+**Who does what.** The game's side knows metres. Once a frame `Mixer` works out for each voice a direction, a volume, a cutoff for high tones and a change of pitch, and sends them when they changed. The core knows no positions. It glides to the new values over the length of the frame, so the same ride at 30 and at 240 frames a second differs by 0.05 dB.
+
+**A direction with a length.** The direction is a vector to the right, up and to the front of the head. Its length is 1 for a point and falls to 0 when the listener stands inside the source. Then the sound comes from everywhere. So a sound passes through the head without jumping from ear to ear.
+
+**Headphones.** A head changes a sound in two ways: it arrives at one ear later, and each ear hears another colour. The colours of all directions are close to weighted sums of a few filters. [The table](../../engine/sound/headphones.inc) has 8 filters of 64 samples and, every 10 degrees, their weights and the delay. Each voice is delayed and added to 8 lines for each ear with its weights. Then the 16 lines are filtered once, for any number of voices. A direct filter pair for each voice takes 128 multiplies a sample and this takes 16, and no sound has to be singled out as important. The usual way to share the work, a sphere of virtual speakers of third order, blurs the time difference between the ears, on which direction depends most. Here it stays exact.
+
+**The table.** [A script](../../engine/sound/headphones.py) makes it from the [SADIE II](https://www.york.ac.uk/sadie-project/database.html) measurements of a dummy head, 8,802 directions. It makes the head symmetric, takes out the colour that all directions share, splits each response into a delay and the shortest filter with the same loudness, and fits filters and weights in turn. Errors count relative to the loudness of each tone and evenly over the bands of hearing. The first fit counted plain energy. It favoured high tones, and at 220 Hz the far ear came out louder.
+
+**Between the samples.** The delay to an ear uses the filter of 8 taps that also changes pitch. While the direction moves, a block fades from the old delay to the new one. That is a small fraction of a sample, so nothing is heard of it.
+
+**Speakers.** Two speakers share a sound by equal power from its side alone. With 5.1 and 7.1 the two speakers next to the direction share it. What has no direction, because it is above or all around, goes to all of them. Nothing is sent to the low effects channel.
+
+**Distance.** `curves::natural` is `close / metres`, lowered a little so that it is exactly 0 at `reach`. Air takes 3 dB at 4 kHz after 100 metres and at 8 kHz after 30 metres, near ISO 9613-1 for a mild day, as one low-pass filter of 12 dB for each octave. The cone uses the same filter.
+
+**Doppler.** The speed comes from how far a place moved in a frame, smoothed over 50 ms. A step faster than sound is a jump and leaves the speed as it was. The number of the shot marks jumps of the listener.
+
+**Four at a time.** The loops that take the time use [four numbers at once](../../engine/sound/four.hpp) with the instructions of each processor, in the same order everywhere. Native and WebAssembly mixes stay within −144 dB of each other.
 
 ## Quality tiers and touch
 

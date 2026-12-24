@@ -12,9 +12,13 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `inline constexpr Group engine::sound::groups::speech{3}`
 - `inline constexpr Group engine::sound::groups::menus{4}`
 - `float engine::sound::decibels(float value)` — Volumes are factors: 1 is as recorded, 0 is silent, .5 is 6 dB quieter. decibels(-6) gives .5.
+- `float engine::sound::curves::natural(float metres, float close, float reach)` — Half as loud at twice the distance.
+- `float engine::sound::curves::linear(float metres, float close, float reach)`
+- `float engine::sound::curves::flat(float metres, float close, float reach)` — Full volume up to `reach`.
+- `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
 - `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
 - `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — Speakers of this computer or this page.
-- `std::shared_ptr<Offline> engine::sound::offline(const core::Limits& limits = {})`
+- `std::shared_ptr<Offline> engine::sound::offline(const core::Limits& limits = {}, unsigned channels = 2)`
 
 ### `engine::sound::Sound` — A file that can be played.
 - `std::uint32_t slot = UINT32_MAX`
@@ -30,6 +34,21 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 ### `engine::sound::Group` — Sounds that share a volume control.
 - `std::uint32_t index = 0`
 
+### `engine::sound::Cone` — A sound that is louder in front of its source, such as a voice or a loudspeaker. Angles from the middle, in radians.
+- `float inner = std::numbers::pi_v<float>` — Full volume up to here.
+- `float outer = std::numbers::pi_v<float>` — From here on it has the two values below.
+- `float volume = .3f`
+- `float treble = 4000` — Hertz. Higher tones are cut.
+
+### `engine::sound::Space` — How a sound at a place reaches the listener.
+- `float close = 1` — Metres up to which it is as loud as recorded.
+- `float reach = 50` — Metres from which on it is silent.
+- `float (*curve)(float metres, float close, float reach) = curves::natural`
+- `float size = .5f` — Radius of what sounds, in metres. Within it the sound is all around.
+- `float doppler = 0` — Pitch of fast things: 1 is as in nature, 0 is off.
+- `float air = 1` — Dulls what is far away: 1 is as outdoors, 0 is off.
+- `Cone cone{}` — Around Play::facing.
+
 ### `engine::sound::Play`
 - `float volume = 1`
 - `float pitch = 1` — Speed, from 1/16 to 8. 2 is an octave higher and half as long.
@@ -40,12 +59,23 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float from = 0` — Seconds into the file.
 - `bool paused = false` — Start with resume().
 - `Group group = groups::effects`
+- `std::optional<glm::vec3> at{}` — Place in the world, in metres. Empty: right at the player, as music and menus.
+- `glm::vec3 facing{0, 0, -1}` — Where the cone points to.
+- `Space space{}`
+
+### `engine::sound::Listener` — Who hears the sounds that have a place.
+- `glm::vec3 position{0}`
+- `glm::vec3 forward{0, 0, -1}`
+- `glm::vec3 up{0, 1, 0}`
+- `std::optional<glm::vec3> body{}` — Where distances are measured from, for example the character of a game seen from behind.
+- `std::uint64_t shot = 0` — A new number means a jump. Sounds do not glide there.
 
 ### `engine::sound::Config`
 - `float volume = 1` — Of everything. The same as volume(groups::all, ...).
 - `std::uint32_t voices = 256` — Copies that can play at once.
 - `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB.
 - `bool keepPlaying = false` — The mix fades out and waits when update() has not been called for a second: the page is hidden, the window is minimized or a debugger stopped the game.
+- `Headphones headphones = Headphones::automatic`
 - `std::shared_ptr<Backend> output{}` — Empty: the speakers. offline() mixes into a buffer.
 
 ### `engine::sound::Info`
@@ -75,6 +105,8 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float peak = 0` — Largest sample of the last frame, 1 is full scale.
 - `float limited = 0` — Decibels the limiter took off in the last frame, 0 or less.
 - `double time = 0` — Seconds mixed.
+- `bool headphones = false` — Sounds with a place are made for headphones now.
+- `std::uint32_t channels = 2` — Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 
 ### `engine::sound::Problem`
 - `std::string sound` — The file or name.
@@ -100,9 +132,14 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `bool volume(Voice voice, float volume, float seconds = .02f)`
 - `void volume(Group group, float volume, float seconds = .02f)`
 - `bool pitch(Voice voice, float pitch, float seconds = .02f)`
+- `bool move(Voice voice, const glm::vec3& at)` — Give a voice a place, or a new one. Call it every frame for something that moves.
+- `bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing)`
 - `bool playing(Voice voice) const` — Also while it is paused, delayed or loading.
 - `float volume(Group group) const`
 - `Group group(std::string_view name, Group parent = groups::effects)` — A group of your own, for example group("engines").
+- `void listen(const Listener& listener)` — Where the player hears from. Call it every frame, before update().
+- `void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {})`
+- `void headphones(Headphones choice)` — For the settings of the game.
 - `void restart()` — Open the speakers again.
 - `void update(float seconds)` — Once a frame, with the seconds since the last.
 - `State state() const`
@@ -111,10 +148,12 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 
 ### `engine::sound::OutputState`
 - `Status status = Status::starting`
-- `std::string reason` — A sentence for the player or the developer. Empty while playing.
-- `std::string device` — Name of the speakers where the system tells it.
+- `std::string reason{}` — A sentence for the player or the developer. Empty while playing.
+- `std::string device{}` — Name of the speakers where the system tells it.
 - `float latency = 0` — Seconds from the mixer to the ear, as far as the system knows.
 - `std::uint32_t gaps = 0` — Times the mix came too late for the speakers.
+- `std::uint32_t channels = 2` — Speakers that are fed: 2, 6 for 5.1 or 8 for 7.1.
+- `bool headphones = false` — The system says that these are headphones. Browsers never tell.
 
 ### `engine::sound::Source` — A sound to read: a file, or its bytes when path is empty.
 - `std::filesystem::path path`
@@ -141,4 +180,4 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `virtual void restart()` — Open the speakers again.
 
 ### `engine::sound::Offline` — Mixes when asked and reads files at once, so the same calls give the same samples.
-- `virtual void mix(std::span<float> out) = 0` — Interleaved stereo at 48 kHz.
+- `virtual void mix(std::span<float> out) = 0` — Interleaved for each speaker at 48 kHz.

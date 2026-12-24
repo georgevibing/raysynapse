@@ -22,6 +22,15 @@ float clean(float value, float low, float high, float otherwise) {
     return std::isfinite(value) ? std::clamp(value, low, high) : otherwise;
 }
 constexpr float LOUDEST = 16, LONGEST = 3600;
+constexpr float SOUND = 343;      // Metres a second in air.
+constexpr float TREBLE = 24000;   // Nothing is cut.
+bool finite(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+glm::vec3 unit(const glm::vec3& v, const glm::vec3& otherwise) {
+    const float length = glm::length(v);
+    return length > 1e-6f ? v / length : otherwise;
+}
 
 std::string lower(std::string text) {
     for (auto& c : text)
@@ -82,6 +91,18 @@ float decibels(float value) {
     return std::pow(10.f, value / 20);
 }
 
+namespace curves {
+float natural(float metres, float close, float reach) { // Falls as in nature, then a little more to be gone at `reach`.
+    return metres <= close ? 1 : metres >= reach ? 0 : (close / metres - close / reach) / (1 - close / reach);
+}
+float linear(float metres, float close, float reach) {
+    return metres <= close ? 1 : metres >= reach ? 0 : (reach - metres) / (reach - close);
+}
+float flat(float metres, float, float reach) {
+    return metres < reach ? 1.f : 0.f;
+}
+} // namespace curves
+
 struct Mixer::Impl {
     struct File {
         std::uint32_t version = 0; // Of the handle.
@@ -106,6 +127,10 @@ struct Mixer::Impl {
         core::Start start;
         double age = 0;   // Seconds of the file played, without a mixer to ask.
         float waited = 0; // Seconds it waited for its file.
+        bool placed = false;
+        glm::vec3 at{0}, facing{0, 0, -1}, last{0}, velocity{0}; // Metres, and metres a second.
+        Space space;
+        core::Place heard; // As it was sent last.
     };
     struct Bus {
         std::string name;
@@ -139,6 +164,12 @@ struct Mixer::Impl {
     std::vector<Problem> problems;
     std::uint64_t bytes = 0;
     std::uint32_t session = 0; // Of the mixer that was told everything.
+    Listener ears;
+    glm::vec3 right{1, 0, 0}, up{0, 1, 0}, forward{0, 0, -1}; // Of the listener.
+    glm::vec3 earsLast{0}, earsVelocity{0};
+    std::uint64_t shot = 0;
+    bool listened = false, headphones = false;
+    float unheard = 0; // Seconds that sounds had a place and nobody listened.
 
     explicit Impl(Config c) : config(std::move(c)) {
         limits.voices = std::clamp(config.voices, 1u, 4096u);
@@ -193,6 +224,7 @@ struct Mixer::Impl {
 
     // What the mixer has to know before anything else: groups, then samples it was given earlier play on.
     void introduce() {
+        core::put(words, Op::ears, core::Ears{headphones});
         for (std::uint32_t g = 0; g < buses.size(); ++g) {
             core::put(words, Op::group, core::Group{g, buses[g].parent, buses[g].volume, 0});
             if (buses[g].held)
@@ -208,6 +240,87 @@ struct Mixer::Impl {
             start.fade = std::max(start.fade, .05f);
         }
         core::put(words, Op::start, start);
+        if (c.placed) {
+            c.heard = hear(index);
+            core::put(words, Op::place, c.heard);
+        }
+    }
+
+    // What the listener hears of a voice with a place.
+    core::Place hear(std::uint32_t index) const {
+        const auto& c = copies[index];
+        const auto& s = c.space;
+        core::Place p{.voice = index, .version = c.version};
+        const auto from = ears.body.value_or(ears.position);
+        const auto away = from - c.at;
+        const float metres = glm::length(away);
+        p.volume = clean(s.curve(metres, s.close, s.reach), 0, LOUDEST, 0);
+        p.treble = TREBLE;
+        if (const float air = s.air * metres; air > 1) // 3 dB less at 4 kHz after 100 m, at 8 kHz after 30 m.
+            p.treble = std::min(p.treble, 63400 * std::pow(air, -.6f));
+        const auto toListener = unit(away, unit(c.facing, {0, 0, -1}));
+        if (s.cone.inner < s.cone.outer || s.cone.outer < std::numbers::pi_v<float>) {
+            const float angle = std::acos(std::clamp(glm::dot(toListener, unit(c.facing, toListener)), -1.f, 1.f));
+            const float out = angle <= s.cone.inner ? 0 : angle >= s.cone.outer ? 1 : (angle - s.cone.inner) / (s.cone.outer - s.cone.inner);
+            p.volume *= 1 + (s.cone.volume - 1) * out;
+            p.treble = std::min(p.treble, TREBLE * std::pow(s.cone.treble / TREBLE, out));
+        }
+        if (s.doppler > 0) {
+            const float source = glm::dot(c.velocity, toListener) * s.doppler, listener = glm::dot(earsVelocity, toListener) * s.doppler;
+            p.pitch = std::clamp((SOUND - listener) / std::max(SOUND - source, SOUND / 4), .5f, 2.f);
+        }
+        // The channels of a stereo file sit at the two sides of the source, as the listener sees it.
+        const auto offset = c.at - ears.position;
+        const auto side = unit(glm::cross(offset, up), right) * s.size;
+        for (int channel = 0; channel < 2; ++channel) {
+            const bool stereo = files[c.file].channels == 2;
+            const auto way = stereo ? offset + side * (channel ? 1.f : -1.f) : offset;
+            const auto near01 = way / std::max({glm::length(way), s.size, 1e-3f});
+            p.way[channel][0] = glm::dot(near01, right), p.way[channel][1] = glm::dot(near01, up), p.way[channel][2] = glm::dot(near01, forward);
+        }
+        return p;
+    }
+    // Once a frame: where everything is now.
+    void place(float seconds) {
+        const auto follow = [&](const glm::vec3& at, glm::vec3& last, glm::vec3& velocity) {
+            if (seconds > 0)
+                if (const auto now = (at - last) / seconds; glm::length(now) < SOUND) // Faster is a jump.
+                    velocity += (now - velocity) * (1 - std::exp(seconds / -.05f));
+            last = at;
+        };
+        const bool jump = std::exchange(shot, ears.shot) != ears.shot;
+        if (jump)
+            earsLast = ears.body.value_or(ears.position);
+        else
+            follow(ears.body.value_or(ears.position), earsLast, earsVelocity);
+        const float glide = jump ? 0 : seconds > 0 ? std::clamp(seconds, .005f, .1f) : .016f;
+        bool any = false;
+        for (std::uint32_t i = 0; i < copies.size(); ++i) {
+            auto& c = copies[i];
+            if (!c.used || !c.placed)
+                continue;
+            any = true;
+            follow(c.at, c.last, c.velocity);
+            auto now = hear(i);
+            const auto same = [&] {
+                return std::equal(&now.way[0][0], &now.way[0][0] + 6, &c.heard.way[0][0]) && now.volume == c.heard.volume &&
+                       now.treble == c.heard.treble && now.pitch == c.heard.pitch;
+            };
+            if (same() || (now.volume == 0 && c.heard.volume == 0))
+                continue;
+            now.seconds = glide;
+            core::put(words, Op::place, now);
+            c.heard = now;
+        }
+        if (any && !listened && (unheard += seconds) > 1) {
+            listened = true; // Say it once.
+            complain("listen()", "Sounds have a place, but nobody listens. Call listen(camera) every frame. Until then they are heard from the middle of the world");
+        }
+    }
+    void chooseEars() {
+        const bool now = config.headphones == Headphones::on || (config.headphones == Headphones::automatic && backend->state().headphones);
+        if (now != std::exchange(headphones, now))
+            core::put(words, Op::ears, core::Ears{now});
     }
 
     File* find(Sound s) {
@@ -422,7 +535,7 @@ struct Mixer::Impl {
             }
             if (left <= 0)
                 continue;
-            c.age += double(left) * double(c.start.pitch);
+            c.age += double(left) * double(c.start.pitch) * (c.placed ? double(c.heard.pitch) : 1.);
             const double length = double(s.frames) / core::RATE;
             if (!live && !c.start.loop && double(c.start.from) + c.age >= length)
                 end(i);
@@ -501,6 +614,10 @@ Voice Mixer::play(Sound sound, const Play& options) {
     }
     if (f->stage == Info::Stage::failed)
         return {}; // Its problem was reported when it was read.
+    if (options.at && !(finite(*options.at) && finite(options.facing))) {
+        m.complain(f->name, "play() got a place that is not a number");
+        return {};
+    }
     if (m.spare.empty()) {
         m.complain(f->name, "All " + std::to_string(m.limits.voices) + " voices are in use. Raise Config::voices or stop some sounds");
         return {};
@@ -524,6 +641,15 @@ Voice Mixer::play(Sound sound, const Play& options) {
                .fade = clean(options.fade, 0, LONGEST, 0),
                .delay = clean(options.delay, 0, LONGEST, 0),
                .from = clean(options.from, 0, LONGEST, 0)};
+    c.placed = options.at.has_value();
+    c.space = options.space;
+    auto& s = c.space;
+    s.close = clean(s.close, .01f, 1e6f, 1), s.reach = std::max(clean(s.reach, .01f, 1e9f, 50), s.close * 1.001f);
+    s.curve = s.curve ? s.curve : curves::natural;
+    s.size = clean(s.size, 0, 1e6f, .5f), s.doppler = clean(s.doppler, 0, 10, 0), s.air = clean(s.air, 0, 1000, 1);
+    s.cone.inner = clean(s.cone.inner, 0, 4, 4), s.cone.outer = std::max(clean(s.cone.outer, 0, 4, 4), s.cone.inner);
+    s.cone.volume = clean(s.cone.volume, 0, LOUDEST, 1), s.cone.treble = clean(s.cone.treble, 60, TREBLE, TREBLE);
+    c.at = c.last = options.at.value_or(glm::vec3(0)), c.facing = options.facing, c.velocity = glm::vec3(0);
     m.begin(index);
     m.flush();
     return {index, c.version, m.owner};
@@ -619,6 +745,41 @@ bool Mixer::playing(Voice voice) const {
     return c && !c->leaving;
 }
 
+bool Mixer::move(Voice voice, const glm::vec3& at) {
+    auto* c = impl->find(voice);
+    if (!c || !finite(at))
+        return false;
+    if (!std::exchange(c->placed, true))
+        c->last = at, c->heard.volume = -1; // Its first place has to be sent.
+    c->at = at;
+    return true;
+}
+bool Mixer::move(Voice voice, const glm::vec3& at, const glm::vec3& facing) {
+    if (!finite(facing) || !move(voice, at))
+        return false;
+    impl->find(voice)->facing = facing;
+    return true;
+}
+void Mixer::listen(const Listener& listener) {
+    auto& m = *impl;
+    if (!finite(listener.position) || !finite(listener.forward) || !finite(listener.up) || (listener.body && !finite(*listener.body)))
+        return m.complain("listen()", "It got a position or a direction that is not a number. The last good one stays");
+    m.forward = unit(listener.forward, {0, 0, -1});
+    m.right = unit(glm::cross(m.forward, listener.up), unit(glm::cross(m.forward, m.up), m.right));
+    m.up = glm::cross(m.right, m.forward);
+    m.ears = listener;
+    if (!std::exchange(m.listened, true))
+        m.shot = ~listener.shot; // Nothing glides to the first place.
+}
+void Mixer::listen(const render::Perspective& camera, std::uint64_t shot, std::optional<glm::vec3> body) {
+    listen({camera.eye, camera.forward, camera.up, body, shot});
+}
+void Mixer::headphones(Headphones choice) {
+    impl->config.headphones = choice;
+    impl->chooseEars();
+    impl->flush();
+}
+
 Group Mixer::group(std::string_view name, Group parent) {
     auto& m = *impl;
     const auto it = std::ranges::find(m.buses, name, &Impl::Bus::name);
@@ -655,7 +816,10 @@ void Mixer::update(float seconds) {
             }
     }
     m.session = live;
-    m.pass(clean(seconds, 0, 1, 0), live != 0);
+    const float passed = clean(seconds, 0, 1, 0);
+    m.pass(passed, live != 0);
+    m.chooseEars();
+    m.place(passed);
     core::put(m.words, Op::beat, core::Beat{m.config.keepPlaying});
     m.flush();
 }
@@ -675,6 +839,7 @@ State Mixer::state() const {
         if (f.used)
             ++s.sounds, s.loading += f.stage == Info::Stage::loading, s.failed += f.stage == Info::Stage::failed;
     s.bytes = m.bytes;
+    s.headphones = m.headphones, s.channels = output.channels;
     return s;
 }
 std::span<const Problem> Mixer::problems() const {
@@ -691,7 +856,7 @@ std::string Mixer::json() const {
     out += ",\"latency\":" + number(s.latency) + ",\"gaps\":" + std::to_string(s.gaps) + ",\"playing\":" + std::to_string(s.playing) +
            ",\"heard\":" + std::to_string(s.heard) + ",\"files\":" + std::to_string(s.sounds) + ",\"loading\":" + std::to_string(s.loading) +
            ",\"failed\":" + std::to_string(s.failed) + ",\"bytes\":" + std::to_string(s.bytes) + ",\"peak\":" + number(s.peak) +
-           ",\"limitedDb\":" + number(s.limited) + ",\"time\":" + number(s.time) + ",\"problems\":[";
+           ",\"headphones\":" + (s.headphones ? "true" : "false") + ",\"channels\":" + std::to_string(s.channels) + ",\"limitedDb\":" + number(s.limited) + ",\"time\":" + number(s.time) + ",\"problems\":[";
     for (std::size_t i = 0; i < impl->problems.size(); ++i) {
         const auto& p = impl->problems[i];
         out += i ? ",{\"sound\":" : "{\"sound\":";

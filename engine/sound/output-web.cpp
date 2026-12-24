@@ -32,6 +32,7 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
   s.wake = () => {
     if (s.context && s.context.state !== 'running' && s.context.state !== 'closed') s.context.resume().catch(() => {});
   };
+  s.room = () => s.context.destination.maxChannelCount >= 6;
   s.connect = (again) => {
     s.ready = false, ++s.session, s.news.length = 0;
     const old = s.context;
@@ -43,9 +44,12 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
     }
     old?.close().catch(() => {});
     s.seen = -1, s.moved = performance.now();
+    // 5.1 where the computer has it. The browser has no order for the speakers of 7.1.
+    const channels = s.channels = s.room() ? 6 : 2;
+    if (channels > 2) context.destination.channelCount = channels, context.destination.channelInterpretation = 'speakers';
     context.audioWorklet.addModule(url).then(() => {
       if (s.context !== context) return;
-      const node = s.node = new AudioWorkletNode(context, 'raysynapse-sound', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { wasm: bytes, voices, sounds, groups } });
+      const node = s.node = new AudioWorkletNode(context, 'raysynapse-sound', { numberOfInputs: 0, outputChannelCount: [channels], processorOptions: { wasm: bytes, voices, sounds, groups, channels } });
       node.onprocessorerror = () => {
         if (s.node !== node) return;
         if (++s.tries > 2) fail('The mixer stopped with an error in this browser');
@@ -65,6 +69,7 @@ EM_JS(int, engine_sound_open, (const void* script, int scriptBytes, const void* 
   // Some browsers say that sound runs while nothing moves, after a call or another app.
   s.watch = () => {
     const { context } = s, now = performance.now();
+    if (context.state === 'running' && s.room() !== s.channels > 2) return s.connect(true); // Other speakers.
     if (context.currentTime !== s.seen || context.state !== 'running' || document.hidden) {
       s.seen = context.currentTime, s.moved = now, s.nudged = false;
     } else if (now - s.moved > 2000) {
@@ -149,6 +154,7 @@ EM_JS(void, engine_sound_watch, (int id), {
   const s = Module['engineSound'][id];
   if (s.context && !s.failure) s.watch();
 });
+EM_JS(int, engine_sound_channels, (int id), { return Module['engineSound'][id].channels || 2; });
 EM_JS(int, engine_sound_state, (int id, float* latency, char* reason, int room), {
   const s = Module['engineSound'][id], state = s.context?.state;
   const say = (status, why) => { stringToUTF8(why, reason, room); return status; };
@@ -227,6 +233,7 @@ class Page final : public Backend {
         char reason[512];
         s.status = Status(engine_sound_state(id, &s.latency, reason, sizeof reason));
         s.reason = reason;
+        s.channels = std::uint32_t(engine_sound_channels(id));
         return s;
     }
     void restart() override { engine_sound_restart(id); }

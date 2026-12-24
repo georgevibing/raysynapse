@@ -16,7 +16,10 @@
 namespace engine::sound::core {
 inline constexpr unsigned RATE = 48000; // Of every mix. Files are converted when they load.
 inline constexpr unsigned BLOCK = 128;  // Samples mixed at once, 2.7 ms.
-inline constexpr unsigned CHANNELS = 2;
+// Speakers of a mix: 2 for stereo, 6 for 5.1 or 8 for 7.1. In this order: front left, front right, centre, low
+// effects, back left, back right, side left, side right. Nothing is placed in the low effects.
+inline constexpr unsigned SPEAKERS = 8;
+inline constexpr unsigned speakerCount(unsigned channels) { return channels >= 8 ? 8 : channels >= 6 ? 6 : 2; }
 
 struct Limits {
     std::uint32_t voices = 256; // Sounds that can play at once.
@@ -27,7 +30,7 @@ struct Limits {
 
 // Commands are plain words, so that a browser can send a frame's worth as one buffer. Each starts with
 // a word that holds the operation and the number of words that follow.
-enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup };
+enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place };
 
 struct Beat { // The game is alive. Without one for a second the mix fades out and stands still.
     std::uint32_t patient = 0; // Not zero: keep playing without beats.
@@ -65,6 +68,18 @@ struct Group {
 };
 struct HoldGroup {
     std::uint32_t group = 0, on = 0;
+};
+
+struct Ears {
+    std::uint32_t headphones = 0; // Not zero: a placed voice reaches both ears as it would in the world.
+};
+struct Place { // Where a voice comes from, as the listener hears it.
+    std::uint32_t voice = 0, version = 0;
+    // To the right, up and to the front, for the left and the right channel of the file. The length goes from
+    // 1 for one direction to 0 for all around.
+    float way[2][3]{};
+    float volume = 1, treble = 24000, pitch = 1; // Tones above `treble` hertz are cut.
+    float seconds = 0;                           // To glide there.
 };
 
 template <class T>
@@ -139,12 +154,12 @@ class Limiter {
   public:
     static constexpr unsigned AHEAD = 96;
     static constexpr float CEILING = .891251f; // -1 dBFS.
-    // samples holds CHANNELS runs of BLOCK. Returns the smallest gain it used.
-    float process(float* samples);
+    // samples holds `channels` runs of BLOCK. Returns the smallest gain it used.
+    float process(float* samples, unsigned channels = 2);
     void reset();
 
   private:
-    std::array<std::array<float, AHEAD>, CHANNELS> delayed{};
+    std::array<std::array<float, AHEAD>, SPEAKERS> delayed{};
     std::array<float, AHEAD> needed{}; // Gain each delayed sample needs.
     std::array<float, AHEAD> held{};   // Smallest gain needed within the look-ahead, for the average.
     unsigned at = 0;
@@ -157,8 +172,11 @@ class Core {
     explicit Core(const Limits& limits = {});
     // Whole commands, in order. Values were checked by the game's side. An unknown voice is skipped.
     void take(std::span<const std::uint32_t> words);
-    // The next BLOCK samples: CHANNELS runs of BLOCK floats, valid until the next call.
+    // The next BLOCK samples: channels() runs of BLOCK floats, valid until the next call.
     const float* mix();
+    // Speakers from the next block on: 2, 6 or 8. What plays glides there.
+    void speakers(unsigned channels) { channels_ = speakerCount(channels); }
+    [[nodiscard]] unsigned channels() const { return channels_; }
     // Copies what happened since the last call and forgets it.
     std::uint32_t events(std::span<Event> out);
     [[nodiscard]] Snapshot snapshot();
@@ -177,20 +195,34 @@ class Core {
         std::uint32_t users = 0;
         bool leaving = false;
     };
+    // How loud a channel of a file is in each speaker. For headphones the 16 are filters, eight for each ear,
+    // and the sound reaches the ears late by so many samples.
+    struct Aim {
+        std::array<float, 16> gain{};
+        std::array<float, 2> late{};
+    };
+    static constexpr unsigned PAST = 48; // Samples a voice remembers, for the way around the head.
     struct Voice {
         std::uint32_t version = 0, sound = 0, soundVersion = 0, group = 0;
         std::uint64_t at = 0; // Position in frames, 32.32 fixed point.
         std::uint32_t delay = 0, waited = 0;
         Ramp volume, pitch, fade, gate;
         float pan = 0;
-        std::array<float, 4> gains{}; // Left and right of each source channel, at the end of the last block.
-        float rate = 1;               // Pitch at the end of the last block.
+        std::array<float, 9> spot{}, spotTo{}; // Of Place: way, volume, treble and pitch.
+        std::uint32_t spotLeft = 0;            // Samples until it is there.
+        std::array<Aim, 2> aims;               // Of each channel, at the end of the last block.
+        std::array<std::array<float, PAST>, 2> past{};
+        std::array<std::array<float, 2>, 2> cut{}; // What the treble filter of each channel remembers.
+        float rate = 1;                            // Pitch at the end of the last block.
         bool active = false, loop = false, held = false, leaving = false, fresh = true, looped = false, attached = false;
+        bool placed = false, around = false, cutting = false, drained = false; // around: the aims are of headphones.
     };
     struct Bus {
         std::uint32_t parent = 0;
         Ramp volume;
         bool held = false;
+        float total = 1; // With everything above it, at the end of this block.
+        bool still = false;
     };
 
     void apply(Op op, const std::uint32_t* words, std::uint32_t count);
@@ -198,18 +230,26 @@ class Core {
     void drop(std::uint32_t sound);
     void read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate);
     bool mixVoice(Voice& voice, std::uint32_t index);
+    [[nodiscard]] Aim aim(const Voice& voice, unsigned channels, unsigned channel, float level) const;
+    void soften(Voice& voice, unsigned channels, float treble);
+    void paint(unsigned channel, const Aim& from, const Aim& to, bool around);
+    void listen(); // From the filters to the ears.
     Voice* find(std::uint32_t index, std::uint32_t version);
 
     Limits limits_;
     std::vector<Voice> voices;
     std::vector<Samples> sounds;
     std::vector<Bus> buses;
-    std::vector<float> beds;    // One stereo block for each group.
     std::vector<float> kernels; // Resampling filters.
     std::vector<Event> pending;
     std::uint32_t pendingCount = 0;
-    std::array<std::array<float, BLOCK>, 2> source{}; // The voice being mixed.
-    std::array<float, CHANNELS * BLOCK> out{};
+    std::array<std::array<float, PAST + BLOCK>, 2> source{}; // The voice being mixed, after its past.
+    std::array<float, SPEAKERS * BLOCK> out{};
+    unsigned channels_ = 2;
+    bool headphones = false;
+    Aim everywhere;                                       // The mean of all directions, for the left ear.
+    std::vector<std::array<float, 64 + BLOCK>> head;      // What each filter hears, after its past.
+    unsigned ringing = 0;                                 // Blocks until the filters are silent.
     Limiter limiter;
     Ramp breath; // Falls to zero when the game stops calling.
     std::uint64_t clock = 0;
@@ -222,8 +262,8 @@ class Core {
 class Outlet {
   public:
     explicit Outlet(double rate);
-    // Two runs of `frames` samples, left and right.
-    void pull(Core& core, float* left, float* right, unsigned frames);
+    // A run of `frames` samples for each speaker, one after the other.
+    void pull(Core& core, float* out, unsigned frames);
 
   private:
     static constexpr unsigned WIDTH = 32, STEPS = 256, KEEP = 2 * BLOCK;
@@ -232,7 +272,7 @@ class Outlet {
     double step, at = 0; // Where the next sample is read, in samples of the mix from the start of `kept`.
     unsigned filled = 0, taken = BLOCK;
     const float* block = nullptr;
-    std::array<std::array<float, KEEP>, CHANNELS> kept{};
+    std::array<std::array<float, KEEP>, SPEAKERS> kept{};
     std::vector<float> kernels;
 };
 } // namespace engine::sound::core

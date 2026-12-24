@@ -49,6 +49,17 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     }
     return { level: Math.sqrt(sum / heard.length), bend, rate: context.sampleRate };
   });
+  // The level of each channel that leaves the mixer.
+  const levels = () => page.evaluate(async () => {
+    const { context, node, channels } = Module.engineSound[0];
+    const split = new ChannelSplitterNode(context, { numberOfOutputs: channels });
+    const ears = Array.from({ length: channels }, (_, i) => { const ear = new AnalyserNode(context, { fftSize: 8192 }); split.connect(ear, i); return ear; });
+    node.connect(split);
+    await new Promise((wake) => setTimeout(wake, 400));
+    const heard = ears.map((ear) => { const x = new Float32Array(8192); ear.getFloatTimeDomainData(x); return Math.hypot(...x) / Math.sqrt(8192); });
+    node.disconnect(split);
+    return heard;
+  });
   const smoothHum = ({ level, bend, rate }, label) => {
     const amplitude = 9000 / 32768;
     // The analyser folds both speakers into one. A mono sound has the same samples in both, 3 dB down.
@@ -91,6 +102,19 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     assert(!logs.some((line) => line.startsWith('page error')), logs.join('\n'));
   });
   test('a loop has no gap and no click', async () => smoothHum(await listen(), 'hum'));
+  test('a place is heard on its side, and with headphones in both ears', async () => {
+    const loud = 9000 / 32768 / Math.SQRT2;
+    await page.evaluate(() => Module._place(1, 0));
+    const [left, right] = await levels();
+    assert(left < loud * .01 && Math.abs(right / loud - 1) < .02, `on the right: ${left} ${right}`);
+    await page.evaluate(() => Module._headphones(1));
+    await until('headphones', (s) => s.headphones);
+    const [far, near] = await levels();
+    assert(far > loud * .2 && near > far, `with headphones: ${far} ${near}`);
+    await page.evaluate(() => { Module._headphones(0); Module._place(0, 1); });
+    await until('speakers', (s) => !s.headphones);
+    smoothHum(await listen(), 'in front');
+  });
   test('a short sound starts, is counted and ends', async () => {
     await page.evaluate(() => Module._beep());
     await until('the beep', (s) => s.heard === 2);
@@ -111,5 +135,20 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     smoothHum(await listen(), 'after the restart');
     await page.evaluate(() => Module._beep());
     await until('the new beep', (s) => s.heard === 2);
+  });
+  test('six speakers get six channels', async () => {
+    // Test computers have two. The destination only says that it has more, and the mixer does the rest.
+    await page.addInitScript(() => {
+      const { prototype } = AudioDestinationNode, count = Object.getOwnPropertyDescriptor(AudioNode.prototype, 'channelCount');
+      Object.defineProperty(prototype, 'maxChannelCount', { get: () => 6 });
+      Object.defineProperty(prototype, 'channelCount', { get() { return count.get.call(this); }, set() {} });
+    });
+    await page.reload();
+    await new Promise((wake) => setTimeout(wake, 500));
+    await page.mouse.click(300, 300);
+    await until('sound in 5.1', (s) => s.status === 'playing' && s.channels === 6 && s.heard === 1 && !s.loading);
+    await page.evaluate(() => Module._place(Math.sin(110 * Math.PI / 180), Math.cos(110 * Math.PI / 180)));
+    const heard = await levels();
+    heard.forEach((level, i) => assert(i === 5 ? level > .15 : level < .005, `behind on the right: ${heard}`));
   });
 });

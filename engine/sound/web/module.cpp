@@ -26,10 +26,12 @@ std::uint32_t about[12];
 } // namespace
 
 // The audio thread.
-EXPORT("open") void open(std::uint32_t voices, std::uint32_t sounds, std::uint32_t groups, double rate, std::uint32_t words) {
+EXPORT("open") void open(std::uint32_t voices, std::uint32_t sounds, std::uint32_t groups, double rate, std::uint32_t words,
+                         std::uint32_t speakers) {
     mix = std::make_unique<Mix>(core::Limits{voices, sounds, groups}, rate);
     mix->words.resize(words);
-    mix->out.resize(2 * 8192);
+    mix->core.speakers(speakers);
+    mix->out.resize(mix->core.channels() * 8192);
 }
 // A place for `count` words of commands, as large as asked for.
 EXPORT("words") std::uint32_t* words(std::uint32_t count) {
@@ -63,9 +65,9 @@ EXPORT("attach") void attach(std::uint32_t sound, std::uint32_t version, void* s
     mix->core.take(command);
 }
 EXPORT("pull") float* pull(std::uint32_t frames) {
-    if (mix->out.size() < 2 * std::size_t(frames))
-        mix->out.resize(2 * std::size_t(frames));
-    mix->outlet.pull(mix->core, mix->out.data(), mix->out.data() + frames, frames);
+    if (const auto size = mix->core.channels() * std::size_t(frames); mix->out.size() < size)
+        mix->out.resize(size);
+    mix->outlet.pull(mix->core, mix->out.data(), frames);
     return mix->out.data();
 }
 

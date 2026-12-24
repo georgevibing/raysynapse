@@ -108,7 +108,7 @@ class MyGame final : public host::Game {
             const vec3 behind = position - vec3(std::sin(heading), 0, std::cos(heading)) * 1.2f;
             copies.push_back(world->stage.spawn(player.model, world->placed(player, behind, heading)));
             (void)world->stage.tint(copies.back(), vec3(.5f, .75f, 1));
-            sounds.play("copy");
+            sounds.play("copy", {.at = behind}); // From where it stands.
             if (copies.size() > 8) {
                 (void)world->stage.remove(copies.front());
                 copies.erase(copies.begin());
@@ -116,11 +116,15 @@ class MyGame final : public host::Game {
         }
         // The motor follows the speed. It repeats without a gap and is silent while the player stands.
         if (!sounds.playing(motor))
-            motor = sounds.play("motor", {.volume = 0, .loop = true});
+            motor = sounds.play("motor", {.volume = 0, .loop = true, .at = position});
         sounds.volume(motor, .35f * speed, .12f);
         sounds.pitch(motor, .7f + .4f * speed, .2f);
-        sounds.update(seconds);
+        sounds.move(motor, position);
         views->update(input, *world, position, seconds);
+        // The camera hears from which side a sound comes, and the player how near it is. In free flight the camera does both.
+        const auto shot = views->cameras.frame(1, 1);
+        sounds.listen(shot.camera, shot.number, flying ? std::nullopt : std::optional(position));
+        sounds.update(seconds);
         const vec3 eye = views->cameras.shown().eye;
         const float turning = seconds > 0 ? (heading - was) / seconds : 0; // Radians per second, left positive.
         for (std::size_t i = 0; i < world->models.size(); ++i) {

@@ -30,10 +30,12 @@ inline const char* statusName(Status s) noexcept {
 
 struct OutputState {
     Status status = Status::starting;
-    std::string reason; // A sentence for the player or the developer. Empty while playing.
-    std::string device; // Name of the speakers where the system tells it.
+    std::string reason{}; // A sentence for the player or the developer. Empty while playing.
+    std::string device{}; // Name of the speakers where the system tells it.
     float latency = 0;  // Seconds from the mixer to the ear, as far as the system knows.
     std::uint32_t gaps = 0; // Times the mix came too late for the speakers.
+    std::uint32_t channels = 2; // Speakers that are fed: 2, 6 for 5.1 or 8 for 7.1.
+    bool headphones = false;    // The system says that these are headphones. Browsers never tell.
 };
 
 // A sound to read: a file, or its bytes when path is empty.
@@ -75,8 +77,8 @@ std::shared_ptr<Backend> speakers(const core::Limits& limits);
 // a trailer or to feed a sound device that the host owns.
 class Offline : public Backend {
   public:
-    // Interleaved stereo at 48 kHz.
+    // Interleaved for each speaker at 48 kHz.
     virtual void mix(std::span<float> out) = 0;
 };
-std::shared_ptr<Offline> offline(const core::Limits& limits = {});
+std::shared_ptr<Offline> offline(const core::Limits& limits = {}, unsigned channels = 2);
 } // namespace engine::sound

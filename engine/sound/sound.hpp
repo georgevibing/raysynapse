@@ -4,17 +4,21 @@
 //
 //     engine::sound::Mixer sounds(content / "sounds");
 //     sounds.play("jump");     // content/sounds/jump.wav, .ogg or .mp3
+//     sounds.play("bark", {.at = dog.position}); // From a place in the world.
+//     sounds.listen(camera);   // Where the player hears from.
 //     sounds.update(seconds);  // Once a frame.
 //
 // Use a Mixer from one thread. No call waits for a file or for the speakers. Nothing here throws while the
 // game plays: a sound that cannot play is skipped, named once on stderr and kept in problems().
 // See docs/sound.md.
 
+#include "../render/camera.hpp"
 #include "backend.hpp"
 
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -48,6 +52,32 @@ inline constexpr Group all{0}, music{1}, effects{2}, speech{3}, menus{4};
 // Volumes are factors: 1 is as recorded, 0 is silent, .5 is 6 dB quieter. decibels(-6) gives .5.
 [[nodiscard]] float decibels(float value);
 
+// How the volume falls from 1 at `close` to 0 at `reach`, all in metres. Write your own in the same way.
+namespace curves {
+[[nodiscard]] float natural(float metres, float close, float reach); // Half as loud at twice the distance.
+[[nodiscard]] float linear(float metres, float close, float reach);
+[[nodiscard]] float flat(float metres, float close, float reach); // Full volume up to `reach`.
+} // namespace curves
+
+// A sound that is louder in front of its source, such as a voice or a loudspeaker. Angles from the middle, in radians.
+struct Cone {
+    float inner = std::numbers::pi_v<float>; // Full volume up to here.
+    float outer = std::numbers::pi_v<float>; // From here on it has the two values below.
+    float volume = .3f;
+    float treble = 4000; // Hertz. Higher tones are cut.
+};
+
+// How a sound at a place reaches the listener.
+struct Space {
+    float close = 1;  // Metres up to which it is as loud as recorded.
+    float reach = 50; // Metres from which on it is silent.
+    float (*curve)(float metres, float close, float reach) = curves::natural;
+    float size = .5f;  // Radius of what sounds, in metres. Within it the sound is all around.
+    float doppler = 0; // Pitch of fast things: 1 is as in nature, 0 is off.
+    float air = 1;     // Dulls what is far away: 1 is as outdoors, 0 is off.
+    Cone cone{};       // Around Play::facing.
+};
+
 struct Play {
     float volume = 1;
     float pitch = 1; // Speed, from 1/16 to 8. 2 is an octave higher and half as long.
@@ -58,6 +88,25 @@ struct Play {
     float from = 0;     // Seconds into the file.
     bool paused = false; // Start with resume().
     Group group = groups::effects;
+    std::optional<glm::vec3> at{}; // Place in the world, in metres. Empty: right at the player, as music and menus.
+    glm::vec3 facing{0, 0, -1};    // Where the cone points to.
+    Space space{};
+};
+
+// Who hears the sounds that have a place.
+struct Listener {
+    glm::vec3 position{0}, forward{0, 0, -1}, up{0, 1, 0};
+    // Where distances are measured from, for example the character of a game seen from behind. Directions stay
+    // those of the camera. Empty: position.
+    std::optional<glm::vec3> body{};
+    std::uint64_t shot = 0; // A new number means a jump. Sounds do not glide there.
+};
+
+// How sounds with a place reach the ears.
+enum class Headphones {
+    automatic, // As the system says. Windows tells headphones from speakers. Browsers do not, so there it is off.
+    on,        // Each ear hears what it would hear in the world: in front, behind, above.
+    off        // Shared between the speakers.
 };
 
 struct Config {
@@ -67,6 +116,7 @@ struct Config {
     // The mix fades out and waits when update() has not been called for a second: the page is hidden, the
     // window is minimized or a debugger stopped the game. True plays on, for example in a music player.
     bool keepPlaying = false;
+    Headphones headphones = Headphones::automatic;
     std::shared_ptr<Backend> output{}; // Empty: the speakers. offline() mixes into a buffer.
 };
 
@@ -93,6 +143,8 @@ struct State {
     float peak = 0;          // Largest sample of the last frame, 1 is full scale.
     float limited = 0;       // Decibels the limiter took off in the last frame, 0 or less.
     double time = 0;         // Seconds mixed.
+    bool headphones = false; // Sounds with a place are made for headphones now.
+    std::uint32_t channels = 2; // Speakers of the mix: 2, 6 for 5.1 or 8 for 7.1.
 };
 
 struct Problem {
@@ -129,11 +181,19 @@ class Mixer {
     bool volume(Voice voice, float volume, float seconds = .02f);
     void volume(Group group, float volume, float seconds = .02f);
     bool pitch(Voice voice, float pitch, float seconds = .02f);
+    // Give a voice a place, or a new one. Call it every frame for something that moves.
+    bool move(Voice voice, const glm::vec3& at);
+    bool move(Voice voice, const glm::vec3& at, const glm::vec3& facing);
     [[nodiscard]] bool playing(Voice voice) const; // Also while it is paused, delayed or loading.
     [[nodiscard]] float volume(Group group) const;
 
     // A group of your own, for example group("engines"). The same name gives the same group.
     Group group(std::string_view name, Group parent = groups::effects);
+
+    // Where the player hears from. Call it every frame, before update().
+    void listen(const Listener& listener);
+    void listen(const render::Perspective& camera, std::uint64_t shot = 0, std::optional<glm::vec3> body = {});
+    void headphones(Headphones choice); // For the settings of the game.
 
     // Open the speakers again. For a button in the settings: some phones lose the sound of a page without
     // telling it. What plays goes on.

@@ -70,16 +70,19 @@ auto sine(double hertz, double level = .5, double rate = 48000) {
 }
 
 struct Stage { // A Mixer that plays into a buffer.
-    std::shared_ptr<Offline> out = offline();
+    std::shared_ptr<Offline> out;
     Mixer sounds;
     std::vector<float> heard; // Interleaved.
-    explicit Stage(Config c = {}) : sounds((c.output = out, c)) {}
-    explicit Stage(const std::filesystem::path& p) : sounds(p, Config{.output = out}) {}
-    void run(double seconds, double fps = 60) {
+    unsigned channels = 2;
+    explicit Stage(Config c = {}, unsigned speakers = 2) : out(offline({}, speakers)), sounds((c.output = out, c)), channels(speakers) {}
+    explicit Stage(const std::filesystem::path& p) : out(offline()), sounds(p, Config{.output = out}) {}
+    void run(double seconds, double fps = 60, const std::function<void(double)>& each = {}) { // each(time) before update().
         const auto total = std::uint64_t(std::llround(seconds * core::RATE));
         std::uint64_t done = 0;
         for (std::uint64_t frame = 1; done < total; ++frame) {
             const auto until = std::min(total, std::uint64_t(std::llround(double(frame) * core::RATE / fps)));
+            if (each)
+                each(double(until) / core::RATE);
             sounds.update(float(double(until - done) / core::RATE));
             mix(until - done);
             done = until;
@@ -87,11 +90,11 @@ struct Stage { // A Mixer that plays into a buffer.
     }
     void mix(std::uint64_t frames) {
         const auto at = heard.size();
-        heard.resize(at + std::size_t(frames) * 2);
+        heard.resize(at + std::size_t(frames) * channels);
         out->mix(std::span(heard).subspan(at));
     }
-    float at(std::size_t frame, unsigned side = 0) const { return heard[frame * 2 + side]; }
-    std::size_t frames() const { return heard.size() / 2; }
+    float at(std::size_t frame, unsigned side = 0) const { return heard[frame * channels + side]; }
+    std::size_t frames() const { return heard.size() / channels; }
     double rms(std::size_t from, std::size_t to, unsigned side = 0) const {
         double sum = 0;
         for (auto i = from; i < to; ++i)
@@ -311,6 +314,303 @@ void speed() {
     check(g.jump(0, g.frames()) < slope(800, .3536) * 1.02, "a glide does not click");
     check(tone(g, 800, g.frames() - 9600, 9600).first > .35, "a glide arrives");
 }
+bool complains(const Stage& s, std::string_view about) {
+    return std::ranges::any_of(s.sounds.problems(), [&](const Problem& p) { return p.message.find(about) != std::string::npos; });
+}
+
+const Config ON{.headphones = Headphones::on}, OFF{.headphones = Headphones::off};
+double decibel(double factor) { return 20 * std::log10(std::max(factor, 1e-9)); }
+double both(const Stage& s, std::size_t from, std::size_t to) { return std::hypot(s.rms(from, to, 0), s.rms(from, to, 1)); }
+
+void distances() {
+    // A tone of a level that is easy to compare: .5 is 0 dB here.
+    const auto level = [](float metres, Space space, float volume = 1) {
+        Stage s(OFF);
+        s.sounds.load("tone", wav(48000, sine(400), {}));
+        s.sounds.listen({.position = {10, 2, 5}, .forward = {1, 0, 0}});
+        s.sounds.play("tone", {.volume = volume, .loop = true, .at = glm::vec3(10 + metres, 2, 5), .space = space});
+        s.run(.5);
+        return decibel(both(s, 4800, 24000) / (.5 / std::sqrt(2.)));
+    };
+    near(level(0, {}), 0, .05, "at the ear a sound is as loud as recorded");
+    near(level(1, {}), 0, .05, "and up to `close`");
+    near(level(2, {.reach = 1000}), decibel((.5 - .001) / .999), .05, "twice as far is half as loud");
+    near(level(20, {.close = 5, .reach = 1000, .air = 0}), decibel((.25 - .005) / .995), .05, "`close` moves the curve");
+    near(level(25, {.curve = curves::linear, .air = 0}), decibel(25. / 49), .05, "a straight curve");
+    near(level(49, {.curve = curves::flat, .air = 0}), 0, .05, "a flat curve");
+    near(level(6, {.curve = [](float metres, float, float) { return metres / 12; }}), decibel(.5), .05, "a curve of the game");
+    check(level(50, {}) < -150 && level(80, {}) < -150, "nothing is heard from `reach` on");
+    near(level(2, {.reach = 1000}, .5f), decibel(.5 * (.5 - .001) / .999), .05, "distance and volume multiply");
+
+    // Air takes the high tones of far sounds.
+    const auto high = [](float metres, float air, float hertz) {
+        Stage s(OFF);
+        s.sounds.load("tone", wav(48000, sine(hertz)));
+        s.sounds.listen(Listener{});
+        s.sounds.play("tone", {.loop = true, .at = glm::vec3(0, 0, -metres), .space = {.reach = 1000, .curve = curves::flat, .air = air}});
+        s.run(.5);
+        return decibel(both(s, 4800, 24000) / (.5 / std::sqrt(2.)));
+    };
+    near(high(100, 1, 4000), -3, .3, "100 m of air take 3 dB at 4 kHz");
+    near(high(100, 1, 200), 0, .05, "and nothing at 200 Hz");
+    near(high(5, 1, 8000), 0, .05, "5 m of air take nothing");
+    near(high(100, 0, 8000), 0, .05, "air can be turned off");
+}
+void directions() {
+    // Two speakers. Forward is +x here, so +z is on the right.
+    const auto from = [](glm::vec3 at, Config c, unsigned speakers = 2) {
+        Stage s(c, speakers);
+        s.sounds.load("tone", wav(48000, sine(500)));
+        s.sounds.listen({.position = {0, 0, 0}, .forward = {1, 0, 0}});
+        s.sounds.play("tone", {.loop = true, .at = at, .space = {.curve = curves::flat, .size = 0, .air = 0}});
+        s.run(.3);
+        std::vector<double> levels;
+        for (unsigned c0 = 0; c0 < speakers; ++c0)
+            levels.push_back(s.rms(4800, 14400, c0) / (.5 / std::sqrt(2.)));
+        return levels;
+    };
+    auto l = from({5, 0, 0}, OFF);
+    near(l[0], std::sqrt(.5), 1e-3, "in front, left"), near(l[1], std::sqrt(.5), 1e-3, "in front, right");
+    l = from({0, 0, 5}, OFF);
+    near(l[0], 0, 1e-3, "on the right, left"), near(l[1], 1, 1e-3, "on the right, right");
+    l = from({0, 0, -5}, OFF);
+    near(l[0], 1, 1e-3, "on the left, left"), near(l[1], 0, 1e-3, "on the left, right");
+    l = from({0, 7, 0}, OFF);
+    near(l[0], l[1], 1e-3, "above is in the middle");
+    // 5.1 and 7.1: each speaker has its own direction, and the power is the same between them.
+    const auto around = [&](double degrees, unsigned speakers) {
+        const double a = degrees * TAU / 360;
+        return from({float(5 * std::cos(a)), 0, float(5 * std::sin(a))}, OFF, speakers);
+    };
+    struct At {
+        unsigned speakers;
+        double degrees;
+        unsigned channel;
+    };
+    for (const At a : {At{6, 0, 2}, {6, -30, 0}, {6, 30, 1}, {6, -110, 4}, {6, 110, 5}, {8, 0, 2}, {8, -30, 0}, {8, 30, 1}, {8, -90, 6}, {8, 90, 7}, {8, -150, 4}, {8, 150, 5}}) {
+        const auto levels = around(a.degrees, a.speakers);
+        for (unsigned c = 0; c < a.speakers; ++c)
+            near(levels[c], c == a.channel, 2e-3, std::to_string(a.speakers) + " speakers, " + std::to_string(int(a.degrees)) + " degrees, channel " + std::to_string(c));
+    }
+    for (const unsigned speakers : {6u, 8u})
+        for (double d = -180; d < 180; d += 17) {
+            const auto levels = around(d, speakers);
+            double power = 0;
+            for (const double x : levels)
+                power += x * x;
+            near(power, 1, 5e-3, "the power of " + std::to_string(speakers) + " speakers at " + std::to_string(d));
+            check(levels[3] == 0, "nothing goes to the low effects");
+        }
+    Stage music({}, 6);
+    music.sounds.load("tone", wav(4800, sine(500), {.channels = 2}));
+    music.sounds.play("tone");
+    music.run(.1);
+    check(music.rms(0, 4800, 0) > .3 && music.rms(0, 4800, 1) > .3 && music.rms(0, 4800, 2) == 0 && music.rms(0, 4800, 4) == 0, "music stays in the front pair");
+    check(music.sounds.state().channels == 6 && music.sounds.json().find("\"channels\":6") != std::string::npos, "the state says how many speakers");
+}
+void headphones() {
+    // A click from one side: how much later and how much quieter is it at the far ear?
+    const auto click = [](glm::vec3 at) {
+        Stage s(ON);
+        s.sounds.load("click", wav(4800, [](auto i, auto) { return i == 1000 ? .9 : 0.; }));
+        s.sounds.listen(Listener{});
+        s.sounds.play("click", {.at = at, .space = {.curve = curves::flat, .air = 0}});
+        s.run(.1);
+        std::array<double, 2> when{}, energy{};
+        for (unsigned ear = 0; ear < 2; ++ear) {
+            double most = 0;
+            for (std::size_t i = 0; i < s.frames(); ++i) {
+                energy[ear] += double(s.at(i, ear)) * s.at(i, ear);
+                most = std::max(most, std::abs(double(s.at(i, ear))));
+            }
+            for (std::size_t i = 1; i < s.frames() && !when[ear]; ++i) // Where the click begins, between two samples.
+                if (std::abs(s.at(i, ear)) > most * .3)
+                    when[ear] = double(i) - 1 + (most * .3 - std::abs(s.at(i - 1, ear))) / (std::abs(s.at(i, ear)) - std::abs(s.at(i - 1, ear)));
+        }
+        return std::array{(when[0] - when[1]) / 48, decibel(std::sqrt(energy[1] / energy[0])), decibel(std::sqrt((energy[0] + energy[1])) / .9)};
+    };
+    const auto right = click({4, 0, 0}), left = click({-4, 0, 0}), front = click({0, 0, -4}), back = click({0, 0, 4}), up = click({0, 4, 0});
+    near(right[0], .69, .06, "a sound on the right reaches the left ear later, in ms"), near(left[0], -.69, .06, "and the other way round");
+    check(right[1] > 8 && right[1] < 25, "it is louder in the near ear: " + std::to_string(right[1]) + " dB");
+    near(left[1], -right[1], .01, "both sides are the same");
+    for (const auto& middle : {front, back, up})
+        near(middle[0], 0, .03, "the middle reaches both ears at once"), near(middle[1], 0, .7, "and is as loud in both");
+    near(front[2], 0, 2.5, "headphones are as loud as speakers");
+    // What tells front from back is the colour.
+    const auto treble = [](glm::vec3 at, float hertz) {
+        Stage s(ON);
+        s.sounds.load("tone", wav(48000, sine(hertz)));
+        s.sounds.listen(Listener{});
+        s.sounds.play("tone", {.loop = true, .at = at, .space = {.curve = curves::flat, .air = 0}});
+        s.run(.2);
+        return decibel(both(s, 4800, 9600));
+    };
+    const double colour = treble({0, 0, -4}, 5000) - treble({0, 0, 4}, 5000);
+    check(std::abs(colour) > 3, "in front and behind sound different: " + std::to_string(colour) + " dB at 5 kHz");
+
+    // Turning headphones on and off while a tone plays makes no click, and what has no place does not change.
+    Stage s(OFF);
+    s.sounds.load("tone", wav(48000, sine(300, .3)));
+    s.sounds.listen(Listener{});
+    s.sounds.play("tone", {.loop = true, .at = glm::vec3(3, 0, -3), .space = {.curve = curves::flat}});
+    s.run(.2);
+    s.sounds.headphones(Headphones::on);
+    s.run(.2);
+    check(s.sounds.state().headphones && s.sounds.json().find("\"headphones\":true") != std::string::npos, "the state says that headphones are on");
+    s.sounds.headphones(Headphones::off);
+    s.run(.2);
+    check(s.jump(0, s.frames()) < 2.2 * slope(300, .3), "headphones on and off without a click: " + std::to_string(s.jump(0, s.frames()) / slope(300, .3)));
+    check(!s.sounds.state().headphones, "headphones are off again");
+    Stage a(ON), b(OFF);
+    for (auto* m : {&a, &b}) {
+        m->sounds.load("tone", wav(4800, sine(300, .3), {.channels = 2}));
+        m->sounds.play("tone", {.pan = .4f});
+        m->run(.2);
+    }
+    check(a.heard == b.heard, "music is the same with headphones");
+    // The last samples are still on their way to the ears when the file ends.
+    Stage end(ON);
+    end.sounds.load("edge", wav(960, sine(300, .5)));
+    end.sounds.listen(Listener{});
+    const auto voice = end.sounds.play("edge", {.at = glm::vec3(3, 0, 0)});
+    end.run(.1);
+    check(!end.sounds.playing(voice) && end.jump(0, end.frames()) < 2 * slope(300, .5), "a sound with headphones ends without a click");
+    check(end.rms(2400, end.frames()) == 0, "and then there is silence");
+}
+void motion() {
+    // A tone that races around the head, and one that goes straight through it.
+    for (const bool on : {true, false})
+        for (const bool through : {true, false}) {
+            Stage s(on ? ON : OFF);
+            s.sounds.load("tone", wav(48000, sine(200, .5)));
+            s.sounds.listen(Listener{});
+            const auto path = [&](double t) {
+                return through ? glm::vec3(float(-5 + 10 * t), 0, 0) : glm::vec3(float(2 * std::cos(9 * t)), .5f, float(2 * std::sin(9 * t)));
+            };
+            const auto voice = s.sounds.play("tone", {.loop = true, .at = path(0)});
+            s.run(1, 60, [&](double t) { s.sounds.move(voice, path(t)); });
+            const double j = s.jump(200, s.frames()) / slope(200, .5);
+            check(j < 1.6, std::string(on ? "headphones, " : "speakers, ") + (through ? "through the head" : "around the head") + " without a click: " + std::to_string(j));
+        }
+    // The listener may turn just as well, and a cut of the camera jumps at once.
+    Stage s(OFF);
+    s.sounds.load("tone", wav(48000, sine(200, .5)));
+    s.sounds.listen({.forward = {1, 0, 0}, .shot = 1});
+    s.sounds.play("tone", {.loop = true, .at = glm::vec3(3, 0, 0)});
+    s.run(.2, 10);
+    s.sounds.listen({.forward = {0, 0, -1}, .shot = 2});
+    const auto cut = s.frames();
+    s.run(.1, 10);
+    check(s.rms(cut + 256, cut + 1216, 0) < 1e-3 && s.jump(cut, s.frames()) < 1.6 * slope(200, .5), "a cut is heard at once and without a click");
+    s.sounds.listen({.forward = {1, 0, 0}, .shot = 2});
+    const auto turn = s.frames();
+    s.run(.1, 10);
+    check(s.rms(turn + 256, turn + 1216, 0) < .2, "without one the sound glides there");
+
+    // The body says how far, the camera says where.
+    Stage t(OFF);
+    t.sounds.load("tone", wav(48000, sine(400)));
+    t.sounds.listen({.position = {0, 3, 8}, .forward = {0, 0, -1}, .body = glm::vec3(0)});
+    t.sounds.play("tone", {.loop = true, .at = glm::vec3(1, 0, 0)});
+    t.run(.3);
+    near(decibel(both(t, 4800, 14400) / (.5 / std::sqrt(2.))), 0, .05, "a sound beside the character is near, although the camera is not");
+    engine::render::Perspective camera{};
+    camera.eye = {0, 0, 0}, camera.forward = {0, 0, -1};
+    t.sounds.listen(camera);
+    t.run(.1);
+}
+void doppler() {
+    // 20 m/s past the listener. In nature the tone falls from 1062 to 945 Hz.
+    const auto pitch = [](float amount, bool listenerMoves, double at) {
+        Stage s(OFF);
+        s.sounds.load("tone", wav(48000, sine(1000)));
+        s.sounds.listen(Listener{});
+        const auto place = [&](double t) { return glm::vec3(0, 0, float(-60 + 20 * t)); };
+        const auto voice = s.sounds.play("tone", {.loop = true, .at = listenerMoves ? glm::vec3(0) : place(0), .space = {.reach = 500, .curve = curves::flat, .doppler = amount, .air = 0}});
+        s.run(6, 60, [&](double t) {
+            if (listenerMoves)
+                s.sounds.listen({.position = place(t)});
+            else
+                s.sounds.move(voice, place(t));
+        });
+        double best = 0, most = 0; // The strongest tone in half a second.
+        for (double hertz = 880; hertz < 1130; hertz += 1)
+            if (const double level = tone(s, hertz, std::size_t(at * 48000), 24000).first; level > most)
+                most = level, best = hertz;
+        return best;
+    };
+    near(pitch(1, false, 1), 1000. * 343 / 323, 1.5, "a siren that comes is higher"), near(pitch(1, false, 5), 1000. * 343 / 363, 1.5, "and lower when it goes");
+    near(pitch(1, true, 1), 1000. * 363 / 343, 1.5, "a listener who comes hears it higher"), near(pitch(1, true, 5), 1000. * 323 / 343, 1.5, "and lower when leaving");
+    near(pitch(0, false, 1), 1000, 1, "it is off unless the game asks for it");
+}
+void cones() {
+    const auto level = [](double degrees, float hertz) {
+        Stage s(OFF);
+        s.sounds.load("tone", wav(48000, sine(hertz)));
+        s.sounds.listen({.position = {0, 0, 0}});
+        const double a = degrees * TAU / 360;
+        s.sounds.play("tone", {.loop = true, .at = glm::vec3(0, 0, -4), .facing = glm::vec3(float(std::sin(a)), 0, float(std::cos(a))),
+                               .space = {.curve = curves::flat, .air = 0, .cone = {.inner = .5f, .outer = 1.5f, .volume = .25f, .treble = 2000}}});
+        s.run(.3);
+        return decibel(both(s, 4800, 14400) / (.5 / std::sqrt(2.)));
+    };
+    near(level(0, 300), 0, .05, "in front of a speaker"), near(level(20, 300), 0, .05, "within the inner angle");
+    near(level(180, 200), decibel(.25), .1, "behind a speaker"), near(level(57.2958, 200), decibel(1 - .75 / 2), .1, "between the two angles");
+    near(level(180, 2000), decibel(.25) - 3, .3, "behind it high tones are cut");
+}
+void anyFrameRate() { // The same ride at different frame rates: the level over time stays within a limit.
+    const auto ride = [](double fps) {
+        Stage s(OFF);
+        s.sounds.load("tone", wav(48000, sine(400)));
+        s.sounds.listen(Listener{});
+        const auto place = [](double t) { return glm::vec3(float(-20 + 20 * t), 0, -3); };
+        const auto voice = s.sounds.play("tone", {.loop = true, .at = place(0)});
+        s.run(2, fps, [&](double t) { s.sounds.move(voice, place(t)); });
+        std::vector<double> levels;
+        for (std::size_t i = 2400; i + 2400 < s.frames(); i += 2400)
+            levels.push_back(decibel(both(s, i, i + 2400)));
+        return levels;
+    };
+    const auto reference = ride(240);
+    for (const double fps : {30., 60., 144.}) {
+        const auto other = ride(fps);
+        double worst = 0;
+        for (std::size_t i = 0; i < reference.size(); ++i)
+            worst = std::max(worst, std::abs(other[i] - reference[i]));
+        check(worst < 1, "a car that passes at 20 m/s sounds the same at " + std::to_string(int(fps)) + " frames a second: " + std::to_string(worst) + " dB");
+        std::printf("sound: %3.0f frames a second are within %.2f dB of 240\n", fps, worst);
+    }
+}
+void placeMistakes() {
+    Stage s;
+    s.sounds.load("tone", wav(48000, sine(400)));
+    const auto voice = s.sounds.play("tone", {.loop = true, .at = glm::vec3(3, 0, 0)});
+    check(!s.sounds.play("tone", {.at = glm::vec3(NAN, 0, 0)}) && complains(s, "not a number"), "a broken place is refused");
+    check(!s.sounds.move(voice, glm::vec3(0, INFINITY, 0)) && s.sounds.playing(voice), "and so is a broken move");
+    s.run(1.5);
+    check(complains(s, "Call listen(camera)"), "a missing listener is named");
+    s.sounds.listen({.position = {NAN, 0, 0}});
+    check(complains(s, "last good one stays"), "a broken listener is refused");
+    s.sounds.listen({.position = {3, 0, 0}, .forward = {0, 1, 0}, .up = {0, 1, 0}}); // No side to turn to, and at the sound itself.
+    s.run(.2);
+    s.sounds.listen({.position = {3, 0, 0}, .forward = {0, 0, 0}, .up = {0, 0, 0}});
+    s.run(.2);
+    check(both(s, s.frames() - 4800, s.frames()) > .3, "a listener without a direction still hears");
+    // Every value of Space at its worst.
+    s.sounds.play("tone", {.at = glm::vec3(1), .facing = glm::vec3(0), .space = {.close = -1, .reach = NAN, .curve = nullptr, .size = -5, .doppler = INFINITY, .air = -1,
+                                                                               .cone = {.inner = 9, .outer = -9, .volume = NAN, .treble = 0}}});
+    s.run(.2);
+    check(std::ranges::all_of(s.heard, [](float x) { return std::isfinite(x); }), "no setting breaks the mix");
+    // A sound without a place can get one.
+    Stage late(OFF);
+    late.sounds.load("tone", wav(48000, sine(200, .5)));
+    late.sounds.listen(Listener{});
+    const auto free = late.sounds.play("tone", {.loop = true});
+    late.run(.1);
+    check(late.sounds.move(free, glm::vec3(1, 0, 0)), "a playing sound can move to a place");
+    late.run(.1);
+    check(late.rms(7200, 9600, 0) < 1e-3 && late.jump(200, late.frames()) < 1.6 * slope(200, .5), "and goes there without a click");
+}
 void loudness() {
     Stage s;
     s.sounds.load("tone", wav(48000, sine(220, .9)));
@@ -360,9 +660,6 @@ void resting() {
     p.run(.1);
     p.mix(96000);
     near(p.rms(p.frames() - 4800, p.frames()), .25, .003, "keepPlaying goes on without the game");
-}
-bool complains(const Stage& s, std::string_view about) {
-    return std::ranges::any_of(s.sounds.problems(), [&](const Problem& p) { return p.message.find(about) != std::string::npos; });
 }
 void mistakes(const std::filesystem::path& folder) {
     namespace fs = std::filesystem;
@@ -543,6 +840,21 @@ std::vector<float> fingerprint(const std::vector<float>& heard) {
     }
     return out;
 }
+// Places in every kind of output: moving, with Doppler, a cone, air and a stereo file.
+std::vector<float> places(Config c, unsigned speakers) {
+    Stage s(c, speakers);
+    s.sounds.load("noise", wav(24000, [r = std::minstd_rand(5)](auto, auto) mutable { return double(r() % 2001) / 4000 - .25; }));
+    s.sounds.load("pair", wav(24000, [](auto i, auto side) { return .3 * std::sin(TAU * (side ? 440 : 330) * i / 48000); }, {.channels = 2}));
+    s.sounds.listen({.position = {0, 1.7f, 0}});
+    const auto path = [](double t) { return glm::vec3(float(-6 + 20 * t), 1, float(-4 + 6 * t)); };
+    const auto car = s.sounds.play("noise", {.pitch = .8f, .loop = true, .at = path(0), .space = {.close = 2, .reach = 90, .size = 1, .doppler = 1}});
+    s.sounds.play("pair", {.loop = true, .at = glm::vec3(2, 3, 3), .facing = {1, 0, 0}, .space = {.cone = {.inner = .3f, .outer = 2}}});
+    s.run(.6, 60, [&](double t) {
+        s.sounds.move(car, path(t));
+        s.sounds.listen({.position = {0, 1.7f, 0}, .forward = {float(std::sin(t)), 0, -float(std::cos(t))}});
+    });
+    return s.heard;
+}
 void platforms() {
     Stage s;
     s.sounds.load("tone", wav(44100, [](auto i, auto c) { return .4 * std::sin(TAU * (c ? 331 : 220) * i / 44100); }, {.rate = 44100, .channels = 2}));
@@ -563,13 +875,17 @@ void platforms() {
     constexpr float expected[]{
 #include "test-mix.inc"
     };
-    const auto now = fingerprint(s.heard);
+    auto now = fingerprint(s.heard);
+    for (const auto& more : {places(OFF, 2), places(ON, 2), places(OFF, 6), places(OFF, 8)}) {
+        const auto part = fingerprint(more);
+        now.insert(now.end(), part.begin(), part.end());
+    }
     double worst = 0;
     for (std::size_t i = 0; i < now.size(); ++i)
         worst = std::max(worst, i < std::size(expected) ? std::abs(double(now[i]) - double(expected[i])) : 1);
     if (now.size() != std::size(expected) || worst > 1e-4) { // Paste these after a change that is meant to be heard.
         for (std::size_t i = 0; i < now.size(); ++i)
-            std::printf("%.7gf,%s", double(now[i]), i % 8 == 7 ? "\n" : " ");
+            std::printf("%.7gf,%s", double(now[i]), i % 8 == 7 || i + 1 == now.size() ? "\n" : " ");
         check(false, "every platform mixes the same: off by " + std::to_string(20 * std::log10(worst)) + " dB");
     } else
         std::printf("sound: this platform is within %.0f dB of the reference mix\n", 20 * std::log10(std::max(worst, 1e-9)));
@@ -606,7 +922,7 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), loudness(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__

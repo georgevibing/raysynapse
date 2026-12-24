@@ -10,7 +10,9 @@
 #include <utility>
 
 namespace engine::sound {
-void Feed::pull(float* out, std::uint32_t frames) {
+void Feed::pull(float* out, std::uint32_t frames, unsigned channels) {
+    if (channels != core.channels())
+        core.speakers(channels), at = core::BLOCK;
     for (std::uint32_t i = 0; i < frames; ++i, ++at) {
         if (at == core::BLOCK) {
             // The game writes a frame's commands at once, so they are all here or none is.
@@ -22,8 +24,8 @@ void Feed::pull(float* out, std::uint32_t frames) {
             }
             block = core.mix(), at = 0;
         }
-        out[i * 2] = block[at];
-        out[i * 2 + 1] = block[core::BLOCK + at];
+        for (unsigned c = 0; c < channels; ++c)
+            out[i * channels + c] = block[c * core::BLOCK + at];
     }
     std::array<core::Event, 64> happened;
     while (const auto count = core.events({happened.data(), std::min<std::size_t>(happened.size(), events.room())}))

@@ -34,6 +34,8 @@ EMSCRIPTEN_KEEPALIVE const char* json() {
 EMSCRIPTEN_KEEPALIVE void beep() { sounds->play("beep"); }
 EMSCRIPTEN_KEEPALIVE void replace() { sounds->load("beep", wav(4800, 1500)); }
 EMSCRIPTEN_KEEPALIVE void restart() { sounds->restart(); }
+EMSCRIPTEN_KEEPALIVE void place(float right, float front) { sounds->move(hum, {right, 0, -front}); }
+EMSCRIPTEN_KEEPALIVE void headphones(int on) { sounds->headphones(on ? Headphones::on : Headphones::automatic); }
 EMSCRIPTEN_KEEPALIVE int humming() { return sounds->playing(hum); }
 EMSCRIPTEN_KEEPALIVE void freeze() { emscripten_pause_main_loop(); }
 EMSCRIPTEN_KEEPALIVE void go() { emscripten_resume_main_loop(); }
@@ -45,6 +47,7 @@ int main() {
     sounds->load("beep", wav(4800, 880));
     sounds->load("long", wav(48000 * 40, 110)); // More than one piece.
     sounds->load("bad", std::vector<std::byte>(99));
+    sounds->listen(Listener{});
     hum = sounds->play("hum", {.loop = true});
     sounds->play("beep"); // Over before anybody clicks.
     sounds->play("nothing");
