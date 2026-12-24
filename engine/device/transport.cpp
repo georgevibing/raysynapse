@@ -310,7 +310,8 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
         return;
     automaticPages = quality.tracing == Tracing::automatic;
     pagesSelected = automaticPages;
-    shadowSet = std::make_unique<render::shadows::Set>();
+    shadowSet = std::make_unique<render::shadows::Set>(quality.movingShadows);
+    keepStill = quality.movingShadows;
     directionalRefinement = quality.directionalRefinement;
     pageCount = quality.shadowPages;
     pageSize = reservedPageSize = quality.pageSize;
@@ -410,7 +411,7 @@ RasterStorage Pipeline::rasterStorage() const noexcept {
         out.window += detail::reflectionBytes(width, height);
     if (!planes.empty() && mirrorAvailable(UINT32_MAX))
         out.window += detail::mirrorBytes(width, height, activeRaster.sceneSamples, reconstruction);
-    out.pages = std::uint64_t(pageCount) * pageSize * pageSize * 4;
+    out.pages = std::uint64_t(pageCount) * pageSize * pageSize * (keepStill ? 8 : 4);
     for (const auto& target : targets) {
         out.targets += std::uint64_t(target.width) * target.height * (20 * activeRaster.sceneSamples + 16 + 4);
         if (activeViews.screenReflections)
@@ -608,8 +609,10 @@ void Pipeline::prepareShadows(Packet& packet, const Lighting& light, const Effec
             caster.revision ^= uint64_t(1) << 63;
     // A surface that moves with time redraws the shadow pages its padded bounds touch.
     for (unsigned i = 0; i < packet.casters.size(); ++i)
-        if (packet.motion.moved(i))
+        if (packet.motion.moved(i)) {
             packet.casters[i].revision += detail::VertexMotion::revision(packet.view.eyeTime.w);
+            packet.casters[i].moves = true;
+        }
     const bool active = effects.shadows && effects.measurement != Measurement::illuminance;
     if (active && !pagesSelected) {
         constexpr auto reason =

@@ -13,6 +13,7 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 - **A still camera with still casters** draws none.
 - **An animated caster** (skinned, or marked dynamic) redraws every cascade that holds it and that its bounds reach, padded by its own size. A coarser cascade also covers the ground near the camera, but nobody reads it there, so after a few frames it [leaves a nearby character out](#casters-nobody-needs) and keeps its page. One 100 m away redraws only the last. Each redraw is one depth pass over the casters in that cascade's box. This relies on the draw bounds following the deformed mesh: update them from `Skinning::bounds` after posing, as the [skinning bounds contract](../skinning.md#behavior-and-compatibility) says (Stage does this for you). A host that moves vertices without updating the bounds loses the shadow in cascades the stale box does not reach. Where bounds cannot follow, pad them with `DrawStyle::padding` (or `shadows::State::padding`) by the furthest a vertex can move.
 - **Turning or walking** usually redraws all of them.
+- **With `Quality::movingShadows`** a page that only moving draws changed keeps the rest. See [what stands still](#what-stands-still).
 - **Each view keeps its own.** With `cascades` pages per view, a still second view keeps its cascades while another view moves. With fewer, the views take turns and redraw every frame.
 
 - **Fits the view.** Each cascade is a sphere around its slice of the camera's view, for perspective and orthographic cameras. Its size does not change when the camera turns.
@@ -51,6 +52,27 @@ The pipeline picks the readers: `anywhere` while a planar mirror is drawn, becau
 **The overhead sun.** The light's axes come from the sun direction. When the sun passes within about 2.6° of straight up the axes turn by 90° and every cascade is drawn again once. Any continuous choice of axes has such a point somewhere.
 
 **Counts.** With the soft filter 6 specks remain against zero, and 11 with the others.
+
+### What stands still
+
+With `Quality::movingShadows` the pool has a second depth array of the same size. A draw counts as moving when its style has `moves`, when it is skinned or when its shader moves vertices. `shadows::Update::still` tells the backend what to do with a page:
+
+| Step | When | Work |
+|---|---|---|
+| `none` | The page is new, its projection changed or something that stands still changed | Clear, draw everything, as without the setting |
+| `draw` | Only movers changed since then | Clear, draw what stands still, copy it to the second layer, draw the movers |
+| `save` | A mover comes into a page that had none | Copy the page to the second layer, draw the movers |
+| `load` | Only movers changed, and the second layer is there | Copy the second layer to the page, draw the movers |
+
+So a page never takes more draws than without the setting. A cascade that follows a walking camera gets a new projection nearly every frame and stays with `none`. The second layer is made one frame later, when the projection has held.
+
+- **The shaders do not change.** They read the same pages, so the picture is the same to the bit.
+- **Each backend copies once a frame.** All pages that clear are drawn first, then every copy runs, then the movers are drawn. The GPU changes between drawing and copying only twice, however many pages take part.
+- **Movers are left out where they do not reach.** Without the setting an animated draw goes into every page of a lamp. With it the test of the fitted cascades applies to lamps too: the box of the draw, at twice its size. Its bounds have to follow the pose.
+- **Views that take turns.** A page of another view is marked when a mover passes through it and keeps its second layer. Without the setting it is given up.
+- **A change of `moves`** counts as a change of what stands still.
+
+`Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
 
 ## Many lights
 

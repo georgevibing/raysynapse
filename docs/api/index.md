@@ -8,10 +8,10 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 |---|---|---:|---|
 | [host](host.md) | `starter template` | 199 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
 | [stage](stage.md) | `engine::stage` | 264 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
-| [pipeline](pipeline.md) | `engine::device` | 335 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
+| [pipeline](pipeline.md) | `engine::device` | 336 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [device](device.md) | `engine::device` | 129 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats. |
 | [render](render.md) | `engine::render` | 215 | Perspective/orthographic camera, ray picking, Scene, Material, ViewInput, Texture Format/CompressionSupport, MeshBuilder and raycast. |
-| [lights](lights.md) | `engine::render + engine::materials` | 104 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
+| [lights](lights.md) | `engine::render + engine::materials` | 106 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
 | [animation](animation.md) | `engine::animation` | 199 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
 | [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 83 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |

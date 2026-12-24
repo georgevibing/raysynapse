@@ -116,6 +116,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `bool reversedDepth = false` — Reverse the D32 scene pass only, preserving CPU view and shadow space.
 - `unsigned shadowPages = 0` — Optional raster depth array. See setShadowPages().
 - `unsigned pageSize = 256`
+- `bool movingShadows = false` — Keep the depth of what stands still apart in every shadow page, so that a character that moves in it costs its own triangles and not those of the place. Takes as much memory again as the pages, at most 64 MiB, and nothing without shadow pages.
 - `const materials::Environment* environment = nullptr` — Borrowed only during construction.
 - `const materials::SkyPicture* sky = nullptr` — A panorama drawn behind the scene, borrowed only during construction. Requires environment, photometric raster and engine_stage_sky.
 - `const render::atmosphere::Atlas* atmosphere = nullptr` — Immutable upload, also borrowed only at setup.

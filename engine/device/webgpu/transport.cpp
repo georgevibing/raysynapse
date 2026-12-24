@@ -1136,9 +1136,12 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         overlay = std::move(next);
     }
 
-    Image pageDepth;
-    void allocatePages(unsigned count, unsigned side) {
-        pageDepth = image({side, side, count}, DEPTH, ATTACH);
+    Image pageDepth, pageStill; // pageStill holds the depth of what stands still, with Quality::movingShadows.
+    void allocatePages(unsigned count, unsigned side, bool keepStill) {
+        const auto usage = keepStill ? ATTACH | wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst : ATTACH;
+        pageDepth = image({side, side, count}, DEPTH, usage);
+        if (keepStill)
+            pageStill = image({side, side, count}, DEPTH, usage);
         pageLayers.clear();
         for (unsigned i = 0; i < count; ++i) {
             const wgpu::TextureViewDescriptor layer{
@@ -1147,16 +1150,18 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
     }
     void resizePages(unsigned side) {
-        const auto old = pageDepth;
-        allocatePages(unsigned(pageLayers.size()), side);
+        const auto old = pageDepth, oldStill = pageStill;
+        allocatePages(unsigned(pageLayers.size()), side, oldStill.texture != nullptr);
         bindScene();
         old.texture.Destroy(); // After every frame already submitted.
+        if (oldStill.texture)
+            oldStill.texture.Destroy();
     }
     wgpu::PipelineLayout pageLayout;
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
         const auto side = quality.pageSize;
-        allocatePages(count, side);
+        allocatePages(count, side, quality.movingShadows);
         pageTable = buffer(wgpu::BufferUsage::Storage, render::shadows::MAX_BYTES);
         pageMatrices = buffer(wgpu::BufferUsage::Uniform, sizeof(detail::PageFrame) * count);
         transforms.resize(count);
@@ -1183,18 +1188,18 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
             transforms[index++].motion = {packed, time, 0, 0};
         }
         queue.WriteBuffer(pageMatrices, 0, transforms.data(), index * sizeof(detail::PageFrame));
-        index = 0;
-        for (const auto& page : packet.changes) {
+        const auto extent = packet.shadowWords.front();
+        const auto render = [&](const render::shadows::Update& page, std::span<const unsigned> casting, bool clear) {
             const wgpu::RenderPassDepthStencilAttachment z{.view = pageLayers.at(page.slot),
-                                                           .depthLoadOp = wgpu::LoadOp::Clear,
+                                                           .depthLoadOp = clear ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
                                                            .depthStoreOp = wgpu::StoreOp::Store,
                                                            .depthClearValue = 0};
             const wgpu::RenderPassDescriptor desc{.label = "Shadow page", .depthStencilAttachment = &z};
             auto pass = encoder.BeginRenderPass(&desc);
-            const auto side = float(packet.shadowWords.front());
+            const auto side = float(extent);
             pass.SetViewport(0, 0, side, side, 0, 1);
-            pass.SetBindGroup(0, pageGroups[index++]);
-            detail::splitShaders(page.draws, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
+            pass.SetBindGroup(0, pageGroups[size_t(&page - packet.changes.data())]);
+            detail::splitShaders(casting, scene, !hosts.empty(), lobes, [&](auto ids, int shader) {
                 if (shader >= 0)
                     draw(pass, ids, hosts[size_t(shader)].caster);
                 else
@@ -1204,7 +1209,23 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                         &solidCasters);
             });
             pass.End();
-        }
+        };
+        for (const auto& page : packet.changes)
+            if (page.clears())
+                render(page, page.draws, true);
+        // Every page copies before the first one draws again, so the GPU changes between the two only once.
+        for (const auto& page : packet.changes)
+            if (page.still != render::shadows::Still::none) {
+                const auto layer = [&](const Image& pages) {
+                    return wgpu::TexelCopyTextureInfo{.texture = pages.texture, .origin = {0, 0, page.slot}};
+                };
+                const auto from = layer(page.saves() ? pageDepth : pageStill), to = layer(page.saves() ? pageStill : pageDepth);
+                const wgpu::Extent3D size{extent, extent, 1};
+                encoder.CopyTextureToTexture(&from, &to, &size);
+            }
+        for (const auto& page : packet.changes)
+            if (!page.movers.empty())
+                render(page, page.movers, false);
     }
 
     DeviceLimits largest() const noexcept {

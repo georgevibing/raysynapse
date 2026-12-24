@@ -1032,10 +1032,18 @@ void fittedCost() {
 
 // What each page of the pool holds after every update so far.
 struct Atlas {
-    std::map<uint32_t, std::vector<unsigned>> pages;
+    std::map<uint32_t, std::vector<unsigned>> pages, second;
     void take(const Fitted& f) {
-        for (const auto& update : f.set.updates())
-            pages[update.slot] = update.draws;
+        for (const auto& update : f.set.updates()) {
+            auto& page = pages[update.slot];
+            if (update.clears())
+                page = update.draws;
+            if (update.saves())
+                second[update.slot] = page;
+            else if (update.still == Still::load)
+                page = second.at(update.slot);
+            page.insert(page.end(), update.movers.begin(), update.movers.end());
+        }
     }
     bool holds(Fitted& f, uint32_t cascade, unsigned id) {
         const auto table = f.set.words();
@@ -1054,9 +1062,10 @@ void fittedReaders() {
     const auto any = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); };
     uint64_t looked = 0, shaded = 0, drawn = 0, whole = 0;
     for (const auto readers : {Readers::surfaces, Readers::view})
-        for (int trial = 0; trial < 8; ++trial) {
+        for (int trial = 0; trial < 16; ++trial) {
             Fitted f;
             f.readers = readers;
+            f.set = Set(trial >= 8); // The second half keeps what stands still apart.
             f.options.cascades = trial % 4 + 1;
             f.options.sunDistance = trial % 2 ? 60.f : 150.f;
             f.size = trial % 3 ? 1024 : 256;
@@ -1077,6 +1086,7 @@ void fittedReaders() {
                 f.states[id].castsShadow = i % 17 != 0;
                 if (i % 20 == 0) {
                     f.states[id].dynamic = i % 40 == 0;
+                    f.states[id].moves = i % 60 != 0; // Some move without saying so.
                     movers.push_back(id);
                 }
             }
@@ -1206,6 +1216,180 @@ void fittedReaderCache() {
         require(f.set.stats().skipped > 0, "(c) Views that take turns leave nothing out");
     }
 }
+
+// What each page and its second layer hold after the steps of every update, with the pose that each
+// caster had when it was drawn. As a backend keeps them.
+struct Layers {
+    using Drawn = std::map<unsigned, glm::mat4>;
+    struct Page {
+        glm::mat4 matrix{0};
+        Drawn page, second;
+        std::vector<unsigned> moving; // In `page`.
+    };
+    std::map<uint32_t, Page> pages;
+    void take(const Set& set, const std::vector<Instance>& instances) {
+        for (const auto& update : set.updates()) {
+            auto& at = pages[update.slot];
+            const auto draw = [&](const std::vector<unsigned>& ids) {
+                for (const auto id : ids)
+                    require(at.page.emplace(id, instances[id].world).second, "A caster was drawn twice into one page");
+            };
+            if (update.clears())
+                at.matrix = update.matrix, at.page.clear(), at.moving.clear(), draw(update.draws);
+            else
+                require(update.draws.empty() && at.matrix == update.matrix, "A kept page changed its projection");
+            if (update.saves())
+                require(at.moving.empty(), "Something that moves went into the still layer"), at.second = at.page;
+            else if (update.still == Still::load)
+                at.page = at.second, at.moving.clear();
+            draw(update.movers);
+            at.moving.insert(at.moving.end(), update.movers.begin(), update.movers.end());
+        }
+    }
+};
+
+// With what stands still kept apart each page holds the same casters, each in its latest pose, as a page
+// that is drawn new for this view alone. It never costs more draws than a Set that keeps nothing apart.
+void stillLayers() {
+    std::mt19937 random(11);
+    const auto any = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(random); };
+    uint64_t compared = 0, kept = 0, apart = 0, together = 0;
+    for (int trial = 0; trial < 12; ++trial) {
+        // A change of State::moves draws a page in full, which a plain set does not.
+        const bool fitted = trial % 3 == 0, toggled = trial % 4 == 3;
+        Fixture near;
+        Fitted far;
+        auto& instances = fitted ? far.instances : near.instances;
+        auto& states = fitted ? far.states : near.states;
+        const float room = fitted ? 30.f : 1.5f, scale = fitted ? 1.f : .06f;
+        near.options.divisions = trial % 2 ? 2 : 1;
+        far.count = 8;
+        const auto add = [&] {
+            const vec3 at(any(-room, room), any(-room, room), fitted ? any(-60, 0) : any(.1f, .9f)), half(scale);
+            fitted ? void(far.add(at - half, at + half)) : near.add(at - half, at + half);
+        };
+        for (int i = 0; i < 40; ++i)
+            add();
+        const auto first = instances.size() - 6;
+        for (auto i = first; i < instances.size(); ++i)
+            (i % 2 ? states[i].dynamic : states[i].moves) = true;
+        Set live(true), plain;
+        Layers layers;
+        for (int frame = 0; frame < 160; ++frame) {
+            const bool calm = frame % 40 < 20; // Only what may move does.
+            for (auto i = first; i < first + 6; ++i)
+                if (frame % 7)
+                    instances[i].world[3] += glm::vec4(vec3(any(-.1f, .1f), any(-.1f, .1f), 0) * room * .2f, 0);
+            if (!calm) {
+                const auto id = size_t(any(1, float(instances.size()) - .01f));
+                const float what = any(0, 6);
+                if (what < 1)
+                    instances[id].world[3].x += any(-.2f, .2f) * room;
+                else if (what < 2 && toggled)
+                    states[id].moves = !states[id].moves;
+                else if (what < 3)
+                    states[id].visible = !states[id].visible;
+                else if (what < 4)
+                    ++states[id].revision;
+                else if (what < 4.5f)
+                    add();
+                else if (what < 5)
+                    near.sun.y = far.sun.y = any(.1f, .5f);
+            }
+            // Two cameras take turns. Each keeps its own fitted cascades in the pool.
+            const auto view = uint32_t(fitted ? frame % 2 : 0);
+            auto camera = far.camera;
+            camera.eye.x += 4 * float(view);
+            far.view.viewProjection = camera.projection() * camera.view();
+            const auto build = [&](Set& set) {
+                fitted ? set.build(far.count, far.size, far.options, far.scene, instances, states, {}, far.sun, {}, {}, 1,
+                                   far.view, &camera, view)
+                       : set.build(near.count, near.size, near.options, near.scene, instances, states, near.sources, near.sun,
+                                   near.point, near.focus, near.extent, near.view);
+            };
+            Set fresh(true);
+            build(live), build(plain), build(fresh);
+            Layers whole;
+            layers.take(live, instances), whole.take(fresh, instances);
+            const auto stats = live.stats();
+            require(stats.updates == live.updates().size() && stats.updates + stats.hits == stats.pages, "Wrong still layer statistics");
+            require(toggled || stats.draws <= plain.stats().draws, "Keeping what stands still apart drew more");
+            require(!plain.stats().kept && std::ranges::none_of(plain.updates(), [](const Update& u) { return u.still != Still::none; }),
+                    "A plain set asked for a second layer");
+            kept += stats.kept, apart += stats.draws, together += plain.stats().draws;
+            // Follow the same address through both tables.
+            const auto table = live.words(), expected = fresh.words();
+            require(table.size() == expected.size(), "Keeping what stands still apart changed the table");
+            for (size_t entry = 4; entry < detail::HEADER + expected[6]; ++entry) {
+                const auto base = expected[entry];
+                if (entry == 6 || entry == 7 || !base)
+                    continue;
+                for (uint32_t i = 0; i < expected[base + 1]; ++i) {
+                    const auto face = base + detail::SOURCE + i * expected[7];
+                    for (uint32_t at = face + 16; at < face + expected[7]; at = at == face + 16 ? face + detail::FACE : at + 1) {
+                        require(!table[at] == !expected[at], "Keeping what stands still apart changed the choice of pages");
+                        if (!table[at])
+                            continue;
+                        const auto &held = layers.pages.at(table[at] - 1), &wanted = whole.pages.at(expected[at] - 1);
+                        require(held.matrix == wanted.matrix && held.page == wanted.page, "A page holds an old pose or lost a caster");
+                        ++compared;
+                    }
+                }
+            }
+            // Only what cannot reach a page is missing from it.
+            for (const auto& update : fresh.updates()) {
+                const engine::render::Frustum volume(update.matrix);
+                for (unsigned id = 0; id < instances.size(); ++id) {
+                    if (!states[id].visible || !states[id].castsShadow || whole.pages.at(update.slot).page.contains(id))
+                        continue;
+                    const auto& d = (fitted ? far.scene : near.scene).draws[id];
+                    const auto box = engine::render::worldBounds(d.minimum, d.maximum, instances[id].world);
+                    require(!volume.intersects({box.center, box.half * (states[id].dynamic ? 1.9f : 1.f)}),
+                            "A page lacks a caster that reaches it");
+                }
+            }
+        }
+    }
+    require(kept > 1000 && apart * 3 < together * 2, "The still layer was hardly used");
+    std::cout << compared << " pages compared, " << kept << " kept what stands still, " << apart << " casters drawn instead of "
+              << together << '\n';
+}
+
+// One body that moves costs the same in a small and in a large place.
+void stillCost() {
+    std::array<uint32_t, 2> cost{};
+    for (int large = 0; large < 2; ++large) {
+        Fitted f;
+        f.set = Set(true);
+        for (int i = 0; i < (large ? 2000 : 20); ++i) {
+            const vec3 at(float(i % 50) - 25, 0, -float(i / 50) - 5);
+            f.add(at - vec3(.3f, 0, .3f), at + vec3(.3f, 2, .3f));
+        }
+        const auto body = f.add({2, 0, -8}, {3, 2, -7});
+        f.states[body].moves = true;
+        f.build(), f.build();
+        require(!f.set.stats().updates, "A body at rest redrew its pages");
+        for (int frame = 0; frame < 5; ++frame) {
+            f.instances[body].world[3].x += .05f;
+            f.build();
+            cost[size_t(large)] = f.set.stats().draws;
+            require(frame ? f.set.stats().kept == f.set.stats().updates : !f.set.stats().kept, "A page did not keep what stands still");
+        }
+        // It leaves. The pages go back to what stands still, without a draw.
+        f.instances[body].world[3].x += 5000;
+        f.build();
+        require(f.set.stats().updates && !f.set.stats().draws, "A body that left still costs a draw");
+        f.build();
+        require(!f.set.stats().updates, "An empty layer is copied again");
+        // What stands still changes: one full draw, and then again only the body.
+        f.instances[body].world[3].x -= 5000;
+        f.build();
+        f.instances[2].world[3].y += .5f;
+        f.build();
+        require(!f.set.stats().kept && f.set.stats().draws > f.set.stats().updates, "A changed place kept its old depth");
+    }
+    require(cost[0] && cost[0] == cost[1], "The place around a body changes what it costs");
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -1236,6 +1420,8 @@ int main(int argc, char** argv) try {
     fittedCost();
     fittedReaders();
     fittedReaderCache();
+    stillLayers();
+    stillCost();
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

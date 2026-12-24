@@ -147,12 +147,15 @@ struct State {
     uint64_t revision{}; // Bump when replacing geometry, alpha texels or any map a host shader cuts with.
     // DrawStyle::firstIndex and indexCount. A caster that draws other triangles redraws its shadow.
     uint32_t firstIndex = 0, indexCount = 0;
+    // DrawStyle::moves. A dynamic draw counts as moving without it. Read by a Set that keeps still depth.
+    bool moves = false;
 };
 
 struct Stats {
     uint32_t pages{}, requests{}, hits{}, updates{}, evictions{}, invalidations{}, fallbacks{}, draws{},
         bytes{};
     uint32_t skipped{}; // Casters left out of redrawn sun cascades because no reader could see their shadow.
+    uint32_t kept{};    // Redrawn pages that kept the depth of what stands still. See Quality::movingShadows.
 };
 
 // Who reads the fitted sun cascades of one view. A narrower answer lets a cascade that is
@@ -163,10 +166,21 @@ enum class Readers {
     surfaces, // Only the visible draws of the scene that the camera can see.
 };
 
+// What a page does with the second layer that holds the depth of what stands still.
+enum class Still {
+    none, // Clear, then draw `draws`. The second layer is not used.
+    draw, // Clear, draw `draws`, copy the page to the second layer, then draw `movers`.
+    save, // The page holds only what stands still. Copy it to the second layer, then draw `movers`.
+    load, // Copy the second layer to the page, then draw `movers`.
+};
 struct Update {
     uint32_t slot{};
     glm::mat4 matrix{1};
-    std::vector<unsigned> draws; // Always clear depth to zero, even when empty.
+    std::vector<unsigned> draws; // With Still::none and Still::draw. Clear depth to zero, even when empty.
+    Still still = Still::none;   // Only a Set(true) asks for more.
+    std::vector<unsigned> movers{};
+    [[nodiscard]] bool clears() const { return still == Still::none || still == Still::draw; }
+    [[nodiscard]] bool saves() const { return still == Still::draw || still == Still::save; }
 };
 
 inline void validate(uint32_t slots, uint32_t size, const Options& options) {
@@ -234,13 +248,13 @@ struct Stamp {
 struct Object {
     Stamp stamp;
     Bounds bounds;
-    bool receiver, caster, dynamic;
+    bool receiver, caster, dynamic, moves;
 };
 // Old and new bounds are separate. A moved or removed caster cannot be
 // lost by testing only its latest position against a persistent shadow.
-// An animated draw reaches every page, except a fitted sun cascade (`padded`): there it
-// counts as twice its size in every direction, so a pose that outgrows its last bounds by
-// up to that much is still drawn, and a cascade it cannot reach keeps its cached page.
+// An animated draw reaches every page, except a fitted sun cascade and the pages of a Set that keeps
+// still depth (`padded`): there it counts as twice its size in every direction, so a pose that outgrows
+// its last bounds by up to that much is still drawn, and a page it cannot reach keeps its depth.
 inline bool reaches(const Frustum& page, const Bounds& bounds, bool dynamic, bool padded = false) {
     if (!dynamic)
         return page.intersects(bounds);
@@ -311,7 +325,7 @@ struct Selection {
 struct Change {
     Bounds bounds;
     uint32_t id;
-    bool dynamic, receiver, caster, added;
+    bool dynamic, receiver, caster, added, moves;
     bool touches(const Frustum& page, bool padded = false) const { return reaches(page, bounds, dynamic, padded); }
 };
 struct Demand {
@@ -326,6 +340,13 @@ struct Slot {
     // One bit for each caster in a page drawn without the ones nobody needs. Empty: it has them all.
     std::vector<uint64_t> drawn{};
     uint32_t history{}; // Newest use in bit 0. Set where the page was redrawn.
+    // Where the depth of what stands still is, for this key and matrix.
+    enum class Layer {
+        nowhere, // The page was drawn with everything that casts into it.
+        page,    // In the page itself: nothing in it moves.
+        second,
+    } still = Layer::nowhere;
+    bool stale = false; // Something moved in it while no view asked for the page.
 
     [[nodiscard]] bool holds(uint32_t id) const {
         return drawn.empty() || (id / 64 < drawn.size() && (drawn[id / 64] >> (id % 64) & 1));
@@ -353,6 +374,7 @@ class Set {
     Stats info{};
     uint32_t size{};
     const Scene* owner{};
+    bool apart = false;
 
     void gather(const Scene& scene, std::span<const Instance> instances, std::span<const State> states,
                 const FrameView& view);
@@ -364,6 +386,10 @@ class Set {
     void schedule(bool cache, bool all, bool keep);
 
   public:
+    // `keepStill` asks for a second layer for each page, and for the steps of Still. A page in which only
+    // moving draws changed then keeps the depth of the others. It never draws more than without. The bounds
+    // of a dynamic draw have to follow its pose, as for fitted sun cascades.
+    explicit Set(bool keepStill = false) : apart(keepStill) {}
     [[nodiscard]] std::span<const uint32_t> words() const { return table; }
     [[nodiscard]] std::span<const Update> updates() const { return changes; }
     [[nodiscard]] const Stats& stats() const { return info; }
@@ -507,20 +533,23 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
                                   m.shader >= 0 ? m.normal : 0, m.shader >= 0 ? m.orm : 0, state.firstIndex,
                                   state.indexCount};
         auto& object = objects[i];
+        const bool moves = apart && (state.moves || dynamic);
         const bool receiver = state.visible && (dynamic || camera.intersects(box));
         const bool caster = state.visible && state.castsShadow;
         if (!fresh) {
             const bool resized = box.center != object.bounds.center || box.half != object.bounds.half ||
                                  dynamic != object.dynamic;
             const bool updateReceiver = resized || object.receiver != receiver;
-            const bool updateCaster = resized || dynamic || object.caster != caster || stamp != object.stamp;
+            const bool updateCaster = resized || dynamic || object.caster != caster || stamp != object.stamp ||
+                                      object.moves != moves;
             if ((updateReceiver && object.receiver) || (updateCaster && object.caster))
                 edits.push_back({object.bounds, uint32_t(i), object.dynamic, updateReceiver && object.receiver,
-                                 updateCaster && object.caster, false});
+                                 updateCaster && object.caster, false, object.moves});
             if ((updateReceiver && receiver) || (updateCaster && caster))
-                edits.push_back({box, uint32_t(i), dynamic, updateReceiver && receiver, updateCaster && caster, true});
+                edits.push_back({box, uint32_t(i), dynamic, updateReceiver && receiver, updateCaster && caster, true,
+                                 moves});
         }
-        object = {stamp, box, receiver, caster, dynamic};
+        object = {stamp, box, receiver, caster, dynamic, moves};
     }
 }
 
@@ -724,9 +753,11 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         if (!retained[slot] && slots[slot].key) {
             if (keep) {
                 const Frustum volume(slots[slot].matrix);
-                if (std::none_of(edits.begin(), edits.end(), [&](const detail::Change& edit) {
-                        return edit.caster && slots[slot].holds(edit.id) && edit.touches(volume, true);
-                    }))
+                bool lost = false;
+                for (const auto& edit : edits)
+                    if (!lost && edit.caster && slots[slot].holds(edit.id) && edit.touches(volume, true))
+                        (edit.moves ? slots[slot].stale : lost) = true;
+                if (!lost)
                     continue;
             }
             slots[slot].key = 0;
@@ -757,51 +788,84 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         auto& slot = slots[index];
         table[page.address] = index + 1;
         const Frustum volume(page.matrix);
-        const bool padded = (page.key >> 48) != 0; // A fitted sun cascade.
+        const bool fitted = (page.key >> 48) != 0; // A sun cascade that follows the camera.
+        const bool padded = fitted || apart;
         const auto cascade = uint32_t(page.key >> 24) & 0xff;
         const auto inside = [&](const detail::Object& object) {
             return object.caster && detail::reaches(volume, object.bounds, object.dynamic, padded);
         };
-        const bool resident = slot.key == page.key;
-        const bool current = cache && resident && slot.matrix == page.matrix &&
-                             std::none_of(edits.begin(), edits.end(), [&](const detail::Change& edit) {
-                                 return edit.caster && slot.holds(edit.id) && edit.touches(volume, padded);
-                             });
+        const bool resident = slot.key == page.key, same = cache && resident && slot.matrix == page.matrix;
+        // Whether what stands still in the page changed, and whether something that moves did.
+        bool changed = !same, moved = same && slot.stale;
+        if (same)
+            for (const auto& edit : edits) {
+                if (!(edit.moves ? moved : changed) && edit.caster && slot.holds(edit.id) && edit.touches(volume, padded))
+                    (edit.moves ? moved : changed) = true;
+                if (changed)
+                    break;
+            }
+        const bool current = !changed && !moved;
         // A caster that was left out may be needed now that the camera or the caster has moved.
-        bool complete = true;
-        if (current && !slot.drawn.empty())
-            for (uint32_t id = 0; id < objects.size() && complete; ++id)
-                complete = slot.holds(id) || !inside(objects[id]) || !selection.wants(cascade, objects[id], false);
-        if (current && complete) {
+        if (!changed && !slot.drawn.empty())
+            for (uint32_t id = 0; id < objects.size() && !changed; ++id)
+                if (!slot.holds(id) && inside(objects[id]) && selection.wants(cascade, objects[id], false))
+                    (objects[id].moves ? moved : changed) = true;
+        if (!changed && !moved) {
             slot.history <<= 1;
             ++info.hits;
             continue;
         }
         if (slot.key)
             ++info.invalidations;
+        ++info.updates;
         // Leave casters out only of a page that keeps being redrawn. A page drawn now and then
         // gets all of them, so that a slow camera can go on using it.
-        const bool partial = padded && !all && selection.active && resident && !current && (slot.history & 15);
+        const bool partial = fitted && !all && selection.active && resident && !current && (slot.history & 15);
         slot.history = current ? 0 : resident ? slot.history << 1 | 1 : 1;
         slot.key = page.key;
         slot.matrix = page.matrix;
-        slot.drawn.assign(partial ? objects.size() / 64 + 1 : 0, 0);
-        auto& draws = changes.emplace_back(Update{index, page.matrix, {}}).draws;
+        slot.stale = false;
+        auto& update = changes.emplace_back(Update{index, page.matrix, {}});
+        // Only movers changed: draw them again over the depth of the rest, once that is apart.
+        using Layer = detail::Slot::Layer;
+        const bool split = apart && !changed;
+        const bool still = !split || slot.still == Layer::nowhere;
+        if (still)
+            slot.drawn.assign(partial ? objects.size() / 64 + 1 : 0, 0);
+        else if (partial && slot.drawn.empty())
+            slot.drawn.assign(objects.size() / 64 + 1, ~uint64_t(0)); // All that stands still is there.
+        else if (!slot.drawn.empty())
+            slot.drawn.resize(objects.size() / 64 + 1, 0);
+        bool movers = false;
         for (unsigned id = 0; id < objects.size(); ++id) {
-            if (!inside(objects[id]))
+            const auto& object = objects[id];
+            if (!still && !object.moves)
                 continue;
-            if (partial) {
-                if (!selection.wants(cascade, objects[id], true)) {
+            if (!slot.drawn.empty())
+                slot.drawn[id / 64] &= ~(uint64_t(1) << (id % 64));
+            if (!inside(object))
+                continue;
+            if (!slot.drawn.empty()) {
+                if (!selection.wants(cascade, object, true)) {
                     ++info.skipped;
                     continue;
                 }
                 slot.drawn[id / 64] |= uint64_t(1) << (id % 64);
             }
-            draws.push_back(id);
+            movers |= object.moves;
+            (split && object.moves ? update.movers : update.draws).push_back(id);
         }
-        info.draws += uint32_t(draws.size());
+        if (!split)
+            slot.still = movers ? Layer::nowhere : Layer::page;
+        else if (still)
+            update.still = movers ? Still::draw : Still::none, slot.still = movers ? Layer::second : Layer::page;
+        else {
+            update.still = slot.still == Layer::page ? Still::save : Still::load;
+            slot.still = Layer::second;
+            ++info.kept;
+        }
+        info.draws += uint32_t(update.draws.size() + update.movers.size());
     }
-    info.updates = uint32_t(changes.size());
     info.bytes = uint32_t(table.size() * 4);
 }
 

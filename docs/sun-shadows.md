@@ -30,6 +30,24 @@ Stage the photometric and page shaders as for [shadow pages](../engine/device/RE
 
 The first cascade covers the ground around the player and gets the finest texels. Doubling `pageSize` halves the size of a texel. Halving the distance sharpens the far cascades most.
 
+### Let bodies move without drawing the place again
+
+A body that moves redraws every page it shows in, with the whole place in it. Keep the place apart instead:
+
+```cpp
+quality.movingShadows = true; // Before you create the Pipeline. Default false.
+```
+
+Skinned characters count as moving by themselves, and so do surfaces whose shader moves them. Say it for anything else that moves, such as a door or a car, in the draw policy:
+
+```cpp
+void configure(unsigned id, const engine::render::Material&, engine::render::DrawStyle& style) const {
+    style.moves = isMoving[id]; // Your own list. Leave it set while the draw rests.
+}
+```
+
+It works for the pages of the sun and of [shadowed lamps](display.md#cast-spotlight-shadows-in-every-view). The picture is the same.
+
 ### Change the edge filter
 
 **The starter uses soft pages.** Hard edges and remaining receiver specks make the other filters a choice for your scene. In `raster.hpp` add `q.pageFilter = engine::gpu::PageFilter::compact;` in `prepared` before returning q. Add `engine_stage_page_filters(game)`. In your loop reserve pages with `q.shadowPages = 4;` before creating the Pipeline. There is no Effects selector. Use `engine::gpu::PageFilter::soft` to restore the default. Keep the compact filter separate from lobes, occlusion, reflections, atmosphere and directional refinement.
@@ -53,11 +71,14 @@ A cascade is drawn again only when its position, its size or its casters change:
 
 A cascade that is redrawn often [leaves out casters](engineering/how-it-works.md#casters-nobody-needs) whose shadow you cannot see: those with their shadow outside the view, and those a finer cascade already covers. The picture stays the same and there is nothing to set. A cascade that has rested draws every caster once. So does every cascade of a view that shows a [planar mirror](reflections.md). With fog fewer casters are left out, because fog shows shadows in the air.
 
+With `Quality::movingShadows` a page keeps the depth of what stands still in a second layer. When only bodies move, the page is copied from there and takes their triangles alone, however large the place is. This needs as much memory again as the pages, at most 64 MiB, and one copy for each such page. `rasterStorage().pages` holds both layers and `shadowStats().kept` counts the pages. [Measured in a large scene](progress.md#keep-the-shadows-of-a-place-while-bodies-move).
+
 `shadowStats()` counts the updates. The depth passes are cheap. Most of the time goes to the soft edge while the scene is shaded: [on a MacBook Air](progress.md#what-the-shadows-cost-before-the-next-stage) a quarter to half of the frame. The [compact filter](#change-the-edge-filter) saves most of that in the starter. Measure your own scene on your devices.
 
 ## Limits
 
 - **Raster pipelines only.** DXR traces the sun itself.
+- **A camera that moves still draws the pages of the sun in full.** `movingShadows` helps them while the camera rests, and the pages of lamps always. Something that moves without `style.moves` draws its pages in full too. Without shadow pages the setting does nothing.
 - **Low draws one sun map** in a box around `Effects::center`, `Effects::extent` metres wide. So does a pipeline without pages. Shadows end at the edge of that box.
 - **A surface almost along the sun's rays** can shade itself a little, up to about 1° off them. A roof closer above it than 32 shadow texels, 3 m where a texel is 10 cm, can let some sun through. Use more cascades or a shorter `sunDistance`.
 - **A slight leak and a few specks remain**, mostly on curved terrain under a low sun, which can also leave a dashed pattern on a kerb. Give thin blockers a thickness and check contact in a grazing view.
@@ -74,7 +95,7 @@ A cascade that is redrawn often [leaves out casters](engineering/how-it-works.md
 - **A setting is rejected.** `setShadowPages` and `setSunCascades` throw `std::invalid_argument` and name the setting: zero or more than four cascades, a negative, infinite or NaN distance, or a split outside 0 to 1. The last good options and lights stay in use.
 - **The pool is too small.** `setShadowPages`, `setSunCascades` or `setLights` rejects it as soon as it is known: `Quality::shadowPages (3) is smaller than the 4 pages shadows::Options needs: 3 sun cascades, 1 for light 0`. Reserve more pages or ask for fewer cascades.
 - **The frame throws.** A distance at or under the camera's near plane is only known when the frame is drawn: `shadows::Options::sunDistance (X m) and the camera far plane must exceed the camera near plane (Y m)`.
-- **A moving character loses its shadow far away.** Its draw bounds did not follow the deformed mesh. Update them from `Skinning::bounds` after posing, as the [skinning guide](skinning.md#behavior-and-compatibility) says. Stage does this for you. Where bounds cannot follow, pad them with `DrawStyle::padding` by the furthest a vertex can move.
+- **A moving character loses its shadow far away,** or beside a lamp with `movingShadows`. Its draw bounds did not follow the deformed mesh. Update them from `Skinning::bounds` after posing, as the [skinning guide](skinning.md#behavior-and-compatibility) says. Stage does this for you. Where bounds cannot follow, pad them with `DrawStyle::padding` by the furthest a vertex can move.
 - **Far shadows look blocky.** Shorten the distance or raise `pageSize`.
 - **Turn it off.** Call `setSunCascades(0, 0)` or `setShadowPages({})`, or make the pipeline without `shadowPages`. A default `gpu::Quality{}` and `gpu::Effects{}` draw exactly what they drew before this feature.
 

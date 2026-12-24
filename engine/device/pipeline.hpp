@@ -220,6 +220,10 @@ struct Quality {
     bool photometric = false;   // Requires engine_stage_photometric in addition to the stock shaders.
     bool reversedDepth = false; // Reverse the D32 scene pass only, preserving CPU view and shadow space.
     unsigned shadowPages = 0, pageSize = 256;            // Optional raster depth array. See setShadowPages().
+    // Keep the depth of what stands still apart in every shadow page, so that a character that moves in it
+    // costs its own triangles and not those of the place. See DrawStyle::moves. Takes as much memory
+    // again as the pages, at most 64 MiB, and nothing without shadow pages.
+    bool movingShadows = false;
     const materials::Environment* environment = nullptr; // Borrowed only during construction.
     // A panorama drawn behind the scene, borrowed only during construction. Requires environment,
     // photometric raster and engine_stage_sky. Lighting::clear then shows only in orthographic
@@ -874,7 +878,7 @@ class Pipeline final {
             if (restart || switched)
                 invalidateMotion(id);
             if (!casters.empty())
-                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount};
+                casters[id] = {visible, style.castsShadow, style.padding, id >= firstDynamic, 0, style.firstIndex, style.indexCount, style.moves};
             if (masks.empty())
                 return;
             // Keep occlusion and shading independent, even outside both view frusta.
@@ -957,6 +961,7 @@ class Pipeline final {
     std::unique_ptr<render::shadows::Set> shadowSet;
     render::shadows::Options shadowOptions;
     unsigned pageCount = 0, pageSize = 0, reservedPageSize = 0;
+    bool keepStill = false; // Quality::movingShadows with shadow pages.
     bool pagesSelected = false, automaticPages = false;
     struct MapState {
         uint64_t revision{};

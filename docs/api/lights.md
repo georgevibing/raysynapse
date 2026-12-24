@@ -21,6 +21,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
 - `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
 - `enum class engine::render::shadows::Readers { anywhere, view, surfaces }` — Who reads the fitted sun cascades of one view.
+- `enum class engine::render::shadows::Still { none, draw, save, load }` — What a page does with the second layer that holds the depth of what stands still.
 - `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
 - `inline constexpr uint32_t engine::materials::kMinEnvironmentVersion = 1`
 - `inline constexpr uint32_t engine::materials::kMaxEnvironmentVersion = 2`
@@ -90,6 +91,7 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `uint32_t draws{}`
 - `uint32_t bytes{}`
 - `uint32_t skipped{}` — Casters left out of redrawn sun cascades because no reader could see their shadow.
+- `uint32_t kept{}` — Redrawn pages that kept the depth of what stands still. See Quality::movingShadows.
 
 ### `engine::materials::EnvironmentInfo`
 - `std::string magic`

@@ -6,11 +6,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
-export const MODES = ['sun', 'pages', 'msaa', 'skin'];
+export const MODES = ['sun', 'pages', 'msaa', 'skin', 'kept'];
 export const FRAMES = ['front', 'rest', 'top', 'top-rest', 'drawn', 'culled', 'shadow', 'unshadowed', 'noplate',
   'temporal', 'velocity', 'single', 'feed', 'layers', 'lines', 'drawn-small', 'drawn-large', 'drawn-skew',
   'shadow-large', 'cache', 'velocity-front', 'trail', 'far-shadow', 'far-unshadowed', 'far-noplate', 'trail-guard',
-  'trail-recenter'];
+  'trail-recenter', 'slide', 'slide-fresh'];
 export const SKIN_FRAMES = ['skin-hook', 'skin-shift', 'skin-before'];
 const W = 960, H = 540, SCALE = 180; // Orthographic views: 3 m over 540 rows.
 const SILHOUETTE = 1, SHADOW_TEXELS = 2, GHOST = 2, EDGE = 2, SPEED = .25, TRAIL = 2;
@@ -290,6 +290,9 @@ export function check(dir) {
     results.farDrop = 1 - windowLuma(image['far-shadow'], far) / windowLuma(image['far-noplate'], far);
     results.farUnshadowedSame = sameWindow(image['far-unshadowed'], image['far-noplate'], far);
     results.largeDrop = 1 - windowLuma(image['shadow-large'], at) / windowLuma(image.noplate, at);
+    const slide = shape(mode, 'slide');
+    results.slide = { updates: slide.updates, kept: slide.kept, draws: slide.draws, same: image.slide.equals(image['slide-fresh']),
+      fresh: shape(mode, 'slide-fresh').updates };
     results.ghost = ghost(image.temporal, image.single);
     results.motion = motion(image.velocity, image.single);
     console.log(`vertex ${mode}:`, JSON.stringify(results));
@@ -311,13 +314,20 @@ export function check(dir) {
     // shadow comes from a map or page its rest bounds do not reach: always under the sun map,
     // and under the finer shadow pages. The coarsest page holds every caster, so near the
     // origin, where only that page covers the ground, a page shadow can remain.
-    if (mode !== 'pages') assert(results.unshadowedSame, `${mode}: an undeclared move still casts a shadow`);
+    const paged = mode === 'pages' || mode === 'kept';
+    if (!paged) assert(results.unshadowedSame, `${mode}: an undeclared move still casts a shadow`);
     assert(results.farUnshadowedSame, `${mode}: an undeclared move still casts a shadow under the finer pages`);
-    if (mode === 'pages') {
+    if (paged) {
       assert(results.cache.still[0] > 0 && results.cache.still[1] === 0, `${mode}: a still wave redraws shadow pages`);
       assert(results.cache.moved[1] > 0 && results.cache.moved[1] < results.cache.moved[0],
         `${mode}: a moving wave must redraw only the pages its padded bounds touch`);
     }
+    assert(results.slide.same, `${mode}: a plate that slid here casts another shadow than one drawn here at once`);
+    if (paged) assert(results.slide.fresh >= results.slide.updates && results.slide.updates > 0, `${mode}: the check for a sliding plate drew no page`);
+    if (mode === 'kept')
+      assert(results.slide.kept > 0 && results.slide.kept === results.slide.updates && results.slide.draws === results.slide.kept,
+        `${mode}: a sliding plate must redraw itself alone`);
+    else assert(results.slide.kept === 0, `${mode}: pages keep still depth without Quality::movingShadows`);
     assert(results.speed <= SPEED, `${mode}: wave velocity is ${results.speed} px off the analytic speed`);
     assert(results.trail <= TRAIL, `${mode}: the moving edge leaves a trail of ${results.trail} codes`);
     for (const frame of ['trail-guard', 'trail-recenter'])

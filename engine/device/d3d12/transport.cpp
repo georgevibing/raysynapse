@@ -847,6 +847,7 @@ struct Pipeline::Impl {
     detail::ReceiverDraws receivers; // Of the reflection pass.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
+    d3d12::Resource shadowStill; // The depth of what stands still, with Quality::movingShadows. Waits to be copied from.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
     bool reverse = false;
     bool hasEnvironment = false;
@@ -1117,7 +1118,7 @@ struct Pipeline::Impl {
             scatter.create(context, primary.states.mesh.Get(), config.shaderDirectory, quality.sceneSamples);
         dsv.create(*context.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2 * profiles + quality.shadowPages);
         if (quality.shadowPages)
-            allocatePages(quality.shadowPages, quality.pageSize);
+            allocatePages(quality.shadowPages, quality.pageSize, quality.movingShadows);
         if (trace) {
             rays = std::make_unique<Rays>();
             std::vector<RayPolicy> rules;
@@ -1199,13 +1200,13 @@ struct Pipeline::Impl {
         view.Texture2DArray.ArraySize = layers;
         context.gpu->CreateShaderResourceView(shadowDepth.Get(), &view, table.cpu(RESERVED + 1));
     }
-    d3d12::Resource pageImage(UINT layers, UINT size) {
+    d3d12::Resource pageImage(UINT layers, UINT size, D3D12_RESOURCE_STATES first = d3d12::READ) {
         using namespace d3d12;
         auto desc = imageDesc(size, size, DXGI_FORMAT_R32_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         desc.DepthOrArraySize = static_cast<UINT16>(layers);
         D3D12_CLEAR_VALUE clear{};
         clear.Format = DEPTH_FORMAT;
-        return context.create(desc, READ, D3D12_HEAP_TYPE_DEFAULT, L"Shadow pages", &clear);
+        return context.create(desc, first, D3D12_HEAP_TYPE_DEFAULT, L"Shadow pages", &clear);
     }
     void pageSlices(UINT layers) {
         using namespace d3d12;
@@ -1219,8 +1220,10 @@ struct Pipeline::Impl {
             context.gpu->CreateDepthStencilView(shadowDepth.Get(), &slice, dsv.cpu(i + 2));
         }
     }
-    void allocatePages(UINT layers, UINT size) {
+    void allocatePages(UINT layers, UINT size, bool keepStill) {
         shadowDepth = pageImage(layers, size);
+        if (keepStill)
+            shadowStill = pageImage(layers, size, D3D12_RESOURCE_STATE_COPY_SOURCE);
         pageSlices(layers);
         for (auto& upload : shadowUpload)
             upload = pageUpload(layers);
@@ -1230,8 +1233,10 @@ struct Pipeline::Impl {
         requireUsable();
         const UINT layers = shadowDepth->GetDesc().DepthOrArraySize;
         auto next = pageImage(layers, size);
+        auto still = shadowStill ? pageImage(layers, size, D3D12_RESOURCE_STATE_COPY_SOURCE) : d3d12::Resource{};
         context.drain();
         shadowDepth = std::move(next);
+        shadowStill = std::move(still);
         pageSlices(layers);
         if (views)
             for (const auto& target : views->targets)
@@ -1239,6 +1244,44 @@ struct Pipeline::Impl {
         if (sets && sets->budget.active())
             pageView(sets->budget.active()->heap, layers);
         context.diagnostics();
+    }
+    // Between the page array, ready to draw, and the layers that hold what stands still.
+    std::vector<D3D12_RESOURCE_BARRIER> pageBarriers;
+    void copyPages(ID3D12GraphicsCommandList& list, std::span<const render::shadows::Update> updates) {
+        constexpr auto DRAWN = D3D12_RESOURCE_STATE_DEPTH_WRITE, FROM = D3D12_RESOURCE_STATE_COPY_SOURCE,
+                       INTO = D3D12_RESOURCE_STATE_COPY_DEST;
+        const auto turn = [&](bool back) {
+            pageBarriers.clear();
+            const auto add = [&](ID3D12Resource* resource, UINT layer, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after) {
+                D3D12_RESOURCE_BARRIER barrier{};
+                barrier.Transition = {resource, layer, back ? after : before, back ? before : after};
+                pageBarriers.push_back(barrier);
+            };
+            for (const auto& update : updates)
+                if (update.still != render::shadows::Still::none) {
+                    add(shadowDepth.Get(), update.slot, DRAWN, update.saves() ? FROM : INTO);
+                    if (update.saves())
+                        add(shadowStill.Get(), update.slot, FROM, INTO);
+                }
+            if (!pageBarriers.empty())
+                list.ResourceBarrier(UINT(pageBarriers.size()), pageBarriers.data());
+            return !pageBarriers.empty();
+        };
+        if (!turn(false))
+            return;
+        for (const auto& update : updates)
+            if (update.still != render::shadows::Still::none) {
+                const auto layer = [&](const d3d12::Resource& pages) {
+                    D3D12_TEXTURE_COPY_LOCATION at{};
+                    at.pResource = pages.Get();
+                    at.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    at.SubresourceIndex = update.slot;
+                    return at;
+                };
+                const auto from = layer(update.saves() ? shadowDepth : shadowStill), to = layer(update.saves() ? shadowStill : shadowDepth);
+                list.CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            }
+        turn(true);
     }
     d3d12::Resource pageUpload(UINT layers) {
         return context.buffer(render::shadows::MAX_BYTES + layers * sizeof(detail::PageFrame),
@@ -2292,16 +2335,24 @@ struct Pipeline::Impl {
                 const auto side = packet.shadowWords.front();
                 viewport(list, side, side);
                 transition(list, *shadowDepth.Get(), READ, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-                for (const auto& update : packet.changes) {
+                const auto render = [&](const render::shadows::Update& update, std::span<const unsigned> casting, bool clear) {
                     const auto layer = dsv.cpu(2 + update.slot);
                     list.OMSetRenderTargets(0, nullptr, FALSE, &layer);
-                    list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+                    if (clear)
+                        list.ClearDepthStencilView(layer, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
                     list.SetGraphicsRootConstantBufferView(FRAME, matrices + update.slot *
                                                                                  sizeof(detail::PageFrame));
-                    detail::splitShaders(update.draws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
+                    detail::splitShaders(casting, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto ids, int shader) {
                         drawWith(maps, ids, shader < 0 ? states.caster : states.hosts[size_t(shader)].caster);
                     });
-                }
+                };
+                for (const auto& update : packet.changes)
+                    if (update.clears())
+                        render(update, update.draws, true);
+                copyPages(list, packet.changes);
+                for (const auto& update : packet.changes)
+                    if (!update.movers.empty())
+                        render(update, update.movers, false);
                 transition(list, *shadowDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, READ);
                 list.SetGraphicsRootConstantBufferView(FRAME, base);
                 if (offscreen)

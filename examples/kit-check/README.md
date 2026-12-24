@@ -267,7 +267,7 @@ The check passes when all of these hold with the sun map, with shadow pages and 
 
 ## Moving surfaces
 
-[wave.slang](wave.slang) moves a strip with a travelling sine through `materialVertex`. [vertex.hpp](vertex.hpp) draws it in four modes: the sun map, shadow pages, 4 samples, and a GPU-skinned bar. [vertex.mjs](vertex.mjs) compares every frame with the analytic shape that kit-check writes to `vertex.jsonl`. These must hold on both backends.
+[wave.slang](wave.slang) moves a strip with a travelling sine through `materialVertex`. [vertex.hpp](vertex.hpp) draws it in five modes: the sun map, shadow pages, 4 samples, a GPU-skinned bar, and shadow pages with `Quality::movingShadows`. [vertex.mjs](vertex.mjs) compares every frame with the analytic shape that kit-check writes to `vertex.jsonl`. These must hold on both backends.
 
 - The silhouette lies within 1 pixel of the curve, also in a display target and the layer view. The unmoved strip fails the same test.
 - The shadow edges on the ground lie within 2 texels of the moved strip's shadow. With shadow pages a texel is the finest page's. The unmoved strip's shadow fails.
@@ -277,6 +277,7 @@ The check passes when all of these hold with the sun map, with shadow pages and 
 - After 60 temporal frames at a constant speed, the image differs from a single-sample frame at the same time by at most 2 codes away from edges. The velocity view is nonzero on the strip and zero on the ground.
 - In a front view the velocity on the strip matches the analytic vertical speed within 0.25 px, and the horizontal velocity is zero. After 60 jittered temporal frames in front of a wall, pixels more than 1.5 px outside the analytic strip, edges included, match the wall within 2 codes. The sky keeps no history, so the wall is needed.
 - The vertex function moves the skinned bar after its pose.
+- A plate that slides past a wall ends with the same picture as one drawn there at once, to the byte. With `Quality::movingShadows` its pages take the plate alone, and the wall and the ground stay.
 - The debug box of an under-declared reach lies at that reach, within 3 pixels, and the crests leave it.
 
 The frames from before the moving shader existed must stay byte-identical. Compare them with a build of the previous commit.

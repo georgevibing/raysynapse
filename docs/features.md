@@ -28,6 +28,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 |---|---|---|---|---|---|
 | [Light with physical materials](meshes.md) | Yes | Yes | All | `Quality::photometric`, `Quality::environment`, `Effects::environmentScale` | Supply the environment for the life of the Pipeline. Its maps cost texture memory. |
 | [Draw a sun shadow](sun-shadows.md) | Yes | Yes | All | `Quality::shadowResolution`, `Effects::center`, `Effects::extent`, `Effects::bias`, `Effects::penumbra`, `Effects::shadows` | A 512² depth map takes 1 MiB. A single map follows the player and has finite reach. |
+| [Keep the shadows of a place while bodies move](sun-shadows.md#let-bodies-move-without-drawing-the-place-again) | Yes | Yes | Opt-in | `Quality::movingShadows` | Pages of the sun and of lamps keep the depth of what stands still. As much memory again as the pages, up to 64 MiB. DrawStyle::moves marks what moves without a skeleton. Read shadowStats().kept. |
 | [Fit distant shadows](sun-shadows.md) | Yes | Yes | Medium, High | `Quality::sunCascades`, `Quality::sunDistance`, `Quality::pageSize`, `Quality::shadowPages`, `Pipeline::setSunCascades`, `Pipeline::setShadowPages` | The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak. |
 | [Adapt to the room](exposure.md) | Yes | Yes | Medium, High | `Effects::exposure` | Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation. |
 | [Send highlights to the display](hdr-display.md) | Yes | Yes | All if available | `Quality::outputPass`, `Pipeline::setOutput` | One output pass. SDR on unsupported displays. Check actual headroom on the panel. |
@@ -100,6 +101,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::reversedDepth` | Perspective depth | — |
 | `Quality::shadowPages` | Select pages explicitly or fit sun cascades | `Quality::differentialMotion`, `Quality::jointFiltering` |
 | `Quality::pageSize` | Pixels per page | — |
+| `Quality::movingShadows` | Keep still depth apart in shadow pages | — |
 | `Quality::environment` | Borrow a validated baked atlas | — |
 | `Quality::sky` | Requires `Quality::environment` and `Quality::photometric`. Bake the light from the same picture. Use a photometric raster camera | `Quality::atmosphere`, `Quality::tracing`, `Quality::alternateRaster` |
 | `Quality::atmosphere` | Use a perspective camera in the shell | `Quality::resolve`, `Quality::field`, `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Quality::fogTile`, `Quality::sky`, `Quality::screenReflections`, `Quality::differentialMotion`, `Quality::jointFiltering`, `Quality::pageFilter`, `Quality::shaders`, `Effects::recenter`, `Quality::lobes` |

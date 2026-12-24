@@ -33,15 +33,16 @@ constexpr float high = 40;
 constexpr float farDrop = high - 2;
 
 // Modes and frames in draw order. Names become file names.
-constexpr std::array modes{"sun", "pages", "msaa", "skin"};
+constexpr std::array modes{"sun", "pages", "msaa", "skin", "kept"}; // kept: pages with Quality::movingShadows.
 constexpr std::array frames{"front", "rest", "top", "top-rest", "drawn", "culled", "shadow", "unshadowed",
                             "noplate", "temporal", "velocity", "single", "feed", "layers", "lines",
                             "drawn-small", "drawn-large", "drawn-skew", "shadow-large", "cache", "velocity-front",
                             "trail", "far-shadow", "far-unshadowed", "far-noplate", "trail-guard",
-                            "trail-recenter"};
+                            "trail-recenter", "slide", "slide-fresh"};
 enum Frame { front, rest, top, topRest, drawn, culled, shadow, unshadowed, noplate, temporal, velocity, single,
              feed, layers, lines, drawnSmall, drawnLarge, drawnSkew, shadowLarge, cache, velocityFront, trail,
-             farShadow, farUnshadowed, farNoplate, trailGuard, trailRecenter };
+             farShadow, farUnshadowed, farNoplate, trailGuard, trailRecenter,
+             slide, slideFresh };
 // Node scales of the lifted plate copies and of the large dropped plate. The mesh is scaled
 // inversely, so every copy has the same world size and the same world move.
 constexpr std::array plateScales{glm::vec3(.1f), glm::vec3(10), glm::vec3(.5f, 2, 1)};
@@ -70,8 +71,17 @@ inline render::Perspective sideCamera() {
     return {eye, glm::normalize(glm::vec3(0, .6f, 0) - eye), .8f, float(width) / height, .1f, 40};
 }
 
+// One draw that the host moves by its node.
+struct Moving : render::ScenePolicy {
+    unsigned moving;
+    explicit Moving(unsigned moving) : moving(moving) {}
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const { style.moves = id == moving; }
+};
+
 struct Check {
     int mode;
+    bool paged = mode == 1 || mode == 4;
+    render::shadows::Options pageOptions;
     render::Scene scene;
     unsigned ground = 0, wave = 0, plateA = 0, plateB = 0, bar = 0, plateC = 0, far = 0, plateD = 0, wall = 0;
     std::array<unsigned, 3> scaled{}; // plateA at plateScales.
@@ -149,17 +159,17 @@ struct Check {
             plateD = unsigned(b.mesh(b.geometry(render::box(1, .1f, 1)), green, at({26, high, 0})).index());
             scene = b.finish();
         }
-        gpu::Quality quality{.photometric = true, .shadowPages = mode == 1 ? 24u : 0u};
+        gpu::Quality quality{.photometric = true, .shadowPages = paged ? 24u : 0u};
+        quality.movingShadows = mode == 4;
         quality.sceneSamples = mode == 2 ? 4 : 1;
         quality.layerInspection = mode != 3;
         quality.shaders = {"wave"};
         quality.skinning = skinning ? &*skinning : nullptr;
         pipeline = std::make_unique<gpu::Pipeline>(scene, base, quality);
-        if (mode == 1) {
-            render::shadows::Options options;
-            options.directional = true;
-            options.bias = .01f;
-            pipeline->setShadowPages(options);
+        if (paged) {
+            pageOptions.directional = true;
+            pageOptions.bias = .01f;
+            pipeline->setShadowPages(pageOptions);
         }
     }
 
@@ -201,7 +211,7 @@ struct Check {
         log << "{\"mode\":\"" << modes[std::size_t(mode)] << "\",\"frame\":\"" << frame << "\",\"time\":" << time
             << ",\"amplitude\":" << amplitude << ",\"wavenumber\":" << wavenumber << ",\"speed\":" << speed
             << ",\"phase\":" << wavePhase << ",\"extent\":" << effects().extent << ",\"resolution\":1024"
-            << ",\"pages\":" << (mode == 1 ? "true" : "false") << ",\"ortho\":" << camera.orthoHeight << ",\"eye\":";
+            << ",\"pages\":" << (paged ? "true" : "false") << ",\"ortho\":" << camera.orthoHeight << ",\"eye\":";
         vec(camera.eye);
         log << ",\"toSun\":";
         vec(toSun);
@@ -314,6 +324,31 @@ struct Check {
                 view.time = start + float(i) / 60;
                 pipeline->draw(view, light, fx);
             }
+            record(frames[frame], view.camera, view.time, light.direction);
+            return;
+        }
+        case slide: // A plate slides past a wall. Its pages must end as when they are drawn new.
+        case slideFresh: {
+            show({ground, wall, plateA});
+            auto& m = material(plateA);
+            m.shader = -1;
+            m.displacement = 0;
+            view.camera = sideCamera();
+            const Moving policy(plateA);
+            pageOptions.cache = frame == slide; // Without the cache every page is drawn new.
+            if (paged)
+                pipeline->setShadowPages(pageOptions);
+            for (unsigned i = frame == slide ? 0 : 5; i <= 5; ++i) {
+                scene.nodes[scene.draws[plateA].node].local = at({1.5f - .4f * float(i), 1.2f, 0});
+                scene.updateWorld();
+                pipeline->draw(view, light, fx, policy);
+            }
+            const auto stats = pipeline->shadowStats();
+            extra = ",\"updates\":" + std::to_string(stats.updates) + ",\"kept\":" + std::to_string(stats.kept) +
+                    ",\"draws\":" + std::to_string(stats.draws);
+            pageOptions.cache = true;
+            if (paged)
+                pipeline->setShadowPages(pageOptions);
             record(frames[frame], view.camera, view.time, light.direction);
             return;
         }

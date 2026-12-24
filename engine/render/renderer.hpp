@@ -43,6 +43,11 @@ struct DrawStyle {
     // needs them, such as rough ground with a host shader, costs less without. It keeps the light of
     // its surroundings, hides what is behind it and still shows in the reflections of others.
     bool reflects = true;
+    // This draw moves, turns or changes its shape while the rest of the place stands still. With
+    // Quality::movingShadows its shadow is drawn again without the place around it. Skinned draws and
+    // those whose shader moves their vertices count as moving without it. Leave it set while the draw
+    // rests: each change of it draws the shadows around it again in full.
+    bool moves = false;
     // Effective blend. Starts as Material::blend. Setting it routes an opaque
     // material through the transparent queue. A derived packet's classify
     // receives the original material plus this style, so it must read

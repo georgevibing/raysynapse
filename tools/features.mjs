@@ -12,6 +12,7 @@ const rows = [
   // Linked task, guide, startup or opt-in, controls, limit and indicative cost.
   ['Light with physical materials','meshes','All','Q.photometric Q.environment E.environmentScale','Supply the environment for the life of the Pipeline. Its maps cost texture memory.'],
   ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
+  ['Keep the shadows of a place while bodies move','sun-shadows#let-bodies-move-without-drawing-the-place-again','Opt-in','Q.movingShadows','Pages of the sun and of lamps keep the depth of what stands still. As much memory again as the pages, up to 64 MiB. DrawStyle::moves marks what moves without a skeleton. Read shadowStats().kept.'],
   ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],

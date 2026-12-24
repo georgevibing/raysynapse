@@ -2,6 +2,56 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Keep the shadows of a place while bodies move
+
+24 December 2026 · `Quality::movingShadows`, off by default · Chromium WebGPU and D3D12 on an RTX 4090 at 1920 × 1080 on High
+
+**Outcome.** A character that moves no longer pays for the place it stands in. In a large scene with 30 moving characters a frame on D3D12 takes 13.9 ms instead of 15.6, and 95 of 100 frames take at most 16.0 ms. The shadow pages take 1.6 ms in the browser instead of 3.8. The picture is the same.
+
+**Cause.** A shadow page is kept until something in it changes. A body that moves changes it in every frame, and then the page was cleared and drawn again with the houses, the ground and everything else in it.
+
+**What changed.** [What stands still](engineering/how-it-works.md#what-stands-still) has the steps.
+
+- A page keeps the depth of what stands still in a second layer. The page is copied from there and takes the moving triangles alone.
+- `DrawStyle::moves` marks what moves. Skinned draws and surfaces that their shader moves count by themselves.
+- An animated draw is left out of the page of a lamp that it cannot reach. Before it went into every page of every lamp.
+
+**The cost does not follow the place.** The test scene with four sun cascades, a camera at rest and 30 moving bodies, time of the shadow pages on the card on D3D12:
+
+| Triangles in the scene | Off | On |
+|---:|---:|---:|
+| 0.6 million | 0.10 ms | 0.08 ms |
+| 2.2 million | 0.20 ms | 0.08 ms |
+| 8.9 million | 0.66 ms | 0.08 ms |
+
+**Cost.** On and off took turns. Other programs used the card a little, so runs with much foreign load were repeated.
+
+| Scene, median / 95% | Off | On |
+|---|---:|---:|
+| Large scene, 30 characters move, D3D12, frame | 15.2 to 16.0 / 16.8 to 17.7 ms | 13.9 to 14.0 / 15.7 to 16.0 ms |
+| The same, WebGPU, passes on the card, median | 18.6 to 20.5 ms | 16.2 to 18.1 ms |
+| The same, WebGPU, shadow pages alone | 3.8 to 3.9 ms | 1.5 to 1.7 ms |
+| Large scene, camera at rest, WebGPU, passes on the card | 18.4 / 25.4 ms | 13.7 / 15.3 ms |
+| The same, WebGPU, shadow pages alone | 3.6 ms | 0.5 ms |
+| Test scene with three shadowed lamps, WebGPU, shadow pages alone | 0.35 ms | 0.05 ms |
+
+The WebGPU rows count the passes. The copies lie between them and are not in these numbers. The frames on D3D12 hold everything. In the browser the slowest frames varied too much with the other programs to compare them. With 30 characters the camera follows the player, so the pages of the sun are still drawn in full and only those of the lamps are kept. Of about 27,000 draws into pages 11,000 are left there, and 5,500 once the camera rests.
+
+The setting takes as much memory again as the pages: 53 pages of 512 texels need 53 MiB more. District with three cascades gained nothing that could be measured, because its houses are boxes. It stays off there.
+
+**Pictures.** Everything below is the same to the bit with the setting on and off, unless it says otherwise.
+
+- Seven settings of the test scene on both backends: sun alone, lamps, pages split in four, four samples with cut-outs, glass and clear coat, own shaders, a camera that walks and one that rests. Two more change the page size while the game runs.
+- 150 frames of District on D3D12, with a crowd posed on the GPU and a second view. In Chromium its frames differ by as much as two runs of the old version do.
+- The large scene at rest. With 30 moving characters up to 2,300 pixels differ on the bodies. Two runs with the setting off differ by 1,800 there.
+
+`kit-check` has a new mode, `kept`, that compares moved shadows with their exact shape and a plate that slid past a wall with one drawn there at once. It passes on both backends. `engine-shadow-pages-tests` compares 60,160 pages with new ones over random movement.
+
+With the setting off, 23 settings of the test scene, 150 frames of the starter and 3,309 pictures of `kit-check` are the same to the bit as before the change on D3D12. The starter in Chromium differs by at most one step.
+
+**Found beside it.** In the `sun` and `pages` modes of `kit-check` the moving strip leaves a trail of 3 codes where the limit is 2. It came with [the smoother outlines](#smooth-the-outlines-at-low), and the shader before that leaves none. This change does not touch it.
+
+**Not checked.** Apple and AMD GPUs.
 ## A face and a car on a MacBook Air
 
 24 December 2026 · Shading P4.2, stage 5 · [Salt Flats](../examples/worlds/flats.md) on the live site · MacBook Air M5, 32 GB, macOS 26.6, mains power, 60 Hz, Chrome for Testing 161 · the fix on D3D12 and Chromium WebGPU, RTX 4090

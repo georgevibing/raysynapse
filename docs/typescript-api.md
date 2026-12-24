@@ -677,6 +677,13 @@ export interface Quality {
     /** @defaultValue 256 */
     pageSize: number;
     /**
+     * Keep the depth of what stands still apart in every shadow page, so that a character that moves
+     * in it costs its own triangles and not those of the place. Takes as much memory again as the
+     * pages, at most 64 MiB, and nothing without shadow pages.
+     * @defaultValue false
+     */
+    movingShadows: boolean;
+    /**
      * Four explicit alpha tests per pixel in the 4x photometric scene pass.
      * @defaultValue false
      */
@@ -1663,6 +1670,11 @@ export interface ShadowStats {
      * @defaultValue 0
      */
     readonly skipped: number;
+    /**
+     * Redrawn pages that kept the depth of what stands still. See `Quality.movingShadows`.
+     * @defaultValue 0
+     */
+    readonly kept: number;
 }
 export interface BodyShadeStats {
     /** @defaultValue 0 */
