@@ -46,8 +46,9 @@ export async function play(id, signal, failed) {
     heliopause: [8.6, "Gate"],
     choir: [9.7, "Orrery"],
     meridian: [8.35, "Breach"],
-    flats: [5.4, "Paint"]
-  }[id];
+    flats: [5.4, "Paint"],
+    film: [2.9, "Focus"]
+  }[addressOptions().variant === "film" ? "film" : id];
   const cue = $("#moment");
   cue.style.setProperty("--cue", 100*stamp/18+"%");
   cue.querySelector("span").textContent = eventName + " · " + stamp + " s";

@@ -189,13 +189,24 @@ test("each world is one download within its budget and brings its player", async
   assert.doesNotMatch(readFileSync(output+"worlds/licenses/NOTICES.txt","utf8"),/was not found/);
 });
 
-test("a scene that the front page does not show opens by its address", () => {
+test("a scene that the first screen does not show opens by its address, and its film from the row of frames", () => {
   const home = readFileSync(output+"home.mjs","utf8"), play = readFileSync(output+"play.mjs","utf8");
   for (const [id,name] of guests) {
     assert.ok(home.includes(`${id}: "${name}"`),id);
     assert.match(play,new RegExp(`^    ${id}: \\[`,"m"),id+" has a moment on the timeline");
-    assert.ok(!readFileSync(output+"index.html","utf8").includes(name),name);
+    const page = readFileSync(output+"index.html","utf8");
+    assert.ok(!page.slice(0,page.indexOf('<section class="play"')).includes(name),name);
   }
+});
+
+test("the film of Salt Flats plays from its picture, live", () => {
+  const page = readFileSync(output+"index.html","utf8");
+  assert.match(page,/<a href="\?world=flats&amp;variant=film"[^>]*><img src="media\/flats-film\.webp"/);
+  assert.ok(statSync(output+"media/flats-film.webp").size < 400*1024);
+  assert.match(readFileSync("examples/worlds/flats/scene.hpp","utf8"),/name == "film"/);
+  assert.match(readFileSync(output+"play.mjs","utf8"),/^    film: \[/m);
+  // Closing the film leaves nothing of it in the address, or the next world would ask for it.
+  assert.match(readFileSync(output+"home.mjs","utf8"),/searchParams\.delete\("variant"\)/);
 });
 
 test("each motion preview is optional and fits its transfer budget", () => {
