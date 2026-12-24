@@ -19,6 +19,8 @@ inline constexpr unsigned BLOCK = 128;  // Samples mixed at once, 2.7 ms.
 // Speakers of a mix: 2 for stereo, 6 for 5.1 or 8 for 7.1. In this order: front left, front right, centre, low
 // effects, back left, back right, side left, side right. Nothing is placed in the low effects.
 inline constexpr unsigned SPEAKERS = 8;
+inline constexpr unsigned DUCKS = 16, MIXES = 16; // Rules of one group under another, and saved mixes.
+inline constexpr float WIDE = 14.5507468f;         // Octaves above 1 Hz: 24 kHz, so nothing is cut.
 inline constexpr unsigned speakerCount(unsigned channels) { return channels >= 8 ? 8 : channels >= 6 ? 6 : 2; }
 
 struct Limits {
@@ -30,7 +32,7 @@ struct Limits {
 
 // Commands are plain words, so that a browser can send a frame's worth as one buffer. Each starts with
 // a word that holds the operation and the number of words that follow.
-enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place };
+enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place, treble, tone, level, duck, part, blend, measure };
 
 struct Beat { // The game is alive. Without one for a second the mix fades out and stands still.
     std::uint32_t patient = 0; // Not zero: keep playing without beats.
@@ -41,6 +43,7 @@ struct Reset { // Every voice is gone, without an event. Samples stay. The game 
 struct Attach { // Samples are ready. They stay where they are until the Dropped event.
     std::uint32_t sound = 0, version = 0, frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
     std::uint32_t address[2]{}; // Of interleaved 16-bit samples. Low word first.
+    float loudness = -70, peak = 0;
 };
 struct Drop {
     std::uint32_t sound = 0, version = 0;
@@ -50,12 +53,13 @@ struct Start {
     std::uint32_t loop = 0, held = 0;
     float volume = 1, pitch = 1, pan = 0;
     float fade = 0, delay = 0, from = 0; // Seconds.
+    float treble = WIDE; // Octaves above 1 Hz. Higher tones are cut.
 };
 struct Stop {
     std::uint32_t voice = 0, version = 0;
     float fade = 0;
 };
-struct Glide { // Volume and pitch of a voice.
+struct Glide { // Volume, pitch or treble of a voice.
     std::uint32_t voice = 0, version = 0;
     float value = 1, seconds = 0;
 };
@@ -68,6 +72,29 @@ struct Group {
 };
 struct HoldGroup {
     std::uint32_t group = 0, on = 0;
+};
+struct Tone {
+    std::uint32_t group = 0;
+    float treble = WIDE, seconds = 0;
+};
+struct Level { // Sounds that start in this group are turned to this loudness.
+    std::uint32_t group = 0;
+    float loudness = 0; // LUFS. 0: as recorded.
+};
+struct Duck { // Turns `group` down while `under` is heard.
+    std::uint32_t duck = 0, group = 0, under = 0;
+    float volume = 1, above = 0, attack = 0, hold = 0, release = 0; // 1 ends it.
+};
+struct Part { // What a saved mix does to a group.
+    std::uint32_t mix = 0, group = 0;
+    float volume = 1, treble = WIDE;
+};
+struct Blend {
+    std::uint32_t mix = 0;
+    float amount = 0, seconds = 0;
+};
+struct Measure { // Forget the loudness so far.
+    std::uint32_t reserved = 0;
 };
 
 struct Ears {
@@ -110,6 +137,8 @@ struct Snapshot {
     float reduction = 1;                  // Smallest gain of the limiter since the last snapshot.
     std::uint32_t resting = 0;            // The game stopped calling, so the mix stands still.
     std::uint32_t faults = 0;             // Blocks that were not finite and were left out.
+    float loudness = -70, recent = -70;   // LUFS of everything since the start or Op::measure, and of the last 3 s.
+    float duck = 1;                       // Smallest gain of a duck now.
 };
 
 // One writer and one reader, no lock. Holds N - 1 items.
@@ -167,6 +196,27 @@ class Limiter {
     double sum = AHEAD;
 };
 
+// Loudness of a mix as ITU-R BS.1770-5 measures it: a filter that hears as a head does, blocks of 0.4 s every
+// 0.1 s, a gate at -70 LUFS and one 10 LU below the average.
+class Meter {
+  public:
+    Meter() : blocks(1000) {}
+    void add(const float* samples, unsigned channels); // Runs of BLOCK samples, in the order of the speakers.
+    void reset();
+    float whole = -70, recent = -70; // LUFS since the reset and of the last 3 s.
+
+  private:
+    struct Blocks { // Of 0.4 s that are equally loud, to 0.1 LU.
+        double energy = 0;
+        std::uint32_t count = 0;
+    };
+    std::array<std::array<double, 4>, SPEAKERS> memory{};
+    std::array<double, 30> steps{}; // Of 0.1 s.
+    std::vector<Blocks> blocks;
+    double sum = 0;
+    std::uint32_t filled = 0, at = 0, count = 0;
+};
+
 class Core {
   public:
     explicit Core(const Limits& limits = {});
@@ -193,6 +243,7 @@ class Core {
         const std::int16_t* data = nullptr;
         std::uint32_t version = 0, frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
         std::uint32_t users = 0;
+        float loudness = -70, peak = 0;
         bool leaving = false;
     };
     // How loud a channel of a file is in each speaker. For headphones the 16 are filters, eight for each ear,
@@ -206,8 +257,8 @@ class Core {
         std::uint32_t version = 0, sound = 0, soundVersion = 0, group = 0;
         std::uint64_t at = 0; // Position in frames, 32.32 fixed point.
         std::uint32_t delay = 0, waited = 0;
-        Ramp volume, pitch, fade, gate;
-        float pan = 0;
+        Ramp volume, pitch, fade, gate, treble{WIDE, WIDE};
+        float pan = 0, trim = 1; // trim: to the loudness its group asks for.
         std::array<float, 9> spot{}, spotTo{}; // Of Place: way, volume, treble and pitch.
         std::uint32_t spotLeft = 0;            // Samples until it is there.
         std::array<Aim, 2> aims;               // Of each channel, at the end of the last block.
@@ -219,13 +270,25 @@ class Core {
     };
     struct Bus {
         std::uint32_t parent = 0;
-        Ramp volume;
+        Ramp volume, treble{WIDE, WIDE};
+        float level = 0; // LUFS.
         bool held = false;
-        float total = 1; // With everything above it, at the end of this block.
-        bool still = false;
+        // With everything above it, at the end of this block.
+        float total = 1, cut = WIDE;
+        bool still = false, watched = false;
+        float duck = 1, energy = 0; // energy: what its voices played in the last block.
+    };
+    struct Ducker {
+        Duck rule{.above = 1e9f}; // Nothing is that loud.
+        float down = 0; // From 0 to 1.
+        std::uint32_t wait = 0;
+    };
+    struct Share {
+        float volume = 1, treble = WIDE;
     };
 
     void apply(Op op, const std::uint32_t* words, std::uint32_t count);
+    void balance(); // Volumes and tones of all groups for this block.
     void finish(Voice& voice, std::uint32_t index, What what);
     void drop(std::uint32_t sound);
     void read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate);
@@ -240,6 +303,9 @@ class Core {
     std::vector<Voice> voices;
     std::vector<Samples> sounds;
     std::vector<Bus> buses;
+    std::array<Ducker, DUCKS> ducks{};
+    std::array<Ramp, MIXES> blends;
+    std::vector<Share> shares; // Of each saved mix, for each group.
     std::vector<float> kernels; // Resampling filters.
     std::vector<Event> pending;
     std::uint32_t pendingCount = 0;
@@ -251,6 +317,7 @@ class Core {
     std::vector<std::array<float, 64 + BLOCK>> head;      // What each filter hears, after its past.
     unsigned ringing = 0;                                 // Blocks until the filters are silent.
     Limiter limiter;
+    Meter meter;
     Ramp breath; // Falls to zero when the game stops calling.
     std::uint64_t clock = 0;
     std::uint32_t silence = 0; // Samples since the last beat.

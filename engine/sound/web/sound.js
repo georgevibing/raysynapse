@@ -32,7 +32,7 @@ if (typeof registerProcessor === 'function') {
       port.onmessage = ({ data }) => {
         if (data.frames) into = this.mixer.reserve(data.bytes)
         if (into && data.piece) new Uint8Array(this.mixer.memory.buffer, into + data.at, data.piece.byteLength).set(new Uint8Array(data.piece))
-        if (into && data.last) this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd)
+        if (into && data.last) this.mixer.attach(data.sound, data.version, into, data.last.frames, data.last.channels, data.last.loopStart, data.last.loopEnd, data.last.loudness, data.last.peak)
         port.postMessage(into !== 0)
       }
     }

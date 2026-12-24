@@ -58,10 +58,10 @@ EXPORT("reserve") void* reserve(std::uint32_t bytes) {
     return std::malloc(bytes);
 }
 EXPORT("attach") void attach(std::uint32_t sound, std::uint32_t version, void* samples, std::uint32_t frames, std::uint32_t channels,
-                             std::uint32_t loopStart, std::uint32_t loopEnd) {
+                             std::uint32_t loopStart, std::uint32_t loopEnd, float loudness, float peak) {
     std::free(std::exchange(mix->samples[sound], samples)); // Empty, unless the game said nothing about the last one.
     std::vector<std::uint32_t> command;
-    core::put(command, core::Op::attach, core::Attach{sound, version, frames, channels, loopStart, loopEnd, {std::uint32_t(std::uintptr_t(samples)), 0}});
+    core::put(command, core::Op::attach, core::Attach{sound, version, frames, channels, loopStart, loopEnd, {std::uint32_t(std::uintptr_t(samples)), 0}, loudness, peak});
     mix->core.take(command);
 }
 EXPORT("pull") float* pull(std::uint32_t frames) {

@@ -121,7 +121,7 @@ class Device final : public Backend {
                 const auto address = std::uint64_t(reinterpret_cast<std::uintptr_t>(kept.samples.data()));
                 core::put(attach, core::Op::attach,
                           core::Attach{l.sound, l.version, kept.frames, kept.channels, kept.loopStart, kept.loopEnd,
-                                       {std::uint32_t(address), std::uint32_t(address >> 32)}});
+                                       {std::uint32_t(address), std::uint32_t(address >> 32)}, kept.loudness, kept.peak});
             }
             loaded.push_back(std::move(l));
         }
