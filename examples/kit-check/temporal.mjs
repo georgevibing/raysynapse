@@ -194,6 +194,22 @@ export function slideMetrics(image, ref, i) {
   return { sum, n, behind };
 }
 
+// Where the reference is even for four pixels around, how far is the picture from it?
+export const PARTS = 12, PARTED = [15, 17, 19];
+export function leftBehind(image, ref) {
+  let most = 0, count = 0;
+  for (let y = 4; y < H - 4; ++y)
+    for (let x = 4; x < W - 4; ++x) {
+      const error = Math.abs(image[y * W + x] - ref[y * W + x]);
+      if (error <= 2) continue;
+      let flat = true;
+      for (let k = 0; k < 81 && flat; ++k)
+        flat = Math.abs(ref[(y + (k / 9 | 0) - 4) * W + x + k % 9 - 4] - ref[y * W + x]) <= 1;
+      if (flat) { most = Math.max(most, error); ++count; }
+    }
+  return { most, count };
+}
+
 export function checkTemporal(dir, { strict = true } = {}) {
   const { steps } = JSON.parse(readFileSync(join(dir, 'temporal.json'), 'utf8'));
   const results = [], failures = [], table = {};
@@ -292,6 +308,25 @@ export function checkTemporal(dir, { strict = true } = {}) {
     const limit = step.samples === 1 && ['supersampled', 'reference'].includes(step.technique) && OUTLINE[step.event][step.mode];
     if (limit && t.ratio > limit) fail(`${step.name}: outline error ${t.ratio.toFixed(3)} of single sampling, above ${limit}`);
     if (limit && behind > 2) fail(`${step.name}: ${behind.toFixed(0)} codes left near a moving outline`);
+  }
+  // Thin wires and the wall behind them part after a rest. Nothing of the wires stays on the wall once the
+  // camera has set off. Where the wires set off themselves, the lock on thin detail outlives them by up to
+  // eight frames. That limit is not met. The control holds the last picture at rest against the same references.
+  const parted = new Map();
+  for (const step of steps.filter(s => ['start', 'leave'].includes(s.event))) {
+    const rest = red(png(dir, `${step.name}-${PARTS - 1}`));
+    let left = 0, pixels = 0, control = 255;
+    for (const at of PARTED) {
+      const key = `reference-${step.event}-${at}-0`;
+      if (!parted.has(key)) parted.set(key, referenceAt(png(dir, key), 16, MARGIN / 2));
+      const m = leftBehind(red(png(dir, `${step.name}-${at}`)), parted.get(key));
+      left = Math.max(left, m.most); pixels += m.count;
+      control = Math.min(control, leftBehind(rest, parted.get(key)).most);
+    }
+    table[step.name] = { left, pixels, control };
+    results.push(`${step.name}: ${left.toFixed(0)} codes left behind, ${pixels} pixels over two; ${control.toFixed(0)} if the wires stayed`);
+    assert(control > 10, `${step.name}: the control shows no wires`);
+    if (left > 2) (step.event === 'start' ? fail : gate)(`${step.name}: ${left.toFixed(0)} codes of the wires stay behind, more than 2`);
   }
   // Events: lines through the occluder, the turning sun, exposure, resize and cut.
   const light = new Map([10, 20, 30, 39].map((at) => [at, referenceAt(png(dir, `reference-light-${at}-0`), 16, shiftOf('light', at))]));

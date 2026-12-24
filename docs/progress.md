@@ -2,6 +2,44 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## A face and a car on a MacBook Air
+
+24 December 2026 · Shading P4.2, stage 5 · [Salt Flats](../examples/worlds/flats.md) on the live site · MacBook Air M5, 32 GB, macOS 26.6, mains power, 60 Hz, Chrome for Testing 161 · the fix on D3D12 and Chromium WebGPU, RTX 4090
+
+**Outcome.** A close-up of skin, hair, eyes, cloth and a car holds 60 frames a second at Medium on a MacBook Air. The run also showed a fault of the picture that every game had: thin hair left dark specks in the sky for a moment. They are gone.
+
+| Level | Picture | Frames a second | Median, worst hundredth, longest | Late frames |
+|---|---|---:|---:|---:|
+| Medium, two laps | 1901 × 1080 | 60.0 | 16.7, 17.7, 18 ms | 0 |
+| Low | | 60.0 | | 0 |
+
+The display stops at 60 Hz, so this does not say how much time is left. A long session was not timed.
+
+**The fault.** About ten dark dots of one to three pixels stood in the open sky, 120 pixels beside the hair. The renderer keeps the colour of a line thinner than a pixel for up to eight frames after it was last seen, because the next samples often miss it. That lock followed the motion of what is behind the line. While nothing moves, both agree. When the camera set off, the lock went with the sky and took the colour of the hair along. The renderer of 23 December had the same dots.
+
+**The fix.** The lock now remembers how far away the line was. It ends as soon as a still point there and a still point behind it part on the screen by a quarter of a pixel. [How it works](engineering/how-it-works.md#reconstruct-the-camera).
+
+| Twelve frames after the camera sets off, Direct3D 12 | Pixels in dark dots |
+|---|---:|
+| Before | 457 |
+| Now | 134 |
+| Without any lock, the control | 134 |
+
+The 134 are single hairs that stand out from the head.
+
+**The check.** `kit-check --temporal` has two new runs with five wires, 0.35 to 1.5 pixels wide, halfway to a wall. In `start` the camera sets off after a rest and in `leave` the wires do. The number is the largest error in steps of 255 where the reference is even, three to seven frames later.
+
+| Run at native, 67% and 50% | Before | Now | If the wires stayed |
+|---|---:|---:|---:|
+| `start` | 37, 42, 38 | 0, 0, 0 | 95, 91, 79 |
+| `leave` | 40, 35, 29 | 40, 35, 29 | 91, 69, 63 |
+
+Every older number of `--temporal` is the same as before the fix.
+
+**Still open.** A thin object that sets off by itself, before a still camera, leaves a faint copy for up to eight frames. The motion of the pixel says nothing about it. One rule that ended the lock sooner where a line had been seen often cleared `leave` too. It cost far more than it gave: the contrast of thin detail in a pan fell from 89.1 to 70.4% and lost tile-frames rose from 629 to 5,635. It was dropped and the case is [parked](roadmap.md#parked-issues).
+
+**One odd step.** In one of five full runs a single step showed much weaker thin detail at 50%: contrast 45.9% against 68.6%. The step passes alone, 80 times out of 80, and with the old shader too. It most likely drew on the integrated Radeon of the test computer, whose driver wrote its shader cache in the seven seconds before that step. Four checks were using the RTX 4090 at once. If a card refuses a new device, the player takes the next one, and it did so without a word. It now prints the refusal with its code, and `--temporal` stops if the card changes during a run. The refusal itself has not been seen again. Weaker thin detail on that chip is [parked](roadmap.md#parked-issues) too.
+
 ## Load only the shaders that a page draws with
 
 24 December 2026 · adoption P0.1 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU and Playwright WebKit · no Windows run yet
@@ -139,7 +177,7 @@ The first version looked for the front surface at every pixel. Now only outlines
 
 **The owner's look.** On 24 December 2026 the owner approved the look, with the glints on the forehead as they are.
 
-**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium. For it, [Salt Flats at Medium](https://raysynapse.com/?world=flats&quality=medium) draws at most 1920 × 1080 like the starter, with a car beside the character. It is the harder test. If it misses 60 frames a second, time the character alone in the starter.
+**The laptop.** [Salt Flats at Medium](#a-face-and-a-car-on-a-macbook-air) holds 60 frames a second on a MacBook Air. It draws a car beside the character, so it is harder than [the row asks](engineering/character-shading.md#done-means).
 
 ## Light the outline of hair from outside
 

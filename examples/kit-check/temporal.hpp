@@ -65,10 +65,14 @@ constexpr auto scaleFor(Mode m) {
 //  slide: a turned card moves past the wall while the lens pans, so its outline and the wall
 //  behind move apart by about a pixel a frame, as a person or a post does on a walk.
 //  skyline, mirror: the same card before open sky, and before a wall that mirrors the sky.
-enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail, slide, skyline, mirror };
+//  start: thin wires halfway to a wall, seen in perspective. The camera hardly moves for 12 frames and then
+//  passes them at 4 pixels a frame on the wall and 8 on the wires. leave: the wires go and the camera stays.
+enum Event { pans, occluder, light, exposure, automatic, resize, cut, walk, cold, reference, still, trail, slide, skyline, mirror,
+             start, leave };
+constexpr bool parts(Event e) { return e == start || e == leave; }
 constexpr bool slides(Event e) { return e == slide || e == skyline || e == mirror; }
 constexpr std::array eventNames{"pan", "occluder", "light", "exposure", "automatic", "resize", "cut", "walk", "cold",
-                                "reference", "still", "trail", "slide", "skyline", "mirror"};
+                                "reference", "still", "trail", "slide", "skyline", "mirror", "start", "leave"};
 // window: Pipeline::draw. target: Pipeline::renderTo target 0, shown by the HUD.
 // targets: the same, while target 1 draws the pan backwards with its own history.
 enum Route { window, target, targets };
@@ -88,6 +92,10 @@ struct Step {
 constexpr int eventFrame = 20; // When exposure, automatic, resize and cut happen.
 constexpr int eventFrames = 40;
 constexpr std::array slideFrames{9, 14, 20, 27, 33, 39}; // Compared with a 16 x 16 reference.
+constexpr int partFrame = 12, partFrames = 20; // When start and leave set off.
+constexpr std::array partedFrames{15, 17, 19};
+// Pixels that start and leave have moved on the wall by frame i.
+constexpr float parted(int i) { return i < partFrame ? .04f * float(i) : .44f + 4.f * float(i - partFrame + 1); }
 
 inline std::vector<Step> makeSteps() {
     std::vector<Step> steps;
@@ -97,7 +105,8 @@ inline std::vector<Step> makeSteps() {
             name += "-target";
         if (route == targets)
             name += "-targets";
-        steps.push_back({name, e, m, samples, route, e == pans || e == still ? 120 : e == walk ? 30 : eventFrames});
+        steps.push_back({name, e, m, samples, route,
+                         e == pans || e == still ? 120 : e == walk ? 30 : parts(e) ? partFrames : eventFrames});
     };
     for (unsigned samples : {1u, 4u}) {
         for (Mode m : {single, stock, nativeScale, scale67, scale50})
@@ -128,6 +137,9 @@ inline std::vector<Step> makeSteps() {
     // A mirrored view at native size draws the stock resolve (Quality::temporalScale).
     for (Mode m : {single, stock, scale67, scale50})
         add(mirror, m, 1);
+    for (Mode m : {nativeScale, scale67, scale50})
+        for (Event e : {start, leave})
+            add(e, m, 1);
     // References: the still scene, and the turning sun at four frames.
     for (unsigned scale : {8u, 16u})
         steps.push_back({"reference-still-" + std::to_string(scale), reference, single, scale, window, 1, pans, 0});
@@ -135,6 +147,10 @@ inline std::vector<Step> makeSteps() {
         steps.push_back({"reference-light-" + std::to_string(at), reference, single, 16, window, 1, light, at});
     for (Event e : {slide, skyline, mirror})
         for (int at : slideFrames)
+            steps.push_back({std::string("reference-") + eventNames[e] + "-" + std::to_string(at), reference, single, 16,
+                             window, 1, e, at});
+    for (Event e : {start, leave})
+        for (int at : partedFrames)
             steps.push_back({std::string("reference-") + eventNames[e] + "-" + std::to_string(at), reference, single, 16,
                              window, 1, e, at});
 #ifdef KIT_CHECK_RECORD_INPUTS
@@ -180,10 +196,12 @@ struct Check {
 #ifdef KIT_CHECK_THIN_GEOMETRY
     std::vector<render::ThinFeature> widths;
 #endif
-    int occluderNode = -1, slideNode = -1, mirrorNode = -1;
+    int wallNode = -1, occluderNode = -1, slideNode = -1, mirrorNode = -1;
+    std::vector<std::pair<std::size_t, glm::mat4>> fence; // The wires of start and leave.
     std::size_t lampNode{};
     glm::mat4 lampHome{1};
     unsigned internalWidth{}, internalHeight{};
+    std::string card; // The first pipeline's. The others have to draw on the same one.
     std::string history;
     std::string coverage;
     fs::path root;
@@ -210,7 +228,7 @@ struct Check {
             return b.mesh(b.geometry(render::box(length * pixel, thick * pixel, .004f)), m, at);
         };
         // Pixel coordinates from the view's centre at the start of the pan, x right and y up.
-        (void)b.mesh(b.geometry(render::plane(6, 3)), card, put(0, 0, 0));
+        wallNode = int(b.mesh(b.geometry(render::plane(6, 3)), card, put(0, 0, 0)).index());
         (void)b.mesh(b.geometry(render::plane(1.2f, .7f)), dark, put(95, -55, .01f)); // Lower right.
         // Dark wires on the grey card: three widths, nearly level, sloped and nearly upright.
         bar(wire, 260, .35f, put(-10, 70.3f, .3f, .012f));
@@ -231,6 +249,12 @@ struct Check {
         slideNode = int(b.mesh(b.geometry(render::plane(70 * pixel, 30 * pixel)), cover, put(-400, 0, 1)).index());
         const auto polished = b.material({.name = "Mirror", .base = {.8f, .8f, .8f, 1}, .roughness = .05f, .metallic = 1});
         mirrorNode = int(b.mesh(b.geometry(render::plane(6, 3)), polished, put(0, 0, 0)).index());
+        // Halfway to the wall a pixel is half as wide.
+        const std::array thick{.35f, .5f, .7f, 1.f, 1.5f};
+        for (std::size_t i = 0; i < thick.size(); ++i) {
+            const auto at = put(.5f * (-10 + 30 * float(i)), 0, 2.5f, 1.45f + .06f * float(i));
+            fence.emplace_back(bar(wire, 60, .5f * thick[i], at).index(), at);
+        }
         scene = b.finish();
 #ifdef KIT_CHECK_THIN_GEOMETRY
         scene.thin.resize(scene.vertices.size());
@@ -253,6 +277,8 @@ struct Check {
     static float shift(const Step& step, int i) {
         if (step.event == still || step.event == trail)
             return 0;
+        if (parts(step.event))
+            return step.event == start ? parted(i) : 0;
         if (step.event == pans)
             return pan * float(i < 60 ? i : 120 - i);
         return pan * float(i);
@@ -264,12 +290,21 @@ struct Check {
         c.orthoHeight = float(height) * pixel;
         return c;
     }
+    // The same view of the wall in perspective, with `extra` pixels shared between both sides.
+    static render::Perspective lens(float shifted, unsigned w, unsigned h, unsigned extra = 0) {
+        return {{shifted * pixel, 0, 5}, {0, 0, -1}, 2 * std::atan(float(height) * pixel * .1f), float(w + extra) / float(h), .1f, 20};
+    }
     void use(unsigned key, const gpu::Config& config, const gpu::Quality& quality) {
         if (pipeline && key == current)
             return;
         pipeline.reset();
         pipeline = std::make_unique<gpu::Pipeline>(scene, config, quality);
         current = key;
+        if (card.empty())
+            card = pipeline->adapter();
+        else if (card != pipeline->adapter())
+            throw std::runtime_error("The check went from " + card + " to " + pipeline->adapter() +
+                                     ". Run it again with fewer programs on the graphics card");
     }
     gpu::Config config(unsigned w, unsigned h) const {
         gpu::Config c{.width = w, .height = h, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
@@ -301,6 +336,15 @@ struct Check {
         // The card stands alone before the sky or the mirror.
         for (std::size_t n = 0; n < scene.nodes.size(); ++n)
             scene.nodes[n].visible = int(n) == mirrorNode ? e == mirror : int(n) == slideNode || (e != skyline && e != mirror);
+        for (const auto& [index, home] : fence) {
+            auto& node = scene.nodes[index];
+            node.visible = parts(e);
+            node.local = node.world = glm::translate(glm::mat4(1), {e == leave ? parted(i) * pixel : 0, 0, 0}) * home;
+        }
+        if (parts(e))
+            for (std::size_t n = 0; n < scene.nodes.size(); ++n)
+                if (int(n) != wallNode && std::ranges::none_of(fence, [&](const auto& w) { return w.first == n; }))
+                    scene.nodes[n].visible = false;
         if (e == skyline || e == mirror)
             light.clear = {.35f, .35f, .35f, 1};
         // Move only the fourth lamp. The fixed lens sees its left edge at x=176+4i
@@ -408,7 +452,8 @@ struct Check {
             state(step.of, step.at, light, effects);
             effects.measurement = gpu::Measurement::exposed;
             effects.channel = 0;
-            pipeline->draw({.camera = camera(shift({.event = step.of}, step.at), width, height, margin),
+            const float at = shift({.event = step.of}, step.at);
+            pipeline->draw({.camera = parts(step.of) ? lens(at, width, height, margin) : camera(at, width, height, margin),
                             .width = w, .height = h, .sampling = render::Sampling::single, .cut = true},
                            light, effects);
             return;
@@ -462,7 +507,8 @@ struct Check {
             w = width * 3 / 4, h = height * 3 / 4;
         w = w * scale / columns;
         h *= scale;
-        render::ViewInput view{.camera = camera(shift(step, frame) + offset, w, h), .width = w, .height = h,
+        const float at = shift(step, frame);
+        render::ViewInput view{.camera = parts(e) ? lens(at, w, h) : camera(at + offset, w, h), .width = w, .height = h,
                                .sampling = step.mode == single || step.mode == ceiling ? render::Sampling::single
                                                                                      : render::Sampling::temporal,
                                .cut = frame == 0 || (e == cut && frame == eventFrame)};

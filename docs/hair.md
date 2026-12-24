@@ -45,7 +45,7 @@ view.sampling = engine::render::Sampling::temporal;
 - **Where hair shows**, every light costs more than on a plain surface, and the sun and each lamp with shadow pages read sixteen texels of their shadow map to find out how much hair lies in front.
 - **Cards that overlap** draw every layer that is not hidden yet. Draw a distant head with fewer and wider cards.
 - **Hair adds no pass and no image of its own.** It uses the same shader as [glass and cloth](surfaces.md). The first such material of a scene brings that shader and the [scene copy](surfaces.md#cost) that glass needs. After it, hair loads nothing more.
-- **Laptops are not timed yet.** The [measurements](progress.md#a-face-in-motion-beside-unreal) come from a desktop RTX 4090. Test on your slowest device.
+- **On a laptop** a close-up of a face beside a car [holds 60 frames a second](progress.md#a-face-and-a-car-on-a-macbook-air) at Medium on a MacBook Air. Test on your slowest device.
 
 ## Limits
 

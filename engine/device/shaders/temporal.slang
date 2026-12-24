@@ -51,6 +51,30 @@ bool ridge(float a,float b,float c) {
     return (a-b)*(c-b)>0 && gap>max(abs(a-c),.1*max(a,max(b,c)));
 }
 
+// Two points on the ray of this sample, at rest in the world, at these depths of the previous view. Returns the
+// depth of the front one in this view, or zero once the two have moved apart on the screen or the eye has passed
+// it. The rear one has to explain the motion of the pixel, or nothing is known. An orthographic view is left out:
+// near and far part there only while it turns.
+float together(float2 uv,float2 travel,float front,float back) {
+    float3 a=float3(frame.vp.x.x,frame.vp.y.x,frame.vp.z.x);
+    float3 b=float3(frame.vp.x.y,frame.vp.y.y,frame.vp.z.y);
+    float3 c=float3(frame.vp.x.w,frame.vp.y.w,frame.vp.z.w);
+    float whole=dot(a,cross(b,c));
+    if(whole==0.) return front;
+    float2 at=uv+frame.jitter.xy;
+    float2 ndc=at*float2(2.,-2.)+float2(-1.,1.);
+    // One unit of axial depth in this view. See vsSky.
+    float3 ray=(cross(b,c)*ndc.x+cross(c,a)*ndc.y+cross(a,b))/whole;
+    float4 turn=frame.previous.apply(float4(ray,0.)),eye=frame.previous.apply(float4(frame.eyeTime.xyz,1.));
+    float2 along=(float2(front,back)-eye.w)/turn.w;
+    if(turn.w<=0. || along.y<=0.) return front;
+    if(along.x<=0.) return 0.;
+    float2 rear=projectUV(turn*along.y+eye);
+    float2 size=frame.reserved[2].zw;
+    bool known=length((rear-at+frame.jitter.zw-travel)*size)<.25;
+    return known && length((projectUV(turn*along.x+eye)-rear)*size)>=.25 ? 0. : along.x;
+}
+
 static const float BORROWED=32.; // In the first lane, above any count of remaining frames.
 // Is one depth in front of another by more than a surface moves in a frame?
 bool before(float a,float b) { return b-a>max(.005,.015*a); }
@@ -59,7 +83,9 @@ struct Reconstruction {
     float3 color;
     float depth;
     float weight;
-    float4 detail; // Remaining frames, coverage, surrounding light, depth behind a ridge (zero without one).
+    // Remaining frames, coverage, surrounding light, depth behind a ridge. Without one it is zero, or the
+    // negative depth of the ridge whose lock this pixel carries on.
+    float4 detail;
     float2 travel;
     float3 lo,hi;
     float2 anchor; // Previous and current depth of the supporting surface.
@@ -227,6 +253,7 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
     float3 sum=0,least=1e10,most=0;
     float support=0,locked=0;
     float3 carried=0;
+    float2 held=0.; // Depth of the ridge that a lock keeps, from the sample that counts most.
     float exposureRatio=1.;
 #ifdef LINEAR_OUTPUT
     exposureRatio=abs(frame.temporal.w);
@@ -268,12 +295,23 @@ Reconstruction reconstruct(float2 outPixel,int2 home,float3 centre,float4 mv) {
         float anchor=observed ? prior.w : distance;
         float light=prior.z*exposureRatio;
         if(rear>0. && prior.x>1. && prior.x<BORROWED && abs(anchor-rear)<max(.005,.015*rear)
-           && abs(light-surround)<max(.001,.05*surround))
+           && abs(light-surround)<max(.001,.05*surround)) {
             carried+=float3(prior.x-1.,prior.y,1.)*w;
+            if(w>held.y) held=float2(observed ? distance : -prior.w,w);
+        }
     }
-    if(carried.z>0.) {
+    // A lock follows what is behind the ridge. Once the two move apart, it would drag the ridge along.
+    bool keeps=carried.z>0.;
+    [branch] if(keeps && held.x>0.) {
+        held.x=together(uv,travel,held.x,rear);
+        keeps=held.x>0.;
+    }
+    if(keeps) {
         float2 prior=carried.xy/carried.z;
-        if(!hit) result.detail.x=prior.x;
+        if(!hit) {
+            result.detail.x=prior.x;
+            result.detail.w=-held.x;
+        }
         result.detail.y=lerp(prior.y,hit ? 1. : 0.,.125);
     }
     if(support<.001) return result;

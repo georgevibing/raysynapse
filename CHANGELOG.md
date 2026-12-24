@@ -19,9 +19,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - With `Effects::continuousLighting` a sun that turns fast keeps less history, so its shadows no longer lag behind.
 - The option `ENGINE_WEB_EXCEPTIONS` builds a C++ game for the browser with the [smaller kind of exceptions](docs/build.md#build-a-smaller-browser-module).
 - [Ambient occlusion](docs/ambient-occlusion.md) darkens skin, hair, eyes, car paint, cloth and brushed metal. They left creases bright before. A view that shows them keeps its [light points](docs/ambient-occlusion.md#cost), so probe light and shade cost less there.
+- On Windows a graphics card that refuses to start is named on the error output before the renderer looks for another one.
 
 ### Fixed
 
+- Thin hair, wires and rails no longer leave dark specks beside them for a moment when the camera [sets off](docs/progress.md#a-face-and-a-car-on-a-macbook-air).
 - The [TypeScript package](docs/typescript.md) starts at every quality level with `pipeline: { temporalScale: 'off' }`. Only Low did before. `setQuality` can also change the level of such a renderer.
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
 - The shadow of a strap or a collar on [skin](docs/skin.md) and on [cloth with sheen](docs/surfaces.md) has a soft edge. It ended in teeth.

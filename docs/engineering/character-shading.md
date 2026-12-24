@@ -79,7 +79,7 @@ The row in full, fixed on 24 December 2026 before its first frame was drawn:
 | A frame without skin | No extra pass, image or measurable time |
 | Medium in the starter with one character, MacBook Air M5 | 60 frames a second, as before the change |
 
-The owner runs the MacBook Air. Until then that row is open and the guides say so.
+The MacBook Air row was [met on 24 December 2026](../progress.md#a-face-and-a-car-on-a-macbook-air) with a harder scene, Salt Flats, which adds a car.
 
 ### 5. Weaker settings still get a finished picture
 
@@ -109,7 +109,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 | 2 | Skin with a screen-space blur, two highlights and light through thin parts | [Done](../progress.md#spread-light-under-skin) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 3 | Eyes with a refracting cornea | [Done](../progress.md#an-iris-behind-a-cornea) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 4 | Hair with strand highlights and light from behind | [Done](../progress.md#hair-that-lets-light-through) on 24 December 2026. Motion, cost and the review come with stage 5 |
-| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Started. [Occlusion and light points](../progress.md#shade-on-skin-hair-eyes-and-paint) draw on all of them. A real head showed that [dark hair turned grey](../progress.md#dark-hair-stays-dark-along-its-strands), which is fixed. [A face and a car](../progress.md#a-face-and-a-car-in-changing-light) draw in a public example. [Motion beside Unreal and cost](../progress.md#a-face-in-motion-beside-unreal) are measured, and [Hills](../../examples/hills/README.md) uses the same surfaces with other content. Six of sixteen motion numbers miss the limit. The owner approved the look on 24 December 2026. The MacBook Air run is open |
+| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | [Done](../progress.md#a-face-and-a-car-on-a-macbook-air) on 24 December 2026, with the limit for motion missed. [Occlusion and light points](../progress.md#shade-on-skin-hair-eyes-and-paint) draw on all of them. A real head showed that [dark hair turned grey](../progress.md#dark-hair-stays-dark-along-its-strands), which is fixed. [A face and a car](../progress.md#a-face-and-a-car-in-changing-light) draw in a public example. [Motion beside Unreal and cost](../progress.md#a-face-in-motion-beside-unreal) are measured, and [Hills](../../examples/hills/README.md) uses the same surfaces with other content. Six of sixteen motion numbers miss the limit and are [parked](../roadmap.md#parked-issues). A blind reviewer preferred RaySynapse in all four moves and the owner approved the look. A MacBook Air holds 60 frames a second |
 
 Stage 5 also had to give these surfaces light points. A lobed surface made the whole view look at every pixel for its [shade](how-it-works.md#shade-at-light-points), and it looked for probes itself. A character with such materials would have cost the starter about a third of what light points save. Now lobed surfaces [write their depth first](../progress.md#shade-on-skin-hair-eyes-and-paint) and use the points like any other.
 
