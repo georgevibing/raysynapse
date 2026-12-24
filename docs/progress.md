@@ -82,7 +82,7 @@ The first version looked for the front surface at every pixel. Now only outlines
 
 **A blind review.** A second model saw the frames of both without names and with the sides shuffled, twice. It chose RaySynapse in all four moves both times. The first review found the teeth of the strap. After the fix one clear flaw was ours alone: broken glints on the forehead as the sun leaves. Those are the pores in the driver's own coat map. Minor ones are a pale outline below the jaw, a slightly oily shine, pointed tips at the hairline and stiff cloth. It saw no trail, ghost or swimming shadow in either renderer.
 
-**Tried and dropped.** A sun distance fitted to the head hides the teeth, but no game would set it. A tenth of a radian as the bound for the sun gave less trail and a worst flicker of 10.1 against Unreal's 9.5, so the bound is two tenths.
+**Tried and dropped.** A sun distance fitted to the head hides the teeth, but no game would set it. A tenth of a radian as the bound for the sun gave less trail and a worst flicker of 10.1 against Unreal's 9.5, so the bound is two tenths. A thinner and rougher coat of oil on the driver softens the glints on the forehead, but the face of Salt Flats then looks like wax.
 
 **A second game.** [Hills](../examples/hills/README.md) has a ram beside its path now, with `HILLS=ram`. Its fleece, skin, eyes and horns use the same four surfaces and the quality comes from the starter's `raster::quality(sky, scene)`. Its check found a fault. A game that calls it and fills in its own `Effects` drew the blur at Low too. That call no longer reserves the blur there. The check now requires the blur at High, the softer edge at Low, no blur once the robot has walked past, and none for a ram without material lobes. D3D12 and WebGPU pictures of the ram differ by 0.014 steps on average.
 
@@ -94,7 +94,7 @@ The first version looked for the front surface at every pixel. Now only outlines
 | [Hills](../examples/hills/README.md), eight views | Pass | Pass |
 | [Salt Flats](../examples/worlds/flats.md) at Low and High, at rest | Edge at Low, blur at High | The same. At most 0.06 steps from D3D12 on average |
 
-**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium and the owner's own look.
+**Open.** The [MacBook Air run](engineering/character-shading.md#done-means) at Medium and the owner's own look, first of all at the glints on the forehead. For the run, [Salt Flats at Medium](https://raysynapse.com/?world=flats&quality=medium) draws at most 1920 × 1080 like the starter, with a car beside the character. It is the harder test. If it misses 60 frames a second, time the character alone in the starter.
 
 ## Light the outline of hair from outside
 

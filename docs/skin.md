@@ -57,6 +57,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 - **Without the blur** the softer edge is a few steps in the same shader and takes no memory.
 - **`thickness`** adds one shadow lookup for each lamp where the surface turns away from it.
 - **A scene without scattering** has no extra pass and no extra image. In a browser the staged programs add to the download.
+- **Laptops are not timed yet.** The [measurements](progress.md#a-face-in-motion-beside-unreal) come from a desktop RTX 4090. Test on your slowest device.
 
 ## Limits
 

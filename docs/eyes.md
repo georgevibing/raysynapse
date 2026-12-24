@@ -48,6 +48,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set the 
 - **Where the iris shows**, a pixel reads its texture a second time, and its normal map if there is one. Each light there also solves for its way through the cornea and looks up a second shadow, so it costs more than a plain light. An eye covers few pixels except in a close-up.
 - **Elsewhere** on the same model a pixel only checks that it is no eye.
 - **No pass, no image and no memory** are added. An eye uses the same shader as [glass and cloth](surfaces.md), so a scene that already has one of them loads nothing more.
+- **Laptops are not timed yet.** The [measurements](progress.md#a-face-in-motion-beside-unreal) come from a desktop RTX 4090. Test on your slowest device.
 
 ## Limits
 
