@@ -147,6 +147,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of an animated model at one moment of a clip, in its own space. False for other models and clips.
 - `bool bounds(Model model, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of the model in its own space, for placing and sizing it.
 - `std::optional<Hit> pick(const render::Ray& ray)` — The nearest shown copy that a ray meets, tested against its triangles, for example with Perspective::ray for a click. Empty when the ray meets nothing. Throws std::invalid_argument unless the ray is finite with a unit direction and a positive reach. Changes nothing.
+- `template <std::predicate<Object> Among> std::optional<Hit> pick(const render::Ray& ray, Among&& among)` — The same among the copies for which `among(object)` is true.
 - `UpdateReport update(float seconds)` — Advance every animated copy and pose its vertices. Call once a frame before sync. Invalid time rejects the whole step.
 - `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data. Excludes GPU alignment, buffer growth and per-frame posing (including shape edits).
 - `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync. Call it before drawing. If the device refuses the edit it throws, and the same edit is offered again next time.

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -1695,6 +1696,12 @@ class Stage {
     // positive reach. Reads every triangle of a copy whose box the ray crosses, so call it for
     // clicks and aiming, not for thousands of rays a frame. Changes nothing.
     [[nodiscard]] std::optional<Hit> pick(const render::Ray& ray) {
+        return pick(ray, [](Object) { return true; });
+    }
+    // The same among the copies for which `among(object)` is true. Leave the player out to ask what stands
+    // between it and the camera, or name only walls. A copy left out costs nothing more.
+    template <std::predicate<Object> Among>
+    [[nodiscard]] std::optional<Hit> pick(const render::Ray& ray, Among&& among) {
         const auto frame = render::mesh_detail::rayFrame(ray);
         double limit = ray.distance;
         std::optional<render::MeshHit> nearest;
@@ -1718,7 +1725,7 @@ class Stage {
         std::vector<render::Vertex> posedVertices;
         for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
             auto& thing = things[slot];
-            if (!thing.alive)
+            if (!thing.alive || !among(Object{slot, thing.version, owner}))
                 continue;
             for (std::uint32_t part = 0; part < thing.slots.size(); ++part)
                 test(slot, thing, thing.slots[part], part);
