@@ -1,0 +1,231 @@
+{
+  "note": "The files named here are not kept in the repository, only what the scripts in author/ make from them. The driver is nobody real: the face, the hair and the pose come from numbers in person.py. The salt, the turntable and the hills come from set.py.",
+  "files": [
+    {
+      "file": "CarConcept.glb",
+      "use": "The car. Changed: the number plate, the emblem on the wheel, the lettering of the tyres, the picture of a logo and the other colour schemes are gone, parts of one material are joined, and the scene sets its own paint, glass and trim",
+      "source": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept",
+      "address": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CarConcept/glTF-Binary/CarConcept.glb",
+      "author": "Eric Chadwick of Darmstadt Graphics Group GmbH, 2024",
+      "date": "2026-12-24",
+      "licence": "CC BY 4.0",
+      "sha256": "c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b"
+    },
+    {
+      "file": "belfast_sunset_puresky_4k.hdr",
+      "use": "The sky and its light. Turned, scaled and warmed, with lit salt below the horizon",
+      "source": "https://polyhaven.com/a/belfast_sunset_puresky",
+      "address": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/4k/belfast_sunset_puresky_4k.hdr",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "cafc52b99ce15d84bd039826a0333f5ab0259d8c1f4feb2f7faf5fafa039108a"
+    },
+    {
+      "file": "base.obj",
+      "use": "The body",
+      "source": "https://github.com/makehumancommunity/makehuman",
+      "address": "https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "bea00279464133e86b634220cd2774ebf3b470de280d11222a6b2269e4a8d950"
+    },
+    {
+      "file": "default.mhskel",
+      "use": "The joints",
+      "source": "https://github.com/makehumancommunity/makehuman",
+      "address": "https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "5acfcaff5f0f46f88bc2a2935c18b65f7ba4f10c99a6628e97d08d2ef7bb9ba0"
+    },
+    {
+      "file": "default_weights.mhw",
+      "use": "What each joint moves",
+      "source": "https://github.com/makehumancommunity/makehuman",
+      "address": "https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "ae2d830adb5ee890c90e071bde6efaa2b9c1f2937b49770f7b5264041637b071"
+    },
+    {
+      "file": "skins/young_african_female/young_darkskinned_female_diffuse.png",
+      "use": "Skin",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "96aa4a96b247fc90d371587bb88e6ae3bfc77e83f5126f17e6bbb713aa200470"
+    },
+    {
+      "file": "skins/young_asian_female/young_lightskinned_female_diffuse3.png",
+      "use": "Skin",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "1d82f782b7d2da732229633bd2d14754d873fff53cdb1d088977bcf67ae19dde"
+    },
+    {
+      "file": "skins/young_caucasian_female2/young_lightskinned_female_diffuse2.png",
+      "use": "Skin",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "8d1fb3ceedf142fad32a3504eca1feb4539aecca6de66acde1514b9a61fc7ba0"
+    },
+    {
+      "file": "eyes/materials/brownlight_eye.png",
+      "use": "Iris",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "3f43a4de70e446186dac1760cfa01dfe36d530ed7564208455395b0ebcdf788a"
+    },
+    {
+      "file": "eyes/materials/brown_eye.png",
+      "use": "Iris",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "4659691c7295ad6206c78b003e5fd0e5f91dcd53032fa914a229bb48cabe424b"
+    },
+    {
+      "file": "eyelashes/eyelashes01/eyelashes01.mhclo",
+      "use": "Lashes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "5a86b29c15649273d723084954b7fa7bf199112571d4f58539b46734d397ee6b"
+    },
+    {
+      "file": "eyelashes/eyelashes01/eyelashes01.obj",
+      "use": "Lashes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "f78f5b93fea1946fcae103d32c4f082dd9612a1ec2e7e2f90b03ebe59b0baf20"
+    },
+    {
+      "file": "eyelashes/eyelashes01/eyelashes01.png",
+      "use": "Lashes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "4b69c0fff2648874460e9caf80c31413c444218a5c50afebc425aeaa65484a35"
+    },
+    {
+      "file": "eyebrows/eyebrow001/eyebrow001.mhclo",
+      "use": "Brows",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "54c8892c2ba577f4152d779ce1f20f7cd323beb8cbd9cb701796165c221b4f5b"
+    },
+    {
+      "file": "eyebrows/eyebrow001/eyebrow001.obj",
+      "use": "Brows",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "88b13146395133f3901715e11706cdfd293e5d6087ad7c5e01efe1485a26b513"
+    },
+    {
+      "file": "eyebrows/eyebrow001/eyebrow001.png",
+      "use": "Brows",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "9940f7d0b1b223709a19b05156ba6f6e9e4dbdbced02d7574f4d51d72c58967b"
+    },
+    {
+      "file": "clothes/male_worksuit01/male_worksuit01.mhclo",
+      "use": "Dungarees and shirt, recoloured",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "77561689f0e9eb13537f67e0582ce4e8b93fc7291ea87f57fd86b38b9114d4e1"
+    },
+    {
+      "file": "clothes/male_worksuit01/male_worksuit01.obj",
+      "use": "Dungarees and shirt, recoloured",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "d8ef4bf71aa6bd386958921c17e0eed263ef63abc8b50a2c8be6d482f6e1d3f7"
+    },
+    {
+      "file": "clothes/male_worksuit01/male_worksuit01_ao.png",
+      "use": "Dungarees and shirt, recoloured",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "1ed5f23c5efab316b98a295e1be7905009e61603657577eb922b4d1c99c46810"
+    },
+    {
+      "file": "clothes/male_worksuit01/male_worksuit01_diffuse.png",
+      "use": "Dungarees and shirt, recoloured",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "4b59b50f7a8a0325c33e86e29f160f59b2385a6f413fccc88287a1c951c39901"
+    },
+    {
+      "file": "clothes/male_worksuit01/male_worksuit01_normal.png",
+      "use": "Dungarees and shirt, recoloured",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "53f51fd31ec6760c26d377b250bfcdde84be46953f4c72821892b76d13055073"
+    },
+    {
+      "file": "clothes/shoes05/shoes05.mhclo",
+      "use": "Shoes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "75fc467264b085d7a05ce0c9b5628bb364b246392c59524c556fa09f92b6cb16"
+    },
+    {
+      "file": "clothes/shoes05/shoes05.obj",
+      "use": "Shoes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "5726aabac42ff489998d0a769545dea013961bbb71b9c6024d75170181a98818"
+    },
+    {
+      "file": "clothes/shoes05/shoes05_diffuse.png",
+      "use": "Shoes",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "7fe5ea2600f6578cdf017da3392ae13aedabea8e8cc1dd6302a8f57e8fb7e5af"
+    },
+    {
+      "file": "hair/ponytail01/ponytail01.obj",
+      "use": "Only the height of the hairline, measured. None of its mesh or pictures is used",
+      "source": "https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html",
+      "address": "https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip",
+      "date": "2026-12-24",
+      "licence": "CC0 1.0",
+      "sha256": "d9f5fe96fbedbc8006220d87aad0e4a33d15286eb6b21f5929661cdc490ebf5a"
+    }
+  ]
+}

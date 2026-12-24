@@ -8,6 +8,8 @@ export const worlds = [
   ['heliopause', 'Heliopause', 'A machine gate over red dunes at sunset', 'Dunes, metal and dust'],
   ['meridian', 'Blue Meridian', 'Northern lights and a ringed planet above a glacial fjord', 'Ice, aurora and stars']
 ];
+// Scenes the front page can open by their address but does not show.
+export const guests = [['flats', 'Salt Flats']];
 
 const strokes = {
   arrow: 'M4 12h16m-7-7 7 7-7 7',

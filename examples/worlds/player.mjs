@@ -11,13 +11,13 @@ import { pacer } from './pace.mjs';
 import { startTier, tuner } from './support.js';
 import { unpack } from './unpack.mjs';
 
-export const worlds = ['choir', 'heliopause', 'meridian'];
+export const worlds = ['choir', 'heliopause', 'meridian', 'flats'];
 const TIERS = ['low', 'medium', 'high'];
 const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
 const SMALLEST = 640 * 360;
 const OFTEN = .04; // The share of late frames that a film may have for a few seconds.
 const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
-const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8 }; // The second of each film that costs the most.
+const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8, flats: 6 }; // The second of each film that costs the most.
 const settled = new Map(); // The step at which each world ran last. Gone when the page is closed.
 
 // Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.

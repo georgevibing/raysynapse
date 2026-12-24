@@ -105,4 +105,4 @@ It draws with lamps, the sun, the environment and [screen reflections](reflectio
 
 - **Turn lobes off.** Set `fx.disableLobes = true;` for a plain draw, or leave `Quality::lobes` off.
 
-[Compiled example](../examples/meridian/main.cpp) · [How this was measured](engineering/measurements.md#meshes-154) · [How it works](engineering/how-it-works.md#meshes-and-materials)
+[Compiled example](../examples/meridian/main.cpp) · [See it on a car](../examples/worlds/flats.md) · [How this was measured](engineering/measurements.md#meshes-154) · [How it works](engineering/how-it-works.md#meshes-and-materials)

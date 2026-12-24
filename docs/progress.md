@@ -2,6 +2,47 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light the outline of hair from outside
+
+24 December 2026 · Shading P4.2, stage 5 · every material with `lobes.hair` · D3D12 on an RTX 4090 and Chromium WebGPU
+
+**Outcome.** The hair at the outline of a head no longer turns black. The strands there show their colour in the light of the sky.
+
+**How it showed.** A reviewer of a film of [Salt Flats](#a-face-and-a-car-in-changing-light) saw a black line with a hard edge round the driver's hair.
+
+**Cause.** Past the outline one looks at the inner side of the cards on the far side of the head. The shader turned the normal towards the viewer, as it does for every two-sided surface, and then asked how much sky lies in that direction. That way points into the head. Light reaches hair from outside, so the shader now asks the outward side and keeps the turned normal for the angles of the view. The guess of how much hair lies in front of a lamp without shadow pages had the same fault. So had the bend of the head, which let light through on one side of the outline and not on the other.
+
+**Check.** `--hair` gained two pictures of three cards seen six degrees from edge-on. The first shows its outer side, the second its inner side and the third has its normals turned over.
+
+| Red of the card, in codes | Outer side | Inner side before | Inner side now | Turned over |
+|---|---:|---:|---:|---:|
+| Below a bright sky and above dark ground | 159.0 | 36.1 | 159.3 | 39.6 |
+| Below a lamp | 183.9 | 17.0 | 126.1 | 16.0 |
+
+The check fails on the old shader. The six balls and the single card of the older steps keep their values, and a closed shape never shows its inner side. In a close-up of the driver the pitch-black pixels along one side of the hair fall from 5,438 to 1,101. The rest is hair in the shade of the head.
+
+## A face and a car in changing light
+
+24 December 2026 · Shading P4.2, stage 5 · [Salt Flats](../examples/worlds/flats.md) · D3D12 and Chromium WebGPU on an RTX 4090
+
+**Outcome.** A public scene shows skin, hair, eyes, cloth, car paint, glass and brushed metal together. A driver and a car stand on a table that turns once in 18 seconds in a low sun. It has no shader of its own. [Open it](https://raysynapse.com/?world=flats).
+
+![A driver in dungarees beside a red car on a salt flat at dusk](../website/media/flats.webp)
+
+**Content.** The driver comes from the CC0 data of MakeHuman and is nobody real. The hair is about 2,000 cards made by a script. The car is Car Concept, CC BY 4.0, without its logos. The sky is a CC0 photograph. The download is 25.8 million bytes, under the limit of 25 MiB for a flight. No frame of the 540 shows an isolated white dot.
+
+**What it found in the renderer.** Each was fixed there, not in the scene:
+
+- [Dark hair turned grey](#dark-hair-stays-dark-along-its-strands) along its strands.
+- [Skin, hair, eyes and paint took no shade](#shade-on-skin-hair-eyes-and-paint) in creases, and glass darkened what lies behind it.
+- [Cloth sparkled](#take-the-sparkle-off-cloth) in single pixels.
+
+**Checked.** Both backends draw the same first frame at each quality level. At High 79 of 921,600 pixels differ by more than one step of 255, at Medium 1,155 and at Low one. The largest difference is 11. In Chromium all three levels draw, the loop closes and leaving the scene gives the device back. Medium and High blur the light under the skin. Low reports the softer shadow edge instead.
+
+**Reviewed.** A second model looked at stills and strips of eight frames three times, each time without the earlier answers and with shipped games as the bar. It never saw a trail, popping or a major flicker, and noted that the strips are too short to speak for the whole loop. The first round liked the paint, the eyes, the glass and the wheels and found fault with the driver. The second and third rated every material below shipped games. What they named and we could confirm was fixed: a hand inside the overalls, a toothed hairline, eyes without shade below the lids and then too dark, an even skin, a stiff pose, paint that mirrored too little, and [a black line round the hair](#light-the-outline-of-hair-from-outside), which was a fault of the renderer. Left as they are: a smooth shirt, coarse flakes in bright reflections, a grey veil on the windscreen and headlights without a lens. The rounds contradict each other in places, so they are no verdict on the materials. The same driver drawn by a shipped engine beside ours is, and that comparison and a verdict of a person are still open.
+
+**Limits seen.** The person is made from free data and scripts, so a scanned head shows more. The edges of the headlights look stepped at 1280 × 720, where a very bright shape meets black.
+
 ## Take the sparkle off cloth
 
 24 December 2026 · Shading P4.2, stage 5 · every surface with material lobes · D3D12 on an RTX 4090 and Chromium WebGPU

@@ -86,4 +86,4 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 | `set lobes.scatter before its scatter map`, or `before you bake its thickness` | Do that first. The message names the material |
 | `bakeThickness` changes nothing | The model has no texture coordinates, or the part is thicker than twenty times the distance |
 
-[How it works](engineering/how-it-works.md#skin-wax-and-marble) · [How this was measured](progress.md#spread-light-under-skin)
+[How it works](engineering/how-it-works.md#skin-wax-and-marble) · [How this was measured](progress.md#spread-light-under-skin) · [See it on a face](../examples/worlds/flats.md)

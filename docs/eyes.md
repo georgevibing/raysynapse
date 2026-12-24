@@ -76,4 +76,4 @@ In a [material library](../engine/materials/README.md#surface-contract) set the 
 | A white rim shows inside the iris | `iris` is a little too large |
 | The pupil jumps when `pupil` starts to change | `pupilPainted` is not the radius in the texture. Measure it from the centre, over that of the iris |
 
-[How it works](engineering/how-it-works.md#eyes) · [How this was measured](progress.md#an-iris-behind-a-cornea)
+[How it works](engineering/how-it-works.md#eyes) · [How this was measured](progress.md#an-iris-behind-a-cornea) · [See it on a face](../examples/worlds/flats.md)

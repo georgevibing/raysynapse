@@ -72,4 +72,4 @@ view.sampling = engine::render::Sampling::temporal;
 | The hair glows everywhere | The model is not in metres, or nothing of it casts a shadow. Check `hair` against its size |
 | The ends are jagged or flicker | Rebuild the picture over time, as above, and blur the alpha of the texture a little |
 
-[How it works](engineering/how-it-works.md#hair) · [How this was measured](progress.md#hair-that-lets-light-through)
+[How it works](engineering/how-it-works.md#hair) · [How this was measured](progress.md#hair-that-lets-light-through) · [See it on a head](../examples/worlds/flats.md)

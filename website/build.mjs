@@ -3,7 +3,7 @@ import {cpSync, copyFileSync, mkdirSync, existsSync, readdirSync, readFileSync, 
 import {execFileSync} from "node:child_process";
 import {home} from "./home.mjs";
 import {docs} from "./docs.mjs";
-import {brand, foot, head, repo, version, worlds, site} from "./layout.mjs";
+import {brand, foot, guests, head, repo, version, worlds, site} from "./layout.mjs";
 import {writeNotices} from "../examples/starter/package.mjs";
 import viewer from "./viewer.json" with {type: "json"};
 
@@ -74,8 +74,8 @@ for (const file of ["index.html","editor.mjs","preset.mjs","gpu.mjs","graph.mjs"
     writeFileSync(dest,readFileSync(src,"utf8").replaceAll('href="https://raysynapse.com/','href="../'));
   } else copyFileSync(src,dest);
 }
-for (const [id] of worlds) mkdirSync(output+"/worlds/"+id, {recursive:true});
-for (const file of ["player.mjs","unpack.mjs","pace.mjs","support.js",...worlds.flatMap(([id])=>["world.js","world.wasm","world.data"].map(name=>id+"/"+name))]) {
+for (const [id] of [...worlds,...guests]) mkdirSync(output+"/worlds/"+id, {recursive:true});
+for (const file of ["player.mjs","unpack.mjs","pace.mjs","support.js",...[...worlds,...guests].flatMap(([id])=>["world.js","world.wasm","world.data"].map(name=>id+"/"+name))]) {
   copyFileSync("out/worlds-web/player/"+file,output+"/worlds/"+file);
 }
 for(const file of ["player.mjs","index.html"]) {

@@ -4,6 +4,8 @@ document.documentElement.classList.add("js");
 const $ = selector => document.querySelector(selector);
 const worlds = ["choir", "heliopause", "meridian"];
 const names = ["The Drowned Choir", "Heliopause", "Blue Meridian"];
+// Scenes that open by their address alone.
+const guests = {flats: "Salt Flats"};
 const buttons = [...document.querySelectorAll(".thumb")];
 const backgrounds = document.querySelectorAll(".back");
 const menu = $(".menu"), film = $("#film"), flight = $("#flight"), video = $("#film video");
@@ -288,20 +290,19 @@ flight.onclose = () => {
   url.searchParams.delete("world");
   history.replaceState(null, "", url);
 };
-async function enter() {
+async function enter(id = worlds[current], name = names[current]) {
   endTour();
   const request = session = new AbortController();
   const {signal} = request;
   flight.showModal();
   updateMotion();
-  const id = worlds[current];
   const url = new URL(location.href);
   url.searchParams.set("world", id);
   history.replaceState(null, "", url);
-  $(".flight-id strong").textContent = names[current];
+  $(".flight-id strong").textContent = name;
   flight.style.backgroundImage = `url("media/${id}.webp")`;
   const status = $("#status");
-  status.textContent = "Preparing " + names[current] + "…";
+  status.textContent = "Preparing " + name + "…";
   function failed(error) {
     if (signal.aborted) return;
     console.error(error);
@@ -318,8 +319,9 @@ async function enter() {
     if (!signal.aborted) await play(id, signal, failed);
   } catch (error) { failed(error); }
 }
-$("#enter").onclick = enter;
-const linked = worlds.indexOf(new URLSearchParams(location.search).get("world"));
+$("#enter").onclick = () => enter();
+const asked = new URLSearchParams(location.search).get("world"), linked = worlds.indexOf(asked);
 if (linked !== -1) { select(linked); enter(); }
+else if (Object.hasOwn(guests, asked)) enter(asked, guests[asked]);
 // Start the turns only where motion and data are welcome.
 else if (canPreview()) { hero.classList.add("touring"); hold(); }
