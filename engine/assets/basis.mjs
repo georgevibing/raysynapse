@@ -139,7 +139,12 @@ async function fetchPinned(dir, list, { offline = process.env.RAYSYNAPSE_OFFLINE
     const url = BASIS.baseUrl + remotePath;
     let reply;
     try {
-      reply = await fetch(url);
+      // The server is busy at times and answers a moment later.
+      for (const wait of [2, 6, 20, 0]) {
+        reply = await fetch(url).catch((error) => { if (!wait) throw error; });
+        if (!wait || (reply && reply.status !== 429 && reply.status < 500)) break;
+        await new Promise((resume) => setTimeout(resume, wait * 1000));
+      }
     } catch (error) {
       throw new Error(
         `Cannot download Basis Universal file ${localName} into ${dir} (${error?.cause?.code ?? error?.message ?? error}). ` +

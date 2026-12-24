@@ -35,9 +35,23 @@ function(basis_file path checksum)
     if(DEFINED ENV{RAYSYNAPSE_OFFLINE} AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "" AND NOT "$ENV{RAYSYNAPSE_OFFLINE}" STREQUAL "0")
         message(FATAL_ERROR "Basis Universal ${path} is not in cache and RAYSYNAPSE_OFFLINE is set. Run `node engine/assets/basis.mjs --fetch` while online.")
     endif()
-    file(DOWNLOAD
-        "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}/${path}"
-        "${file}" EXPECTED_HASH "SHA256=${checksum}" TLS_VERIFY ON)
+    # The server is busy at times and answers a moment later.
+    foreach(wait 2 6 20 0)
+        file(DOWNLOAD
+            "https://raw.githubusercontent.com/BinomialLLC/basis_universal/${BASIS_COMMIT}/${path}"
+            "${file}" STATUS status TLS_VERIFY ON)
+        list(GET status 0 code)
+        if(code EQUAL 0)
+            file(SHA256 "${file}" actual)
+            if(actual STREQUAL checksum)
+                return()
+            endif()
+            set(status "unexpected SHA-256 ${actual}")
+        endif()
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${wait})
+    endforeach()
+    file(REMOVE "${file}")
+    message(FATAL_ERROR "Cannot download Basis Universal ${path} (${status}). Run `node engine/assets/basis.mjs --fetch` while online.")
 endfunction()
 
 basis_file(LICENSE c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4)
