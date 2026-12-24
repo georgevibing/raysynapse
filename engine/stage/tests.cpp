@@ -24,6 +24,15 @@ void check(bool ok, const char* message) {
         throw std::runtime_error(message);
 }
 
+bool throws(const auto& call) {
+    try {
+        call();
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
 std::vector<std::byte> readFile(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     check(input.good(), "Cannot open the rig fixture");
