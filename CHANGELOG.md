@@ -22,6 +22,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Fixed
 
+- The [TypeScript package](docs/typescript.md) starts at every quality level with `pipeline: { temporalScale: 'off' }`. Only Low did before. `setQuality` can also change the level of such a renderer.
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
 - The shadow of a strap or a collar on [skin](docs/skin.md) and on [cloth with sheen](docs/surfaces.md) has a soft edge. It ended in teeth.
 - [Cloth with sheen](docs/surfaces.md) no longer sparkles. Single pixels turned white where it faced the camera squarely. [Cause and check](docs/progress.md#take-the-sparkle-off-cloth).

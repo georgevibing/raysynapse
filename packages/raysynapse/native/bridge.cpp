@@ -194,8 +194,13 @@ class Renderer {
         shaded = false;
     }
     void select(unsigned cascades, float distance, unsigned page, unsigned scale, unsigned history, bool reflections) {
-        if (active->viewProfile().temporalScale != gpu::TemporalScale(scale) || options[Option::Quality_temporalScale])
-            active->selectViews({gpu::TemporalScale(scale), gpu::TemporalHistory(history), reflections && active->hasScreenReflections()});
+        // A level takes what the pipeline reserved. Without Quality::temporalScale every level draws without it.
+        gpu::ViewProfile views{.screenReflections = reflections && active->hasScreenReflections()};
+        if (options[Option::Quality_temporalScale]) {
+            views.temporalScale = gpu::TemporalScale(scale);
+            views.temporalHistory = gpu::TemporalHistory(history);
+        }
+        active->selectViews(views);
         active->selectRaster(active->rasterProfile(), cascades, distance, page);
     }
     void setSunCascades(unsigned cascades, float distance) { active->setSunCascades(cascades, distance); }
