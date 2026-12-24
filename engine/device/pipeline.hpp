@@ -982,7 +982,7 @@ class Pipeline final {
             if (diffuseMasks) {
                 if (visible)
                     considerDiffuse(id, style, material);
-                masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
+                masks[id] = visible ? ((style.castsShadow && !style.blend && style.bounces) ? 3 : 4) : 0;
                 return;
             }
             masks[id] = visible ? (style.castsShadow ? 1 : 0) | (style.blend ? 0 : 2) : 0;

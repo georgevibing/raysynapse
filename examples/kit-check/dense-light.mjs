@@ -7,27 +7,33 @@
 //  - without any the walls do not fit. The lamp then goes out and says so, and no light comes through;
 //  - with Quality::diffuseDraws at 1024 a wall of 480 bricks stops the light, and the floor 18 m below the camera
 //    gets the light of its lamp, both within 10% of plain boxes. With 128 both must report what they leave out, and
-//    the floor stays dark, or the shot shows nothing.
+//    the floor stays dark, or the shot shows nothing;
+//  - with DrawStyle::bounces off a wall lets the light through and is lit like before, and a lamp gives none, with
+//    probes, the surface grid and DXR. Small things without it leave their places to the others: 512 draws are then
+//    enough, and the light stays within 1%.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 
 export function checkDenseLight(dir) {
-  const { shots, limited } = JSON.parse(readFileSync(join(dir, 'denselight.json'), 'utf8'));
+  const { shots, limited, traced } = JSON.parse(readFileSync(join(dir, 'denselight.json'), 'utf8'));
   const word = new DataView(new ArrayBuffer(4)), seen = new Map();
-  // The mean without the lamp itself.
-  const light = (name) => {
-    if (!seen.has(name)) {
-      const { data } = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
+  // The mean without the lamp itself. With `wall` of the middle of the picture, where the wall between the rooms is.
+  const light = (name, wall = false) => {
+    const key = `${name} ${wall}`;
+    if (!seen.has(key)) {
+      const { data, width, height } = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
       let sum = 0, count = 0;
       for (let i = 0; i < data.length; i += 4) {
+        const x = (i / 4) % width / width, y = Math.floor(i / 4 / width) / height;
+        if (wall && !(x > .25 && x < .55 && y > .25 && y < .65)) continue;
         word.setUint32(0, ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8)) >>> 0);
         const v = word.getFloat32(0);
         if (v < 16) sum += v, ++count;
       }
-      seen.set(name, sum / count);
+      seen.set(key, sum / count);
     }
-    return seen.get(name);
+    return seen.get(key);
   };
   const failures = [];
   const expect = (ok, text) => { if (!ok) failures.push(text); };
@@ -56,6 +62,19 @@ export function checkDenseLight(dir) {
   near('bricks-1024-lit', 'bricks-boxes-lit', .1);
   near('high-1024-dark', 'high-boxes-dark', .1);
   expect(light('high-128-dark') < light('high-boxes-dark') / 10, 'high-128-dark: 128 draws are enough, so the floor proves nothing');
+  for (const [kind, all] of [['', 'levels'], ['shared-', 'shared-all'], ['enhanced-', 'enhanced-all']]) {
+    const before = `rooms-${all}`, open = `rooms-${kind}open`, out = `rooms-${kind}out`;
+    print(`${before}-dark`), print(`${open}-dark`), print(`${open}-lit`, `${before}-lit`), print(`${out}-lit`, `${before}-lit`);
+    expect(light(`${before}-dark`) < light(lit) / 1000, `${before}-dark: ${light(`${before}-dark`)} comes through the wall`);
+    expect(light(`${open}-dark`) > light(lit) / 20, `${open}-dark: the wall still stops the light`);
+    const [is, was] = [light(`${open}-lit`, true), light(`${before}-lit`, true)];
+    expect(is > .6 * was, `${open}-lit: the wall itself gets ${is.toFixed(5)}, not ${was.toFixed(5)}`);
+    for (const room of ['dark', 'lit']) expect(light(`${out}-${room}`) < light(lit) / 1000, `${out}-${room}: the lamp still gives ${light(`${out}-${room}`)}`);
+  }
+  print('bricks-512-lit', 'bricks-1024-lit'), print('bricks-512-quiet-lit', 'bricks-1024-lit');
+  expect(limited['bricks-512-lit'] && !limited['bricks-512-quiet-lit'], 'bricks-512: only without the small things may everything fit');
+  near('bricks-512-quiet-lit', 'bricks-1024-lit', .01);
+  console.log(`DXR drew ${traced.length} shots`);
   if (failures.length) throw Error(failures.join('\n'));
   console.log(`Dense light: ${shots.length} shots pass`);
 }

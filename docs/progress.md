@@ -4,7 +4,7 @@
 
 ## Light a place full of detailed models
 
-24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError`, `Quality::diffuseDraws` · D3D12 on an RTX 4090
+24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError`, `Quality::diffuseDraws`, `DrawStyle::bounces` · D3D12 and Chromium WebGPU on an RTX 4090
 
 **Outcome.** A room of detailed models stops the light of a lamp behind its wall. A camera 18 m above a level sees bounce light on the floor. With 128 draws a street with a crowd looks as it does with 1,024.
 
@@ -33,6 +33,8 @@ Before, the trees held every mesh in full. The balls and one of the slabs filled
 | 620 | 2.88 | 0.01 |
 
 The parts of the robots took most of the 128 places before, though the rays of a probe pass them.
+
+**Leaving small things out.** With `DrawStyle::bounces` off for the 200 small things, the room beside the bricks fits into 512 draws and keeps its light to the last digit, 1.121. A wall without it lets light through and is still lit, and a lamp without it gives none, with probes, the surface grid and DXR.
 
 **Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. Eight times as many changed no pixel by more than two runs of one build differ.
 

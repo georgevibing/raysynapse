@@ -47,6 +47,11 @@ struct DrawStyle {
     // needs them, such as rough ground with a host shader, costs less without. It keeps the light of
     // its surroundings, hides what is behind it and still shows in the reflections of others.
     bool reflects = true;
+    // Whether the surface takes part in gpu::Effects::diffuseLight. Without it the draw receives that light like
+    // any other, and neither stops, returns nor gives it. For what is small and many: a bolt, a sheet of paper, a
+    // cable. It leaves its place among gpu::Quality::diffuseDraws to something that counts, and casts no traced
+    // contact shadow. Its other shadows and its glow stay.
+    bool bounces = true;
     // The light layers this draw is in, one bit each, 16 in all. A lamp or the sun lights it only where
     // its own layers share a bit. A hero in layers 1 and 2 takes the light of the world and that of a
     // lamp for layer 2, which leaves the floor alone. See lights::Light::layers.

@@ -25,7 +25,7 @@ engine_stage_photometric(game)
 engine_stage_diffuse_grid(game)
 ```
 
-Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. Choose the light setting on each draw. The [day and night recipe](recipes/day-and-night.md) shows it in the starter.
+Create one [Pipeline](../engine/device/README.md#lighting-and-quality) with the reservation. The [day and night recipe](recipes/day-and-night.md) shows it in the starter.
 
 ```cpp
 namespace gpu = engine::gpu;
@@ -65,7 +65,7 @@ For soft contact under small objects add [traced contact shadows](ambient-occlus
 
 Probes also shade `Lighting::ambient` and the environment, so an alley or a room darkens without a bake. One field serves every view and follows the largest one. After 400 frames without a change nearby the updates stop until something moves.
 
-To save time the renderer reads the probes at a few **light points** of the picture and spreads the result. Textures, normals and direct shadows keep every pixel. `pipeline.lightPoints()` tells whether the last view did so. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
+The renderer reads the probes at a few **light points** of the picture and spreads the result. Textures, normals and shadows keep every pixel. `pipeline.lightPoints()` tells whether the last view did so. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
 
 ### Light a place full of detailed models
 
@@ -73,9 +73,11 @@ Import scans and props as they are. The light traces the simplest version of eac
 
 Live light sees 128 draws at once, large ones near the camera first. A lamp whose walls do not fit gives no bounce light. For a hall of props or a camera high above a level set `q.diffuseDraws = 1024;`, up to 2048. `diffuseLimited()` stays false once everything fits.
 
+Leave out what is small and many, such as bolts, papers and cables. Set `style.bounces = false;` in the [draw policy](reflections.md#leave-out-what-never-mirrors). It still receives the light, and neither stops, returns nor gives it.
+
 ### Follow a moving receiver
 
-Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. [67% and 50%](lighting-motion.md) work too. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
+Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. [67% and 50%](lighting-motion.md) work too.
 
 ### Check the energy
 
@@ -148,7 +150,7 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 **Some draws read the probes at every pixel**, with the same light at a higher cost: blended surfaces, mirrored views and some cut-outs. So does a whole view with layer inspection, `Effects::jointFiltering` or, on Direct3D 12, no shadow pages. Light points soften narrow corners.
 
-Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
+Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared where the device or its memory cannot do it.
 
 Moving contact shadows can flash. The grid can miss thin blockers. Secondary light uses material factors, not textures or cut-outs. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
 

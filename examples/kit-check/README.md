@@ -380,6 +380,8 @@ Two closed rooms share a wall. A ball glows in one of them. Their eleven rough s
 
 A second pair of rooms has a wall of 480 bricks and 200 small things in the dark one. A third scene is a floor of 768 slabs with a glowing panel above it, seen from 18 m with 160 small things beside the camera. With 1,024 draws both must keep within 10% of plain boxes and report nothing left out. With 128 they must report it, and the floor must stay dark.
 
+The last shots turn `DrawStyle::bounces` off with probes, the surface grid and DXR. A wall must then let light through and still be lit, and a lamp must give no light. The room beside the bricks must fit into 512 draws without its small things and keep its light within 1%.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

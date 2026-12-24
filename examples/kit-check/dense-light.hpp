@@ -20,11 +20,14 @@ using glm::vec3;
 // Where a scene keeps the simpler versions of its meshes.
 enum class Keep { levels, style, clusters, none, boxes };
 enum class Place { rooms, bricks, high };
+// What has DrawStyle::bounces off.
+enum class Quiet { none, small, wall, lamp };
 
 struct Scene {
     render::Scene scene;
     std::vector<std::vector<render::MeshLevel>> levels; // Keep::style: of every draw, in Scene::indices.
     std::vector<std::uint8_t> small;                    // Draws that a game may keep out of live light.
+    unsigned wall = UINT32_MAX, lamp = UINT32_MAX;      // Between the rooms, and the ball that glows.
     render::Perspective dark, lit;                      // Two views of it.
 
     struct Models {
@@ -135,7 +138,7 @@ struct Scene {
             // Things in the dark room first, as they come first in a place that somebody filled by hand.
             for (int i = 0; i < 6; ++i)
                 (void)add(models.knob, white, at({-3.2f + .62f * float(i % 3), .3f, -1.4f + 1.1f * float(i / 3)}, float(i), {0, 1, 0}, vec3(.28f)), keep);
-            (void)add(models.knob, glow, at({1.3f, 1.5f, 0}, 0, {0, 1, 0}, vec3(.35f)), keep);
+            lamp = add(models.knob, glow, at({1.3f, 1.5f, 0}, 0, {0, 1, 0}, vec3(.35f)), keep);
             for (const float x : {-2.f, 2.f}) {
                 for (const float y : {-.1f, 3.1f})
                     (void)add(models.slab, white, at({x, y, 0}, -quarter, {1, 0, 0}, {1, 4.4f / 3, 1}), keep);
@@ -144,7 +147,7 @@ struct Scene {
                 (void)add(models.slab, white, at({2 * x, 1.5f, 0}, quarter), keep);
             }
             if (place == Place::rooms) {
-                (void)add(models.slab, white, at({0, 1.5f, 0}, quarter), keep);
+                wall = add(models.slab, white, at({0, 1.5f, 0}, quarter), keep);
             } else {
                 // The same wall out of 480 bricks, and 200 small things around the camera.
                 unsigned bead = UINT32_MAX;
@@ -167,8 +170,11 @@ struct Scene {
 
 struct Policy : render::ScenePolicy {
     const Scene* place = nullptr;
+    Quiet quiet = Quiet::none;
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         style.levels = place->levels[id];
+        if ((quiet == Quiet::small && place->small[id]) || (quiet == Quiet::wall && id == place->wall) || (quiet == Quiet::lamp && id == place->lamp))
+            style.bounces = false;
     }
 };
 
@@ -179,6 +185,7 @@ struct Check {
         unsigned draws = 128; // Quality::diffuseDraws.
         gpu::DiffuseLight light = gpu::DiffuseLight::probes;
         bool mirrored = false;
+        Quiet quiet = Quiet::none;
         bool operator==(const Look&) const = default;
     };
     struct Shot {
@@ -188,7 +195,7 @@ struct Check {
         bool numbers = true; // Effects::measurement in place of a picture.
         int frames = 90;
         bool limited = false;
-        unsigned bytes = 0;
+        bool traced = false; // DXR drew it, for DiffuseLight::enhanced on Windows.
     };
     std::vector<Shot> shots;
     std::filesystem::path shaders;
@@ -222,6 +229,7 @@ struct Check {
         const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(i) / 60, .jitter = false};
         Policy policy;
         policy.place = place.get();
+        policy.quiet = shot.look.quiet;
         pipeline->draw(view, light, e, policy);
     }
     Check(const std::filesystem::path& programs, const std::filesystem::path& folder, bool debugLayer, std::string selector = "#view")
@@ -238,6 +246,16 @@ struct Check {
             both(std::string("rooms-") + kept, {.keep = keep});
         both("rooms-mirrored", {.mirrored = true});
         both("rooms-mirrored-clusters", {.keep = Keep::clusters, .mirrored = true});
+        for (const auto& [kind, light] : {std::pair{"", gpu::DiffuseLight::probes}, {"shared-", gpu::DiffuseLight::shared}, {"enhanced-", gpu::DiffuseLight::enhanced}}) {
+            // DXR takes scenes up to a size.
+            const auto keep = light == gpu::DiffuseLight::enhanced ? Keep::boxes : Keep::levels;
+            if (light != gpu::DiffuseLight::probes)
+                both(std::string("rooms-") + kind + "all", {.keep = keep, .light = light});
+            both(std::string("rooms-") + kind + "open", {.keep = keep, .light = light, .quiet = Quiet::wall});
+            both(std::string("rooms-") + kind + "out", {.keep = keep, .light = light, .quiet = Quiet::lamp});
+        }
+        both("bricks-512", {.place = Place::bricks, .draws = 512});
+        both("bricks-512-quiet", {.place = Place::bricks, .draws = 512, .quiet = Quiet::small});
         both("bricks-boxes", {.place = Place::bricks, .keep = Keep::boxes, .draws = 1024});
         for (const unsigned draws : {128u, 1024u}) {
             both("bricks-" + std::to_string(draws), {.place = Place::bricks, .draws = draws});
@@ -257,6 +275,7 @@ struct Check {
         }
         frame(shot, shot.lit ? place->lit : place->dark, drawn++);
         shot.limited = pipeline->diffuseLimited();
+        shot.traced = pipeline->diffuseLight() == gpu::DiffuseTechnique::rayTraced;
         if (drawn < shot.frames)
             return true;
         drawn = 0;
@@ -270,7 +289,12 @@ struct Check {
         text << R"(],"limited":{)";
         for (std::size_t i = 0; i < shots.size(); ++i)
             text << (i ? "," : "") << '"' << shots[i].name << "\":" << (shots[i].limited ? "true" : "false");
-        text << "}}";
+        text << R"(},"traced":[)";
+        const char* comma = "";
+        for (const auto& shot : shots)
+            if (shot.traced)
+                text << std::exchange(comma, ",") << '"' << shot.name << '"';
+        text << "]}";
         return text.str();
     }
 };

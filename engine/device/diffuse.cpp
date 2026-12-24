@@ -201,10 +201,11 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 // Collect during ordinary draw classification. Hidden slots cost no extra traversal.
 void Pipeline::Packet::considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material) {
     const auto bright = [](vec3 c) { return glm::dot(glm::max(c, vec3(0)), vec3(.2126f, .7152f, .0722f)); };
-    const float glow = bright(vec3(instances[id].emissive));
-    // The rays of a probe pass a character. It counts only while it shines.
+    const float glow = style.bounces ? bright(vec3(instances[id].emissive)) : 0;
+    // The rays of a probe pass a character. It counts only while it shines. Every surface receives the
+    // light of the probes. The surface grid lights only what is in it.
     const bool posed = id >= firstDynamic;
-    if (diffuseProbes && posed && !(glow > 0))
+    if (diffuseProbes && (!style.bounces || (posed && !(glow > 0))))
         return;
     const auto& draw = diffuseDraws[id];
     const auto& world = instances[id].world;
@@ -215,7 +216,7 @@ void Pipeline::Packet::considerDiffuse(unsigned id, const render::DrawStyle& sty
         diffuseLimited = true;
         return;
     }
-    nearby.push_back({id, style.castsShadow && !style.blend && !posed, middle - half, middle + half, glow,
+    nearby.push_back({id, style.castsShadow && !style.blend && style.bounces && !posed, style.bounces, middle - half, middle + half, glow,
                       {style.levels, style.levelShift, style.clusters, glow > 0 || bright(material.emissive) > 0}});
 }
 
@@ -418,7 +419,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         store(at, {center, kind});
         store(at + 16, {glm::clamp(vec3(instance.base), 0.f, 1.f) *
                             (instance.detail.w > 0 ? 0.f : 1.f - glm::clamp(instance.surface.y, 0.f, 1.f)), 0});
-        const bool dark = packet.diffuseSet.dark(id) || (!open.empty() && chosen(id).glow > 0 && !detail::DiffuseSet::walled(open, chosen(id)));
+        const bool dark = !chosen(id).bounces || packet.diffuseSet.dark(id) || (!open.empty() && chosen(id).glow > 0 && !detail::DiffuseSet::walled(open, chosen(id)));
         const auto emission = dark ? vec3(0) : vec3(instance.emissive);
         if (glm::any(glm::greaterThan(emission, vec3(0)))) {
             const auto delta = center - packet.camera.eye;

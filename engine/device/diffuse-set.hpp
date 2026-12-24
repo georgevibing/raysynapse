@@ -14,6 +14,7 @@ namespace engine::gpu::detail {
 struct DiffuseCandidate {
     unsigned draw = 0;
     bool blocks = true; // Light does not pass it. False for glass, and for a character, which probes do not see.
+    bool bounces = true; // DrawStyle::bounces. Without it the draw is here to receive light.
     glm::vec3 low{0}, high{0};
     float glow = 0; // Brightness of its own light.
     DiffuseDetail detail{};
