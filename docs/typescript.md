@@ -74,7 +74,7 @@ export default { optimizeDeps: { exclude: ['raysynapse'] } };
 
 Importing the package on a server is safe. Call `createRenderer` in the browser only, for example in `useEffect`, and pass an `AbortSignal` that you abort on the way out. A page without a bundler can import `dist/index.js` from the package folder. To serve `raysynapse.wasm`, `shaders/` and `codecs/` from another address, name it in `assetBase`.
 
-With a content security policy allow `'wasm-unsafe-eval'` for scripts. Models with KTX2 pictures need `'unsafe-eval'` as well.
+With a content security policy allow `'wasm-unsafe-eval'` for scripts. Models with KTX2 pictures need `'unsafe-eval'` as well. With `assetBase`, allow its address for scripts too, because the decoders for USD, Draco and KTX2 are scripts.
 
 ### Build the package yourself
 
