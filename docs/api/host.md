@@ -78,6 +78,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual engine::gpu::Pipeline& renderer() = 0`
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
+- `virtual bool escape()` — Escape went down. Asked once a press, before the update of that frame, on Windows only: a page cannot close itself, and the browser keeps the key for full screen and the pointer lock.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
 - `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
 - `virtual void restore(std::span<const float> saved)`

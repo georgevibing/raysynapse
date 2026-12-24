@@ -144,6 +144,11 @@ class Game {
     // The active host::preset changed. Select prepared settings for this level.
     // A game that does not override this keeps the quality it started with.
     virtual void choose() {}
+    // Escape went down. Return true when the game used it, for example to close a panel or open a
+    // menu. Otherwise the window closes. Asked once a press, before the update of that frame, on
+    // Windows only: a page cannot close itself, and the browser keeps the key for full screen and
+    // the pointer lock. Alt+F4 and the close button always close.
+    virtual bool escape() { return false; }
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader or game.json was saved.

@@ -591,6 +591,15 @@ test('the file a developer edits stays short', () => {
   assert(lines < 180, `main.cpp has ${lines} lines`);
 });
 
+test('Escape asks the game once a press and closes the window only when it is not used', () => {
+  const read = (file) => readFileSync(join(template, 'host', file), 'utf8');
+  assert.match(read('game.hpp'), /virtual bool escape\(\) \{ return false; \}/, 'a game without an override closes as before');
+  const windows = read('windows.cpp');
+  assert.match(windows, /key == VK_ESCAPE && message == WM_KEYDOWN && !\(data >> 30 & 1\)\)[^\n]*\n\s*w->escape = true;/);
+  assert.match(windows, /if \(std::exchange\(window\.escape, false\) && !game->escape\(\)\)\s*window\.closing = true;/);
+  assert.match(windows, /case WM_CLOSE:[^\n]*\n\s*w->closing = true;/, 'Alt+F4 and the close button ask nobody');
+});
+
 test('options choose a player and pass the rest through', () => {
   const windows = parse(['--', '--smoke', '3'], 'win32');
   assert.equal(windows.web, false);

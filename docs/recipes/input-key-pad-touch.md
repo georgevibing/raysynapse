@@ -32,9 +32,21 @@ struct PlayerControl {
 };
 ```
 
+On Windows Escape closes the game. Override `escape()` to use the key first, for example to close a panel. The browser keeps Escape for itself, so offer another key or a button there.
+
+```cpp
+#include "host/game.hpp"
+#include <utility>
+
+class PanelGame : public host::Game { // Your MyGame, which also has update, draw and renderer.
+    bool panel = false;
+    bool escape() override { return std::exchange(panel, false); } // True only while a panel was open.
+};
+```
+
 ## What you should see
 
-Pressing WASD/arrows (or dragging the virtual stick on touch screens) moves and turns the character smoothly, holding Shift sprints, and tapping Space jumps once without bouncing repeatedly while held.
+Pressing WASD/arrows (or dragging the virtual stick on touch screens) moves and turns the character smoothly, holding Shift sprints, and tapping Space jumps once without bouncing repeatedly while held. Escape closes an open panel, and a second press closes the window.
 
 ## Likely mistakes
 

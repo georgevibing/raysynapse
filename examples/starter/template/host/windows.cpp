@@ -173,6 +173,7 @@ struct Window {
     host::Input input;
     POINT last{};
     bool dragging = false, closing = false;
+    bool escape = false; // Pressed since the last frame. The game is asked before the window closes.
 
     host::Input take() {
         const auto out = input;
@@ -208,8 +209,8 @@ LRESULT CALLBACK onMessage(HWND handle, UINT message, WPARAM key, LPARAM data) {
                 w->quality = static_cast<host::Preset>(key - VK_F6);
             return 0;
         }
-        if (key == VK_ESCAPE)
-            w->closing = true;
+        if (key == VK_ESCAPE && message == WM_KEYDOWN && !(data >> 30 & 1)) // Not again while it is held.
+            w->escape = true;
         w->key((unsigned(data >> 16) & 0xFF) | (data >> 24 & 1 ? 0x100u : 0u), message == WM_KEYDOWN, data >> 30 & 1);
         return 0;
     case WM_LBUTTONDOWN:
@@ -307,6 +308,8 @@ void play(const Options& options) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        if (std::exchange(window.escape, false) && !game->escape())
+            window.closing = true;
         GetClientRect(window.handle, &rect);
         const auto now = Clock::now();
         const float seconds = std::chrono::duration<float>(now - std::exchange(previous, now)).count();
