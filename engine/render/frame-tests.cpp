@@ -63,13 +63,14 @@ void checkStaticDraws() {
         bool unchangedSurfaces = false;
     };
     struct Style : ScenePolicy {
-        bool visible = true, casts = true, page = true;
+        bool visible = true, casts = true, page = true, reflects = true;
         float gain = 0;
         void configure(unsigned id, const Material&, DrawStyle& style) const {
             if (id == 1) {
                 style.visible = visible;
                 style.castsShadow = casts;
                 style.castsShadowMap = page;
+                style.reflects = reflects;
                 style.emissive.x = gain;
             }
         }
@@ -91,6 +92,11 @@ void checkStaticDraws() {
     check(!unchanged() && unchanged(), "Shadow changes invalidate a hold");
     style.page = false;
     check(!unchanged() && unchanged(), "Shadow map changes invalidate a hold");
+    check(renderer.output().instances[1].emissive == glm::vec4(1, 0, 0, 1), "A draw reflects unless its style says no");
+    style.reflects = false;
+    check(!unchanged() && unchanged(), "Reflections of a draw invalidate a hold");
+    check(renderer.output().instances[1].emissive == glm::vec4(1, 0, 0, -1) && renderer.output().instances[0].emissive.w == 1,
+          "A draw that opts out keeps its own light and leaves the others alone");
     scene.nodes[2].world = at(13, 3);
     check(!unchanged() && unchanged(), "Offscreen movement invalidates a hold");
     scene.nodes[2].visible = false;

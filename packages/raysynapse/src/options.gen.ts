@@ -1159,6 +1159,16 @@ export interface ReflectionState {
    * @defaultValue false
    */
   readonly movingMirror: boolean;
+  /**
+   * The draws in view that can show a reflection.
+   * @defaultValue 0
+   */
+  readonly draws: number;
+  /**
+   * Of these draws.
+   * @defaultValue 0
+   */
+  readonly triangles: number;
 }
 
 /**
@@ -1622,6 +1632,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['roughFallback', 'bool'],
     ['glassFallback', 'bool'],
     ['movingMirror', 'bool'],
+    ['draws', 'u32'],
+    ['triangles', 'u64'],
   ]],
   ['LightPointState', [
     ['probes', 'bool'],

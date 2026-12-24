@@ -55,6 +55,10 @@ struct ReflectionState {
     bool roughFallback = false;  // Wide footprints fade to the local probe or sky.
     bool glassFallback = false;  // Reconstructed panes use local or distant light for their own reflection.
     bool movingMirror = false;   // Co-visible moving solids use the camera's sample density and motion.
+    // The draws in view that can show a reflection. They are drawn once more for it. See
+    // render::DrawStyle::reflects.
+    std::uint32_t draws = 0;
+    std::uint64_t triangles = 0; // Of these draws.
 };
 
 namespace detail {

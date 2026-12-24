@@ -39,6 +39,10 @@ struct DrawStyle {
     // Restrict only the direct ShadowView queues. A clipped background can
     // receive projected shadows while remaining a caster in local pages and rays.
     bool castsShadowMap = true;
+    // Whether the surface shows reflections of the picture with Effects::reflections. A draw that never
+    // needs them, such as rough ground with a host shader, costs less without. It keeps the light of
+    // its surroundings, hides what is behind it and still shows in the reflections of others.
+    bool reflects = true;
     // Effective blend. Starts as Material::blend. Setting it routes an opaque
     // material through the transparent queue. A derived packet's classify
     // receives the original material plus this style, so it must read
@@ -375,7 +379,8 @@ class Renderer {
             chosen[id] = {style.firstIndex, style.indexCount};
             const auto baked = detail::packBaked(style.baked, style.bakedLean);
             const bool enabled = visible[d.node] && style.visible;
-            const auto emission = glm::vec4(style.emissive, m.reflection);
+            // Below zero the surface shows no reflection of the picture.
+            const auto emission = glm::vec4(style.emissive, style.reflects ? std::max(m.reflection, 0.f) : -1.f);
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
             // Below zero no sample is cut. It tells the reflection passes that the surface blends.

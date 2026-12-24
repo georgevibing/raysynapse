@@ -225,6 +225,7 @@ struct TransportStates {
         Sides opaque, shaded; // shaded follows a depth draw and writes none.
     };
     std::optional<Camera> paged, bare; // bare: only the sun casts a shadow and no body shades.
+    std::optional<Camera> records;     // The reflection pass: ends with the surface, before the light.
     Pipeline resolve;
     Pipeline composite, compositeLinear;
     Pipeline resolveLinear; // With Quality::outputPass: exposed linear colour for the output pass.
@@ -239,6 +240,7 @@ struct TransportStates {
         // depth and cuts nothing.
         std::optional<Sides> cutDepth, solidDepth;
         Sides shaded;
+        std::optional<Camera> records; // As the stock one. shaded is empty without cutDepth.
         struct Plain {
             Sides opaque, blended, shaded;
         };
@@ -363,13 +365,15 @@ struct TransportStates {
                 maskedLayers.emplace();
         }
         const bool early = pages && !quality.directionalRefinement;
-        std::optional<Shader> cut, few;
+        std::optional<Shader> cut, few, recording;
         if (early) {
             cut.emplace(dir / "cut-depth-ps.dxil"), cutDepth.emplace();
             solidDepth.emplace();
             paged.emplace();
             if (const auto file = dir / ("bare-" + pixel(passName, variant).filename().string()); std::filesystem::exists(file))
                 few.emplace(file), bare.emplace();
+            if (const auto file = dir / "surface-ps.dxil"; quality.screenReflections && std::filesystem::exists(file))
+                recording.emplace(file), records.emplace();
         }
         const auto sceneLayout = graphics(mesh.Get(), vs, ps.code(), false).InputLayout;
         const auto layout = streams(sceneLayout, false, bakedLight), wideLayout = streams(sceneLayout, true, bakedLight);
@@ -401,6 +405,13 @@ struct TransportStates {
                     bare->shaded[side] = build(ctx, shade);
                     shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
                     bare->opaque[side] = build(ctx, shade);
+                }
+                if (recording) {
+                    shade.PS = recording->code();
+                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                    records->shaded[side] = build(ctx, shade);
+                    shade.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+                    records->opaque[side] = build(ctx, shade);
                 }
             }
             if (featureVertex) {
@@ -507,6 +518,10 @@ struct TransportStates {
             std::optional<Shader> holes;
             if (const auto file = dir / (detail::materialProgram(name, "cut-depth") + ".dxil"); std::filesystem::exists(file))
                 holes.emplace(file), host.cutDepth.emplace(), host.solidDepth.emplace();
+            std::optional<Shader> brief; // Needs a build that staged it. Else the whole program records the surface.
+            if (const auto file = dir / (detail::materialProgram(name, "surface") + ".dxil");
+                quality.screenReflections && pages && std::filesystem::exists(file))
+                brief.emplace(file), host.records.emplace();
             for (size_t side = 0; side < 2; ++side) {
                 auto desc = graphics(mesh.Get(), surfaceVs, surface.code(), side != 0);
                 desc.InputLayout = cameraLayout;
@@ -518,6 +533,16 @@ struct TransportStates {
                 desc.RasterizerState.MultisampleEnable = samples > 1;
                 host.opaque[side] = build(ctx, desc);
                 host.blended[side] = build(ctx, blend(desc));
+                if (brief) {
+                    auto record = desc;
+                    record.PS = brief->code();
+                    host.records->opaque[side] = build(ctx, record);
+                    if (holes) {
+                        record.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                        record.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+                        host.records->shaded[side] = build(ctx, record);
+                    }
+                }
                 if (unreflected) {
                     auto idle = desc;
                     idle.PS = unreflected->code();
@@ -819,6 +844,7 @@ struct Pipeline::Impl {
     D3D12_VERTEX_BUFFER_VIEW widthView{};
     std::vector<unsigned> held; // Transmissive draws waiting for the copy.
     std::vector<unsigned> heldSkin; // Scattering draws waiting for their own pass.
+    detail::ReceiverDraws receivers; // Of the reflection pass.
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> localUpload;
     d3d12::Resource shadowDepth;
     std::array<d3d12::Resource, d3d12::FRAME_COUNT> shadowUpload;
@@ -2177,12 +2203,20 @@ struct Pipeline::Impl {
         const bool cutsFirst = states.cutDepth && !states.masked;
         // Depth of the draws that need it before their colour. A mirrored view cuts what stands behind
         // its plane, so there every draw goes first.
-        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false) {
+        // With `marks` nothing draws, and what would is marked there.
+        const auto depthFirst = [&](std::span<const unsigned> visible, bool solids, bool mirror = false,
+                                    std::vector<std::uint8_t>* marks = nullptr) {
+            const auto mark = [&](std::span<const unsigned> ids) {
+                for (const auto id : ids)
+                    (*marks)[id] = 1;
+            };
             detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                 using Choice = const TransportStates::Sides*;
                 const auto emit = [&](std::span<const unsigned> part, Choice whole, Choice cut) {
                     detail::drawOpaque(part, packet.instances, whole, std::optional<Choice>(cut), [&](auto ids, Choice chosen) {
-                        if (chosen)
+                        if (chosen && marks)
+                            mark(ids);
+                        else if (chosen)
                             draw(ids, *chosen);
                     });
                 };
@@ -2196,6 +2230,8 @@ struct Pipeline::Impl {
                         detail::splitGlass(run, scene, [&](auto ids, bool glass) {
                             if (!glass)
                                 stock(ids);
+                            else if (marks) // It writes no depth in the reflection pass either.
+                                mark(ids);
                         });
                 } else if (shader >= 0) {
                     const auto& host = states.hosts[size_t(shader)];
@@ -2278,7 +2314,7 @@ struct Pipeline::Impl {
         const auto rtv = [&](UINT i) {
             return offscreen && i >= HDR ? offscreen->rtvs.cpu(i - HDR) : rtvs.cpu(raster->rtv + i);
         };
-        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear) {
+        const auto start = [&](UINT id, UINT zslot, const glm::vec4& clear, bool keepDepth = false) {
             for (UINT i = id; i <= id + 1; ++i)
                 transition(list, *surface(*raster, i, offscreen).Get(), READ, DRAWING);
             const auto first = rtv(id);
@@ -2287,8 +2323,9 @@ struct Pipeline::Impl {
             constexpr float black[4]{};
             list.ClearRenderTargetView(first, &clear.x, 0, nullptr);
             list.ClearRenderTargetView(rtv(id + 1), black, 0, nullptr);
-            list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 && reverse ? 0.f : 1.f, 0, 0,
-                                       nullptr);
+            if (!keepDepth)
+                list.ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, zslot == 0 && reverse ? 0.f : 1.f, 0, 0,
+                                           nullptr);
         };
         const auto finish = [&](UINT id) {
             for (UINT i = id; i <= id + 1; ++i)
@@ -2328,6 +2365,11 @@ struct Pipeline::Impl {
         timer.mark(list, StudioTimestamps::SCENE_START);
 #endif
         viewport(list, packet.temporal.width, packet.temporal.height);
+        const bool inspect = effects.finish.debug == Finish::layers;
+        const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
+        const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
+        const bool points = atPoints.probes || atPoints.occlusion;
+        bool depthDrawn = false; // The reflection pass left the depth that the camera pass starts with.
         if (reflecting) {
             const auto& source = reflect.source(outputSlot);
             auto cfg = detail::reflectionConstants(source, source.usable(packet.effectCut, {viewWidth, viewHeight}),
@@ -2339,17 +2381,24 @@ struct Pipeline::Impl {
             cfg.currentEye = {packet.camera.eye, packet.camera.orthographic() ? 1.f : 0.f};
             cfg.currentForward = {packet.camera.forward, accumulate ? 1.f : 0.f};
             const UINT flightIndex = offscreen ? UINT(offscreen->cursor) : UINT(cursor);
-            const auto capture = [&](const auto& visible, bool mirror = false) {
+            // `after` says that the depth of all of them is there.
+            const auto capture = [&](const auto& visible, bool mirror = false, bool after = false) {
                 // What the plane cuts must not leave its depth, or it hides the reflection behind it.
                 const bool clip = mirror && states.paged && !effects.jointFiltering;
-                depthFirst(visible, false, mirror);
+                if (!after)
+                    depthFirst(visible, false, mirror);
+                // Only a mirrored view needs the light. Both have the same surface, so either can record it.
+                const auto* const stock = !states.paged ? nullptr : !mirror && states.records ? &*states.records : &*states.paged;
                 detail::splitShaders(visible, scene, custom, effects.disableLobes ? -1 : lobeProgram,
                                      [&](auto run, int shader) {
-                    if (shader >= 0)
-                        hostDraws(run, shader, states.hosts[size_t(shader)].opaque, states.hosts[size_t(shader)].shaded, mirror);
-                    else
-                        detail::drawOpaque(run, packet.instances, clip ? states.paged->shaded : states.opaque,
-                                           cutsFirst ? std::optional(states.paged->shaded) : states.masked,
+                    if (shader >= 0) {
+                        const auto& host = states.hosts[size_t(shader)];
+                        const bool own = !mirror && host.records;
+                        hostDraws(run, shader, own ? host.records->opaque : host.opaque,
+                                  own ? host.records->shaded : host.shaded, mirror || after);
+                    } else
+                        detail::drawOpaque(run, packet.instances, !stock ? states.opaque : clip || after ? stock->shaded : stock->opaque,
+                                           cutsFirst ? std::optional(stock->shaded) : states.masked,
                                            [&](auto ids, const auto& psos) { draw(ids, psos); },
                                            effects.jointFiltering ? &states.integrated.value() : nullptr);
                 });
@@ -2380,9 +2429,24 @@ struct Pipeline::Impl {
             }
             list.SetGraphicsRootConstantBufferView(FRAME, address + 256);
             start(HDR, 0, glm::vec4(0));
-            if (packet.captureFront) {
-                capture(packet.opaque);
-                capture(packet.transparent);
+            if (packet.captureFront()) {
+                // Surfaces that cannot reflect write their depth alone. The others run a program. Where their
+                // triangles are large, their depth goes first too, so that only the pixels in front run it.
+                receivers.ahead.assign(scene.draws.size(), 0);
+                depthFirst(packet.opaque, true, false, &receivers.ahead);
+                receivers.split(packet.opaque, packet.receivers);
+                depthFirst(receivers.depth, true);
+                capture(receivers.whole);
+                const bool twice = detail::depthPays(receivers.behind, triangleDraws, packet.temporal.width,
+                                                     packet.temporal.height, detail::SURFACE_PAYS);
+                if (twice)
+                    depthFirst(receivers.behind, true);
+                capture(receivers.behind, false, twice);
+                capture(packet.panes);
+                // The camera pass starts with the same depth, unless a blended surface or a thin one adds to
+                // it. Light points stand for surfaces that have a depth program alone.
+                depthDrawn = states.paged && !inspect && !effects.jointFiltering && packet.panes.empty() &&
+                             opaqueDraws.size() == packet.opaque.size() && (!points || receivers.whole.empty());
             }
             finish(HDR);
             auto& output = offscreen ? offscreen->reflection : windowReflection.result;
@@ -2406,23 +2470,20 @@ struct Pipeline::Impl {
             if (colour)
                 list.SetGraphicsRootDescriptorTable(MAPS, active.gpu(colour->srv));
         }
-        start(HDR, 0, glm::vec4(0));
-        const bool inspect = effects.finish.debug == Finish::layers;
+        start(HDR, 0, glm::vec4(0), depthDrawn);
         // Lamps, the built-in point light and bodies that shade a frame take registers from every pixel.
         const bool sunOnly = packet.shadeOffset == 0 && !detail::localPages(packet.shadowWords);
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
-        const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool points = atPoints.probes || atPoints.occlusion;
-        const bool whole = points || (early && !inspect && !effects.jointFiltering &&
-                                      detail::depthPays(opaqueDraws, packet.ranges.empty() ? scene.draws : packet.ranges,
-                                                        packet.temporal.width, packet.temporal.height));
+        const bool whole = depthDrawn || points ||
+                           (early && !inspect && !effects.jointFiltering &&
+                            detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
         const std::optional<TransportStates::Sides> holes =
             cutFirst ? std::optional(stock->shaded) : std::nullopt;
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
-        if (early && !inspect)
+        if (early && !inspect && !depthDrawn)
             depthFirst(opaqueDraws, whole);
         if (points) {
             auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();

@@ -376,6 +376,13 @@ engine_shader(classifyResolved "${dir}" reflect-classify-4-history "${trace}" re
 set(reflectPrograms "${resetTrace}" "${classify}" "${classifyFour}" "${classifyResolved}"
                     "${reflectTrace}" "${reflectFour}" "${reflectFirst}" "${reflectReduce}"
                     "${resolveMirror}" "${resolveMirrorFour}" "${resolvedTrace}")
+# The camera program up to the surface it finds, which is all that a trace reads. The browser leaves
+# the rest out with a pipeline constant.
+if(NOT EMSCRIPTEN)
+    engine_shader(reflectSurface "${dir}" surface-ps "${advanced}" psScene fragment
+                  -DPHOTOMETRIC=1 -DSHADOW_PAGES=1 -DCENTER_PAGES=1 -DSURFACE_ONLY=1)
+    list(APPEND reflectPrograms "${reflectSurface}")
+endif()
 add_custom_target(engine-reflection-shaders DEPENDS ${reflectPrograms})
 set_property(TARGET engine-reflection-shaders PROPERTY FILES "${reflectPrograms}")
 

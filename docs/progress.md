@@ -2,6 +2,51 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Draw only what reflects a second time
+
+24 December 2026 · Every pipeline with `Quality::screenReflections` · Chromium WebGPU and D3D12 on an RTX 4090 at 1920 × 1080 on High
+
+**Outcome.** Screen reflections cost less, and most in a scene with many triangles. In a large scene, where 2.7 million triangles in view can reflect, the pass that prepares them takes 1.8 ms in the browser instead of 9.4 ms. The picture is the same.
+
+**Cause.** The trace needs the position, normal and roughness of the surface in front at each pixel. A pass before the camera pass drew every visible surface for this, also rough ones that reflect nothing, with the whole program of the camera. That program worked out the light and threw it away.
+
+**What changed.** [Which draws the capture takes](engineering/how-it-works.md#which-draws-the-capture-takes) has the details.
+
+- Surfaces that cannot reflect write their depth alone.
+- Surfaces that can reflect run a program that ends before the light.
+- The camera pass starts with the depth of this pass and no longer draws its own.
+- `DrawStyle::reflects` lets a game leave out more, and `ReflectionState` counts what is left.
+
+The first idea was to record these values in the camera pass itself and to save the pass. That cannot work here: the camera pass reads the traced colour while it shades, because host colour, fog and exposure follow the reflection.
+
+**Cost.** Old and new took turns. Other programs used the card a little in the D3D12 rows of the large scene and held 20 to 35% of it in the others, so compare the columns and not the numbers with other entries.
+
+| Scene, median / 95% | Before | After |
+|---|---:|---:|
+| Large scene, standing still, D3D12, frame | 14.8 / 16.6 ms | 10.0 / 11.4 ms |
+| Large scene, 30 characters move, D3D12, frame | 20.2 / 28.3 ms | 15.6 / 17.8 ms |
+| Large scene, standing still, WebGPU, on the card | 29.5 / 44.1 ms | 20.4 / 34.4 ms |
+| Large scene, 30 characters move, WebGPU, on the card | 30.4 / 32.2 ms | 23.2 / 24.2 ms |
+| Test scene, D3D12, on the card | 2.60 / 3.42 ms | 2.24 / 3.09 ms |
+| Test scene, WebGPU, on the card | 4.54 / 5.11 ms | 4.25 / 4.70 ms |
+
+The large scene has mostly materials with a roughness map, which the renderer cannot judge. 2.2 million of its triangles in view can reflect, and 2.7 million with the characters. With the matte ones left out by `style.reflects` a frame on D3D12 took another 0.3 ms less. The test scene has 2.2 million triangles and 30 moving robots, and 0.9 million of them can reflect.
+
+Whether the depth of reflecting surfaces goes first depends on the triangles in view. It gained 0.5 ms in the large scene and lost up to 0.1 ms in the test scene. The limit is two triangles a pixel on both backends.
+
+**Pictures.** 23 settings of the test scene, two frames each in motion, on both backends: one and four samples, three scales, glass, cut-outs, clear coat, lobes, own shaders with and without holes, smooth and rough panes, and a mirrored floor. At most two pixels differ by more than one step of 255, and none by more than three. The same holds for:
+
+- 308 pictures of `kit-check --reflections` on each backend. Both versions miss the same 11 checks, which were [known before](#release-alpha-8).
+- The pictures of `kit-check --coats`, `--hair` and `--eyes` on D3D12.
+- The starter on both backends, and District in dry weather.
+- The large scene, standing still and with characters.
+
+In District in the wet up to two pixels a frame differ by more than a step, one of them by 51, at the foot of houses. The bottom of a house lies in the plane of the road there, at the same depth, and the surface that is drawn last wins. Another order picks the other surface.
+
+With every surface left out the picture is the one without reflections, to the bit. A player without the new shader files draws the same picture with the long program.
+
+**Not checked.** Apple and AMD GPUs. A GPU that draws in tiles always takes the depth first.
+
 ## Smooth the outlines at Low
 
 24 December 2026 · rendering P1.4 · Every view with `TemporalScale::off` and one scene sample · MacBook Air M5, Chromium WebGPU and Playwright WebKit · compiled for D3D12, not run there yet
@@ -76,6 +121,7 @@ Same page and method as in [the first step](#make-the-typescript-package-lighter
 | D3D12 | 4,095 MB | Draws |
 
 A limit takes no memory by itself. The history of a view stays below 128 MiB on both backends, as before, so a larger limit does not change which history the renderer picks. Not checked: a card that refuses the request in a real browser. The [starter test](../examples/starter/starter.test.mjs) plays that case with a made-up adapter.
+
 ## A face in motion beside Unreal
 
 24 December 2026 · Shading P4.2, stage 5 · one bust in both renderers, the starter's High level · D3D12 on an RTX 4090 and Unreal Engine 5.9

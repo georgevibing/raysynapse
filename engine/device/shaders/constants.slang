@@ -23,8 +23,11 @@ static const uint PART_COATS=256u;    // Clear coat and brushed grain. See Packe
 static const uint PART_EFFECTS=512u;  // Fog, ambient occlusion and the reflection box of a room.
 static const uint PART_DETAIL=1024u;  // What the resolve reads to rebuild fine detail, and the tint of widened views.
 static const uint PART_PROBES=2048u;  // The search for probes at every pixel. Without it the light points are read.
+static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
 #ifdef WEB
 [[vk::constant_id(14)]] const uint cameraParts = 4063u;
+#elif defined(SURFACE_ONLY)
+static const uint cameraParts = 5379u; // detail::surfaceParts of all.
 #else
 static const uint cameraParts = 4063u;
 #endif

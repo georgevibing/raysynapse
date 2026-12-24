@@ -1746,6 +1746,16 @@ export interface ReflectionState {
      * @defaultValue false
      */
     readonly movingMirror: boolean;
+    /**
+     * The draws in view that can show a reflection.
+     * @defaultValue 0
+     */
+    readonly draws: number;
+    /**
+     * Of these draws.
+     * @defaultValue 0
+     */
+    readonly triangles: number;
 }
 /**
  * What the last view read at light points. False for a term that is off or was read at every
