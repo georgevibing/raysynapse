@@ -32,9 +32,147 @@ The same page built with Vite 8, every file it requests compressed with Brotli, 
 
 Compiled for the smallest size (`-Oz`) the boxes took 1.13 ms, so that was dropped.
 
-**Pictures.** 23 settings that use every shader group, with fixed time steps. 20 are identical to alpha 8 in Chromium and 17 in WebKit. In the others the walk starts a step later in one of the two, which alpha 8 also does from run to run. Ten more runs of `sampleCutouts`, the one setting where alpha 8 had agreed with itself in both browsers, gave the same pictures from both packages. All 134 programs compile in both browsers. Imported models have the same bytes as those of the engine's importer.
+**Pictures.** 23 settings that use every shader group, with fixed time steps. 20 are identical to alpha 8 in Chromium and 17 in WebKit. In the others the walk starts a step later in one of the two, which alpha 8 also does from run to run. `sampleCutouts` was the one setting where alpha 8 had agreed with itself in both browsers. In ten more runs of each package it settled on the same one or two pictures in at least nine, and alpha 8 strays from them too. All 134 programs compile in both browsers. Imported models have the same bytes as those of the engine's importer.
 
 **Bundlers.** `.glb` with a normal map, Draco, KTX2 and Meshopt, USD and FBX load from builds of Vite 5, Vite 8 and webpack 5 in both browsers.
+
+## Keep outdoor light out at the edges of a room
+
+24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
+
+**Outcome.** Bright lines no longer run along the edges where thin walls, floor and ceiling meet. They came from the sky and the sunlit ground outside, with probes alone and with traced contact.
+
+| Closed house in sun and sky, pixels brighter than 4 of 255 | Before | Now |
+|---|---:|---:|
+| `kit-check --indirect`, walls of 10 cm, probes | 1.98% | 0.61% |
+| The same with traced contact | 2.06% | 0.61% |
+| Trial with walls of 5 cm at three places, probes | 5.2 to 15.4% | 1.2 to 1.5% |
+
+The limit is 1%. The build before this one fails the new check. Of the 0.61%, 0.46% is the sun itself along the seam of wall and roof, which is there without bounce light too. With walls of 5 cm the whole room used to glow faintly.
+
+**Causes.** Three, all in the test of what a probe sees:
+
+- A place may lie a little behind the plane that a probe’s ray met, because a curved surface does too. At a flat angle and 1.5 m between probes that allowance was thicker than a wall.
+- A ray that passed beside the wall into the sky counted as full sight.
+- For traced contact, the light at a hit was read from a place set back toward the viewer. With the wider probe levels that place lay behind the wall that the ray had left.
+
+**How.** A wall gives itself away. Every ray that met something puts the place behind its plane, and the planes do not turn a little from ray to ray as they do around a ball. Then less depth hides the place, and the rays into the sky count as hidden too. The light at a hit is read from no further back than nine tenths of the ray.
+
+**Light room.** All limits of `kit-check --indirect` hold. The mean errors of probes and traced contact against Cycles stay within 0.001.
+
+**Cost.** Probes in the light room take 0.2 ms more at 1920 × 1080 on the MacBook Air, 3.45 against 3.26 ms for the whole frame. On an RTX 4090 with Direct3D 12 it is 0.43 against 0.39 ms.
+
+**Animated characters.** The first version left a dark spot on the light room’s robot as it walked, and another on the floor beneath it. Probes held the place where the robot had been and took it for a wall. A stricter test for curves did not help, and a gentler second look let light back in. A ray now marks a hit on an animated mesh, and such a hit is never a wall.
+
+**Direct3D 12.** `kit-check --indirect` ends without a failure or a debug layer message. The closed house has 0.61% of its pixels over the limit of 4 codes with probes and with traced contact.
+
+**Tried first.** One stricter test for every plane also removed the lines, but light points then missed the shade behind a ball: 1.005% of the yard’s pixels were off by more than 4 codes, against a limit of 1%. Softer steps did not help. Asking whether the planes belong to a curve did.
+
+**Limits.** Walls thinner than 10 cm still let a little light through. A gap of a few centimetres between a block and a wall can glow, because the probes cannot see into it.
+
+## Trace contact from light points
+
+24 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, 10-core GPU, macOS 26.6, mains power, Playwright’s Chromium, WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
+
+**Outcome.** Traced contact takes a quarter of its former time or less, with nearly the same picture. It is still too much for 60 frames a second in District on this machine.
+
+| Whole frame on the GPU, 1920 × 1080, median ms (95th percentile) | Light room | District’s walk, Medium |
+|---|---:|---:|
+| Traced, before | 20.3 (21.3) | 30.4 (33.6) |
+| Traced, from light points | 6.5 (6.9) | 16.3 (19.6) |
+| Probes alone | 3.5 (3.6) | 11.7 (16.1) |
+| No indirect light | Not timed | 6.6 (7.2) |
+
+The builds took turns: 8 rounds of 40 frames in the light room and 6 rounds of 75 in District. The new one was faster in every round, by 13.6 ± 0.7 and 13.8 ± 1.5 ms. These times include the two changes to probe light beside this one.
+
+**How.** The rays start at the [light points](engineering/how-it-works.md#probes) that probe light already uses, one or two for each block of 4 × 4 pixels. One step averages neighbouring points. Then each pixel mixes the points around it by distance, plane and direction, as the camera does for probes, and joins the history that was there before. Traced contact still arrives one frame late.
+
+| Against a ray at every pixel | Result |
+|---|---|
+| Light room from its four cameras at 1920 × 1080, mean difference | 0.44 to 0.68% of the light |
+| `kit-check --indirect`, 1280 × 720, pixels off by more than 4 codes | 0.98%, limit 1%, worst 47 codes |
+| Still view, change between frames, worst 0.1% of the pixels | 0.6 codes, before 0.4 |
+| Camera moving 1 cm a frame, mean change | 0.123 codes, before 0.124 |
+| The same, pixels that change by more than one code | 0.98%, before 0.94% |
+
+**Small views.** At 320 × 180 the points are too far apart: the mean error on the floor of the light room rose from 0.04 to 0.11 and soft shadows blurred. A view of up to 640 × 360 pixels therefore traces at every pixel. `Pipeline::lightPoints().occlusion` tells which one ran, and `LightPoints::everyPixel` still asks for a ray at every pixel.
+
+**Known limit.** The kit-check comparison passes close to its limit. The pixels that differ lie in the soft shadows at the feet of the blocks and the sphere.
+
+**Direct3D 12.** On an RTX 4090 the light room at 1920 × 1080 takes 0.74 ms of GPU time instead of 1.37, the median of 6 rounds in turns. Probes alone take 0.43. In a still view 0.34% of the pixels change by more than one code between frames, before 0.37%. The comparison with a ray at every pixel ends at 0.97%, worst 47 codes. `kit-check --indirect` now draws the pairs for light points with shadow pages, because Direct3D 12 reads every pixel without them and had compared that reading with itself.
+
+## Keep open places bright under traced contact
+
+23 December 2026 · rendering P4.1, row 1 · `OcclusionQuality::traced` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU
+
+**Outcome.** Traced contact took too much light from a surface that stands beside sunlit ground. It now takes only what the near surface really hides. Shade under and between small things stays.
+
+| `kit-check --indirect`, the yard: bounce light with traced contact, against probes alone | Before | Now |
+|---|---:|---:|
+| Clay wall | 96.4% | 99.2% |
+| Foot of that wall | 90.9% | 94.2% |
+| Floor in the shade | 86.5% | 87.7% |
+| Open ground | 100.0% | 100.0% |
+
+**Cause.** One ray looks for a nearby surface, and the light of that surface replaces what the probes saw from there. The pass took away the mean light of all directions. Outdoors the light comes from above and from the sunlit ground, so for most directions the mean is the wrong amount.
+
+**How.** The probes already store a mean and three slopes. The pass now adds up two of these sets while it reads the probes: the bounce without lamps, and the open share of the sky. It takes away what they say for the direction of the ray. No new setting and no memory.
+
+**Light room.** Against Cycles the mean error went from 0.112 to 0.109 on the ceiling and from 0.101 to 0.088 on the short block. On the floor it went from 0.039 to 0.042. The limit is 0.35. `kit-check --indirect` ends without a failure.
+
+**Tried first.** Two longer formulas came closer in the open and made rooms too dark.
+
+## Hair that lets light through
+
+23 December 2026 · Shading P4.2, stage 4 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** Hair cards and closed shapes get a white and a coloured highlight across the strands, and light comes through at the edges. In the same sixteen pictures it is closer to Blender Cycles than the hair shading model of Unreal Engine 5.9 is. Shaders of scenes without lobes keep their bytes.
+
+**Try it.** The [hair recipe](recipes/hair.md), the [guide](hair.md), or `kit-check <new folder> --hair` for the test balls.
+
+**Against Cycles.** [The reference tools](../examples/kit-check/reference/README.md#hair) draw two tresses in the renderer, in Cycles 5.1, which traces every strand, and in Unreal 5.9 with its hair shading model, backlight on and the best of five values for its scattered light. Mean error in steps of 255 after the same tone curve, over the width of the tress.
+
+| Light | Ours | Unreal |
+|---|---:|---:|
+| Sun from the front | 6.42 | 24.67 |
+| Sun from the side | 14.64 | 27.51 |
+| Sun from behind | 19.45 | 107.11 |
+| Even light | 4.82 | 16.01 |
+
+The limit was an error no larger than Unreal's in each light. From behind, Unreal's tress stays black because its shadow map stops the light. Without that light the means are 8.61 and 22.73. This compares meshes and cards. Unreal can also draw a character's hair as single strands, which was not compared.
+
+**The highlights.** Lit from 0, 30 and 60 degrees both highlights lie within 1.3 degrees of Cycles. The limit was 2. Unreal's first highlight is within 2.3 degrees and its second up to 12.6 away.
+
+**Checks on both backends.** `kit-check --hair`, part of `--lobes`, compares five balls of hair, a smooth one and a lone card with CPU copies in double precision. The largest mean of any of them, in steps of 255:
+
+| Check | Limit | Direct3D 12 | WebGPU |
+|---|---:|---:|---:|
+| Sun map, shadow pages, cascades and spotlight from the front, at 1× and 4×, after an edit | 3 | 0.72 | 0.72 |
+| Sun map, shadow pages and spotlight from behind | 3 | 1.08 | 1.08 |
+| A lamp and a point light | 3 | 0.34 | 0.34 |
+| Even light | 3 | 0.04 | 0.04 |
+| Without lobes, against a brushed stock surface | 1 | 0.00 | 0.00 |
+| Hair posed on the GPU against the CPU, mean | 0.25 | 0.00 | 0.00 |
+
+The controls fail as they should: light that hair does not weaken, strands a quarter turn away, a missing occlusion map and no hair.
+
+**What a real head showed.** Test shapes were not enough. The hair cards of a character found three faults that the tresses could not.
+
+- **Cards wound against their normals.** Nine of ten triangles of that hair were. The winding turned their normals into the head, and everything looked seen from its edge, grey and orange. The plane of the card now says which side shows.
+- **Flat hair.** The model ignored the occlusion map. A strand between its neighbours was as bright as one on the outside. The map now adds depth.
+- **White edges against the sun.** The first fit did not count values brighter than the display. The second one does.
+
+**In motion.** The same head on Direct3D 12 at native size with history, 120 frames of an orbit and 120 of a sun that circles it in full, each compared with the same frame held still. With the moving camera hair does not trail. It follows the sun 1.8 frames late and the skin beside it 0.8. What changes from frame to frame is the shadow that passes over it. From close up to 16 times as far away, hair covers the same share of the picture within 4%.
+
+**Against a painted target.** An image model repainted the hair in one frame of that head, seen from behind with the sun ahead of it. The target had a narrower, warmer highlight and darker shade. A roughness of 0.2 instead of 0.34 and a deeper brown bring most of that, without a change to the renderer. Two differences stay. The outline of the head is grey where the sky lights it. With the sun off it is 55 of 255 there, and 53 with the brushed surface that hair replaces. The strands of the target are finer, which is up to the texture: it has 512 pixels.
+
+**What failed first.** White hair in white light sent back up to 1.21 times what it got. The colour now stops at 0.84, and the largest value is 1.015 for a limit of 1.02. Ends of cards were jagged with the stock history, which does not blend across an outline. The rebuilt picture at native size draws them smooth, so the guide asks for it.
+
+**What a code review found.** A read of the change by a second model listed 12 points and 11 are fixed. Hair in a material library lost the direction of its strands, because the brush of the library overwrote it. A single card with nothing behind it let no light through, in the shader and in its CPU copy alike, so the check agreed. A card lit from behind shaded itself. A map of the strand direction turned the fallback highlight by 90 degrees. Bounced light added a gloss that hair already had. Blended hair could show the reflection of the floor behind it. A card wound against its normals bounced no sunlight. An occlusion map above one gave negative light, a coat added its own highlight, and hair without light changed colour. A lone card, a coat and tests on the processor now cover most of these. Bounced sunlight, blended hair in front of a mirror and hair without light were only read. The point left open is a normal that cancels to nothing in the stock brush, which every surface shares.
+
+**Known limits.** Even light has no highlight along the strands, and a sky turns the outline of dark hair grey. A wall behind a head counts as hair. The brown tress with its strands around it is the furthest from Cycles: 19 steps with the sun at its side and 29 with the sun behind it.
+
+**Open.** Motion beside Unreal, cost and the review of a whole face belong to stage 5. The MacBook Air has not run this.
 
 ## Release alpha 8
 

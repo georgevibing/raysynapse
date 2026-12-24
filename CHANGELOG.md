@@ -4,6 +4,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.8...HEAD)
 
+### Added
+
+- [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
+
 ### Changed
 
 - The [TypeScript package](docs/typescript.md#cost) downloads a quarter less on a first visit, and 29% less with a first model. Nothing was taken out. [Sizes](docs/progress.md#make-the-typescript-package-lighter).

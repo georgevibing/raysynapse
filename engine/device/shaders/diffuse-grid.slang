@@ -139,28 +139,48 @@ float3 octahedron(float2 uv) {
     return normalize(d);
 }
 static const uint fieldOpenSky=0xffffffffu;
+static const uint fieldAnimated=0x8000u; // The sign of a distance: the ray met an animated mesh.
 // How much of a place a probe sees. The four nearest rays each met a plane. The place is hidden
 // from a ray when it lies behind that plane by more than a curved or bent surface would explain.
-float fieldSees(uint slot,float3 probe,float3 p) {
+// A flat wall explains less. The place was lifted from a surface at foot with the normal n. A wall that
+// stands in front of that surface hides the place sooner. It takes all rays that met something to say
+// so, and no normals that turn a little from ray to ray, which tell of a curve. An animated mesh is
+// never a wall: it has moved on since the ray met it, and left a dark spot there. A ray that met nothing
+// passes beside the place, so it goes by the wall as well.
+float fieldSees(uint slot,float3 probe,float3 p,float3 foot,float3 n) {
     float2 uv=octahedral(normalize(p-probe))*16.-.5;
     int2 lo=int2(floor(uv));
     float2 f=uv-float2(lo);
-    float seen=0.;
+    float seen=0.,met=0.,walls=0.,agree=0.,curve=0.;
+    float4 facing[4]={float4(0),float4(0),float4(0),float4(0)};
     [unroll] for(int k=0;k<4;++k) {
         int2 c=lo+int2(k&1,k>>1);
         if(c.x<0||c.x>15) { c.x=clamp(c.x,0,15); c.y=15-c.y; }
         if(c.y<0||c.y>15) { c.y=clamp(c.y,0,15); c.x=15-c.x; }
         c=clamp(c,int2(0),int2(15));
-        float2 w=select(int2(k&1,k>>1)==1,f,1.-f);
+        float2 b=select(int2(k&1,k>>1)==1,f,1.-f);
+        float w=b.x*b.y;
         uint plane=GRID[slot+10u+uint(c.x+16*c.y)];
-        float open=1.;
-        if(plane!=fieldOpenSky) {
-            float3 n=octahedron(float2(float((plane>>16u)&255u),float(plane>>24u))/255.);
-            float3 delta=p-probe-octahedron((float2(c)+.5)/16.)*f16tof32(plane&65535u);
-            open=1.-smoothstep(.15,.35,(-dot(delta,n)-.01)/(length(delta)+.02));
+        if(plane==fieldOpenSky) continue;
+        float3 m=octahedron(float2(float((plane>>16u)&255u),float(plane>>24u))/255.);
+        float3 hit=probe+octahedron((float2(c)+.5)/16.)*f16tof32(plane&0x7fffu),delta=p-hit;
+        float behind=-dot(delta,m)-.01,far=length(delta)+.02;
+        seen+=w*(1.-smoothstep(.15,.35,behind/far));
+        float thick=(plane&fieldAnimated)!=0u?0.:behind-max(0.,dot(foot-hit,n));
+        walls+=w*smoothstep(.05,.15,thick/far);
+        agree+=w*smoothstep(0.,.05,thick);
+        // A fixed end: the compiler for Direct3D 12 cannot unroll up to k.
+        [unroll] for(int j=0;j<3;++j) {
+            if(j>=k) break;
+            float turn=dot(m,facing[j].xyz);
+            curve+=w*facing[j].w*smoothstep(.2,.6,turn)*(1.-smoothstep(.98,.998,turn));
         }
-        seen+=w.x*w.y*open;
+        facing[k]=float4(m,w);
+        met+=w;
     }
+    walls*=smoothstep(.6,.95,agree/max(met,1.e-6))*(1.-saturate(8.*curve/max(met*met,1.e-6)));
+    // Of the rays that met the wall, and of all four.
+    seen=min(seen,met-walls)+(1.-met)*(1.-walls*min(4.,1./max(met,1.e-6)));
     // One ray in four is no sight. In a closed white room even a sliver would bounce on for ever.
     seen=saturate(seen*1.5-.5);
     return seen*seen;
@@ -198,13 +218,20 @@ struct FieldLight {
     float3 lamp; // The colour of those, at any brightness.
     float panels; // The share of it that bodies leave, or below 0 where a surface has to ask shadePanels.
 #endif
+#ifdef FIELD_ONLY
+    // As a mean and three slopes, the bounce of `rest` and the open share of the sky. fieldToward reads them.
+    float4 far,open;
+#endif
 };
 // What the probes give a place as light from all sides, turned to a normal later. See points.slang.
 struct FieldPoint {
     float4 mean,x,y,z; // Light, and the open share of the sky in w.
 };
-// V points to the viewer.
+// V points to the viewer. Clear: the metres toward it that hold nothing.
 FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
+#ifdef FIELD_ONLY
+                      ,float clear
+#endif
 #ifdef LIGHT_POINTS
                       ,out FieldPoint point
 #endif
@@ -218,6 +245,13 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     light.panels=-1.;
     float dim=0.;
 #endif
+#ifdef FIELD_ONLY
+    light.far=light.open=0.;
+    float4 farGuess=0.,openGuess=0.;
+#endif
+#ifndef FIELD_ONLY
+    static const float clear=1.e9;
+#endif
     float left=1.,hidden=0.,outside=1.;
     float4 guess=0.;
 #ifdef LIGHT_POINTS
@@ -228,7 +262,7 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
         int3 origin=fieldOrigin(base,level);
         // Look from a point lifted off the surface toward the viewer. Right at the foot of a wall the
         // floor before and behind it look alike.
-        float3 seen=p+(n*.15+v*.3)*s,at=p+n*(.1*s),q=at/s-fieldShift,inside=q-float3(origin);
+        float3 seen=p+n*(.15*s)+v*min(.3*s,clear),at=p+n*(.1*s),q=at/s-fieldShift,inside=q-float3(origin);
         float3 border=min(inside,float3(fieldSize-1)-inside);
         float fade=saturate(min(border.x,min(border.y,border.z)));
         if(fade<=0.) continue;
@@ -237,6 +271,9 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
         float3 f=q-float3(lo);
         float3 sum=0.;
         float open=0.,weights=0.,rest=0.,trust=1.;
+#ifdef FIELD_ONLY
+        float4 farAround=0.,openAround=0.;
+#endif
 #ifdef LIGHT_POINTS
         float4 around[4]={float4(0),float4(0),float4(0),float4(0)};
 #endif
@@ -252,7 +289,7 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                 float3 probe=(float3(cell)+fieldShift)*s+fieldStep(slot,s),to=probe-p;
                 float w=.5+.5*dot(normalize(to),n);
                 w=w*w+.05;
-                w*=fieldSees(slot,probe,seen);
+                w*=fieldSees(slot,probe,seen,p,n);
                 w*=t.x*t.y*t.z*min(float(age-7u),8.)*.125*trust;
                 float2 a=fieldHalf(GRID[slot+2u]),b=fieldHalf(GRID[slot+3u]),c=fieldHalf(GRID[slot+4u]);
                 float2 d=fieldHalf(GRID[slot+5u]),e=fieldHalf(GRID[slot+6u]),g=fieldHalf(GRID[slot+7u]);
@@ -275,6 +312,10 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                              float4(fieldHalf(GRID[slot+523u]),fieldHalf(GRID[slot+524u]));
                 other.x=max(other.x,0.);
                 rest+=w*fieldBend(other.xxxx,other.yyyy,other.zzzz,other.wwww,n).x;
+#ifdef FIELD_ONLY
+                farAround+=w*other;
+                openAround+=w*float4(h,j);
+#endif
                 }
 #endif
                 weights+=w;
@@ -288,6 +329,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #ifdef FIELD_SPLIT
         light.rest+=rest*(share/max(weights,1.e-9));
         dim+=rest*fade;
+#endif
+#ifdef FIELD_ONLY
+        light.far+=farAround*(share/max(weights,1.e-9));
+        light.open+=openAround*(share/max(weights,1.e-9));
+        farGuess+=farAround*fade;
+        openGuess+=openAround*fade;
 #endif
         guess+=float4(sum,open)*fade;
 #ifdef LIGHT_POINTS
@@ -311,6 +358,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     light.rest+=left*dim*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
 #endif
     light.sky=saturate(light.sky+outside);
+#ifdef FIELD_ONLY
+    float blind=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    light.far+=blind*farGuess;
+    light.open+=blind*openGuess;
+    light.open.x+=outside;
+#endif
 #ifdef LIGHT_POINTS
     float shared=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
     [unroll] for(int i=0;i<4;++i) rows[i]+=shared*guesses[i];
@@ -326,6 +379,11 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #endif
     return light;
 }
+#ifdef FIELD_ONLY
+// What a mean and three slopes say of one direction, with half the lean of a straight line. The whole
+// lean takes too much away beside a bright opening and leaves a dim room dark.
+float fieldToward(float4 field,float3 d) { return max(0.,field.x+1.5*dot(field.yzw,d)); }
+#endif
 #if !defined(DIFFUSE_CAPTURE) && !defined(FIELD_ONLY)
 // Open share of the emitters' own light behind the bodies near this place, body-shade.slang. Each
 // emitter counts by what it would send here, and its shadow is as soft as it looks wide.

@@ -31,6 +31,14 @@ struct Lobes {
     float2 irisAt;     // The point of the iris that it shows.
     float3 relief;     // Normal of the iris there, in the eye's axes.
     float irisSize;    // Metres in a radius.
+    // Hair. Set by hairSurface.
+    float hair;        // Metres of hair in which straight light falls to 1/e. Zero: none.
+    bool strandMap;    // anisotropyMap gives the direction of the strands.
+    float across,tilt; // Roughness across the strand, and the lift of its scales in radians.
+    float3 strand;     // From root to tip.
+    float turn;        // Radians by which the strands bend over `hair` metres of depth.
+    float3 hairColour; // The base colour, which hairSurface replaces.
+    float buried;      // Units of hair over the strand, from the occlusion map.
 };
 
 float lobeLow(float word) { return f16tof32(asuint(word)); }
@@ -41,7 +49,9 @@ float3 lobeColour(float word) {
     float3 root=float3(float(c&1023u),float((c>>10)&1023u),float((c>>20)&1023u))/1023.;
     return root*root;
 }
-bool eyeStored(Transform normal) { return (asuint(normal.w.w)&0x8000u)!=0u; }
+// The sign of the thickness says that an eye or hair is stored, and the sign of the first word which.
+bool hairStored(Transform normal) { return (asuint(normal.w.w)&0x8000u)!=0u && (asuint(normal.w.x)>>31)!=0u; }
+bool eyeStored(Transform normal) { return (asuint(normal.w.w)&0x8000u)!=0u && (asuint(normal.w.x)>>31)==0u; }
 // The middle and the radius of the iris in the texture of an eye.
 float3 irisPlace(Transform normal) {
     uint first=asuint(normal.w.x);
@@ -82,8 +92,8 @@ Lobes readLobes(Transform normal) {
     l.specColour=lobeColour(normal.z.w);
     l.coatN=float3(0);
     l.coatMirror=false;
-    // An eye is stored in the place of the sheen, the tint of the reflection and the thickness.
-    [flatten] if(eyeStored(normal)) {
+    // An eye is stored in the place of the sheen, the tint of the reflection and the thickness. So is hair.
+    [flatten] if((asuint(normal.w.w)&0x8000u)!=0u) {
         l.sheen=0;
         l.sheenRough=0;
         l.specColour=1;
@@ -97,6 +107,14 @@ Lobes readLobes(Transform normal) {
     l.irisFrom=l.irisAt=0;
     l.relief=float3(0,0,1);
     l.irisSize=0;
+    l.hair=hairStored(normal) ? lobeLow(normal.w.x) : 0.;
+    l.across=float((asuint(normal.w.x)>>16)&255u)/255.;
+    l.tilt=float(asuint(normal.w.y)&1023u)*(.4/1022.)-.2;
+    l.strandMap=(asuint(normal.w.y)&1024u)!=0u;
+    l.strand=0;
+    l.turn=0;
+    l.hairColour=0;
+    l.buried=0;
     return l;
 }
 
@@ -166,6 +184,96 @@ float mirrorLoss(float cosine,float alpha) {
 }
 // Share of light the coat passes. Its reflectance at normal incidence is 4%.
 float coatTransmission(float cosine,float filmA2) { return .96*(1-fresnelFit(cosine,sqrt(filmA2))); }
+
+// Light on hair, as render::lobes::hairLight in hair.hpp, which says where the numbers come from.
+// exp(-a) I0(a).
+float hairBessel(float a) {
+    return .5*(1+exp(-2*a))*rsqrt(sqrt(1+a*a*.25))*(1+.24273*a*a)/(1+.43023*a*a);
+}
+// Spread along the strand. `angles` holds the sine and cosine of the light and of the view against the
+// strand's cross-section. The scales of the strand shift the light by `shift`.
+float hairAlong(float4 angles,float shift,float variance) {
+    float s,c;
+    sincos(shift,s,c);
+    float so=angles.z*c+angles.w*s, co=max(angles.w*c-angles.z*s,0.);
+    // The difference 1-exp(-x) keeps its digits for a small x.
+    float x=2/variance;
+    return exp((angles.y*co-angles.x*so-1)/variance)*hairBessel(angles.y*co/variance)/(variance*(x<.01 ? x-.5*x*x : 1-exp(-x)));
+}
+// A flat top of half width `width` round zero with logistic edges, of area one.
+float hairBox(float x,float width,float s) {
+    float2 y=clamp(float2(x+width,x-width)/s,-60.,60.);
+    float2 sum=1/(1+exp(-y));
+    return (sum.x-sum.y)/(2*width);
+}
+float hairVariance(float along) {
+    float b=clamp(along,.072,1.);
+    return square(.726*b+.812*b*b+3.7*pow(b,20.));
+}
+// Light that meets one strand on its way: its reflection, what goes through it and what turns back inside.
+float3 hairStrand(Lobes h,float3 colour,float4 angles,float variance,float cd,float cphi) {
+    float b=clamp(h.across,.05,1.), b2=b*b;
+    float s=.6266570687*(.265*b+1.194*b2+5.372*pow(b,22.));
+    float curl=5.969-.215*b+b2*(2.532-10.73*b+5.574*b2+.245*b2*b);
+    float shift=-h.tilt, f0=square((h.ior-1)/(h.ior+1));
+    float phi=acos(clamp(cphi,-1.,1.)), around=max(.5+.5*cphi,0.);
+    float pass=square(1-(f0+(1-f0)*pow5(1-saturate(.666*cd)))), again=f0+(1-f0)*pow5(1-saturate(.284*cd));
+    float wide=.966*pow(max(cd,.05),-.389);
+    float mirror=hairAlong(angles,-2*shift,variance)*(f0+(1-f0)*pow5(1-saturate(cd*sqrt(around+.426*s))))*sqrt(around+1.149*s*s)*.25;
+    float through=hairAlong(angles,shift,.25*variance)*pass*(hairBox(PI-phi,wide,s)+hairBox(PI+phi,wide,s));
+    float back=hairAlong(angles,4*shift,4*variance)*pass*again
+              *(.328*(.645*hairBox(phi,.301,s)+.355*hairBox(phi,1.936,s))+.007*again/(1-again));
+    float3 sigma=log(colour)/curl;
+    sigma*=sigma*rsqrt(1-(1-cd*cd)/square(h.ior));
+    return mirror+through*exp(-2.006*sigma)+back*exp(-3.62*sigma);
+}
+// Light from l times the cosine, after it has crossed `depth` units of hair.
+float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
+    float3 colour=clamp(h.hairColour,.001,.84);
+    float4 a;
+    a.x=clamp(dot(h.strand,l),-.999,.999);
+    a.z=clamp(dot(h.strand,v),-.999,.999);
+    a.yw=sqrt(1-a.xz*a.xz);
+    float3 li=(l-h.strand*a.x)/a.y, vo=(v-h.strand*a.z)/a.w;
+    float ci=a.y, viewed=a.w, xi=dot(n,li), xo=max(dot(n,vo),.02), cphi=dot(li,vo);
+    // The strands that show lie a little below the surface, where a round head has turned them.
+    float ts,tc;
+    sincos(clamp(1.15*h.turn*a.z/max(a.w,.25),-.3,.3),ts,tc);
+    a.xz=clamp(a.xz*tc+a.yw*float2(xi,xo)*ts,-.999,.999);
+    a.yw=sqrt(1-a.xz*a.xz);
+    // At a flat angle every strand reflects well, so dark hair passes light on too.
+    float cd=sqrt(max(.5*(1+a.y*a.w+a.x*a.z),0.));
+    float glance=min(1.413*pow(max(1-cd,1e-6),1.617),.95);
+    float crossed=min(depth+h.buried/max(xi,.2),60.)*ci*(1-.458*(1-ci)), shift=-h.tilt, variance=hairVariance(rough);
+    float lit=max(xi,0.), left=exp(-crossed);
+    // Share of the light that meets its first strand where the view does.
+    float y=max(-xi,.001)/xo;
+    y=abs(y-1)<.01 ? 1.01 : y;
+    float first, thin=max(crossed,.02);
+    if(xi>0) first=left*lit/(lit+xo);
+    else first=min(y*(exp(-thin)-exp(-thin*y))/((y-1)*(1-exp(-thin*y))),1.)*min(1.,2*y/(1+y));
+    float3 one=hairStrand(h,colour,a,variance,cd,cphi)*(ci*first);
+    float deep=hairAlong(a,min(8.471+.226*crossed,25.)*shift,variance*(.348+.516*crossed))
+              *(1-exp(-6*crossed))*(max(-xi,0.)+.306)*exp(-2.625*cphi)*(xo+.165)/1.165;
+    float3 C=min(colour+(1-colour)*glance,.995), L=-log(C);
+    float3 open=.914+.483*L;
+    float3 many=saturate(.76-.36*C);
+    // The spread after a few bounces depends on the colour. Green stands for all three.
+    float few=1.272+.775*C.y, most=few+1.612+4.407*C.y;
+    float2 spread=float2(hairAlong(a,few*shift,variance*.4*few),hairAlong(a,most*shift,variance*1.215*most));
+    float3 near=(ci*1.627*left*lit/(lit+xo))*C*exp(-1.498*C-(.293+.195*L)*cphi)*(open+lit)*(open+xo)/((open+1)*(open+1))
+               *lerp(float3(spread.x),float3(spread.y),many);
+    float3 far=(ci*.047*deep)*pow(C,.559)*exp(-(.105*pow(L,1.132)+.067)*crossed);
+    float3 even=.085*pow(C,1.303)*exp(-(1+L)*(ci*xi)-(.278+.102*L)*crossed)*((xo*viewed+.244)/1.244);
+    return one+near+far+even;
+}
+// Share of even light from all sides that hair sends to the viewer.
+float3 hairEven(Lobes h,float3 n,float3 v) {
+    float so=clamp(dot(h.strand,v),-.999,.999), co=sqrt(1-so*so), xo=max(dot(n,v)/co,.02);
+    float glance=min(.153*pow(max(1-co,1e-6),1.108),.9), edge=.289*pow(max(1-xo*co,1e-6),1.442);
+    float3 colour=clamp(h.hairColour,.001,.84);
+    return min(1.321*pow(colour+(1-colour)*glance,.835)*((20+xo)/21)+edge,1.);
+}
 
 // An eye: a clear cornea above a flat iris, as render::lobes::irisSeen, irisLight and irisEven. Lengths
 // count in radii of the iris, in the eye's own axes. The iris lies in the plane z = 0.

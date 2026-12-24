@@ -39,6 +39,8 @@ LightSample psLight(Varying i,bool front:SV_IsFrontFace) {
 #endif
 #ifdef LOBE_SHADOW
     if(lobeShadowCut(a)) discard;
+    // Hair cards may be wound against their normals. The sun sees the side that faces it.
+    if(lobeHair(a) && dot(s.n,frame.direction.xyz)<0) s.n=-s.n;
 #endif
     float cosine=saturate(dot(s.n,frame.direction.xyz));
     float3 reflected=frame.radiance.rgb*s.base.rgb*(1-s.metal)*cosine/PI;
@@ -93,6 +95,18 @@ float surfaceSun(Surface s,float coat,float3 position,float3 surface,bool front)
 #include "shadow-pages.slang"
 #endif
 #ifdef LOBES
+// Metres of hair in front of a pixel where no shadow map says it: a lock about ten times as thick as light
+// goes straight, lit from outside.
+float hairGuess(Lobes l,float3 n,float3 toLight) { return 10*l.hair*max(-dot(n,toLight),0.); }
+// Depth of hair that the sun crosses to a pixel, in units of MaterialLobes::hair.
+float hairSun(Lobes l,float3 p,float3 n,float3 plane) {
+    float3 toLight=frame.direction.xyz;
+    float guess=hairGuess(l,n,toLight);
+#ifdef SHADOW_PAGES
+    if(!holds(PART_RARE) || shadowTable[4]!=0u) return hairPages(PAGE_SUN,p,plane,toLight,guess)/l.hair;
+#endif
+    return hairMap(p,plane,toLight,guess)/l.hair;
+}
 // The sun on a lobed surface, or on the far side of a thin one. `plane` is the side of the triangle
 // that faces the viewer.
 float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,bool front,bool far) {
@@ -290,6 +304,9 @@ float4 glassReflection(float3 origin,float3 normal,float3 view,float depth,float
 // a two-unit bias so the camera resolve can skip their history, too.
 float reflectConfidence(float value,Surface s,out bool current) {
     float magnitude=(value<0)==transmitting(s) ? abs(value) : 0.;
+#ifdef LOBES
+    if(s.lobe.hair>0) magnitude=0; // The pixel may hold the reflection of what lies behind the hair.
+#endif
     current=magnitude>=2.;
     return current ? min(1.,magnitude-2.) : magnitude;
 }
@@ -566,6 +583,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
     float bend=length(fwidth(unit(i.normal)))/max(length(fwidth(i.position)),1e-6);
     float3 dx=ddx(i.position), dy=ddy(i.position);
+    float3 bx=ddx(unit(i.normal)), by=ddy(unit(i.normal));
 #endif
 #ifdef OCCLUSION_APPLY
     float occlusionSlope=fwidth(i.previous.w);
@@ -620,6 +638,10 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef LOBES
     eyeSurface(s,a,tint,i.uv,du,dv,dx,dy,i.normal,i.tangent,front,v);
     lobeScatter(s.lobe,a,bend);
+    hairSurface(s,a,du,dv,dx,dy,bx,by,i.normal,i.tangent,front,v);
+#ifdef SHADOW_PAGES
+    [branch] if(s.lobe.hair>0) plane=face*(dot(face,v)<0?-1:1);
+#endif
 #endif
 #ifdef REFLECT
     bool currentReflection=false;
@@ -714,6 +736,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     [branch] if(holds(PART_RARE)
 #ifdef LOBES
                 && s.lobe.iris<=0 // A cornea is smooth, and the iris behind it has a relief of its own.
+                && s.lobe.hair<=0 // The lamps come once the depth of hair is known.
 #endif
                 && frame.reserved[1].z>0 && a.surface.z>0 && any(frame.radiance.rgb>0))
 #ifdef SAMPLE_CUTOUTS
@@ -791,6 +814,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #ifdef REFLECT
         if(holds(PART_REFLECT) && frame.occlusion.y>=2. && a.detail.w==0 && !meter && !transmitting(s))
             contact=saturate(reflectionImage.Load(int3(int2(cameraPixel),0)).a-4.);
+#ifdef LOBES
+        if(s.lobe.hair>0) contact=0;
+#endif
 #endif
         // Interpolating world XYZ can move a sub-milliradian beam across
         // the pixel. Intersect the two pixel planes through the eye and
@@ -871,8 +897,23 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
 #else
 #ifdef LOBES
 #ifndef SHADOW_PAGES
-        float3 plane=unit(i.normal)*(front?1:-1);
+        float3 plane=unit(s.lobe.hair>0 ? facePlane : i.normal*(front?1:-1));
 #endif
+        [branch] if(s.lobe.hair>0) {
+            direct=frame.radiance.rgb*hairLight(s.lobe,s.rough,s.n,v,frame.direction.xyz,hairSun(s.lobe,i.position,s.n,plane));
+#ifdef ATMOSPHERE
+            direct*=beam;
+#endif
+            [branch] if(holds(PART_RARE) && any(frame.pointIntensity.rgb>0)) {
+                float3 toward=unit(d);
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+                float deep=hairPages(PAGE_POINT,i.position,plane,toward,hairGuess(s.lobe,s.n,toward))/s.lobe.hair;
+#else
+                float deep=hairGuess(s.lobe,s.n,toward)/s.lobe.hair;
+#endif
+                local=frame.pointIntensity.rgb*hairLight(s.lobe,s.rough,s.n,v,toward,deep)/max(.001,dot(d,d));
+            }
+        } else {
         float open=lobeSun(s,a.detail.z,i.position,i.normal,plane,front,false);
         direct*=open;
         irisEntry=directEntry;
@@ -897,6 +938,7 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             localBack*=pageVisibility(PAGE_POINT,at,facing,unit(frame.pointPosition.xyz-at));
         }
 #endif
+        }
 #else
 #ifdef SHADOW_PAGES
 #ifdef CENTER_PAGES
@@ -1095,6 +1137,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
         float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
         float3 glow=bakedGlow*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)));
+#ifdef LOBES
+        if(s.lobe.hair>0) glow=0; // hairEven has all of it.
+#endif
         // Only the open share of the distant light arrives. The occlusion above darkens it too.
         float3 open=baked.sky*occluded;
 #ifdef REFLECT
@@ -1131,6 +1176,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
         float3 f0=lerp(float3(.04),saturate(s.base.rgb),s.metal);
         float3 n=s.n, w=unit(v+n*max(0.,.001-dot(v,n)));
         float3 glow=field.bounce*reflectWeight(f0,max(.072,s.rough),saturate(dot(n,w)));
+#ifdef LOBES
+        if(s.lobe.hair>0) glow=0; // hairEven has all of it.
+#endif
 #ifdef REFLECT
         glow*=1.-saturate(traced.a);
 #endif

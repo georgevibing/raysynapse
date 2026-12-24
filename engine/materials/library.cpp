@@ -76,13 +76,14 @@ render::MaterialLobes lobes(const Surface& s) {
             .specularColour = s.specularColour, .coatRoughness = s.coatRoughness,
             .scatter = s.scatter, .scatterDistance = s.scatterDistance, .iris = s.iris, .irisCentre = s.irisCentre,
             .irisDepth = s.irisDepth, .corneaShape = s.corneaShape, .pupilPainted = s.pupilPainted, .pupil = s.pupil,
-            .limbus = s.limbus};
+            .limbus = s.limbus, .hair = s.hair, .hairAcross = s.hairAcross, .hairTilt = s.hairTilt, .hairRotation = s.hairRotation};
 }
 
 bool Patch::hasLobes() const {
     return transmission || ior || thickness || attenuationColour || attenuationDistance || sheenColour ||
            sheenRoughness || specular || specularColour || coatRoughness || scatter || scatterDistance ||
-           iris || irisCentre || irisDepth || corneaShape || pupilPainted || pupil || limbus;
+           iris || irisCentre || irisDepth || corneaShape || pupilPainted || pupil || limbus ||
+           hair || hairAcross || hairTilt || hairRotation;
 }
 
 glm::vec3 linearFromSrgb(glm::vec3 colour) {
@@ -142,6 +143,10 @@ Patch Patch::complete(const Surface& s) {
     differs(p.pupilPainted, s.pupilPainted, neutral.pupilPainted);
     differs(p.pupil, s.pupil, neutral.pupil);
     differs(p.limbus, s.limbus, neutral.limbus);
+    differs(p.hair, s.hair, neutral.hair);
+    differs(p.hairAcross, s.hairAcross, neutral.hairAcross);
+    differs(p.hairTilt, s.hairTilt, neutral.hairTilt);
+    differs(p.hairRotation, s.hairRotation, neutral.hairRotation);
     return p;
 }
 
@@ -199,6 +204,10 @@ Surface Patch::apply(Surface s) const {
     set(s.pupilPainted, pupilPainted);
     set(s.pupil, pupil);
     set(s.limbus, limbus);
+    set(s.hair, hair);
+    set(s.hairAcross, hairAcross);
+    set(s.hairTilt, hairTilt);
+    set(s.hairRotation, hairRotation);
     validate(s);
     return s;
 }
@@ -368,6 +377,10 @@ Surface Policy::read(size_t slot) const {
     value.pupilPainted = l.pupilPainted;
     value.pupil = l.pupil;
     value.limbus = l.limbus;
+    value.hair = l.hair;
+    value.hairAcross = l.hairAcross;
+    value.hairTilt = l.hairTilt;
+    value.hairRotation = l.hairRotation;
     return value;
 }
 

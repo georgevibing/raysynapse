@@ -335,7 +335,7 @@ class Renderer {
                 inst.inverseTranspose = glm::transpose(glm::inverse(world));
             }
             DrawStyle style{m.base, m.emissive};
-            style.detail.z = std::max(0.f, m.coat);
+            style.detail.z = m.lobes.hair > 0 ? 0.f : std::max(0.f, m.coat); // Hair has no coat.
             // With Quality::lobes a transmissive lobed surface casts no shadow when 1 - transmission
             // x (1 - metallic) is below 0.5 and a full one otherwise; without it a full one. See
             // lobes::shadowStrength.
@@ -345,6 +345,12 @@ class Renderer {
                 style.detail = {m.lobes.anisotropy * std::cos(m.lobes.anisotropyRotation),
                                 m.lobes.anisotropy * std::sin(m.lobes.anisotropyRotation), style.detail.z,
                                 style.detail.w};
+            if (m.lobes.hair > 0) {
+                // The way across strands that run along v. Their map turns it in the shader. Without
+                // Quality::lobes it is the brush of a highlight that runs round the head.
+                style.detail.x = .75f * std::cos(m.lobes.hairRotation);
+                style.detail.y = -.75f * std::sin(m.lobes.hairRotation);
+            }
             style.blend = m.blend;
             style.parameters = m.parameters;
             style.padding = displacementPadding(m, world);

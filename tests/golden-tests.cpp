@@ -233,6 +233,10 @@ void hashSceneInto(Sha256& h, const render::Scene& s) {
                     h.f32(f);
                 h.vec3(l.corneaShape);
             }
+            // Nor hair.
+            if (l.hair > 0)
+                for (float f : {l.hair, l.hairAcross, l.hairTilt, l.hairRotation})
+                    h.f32(f);
         }
     }
     h.u32(static_cast<uint32_t>(s.vertices.size()));

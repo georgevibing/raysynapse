@@ -1,4 +1,4 @@
-# Clear coat, skin and eyes beside Cycles and Unreal
+# Clear coat, skin, eyes and hair beside Cycles and Unreal
 
 ## Clear coat
 
@@ -47,3 +47,17 @@ node eye-compare.mjs out/eye                                             # mean 
 `ours` has the cornea and `painted` is the same material without it. In Cycles the cornea is glass above a flat iris. A path tracer hardly ever finds a small sun behind glass, so `eye-scene.mjs` follows a dense grid of sun rays through the same cornea and stores the light on the iris. The solver that Cycles has for this case draws `solved`. It agrees except for holes near the rim, where it finds no path. The drawn scene is a hundred times larger than life, because that solver takes nothing under a millimetre.
 
 Unreal uses `MF_refractedUVs`, the refraction of a MetaHuman eye, with its eye shading model. It gets the exact height of our mesh, the iris colour that matches the truth from the front and the one free number of the shading model that comes nearest to the truth. It needs the MetaHuman Character plugin. No content or code of it is stored here.
+
+## Hair
+
+Two tresses 40 mm thick, one with its strands along it and one with its strands around it, in brown and blonde, with the sun from the front, the side and behind and in even light. Three more pictures say where the two highlights lie.
+
+```sh
+node hair-scene.mjs out/hair                                             # meshes and scene.json
+kit-check out/hair --hair-scene                                          # ours-*.png
+blender -b --factory-startup -P hair-cycles.py -- out/hair               # cycles-*.f32 and cover-*.f32
+node hair-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/hair       # unreal-*.f32, a new project
+node hair-compare.mjs out/hair                                           # mean error and highlights of every renderer
+```
+
+Cycles draws every strand with its Chiang model and lets light bounce until it is gone. Each picture is the mean of six tresses. The other two draw the outside of the tress as a mesh, as a game does. A tress looks the same all along, so the comparison takes the mean of each column. Unreal uses its hair shading model with the scatter value that comes nearest to the truth. No content or code of it is stored here.

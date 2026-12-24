@@ -373,6 +373,98 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
     return lerp(result,1.,fade);
 }
 
+#if defined(LOBES) && !defined(PAGE_TEST)
+// Metres between a point and what the light meets first on its way there, in one projection of a light and
+// averaged over a few texels. Texels beside the point count from its own plane.
+float hairFace(uint face,Transform transform,float4 clip,float3 n,float3 toLight,float texelBias) {
+    n*=dot(n,toLight)<0 ? -1. : 1.; // A card casts no shadow on its own back.
+    float width=asfloat(shadowTable[face+17]), size=float(shadowTable[3]);
+    bool parallel=asfloat(shadowTable[face+18])<0;
+    float3 right=float3(transform.x.x,transform.y.x,transform.z.x)*(.5*width);
+    float3 up=float3(transform.x.y,transform.y.y,transform.z.y)*(.5*width);
+    float4 ray=transform.apply(float4(toLight,0));
+    float depth=clip.z/clip.w, derivative=max((ray.z-depth*ray.w)/clip.w,1e-12), cosine=dot(n,toLight);
+    // Over one texel of the coarse page.
+    float2 slope=float2(-dot(n,right),dot(n,up))*(derivative*clip.w*width*saturate(5*cosine)/(size*max(cosine,.1)));
+    float receiver=depth+derivative*max(asfloat(shadowTable[2]),texelBias*width/size);
+    uint pages=shadowTable[face+19], slot=shadowTable[face+16];
+    float2 at=clip.xy/clip.w*float2(.5,-.5)+.5;
+    if(pages>1u) {
+        float2 fine=at*float(pages);
+        uint2 cell=min(uint2(max(float2(0),fine)),pages-1u);
+        uint child=shadowTable[face+20u+cell.y*pages+cell.x];
+        if(child!=0u) {
+            slot=child;
+            at=fine-float2(cell);
+            slope/=float(pages);
+        }
+    }
+    at=at*size+3.5;
+    float2 part=frac(at);
+    uint2 base=uint2(max(floor(at)-1,0.));
+    float4 wx=hairWeights(part.x), wy=hairWeights(part.y);
+    float sum=0;
+    [loop] for(uint k=0u;k<16u;++k) {
+        uint2 step=uint2(k&3u,k>>2);
+        float gap=max(pageDepth(base+step,slot-1u)-receiver-max(dot(slope,float2(step)-1-part),0.),0.);
+        // Depth in perspective is one over the distance.
+        gap=parallel ? gap/derivative : gap/(depth+gap)*depth/derivative;
+        sum+=wx[step.x]*wy[step.y]*gap;
+    }
+    return sum;
+}
+// Metres of hair, or of anything else, that the light of a page set crosses to a point. `none` where the light
+// has no shadow, or past the end of it.
+float hairPages(uint id,float3 p,float3 n,float3 toLight,float none) {
+    if(frame.reserved[2].x<=0 || frame.filterData.w<0) return none;
+    uint source=shadowTable[id==PAGE_SUN?4u:(id==PAGE_POINT?5u:8u+id)];
+    if(source==0u) return none;
+    uint kind=shadowTable[source], first=source+12u, stride=shadowTable[7];
+    if(kind!=3u) {
+        uint face=first;
+        if(kind==2u) {
+            float3 away=abs(toLight);
+            uint axis=away.x>=max(away.y,away.z)?0u:(away.y>=away.z?1u:2u);
+            face+=stride*(2u*axis+(toLight[axis]>0?1u:0u));
+        }
+        Transform m=pageMatrix(face);
+        float4 clip=m.apply(float4(p,1));
+        if(clip.w<=0 || any(abs(clip.xy)>clip.w)) return none;
+        return hairFace(face,m,clip,n,toLight,0.);
+    }
+    float fade=0,texelBias=0;
+    if(shadowTable[source+4u]!=0u) {
+        float4 plane=pageColumn(source+8u);
+        fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),dot(plane.xyz,p)+plane.w);
+        texelBias=asfloat(shadowTable[source+7u]);
+    }
+    if(fade>=1.) return none;
+    uint count=shadowTable[source+1u];
+    float result=none,previous=0,blend=0;
+    [loop] for(uint i=0u;i<count;++i) {
+        uint face=first+stride*i;
+        Transform m=pageMatrix(face);
+        float4 clip=m.apply(float4(p,1));
+        float edge=max(max(abs(clip.x),abs(clip.y)),abs(2.*clip.z-1.));
+        if(edge>1.) {
+            if(blend<=0.) continue;
+            result=previous;
+            break;
+        }
+        float value=hairFace(face,m,clip,n,toLight,texelBias);
+        if(blend>0.) {
+            result=lerp(previous,value,blend);
+            break;
+        }
+        result=value;
+        if(edge<=.85 || i+1u==count) break;
+        previous=value;
+        blend=smoothstep(.85,1.,edge);
+    }
+    return lerp(result,none,fade);
+}
+#endif
+
 // pageVisibility for a sun whose cascades are fitted to the view and one page each, with the same
 // result. It never asks what kind of light it has, looks for no finer page and divides by no w: a
 // parallel light has none. See detail::wholeSun.

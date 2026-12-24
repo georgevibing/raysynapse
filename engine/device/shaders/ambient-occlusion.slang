@@ -5,8 +5,18 @@
 // accumulation along the motion target. The next frame's camera pass reads the
 // result (transport.slang, occlusionScale). ambient-occlusion.hpp holds the CPU
 // twin of this kernel that the portable tests check. See docs/ambient-occlusion.md.
+// AT_POINTS: rays start at the light points of the view (points.slang) and not at every pixel. SMOOTH
+// evens them out between points and FILTER reads the points around a pixel, then its history.
 
 #include "horizon.slang"
+#ifdef AT_POINTS
+#ifdef FILTER
+#define POINT_READ 1
+#else
+#define POINT_PLACE 1
+#endif
+[[vk::binding(6,0)]] StructuredBuffer<uint> lightSet : register(t3); // The points lie in it.
+#endif
 #include "points.slang"
 #ifdef FOUR_SAMPLES
 [[vk::binding(2,0)]] Texture2DMS<float4> motionImage : register(t1);
@@ -15,24 +25,40 @@ float4 motionAt(int2 p) { return motionImage.Load(p,0); }
 [[vk::binding(2,0)]] Texture2D<float4> motionImage : register(t1);
 float4 motionAt(int2 p) { return motionImage.Load(int3(p,0)); }
 #endif
-// HORIZON writes, FILTER reads: visibility as half in the low 16 bits, octahedral normal above.
+// HORIZON writes, FILTER reads: visibility as half in the low 16 bits, octahedral normal above. With
+// AT_POINTS first a word for each point, then two from SMOOTH: mean and variance as halves, and how many
+// other rays stand behind them. ambient-occlusion.hpp, occlusionRaw.
 [[vk::binding(3,0)]] RWStructuredBuffer<uint> raw : register(u0);
 // The view's field from the last frame, and this frame's. ambient-occlusion.hpp, packField.
 [[vk::binding(4,0)]] StructuredBuffer<uint> history : register(t2);
 [[vk::binding(5,0)]] RWStructuredBuffer<uint> field : register(u1);
+#ifdef AT_POINTS
+int2 pointBlocks() { return (extent()+3)/4; }
+uint pointCount() { int2 b=pointBlocks(); return 2u*uint(b.x*b.y); }
+uint pointIndex(int3 id) { int2 b=pointBlocks(); return uint((id.z*b.y+id.y)*b.x+id.x); }
+uint pointStart() { return uint(occlusion.eye.w); }
+#ifdef POINT_PLACE
+bool placeAt(int3 id,out Place place) {
+    uint at=pointStart()+pointStride*pointIndex(id);
+    return placeFrom(uint2(lightSet[at],lightSet[at+1u]),id.xy,place);
+}
+#endif
+#endif
 
-#ifdef HORIZON
-#ifdef RELIGHT
+#if defined(RELIGHT) || defined(AT_POINTS)
 static const float CLEAR_FIELD=.25;
 #else
 static const float CLEAR_FIELD=1.;
 #endif
+#ifdef HORIZON
 #ifdef RELIGHT
 // OcclusionQuality::traced. How the light at a pixel compares with what the probes around it say
 // (diffuse-grid.slang). One ray looks for a surface nearby and one goes to each emitter, so a small
 // thing gets its soft shadow and its contact. A quarter of the ratio, 0 to 2.5, takes the place of
 // visibility.
+#ifndef AT_POINTS
 [[vk::binding(6,0)]] StructuredBuffer<uint> lightSet : register(t3);
+#endif
 #define FIELD_ONLY 1
 #include "diffuse-grid.slang"
 #include "diffuse-rays.slang"
@@ -78,13 +104,14 @@ float3 roundNormal(int2 px,float3 p,float3 n,float2 noise) {
 float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
     uint base=uint(occlusion.depth.w),info=lightSet[base+23u];
     float4 sun=gridVector(info+20u),power=gridVector(info+24u); // Ambient, environment and bounce strength.
-    FieldLight field=fieldLight(base,p,n,v);
+    FieldLight field=fieldLight(base,p,n,v,1.e9);
     float sky=power.x+power.y*max(0.,bright(gridRGB(info+4u)+gridRGB(info+8u)*n.x+gridRGB(info+12u)*n.y+gridRGB(info+16u)*n.z));
     float whole=power.z*bright(field.bounce)+field.sky*sky;
     if(!(whole>1.e-7)) return 1.;
     float rest=power.z*field.rest+field.sky*sky;
     float lamps=power.z*lampLight(base,from,n,noise,.002*whole/max(power.z,1.e-6));
-    // A nearby surface replaces the light that the probes saw from its direction.
+    // A nearby surface sends its own light in place of what the probes saw from its direction. The rest
+    // of their light stays: it knows the ground and the walls already.
     float2 r=frac(noise.yx+float2(.37,.71));
     float3 side=normalize(abs(n.y)<.9?cross(n,float3(0,1,0)):cross(n,float3(1,0,0)));
     float spread=sqrt(r.x),turn=2.*OCCLUSION_PI*r.y;
@@ -98,11 +125,14 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
     else if(id<miss-1u) {
         float3 at=from+d*distance+facing*.003;
         // Look from beside the hit, never from behind the surface that the ray left.
-        FieldLight seen=fieldLight(base,at,facing,-d*saturate(3.*distance/fieldSpacing(base,0u)));
+        FieldLight seen=fieldLight(base,at,facing,-d,.9*distance);
         float light=power.z*(seen.rest+lampLight(base,at,facing,frac(noise+.5),.01*whole/max(power.z,1.e-6)))+seen.sky*sky;
         float limit=1.e5,direct=power.z*sun.w*dot(facing,sun.xyz)/OCCLUSION_PI;
         if(direct>.01*whole && firstSurface(base,miss,at,sun.xyz,limit)==miss) light+=direct;
-        rest=lerp(light*bright(gridRGB(gridShape(base,id)+16u)),rest,close*close);
+        float3 around=gridRGB(info+8u)*d.x+gridRGB(info+12u)*d.y+gridRGB(info+16u)*d.z;
+        float beyond=power.x+power.y*max(0.,bright(gridRGB(info+4u)+1.5*around));
+        float known=power.z*fieldToward(field.far,d)+min(1.,fieldToward(field.open,d))*beyond;
+        rest=max(0.,rest+(light*bright(gridRGB(gridShape(base,id)+16u))-known)*(1.-close*close));
     }
     // One bright ray must not flash where few neighbours can outvote it.
     return clamp((rest+lamps)/whole,0.,2.5);
@@ -111,6 +141,16 @@ float relight(float3 p,float3 from,float3 n,float3 v,float2 noise) {
 
 [shader("compute")][numthreads(8,8,1)]
 void horizonPass(uint3 id:SV_DispatchThreadID) {
+#ifdef AT_POINTS
+    int3 point=int3(id);
+    Place place;
+    if(any(point.xy>=pointBlocks()) || !placeAt(point,place)) return;
+    // The second point of a block looks in other directions than the first.
+    float2 noise=noiseAt(point.xy+int2(point.z,2*point.z));
+    float3 at=place.p+occlusion.eye.xyz,n=place.n,round=parallelView()?n:roundNormal(place.pixel,place.p,n,frac(noise.yx+.5));
+    float depth=dot(place.p,occlusion.forward.xyz);
+    raw[pointIndex(point)]=f32tof16(.25*relight(at,at+n*(.004+.0015*depth),round,toEye(place.p),noise));
+#else
     int2 px=int2(id.xy);
     if(any(px>=extent())) return;
     uint index=uint(px.y)*uint(occlusion.size.x)+uint(px.x);
@@ -133,6 +173,33 @@ void horizonPass(uint3 id:SV_DispatchThreadID) {
     float visibility=horizonOpen(float2(px)+.5,p,n,v,noiseAt(px));
     raw[index]=f32tof16(visibility)|(encodeNormal(n)<<16u);
 #endif
+#endif
+}
+#endif
+
+#ifdef SMOOTH
+[shader("compute")][numthreads(8,8,1)]
+void smoothPass(uint3 group:SV_DispatchThreadID) {
+    int3 id=int3(group);
+    int2 blocks=pointBlocks();
+    Place place;
+    if(any(id.xy>=blocks) || !placeAt(id,place)) return;
+    float sum=0.,squares=0.,weights=0.,weights2=0.;
+    [loop] for(int k=0;k<50;++k) {
+        int2 d=int2((k>>1)%5,(k>>1)/5)-2;
+        int3 other=int3(id.xy+d,k&1);
+        Place near;
+        if(any(other.xy<0) || any(other.xy>=blocks) || !placeAt(other,near)) continue;
+        float w=pointBeside(place,near,d),v=f16tof32(raw[pointIndex(other)]);
+        sum+=w*v;
+        squares+=w*v*v;
+        weights+=w;
+        weights2+=w*w;
+    }
+    float mean=sum/max(weights,1.e-9);
+    uint at=pointCount()+2u*pointIndex(id);
+    raw[at]=f32tof16(mean)|(f32tof16(max(0.,squares/max(weights,1.e-9)-mean*mean))<<16u);
+    raw[at+1u]=asuint(max(weights*weights/max(weights2,1.e-9)-1.,0.));
 }
 #endif
 
@@ -189,6 +256,38 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
         return;
     }
     float3 p=positionAt(float2(px)+.5,z);
+#ifdef AT_POINTS
+    float depth=dot(p,occlusion.forward.xyz);
+    float3 n=normalize(cross(tangent(px,p,int2(1,0),occlusion.right.xyz),tangent(px,p,int2(0,1),-occlusion.up.xyz)));
+    if(dot(n,parallelView()?-occlusion.forward.xyz:-p)<0.) n=-n;
+    // The key of a point is linear on the screen along a plane. Its slope follows from the normal.
+    PointView view;
+    view.parallel=parallelView();
+    view.pixel=float2(px)+.5;
+    view.key=depthKey(z);
+    float lean=view.parallel?dot(n,occlusion.forward.xyz):-dot(n,p);
+    view.slope=float2(-dot(n,occlusion.right.xyz),dot(n,occlusion.up.xyz))/(occlusion.up.w*(abs(lean)>1.e-6?lean:1.e-6));
+    view.face=n;
+    view.off=view.parallel?abs(lean):abs(lean)*view.key;
+    float mean=0.,variance=0.,others=0.,weights=0.,closest=0.;
+    [loop] for(uint k=0u;k<8u;++k) {
+        float near;
+        uint at;
+        float w=pointWeight(view,pointStart(),pointBlocks(),k,at,near);
+        if(w<=0.) continue;
+        at=pointCount()+2u*((at-pointStart())/pointStride);
+        mean+=w*f16tof32(raw[at]&0xffffu);
+        variance+=w*f16tof32(raw[at]>>16u);
+        others+=w*asfloat(raw[at+1u]);
+        weights+=w;
+        closest=max(closest,near);
+    }
+    // No point near the plane of this pixel: the light of the probes as it is.
+    mean=lerp(CLEAR_FIELD,mean/max(weights,1.e-30),smoothstep(.06,.17,closest));
+    variance/=max(weights,1.e-30);
+    others=max(others/max(weights,1.e-30),.02);
+    float spread=0.;
+#else
     float3 n=decodeNormal(raw[index]>>16u);
     float radius=occlusion.right.w;
     // Weights 1 2 2 2 1 on each axis give every cell of the 4 x 4 noise pattern the same total.
@@ -218,10 +317,12 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
     // The uncertainty of the weighted mean, not the spread of single pixels: the history may
     // differ from this frame only by what the mean itself cannot tell apart.
     float spread=weights>0. ? sqrt(max(0.,squares/weights-mean*mean)*weights2)/weights : 0.;
+    float variance=max(0.,squares/max(weights,1.e-9)-mean*mean),others=max(weights*weights/max(weights2,1.e-9)-1.,.02);
+    float depth=dot(p,occlusion.forward.xyz);
+#endif
     bool rays=occlusion.depth.w>0.;
     float visibility=min(1.,mean);
     uint frames=0u;
-    float depth=dot(p,occlusion.forward.xyz);
     [branch] if(occlusion.temporal.z>0.) {
         float4 motion=motionAt(px);
         if(motion.z>0.) {
@@ -249,8 +350,8 @@ void filterPass(uint3 id:SV_DispatchThreadID) {
                 float margin=max(1.5*spread,.01);
                 [branch] if(rays) {
                     // One ray that agrees with itself proves nothing, and noise grows with the light it carries.
-                    float others=max(weights*weights/max(weights2,1.e-9)-1.,.02),scale=4.*max(max(mean,value/kept),.25);
-                    margin=3.*sqrt((max(0.,squares/max(weights,1.e-9)-mean*mean)+scale*scale*(.004+.06/others))/others);
+                    float scale=4.*max(max(mean,value/kept),.25);
+                    margin=3.*sqrt((variance+scale*scale*(.004+.06/others))/others);
                 }
                 float last=clamp(value/kept,visibility-margin,visibility+margin);
                 [branch] if(rays) {

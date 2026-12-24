@@ -104,6 +104,14 @@ void lobePolicy() {
                 packed.materials[0].lobes.anisotropyMap == -1 && imported.read(0).anisotropy == .4f,
             "The brush replaces glTF anisotropy, its rotation and its direction map");
 
+    // Hair keeps the direction of its strands, which the renderer writes in the place of the brush.
+    auto wig = studio();
+    wig.materials[0].lobes = {.ior = 1.55f, .hair = .004f};
+    engine::render::DrawStyle strands{};
+    strands.detail = {.75f, 0, 0, 0};
+    Policy(wig).configure(0, wig.materials[0], strands);
+    require(strands.detail.x == .75f && strands.detail.y == 0, "The brush of a library leaves hair alone");
+
     // A coat with its own roughness keeps the maps of an imported coat through an edit. Back at -1
     // it follows the base without them, and an undo brings them back.
     auto car = studio();
@@ -364,6 +372,7 @@ void lobeFields(const Scope& scope) {
     glass.define("Velvet", cloth, "Window");
     glass.define("Eye", Patch{.ior = 1.336f, .iris = .2f, .irisCentre = glm::vec2(.4f, .55f), .irisDepth = .7f,
                               .corneaShape = glm::vec3(.3f, .02f, .01f), .pupilPainted = .3f, .pupil = .5f, .limbus = .2f});
+    glass.define("Fringe", Patch{.ior = 1.55f, .hair = .004f, .hairAcross = .2f, .hairTilt = .05f, .hairRotation = 1.5f});
     glass.define("Skin", Patch{.scatter = .9f, .scatterDistance = glm::vec3(.0037f, .0014f, .0007f)});
     Patch reset; // A child returns attenuation to infinite with 0 in JSON.
     reset.attenuationDistance = std::numeric_limits<float>::infinity();
@@ -385,6 +394,10 @@ void lobeFields(const Scope& scope) {
                 eye.corneaShape == glm::vec3(.3f, .02f, .01f) && eye.pupilPainted == .3f && eye.pupil == .5f && eye.limbus == .2f &&
                 skin.iris == 0 && lobes(eye).active(),
             "An eye in a library");
+    const auto fringe = decoded.resolve("Fringe");
+    require(fringe.hair == .004f && fringe.hairAcross == .2f && fringe.hairTilt == .05f && fringe.hairRotation == 1.5f && eye.hair == 0 && lobes(fringe).active(),
+            "Hair in a library");
+    rejects([] { (void)Patch{.scatter = .5f, .hair = .004f}.apply(); });
     rejects([] { (void)Patch{.thickness = 1.f, .iris = .2f}.apply(); });
     require(std::isinf(decoded.resolve("Clear").attenuationDistance), "Infinite attenuation");
     const auto asV1 = [](std::string text) {

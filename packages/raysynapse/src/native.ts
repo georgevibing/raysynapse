@@ -238,7 +238,8 @@ export class Native {
       const [type, message] = this.#module.getExceptionMessage(error);
       this.#module.decrementExceptionRefcount(error);
       if (/bad_alloc/.test(type)) return fail('budget', 'The browser gives this page no more memory');
-      if (/\bFull$/.test(type)) return fail('budget', message);
+      // The module gives C++ names in their short form. build.mjs checks that it still holds this one.
+      if (type === 'N6engine5stage4FullE') return fail('budget', message);
       return fail(code ?? (/invalid_argument|out_of_range|length_error|domain_error/.test(type) ? 'option' : 'internal'), message || type);
     }
   }

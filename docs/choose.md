@@ -42,6 +42,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **An eye is a material choice.** Set `lobes.iris` on the material of an eyeball and it draws with a cornea on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws the eye as painted.
 
+### [Hair](hair.md)
+
+**Hair is a material choice.** Set `lobes.hair` on the material of the hair and it draws with strands that let light through on Medium and High. In `raster.hpp` leave `q.lobes = lobes;` in `prepared` and keep `engine_stage_lobes(game)` in CMakeLists.txt. In your loop set `q.lobes = true;`. Compare with `fx.disableLobes = true;`, which draws a brushed surface.
+
 ### [Moving a surface](shaders.md)
 
 **Vertex motion is a material choice.** The starter already sets `q.shaders = looks::shaders;` in `raster.hpp`. No tier or Effects switch controls it. Stage `engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)` and select wobble with 3. Use 1 to restore the ordinary material. In your loop supply the same shader list and a matching material shader index and displacement bound. Motion cannot be inferred safely because an understated bound clips the moving silhouette.

@@ -17,7 +17,8 @@ class OcclusionPass {
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
 
     void create(const wgpu::Device& device, const wgpu::ShaderModule& horizonModule,
-                const wgpu::ShaderModule& filterModule, const wgpu::ShaderModule& tracedModule, unsigned samples) {
+                const wgpu::ShaderModule& filterModule, const wgpu::ShaderModule& tracedModule,
+                const std::array<wgpu::ShaderModule, 3>& pointModules, unsigned samples) {
         using namespace wgpu;
         gpu = device;
         const auto compute = ShaderStage::Compute;
@@ -45,6 +46,12 @@ class OcclusionPass {
             const ComputePipelineDescriptor tracedDesc{.layout = pipelines,
                                                        .compute = {.module = tracedModule, .entryPoint = "horizonPass"}};
             traced = gpu.CreateComputePipeline(&tracedDesc);
+            constexpr std::array entry{"horizonPass", "smoothPass", "filterPass"};
+            for (unsigned i = 0; i < atPoints.size(); ++i) {
+                const ComputePipelineDescriptor desc{.layout = pipelines,
+                                                     .compute = {.module = pointModules[i], .entryPoint = entry[i]}};
+                atPoints[i] = gpu.CreateComputePipeline(&desc);
+            }
         }
         const ComputePipelineDescriptor filterDesc{.layout = pipelines,
                                                    .compute = {.module = filterModule, .entryPoint = "filterPass"}};
@@ -71,10 +78,11 @@ class OcclusionPass {
             return glm::vec4(0);
         if (view.width != width || view.height != height) {
             release(slot);
-            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage, .size = uint64_t(width) * height * 4};
+            const wgpu::BufferDescriptor desc{.usage = wgpu::BufferUsage::Storage,
+                                              .size = gpu::detail::occlusionRaw(width, height) * 4};
             view.raw = gpu.CreateBuffer(&desc);
             const wgpu::BufferDescriptor fieldDesc{.usage = wgpu::BufferUsage::Storage,
-                                                   .size = desc.size + gpu::detail::occlusionHeader * 4};
+                                                   .size = (uint64_t(width) * height + gpu::detail::occlusionHeader) * 4};
             for (auto& field : view.fields)
                 field = gpu.CreateBuffer(&fieldDesc);
             view.width = width;
@@ -102,7 +110,7 @@ class OcclusionPass {
         return cached.group;
     }
 
-    // After the camera pass, which stored its depth.
+    // After the camera pass, which stored its depth. A frame that names light points traces from them.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, unsigned slot,
                 const wgpu::TextureView& depth, const wgpu::TextureView& motion, const gpu::detail::OcclusionFrame& frame,
                 const gpu::AmbientOcclusion& settings, const wgpu::Buffer& trees) {
@@ -126,11 +134,21 @@ class OcclusionPass {
             images = {gpu.CreateBindGroup(&desc), depth, motion, trees};
         }
         const unsigned groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
-        auto pass = encoder.BeginComputePass();
+        const wgpu::ComputePassDescriptor label{.label = "Ambient occlusion"};
+        auto pass = encoder.BeginComputePass(&label);
         pass.SetBindGroup(0, images.group);
-        pass.SetPipeline(settings.quality == gpu::OcclusionQuality::traced ? traced : horizon);
-        pass.DispatchWorkgroups(groupsX, groupsY, 1);
-        pass.SetPipeline(filter); // Dispatches in one pass see each other's storage writes.
+        // Dispatches in one pass see each other's storage writes.
+        const bool points = frame.eye.w > 0;
+        if (points) {
+            for (const auto* program : {&atPoints[0], &atPoints[1]}) {
+                pass.SetPipeline(*program);
+                pass.DispatchWorkgroups((view.width + 31) / 32, (view.height + 31) / 32, 2);
+            }
+        } else {
+            pass.SetPipeline(settings.quality == gpu::OcclusionQuality::traced ? traced : horizon);
+            pass.DispatchWorkgroups(groupsX, groupsY, 1);
+        }
+        pass.SetPipeline(points ? atPoints[2] : filter);
         pass.DispatchWorkgroups(groupsX, groupsY, 1);
         pass.End();
         gpu::detail::occlusionRecorded(view.track, settings, view.width, view.height, step);
@@ -144,7 +162,8 @@ class OcclusionPass {
     }
     [[nodiscard]] uint64_t bytes(unsigned slot) const {
         const auto& view = views.at(slot);
-        return view.raw ? uint64_t(view.width) * view.height * 12 + 2 * gpu::detail::occlusionHeader * 4 : 0;
+        return view.raw ? (gpu::detail::occlusionRaw(view.width, view.height) +
+                           2 * (uint64_t(view.width) * view.height + gpu::detail::occlusionHeader)) * 4 : 0;
     }
 
   private:
@@ -168,6 +187,7 @@ class OcclusionPass {
     wgpu::Device gpu;
     wgpu::BindGroupLayout layout;
     wgpu::ComputePipeline horizon, traced, filter;
+    std::array<wgpu::ComputePipeline, 3> atPoints; // Rays, smoothing and the filter from light points.
     wgpu::Buffer constants, empty;
     wgpu::Sampler nearest;
     std::vector<View> views;

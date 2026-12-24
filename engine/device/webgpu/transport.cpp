@@ -612,12 +612,16 @@ struct Pipeline::Impl final : MapScene {
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
                 occlusionLayout = true;
                 const std::string four = quality.sceneSamples == 4 ? "4" : "";
-                occlusion.create(gpu, shader(cfg.shaderDirectory, ("ambient-occlusion-horizon" + four).c_str()),
-                                 shader(cfg.shaderDirectory, ("ambient-occlusion-filter" + four).c_str()),
-                                 quality.diffuseGrid
-                                     ? shader(cfg.shaderDirectory, ("ambient-occlusion-traced" + four).c_str())
-                                     : wgpu::ShaderModule{},
-                                 quality.sceneSamples);
+                const auto part = [&](const std::string& name) {
+                    return shader(cfg.shaderDirectory, ("ambient-occlusion-" + name).c_str());
+                };
+                wgpu::ShaderModule traced;
+                std::array<wgpu::ShaderModule, 3> rays; // From light points.
+                if (quality.diffuseGrid) {
+                    traced = part("traced" + four);
+                    rays = {part("point-rays" + four), part("point-smooth"), part("point-filter" + four)};
+                }
+                occlusion.create(gpu, part("horizon" + four), part("filter" + four), traced, rays, quality.sceneSamples);
             }
             hasEnvironment = quality.environment != nullptr;
             if (quality.environment && quality.fogTile)
@@ -1880,7 +1884,9 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         if (effects.lightPoints == LightPoints::automatic && lightPoints.ready(camera.samples) && camera.depth &&
             !effects.jointFiltering && effects.finish.debug != Finish::layers) {
             atPoints.probes = packet.diffuseField != 0;
-            atPoints.occlusion = occlude.enabled && occlude.quality != OcclusionQuality::traced && occlusion.ready() &&
+            atPoints.occlusion = occlude.enabled && occlusion.ready() &&
+                                 (occlude.quality != OcclusionQuality::traced ||
+                                  detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
                                  depthHolds(packet.opaque, packet.instances, !effects.disableLobes);
             if ((atPoints.probes || atPoints.occlusion) && !reservePoints(packet.temporal.width, packet.temporal.height))
                 atPoints = {};
@@ -1937,7 +1943,10 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                             track.views[outputSlot].frames, kept);
         }
         const bool accumulate = packet.view.sampling == render::Sampling::temporal;
-        if (atPoints.occlusion) {
+        // Rays start at the points after the camera pass and keep a history. The horizon needs neither.
+        const bool raysAtPoints = atPoints.occlusion && occlude.quality == OcclusionQuality::traced;
+        const bool shadeAtPoints = atPoints.occlusion && !raysAtPoints;
+        if (shadeAtPoints) {
             // Nothing from the frames before, so their fields can go.
             if (occlusion.bytes(outputSlot))
                 occlusion.release(outputSlot);
@@ -1948,7 +1957,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 outputSlot, packet.temporal.width, packet.temporal.height, occlude,
                 packet.effectCut || (target && !display.rendered[packet.target]), packet.view.reset,
                 detail::occlusionCamera(packet.view.inverseVP, glm::vec3(packet.view.eyeTime)), accumulate);
-        const bool occluding = !atPoints.occlusion && occlusion.ready() && occlusion.running();
+        const bool occluding = !shadeAtPoints && occlusion.ready() && occlusion.running();
         const bool reflections = reflect.ready() && profile.screenReflections && effects.reflections > 0 &&
                                  effects.measurement != Measurement::illuminance && !effects.finish.inspectsSurface();
         if (reflections) {
@@ -2257,7 +2266,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                                detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, diffuseBegin / 4, unsigned(pointsBegin / 4),
                                                   occlude, packet.shadeOffset),
-                               atPoints);
+                               {.probes = atPoints.probes, .occlusion = shadeAtPoints});
         }
         const bool split = needColour || blurs;
         pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
@@ -2366,6 +2375,8 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
                 lens.control.y = packet.lampMoved ? 5.f : 15.f; // The longest memory, as a stored count.
                 lens.control.z = float(occlusion.frame());
                 lens.depth.w = -uniforms.bounce.w; // The grid, as the camera pass finds it.
+                if (raysAtPoints)
+                    lens.eye.w = float(pointsBegin / 4);
             }
             occlusion.encode(queue, encoder, outputSlot, images.depth.view, images.motion.view,
                              lens, occlude, localData);

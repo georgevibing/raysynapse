@@ -22,6 +22,35 @@ float3 decodeNormal(uint bits) {
     return normalize(n);
 }
 
+#ifdef POINT_PLACE
+// Where a point stands, from its first two words. After horizon.slang.
+struct Place {
+    int2 pixel;
+    float3 p,n; // From the eye.
+};
+bool placeFrom(uint2 words,int2 block,out Place place) {
+    float key=asfloat(words.x);
+    place.pixel=0;
+    place.p=place.n=0.;
+    if(key<=0.) return false;
+    place.pixel=4*block+int2(int((words.y>>16u)&3u),int((words.y>>18u)&3u));
+    place.p=positionAt(float2(place.pixel)+.5,(key-occlusion.depth.y)/occlusion.depth.x);
+    place.n=decodeNormal(words.y);
+    return true;
+}
+float3 toEye(float3 p) { return parallelView()?-occlusion.forward.xyz:-normalize(p); }
+// Weights 1 2 2 2 1 on each axis give every cell of the 4 x 4 noise pattern the same total.
+static const float pointTaps[5]={1.,2.,2.,2.,1.};
+// What a point counts for another one, two blocks away at most. Zero off its plane.
+float pointBeside(Place place,Place near,int2 d) {
+    float w=pointTaps[d.x+2]*pointTaps[d.y+2]*saturate(1.-abs(dot(near.p-place.p,place.n))/(.1*occlusion.right.w));
+    float facing=saturate(dot(place.n,near.n));
+    facing*=facing;
+    facing*=facing;
+    return w*facing*facing;
+}
+#endif
+
 #ifdef POINT_READ
 // A pixel as its points are compared with it. Key: as in a point. A plane makes it linear on the
 // screen, and slope is its change per pixel. Face: the plane of the surface, toward the viewer.

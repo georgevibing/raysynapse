@@ -48,6 +48,8 @@ struct Surface {
     float irisDepth = .61f;
     glm::vec3 corneaShape{.3817f, .0356f, .0401f};
     float pupilPainted = .35f, pupil = 0, limbus = .1f;
+    // Hair, as render::MaterialLobes: the metres in which straight light falls to a third turn it on.
+    float hair = 0, hairAcross = .3f, hairTilt = .035f, hairRotation = 0;
     bool operator==(const Surface&) const = default;
 };
 // The surface's lobes, brush included.
@@ -75,6 +77,7 @@ struct Patch {
     std::optional<float> irisDepth;
     std::optional<glm::vec3> corneaShape;
     std::optional<float> pupilPainted, pupil, limbus;
+    std::optional<float> hair, hairAcross, hairTilt, hairRotation;
     [[nodiscard]] bool hasLobes() const; // Any field beyond engine.materials.v1.
     [[nodiscard]] Surface apply(Surface inherited = {}) const;
     [[nodiscard]] static Patch complete(const Surface&);
@@ -148,8 +151,8 @@ class Policy : public render::ScenePolicy {
     void begin(const render::FrameView&, const render::Frustum&) const { checkTopology(); }
     void configure(unsigned id, const render::Material& material, render::DrawStyle& style) const {
         const auto& data = extra[source.draws[id].material];
-        // A slot without the brush keeps glTF anisotropy from Material::lobes.
-        if (data.axis != glm::vec2(0) || !(material.lobes.anisotropy > 0)) {
+        // A slot without the brush keeps glTF anisotropy from Material::lobes, and hair its strands.
+        if (!(material.lobes.hair > 0) && (data.axis != glm::vec2(0) || !(material.lobes.anisotropy > 0))) {
             style.detail.x = data.axis.x;
             style.detail.y = data.axis.y;
         }

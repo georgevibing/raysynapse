@@ -99,6 +99,8 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   const bundled = await bundleImporter(dist);
   for (const file of ['raysynapse.d.ts', 'device-support.d.ts', 'gltf.d.ts', 'pictures.d.ts']) cpSync(join(here, 'src', file), join(dist, file));
   cpSync(join(root, 'examples/starter/template/host/web/support.js'), join(dist, 'device-support.js'));
+  if (!readFileSync(join(built, 'raysynapse.wasm')).includes('N6engine5stage4FullE\0'))
+    throw Error('engine::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
   for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
   for (const file of ['README.md', 'NOTICES.md']) cpSync(join(here, file), join(folder, file));
   cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'));

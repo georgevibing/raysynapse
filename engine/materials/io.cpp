@@ -147,6 +147,10 @@ Json fields(const Patch& p) {
     scalar(doc, "pupilPainted", p.pupilPainted);
     scalar(doc, "pupil", p.pupil);
     scalar(doc, "limbus", p.limbus);
+    scalar(doc, "hair", p.hair);
+    scalar(doc, "hairAcross", p.hairAcross);
+    scalar(doc, "hairTilt", p.hairTilt);
+    scalar(doc, "hairRotation", p.hairRotation);
     return doc;
 }
 
@@ -200,6 +204,10 @@ Json detail::values(const Surface& value) {
     p.pupilPainted = value.pupilPainted;
     p.pupil = value.pupil;
     p.limbus = value.limbus;
+    p.hair = value.hair;
+    p.hairAcross = value.hairAcross;
+    p.hairTilt = value.hairTilt;
+    p.hairRotation = value.hairRotation;
     return fields(p);
 }
 
@@ -283,6 +291,14 @@ Patch detail::patch(const Json& value) {
             result.pupil = number(v);
         else if (id == "limbus")
             result.limbus = number(v);
+        else if (id == "hair")
+            result.hair = number(v);
+        else if (id == "hairAcross")
+            result.hairAcross = number(v);
+        else if (id == "hairTilt")
+            result.hairTilt = number(v);
+        else if (id == "hairRotation")
+            result.hairRotation = number(v);
         else
             throw std::invalid_argument("Unknown material property: " + id);
     }

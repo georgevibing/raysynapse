@@ -29,7 +29,7 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     // A scattering surface takes light past its shadow edge, and through a thin body from behind.
     if(cosine<=0 && !(s.lobe.coatRough>=0 && a.detail.z>0 && dot(s.lobe.coatN,direction)>0) &&
        !(s.lobe.scatter>0 && (s.lobe.depth>0 || cosine>-s.lobe.spread.x)) &&
-       !(s.lobe.iris>0 && dot(s.lobe.eyeZ,direction)>=-.2)) return 0;
+       !(s.lobe.iris>0 && dot(s.lobe.eyeZ,direction)>=-.2) && !(s.lobe.hair>0)) return 0;
     cosine=max(0.,cosine);
 #else
     if(cosine<=0) return 0;
@@ -77,6 +77,13 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
     if(contact>0.) weight*=1.-contact*smoothstep(.5,.95,dot(direction,reflect(-view,mirrorNormal(s))));
 #endif
 #ifdef LOBES
+    [branch] if(s.lobe.hair>0) {
+        float deep=hairGuess(s.lobe,s.n,direction);
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+        if(holds(PART_LAMP_PAGES) && !simple) deep=hairPages(id,position,geometricNormal,direction,deep);
+#endif
+        return power.xyz*weight*hairLight(s.lobe,s.rough,s.n,view,direction,deep/s.lobe.hair);
+    }
     float3 lit=litSurface(s,a,view,direction);
     // Light through a thin body has a shadow of its own, on the far side.
     float3 back=scatterBack;

@@ -37,6 +37,13 @@ class OcclusionPass {
             const Shader tracedCs(directory / ("ambient-occlusion-traced" + four + ".dxil"));
             compute.CS = tracedCs.code();
             traced = build(context, compute, "Create traced occlusion");
+            const std::array names{"ambient-occlusion-point-rays" + four, std::string("ambient-occlusion-point-smooth"),
+                                   "ambient-occlusion-point-filter" + four};
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                const Shader pointCs(directory / (names[i] + ".dxil"));
+                compute.CS = pointCs.code();
+                atPoints[i] = build(context, compute, "Create traced occlusion at light points");
+            }
         }
         compute.CS = filterCs.code();
         filter = build(context, compute, "Create ambient occlusion filter");
@@ -57,12 +64,12 @@ class OcclusionPass {
         if (view.width != width || view.height != height) {
             if (view.raw)
                 context.drain();
-            const UINT64 bytes = UINT64(width) * height * 4;
+            const UINT64 bytes = (UINT64(width) * height + detail::occlusionHeader) * 4;
             const auto uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            view.raw = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+            view.raw = context.buffer(detail::occlusionRaw(width, height) * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                       L"Ambient occlusion horizons", uav);
             for (auto& field : view.fields)
-                field = context.buffer(bytes + detail::occlusionHeader * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
+                field = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT,
                                        L"Ambient occlusion field", uav);
             view.width = width;
             view.height = height;
@@ -82,7 +89,8 @@ class OcclusionPass {
     [[nodiscard]] bool reprojecting() const { return step.reproject; }
 
     // After the camera pass, with its depth in DEPTH_WRITE and motion readable by pixel
-    // shaders. Leaves both as it found them. Rebinds nothing of the caller's.
+    // shaders. Leaves both as it found them. Rebinds nothing of the caller's. A frame that names light
+    // points traces from them.
     void record(Context& context, List& list, UINT slot, UINT flight, ID3D12Resource& depth, ID3D12Resource& motion,
                 const detail::OcclusionFrame& frame, const AmbientOcclusion& settings, ID3D12Resource* trees) {
         auto& view = views.at(slot);
@@ -116,10 +124,19 @@ class OcclusionPass {
         if (rays)
             list.SetComputeRootShaderResourceView(5, trees->GetGPUVirtualAddress());
         const UINT groupsX = (view.width + 7) / 8, groupsY = (view.height + 7) / 8;
-        list.SetPipelineState(rays ? traced.Get() : horizon.Get());
-        list.Dispatch(groupsX, groupsY, 1);
-        uavBarrier(list, *view.raw.Get());
-        list.SetPipelineState(filter.Get());
+        const bool points = frame.eye.w > 0;
+        if (points) {
+            for (std::size_t i = 0; i < 2; ++i) {
+                list.SetPipelineState(atPoints[i].Get());
+                list.Dispatch((view.width + 31) / 32, (view.height + 31) / 32, 2);
+                uavBarrier(list, *view.raw.Get());
+            }
+        } else {
+            list.SetPipelineState(rays ? traced.Get() : horizon.Get());
+            list.Dispatch(groupsX, groupsY, 1);
+            uavBarrier(list, *view.raw.Get());
+        }
+        list.SetPipelineState(points ? atPoints[2].Get() : filter.Get());
         list.Dispatch(groupsX, groupsY, 1);
         uavBarrier(list, *view.fields[step.write].Get());
         transition(list, motion, both, pixel);
@@ -136,7 +153,8 @@ class OcclusionPass {
     // Bytes held for a view.
     [[nodiscard]] UINT64 bytes(UINT slot) const {
         const auto& view = views.at(slot);
-        return view.raw ? UINT64(view.width) * view.height * 12 + 2 * detail::occlusionHeader * 4 : 0;
+        return view.raw ? (detail::occlusionRaw(view.width, view.height) +
+                           2 * (UINT64(view.width) * view.height + detail::occlusionHeader)) * 4 : 0;
     }
 
   private:
@@ -154,6 +172,7 @@ class OcclusionPass {
     }
     ComPtr<ID3D12RootSignature> root;
     Pipeline horizon, traced, filter;
+    std::array<Pipeline, 3> atPoints; // Rays, smoothing and the filter from light points.
     Descriptors heap;
     std::vector<View> views;
     detail::OcclusionStep step; // Of the view being recorded.

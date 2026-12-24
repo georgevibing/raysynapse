@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { eyes } from './eye.mjs';
+import { hair } from './hair.mjs';
 import { scatter } from './scatter.mjs';
 
 const ROWS = ['row', 'row-4x', 'row-pages', 'row-target', 'row-output', 'row-off', 'row-blend', 'row-cutout',
@@ -478,6 +479,11 @@ export function skin(read, ref) {
   lines.push(`skin-e: eyes posed on the GPU against the CPU: ${eyed.mean.toFixed(3)} codes on average, ${eyed.worst} at most over ${eyed.count} px; from the stock parts ${shown.mean.toFixed(2)}`);
   assert(eyed.mean <= 0.25 && eyed.worst <= 8, `skin-e: posed on the GPU an eye is ${eyed.mean.toFixed(3)} codes off, ${eyed.worst} at most`);
   assert(shown.mean > 2, `skin-e: the eye parts are ${shown.mean.toFixed(2)} codes from stock`);
+  // Hair finds its strands from them too. The same limits.
+  const hairy = worstOn(read('skin-h'), read('skin-h-cpu'), seen), strands = worstOn(read('skin-h'), read('skin-b1-stock'), seen);
+  lines.push(`skin-h: hair posed on the GPU against the CPU: ${hairy.mean.toFixed(3)} codes on average, ${hairy.worst} at most over ${hairy.count} px; from the stock parts ${strands.mean.toFixed(2)}`);
+  assert(hairy.mean <= 0.25 && hairy.worst <= 8, `skin-h: posed on the GPU hair is ${hairy.mean.toFixed(3)} codes off, ${hairy.worst} at most`);
+  assert(strands.mean > 2, `skin-h: the hair parts are ${strands.mean.toFixed(2)} codes from stock`);
 
   for (const sun of SKIN_SUNS) {
     const name = `skin-c-${sun}`;
@@ -729,6 +735,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...aoLobes(read));
   lines.push(...scatter(read, ref, dir, references));
   lines.push(...eyes(read, ref, dir, references));
+  lines.push(...hair(read, ref, dir, references));
 
   const edges = JSON.parse(readFileSync(join(references, 'slab.json'), 'utf8')).edges;
   const wrong = JSON.parse(readFileSync(join(references, 'slab-negative.json'), 'utf8')).edges;
