@@ -34,7 +34,11 @@ The 134 are single hairs that stand out from the head.
 | `start` | 37, 42, 38 | 0, 0, 0 | 95, 91, 79 |
 | `leave` | 40, 35, 29 | 40, 35, 29 | 91, 69, 63 |
 
-Every older number of `--temporal` is the same as before the fix.
+Chromium gives the same numbers. On both backends every older frame of `--temporal` with the [newer filter](engineering/how-it-works.md#reconstruct-the-camera) is the same as before the fix, byte for byte.
+
+**Cost.** None that shows. The resolve took turns with the old one on D3D12 at 1920 × 1080: 0.31 against 0.32 ms before a wall and 0.44 to 0.46 against 0.46 ms before 2,304 cards. Neither scene has many thin lines, where the new test runs.
+
+**Regression.** The other suites of `kit-check` draw as before on both backends, with [Salt Flats](../examples/worlds/flats.md), [Hills](../examples/hills/README.md) and every recipe. One failure is not from this change: since [the outlines at Low](#smooth-the-outlines-at-low) the plain filter leaves a trail of 3 steps in the base suite, where 2 are allowed, and four parked numbers of `--occlusion` are above their record. Its author is working on it.
 
 **Still open.** A thin object that sets off by itself, before a still camera, leaves a faint copy for up to eight frames. The motion of the pixel says nothing about it. One rule that ended the lock sooner where a line had been seen often cleared `leave` too. It cost far more than it gave: the contrast of thin detail in a pan fell from 89.1 to 70.4% and lost tile-frames rose from 629 to 5,635. It was dropped and the case is [parked](roadmap.md#parked-issues).
 
