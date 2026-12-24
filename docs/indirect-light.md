@@ -4,7 +4,7 @@ A lit red wall can tint a white floor. A ceiling lamp can light a block after it
 
 ## Turn it on
 
-**Bounce light is off by default.** Try it beside a sunlit wall or in the [light room](../examples/light-room/README.md). Add `engine_stage_diffuse_grid(game)` after the last material in `CMakeLists.txt`. In `raster.hpp`, add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame`, after `fx.indirect = fx.bounceRadius = 0;`, add `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Rebuild both players. Set `fx.indirect = 0;` to compare with the return disabled.
+**Bounce light is on at Medium and High.** `bounceLight` in `raster.hpp` turns on probes, which light a whole level. Low leaves it off. Set it to `false` and remove `engine_stage_diffuse_grid` from `CMakeLists.txt` to save graphics memory and part of the download. In the game, look at a shaded wall beside sunlit ground. In your own loop set `q.diffuseGrid = true;` for the Pipeline and `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::probes;` for each draw. Set `fx.indirect = 0;` to compare.
 
 ### Light a small scene
 
@@ -55,7 +55,7 @@ Read these values after a successful draw. For several cameras, read them after 
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
 | `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
 
-For a clean stock build leave `q.diffuseGrid` false and omit the grid staging call. Zero strength keeps the reserved memory. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
+Zero strength keeps the reserved memory. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
 
 Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts.
 

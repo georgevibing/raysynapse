@@ -17,6 +17,8 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- New games [bounce light](docs/indirect-light.md) at Medium and High, from probes around the camera. `bounceLight` in `raster.hpp` turns it off. Games made earlier stay as they are. The state that tools read says which technique drew, as `rendering.bounceLight`.
+- Probe light is right on walls and ground under an open sky, and a gap too narrow for the probes is dark instead of black.
 - A HUD sprite drawn smaller than its picture reads the [smaller levels](docs/display.md#hud-coordinates-and-colour) of its texture, so fine lines no longer break up. A picture with one level looks as before.
 - [Detailed models](docs/lod.md) cost less in shadows. Every shadow page picks its own simpler version by the size of its texels. Before, all pages drew what the camera drew. `Stage::detail` now allows one pixel by default, before half a pixel. Set `stage.detail(.5f)` for the old camera picture. [Times](docs/engineering/dense-scenes.md).
 - A browser game can hold a scene of up to 1 GB where the graphics card allows it. Before, every browser stopped at 256 MB. `Pipeline::limits()` reports what the device gives, and a scene that is too large names both sizes. A project made before this needs the new [support.js](examples/starter/template/host/web/support.js). [Limits](docs/stage.md#limits).

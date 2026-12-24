@@ -2,6 +2,29 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Turn bounce light on in new games
+
+24 December 2026 · rendering P4.1, row 1 · [Starter](../examples/starter/README.md) · RTX 4090, Direct3D 12 and Chrome WebGPU
+
+**Outcome.** A new game has light that bounces off the scene at Medium and High. Shaded sides of crates and the underside of the robot take the warm colour of the ground. Low draws as before. In the open yard the difference is small. It grows under a roof and between walls.
+
+**Why now.** Probes [hold 60 frames a second on a MacBook Air](#time-bounce-light-again-on-a-macbook-air) at both levels for ten minutes, and the flaw found there [is fixed](#light-a-gap-that-no-probe-sees).
+
+| Starter | Without | With |
+|---|---:|---:|
+| Browser download, all files | 7.0 MB | 9.8 MB |
+| The same with gzip | 1.6 MB | 2.3 MB |
+| Frame on an RTX 4090, 1920 × 1080, Medium | 0.54 ms | 0.87 ms |
+| The same at High | 0.73 ms | 1.16 ms |
+
+The frame times are the fastest of 8 runs in turns, each the median of 900 frames, because other programs used the graphics card. The graphics memory was measured on the MacBook Air: 135 MB of buffers at Medium instead of 48.
+
+**Change.** `bounceLight` in [raster.hpp](../examples/starter/template/raster.hpp) is the one switch. CMake stages the programs at the end of the file, so a surface shader added later gets bounce light too. The state that tools read names the technique of the last view as `rendering.bounceLight`. Games made earlier stay as they are. Meridian keeps its own panels, and Hills and the fires their own light.
+
+**Checks.** Three frames at each level match between Direct3D 12 and Chrome: at most 0.007% of the pixels differ by more than two codes. Direct3D 12 gave no debug layer message. Low draws no probes on either.
+
+**Limits.** The memory stays reserved when a player changes to Low. Traced contact stays opt-in, because it misses 60 frames a second at High on the MacBook Air. No phone was tried.
+
 ## Light a gap that no probe sees
 
 24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · RTX 4090, Direct3D 12 and Chrome WebGPU · not run on a MacBook yet

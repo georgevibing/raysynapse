@@ -39,7 +39,7 @@ const flags=!off, glass=!off, mirror=mode==='mirror'||returns, occlusion=mist||r
 // scenery.hpp uses the shader after silk for the ground.
 put('looks.hpp','#pragma once\n#include <engine/device/pipeline.hpp>\n#include <vector>\n#include <string>\nnamespace looks { inline const std::vector<std::string> shaders{'+
   (flags?'"silk", ':'')+'engine::gpu::terrainLayersShader}; }\n');
-let cmake=load('CMakeLists.txt').replace(/^engine_stage_(?:material|reflections)\(game.*\n/gm,'');
+let cmake=load('CMakeLists.txt').replace(/^(?:engine_stage_(?:material|reflections)\(game|cmake_language\(DEFER CALL engine_stage_diffuse_grid).*\n/gm,'');
 cmake=cmake.replace('engine_stage_hud(game)',[
   'engine_stage_hud(game)',
   'engine_stage_terrain_layers(game)', // The slopes go without contact shade in mist and return.
@@ -79,6 +79,7 @@ const table=off ? '{512,0,false}, {512,0,false}, {512,0,false}' : [
     occlusion:occlusion?'{.enabled=true}':'{}'})].join(',\n    ');
 let raster=starter.replace('namespace raster {','namespace raster {\ninline constexpr bool temporalOnly = '+(mirror||mist)+', flags = '+flags+', glass = '+glass+', returns = '+returns+';')
   .replace(listed,'inline constexpr Level levels[]{\n    '+table+'};')
+  .replace('bool bounceLight = true;','bool bounceLight = false;')
   .replace('q.lobes = lobes;', 'q.lobes = lobes;\n    q.indirectSurfaces = returns;')
   // The supplied panels gather their light from the sun map, which cascades leave unread.
   .replace('q.shadowResolution = sunMap();', 'q.shadowResolution = returns ? levels[2].shadowMap : sunMap();')
@@ -96,7 +97,7 @@ if (mirror) raster=raster.replace('q.shaders = looks::shaders;', [
 if (returns) raster=raster.replace('fx.indirect = fx.bounceRadius = 0;',
     'fx.indirect = 1; fx.bounceRadius = 8; fx.indirectGrid = 2;');
 if (off) raster=raster.replace('output.apply(pipeline);','output.hdr = false;\n    output.apply(pipeline);');
-if (!raster.includes(table) || !raster.includes('q.indirectSurfaces = returns;') ||
+if (!raster.includes(table) || !raster.includes('bool bounceLight = false;') || cmake.includes('stage_diffuse_grid') || !raster.includes('q.indirectSurfaces = returns;') ||
     !raster.includes('q.shadowResolution = returns ?') || !raster.includes('autoExposure, .92f') ||
     (mirror && !raster.includes('q.reflectionPlanes = obsidian;')) ||
     (returns && !raster.includes('fx.indirect = 1;')) || !cmake.includes('engine_stage_hud(game)'))

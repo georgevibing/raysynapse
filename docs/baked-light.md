@@ -4,7 +4,7 @@ A street full of lamps can keep its soft bounce, dark doorways and lamp shadows 
 
 ## Turn it on
 
-**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
+**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Set `bounceLight` to `false` there and remove `engine_stage_diffuse_grid` from CMakeLists.txt, because a pipeline takes one of the two. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
 
 ### Give each vertex its light
 

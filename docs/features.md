@@ -6,13 +6,13 @@ Use the [starter](../examples/starter/README.md) to play, then [choose your feat
 
 For an existing C++ project, [install the SDK](distribution.md) and pick the modules you need. The [installed example](../examples/installed/README.md) shows the forward path on both devices. A package only stages the shader profiles the application requests.
 
-| Select | Sun shadows | Fine detail | Exposure and bloom | Materials |
-|---|---|---|---|---|
-| Low · F6 | One 512² map | Original image filter | Manual, no bloom | Same as Medium, with a softer shadow edge on [skin](skin.md) in place of the blur. 1280 × 720 cap |
-| Medium · F7 | Three 1024² cascades to 40 m | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth, brushed metal, car paint, skin, eyes and hair when present |
-| High · F8 | Four 1024² cascades to 80 m | Rebuilt, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
+| Select | Sun shadows | Bounce light | Fine detail | Exposure and bloom | Materials |
+|---|---|---|---|---|---|
+| Low · F6 | One 512² map | None | Original image filter | Manual, no bloom | Same as Medium, with a softer shadow edge on [skin](skin.md) in place of the blur. 1280 × 720 cap |
+| Medium · F7 | Three 1024² cascades to 40 m | [Probes](indirect-light.md) | [Rebuilt](lighting-motion.md), smaller history | Automatic, pyramid 0.06 | Glass, cloth, brushed metal, car paint, skin, eyes and hair when present |
+| High · F8 | Four 1024² cascades to 80 m | Probes | Rebuilt, larger history where it fits | Automatic, pyramid 0.06 | Same options as Medium, with [reflections](reflections.md) on glossy surfaces |
 
-Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp). `Scale::off` turns rebuilt detail off and `false` turns reflections off. Only the chosen tier's history, reflection images and shadow pages are in memory.
+Each choice is one value in a row of [raster.hpp](../examples/starter/template/raster.hpp). `Scale::off` turns rebuilt detail off and `false` turns reflections off. `bounceLight` above the rows turns bounce light off. Only the chosen tier's history, reflection images and shadow pages are in memory.
 
 F5 restores Auto on Windows. Use the quality menu in the browser. All three use a temporal view while walking and request HDR when available. Start with Low on a phone. Without a WebGPU adapter the page explains how to recover before downloading game data.
 
@@ -41,7 +41,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Shade creases](ambient-occlusion.md) | Yes | Yes | Opt-in | `Quality::ambientOcclusion`, `Effects::ambientOcclusion` | Medium 0.82–0.85 ms with the camera at every pixel. Belongs to the frame on screen at light points. Views that need every pixel are one frame late and trail behind close moving objects. Traced adds contact shadows to probe light from light points, one frame late, and draws as High without probes. |
 | [Ground characters in shade](body-shade.md) | Yes | Yes | Opt-in | `Pipeline::setBodyShade` | Fit capsules once per model, pass them every frame. 0.14 ms for eight people in view at 1080p, more with many lamps. At most 64 bodies. |
 | [Reflect floors and glass](reflections.md) | Yes | Yes | High with data. Mirrored floor opt-in | `Quality::screenReflections`, `Quality::reflectionTechnique`, `Quality::reflectionPlanes`, `Effects::reflections`, `Effects::screenReflections` | Use High with one sample and a plane for moving objects off screen. Surfaces that can reflect draw once more. DrawStyle::reflects leaves one out. Read reflectionState for movingMirror and glassFallback. Plain native mirrors use stock history without lobes or marked widths. A reconstructed pane keeps local or sky light. Screen misses lose off-screen motion. |
-| [Light from the scene](indirect-light.md) | Probes, shared or DXR | Probes or shared | Opt-in | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples`, `Effects::lightPoints` | Up to 128 nearby draws, 32 MiB for grids, mesh trees and probes. Probes suit whole levels. Traced occlusion adds their small contact shadows. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
+| [Light from the scene](indirect-light.md) | Probes, shared or DXR | Probes or shared | Medium and High | `Quality::diffuseGrid`, `Effects::diffuseLight`, `Effects::diffuseSamples`, `Effects::lightPoints` | Up to 128 nearby draws, 32 MiB for grids, mesh trees and probes. Probes suit whole levels. Traced occlusion adds their small contact shadows. Check diffuseLimited(). Automatic selects shared. Enhanced requests DXR on Windows. |
 | [Return light from panels](indirect-light.md#keep-a-supplied-panel-list) | Yes | Yes | Opt-in | `Quality::indirectSurfaces`, `Effects::indirect`, `Effects::bounceRadius`, `Effects::indirectGrid`, `Pipeline::setIndirectSurfaces` | Supply blockers. At grid 2 with eight panels the camera took 0.754 ms. Missing walls leak. Contact jumps 64 codes against four. |
 | [Coat car paint and lacquer](surfaces.md#car-paint-and-lacquer) | Yes | Yes | With data | See guide | One more highlight per light on coated surfaces. A browser draws the coat evenly when its maps cannot share a texture. |
 | [Spread light under skin](skin.md) | Blur or softer edge | Blur or softer edge | With data. Blur on Medium, High | `Quality::scatterBlur`, `Effects::scatterBlur` | The blur takes 33 bytes a pixel and up to 15 small passes in a view that shows skin. Elsewhere the shadow edge softens instead. |

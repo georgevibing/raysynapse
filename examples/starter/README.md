@@ -33,7 +33,7 @@ Leave `./dev` running while you work. [Saving a file changes the running game](#
 
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
 
-Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The programs of every level are ready at startup, and only the chosen level's history, reflection images and shadow pages are in memory. Medium uses three 1024² pages, High uses four and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. The last picture stays until the new level draws, and a level the device cannot hold leaves the old one in use. A changed window size can still resize the view. With fog requested on any tier, the starter reserves the finest requested grid. High also [reflects](../../docs/reflections.md) the scene in glossy surfaces such as the robot’s visor. Disable the optional Enter switch with fog or contact shade. It also turns reflections off. Contact shade and reflections can share a level. Medium and High [rebuild fine detail](../../docs/lighting-motion.md) from earlier frames. `Scale::off` in a row turns that off and `false` after `.01f` turns reflections off.
+Change one row in [raster.hpp](template/raster.hpp) to tune a tier. The programs of every level are ready at startup, and only the chosen level's history, reflection images and shadow pages are in memory. Medium uses three 1024² pages, High uses four and Low uses the 512² sun map. The quality box and F5–F8 reuse that pipeline. The last picture stays until the new level draws, and a level the device cannot hold leaves the old one in use. A changed window size can still resize the view. With fog requested on any tier, the starter reserves the finest requested grid. Medium and High have [bounce light](../../docs/indirect-light.md), which `bounceLight` in the same file turns off. High also [reflects](../../docs/reflections.md) the scene in glossy surfaces such as the robot’s visor. Disable the optional Enter switch with fog or contact shade. It also turns reflections off. Contact shade and reflections can share a level. Medium and High [rebuild fine detail](../../docs/lighting-motion.md) from earlier frames. `Scale::off` in a row turns that off and `false` after `.01f` turns reflections off.
 
 ### Check the combined effects
 
@@ -145,7 +145,7 @@ Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder wit
 | Any folder | Every file loads by relative address |
 | Usual types for `.html` and `.js` | With `.wasm` as `application/wasm` the program starts sooner. With any other type it still starts |
 | No extra headers | The game uses one thread and needs no cross-origin isolation |
-| Compression if offered | 3.1 MB becomes 0.6 MB with gzip for the unchanged starter |
+| Compression if offered | 9.8 MB becomes 2.3 MB with gzip for the unchanged starter |
 
 This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://raysynapse.com/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.
 

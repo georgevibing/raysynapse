@@ -36,7 +36,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### [Indirect light](indirect-light.md)
 
-**Bounce light is off by default.** Try it beside a sunlit wall or in the [light room](../examples/light-room/README.md). Add `engine_stage_diffuse_grid(game)` after the last material in `CMakeLists.txt`. In `raster.hpp`, add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared`. In `frame`, after `fx.indirect = fx.bounceRadius = 0;`, add `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::shared;`. Rebuild both players. Set `fx.indirect = 0;` to compare with the return disabled.
+**Bounce light is on at Medium and High.** `bounceLight` in `raster.hpp` turns on probes, which light a whole level. Low leaves it off. Set it to `false` and remove `engine_stage_diffuse_grid` from `CMakeLists.txt` to save graphics memory and part of the download. In the game, look at a shaded wall beside sunlit ground. In your own loop set `q.diffuseGrid = true;` for the Pipeline and `fx.indirect = 1; fx.diffuseLight = engine::gpu::DiffuseLight::probes;` for each draw. Set `fx.indirect = 0;` to compare.
 
 ### [Glass, cloth and metal](surfaces.md)
 
@@ -76,7 +76,7 @@ For options that exclude `alternateRaster` or custom shaders, leave `switchQuali
 
 ### [Baked static light](baked-light.md)
 
-**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
+**Baked light is off by default** because the renderer cannot invent the values. In CMake, call `engine_stage_baked_light(game)` after the last camera, material and lobe call. In `raster.hpp` add `q.bakedLight = true;` after `q.shaders = looks::shaders;` in `prepared`. Set `bounceLight` to `false` there and remove `engine_stage_diffuse_grid` from CMakeLists.txt, because a pipeline takes one of the two. Fill `Scene::baked` before you create the pipeline. Remove both to return to live light alone.
 
 ### Baked probes
 

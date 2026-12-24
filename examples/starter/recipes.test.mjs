@@ -466,11 +466,8 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text)',
     'target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::assets-stream)',
   );
-  // Only this test player needs the opt-in grid variants from day-and-night.
-  const lastMaterial = 'engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)';
-  assert(cmakeText.includes(lastMaterial));
-  if (!cmakeText.includes('engine_stage_diffuse_grid(game)'))
-    cmakeText = cmakeText.replace(lastMaterial, lastMaterial + '\nengine_stage_diffuse_grid(game)');
+  // day-and-night reads bounce light from the programs that the starter stages last, after every material.
+  assert(cmakeText.includes('cmake_language(DEFER CALL engine_stage_diffuse_grid game)'));
   writeFileSync(cmakePath, cmakeText, 'utf8');
 
   // Build one starter driver whose active recipe is selected at runtime so all 28

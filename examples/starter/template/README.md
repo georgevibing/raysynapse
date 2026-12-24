@@ -127,7 +127,7 @@ Run `./dev serve` and open the address it prints. It serves `dist/web` from a su
 - **Use HTTPS.** Browsers turn WebGPU off on plain `http://` pages, except on your own computer. The page then says it needs a secure address.
 - **Any folder works.** The page loads its files by relative address, so `https://example.org/games/mine/` is fine.
 - **No special headers.** Serve `.html` and `.js` with their usual types. If the host can, serve `.wasm` as `application/wasm`. Without that the game still starts, a little later.
-- **Turn on compression** if the host offers it. The unchanged starter is a 3.1 MB download and 0.6 MB with gzip.
+- **Turn on compression** if the host offers it. The unchanged starter is a 9.8 MB download and 2.3 MB with gzip.
 
 On GitHub Pages, publish the contents of `dist/web` in any folder of the site. It needs no configuration.
 

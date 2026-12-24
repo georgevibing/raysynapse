@@ -1,10 +1,9 @@
 # Day and night lighting cycle
 
-Rotate the sun, blend the sky and let light bounce off the scenery. The scene lighting is optional and experimental.
+Rotate the sun, blend the sky and let light bounce off the scenery. Light bounces at Medium and High.
 
-1. In `CMakeLists.txt` put `engine_stage_diffuse_grid(game)` after the last `engine_stage_material`. In `raster.hpp`, add `q.diffuseGrid = true;` after `q.shaders = looks::shaders;` in `prepared` so reloads also reserve the shaders.
-2. Paste the helpers above `MyGame` in `main.cpp`. In `draw` remove `const` from `light` and `effects`. After creating them, call `applyDayNight(glm::fract(time / 60.f), light, effects, gpu::DiffuseLight::shared);` for a one-minute day.
-3. Add `void state(host::StateWriter& out) const override { writeDaylight(out, *pipeline); }` to `MyGame`. If you already have a state method, call the helper from there.
+1. Paste the helpers above `MyGame` in `main.cpp`. In `draw` remove `const` from `light` and `effects`. After creating them, call `applyDayNight(glm::fract(time / 60.f), light, effects, effects.diffuseLight);` for a one-minute day. That keeps the bounce light of the chosen quality.
+2. Add `void state(host::StateWriter& out) const override { writeDaylight(out, *pipeline); }` to `MyGame`. If you already have a state method, call the helper from there.
 
 ```cpp
 #include "host/state.hpp"
@@ -32,6 +31,7 @@ inline void applyDayNight(float cycle, engine::gpu::Lighting& light, engine::gpu
 }
 
 inline void writeDaylight(host::StateWriter& out, const engine::gpu::Pipeline& pipeline) {
+    out.flag("probes", pipeline.diffuseLight() == engine::gpu::DiffuseTechnique::probes);
     out.flag("surface", pipeline.diffuseLight() == engine::gpu::DiffuseTechnique::surface);
     out.flag("diffuseLimited", pipeline.diffuseLimited());
 }
@@ -39,11 +39,11 @@ inline void writeDaylight(host::StateWriter& out, const engine::gpu::Pipeline& p
 
 ## What you should see
 
-Shadows sweep across the ground as the sky changes from night blue through warm dawn to bright daylight. Compare shaded ground beside a sunlit wall with the last argument set to `off`, `shared` and `automatic`. Shared and automatic both select the surface technique on Windows and WebGPU.
+Shadows sweep across the ground as the sky changes from night blue through warm dawn to bright daylight. Compare shaded ground beside a sunlit wall with the last argument set to `gpu::DiffuseLight::off` and `probes`. `shared` lights the nearest objects from their surfaces instead.
 
-Run `./dev shot --input '[{"shot":"day"}]' --json`. In `day.json`, `game.surface` reports whether that technique drew the last view. If `game.diffuseLimited` is true the renderer reduced coverage or detail to fit the scene. Inspect nearby blockers for missing shade.
+Run `./dev shot --input '[{"shot":"day"}]' --json`. In `day.json`, `game.probes` and `game.surface` report which technique drew the last view. If `game.diffuseLimited` is true the renderer reduced coverage or detail to fit the scene. Inspect nearby blockers for missing shade.
 
 ## Likely mistakes
 
-- If a `grid-` program is missing, move the staging call after every material and rebuild.
+- Keep `bounceLight` in `raster.hpp` true, or a draw that asks for bounce light is refused.
 - Keep `effects.continuousLighting` true during the cycle to avoid resetting temporal history as the sun moves. A zero or non-finite `light.direction` fails draw validation.

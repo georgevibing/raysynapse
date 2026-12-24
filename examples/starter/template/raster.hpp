@@ -10,6 +10,12 @@ namespace raster {
 // Set true to reserve both profiles at startup and switch with Enter.
 inline constexpr bool switchQuality = false;
 inline constexpr engine::gpu::RasterProfile performance{1, 512}, fine{4, 2048};
+// Light that bounces off the scene, and less sky under cover, at Medium and High. It takes about 85 MB of
+// graphics memory at Medium. To save that and part of the download, set false here and remove
+// engine_stage_diffuse_grid from CMakeLists.txt. switchQuality turns it off too.
+// Read rendering.bounceLight after a scene draw. See docs/indirect-light.md.
+inline constexpr bool bounceLight = true;
+inline bool bounces() { return bounceLight && !switchQuality && host::preset != host::Preset::low; }
 
 // What each host::Preset asks of the renderer: low, medium, high. Tune them for your game.
 // host::preset is the one in use.
@@ -138,6 +144,7 @@ inline engine::gpu::Quality prepared(const engine::materials::Environment& sky, 
     q.scatterBlur = scatter;
     q.screenReflections = reflections;
     q.shaders = looks::shaders;
+    q.diffuseGrid = bounceLight && !switchQuality;
 #ifdef ENGINE_STUDIO_BENCHMARK
     q.benchmark = true;
 #endif
@@ -206,6 +213,10 @@ inline engine::gpu::Effects frame(glm::vec3 player, bool motionFilter, host::Out
     if (cascades())
         fx.penumbra *= float(pipeline.rasterProfile().shadowResolution) / float(levels[2].shadowMap);
     fx.indirect = fx.bounceRadius = 0;
+    if (bounces()) {
+        fx.indirect = 1;
+        fx.diffuseLight = engine::gpu::DiffuseLight::probes;
+    }
     fx.samples = 1;
     fx.environmentScale = .6f;
     fx.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = level().bloom};

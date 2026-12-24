@@ -111,6 +111,9 @@ engine_stage_material(game NAME toon SOURCE shaders/toon.slang)
 engine_stage_material(game NAME dissolve SOURCE shaders/dissolve.slang)
 # VERTEX also stages the vertex programs for a shader that defines materialVertex.
 engine_stage_material(game NAME wobble SOURCE shaders/wobble.slang VERTEX)
+# Bounce light at Medium and High (bounceLight in raster.hpp). It has to see every surface shader, so it runs
+# at the end of this file, wherever you add yours.
+cmake_language(DEFER CALL engine_stage_diffuse_grid game)
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game.json")
     message(FATAL_ERROR "game.json is missing. It names the player model and its actions. README.md shows an example.")
