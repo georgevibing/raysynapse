@@ -61,3 +61,24 @@ node hair-compare.mjs out/hair                                           # mean 
 ```
 
 Cycles draws every strand with its Chiang model and lets light bounce until it is gone. Each picture is the mean of six tresses. The other two draw the outside of the tress as a mesh, as a game does. A tress looks the same all along, so the comparison takes the mean of each column. Unreal uses its hair shading model with the scatter value that comes nearest to the truth. No content or code of it is stored here.
+
+## Motion
+
+The driver of [Salt Flats](../../worlds/flats.md) from the chest up, in four moves of 120 frames: the camera goes round, the driver turns, the sun goes once round and the camera backs away. Every pose is drawn twice, as a player sees it and held still until it settles. [The rules and the limit](../../../docs/engineering/character-shading.md#done-means) were fixed before the first frame.
+
+```sh
+node motion-scene.mjs out/motion                                         # bust.pack, bust.glb and scene.txt
+kit-check out/motion --motion-scene                                      # ours/*.png
+node motion-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/motion   # unreal/*.png, a new project
+node motion-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/motion unreal-cascades
+node motion-compare.mjs out/motion                                       # trail, flicker and kept hair of every set
+```
+
+Two more commands time the blur of the skin with the face filling the view. The first needs a build of kit-check with `-DKIT_CHECK_COST=ON`.
+
+```sh
+kit-check out/motion --motion-cost
+node motion-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/motion unreal-cost
+```
+
+`ours` is the starter's High level. `unreal` uses its virtual shadow maps and `unreal-cascades` its older ones. The smaller number of the two is the limit. A set takes 2,040 pictures at 1920 × 1080 and about 0.6 GB.

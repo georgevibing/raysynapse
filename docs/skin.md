@@ -4,7 +4,7 @@ Let light spread under a surface, as it does in skin. The edge of a shadow turns
 
 ## Turn it on
 
-**Skin is a material choice.** Set `lobes.scatter` on the material of a face and it draws with a softer shadow edge on Medium and High. To spread its light in the picture too, add `engine_stage_scatter(game)` after `engine_stage_lobes(game)` in CMakeLists.txt. In `raster.hpp`, write `q.scatterBlur = lobes;` after `q.lobes = lobes;` in `prepared`. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
+**Skin is a material choice.** Set `lobes.scatter` on the material of a face. Medium and High then spread its light in the picture and Low softens the edge of its shadow. In `raster.hpp` leave `q.scatterBlur = scatter;` in `prepared` and keep `engine_stage_scatter(game)` in CMakeLists.txt. In your loop set `q.lobes = q.scatterBlur = true;`. Compare with `fx.scatterBlur = false;`.
 
 ### Set up a face
 
@@ -48,11 +48,11 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 
 ### See which one drew
 
-`pipeline.scatterMode()` says how the last view drew such surfaces: `none` when it showed none, `edge` for the softer shadow edge and `blur` for the spread light.
+`pipeline.scatterMode()` says how the last view drew such surfaces: `none` when it showed none, `edge` for the softer shadow edge and `blur` for the spread light. The starter reports it as `rendering.scatterMode`.
 
 ## Cost
 
-- **The blur** runs only in a view that shows such a surface. It draws those surfaces once more in a pass of their own and adds up to 15 small passes over the picture. A face that fills the view costs most.
+- **The blur** runs only in a view that shows such a surface. It draws those surfaces once more in a pass of their own and adds up to 15 small passes over the picture. A face that fills the view costs most, a third of what [Unreal Engine 5.9 takes for it](progress.md#a-face-in-motion-beside-unreal).
 - **Memory.** A view that has shown one keeps about 33 bytes a pixel, 69 MB at 1920 × 1080, or 69 bytes a pixel with four scene samples. A second camera has its own.
 - **Without the blur** the softer edge is a few steps in the same shader and takes no memory.
 - **`thickness`** adds one shadow lookup for each lamp where the surface turns away from it.
@@ -61,7 +61,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 ## Limits
 
 - **The softer edge draws instead** without `Quality::scatterBlur`, with `Effects::scatterBlur` off, on blended materials, in mirrored views, in a render target when all of them together would pass 768 MiB, and in a browser when the [lobe maps of the scene cannot be packed](surfaces.md#limits). It softens the shadow where a surface curves away from the light. It does not soften the edge of a shadow that falls across a face.
-- **Low draws the plain surface** in the starter, as it does for glass and cloth.
+- **Low draws the softer edge** in the starter. It has no blur and none of its memory.
 - **The sun and the lamps shine through thin parts.** The sky and probe light do not.
 - **Thickness does not follow the pose.** It is one value or one map. A thin part takes no shadow from a thing that almost touches its far side.
 - **Light does not cross a gap** wider than six times the widest distance in the scene, and than a 500th of the way to the camera. Lips that just touch share their light.
