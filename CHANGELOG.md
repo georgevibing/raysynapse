@@ -7,6 +7,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Added
 
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
+- A ram stands beside the path in [Hills](examples/hills/README.md), with wool, skin, eyes and horn. Start it with `HILLS=ram` or `?hills=ram`.
 - [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light. Skin, hair, eyes, cloth, paint, glass and brushed metal draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
 
 ### Changed

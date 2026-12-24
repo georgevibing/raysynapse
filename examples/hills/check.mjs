@@ -38,9 +38,10 @@ async function open() {
 }
 
 // Play the walk or a fixed view and save its last frame. Returns what the game printed.
-async function play(view) {
+async function play(view, quality = 'high') {
+  const picture = join(out, `${view.replaceAll(',', '-')}${quality === 'high' ? '' : `-${quality}`}.png`);
   if (!web) {
-    const run = spawnSync(join(player, 'hills.exe'), ['--debug', '--smoke', String(FRAMES), '--capture', join(out, `${view}.png`)],
+    const run = spawnSync(join(player, 'hills.exe'), ['--debug', '--smoke', String(FRAMES), '--quality', quality, '--capture', picture],
       { env: { ...process.env, HILLS: view }, encoding: 'utf8' });
     assert.equal(run.status, 0, `hills.exe ${view} failed\n${run.stdout}${run.stderr}`);
     return run.stdout.split(/\r?\n/);
@@ -51,7 +52,7 @@ async function play(view) {
   page.on('pageerror', (error) => lines.push(`page error ${error.message}`));
   for (let tries = 0; ; ++tries) {
     try {
-      await page.goto(`http://127.0.0.1:${port}/?smoke=${FRAMES}&quality=high&hills=${view}`);
+      await page.goto(`http://127.0.0.1:${port}/?smoke=${FRAMES}&quality=${quality}&hills=${view}`);
       break;
     } catch (error) {
       if (tries === 20) throw error;
@@ -61,7 +62,7 @@ async function play(view) {
   await page.waitForFunction(() => ['done', 'failed'].includes(window.game?.state), null, { timeout: 120000 });
   const state = await page.evaluate(() => window.game);
   assert.equal(state.state, 'done', `The page stopped. ${state.error}\n${lines.join('\n')}`);
-  writeFileSync(join(out, `${view}.png`), await page.locator('#view').screenshot());
+  writeFileSync(picture, await page.locator('#view').screenshot());
   await page.close();
   assert.deepEqual(lines.filter((line) => /error|uncaptured/i.test(line)), [], 'The browser reported errors');
   return lines;
@@ -87,7 +88,17 @@ try {
       `layers ${(last.layers / 1048576).toFixed(2)} MiB`);
   }
   assert(painted > 0, 'The walk painted no tracks');
-  console.log(`hills: ${web ? 'WebGPU' : 'D3D12'} walk, slope, ridge and far views passed; tracks rewrote ${painted} ` +
+  // The ram beside the path: gpu::ScatterMode says how its skin drew. The starter's settings choose it. The walk
+  // passes the ram, and then no skin draws. The ram without material lobes is the control.
+  const names = ['none', 'edge', 'blur'];
+  for (const [view, quality, first, last = first] of [['ram', 'high', 'blur', 'none'], ['ram,close', 'high', 'blur'],
+    ['ram,close', 'low', 'edge'], ['ram,close,stock', 'high', 'none']]) {
+    const modes = (await play(view, quality)).filter((line) => line.startsWith('hills frame=')).map((line) => names[fields(line).scatter]);
+    assert(modes.length >= 5, `${view}: the game reported ${modes.length} frames`);
+    assert(modes[2] === first && modes.at(-1) === last, `${view} at ${quality}: skin drew as ${modes}, not ${first} to ${last}`);
+    console.log(`${view} at ${quality}: skin drew as ${[...new Set(modes)].join(', then ')}`);
+  }
+  console.log(`hills: ${web ? 'WebGPU' : 'D3D12'} walk, slope, ridge, far and ram views passed; tracks rewrote ${painted} ` +
     'chunks on the sampled frames');
 } finally {
   await browser?.close();
