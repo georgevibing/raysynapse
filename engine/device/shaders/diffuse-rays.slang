@@ -10,7 +10,11 @@ static const uint miss=65535u;
 // The tree of an animated mesh holds its rest pose. Seen from its own surface that is wrong.
 #ifdef FIELD_ONLY
 #define POSED(at) (GRID[(at)+30u]>=GRID[GRID[base+23u]+27u])
+// These rays start on what the camera sees. A simpler version of that mesh can lie a little in front of it.
+// Then the ray starts inside and must get out: back faces do not count this far.
+#define LEAVE(at) (4.*asfloat(GRID[(at)+44u]))
 #else
+#define LEAVE(at) 0.
 #define POSED(at) false
 #endif
 // Intersect a world or mesh-local ray without normalizing its transformed
@@ -28,18 +32,21 @@ bool intersectsNode(uint node,float3 p,float3 inv,float limit) {
     float start;
     return interval(p,inv,gridRGB(node)-.00001,gridRGB(node+4u)+.00001,limit,start);
 }
-bool triangleHit(uint at,float3 o,float3 d,inout float distance) {
+bool triangleHit(uint at,float3 o,float3 d,float leave,inout float distance) {
     float3 a=gridRGB(at),u=gridRGB(at+3u),v=gridRGB(at+6u);
     float3 h=cross(d,v),s=o-a,q=cross(s,u);
     float det=dot(u,h);
     if(abs(det)<1.e-12) return false;
     float3 t=float3(dot(s,h),dot(d,q),dot(v,q))/det;
     if(min(t.x,t.y)< -1.e-6 || t.x+t.y>1.000001 || !(t.z>.0001 && t.z<distance)) return false;
+#ifdef FIELD_ONLY
+    if(det<0. && t.z<leave) return false;
+#endif
     distance=t.z;
     return true;
 }
 // All addresses in the triangle page exceed the reserved miss values.
-uint meshIntersection(uint root,float3 o,float3 v,inout float distance,inout uint visits,uint budget) {
+uint meshIntersection(uint root,float3 o,float3 v,float leave,inout float distance,inout uint visits,uint budget) {
     float3 inv=inverseDirection(v);
     uint closest=0u;
     uint node=root,stop=GRID[root+3u];
@@ -51,7 +58,7 @@ uint meshIntersection(uint root,float3 o,float3 v,inout float distance,inout uin
         node=test && triangles==0u?first:skip;
         if(test) {
             [loop] for(uint j=0u;j<triangles;++j)
-                if(triangleHit(first+9u*j,o,v,distance)) closest=first+9u*j;
+                if(triangleHit(first+9u*j,o,v,leave,distance)) closest=first+9u*j;
         }
     }
     return node<stop?65534u:closest;
@@ -93,7 +100,7 @@ uint firstSurface(uint base,uint self,float3 p,float3 d,inout float distance) {
             }
             continue;
         }
-        uint triangle=meshIntersection(root,o,v,distance,visits,budget);
+        uint triangle=meshIntersection(root,o,v,LEAVE(at),distance,visits,budget);
         if(triangle==65534u) return 65534u;
         if(triangle!=0u) hit=id;
     }
@@ -136,7 +143,7 @@ uint fieldTrace(uint base,float3 p,float3 d,inout float distance,out float3 norm
             }
             continue;
         }
-        uint tri=meshIntersection(root,o,v,distance,visits,1024u);
+        uint tri=meshIntersection(root,o,v,LEAVE(at),distance,visits,1024u);
         if(tri==65534u) break;
         if(tri!=0u) {
             hit=id;
@@ -148,3 +155,4 @@ uint fieldTrace(uint base,float3 p,float3 d,inout float distance,out float3 norm
 }
 #undef GRID
 #undef POSED
+#undef LEAVE

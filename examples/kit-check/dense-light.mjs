@@ -10,7 +10,8 @@
 //    the floor stays dark, or the shot shows nothing;
 //  - with DrawStyle::bounces off a wall lets the light through and is lit like before, and a lamp gives none, with
 //    probes, the surface grid and DXR. Small things without it leave their places to the others: 512 draws are then
-//    enough, and the light stays within 1%.
+//    enough, and the light stays within 1%;
+//  - traced contact shadows leave no black spots where a simpler mesh lies in front of the detailed one.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
@@ -18,6 +19,18 @@ import { PNG } from 'pngjs';
 export function checkDenseLight(dir) {
   const { shots, limited, traced } = JSON.parse(readFileSync(join(dir, 'denselight.json'), 'utf8'));
   const word = new DataView(new ArrayBuffer(4)), seen = new Map();
+  const value = (data, i) => {
+    word.setUint32(0, ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8)) >>> 0);
+    return word.getFloat32(0);
+  };
+  // The share of the picture below a tenth of its median.
+  const black = (name) => {
+    const { data } = PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
+    const all = new Float32Array(data.length / 4);
+    for (let i = 0; i < all.length; ++i) all[i] = value(data, 4 * i);
+    const middle = all.toSorted()[all.length >> 1];
+    return all.filter((v) => v < middle / 10).length / all.length;
+  };
   // The mean without the lamp itself. With `wall` of the middle of the picture, where the wall between the rooms is.
   const light = (name, wall = false) => {
     const key = `${name} ${wall}`;
@@ -27,8 +40,7 @@ export function checkDenseLight(dir) {
       for (let i = 0; i < data.length; i += 4) {
         const x = (i / 4) % width / width, y = Math.floor(i / 4 / width) / height;
         if (wall && !(x > .25 && x < .55 && y > .25 && y < .65)) continue;
-        word.setUint32(0, ((data[i] << 24) | (data[i + 1] << 16) | (data[i + 2] << 8)) >>> 0);
-        const v = word.getFloat32(0);
+        const v = value(data, i);
         if (v < 16) sum += v, ++count;
       }
       seen.set(key, sum / count);
@@ -70,6 +82,13 @@ export function checkDenseLight(dir) {
     const [is, was] = [light(`${open}-lit`, true), light(`${before}-lit`, true)];
     expect(is > .6 * was, `${open}-lit: the wall itself gets ${is.toFixed(5)}, not ${was.toFixed(5)}`);
     for (const room of ['dark', 'lit']) expect(light(`${out}-${room}`) < light(lit) / 1000, `${out}-${room}: the lamp still gives ${light(`${out}-${room}`)}`);
+  }
+  // Contact rays start on the detailed mesh, which can lie behind its simpler version.
+  for (const name of ['rooms-contact', 'rooms-contact-clusters']) {
+    const share = black(`${name}-lit`);
+    console.log(`${`${name}-lit`.padEnd(28)} ${(100 * share).toFixed(3)}% black`);
+    near(`${name}-lit`, 'rooms-contact-boxes-lit', .1);
+    expect(share < .002, `${name}-lit: ${(100 * share).toFixed(2)}% of the lit room is black`);
   }
   print('bricks-512-lit', 'bricks-1024-lit'), print('bricks-512-quiet-lit', 'bricks-1024-lit');
   expect(limited['bricks-512-lit'] && !limited['bricks-512-quiet-lit'], 'bricks-512: only without the small things may everything fit');

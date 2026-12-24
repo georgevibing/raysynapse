@@ -21,12 +21,12 @@ using glm::vec3;
 enum class Keep { levels, style, clusters, none, boxes };
 enum class Place { rooms, bricks, high };
 // What has DrawStyle::bounces off.
-enum class Quiet { none, small, wall, lamp };
+enum class Quiet { none, minor, wall, lamp };
 
 struct Scene {
     render::Scene scene;
     std::vector<std::vector<render::MeshLevel>> levels; // Keep::style: of every draw, in Scene::indices.
-    std::vector<std::uint8_t> small;                    // Draws that a game may keep out of live light.
+    std::vector<std::uint8_t> minor;                    // Draws that a game may keep out of live light.
     unsigned wall = UINT32_MAX, lamp = UINT32_MAX;      // Between the rooms, and the ball that glows.
     render::Perspective dark, lit;                      // Two views of it.
 
@@ -68,7 +68,7 @@ struct Scene {
         scene.nodes.push_back({.local = place, .world = place});
         scene.draws.push_back(draw);
         levels.emplace_back();
-        small.push_back(0);
+        minor.push_back(0);
         if (keep == Keep::levels || keep == Keep::style) {
             if (shared != UINT32_MAX) {
                 levels[id] = levels[shared];
@@ -122,7 +122,7 @@ struct Scene {
                 const float a = 2.39996f * float(i);
                 const auto id = add(models.knob, white, at({3.f * std::cos(a), 14.f + .05f * float(i), 4.f + 2 * std::sin(a)}, a, {0, 1, 0}, vec3(.04f)), keep, bead);
                 bead = std::min(bead, id);
-                small[id] = 1;
+                minor[id] = 1;
             }
             for (int z = 0; z < 32; ++z)
                 for (int x = 0; x < 24; ++x) {
@@ -156,7 +156,7 @@ struct Scene {
                 for (int i = 0; i < 200; ++i) {
                     const auto id = add(models.knob, white, at({-3.7f + .12f * float(i % 10), .15f + .28f * float(i / 20), i % 20 < 10 ? 1.5f : 1.75f}, 0, {0, 1, 0}, vec3(.03f)), keep, bead);
                     bead = std::min(bead, id);
-                    small[id] = 1;
+                    minor[id] = 1;
                 }
                 while (scene.clusters.draws.size() && scene.clusters.draws.size() < scene.draws.size())
                     scene.clusters.draws.push_back(render::clusters::NONE);
@@ -173,7 +173,7 @@ struct Policy : render::ScenePolicy {
     Quiet quiet = Quiet::none;
     void configure(unsigned id, const render::Material&, render::DrawStyle& style) const {
         style.levels = place->levels[id];
-        if ((quiet == Quiet::small && place->small[id]) || (quiet == Quiet::wall && id == place->wall) || (quiet == Quiet::lamp && id == place->lamp))
+        if ((quiet == Quiet::minor && place->minor[id]) || (quiet == Quiet::wall && id == place->wall) || (quiet == Quiet::lamp && id == place->lamp))
             style.bounces = false;
     }
 };
@@ -186,6 +186,7 @@ struct Check {
         gpu::DiffuseLight light = gpu::DiffuseLight::probes;
         bool mirrored = false;
         Quiet quiet = Quiet::none;
+        bool contact = false; // Traced contact shadows.
         bool operator==(const Look&) const = default;
     };
     struct Shot {
@@ -210,6 +211,7 @@ struct Check {
     static gpu::Quality quality(const Look& look) {
         gpu::Quality q{.shadowResolution = 128, .photometric = true};
         q.diffuseGrid = true;
+        q.ambientOcclusion = look.contact;
         [&](auto& to) {
             if constexpr (requires { to.diffuseDraws; })
                 to.diffuseDraws = look.draws;
@@ -224,6 +226,7 @@ struct Check {
         e.samples = 1;
         e.shadows = false;
         e.diffuseLight = shot.look.light;
+        e.ambientOcclusion = {.enabled = shot.look.contact, .quality = gpu::OcclusionQuality::traced};
         if (shot.numbers)
             e.measurement = gpu::Measurement::exposed, e.channel = 1;
         const render::ViewInput view{.camera = camera, .width = width, .height = height, .time = float(i) / 60, .jitter = false};
@@ -254,8 +257,11 @@ struct Check {
             both(std::string("rooms-") + kind + "open", {.keep = keep, .light = light, .quiet = Quiet::wall});
             both(std::string("rooms-") + kind + "out", {.keep = keep, .light = light, .quiet = Quiet::lamp});
         }
+        both("rooms-contact-boxes", {.keep = Keep::boxes, .contact = true});
+        both("rooms-contact", {.contact = true});
+        both("rooms-contact-clusters", {.keep = Keep::clusters, .contact = true});
         both("bricks-512", {.place = Place::bricks, .draws = 512});
-        both("bricks-512-quiet", {.place = Place::bricks, .draws = 512, .quiet = Quiet::small});
+        both("bricks-512-quiet", {.place = Place::bricks, .draws = 512, .quiet = Quiet::minor});
         both("bricks-boxes", {.place = Place::bricks, .keep = Keep::boxes, .draws = 1024});
         for (const unsigned draws : {128u, 1024u}) {
             both("bricks-" + std::to_string(draws), {.place = Place::bricks, .draws = draws});

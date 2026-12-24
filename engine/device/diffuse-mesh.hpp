@@ -22,7 +22,7 @@ struct DiffuseDetail {
 struct DiffuseSource {
     std::span<const std::uint32_t> indices;       // Of Scene::vertices, three to a triangle. Empty with clusters.
     const render::clusters::Data* clusters = nullptr;
-    float error = 0; // How far a cut of the clusters may stray, in units of the mesh.
+    float error = 0; // How far the triangles may stray from the mesh, in its units.
     bool valid = true;
 };
 
@@ -52,7 +52,7 @@ inline DiffuseSource diffuseSource(const render::Scene& scene, unsigned id, cons
             if (!(level.error <= tolerance))
                 break;
             if (const auto next = take(all, level.firstIndex + shift, level.indexCount); next.valid)
-                best = next;
+                best = next, best.error = level.error;
         }
         return best;
     };

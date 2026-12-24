@@ -380,7 +380,9 @@ Two closed rooms share a wall. A ball glows in one of them. Their eleven rough s
 
 A second pair of rooms has a wall of 480 bricks and 200 small things in the dark one. A third scene is a floor of 768 slabs with a glowing panel above it, seen from 18 m with 160 small things beside the camera. With 1,024 draws both must keep within 10% of plain boxes and report nothing left out. With 128 they must report it, and the floor must stay dark.
 
-The last shots turn `DrawStyle::bounces` off with probes, the surface grid and DXR. A wall must then let light through and still be lit, and a lamp must give no light. The room beside the bricks must fit into 512 draws without its small things and keep its light within 1%.
+The last shots turn `DrawStyle::bounces` off with probes, the surface grid and DXR. A wall must then let light through and still be lit, and a lamp must give no light. The room beside the bricks must fit into 512 draws without its small things and keep its light within 1%. With traced contact shadows less than 0.2% of the lit room may be black.
+
+Build with `-DKIT_CHECK_COST=ON` and run `kit-check --dense-light-cost` for the time of the probes and of a whole draw on the processor at 1920 × 1080 on Direct3D 12. It prints one row for each scene and size.
 
 ## Smooth edges behind glass
 

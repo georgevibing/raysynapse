@@ -24,7 +24,7 @@ Before, the trees held every mesh in full. The balls and one of the slabs filled
 | Lit room beside a wall of 480 bricks and 200 small things | 1.156 | 0.665 | 0, lamp out | 1.121 |
 | Floor of 768 slabs seen from 18 m, 160 small things beside the camera | 0.0205 | 0.0000 | 0.0000 | 0.0215 |
 
-[District](../examples/district/README.md) with `probes,dusk` and 127 robots shows what the order is worth at the default size. Mean difference from the same frame with 1,024 draws, of 255:
+[District](../examples/district/README.md) with `probes,dusk` and its crowd of 120 robots shows what the order is worth at the default size. Mean difference from the same frame with 1,024 draws, of 255:
 
 | Frame | Before, 128 draws | Now, 128 draws |
 |---|---:|---:|
@@ -36,7 +36,9 @@ The parts of the robots took most of the 128 places before, though the rays of a
 
 **Leaving small things out.** With `DrawStyle::bounces` off for the 200 small things, the room beside the bricks fits into 512 draws and keeps its light to the last digit, 1.121. A wall without it lets light through and is still lit, and a lamp without it gives none, with probes, the surface grid and DXR.
 
-**Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. Eight times as many changed no pixel by more than two runs of one build differ.
+**Contact shadows with simpler versions.** The rays of `OcclusionQuality::traced` start on the mesh that the camera sees. Its simpler version can lie in front of it, and then the ray started inside. 3.0% of the lit room turned black. Now such a ray may leave through the back of the mesh, and no pixel does.
+
+**Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. With eight times as many the pictures differed by at most 0.002, at a brightness of about 1.1.
 
 **How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). The engine before this change fails it. A room without simpler versions does not fit: the lamp goes out and `diffuseLimited()` says so.
 

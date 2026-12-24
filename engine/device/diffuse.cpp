@@ -394,6 +394,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const auto root = mesh.root;
         words[at + 30] = source;
         words[at + 31] = root;
+        words[at + 44] = std::bit_cast<Word>(meshSources[id].mesh.error * float(render::ErrorScale::stretch(instance.world)));
         contiguous &= id == source;
         const auto inverse = glm::transpose(glm::inverse(glm::mat3(instance.world)));
         vec3 extent(0);

@@ -441,7 +441,7 @@ void captureDiffuse(uint3 groupThread:SV_DispatchThreadID) {
         float3 v=object.local(-n);
         float depth=2.*b.radii()[k]+.001;
         uint visits=0u;
-        uint tri=meshIntersection(root,o,v,depth,visits,256u);
+        uint tri=meshIntersection(root,o,v,0.,depth,visits,256u);
         occupied=tri>65534u;
         if(occupied) {
             float3 normal=cross(gridRGB(tri+3u),gridRGB(tri+6u));

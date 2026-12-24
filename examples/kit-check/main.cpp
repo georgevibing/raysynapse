@@ -65,6 +65,9 @@
 #include "lobe-skin.hpp"
 #include "lobe-terrain.hpp"
 #include "lobes.hpp"
+#ifdef ENGINE_STUDIO_BENCHMARK
+#include "dense-light-cost.hpp"
+#endif
 
 #ifdef KIT_CHECK_SSSR
 namespace kit_sssr {
@@ -1769,6 +1772,11 @@ int main(int argc, char** argv) try {
     }
     if (argc == 2 && std::string_view(argv[1]) == "--indirect-cost") {
         indirectcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--dense-light-cost") {
+        const auto folder = fs::absolute(argv[0]).parent_path();
+        denselight::cost(folder / "shaders", folder / "clusters");
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--baked-cost") {
