@@ -66,6 +66,8 @@ async function play(view, count) {
     const run = spawnSync(join(player, 'fires.exe'), ['--debug', '--smoke', String(count), '--quality', process.env.QUALITY || 'high',
       '--size', `${WIDTH}x${HEIGHT}`, '--capture', picture], { env: { ...process.env, FIRES: `${view},bare` }, encoding: 'utf8' });
     assert.equal(run.status, 0, `fires.exe ${view} failed\n${run.stdout}${run.stderr}`);
+    const complaints = run.stderr.split(/\r?\n/).filter((line) => line.startsWith('D3D12 ['));
+    assert.deepEqual(complaints, [], 'The Direct3D debug layer reported something');
     return run.stdout.split(/\r?\n/);
   }
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });

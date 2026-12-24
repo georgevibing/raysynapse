@@ -588,9 +588,9 @@ class VolumePass {
         s.solids = image(context, n, HDR_FORMAT, L"Solids in gas");
         if (!s.solids)
             return false;
-        s.sums = context.buffer(5 * 8 * 4, WRITES, D3D12_HEAP_TYPE_DEFAULT, L"Flame sums", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        s.flames = context.buffer(10 * 16, READS, D3D12_HEAP_TYPE_DEFAULT, L"Flame light", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        s.sparks = context.buffer(detail::volumeSparkBytes, READS, D3D12_HEAP_TYPE_DEFAULT, L"Sparks", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        s.sums = context.buffer(5 * 8 * 4, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Flame sums", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        s.flames = context.buffer(10 * 16, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Flame light", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        s.sparks = context.buffer(detail::volumeSparkBytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Sparks", D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         s.cells = n;
         auto& gpu = *context.gpu.Get();
         const UINT base = job.slot * PER_SLOT;
