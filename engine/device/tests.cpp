@@ -551,6 +551,22 @@ void transport() {
         rejects([&] { gpu::detail::validateQuality({.tracing = gpu::Tracing::automatic, .photometric = true, .environment = &light, .sky = &picture}); });
     }
     {
+        using gpu::detail::requireBuffer;
+        constexpr std::uint64_t mega = 1u << 20;
+        requireBuffer(256 * mega, 256 * mega, "Scene vertices");
+        const auto refusal = [](std::uint64_t bytes, std::uint64_t most) {
+            try {
+                requireBuffer(bytes, most, "Scene vertices");
+            } catch (const std::length_error& error) {
+                return std::string(error.what());
+            }
+            throw std::runtime_error("A buffer above the limit was accepted");
+        };
+        if (refusal(296 * mega, 256 * mega) != "Scene vertices need 296 MB. This device allows 256 MB in one buffer" ||
+            refusal(256 * mega + 64, 256 * mega) != "Scene vertices need 257 MB. This device allows 256 MB in one buffer")
+            throw std::runtime_error("The refusal of a large scene does not name both sizes");
+    }
+    {
         using Scale = gpu::TemporalScale;
         using History = gpu::TemporalHistory;
         using gpu::detail::temporalStorage;

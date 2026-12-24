@@ -2780,6 +2780,9 @@ TextureStats Pipeline::textureStats() const {
 bool Pipeline::coatMapsLimited() const noexcept {
     return false; // The material table holds every map.
 }
+DeviceLimits Pipeline::limits() const noexcept {
+    return {UINT32_MAX, UINT32_MAX}; // A vertex buffer view counts its bytes in 32 bits.
+}
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return impl_->localHeadroom();
 }

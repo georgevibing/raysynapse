@@ -1204,8 +1204,13 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         }
     }
 
+    DeviceLimits largest() const noexcept {
+        return {limits.maxBufferSize, std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)};
+    }
+
+    // 128 MiB, as on Direct3D 12, also where the page asked for larger buffers.
     std::uint64_t historyLimit() const {
-        return std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize);
+        return std::min({limits.maxStorageBufferBindingSize, limits.maxBufferSize, std::uint64_t(1) << 27});
     }
 
     TemporalBuffers makeHistory(wgpu::Extent3D extent, std::uint64_t bytesPerBuffer) const {
@@ -2521,6 +2526,9 @@ TextureStats Pipeline::textureStats() const {
 }
 bool Pipeline::coatMapsLimited() const noexcept {
     return impl_->coatMapsLimited;
+}
+DeviceLimits Pipeline::limits() const noexcept {
+    return impl_->largest();
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return std::nullopt;

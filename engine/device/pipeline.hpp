@@ -519,6 +519,13 @@ struct RasterStorage {
     [[nodiscard]] std::uint64_t total() const noexcept { return window + histories + sun + pages + targets; }
 };
 
+// The largest buffers a device takes, in bytes. See Pipeline::limits.
+struct DeviceLimits {
+    std::uint64_t buffer = 0;  // Any one buffer. All vertices of a scene share one, at 64 bytes each.
+    std::uint64_t storage = 0; // One that a shader reads: the instances of a scene, or the pose of GPU skinning.
+    bool operator==(const DeviceLimits&) const = default;
+};
+
 class Pipeline final {
   public:
     Pipeline(render::Scene& scene, const Config& config, Quality quality = {});
@@ -532,6 +539,10 @@ class Pipeline final {
     [[nodiscard]] TextureStats textureStats() const;
     // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
+    // The largest buffers of this device, so a game can load less on a small one. A browser
+    // grants what its page asked for, or 256 MiB and 128 MiB. Direct3D 12 always has 4 GiB. A
+    // larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
+    [[nodiscard]] DeviceLimits limits() const noexcept;
     // Local budget minus current usage, in bytes, on the selected adapter. A snapshot,
     // not a reservation. Unavailable on WebGPU or when the driver cannot report it.
     [[nodiscard]] std::optional<std::uint64_t> localMemoryHeadroom() const noexcept;

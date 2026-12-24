@@ -1,4 +1,5 @@
 #include "geometry.hpp"
+#include "../transport.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -416,8 +417,8 @@ SceneChange Geometry::edit(Context& context, Descriptors& heap, const render::Sc
     if (vertexBytes < vertexUsed || indexBytes < indexUsed || scene.draws.size() < draws.size() ||
         scene.materials.size() < materialOffset.size() || scene.textures.size() < textures.size())
         throw std::invalid_argument("A scene can only grow under its device");
-    if (vertexBytes > UINT32_MAX || indexBytes > UINT32_MAX)
-        throw std::length_error("Scene vertices or indices exceed the 4 GiB buffer limit");
+    gpu::detail::requireBuffer(vertexBytes, UINT32_MAX, "Scene vertices");
+    gpu::detail::requireBuffer(indexBytes, UINT32_MAX, "Scene indices");
     if (scene.materials.size() > (limit - tableFirst) / stride)
         throw std::length_error("Scene materials exceed the descriptor limit of this device");
     // Appended elements that are not listed stay unwritten until a later edit lists them.
