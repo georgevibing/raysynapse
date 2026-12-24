@@ -15,7 +15,7 @@ import { SLANG, parse } from './run.mjs';
 import { describeScene, gameList, publishModels, modelsOf, refreshModels, requireActions } from './publish.mjs';
 import { importLevelForGame } from './import.mjs';
 import { buildYard } from './yard.mjs';
-import { check, suggest, tuner } from './template/host/web/support.js';
+import { check, largeBuffers, suggest, tuner } from './template/host/web/support.js';
 import { basisTestSkipReason } from '../../engine/assets/basis.mjs';
 import { bundledTools, findVisualStudio, which } from '../../tools/toolchain.mjs';
 
@@ -482,6 +482,27 @@ test('an unsupported browser is told what to do before anything downloads', asyn
   // The page asks before it loads the game.
   const host = readFileSync(join(template, 'host/web/host.js'), 'utf8');
   assert(host.indexOf('await check(') < host.indexOf("import('./game.js')") && host.indexOf('await check(') < host.indexOf("download('game.data'"));
+});
+
+test('the page asks for large buffers and starts without them where the device refuses', async () => {
+  const mega = 2 ** 20, giga = 2 ** 30;
+  const limits = (maxBufferSize, maxStorageBufferBindingSize) => ({ maxBufferSize, maxStorageBufferBindingSize });
+  assert.deepEqual(largeBuffers(limits(4 * giga, 2 * giga)), limits(giga, giga), 'Never more than 1 GB');
+  assert.deepEqual(largeBuffers(limits(512 * mega, 128 * mega)), limits(512 * mega, 128 * mega), 'Never more than the adapter has');
+  assert.deepEqual([largeBuffers(undefined), largeBuffers({})], [{}, {}]);
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  const start = async (refuse) => {
+    const asked = [], device = {};
+    const adapter = { info: {}, limits: limits(2 * giga, 2 * giga), features: new Set(['texture-compression-bc']),
+      requestDevice: async (wanted) => { asked.push(wanted); if (refuse(wanted)) throw Error('refused'); return device; } };
+    const result = await check({ gpu: { requestAdapter: async () => adapter }, secure: true, agent: chrome });
+    return { ok: result.ok, asked };
+  };
+  const requiredFeatures = ['texture-compression-bc'], requiredLimits = limits(giga, giga);
+  assert.deepEqual(await start(() => false), { ok: true, asked: [{ requiredFeatures, requiredLimits }] });
+  assert.deepEqual(await start((wanted) => wanted.requiredLimits), { ok: true, asked: [{ requiredFeatures, requiredLimits }, { requiredFeatures }] });
+  assert.deepEqual(await start((wanted) => wanted.requiredFeatures), { ok: true, asked: [{ requiredFeatures, requiredLimits }, { requiredFeatures }, {}] });
+  assert.equal((await start(() => true)).ok, false);
 });
 
 test('late frames lower the quality and it never goes back up', () => {

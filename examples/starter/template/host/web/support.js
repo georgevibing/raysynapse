@@ -43,6 +43,15 @@ export function suggest(device) {
   return { preset: 'medium', reason: 'The browser does not report the adapter limits.' };
 }
 
+// The requiredLimits for a large scene: what the adapter has, up to 1 GB. Without them every device
+// gets 256 MB for a buffer and 128 MB for one that a shader reads. A limit takes no memory by itself.
+export function largeBuffers(limits) {
+  const wanted = {};
+  for (const name of ['maxBufferSize', 'maxStorageBufferBindingSize'])
+    if (limits?.[name] > 0) wanted[name] = Math.min(limits[name], 2 ** 30);
+  return wanted;
+}
+
 // env is { gpu, secure, agent }. The page passes navigator.gpu, isSecureContext and navigator.userAgent.
 export async function check(env) {
   const stop = (title, ...steps) => ({ ok: false, adapter: null, title, steps });
@@ -68,21 +77,19 @@ export async function check(env) {
   if (!adapter)
     return stop('The browser has WebGPU, but no graphics adapter is available.', 'Turn on graphics acceleration in the browser settings and restart it.',
       'Update the graphics driver.', 'On a remote desktop or virtual machine, open the page on the computer itself.');
-  // Request whichever compressed texture formats the adapter supports without requiring any.
-  // A device with none still starts and transcodes universal textures to RGBA8.
-  const optionalFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2']
+  // Ask for whichever compressed texture formats the adapter supports and for the buffers of a
+  // large scene, without requiring either. A device without the formats transcodes universal
+  // textures to RGBA8. One that refuses the buffers starts with the smallest ones of WebGPU.
+  const requiredFeatures = ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2']
     .filter((feature) => adapter.features?.has?.(feature));
   let device = null;
-  try {
-    device = optionalFeatures.length ? await adapter.requestDevice({ requiredFeatures: optionalFeatures }) : await adapter.requestDevice();
-  } catch {
-    if (optionalFeatures.length) {
-      try {
-        device = await adapter.requestDevice();
-      } catch {
-        // Treated as no device.
-      }
+  for (const wanted of [{ requiredFeatures, requiredLimits: largeBuffers(adapter.limits) }, { requiredFeatures }, {}]) {
+    try {
+      device = await adapter.requestDevice(wanted);
+    } catch {
+      // The next one asks for less. After the last this counts as no device.
     }
+    if (device) break;
   }
   if (!device)
     return stop('The browser has WebGPU, but its graphics device did not start.', 'Close other tabs and programs that use the graphics card, then reload this page.',
@@ -153,8 +160,8 @@ export function renderSize({ width, height, ratio = 1, tier = 'high', limit = 81
 }
 
 // The preset a new player starts with, from what the device reports. Nothing here reads a
-// graphics card or browser name. limits are the adapter's, since a device made without
-// requiredLimits reports the defaults. This is a starting point and measures no frame.
+// graphics card or browser name. limits are the adapter's, since a device
+// reports only what the page asked for. This is a starting point and measures no frame.
 export function startTier({ fallback = false, limits, cores = 0, memory = 0, touch = false } = {}) {
   const texture = Number(limits?.maxTextureDimension2D) || 0, buffer = Number(limits?.maxBufferSize) || 0;
   const start = (tier, reason) => ({ tier, reason });

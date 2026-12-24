@@ -105,7 +105,7 @@ export const otherStructs = {
     ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve',
     FieldProgram: 'field programs', FieldRange: 'field programs', FieldNode: 'field programs', FieldCopy: 'field programs', FieldFrame: 'field programs',
     RasterProfile: 'inside setQuality', ViewProfile: 'inside setQuality', InferredFlag: 'a plain boolean in TypeScript',
-    SceneStorage: 'returned by sync, which the frame loop calls', MaterialMapVersion: 'material maps',
+    SceneStorage: 'returned by sync, which the frame loop calls', DeviceLimits: 'the page asks for them, up to 1 GB', MaterialMapVersion: 'material maps',
   },
   [stage]: {
     Model: 'the class Model', Object: 'the class SceneObject', Full: 'an error with the code budget', UpdateReport: 'an error with the code animation',
@@ -140,7 +140,7 @@ export const classes = [
     cpp: 'engine::gpu::Pipeline', file: pipeline,
     methods: {
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
-      localMemoryHeadroom: skipped('no browser reports it'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
+      localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats',

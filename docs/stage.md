@@ -208,7 +208,7 @@ The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the meas
 - **A single very large model** still arrives in one frame.
 - **A model keeps the shape of its file.** Parts move separately only if the file animates them.
 - **GPU posing** poses at most 8,388,480 vertices at once. `stage.scene().vertices` keeps the rest pose, so use `stage.pick(ray)` for hit tests. [GPU skinning](skinning.md) is experimental and has not passed [qualification](qualification.md).
-- **Device buffers.** D3D12 allows 4 GiB in one buffer. WebGPU reports its own `maxBufferSize`.
+- **Device buffers.** All vertices share one buffer. `pipeline.limits()` gives its largest size, 4 GB on Direct3D 12. In a browser the starter's [support.js](../examples/starter/template/host/web/support.js) asks for up to 1 GB. A page that asks for nothing gets 256 MB, about 4 million vertices.
 - **On D3D12 a HUD sprite** shows a scene texture only if the scene had it when the HUD was first used.
 - **No lights, cameras, sound or physics.** A [level](levels.md) brings lights and cameras.
 - **`pick` reads every triangle** of a copy whose box the ray crosses. Call it for a click or a shot, not hundreds of times a frame.
@@ -217,7 +217,7 @@ The [test log](progress.md#spawn-and-remove-models-without-a-pause) has the meas
 ## When it fails
 
 - **`stage::Full`.** Loading, spawning or reserving past a bound throws and changes nothing. Remove something or raise the bound it names. For `gpuVertices`, remove a copy or use a CPU stage.
-- **`std::length_error` naming a device limit.** The scene on the device stays as it was.
+- **`Scene vertices need 296 MB. This device allows 256 MB in one buffer`.** A `std::length_error`. The scene on the device stays as it was. Load less, or read `pipeline.limits()` first.
 - **`sync` throws.** The device rejected the edit. The pending changes are kept for retry. Resolve it before drawing.
 - **`load` throws.** The file cannot be read. The stage stays as it was.
 - **A call returns false, null or empty.** The handle is stale or from another stage. `alive` and `loaded` report false after `remove` or `unload`, even when the slot is reused. `where` returns the identity transform on a miss, so check `alive` if identity is a valid placement. Spawning from an unloaded model throws.

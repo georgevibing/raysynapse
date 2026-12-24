@@ -45,7 +45,7 @@ const rows = [
   ['Animate a rig','animation-graph','Starter robot','','Keep a controller per actor. Pose work grows with active layers and joints.'],
   ['Skin on the device','skinning','Opt-in','Q.skinning','Stage the skinned program. Palette buffers and pose history consume storage.'],
   ['Render another view','game-api','Opt-in','P.setTargets','Reserve render targets and retain histories per view. Each extra camera repeats its draws.'],
-  ['Edit the scene','stage','All','P.edit','Synchronise changes before draw. Replacement may allocate and retire buffers.'],
+  ['Edit the scene','stage','All','P.edit','Synchronise changes before draw. Replacement may allocate and retire buffers. `Pipeline::limits()` gives the largest buffer: 4 GB on Windows, up to 1 GB in a browser.'],
   ['Order triangles explicitly','game-api','Opt-in','P.setTriangleOrder','Supply a valid order for the mesh. Uploads scale with index count.'],
   ['Replace material maps','meshes','Opt-in','Q.materialMaps P.setMaterialMaps','Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits.'],
   ['Request ray shadows','game-api','Experimental','Q.tracing E.traceLocalShadows','Photometric automatic falls back to local pages. Read shadowTechnique(). Required DXR throws if unavailable.','DXR or pages','Pages'],

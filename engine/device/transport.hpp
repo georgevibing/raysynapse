@@ -9,6 +9,14 @@
 #include <bit>
 
 namespace engine::gpu::detail {
+// Whole megabytes, rounded so that the need always reads as more than the limit.
+inline void requireBuffer(std::uint64_t bytes, std::uint64_t most, const std::string& what) {
+    constexpr std::uint64_t mega = 1u << 20;
+    if (bytes > most)
+        throw std::length_error(what + " need " + std::to_string((bytes + mega - 1) / mega) + " MB. This device allows " +
+                                std::to_string(most / mega) + " MB in one buffer");
+}
+
 // Matches FieldGraphDispatch in field-graph.slang in a 256-byte aligned constant slot.
 struct alignas(16) FieldDispatch {
     std::array<uint32_t, 4> words{};

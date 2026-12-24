@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Hold a scene above 256 MB in the browser
+
+24 December 2026 · Every game that starts from the starter's page or the TypeScript package · Chromium WebGPU and D3D12 on an RTX 4090
+
+**Outcome.** A browser game can hold a scene of up to 1 GB where the graphics card allows it. Before, every browser stopped at 256 MB, about 4 million vertices, whatever the card had.
+
+**Cause.** All vertices of a scene share one buffer. A WebGPU device allows 256 MiB in one buffer, and 128 MiB in one that a shader reads, unless the page asks for more. The page asked for nothing. It now asks for the adapter's own `maxBufferSize` and `maxStorageBufferBindingSize`, never more than 1 GiB. If the device refuses, the page starts with the smallest limits as before.
+
+**Check.** A generated ground of 10.8 million triangles needs 330 MB of vertices, each used once.
+
+| Player | Largest buffer | Result |
+|---|---:|---|
+| Chromium, limits asked for | 1,024 MB | Draws. No pixel differs from D3D12 by more than one step of 255 |
+| Chromium, no limits asked for | 256 MB | `Scene vertices need 330 MB. This device allows 256 MB in one buffer` |
+| D3D12 | 4,095 MB | Draws |
+
+A limit takes no memory by itself. The history of a view stays below 128 MiB on both backends, as before, so a larger limit does not change which history the renderer picks. Not checked: a card that refuses the request in a real browser. The [starter test](../examples/starter/starter.test.mjs) plays that case with a made-up adapter.
 ## A face in motion beside Unreal
 
 24 December 2026 · Shading P4.2, stage 5 · one bust in both renderers, the starter's High level · D3D12 on an RTX 4090 and Unreal Engine 5.9

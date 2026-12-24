@@ -61,7 +61,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Animate a rig](animation-graph.md) | Yes | Yes | Starter robot | See guide | Keep a controller per actor. Pose work grows with active layers and joints. |
 | [Skin on the device](skinning.md) | Yes | Yes | Opt-in | `Quality::skinning` | Stage the skinned program. Palette buffers and pose history consume storage. |
 | [Render another view](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTargets` | Reserve render targets and retain histories per view. Each extra camera repeats its draws. |
-| [Edit the scene](stage.md) | Yes | Yes | All | `Pipeline::edit` | Synchronise changes before draw. Replacement may allocate and retire buffers. |
+| [Edit the scene](stage.md) | Yes | Yes | All | `Pipeline::edit` | Synchronise changes before draw. Replacement may allocate and retire buffers. `Pipeline::limits()` gives the largest buffer: 4 GB on Windows, up to 1 GB in a browser. |
 | [Order triangles explicitly](game-api.md) | Yes | Yes | Opt-in | `Pipeline::setTriangleOrder` | Supply a valid order for the mesh. Uploads scale with index count. |
 | [Replace material maps](meshes.md) | Yes | Yes | Opt-in | `Quality::materialMaps`, `Pipeline::setMaterialMaps` | Reserve ENGINE_MATERIAL_MAPS. Extra descriptors, no simultaneous scene edits. |
 | [Request ray shadows](game-api.md) | DXR or pages | Pages | Experimental | `Quality::tracing`, `Effects::traceLocalShadows` | Photometric automatic falls back to local pages. Read shadowTechnique(). Required DXR throws if unavailable. |

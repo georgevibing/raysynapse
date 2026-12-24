@@ -12,6 +12,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- A browser game can hold a scene of up to 1 GB where the graphics card allows it. Before, every browser stopped at 256 MB. `Pipeline::limits()` reports what the device gives, and a scene that is too large names both sizes. A project made before this needs the new [support.js](examples/starter/template/host/web/support.js). [Limits](docs/stage.md#limits).
 - The [TypeScript package](docs/typescript.md#cost) downloads a quarter less on a first visit, and 29% less with a first model. Nothing was taken out. [Sizes](docs/progress.md#make-the-typescript-package-lighter).
 - The [starter](examples/starter/README.md) spreads light under [skin](docs/skin.md) on Medium and High as soon as a scene has skin. Low softens the edge of the shadow instead. The state that tools read says which one draws, as `rendering.scatterMode`.
 - [Moving detail](docs/lighting-motion.md) is sharper at every scale, and the outline of a body that turns no longer leaves a trail. [Measured beside Unreal](docs/progress.md#a-face-in-motion-beside-unreal). High pays up to 0.16 ms for it at 1080p on an RTX 4090 and Medium nothing.

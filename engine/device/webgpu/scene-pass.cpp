@@ -75,7 +75,7 @@ ScenePass::ScenePass(const render::Scene& scene, std::string_view selector, size
 
     materialLayout = layout({sampled(0), sampled(1), sampled(2)});
     frame = buffer(BufferUsage::Uniform, uniformSize);
-    instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity);
+    instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");
     SamplerDescriptor s{.addressModeU = AddressMode::Repeat,
                         .addressModeV = AddressMode::Repeat,
                         .addressModeW = AddressMode::Repeat,
@@ -404,11 +404,12 @@ RenderPassColorAttachment attachment(const TextureView& view, bool load) {
     return {.view = view, .loadOp = load ? LoadOp::Load : LoadOp::Clear, .storeOp = StoreOp::Store};
 }
 
-Buffer ScenePass::buffer(BufferUsage type, size_t bytes, const void* data) const {
-    if (!bytes || bytes % 4 != 0 || bytes > limits.maxBufferSize ||
-        (type == BufferUsage::Uniform && bytes > limits.maxUniformBufferBindingSize) ||
-        (type == BufferUsage::Storage && bytes > limits.maxStorageBufferBindingSize))
+Buffer ScenePass::buffer(BufferUsage type, size_t bytes, const void* data, const char* what) const {
+    if (!bytes || bytes % 4 != 0 || (type == BufferUsage::Uniform && bytes > limits.maxUniformBufferBindingSize))
         throw std::invalid_argument("Invalid WebGPU buffer size");
+    const bool bound = (type & BufferUsage::Storage) != BufferUsage::None;
+    gpu::detail::requireBuffer(bytes, bound ? std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)
+                                            : limits.maxBufferSize, what);
     BufferDescriptor desc{.usage = type | BufferUsage::CopyDst, .size = bytes};
     auto buf = gpu.CreateBuffer(&desc);
     if (data)
@@ -527,8 +528,8 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
             throw std::invalid_argument("Invalid indexed triangle range or material");
     // A later edit copies these into larger buffers on the device.
     vertices = buffer(BufferUsage::Vertex | BufferUsage::CopySrc, scene.vertices.size() * sizeof(Vertex),
-                      scene.vertices.data());
-    indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, triangles.size_bytes(), triangles.data());
+                      scene.vertices.data(), "Scene vertices");
+    indices = buffer(BufferUsage::Index | BufferUsage::CopySrc, triangles.size_bytes(), triangles.data(), "Scene indices");
     vertexCount = scene.vertices.size();
     vertexCapacity = vertices.GetSize();
     if (bakedLight) {
@@ -640,14 +641,8 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     const uint64_t vertexBytes = uint64_t(scene.vertices.size()) * sizeof(Vertex);
     const uint64_t indexBytes = uint64_t(scene.indices.size()) * sizeof(uint32_t);
     const uint64_t most = limits.maxBufferSize & ~3ull;
-    const auto fits = [&](uint64_t bytes, const char* what) {
-        if (bytes > most)
-            throw std::length_error(std::string("Scene ") + what + " need " + std::to_string(bytes) +
-                                    " bytes. This WebGPU device allows " + std::to_string(most) +
-                                    " in one buffer (maxBufferSize)");
-    };
-    fits(vertexBytes, "vertices");
-    fits(indexBytes, "indices");
+    gpu::detail::requireBuffer(vertexBytes, most, "Scene vertices");
+    gpu::detail::requireBuffer(indexBytes, most, "Scene indices");
     const uint64_t instanceLimit = std::min<uint64_t>(most, limits.maxStorageBufferBindingSize) / sizeof(render::Instance);
     const uint64_t wanted = uint64_t(scene.draws.size()) + spareInstances;
     if (wanted > instanceLimit)
@@ -731,7 +726,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     }
     if (wanted > instanceCapacity) {
         instanceCapacity = size_t(std::min<uint64_t>(std::bit_ceil(wanted), instanceLimit));
-        instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity);
+        instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");
         result.instances = true;
     }
     draws = scene.draws;

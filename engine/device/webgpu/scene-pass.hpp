@@ -230,7 +230,9 @@ class ScenePass {
     bool hdrSurface = false;
     wgpu::Texture acquire() const;
     void submit(const wgpu::CommandEncoder& encoder) const;
-    wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr) const;
+    // `what` starts the message when the device allows less: "Scene vertices need 296 MB."
+    wgpu::Buffer buffer(wgpu::BufferUsage type, size_t bytes, const void* data = nullptr,
+                        const char* what = "The buffers of a WebGPU scene") const;
     Image image(wgpu::Extent3D extent, wgpu::TextureFormat fmt, wgpu::TextureUsage usage, unsigned mips = 1,
                 unsigned samples = 1) const;
     wgpu::BindGroupLayout layout(std::initializer_list<wgpu::BindGroupLayoutEntry> entries) const;
