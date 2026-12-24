@@ -278,18 +278,6 @@ void lists() {
            "an entry says which triangles may be left out");
 }
 
-void pyramid() {
-    const Pyramid shape({1919, 1080});
-    expect(shape.mips[0] == glm::uvec4(0, 960, 540, 0) && shape.mips[1] == glm::uvec4(960 * 540, 480, 270, 0) && shape.levels == 11,
-           "each level halves the last");
-    unsigned texels = 0;
-    for (unsigned i = 0; i < shape.levels; ++i)
-        texels += shape.mips[i].y * shape.mips[i].z;
-    expect(texels == shape.texels && shape.mips[shape.levels - 1].y == 1 && shape.mips[shape.levels - 1].z == 1, "it ends in one texel");
-    const Pyramid one({1, 1});
-    expect(one.levels == 1 && one.texels == 1, "a single pixel has one level");
-}
-
 // The shader measures with View what the Pipeline measures with ErrorScale for detail levels, so that a pixel
 // means the same in both.
 void measure() {
@@ -445,7 +433,6 @@ int main() {
     store();
     growth();
     lists();
-    pyramid();
     measure();
     room();
     watch();

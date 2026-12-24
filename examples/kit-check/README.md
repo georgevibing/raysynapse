@@ -376,6 +376,12 @@ Bumpy rings and crowns of 1,500 leaves stand between two and forty metres away. 
 
 One scene starts with nothing that has clusters and gets its models later. D3D12 must draw them from clusters at once. A browser must say that it still compiles and draw detail levels, then change over by itself. After that the picture must be the one of a scene that had the models from the start, shadows included.
 
+## Hidden objects
+
+`kit-check <new folder> --culling [--debug]` draws 128 pictures of a walk with and without [hidden objects](../../docs/culling.md) from [culling.hpp](culling.hpp). `node examples/kit-check/check.mjs --culling <folder>` compares them in pairs. In the browser use `--culling --web <player folder> <new folder>`.
+
+The camera walks through rows of walls with objects behind them, turns fast, cuts to another place and jumps without saying so. A wall vanishes, comes back, and objects leap from behind it. Every picture must be the same byte for byte in all of these: with copies in one draw and with objects sorted front to back, one and four samples, temporal reconstruction, a mirror, [baked light](../../docs/baked-light.md), beside models with virtual geometry and in a render target beside a window that looks elsewhere. On the walk at least a quarter of the tested objects must be hidden, or the pictures prove nothing.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

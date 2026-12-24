@@ -78,13 +78,14 @@ struct Town {
     // examples/starter/template/raster.hpp at High, without what the comparison leaves out in every engine:
     // reflections, bloom, tone curve and metering.
     // `clusters` takes Quality::virtualGeometry, for packs that were imported with it.
-    [[nodiscard]] gpu::Quality quality(bool clusters = false) const {
+    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true) const {
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
         q.sunCascades = 4;
         q.pageSize = 1024;
         q.sunDistance = 80;
         q.virtualGeometry = clusters ? 1024 : 0;
+        q.occlusionCulling = culling;
         if (windy)
             q.shaders = {"sway"};
         return q;
@@ -111,6 +112,9 @@ struct Town {
     }
 };
 inline void report(const gpu::Pipeline& pipeline) {
+    if (const auto culling = pipeline.occlusionCulling(); culling.technique == gpu::CullingTechnique::occlusion)
+        std::cout << "  hidden: " << culling.hidden << " of " << culling.tested << " objects, " << double(culling.triangles) / 1e6 << " M triangles, "
+                  << double(culling.bytes) / 1048576 << " MiB" << std::endl;
     const auto state = pipeline.virtualGeometry();
     if (state.technique == gpu::GeometryTechnique::off)
         return;
@@ -167,18 +171,18 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
 #include "busy.hpp"
 namespace densecheck {
 // What the town costs: kit-check <folder> --dense-cost in a build with -DKIT_CHECK_COST=ON. Each shot plays
-// twice, forwards and backwards, after it has settled on its first pose.
+// twice, forwards and backwards, after it has settled on its first pose. With and without the test for hidden objects.
 inline void cost(const fs::path& shaders, const fs::path& folder) {
     Town town(folder);
     costcheck::Busy busy;
-    for (const bool clusters : {false, true}) {
+    for (const auto [clusters, culling] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
         if (clusters && town.stage.scene().clusters.empty())
             break;
-        auto quality = town.quality(clusters);
+        auto quality = town.quality(clusters, culling);
         quality.benchmark = true;
         gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
         const auto stats = town.stage.stats();
-        std::cout << pipeline.adapter() << ", " << stats.objects << " objects, " << (stats.sceneBytes >> 20) << " MiB of geometry\n"
+        std::cout << pipeline.adapter() << ", " << stats.objects << " objects, " << (stats.sceneBytes >> 20) << " MiB of geometry, " << (clusters ? "clusters" : "levels") << (culling ? "" : " with all") << '\n'
                   << "median and 95th percentile, ms: processor | graphics card: shadows, scene, resolve, all\n" << std::fixed << std::setprecision(2);
         float time = 0;
         for (const auto& [name, list] : town.shots) {
@@ -217,12 +221,12 @@ struct Browser {
     Town town{"/dense"};
     std::optional<gpu::Pipeline> pipeline;
     float time = 0;
-    void open(bool clusters) {
+    void open(bool clusters, bool culling) {
         pipeline.reset();
         time = 0; // The same wind for both.
         pipeline.emplace(town.stage.scene(),
                          gpu::Config{.width = town.wide, .height = town.high, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
-                         town.quality(clusters));
+                         town.quality(clusters, culling));
     }
     void draw(std::size_t shot, std::size_t pose, bool cut) {
         town.stage.update(1.f / float(town.rate));

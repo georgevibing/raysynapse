@@ -55,7 +55,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 
 ## Cost
 
-- **Time.** The cost follows the picture and hardly the model. A town of 1.6 billion triangles takes about 2 ms on an RTX 4090 at 1920 × 1080, less than half of what detail levels take. [All times](engineering/dense-scenes.md#where-we-stand).
+- **Time.** The cost follows the picture and hardly the model. A town of 1.6 billion triangles takes 1.4 to 1.9 ms on an RTX 4090 at 1920 × 1080. Detail levels take 1.9 to 3.8, even with [hidden objects](culling.md) skipped. [All times](engineering/dense-scenes.md#where-we-stand).
 - **Graphics memory.** It follows the scene, and a game without such models pays nothing. A million triangles take about 27 MB. The lists take about 25 MB in a small scene and up to 232 MB in a forest.
 - **Files.** The file of a model with pieces grows by about 85%, and its import takes about twice as long. The shaders add 10 KB to a compressed browser download.
 - **Start.** A scene that has such models when the pipeline starts takes up to half a second longer in a browser. One that loads the first later does not wait. Detail levels draw until the browser is ready.

@@ -348,6 +348,76 @@ const char* detail::geometryObstacle(const Quality& quality, const render::Scene
     return std::filesystem::exists(shaders / program) ? nullptr : "Its shaders are not staged. Call engine_stage_virtual_geometry";
 }
 
+const char* detail::cullingObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders) {
+    if (!quality.occlusionCulling)
+        return "Quality::occlusionCulling is off";
+    if (!quality.photometric || quality.tracing != Tracing::raster)
+        return "It needs photometric raster";
+    if (!quality.shadowPages)
+        return "It needs Quality::shadowPages";
+    const std::array others{
+        std::pair{quality.directionalRefinement, "Quality::directionalRefinement"},
+        std::pair{quality.jointFiltering, "Quality::jointFiltering"},
+        std::pair{quality.sampleCutouts, "Quality::sampleCutouts"},
+        std::pair{!scene.thin.empty(), "Scene::thin"},
+    };
+    for (const auto& [set, name] : others)
+        if (set)
+            return name;
+#ifdef __EMSCRIPTEN__
+    const char* const program = "hidden-draws.wgsl";
+#else
+    const char* const program = "hidden-draws.dxil";
+#endif
+    return std::filesystem::exists(shaders / program) ? nullptr : "Its shaders are not staged. Call engine_stage_occlusion_culling";
+}
+
+void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
+    const auto& scene = renderer.source();
+    auto& plan = packet.hidden;
+    plan.begin(cullingRuns ? scene.draws.size() : 0);
+    if (!cullingRuns)
+        return;
+    cullingReason.clear();
+    if (effects.finish.debug == Finish::layers)
+        cullingReason = "Finish::layers counts every surface";
+    else if (scene.draws.size() > hidden::MOST)
+        cullingReason = "The scene has more than " + std::to_string(hidden::MOST) + " draws";
+    if (cullingReason.empty()) {
+        const auto draws = packet.ranges.empty() ? std::span<const render::Draw>(scene.draws) : std::span<const render::Draw>(packet.ranges);
+        const auto standing = packet.picked.of(clusters::Lists::CAMERA); // Clusters have a test of their own.
+        for (const auto id : packet.opaque) {
+            const unsigned triangles = draws[id].indexCount / 3;
+            // A small emitter draws larger than its box.
+            if (triangles >= hidden::LEAST && packet.instances[id].detail.w != 2 &&
+                (!packet.store || std::ranges::none_of(standing, [&](const auto& bin) { return bin.draw == id; })))
+                plan.add(id, packet.viewBounds[id], triangles);
+        }
+    }
+    const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
+    if (cullingViews.size() <= slot)
+        cullingViews.resize(slot + 1);
+    auto& view = cullingViews[slot];
+    view.tested = plan.active();
+    if (view.tested && !view.pace.tests(cullingCounts(slot), std::uint64_t(packet.temporal.width) * packet.temporal.height, packet.store && packet.picked.active()))
+        plan.begin(0);
+}
+
+CullingState Pipeline::occlusionCulling(unsigned target) const {
+    CullingState out;
+    out.reason = cullingReason;
+    if (!cullingRuns || !cullingReason.empty())
+        return out;
+    const auto slot = target == UINT32_MAX ? 0 : 1 + target;
+    out.technique = CullingTechnique::occlusion;
+    out.bytes = cullingBytes();
+    if (slot < cullingViews.size() && cullingViews[slot].tested) {
+        const auto counts = cullingCounts(slot);
+        out.tested = counts[hidden::BOXES], out.hidden = counts[hidden::OBJECTS], out.triangles = counts[hidden::TRIANGLES];
+    }
+    return out;
+}
+
 void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool reflecting) {
     packet.store = nullptr;
     packet.picked.begin(0, 0);

@@ -554,6 +554,8 @@ class Renderer : public package::Cameras {
             return put(states.outlines, active->outlineState());
         if (name == "geometry")
             return put(states.geometry, active->virtualGeometry());
+        if (name == "culling")
+            return put(states.culling, active->occlusionCulling());
         if (name == "lightPoints")
             return put(states.points, active->lightPoints());
         if (name == "output")
@@ -705,6 +707,7 @@ class Renderer : public package::Cameras {
         gpu::LightPointState points;
         gpu::OutlineState outlines;
         gpu::GeometryState geometry;
+        gpu::CullingState culling;
         gpu::OutputState output;
         gpu::ExposureReading exposure;
         gpu::RasterStorage storage;

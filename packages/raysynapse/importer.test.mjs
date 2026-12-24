@@ -31,6 +31,7 @@ before(async () => {
     return String(url).startsWith('file:') ? new Response(readFileSync(fileURLToPath(url))) : realFetch(url);
   };
   await bundleImporter(folder);
+  fetched.length = 0; // The first build of a checkout downloads the pinned decoder itself.
   ({ importFile } = await import(pathToFileURL(join(folder, 'gltf.js')).href));
   pictures = await import(pathToFileURL(join(folder, 'pictures.js')).href);
 });

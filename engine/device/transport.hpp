@@ -115,6 +115,8 @@ Constants customResolve(Constants frame, const ResolveFrame& request, glm::vec3 
 
 // What keeps Quality::virtualGeometry from drawing, or null.
 const char* geometryObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
+// What keeps Quality::occlusionCulling from drawing, or null.
+const char* cullingObstacle(const Quality& quality, const render::Scene& scene, const std::filesystem::path& shaders);
 // Both backends run this before Impl creates a context, a surface or a queue.
 Quality& prepareQuality(Quality& quality);
 // Called after validating the requested profile, before allocating backend resources.

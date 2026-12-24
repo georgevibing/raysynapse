@@ -1140,7 +1140,15 @@ Guide: [Draw scanned and sculpted models](../virtual-geometry.md).
 
 ## Culling
 
-Guide: [Cull forward draws on the GPU](../culling.md).
+Guide: [Skip what the camera cannot see](../culling.md).
+
+**Hidden objects.** The processor first draws the depth of what showed in the last frame that the graphics card has finished. That depth becomes a [pyramid](../../engine/device/shaders/depth-pyramid.slang) in which every number is the farthest depth of a square. A [compute pass](../../engine/device/shaders/hidden.slang) tests the box of every object against it. The second depth pass draws the objects that show and were not in the first. Everything after that takes both. Something that comes into view is therefore there in the same frame, and a wrong guess about the last frame costs time and never changes the picture.
+
+**The draws keep their order.** The renderer joins copies of a mesh that follow each other into one draw. An object number for each copy comes from a vertex buffer, so a draw can leave out some copies and keep the rest in order. Two surfaces at the same depth then come out as they do without the test. A run in which everything showed last time is an ordinary draw. The others take their number of copies from the graphics card. An earlier version asked the graphics card for the first round too. In a browser every such draw has a cost of its own, even for no copies.
+
+**A view that gains nothing rests.** The pyramid and the test cost about as much as a triangle for every two pixels. Where the last test found fewer triangles to leave out, the next seven frames draw without it. That is safe because the picture is the same either way. Beside virtual geometry the pyramid is there already, so such a view tests in every frame.
+
+**On Direct3D 12** the barriers that hand the lists to the draws come last. With a copy between them and the draws, a GeForce RTX 4090 with driver 616.92 drew the lists of the frame before.
 
 **The box test.** Shears, mirrors, moving nodes and orthographic cameras use the exact box corners. The test uses the zero-to-one clip depth of D3D12 and WebGPU. It culls a box that lies wholly between the camera and the near plane, for perspective and orthographic views. A box within a small rounding margin of any clip plane is kept.
 

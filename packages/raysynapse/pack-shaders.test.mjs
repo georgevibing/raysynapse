@@ -60,15 +60,16 @@ const library = () => import('data:text/javascript,' + encodeURIComponent(stripT
   .replace("import { fail } from './errors.js';", 'const fail = (code, message) => { throw Error(message); };')));
 
 test('the library knows every part of the base programs and asks for it when a setting needs it', async () => {
-  const { groupsFor, spare, addresses } = await library(), usual = { shadowPages: 4, temporalScale: 'native', sceneSamples: 1, pageFilter: 'soft', virtualGeometry: 0 };
+  const { groupsFor, spare, addresses } = await library(), usual = { shadowPages: 4, temporalScale: 'native', sceneSamples: 1, pageFilter: 'soft', virtualGeometry: 0, occlusionCulling: false };
   assert.deepEqual([...spare].sort(), Object.keys(parts).sort());
   for (const part of spare) assert.ok(part in addresses, part);
   assert.deepEqual(groupsFor(usual, false), ['base']);
   assert.deepEqual(groupsFor(usual, true), ['base', 'sky']);
   assert.deepEqual(groupsFor({ ...usual, shadowPages: 0 }, false), ['base', 'plain']);
   assert.deepEqual(groupsFor({ ...usual, temporalScale: 'off' }, false), ['base', 'direct']);
-  for (const virtualGeometry of [undefined, 256]) assert.deepEqual(groupsFor({ ...usual, virtualGeometry }, false), ['base', 'clusters'], 'on unless a game turns it off');
-  assert.deepEqual(groupsFor({ ...usual, virtualGeometry: 256, shadowPages: 0 }, false), ['base', 'plain'], 'it needs shadow pages');
+  for (const virtualGeometry of [undefined, 256]) assert.deepEqual(groupsFor({ ...usual, virtualGeometry }, false), ['base', 'hidden', 'clusters'], 'on unless a game turns it off');
+  for (const occlusionCulling of [undefined, true]) assert.deepEqual(groupsFor({ ...usual, occlusionCulling }, false), ['base', 'hidden'], 'so is this');
+  assert.deepEqual(groupsFor({ ...usual, virtualGeometry: 256, occlusionCulling: true, shadowPages: 0 }, false), ['base', 'plain'], 'both need shadow pages');
   for (const temporalScale of ['off', 'native']) assert.deepEqual(groupsFor({ ...usual, temporalScale, sceneSamples: 4 }, false), ['base', 'samples']);
   assert.deepEqual(groupsFor({ ...usual, lobes: true, diffuseGrid: true, pageFilter: 'hard' }, false), ['base', 'lobes', 'filters', 'probes', 'grid-base', 'grid-lobes', 'grid-filters']);
 });

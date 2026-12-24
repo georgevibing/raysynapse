@@ -27,7 +27,7 @@ class DrawQueue {
     std::vector<unsigned>& transparent;
     std::span<const ShadowTarget> shadows;
     bool anyShadows = false, hasIndirect = false;
-    std::span<Bounds> retained;
+    std::span<Bounds> retained, kept;
     std::vector<unsigned>* candidates = nullptr;
     bool authoredOrder = false;
 
@@ -56,6 +56,13 @@ class DrawQueue {
         authoredOrder = ordered;
     }
 
+    // Leave the padded box of every opaque draw in view here. One entry per draw.
+    void keep(std::span<Bounds> bounds) {
+        if (bounds.size() < depths.size())
+            throw std::invalid_argument("Provide one bound per draw");
+        kept = bounds;
+    }
+
     void submit(unsigned id, const Draw& draw, const glm::mat4& world, DrawMode mode,
                 bool castsShadow = false, float padding = 0) {
         // The indirect pass handles its own main-view culling. Shadows and
@@ -81,6 +88,8 @@ class DrawQueue {
         }
         if (mode == DrawMode::indirect || !listed)
             return;
+        if (!kept.empty() && mode != DrawMode::transparent)
+            kept[id] = bounds;
         depths[id] = glm::dot(bounds.center - eye, forward);
         (mode == DrawMode::transparent ? transparent : opaque).push_back(id);
     }

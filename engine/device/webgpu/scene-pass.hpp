@@ -3,6 +3,7 @@
 #include "../clusters.hpp"
 #include "../device.hpp"
 #include "../frame-stats.hpp"
+#include "../hidden.hpp"
 #include "../transport.hpp"
 #include "../../render/bindings.hpp"
 #include "../../render/frame.hpp"
@@ -243,7 +244,9 @@ class ScenePass {
     wgpu::Extent3D size{};
     Image depth;
     wgpu::Buffer vertices, indices, frame, instances;
-    // Quality::bakedLight, set before uploadScene. Draws then bind Scene::baked in slot 1.
+    // The vertex streams of a camera program. One without baked light has the widths of thin draws in its slot.
+    enum Stream : unsigned { NUMBERS = 1, BAKED = 2 };
+    // Quality::bakedLight, set before uploadScene. Draws then bind Scene::baked too.
     bool bakedLight = false;
     wgpu::Buffer baked;
     wgpu::Sampler wrap;
@@ -308,6 +311,13 @@ class ScenePass {
     [[nodiscard]] bool collectedReady() const; // The browser has finished those that were wanted by then.
     void bindCollected(const wgpu::Buffer& drawn, const wgpu::Buffer& pool, const wgpu::Buffer& indices, const wgpu::Buffer& arguments);
 
+    // Quality::occlusionCulling: the draws of this view, the objects that the plan lists, and where the graphics
+    // card leaves the others that show.
+    struct Showing {
+        gpu::hidden::Plan* plan = nullptr;
+        wgpu::Buffer listed, counted, arguments;
+    } showing;
+
     // An array is a list of compatible source texture IDs. The first ID
     // receives the array view. Other IDs in that list have no standalone view.
     std::vector<wgpu::TextureView> uploadScene(const render::Scene& scene, std::span<const MaterialMaps> maps,
@@ -349,6 +359,8 @@ class ScenePass {
     mutable std::vector<Twin> twins;
     mutable std::vector<TwinLayout> twinLayouts;
     mutable std::vector<unsigned> own, stand;
+    wgpu::Buffer numbers; // 0, 1, 2 and so on, one for each draw at least.
+    void number(size_t count);
     void drawOwn(const wgpu::RenderPassEncoder& pass, std::span<const unsigned> ids, const Sides& pipelineSet, const Prepared* wire,
                  gpu::FrameStats::Pass* stats, bool lobed, std::span<const render::Draw> ranges, const wgpu::Buffer* split) const;
     Prepared single(const Program& program, bool blend, bool bothSides, bool lines, bool counted, const Prepared* after, bool begin) const;

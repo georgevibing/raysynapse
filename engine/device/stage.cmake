@@ -88,6 +88,7 @@ endfunction()
 function(engine_stage_photometric target)
     engine_stage_shaders(${target} engine-photometric-shaders ${ARGN})
     engine_stage_virtual_geometry(${target})
+    engine_stage_occlusion_culling(${target})
 endfunction()
 
 # Stock SDK cameras are precompiled. Source builds and application materials
@@ -176,6 +177,13 @@ endfunction()
 # Quality::virtualGeometry. engine_stage_photometric stages these too. See docs/virtual-geometry.md.
 function(engine_stage_virtual_geometry target)
     engine_stage_shaders(${target} engine-virtual-geometry-shaders)
+    engine_stage_shaders(${target} engine-depth-pyramid-shaders)
+endfunction()
+
+# Quality::occlusionCulling. engine_stage_photometric stages these too. See docs/culling.md.
+function(engine_stage_occlusion_culling target)
+    engine_stage_shaders(${target} engine-occlusion-culling-shaders)
+    engine_stage_shaders(${target} engine-depth-pyramid-shaders)
 endfunction()
 
 # Finish::bloomFilter pyramid. Pair with Quality::bloomPyramid and engine_stage_output.

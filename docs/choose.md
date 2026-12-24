@@ -46,6 +46,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Virtual geometry is on by default.** The next build gives each static model with 10,000 triangles or more the pieces it needs, and plants from 1,000. Put a detailed model in `models/` and walk around it. To compare, change `set(GAME_VIRTUAL_GEOMETRY ON)` to `OFF` in CMakeLists.txt and detail levels draw everything. In your own loop `q.virtualGeometry = 0;` does the same.
 
+### [Hidden objects](culling.md)
+
+**Hidden objects are skipped on every tier with shadow pages, Medium and High in the starter.** A game does nothing for it. To compare, add `q.occlusionCulling = false;` before `return q;` at the end of the first `quality` in `raster.hpp`. In your own loop set `q.shadowPages = 4;` for the Pipeline and leave `q.occlusionCulling` alone.
+
 ### [Glass, cloth and metal](surfaces.md)
 
 **Glass, sheen, anisotropy and clear coat follow the model** on every tier. In `raster.hpp` leave `switchQuality = false`. Load a GLB with one of them. Keep `engine_stage_lobes(game)` in CMake. In your loop set `q.lobes = true;`. For a plain draw set `fx.disableLobes = true;`. A [reflective floor](reflections.md) can share the glass build. Compare with `fx.reflections = 0;` to isolate the reflected highlight.

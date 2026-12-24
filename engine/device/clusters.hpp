@@ -7,6 +7,7 @@
 #include "../render/error-scale.hpp"
 #include "../render/scene.hpp"
 #include "../render/shadow-pages.hpp"
+#include "depth-pyramid.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -28,7 +29,7 @@ enum Counter : unsigned {
 };
 enum Argument : unsigned { RECORD_ARGS = 0, GROUP_ARGS = 4, LATER_ARGS = 8, INDEX_ARGS = 12, DRAW_ARGS = 24 };
 constexpr unsigned VIEWS = 512, MOST_BINS = 4096;
-constexpr unsigned MIPS = 16;
+using pyramid::MIPS;
 constexpr unsigned RETRIES = 2; // How often a round that does not fit begins again with more error.
 constexpr float SPARED = 3;       // The most error that shadows take to stay below their aim.
 constexpr unsigned AIM = 6u << 20; // Triangles for the shadow pages of one turn. More would show little and cost much.
@@ -136,21 +137,6 @@ struct Constants {
     std::array<View, VIEWS> views{};
 };
 static_assert(sizeof(Constants) == 49536);
-
-// The sizes of a pyramid over a picture. Each texel covers whole pixels, also at an odd edge.
-struct Pyramid {
-    std::array<glm::uvec4, MIPS> mips{};
-    unsigned levels = 0, texels = 0;
-    Pyramid() = default;
-    explicit Pyramid(glm::uvec2 pixels) {
-        glm::uvec2 size = pixels;
-        do {
-            size = (size + 1u) / 2u;
-            mips[levels++] = {texels, size.x, size.y, 0};
-            texels += size.x * size.y;
-        } while (glm::max(size.x, size.y) > 1 && levels < MIPS);
-    }
-};
 
 // Free places in a list, in order.
 class Places {

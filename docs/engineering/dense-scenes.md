@@ -29,13 +29,13 @@ Times on the graphics card in ms, median of the path at 1920 × 1080 on an RTX 4
 |---|---:|---:|---:|
 | **Town** | | | |
 | RaySynapse before this work | 3.40 | 3.74 | 2.75 |
-| RaySynapse, detail levels | 2.39 | 2.72 | 1.90 |
+| RaySynapse, detail levels, hidden objects skipped | 1.32 | 1.96 | 1.00 |
 | RaySynapse, virtual geometry | **1.24** | **1.55** | **1.02** |
 | Unreal Engine 5.9, Nanite and virtual shadow maps | 2.10 | 1.98 | 1.94 |
 | Unreal Engine 5.9, its own detail levels and shadow cascades | 1.57 | 1.41 | 1.50 |
 | **Scan** | | | |
 | RaySynapse before this work | 10.73 | 8.89 | 8.67 |
-| RaySynapse, detail levels | 4.50 | 4.48 | 3.66 |
+| RaySynapse, detail levels, hidden objects skipped | 2.71 | 3.78 | 1.90 |
 | RaySynapse, virtual geometry | **1.77** | **1.93** | **1.40** |
 | Unreal Engine 5.9, Nanite and virtual shadow maps | 2.19 | 2.07 | 2.01 |
 
@@ -47,9 +47,9 @@ The same frames in Chromium with WebGPU, on the same card. No shipped engine dra
 
 | | Street | Roofs | Close |
 |---|---:|---:|---:|
-| Town, detail levels | 3.36 | 3.57 | 2.60 |
+| Town, detail levels, hidden objects skipped | 2.58 | 3.17 | 1.84 |
 | Town, virtual geometry | **2.16** | **2.40** | **1.74** |
-| Scan, detail levels | 5.47 | 5.21 | 4.45 |
+| Scan, detail levels, hidden objects skipped | 3.90 | 4.95 | 2.78 |
 | Scan, virtual geometry | **3.05** | **3.03** | **2.39** |
 
 A fast picture is only worth something if it is the same picture. So each renderer is also compared with its own picture at full detail. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour, over three pictures of each path. An earlier version of this table measured the mean of the three colours, which gives smaller numbers.
@@ -143,7 +143,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 | 1 | Shadow pages that choose their own detail | [Done](../progress.md#let-every-shadow-page-choose-its-detail) on 24 December 2026 |
 | 2 | Clusters from the importer | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026 |
 | 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. The picture of the scan and the processor time miss their limits |
-| 4 | Hidden objects skipped for every scene, without clusters | |
+| 4 | Hidden objects skipped for every scene, without clusters | [Done](../progress.md#skip-objects-behind-others) on 24 December 2026, on by default. The MacBook Air run is open |
 | 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | |
 | 6 | Clusters and textures that stream from disk | |
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "ambient-occlusion.hpp"
 #include "clusters.hpp"
+#include "hidden.hpp"
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
@@ -235,6 +236,11 @@ struct Quality {
     // none without them. Needs photometric raster and shadow pages. Where it cannot run the ordinary
     // triangles draw, and Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
     unsigned virtualGeometry = 256;
+    // Skip objects that something else hides. The graphics card tests the box of each one against the depth
+    // of the picture. The picture stays the same and a game does nothing for it. Needs photometric raster and
+    // shadow pages. Where it cannot run every object in view draws, and Pipeline::occlusionCulling() says why.
+    // See docs/culling.md.
+    bool occlusionCulling = true;
     const materials::Environment* environment = nullptr; // Borrowed only during construction.
     // A panorama drawn behind the scene, borrowed only during construction. Requires environment,
     // photometric raster and engine_stage_sky. Lighting::clear then shows only in orthographic
@@ -600,6 +606,23 @@ struct GeometryState {
     bool full = false; // Even so something was left out. Lower the detail.
 };
 
+// How the camera leaves out objects.
+enum class CullingTechnique {
+    view,     // Those outside the view.
+    occlusion // Also those that something else hides.
+};
+// What Quality::occlusionCulling does.
+struct CullingState {
+    CullingTechnique technique = CullingTechnique::view;
+    std::string reason;      // Why it is not occlusion, or empty.
+    // From the last test of the view that the graphics card has finished. A view that gains nothing tests only in
+    // every eighth frame.
+    unsigned tested = 0;     // Objects it looked at. Small ones draw without a test.
+    unsigned hidden = 0;     // Of those, the ones it left out.
+    unsigned triangles = 0;  // That they have.
+    std::uint64_t bytes = 0; // Graphics memory.
+};
+
 class Pipeline final {
   public:
     Pipeline(render::Scene& scene, const Config& config, Quality quality = {});
@@ -631,6 +654,8 @@ class Pipeline final {
     [[nodiscard]] unsigned compiling() const noexcept;
     // Whether Quality::virtualGeometry draws, and what the last view of the window or a target used.
     [[nodiscard]] GeometryState virtualGeometry(unsigned target = UINT32_MAX) const;
+    // Whether Quality::occlusionCulling runs, and what it left out of the last view of the window or a target.
+    [[nodiscard]] CullingState occlusionCulling(unsigned target = UINT32_MAX) const;
     // True when hardware ray tracing (DXR) is active on this pipeline.
     [[nodiscard]] bool tracing() const;
     [[nodiscard]] ShadowTechnique shadowTechnique() const noexcept {
@@ -901,6 +926,8 @@ class Pipeline final {
         void retainBounds(render::DrawQueue& queue, bool ordered) {
             if (collectMirror)
                 queue.retain(mirrorBounds, mirrorDraws, ordered);
+            if (!viewBounds.empty())
+                queue.keep(viewBounds);
         }
         TemporalState temporal{};
         bool unchangedSurfaces = false;
@@ -950,6 +977,9 @@ class Pipeline final {
         std::vector<clusters::Choice> choices;
         clusters::Lists picked;
         clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
+        // Quality::occlusionCulling: the boxes of what is in view, and what this frame tests.
+        std::vector<render::Bounds> viewBounds;
+        mutable hidden::Plan hidden; // It counts its draws while a backend records them.
         std::span<const uint32_t> shadowWords;
         std::span<const render::shadows::Update> changes;
         unsigned firstDynamic = UINT32_MAX;
@@ -1117,6 +1147,17 @@ class Pipeline final {
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
     void prepareGeometry(Packet&, const Effects&, bool reflecting);
     void prepareGeometryPages(Packet&);
+    bool cullingAsked = false, cullingRuns = false; // Quality::occlusionCulling can draw here, and its programs are there.
+    std::string cullingReason = "No frame has been drawn yet"; // Why it does not, or did not in the last frame.
+    struct CullingView {
+        hidden::Pace pace;
+        bool tested = false; // The last frame had objects to test.
+    };
+    std::vector<CullingView> cullingViews; // The window and then each target.
+    const char* cullingWaits(); // Why its programs cannot draw yet, or null.
+    void prepareHidden(Packet&, const Effects&);
+    std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
+    std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
     std::vector<unsigned> geometryDraws; // Of the last frame with clusters, for the window and then each target.
     // The counters of the last finished frame of a view.
@@ -1276,6 +1317,12 @@ class Pipeline final {
         history.lightsChanged = history.lightsChanged && !(history.frames && history.selection == selection &&
                                                            std::ranges::equal(history.lights, sources));
         output.choices.resize(clusterStore ? active.source().draws.size() : 0);
+        if (cullingAsked && !cullingRuns) {
+            const auto* const wait = cullingWaits();
+            cullingRuns = !wait;
+            cullingReason = wait ? wait : "";
+        }
+        output.viewBounds.resize(cullingRuns ? active.source().draws.size() : 0);
         const auto sun = lightView(lighting, effects);
         // Automatic exposure adapts every frame. Its pre-exposure is not a lighting change.
         const bool adapting = effects.exposure.mode == ExposureMode::automatic;
@@ -1346,6 +1393,7 @@ class Pipeline final {
             active.output().clipPlanes = {input.camera.nearClip, input.camera.farClip};
             active.output().camera = input.camera;
             prepareGeometry(output, effects, reflecting);
+            prepareHidden(output, effects);
             if (!output.outlined.empty())
                 prepareOutlines(output, effects, input.camera, {w, h});
             output.receivers.clear();

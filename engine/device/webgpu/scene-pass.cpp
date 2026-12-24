@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <bit>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -177,12 +178,15 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
                                 .attributes = attributes};
 
     // Slang reserves the explicit TEXCOORD locations first: widths in 1 and 2, baked light in
-    // 3 to 5. The remaining members of Input follow position in the free locations.
+    // 3 to 5, the number of the object in 6. The remaining members of Input follow position in the free locations.
+    const bool numbered = std::string_view(program.vs) == "vsScene";
     for (uint32_t i = 1, next = 1; i < std::size(attributes); ++i, ++next) {
         if (program.thin && next == 1)
             next = 3;
         if (program.bakedLight && next == 3)
             next = 6;
+        if (numbered && next == 6)
+            next = 7;
         attributes[i].shaderLocation = next;
     }
     const VertexAttribute widths[] = {
@@ -192,8 +196,11 @@ RenderPipeline build(const Device& gpu, uint32_t maxColorAttachments, const Prog
         {.format = VertexFormat::Uint32, .offset = offsetof(render::BakedLight, bounce), .shaderLocation = 3},
         {.format = VertexFormat::Unorm8x4, .offset = offsetof(render::BakedLight, lamps), .shaderLocation = 4},
         {.format = VertexFormat::Float32, .offset = offsetof(render::BakedLight, sky), .shaderLocation = 5}};
-    std::array<VertexBufferLayout, 3> streams{vertices};
+    const VertexAttribute number{.format = VertexFormat::Uint32, .offset = 0, .shaderLocation = 6};
+    std::array<VertexBufferLayout, 4> streams{vertices}; // See ScenePass::Stream.
     size_t streamCount = 1;
+    if (numbered)
+        streams[streamCount++] = {.stepMode = VertexStepMode::Instance, .arrayStride = sizeof(uint32_t), .attributeCount = 1, .attributes = &number};
     if (program.bakedLight)
         streams[streamCount++] = {.stepMode = VertexStepMode::Vertex, .arrayStride = sizeof(render::BakedLight),
                                   .attributeCount = std::size(light), .attributes = light};
@@ -613,6 +620,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         bakedCapacity = baked.GetSize();
     }
     indexCapacity = indices.GetSize();
+    number(draws.size());
     std::vector<TextureView> views(scene.textures.size());
 
     // Grouping is a host decision. Validate ownership before allocating GPU arrays.
@@ -673,6 +681,15 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
         materials.push_back({material, scene.materials[i].doubleSided});
     }
     return views;
+}
+
+// Draws that the graphics card has not counted read the number of an object at its place.
+void ScenePass::number(size_t count) {
+    if (numbers && numbers.GetSize() >= count * sizeof(uint32_t))
+        return;
+    std::vector<uint32_t> all(std::bit_ceil(std::max<size_t>(count, 64)));
+    std::iota(all.begin(), all.end(), 0u);
+    numbers = buffer(BufferUsage::Vertex, all.size() * sizeof(uint32_t), all.data());
 }
 
 ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::SceneEdit& change,
@@ -806,6 +823,7 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     draws = scene.draws;
     triangles = scene.indices;
     vertexCount = scene.vertices.size();
+    number(draws.size());
     // Edge lists are rebuilt for the new draws by the next updateWires.
     wireframe.clear();
     wireOffsets.clear();
@@ -854,7 +872,7 @@ void ScenePass::draw(const RenderPassEncoder& pass, std::span<const unsigned> id
     stand.clear();
     for (const auto id : ids)
         (collected.now.bin(id) == gpu::clusters::NONE ? own : stand).push_back(id);
-    if (rounds != second && !own.empty())
+    if ((rounds != second || (showing.plan && showing.plan->active())) && !own.empty())
         drawOwn(pass, own, pipelineSet, wire, stats, lobed, ranges, split);
     if (stand.empty())
         return;
@@ -879,10 +897,12 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
                         const Prepared* wire, gpu::FrameStats::Pass* stats, bool lobed,
                         std::span<const render::Draw> ranges, const Buffer* split) const {
     pass.SetVertexBuffer(0, vertices);
-    if (baked) // Only camera programs read it.
-        pass.SetVertexBuffer(1, baked);
+    pass.SetVertexBuffer(NUMBERS, numbers); // Only camera programs read this and the next.
+    if (baked)
+        pass.SetVertexBuffer(BAKED, baked);
     pass.SetIndexBuffer(split && *split ? *split : indices, IndexFormat::Uint32);
     unsigned active = UINT32_MAX;
+    auto bound = gpu::hidden::Plan::Way::direct; // What the slot of the numbers holds.
     gpu::FrameStats::encode(
         !ranges.empty() ? ranges : !chosen.empty() ? chosen : std::span<const render::Draw>(draws), ids, instanceRuns, stats,
         [&](unsigned, unsigned material) {
@@ -900,7 +920,21 @@ void ScenePass::drawOwn(const RenderPassEncoder& pass, std::span<const unsigned>
                 pass.SetBindGroup(2, m.lobes);
         },
         [&](unsigned id, unsigned firstIndex, unsigned indexCount, unsigned copies) {
-            if (active == 2)
+            using enum gpu::hidden::Plan::Way;
+            const auto call = showing.plan && active != 2 ? showing.plan->ask(id, copies, firstIndex, indexCount) : gpu::hidden::Plan::Call{direct};
+            if (call.way == nothing)
+                return;
+            const auto before = std::exchange(bound, call.way);
+            if (call.way == counted) {
+                pass.SetVertexBuffer(NUMBERS, showing.counted, 4ull * call.region, 4ull * copies);
+                pass.DrawIndexedIndirect(showing.arguments, 20ull * call.command);
+                return;
+            }
+            if (before != call.way)
+                pass.SetVertexBuffer(NUMBERS, call.way == listed ? showing.listed : numbers);
+            if (call.way == listed)
+                pass.DrawIndexed(indexCount, call.copies, firstIndex, 0, call.region);
+            else if (active == 2)
                 pass.DrawIndexed(2 * indexCount, copies, wireOffsets[id], 0, id);
             else
                 pass.DrawIndexed(indexCount, copies, firstIndex, 0, id);

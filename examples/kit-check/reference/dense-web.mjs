@@ -35,8 +35,9 @@ try {
     }
   console.log(JSON.stringify(await page.evaluate(() => window.ready)));
   const middle = (list, part = .5) => list.sort((a, b) => a - b)[Math.floor(list.length * part)].toFixed(2);
-  for (const kind of ['ours', 'clusters']) {
-    await page.evaluate((clusters) => window.denseOpen(clusters), kind === 'clusters');
+  // With --time also without the test for hidden objects.
+  for (const kind of time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters']) {
+    await page.evaluate(([clusters, culling]) => window.denseOpen(clusters, culling), [kind.startsWith('clusters'), !kind.endsWith('-all')]);
     for (const [shot, name] of names.entries()) {
       if (time) {
         const spent = await page.evaluate(async ([shot, frames]) => {

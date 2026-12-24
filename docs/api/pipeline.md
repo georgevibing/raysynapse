@@ -22,6 +22,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `enum class engine::gpu::Measurement { none, illuminance, exposed }` — Diagnostic readouts bypass display encoding. The selected linear channel is the upper three bytes of its IEEE-754 value, most significant byte in red.
 - `enum class engine::gpu::BloomFilter { local, pyramid }` — How Finish::bloom spreads light. local: the original 5x5 glow above a soft knee. pyramid: a linear, energy-conserving pyramid in the output pass that keeps the halo of a small moving source steady.
 - `enum class engine::gpu::GeometryTechnique { off, levels, clusters }` — What draws the models that have clusters.
+- `enum class engine::gpu::CullingTechnique { view, occlusion }` — How the camera leaves out objects.
 - `enum class engine::gpu::ExposureMode { manual, automatic }`
 - `enum class engine::gpu::Hdr { off, available, always }`
 
@@ -119,6 +120,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `unsigned pageSize = 256`
 - `bool movingShadows = false` — Keep the depth of what stands still apart in every shadow page, so that a character that moves in it costs its own triangles and not those of the place. Takes as much memory again as the pages, at most 64 MiB, and nothing without shadow pages.
 - `unsigned virtualGeometry = 256` — The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. Zero is off. Needs photometric raster and shadow pages.
+- `bool occlusionCulling = true` — Skip objects that something else hides. Needs photometric raster and shadow pages.
 - `const materials::Environment* environment = nullptr` — Borrowed only during construction.
 - `const materials::SkyPicture* sky = nullptr` — A panorama drawn behind the scene, borrowed only during construction. Requires environment, photometric raster and engine_stage_sky.
 - `const render::atmosphere::Atlas* atmosphere = nullptr` — Immutable upload, also borrowed only at setup.
@@ -269,6 +271,14 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `float coarserShadows = 1`
 - `bool full = false` — Even so something was left out. Lower the detail.
 
+### `engine::gpu::CullingState` — What Quality::occlusionCulling does.
+- `CullingTechnique technique = CullingTechnique::view`
+- `std::string reason` — Why it is not occlusion, or empty.
+- `unsigned tested = 0` — From the last test of the view that the graphics card has finished.
+- `unsigned hidden = 0` — Of those, the ones it left out.
+- `unsigned triangles = 0` — That they have.
+- `std::uint64_t bytes = 0` — Graphics memory.
+
 ### `engine::gpu::Pipeline`
 - `Pipeline(render::Scene& scene, const Config& config, Quality quality = {})`
 - `std::string adapter() const` — Active GPU adapter description string.
@@ -278,6 +288,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero. A material that needs one sooner holds the page, so give the scene one draw of each kind that will come: your shader, blended or not, one-sided or not.
 - `GeometryState virtualGeometry(unsigned target = UINT32_MAX) const` — Whether Quality::virtualGeometry draws, and what the last view of the window or a target used.
+- `CullingState occlusionCulling(unsigned target = UINT32_MAX) const` — Whether Quality::occlusionCulling runs, and what it left out of the last view of the window or a target.
 - `bool tracing() const` — True when hardware ray tracing (DXR) is active on this pipeline.
 - `ShadowTechnique shadowTechnique() const noexcept`
 - `DiffuseTechnique diffuseLight() const noexcept` — Last submitted view. Working bytes include the share of the existing light buffer, the light points and the peak acceleration payload, excluding driver alignment and shader binaries.

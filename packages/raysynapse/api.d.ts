@@ -435,6 +435,8 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
+    /** What `occlusionCulling` leaves out. */
+    readonly culling: Structs['CullingState'] | null;
     readonly output: Structs['OutputState'] | null;
     /** The last measured brightness, with automatic exposure. */
     readonly exposure: Structs['ExposureReading'] | null;
