@@ -225,6 +225,9 @@ inline bool anyScattering(std::span<const unsigned> ids, const render::Scene& sc
         return m.shader < 0 && m.lobes.scatter > 0;
     });
 }
+inline bool anyHair(const render::Scene& scene) {
+    return std::ranges::any_of(scene.materials, [](const auto& m) { return m.shader < 0 && m.lobes.hair > 0; });
+}
 // Whether the view shows its scattering surfaces as they are, so that their light may be blurred.
 inline bool scatterShown(const Effects& effects) {
     return effects.scatterBlur && !effects.disableLobes && effects.measurement != Measurement::illuminance &&
@@ -264,8 +267,10 @@ void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&
 }
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
+// With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,
+// which is many strands of hair.
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
-                         bool reconstruct = false);
+                         bool reconstruct = false, bool hair = false);
 
 // Check the count at construction even when the caller has already cleared
 // the stream. Adding a draw would otherwise invalidate the cached partition.

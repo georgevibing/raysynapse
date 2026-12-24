@@ -420,7 +420,7 @@ void scatterFar(Lobes l,float3 light,inout float3 p,inout float3 n) {
 
 float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 l,float coat,float4 brush,Lobes lobe) {
     float3 h=unit(l+v);
-    float nl=saturate(dot(n,l)), nv=max(dot(n,v),.001), nh=saturate(dot(n,h));
+    float nl=saturate(dot(n,l)), nv=clamp(dot(n,v),.001,1.), nh=saturate(dot(n,h));
     float alpha=square(max(.072,rough)), a2=alpha*alpha;
     float nh2=nh*nh, lh=saturate(dot(h,l));
     float d = a2 / (PI*square((1-nh2)+nh2*a2));
@@ -481,7 +481,7 @@ float3 lobeBrdf(float3 pigment,float rough,float metal,float3 n,float3 v,float3 
     [branch] if(coat>0) {
         // The coat reflects at its own normal and passes what is left to the base below.
         float3 c=lobe.coatRough>=0 ? lobe.coatN : n;
-        float cl=saturate(dot(c,l)), cv=max(dot(c,v),.001), ch=saturate(dot(c,h));
+        float cl=saturate(dot(c,l)), cv=clamp(dot(c,v),.001,1.), ch=saturate(dot(c,h));
         float filmA2=coatAlpha2(lobe,alpha);
         float filmD=filmA2/(PI*square((1-ch*ch)+ch*ch*filmA2));
         float filmV=.5/max(.00001,cl*sqrt(cv*cv*(1-filmA2)+filmA2)+cv*sqrt(cl*cl*(1-filmA2)+filmA2));

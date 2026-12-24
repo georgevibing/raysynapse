@@ -17,6 +17,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Fixed
 
 - Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
+- [Cloth with sheen](docs/surfaces.md) no longer sparkles. Single pixels turned white where it faced the camera squarely. [Cause and check](docs/progress.md#take-the-sparkle-off-cloth).
 
 ## [0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · 2026-12-23
 

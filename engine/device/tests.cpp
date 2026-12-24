@@ -747,6 +747,8 @@ void transport() {
         require(settings.reserved[3] == glm::vec4(flags & 1u, flags >> 1u, 0, 0) &&
                     (mode == effects) == (flags == 0),
                 "Independent shadow options must invalidate history");
+        gpu::detail::configurePhotometry(settings, mode, true, true, false, true);
+        require(settings.reserved[3].x == 1, "A scene with hair keeps precise sun depth");
     }
     effects.measurement = gpu::Measurement::illuminance;
     values = pack();

@@ -394,7 +394,8 @@ struct Effects {
     bool continuousLighting = false;
     float seaLevel = 0; // World-space Y in metres, relative to the current origin.
     unsigned atmosphereSteps = 24;
-    // Photometric raster only. Split orthographic depth across two exact half channels.
+    // Photometric raster only. Split orthographic depth across two exact half channels. A scene with
+    // MaterialLobes::hair always does: light finds its way through hair by that depth.
     bool preciseShadowDepth = false;
     // Keep shadowing receivers downstream of the map. The host must bound all relevant
     // casters. Does not extend the footprint or affect directional shadow pages.
@@ -561,6 +562,10 @@ class Pipeline final {
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
+    // True when this pipeline reserved Quality::scatterBlur.
+    [[nodiscard]] bool hasScatterBlur() const noexcept {
+        return preparedOptions.active[unsigned(detail::Option::Quality_scatterBlur)];
+    }
     // True when this scene has a clear coat whose maps are not bound, so Quality::lobes draws it evenly
     // with its own roughness. It changes with an edit, not with Effects::disableLobes. Only a browser
     // runs out of textures for them: when a sheen or specular map pair of the scene cannot share one

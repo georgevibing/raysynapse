@@ -1917,7 +1917,7 @@ struct Draw { transforms: array<vec4<f32>, 12>, base: vec4<f32>, emissive: vec4<
         Submission submission(*this);
         if (localData) {
             detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.hasLocalLights(),
-                                        packet.reconstructSpots);
+                                        packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
             if (packet.plainSpots)
                 uniforms.reserved[0].x = 2;
             if (alternate)

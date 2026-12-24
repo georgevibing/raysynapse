@@ -259,6 +259,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `ReflectionState reflectionState() const noexcept`
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
+- `bool hasScatterBlur() const noexcept` — True when this pipeline reserved Quality::scatterBlur.
 - `bool coatMapsLimited() const noexcept` — True when this scene has a clear coat whose maps are not bound, so Quality::lobes draws it evenly with its own roughness.
 - `ScatterMode scatterMode() const noexcept` — How the last submitted view drew its surfaces with MaterialLobes::scatter.
 - `RasterProfile rasterProfile() const noexcept`

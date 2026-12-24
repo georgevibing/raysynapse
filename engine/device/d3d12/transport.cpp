@@ -1950,7 +1950,7 @@ struct Pipeline::Impl {
             frame.bounce.w = -float(diffuseBegin / 4);
         if (localData)
             detail::configurePhotometry(frame, effects, hasEnvironment, packet.hasLocalLights(),
-                                        packet.reconstructSpots);
+                                        packet.reconstructSpots, lobeProgram >= 0 && detail::anyHair(scene));
         if (packet.plainSpots)
             frame.reserved[0].x = 2;
         if (states.alternate)

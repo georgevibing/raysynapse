@@ -1179,7 +1179,7 @@ void configureAtmosphere(Constants& frame, const Effects& effects) {
     p.w = float(effects.atmosphereSteps);
 }
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,
-                         bool reconstruct) {
+                         bool reconstruct, bool hair) {
     const float gain = frame.ambientExposure.w;
     // The light pass and scene pass both store exposed radiance. The
     // resolved history and background must use exactly the same scale.
@@ -1191,7 +1191,7 @@ void configurePhotometry(Constants& frame, const Effects& effects, bool environm
     if (effects.exposedPeak > 0 && effects.measurement != Measurement::illuminance)
         scale = std::ldexp(1.f, std::min(16, std::ilogb(65000. / double(effects.exposedPeak))));
     frame.reserved[1] = {gain, float(effects.channel), effects.filterNormals ? 1.f : 0.f, scale};
-    frame.reserved[3] = {effects.preciseShadowDepth ? 1.f : 0.f, effects.extendSunReceivers ? 1.f : 0.f,
+    frame.reserved[3] = {effects.preciseShadowDepth || hair ? 1.f : 0.f, effects.extendSunReceivers ? 1.f : 0.f,
                          local && reconstruct ? 1.f : 0.f, 0};
     if (environment)
         frame.ambientExposure = {0, 0, 0, 1};

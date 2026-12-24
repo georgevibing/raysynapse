@@ -725,6 +725,10 @@ function aoLobes(read, points) {
 // Controls that must miss TIGHT: the model without a coat, with a coat that follows its base, with
 // a coat on the bumps of its base; the strength and roughness maps swapped; the mirrors with the
 // coat tilted and without reflections, on the three glossiest spheres.
+// Cards that face the camera in every pixel (coat-facing) change by at most SPECK codes from a pixel to the next.
+// The control puts one white pixel on a card. Sheen read 180 before its cosine had a limit. The hair keeps to that
+// under the sun too (coat-facing-sun). It read 10 before the sun map of a scene with hair kept precise depth.
+const SPECK = 3;
 const COATS = ['follows', 'smooth', 'flakes', 'mapped', 'brushed', 'cloth', 'glass'];
 const COAT_ROWS = ['coat', 'coat-4x', 'coat-pages', 'coat-cascades', 'coat-lamp', 'coat-limited', 'coat-pair', 'coat-late'];
 function coat(read, ref, dir, browser) {
@@ -786,6 +790,28 @@ function coat(read, ref, dir, browser) {
   }
   for (const step of ['coat-mirror-tilted', 'coat-mirror-off'])
     missed(step, measure(read(step), read('coat-mirror-stock')), COATS.slice(0, 3));
+  const cards = ref('coat-facing.mask'), names = [...COATS, 'skin', 'hair'];
+  const specks = (image) => {
+    const worst = names.map(() => -1), at = (x, y) => (y * cards.width + x) * 3;
+    for (let y = 0; y + 1 < cards.height; ++y)
+      for (let x = 0; x + 1 < cards.width; ++x) {
+        const i = at(x, y), card = cards.rgb[i];
+        if (!card) continue;
+        for (const j of [at(x + 1, y), at(x, y + 1)])
+          if (cards.rgb[j] === card)
+            for (let c = 0; c < 3; ++c) worst[card - 1] = Math.max(worst[card - 1], Math.abs(image.rgb[i + c] - image.rgb[j + c]));
+      }
+    return worst;
+  };
+  const facing = read('coat-facing'), worst = specks(facing);
+  lines.push(`coat-facing, the largest step between two pixels: ${names.map((name, i) => `${name} ${worst[i]}`).join(', ')}`);
+  worst.forEach((step, i) => assert(step >= 0 && step <= SPECK, `coat-facing: two pixels of the ${names[i]} card are ${step} codes apart`));
+  const sun = specks(read('coat-facing-sun'))[8];
+  lines.push(`coat-facing-sun: hair ${sun}`);
+  assert(sun >= 0 && sun <= SPECK, `coat-facing-sun: two pixels of the hair card are ${sun} codes apart`);
+  const spoiled = { ...facing, rgb: Uint8Array.from(facing.rgb) };
+  spoiled.rgb.fill(255, cards.rgb.indexOf(6) + 3 * 20, cards.rgb.indexOf(6) + 3 * 21);
+  assert(specks(spoiled)[5] > SPECK, 'negative control passed: a white pixel on the cloth card was not seen');
   return lines;
 }
 

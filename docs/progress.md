@@ -2,6 +2,28 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Take the sparkle off cloth
+
+24 December 2026 · Shading P4.2, stage 5 · every surface with material lobes · D3D12 on an RTX 4090 and Chromium WebGPU
+
+**Outcome.** Cloth no longer shows single white pixels. Hair lit by a sun without shadow pages no longer shows faint bands.
+
+**How it showed.** A film of a driver and a car had a white dot of one to four pixels on a pair of dungarees, in some frames only. The bloom made it larger.
+
+**Cause of the white pixels.** The cosine between a normal and the view can round to a little more than one. The sheen term raises one minus that cosine to a power, which has no value below zero. The result was not a number, and it showed as white. It takes a pixel that faces the camera squarely, so a curved sleeve shows it for a frame at a time. The cosine now ends at one, in the shader and in the CPU model.
+
+**Cause of the bands.** Hair reads from the sun map how much hair lies in front of a pixel. By default that map keeps depth in steps of about a thousandth of its range. With an extent of 8 m that is 16 mm, and light goes about 3 mm into hair before it meets a strand. A scene with hair now always keeps the precise depth that [`Effects::preciseShadowDepth`](../engine/device/README.md#bounded-directional-casters) selects. It reads as many texels as before. The edges of other sun shadows in such a scene move by a fraction of a texel. A scene without hair draws as before. Shadow pages kept precise depth all along.
+
+**Check.** `--coats` gained nine flat cards: the seven coated materials, skin and hair. Their normals all point at the camera. Two neighbouring pixels may differ by 3 codes.
+
+| Largest step between two pixels | Before | Now |
+|---|---:|---:|
+| Paint and cloth with sheen | 180 | 1 |
+| The other cards, under a lamp | 1 | 1 |
+| Hair under the sun | 10 | 1 |
+
+A white pixel painted on the cloth card must fail the check, and does.
+
 ## Make the TypeScript package lighter
 
 24 December 2026 · adoption P0.1 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU and Playwright WebKit · no Windows run yet

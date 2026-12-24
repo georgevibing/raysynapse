@@ -14,6 +14,10 @@
 //                   what a black polished stock sphere draws (coat-mirror-stock)
 //   coat-mirror-tilted, coat-mirror-off   controls: the coat tilted like its base, no reflections
 //   coat-mirror-bare, coat-mirror-bare-stock   the same pair without an environment
+//   coat-facing     cards of the same materials, of skin and of hair whose normals all point at the camera.
+//                   Rounding puts about half of their cosines a little above one, which no pixel may show.
+//                   A lamp without a shadow lights them
+//   coat-facing-sun the same cards under the sun: no hair lies in front of a flat card of it
 // Included by main.cpp.
 #pragma once
 #include "lobes.hpp"
@@ -37,6 +41,7 @@ enum CoatFlag : unsigned {
     coatNone = 4096,
     coatLate = 8192,
     coatUnpaired = 16384,
+    coatFacing = 32768,
 };
 struct CoatStep {
     const char* name;
@@ -61,6 +66,8 @@ constexpr std::array coatSteps{
     CoatStep{"coat-mirror-off", coatMirrored | coatUnreflected},
     CoatStep{"coat-mirror-bare", coatMirrored | coatBare},
     CoatStep{"coat-mirror-bare-stock", coatMirrored | coatBare | coatStock},
+    CoatStep{"coat-facing", coatFacing | coatLamp},
+    CoatStep{"coat-facing-sun", coatFacing},
 };
 
 // What a reference leaves out, for the negative controls.
@@ -85,7 +92,10 @@ struct CoatCheck {
     bool debug = false;
     render::Scene scene;
     std::vector<Coated> row;
-    std::size_t firstBall = 0, firstStrip = 0, strips = 0;
+    std::size_t firstBall = 0, firstStrip = 0, strips = 0, firstCard = 0;
+    static constexpr float cardSide = .84f;
+    std::size_t cards() const { return row.size() + 2; }
+    glm::vec3 cardAt(std::size_t i) const { return i < row.size() ? centre(i) : centre(i - row.size()) + glm::vec3(0, -1.1f, 0); }
     int tiltMap = -1, whiteShort = -1, whiteLong = -1, tallGloss = -1;
     std::array<int, 3> coatMaps{};
     std::unique_ptr<materials::Environment> environment;
@@ -143,6 +153,25 @@ struct CoatCheck {
                     .index();
             if (i == 0)
                 firstStrip = node;
+        }
+        const glm::vec3 eye = Check::rowView().camera.eye;
+        for (std::size_t i = 0; i < cards(); ++i) {
+            constexpr unsigned cells = 64;
+            render::Geometry card;
+            for (unsigned y = 0; y <= cells; ++y)
+                for (unsigned x = 0; x <= cells; ++x) {
+                    const glm::vec2 uv(float(x) / cells, float(y) / cells);
+                    const auto p = cardAt(i) + glm::vec3((uv - .5f) * cardSide, 0);
+                    const auto n = glm::normalize(eye - p);
+                    card.vertices.push_back({p, n, uv, glm::vec4(glm::normalize(glm::cross(glm::vec3(0, 1, 0), n)), 1), glm::vec4(1)});
+                    if (x == cells || y == cells)
+                        continue;
+                    const unsigned a = y * (cells + 1) + x, c = a + cells + 1;
+                    card.indices.insert(card.indices.end(), {a, a + 1, c + 1, a, c + 1, c});
+                }
+            const auto node = b.mesh(b.geometry(std::move(card)), b.material({.name = "Card " + std::to_string(i)})).index();
+            if (i == 0)
+                firstCard = node;
         }
         scene = b.finish();
         const auto add = [&](render::Format format, unsigned width, unsigned height, auto&& texel) {
@@ -205,6 +234,21 @@ struct CoatCheck {
         }
         for (std::size_t i = 0; i < strips; ++i)
             scene.nodes[firstStrip + i].visible = mirror;
+        for (std::size_t i = 0; i < row.size(); ++i)
+            scene.nodes[firstBall + i].visible = !(flags & coatFacing);
+        for (std::size_t i = 0; i < cards(); ++i) {
+            const auto node = firstCard + i;
+            scene.nodes[node].visible = flags & coatFacing;
+            auto& m = scene.materials[scene.draws[node].material];
+            const auto name = m.name;
+            if (i < row.size())
+                m = {.name = name, .base = {row[i].ball.base, 1}, .roughness = row[i].ball.roughness, .metallic = row[i].ball.metal,
+                     .coat = row[i].coat, .lobes = row[i].ball.lobes};
+            else if (i == row.size())
+                m = {.name = name, .base = {.8f, .5f, .4f, 1}, .roughness = .4f, .lobes = {.scatter = 1, .scatterDistance = {.01f, .004f, .002f}}};
+            else
+                m = {.name = name, .base = {.2f, .1f, .05f, 1}, .roughness = .3f, .lobes = {.ior = 1.55f, .hair = .003f}};
+        }
         scene.updateWorld();
 
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
@@ -348,7 +392,22 @@ struct CoatCheck {
         auto maskPath = out;
         mask.write(maskPath.replace_extension(".mask.ppm"));
     }
+    // Which card each pixel shows, a little inside its edge.
+    void facing(const fs::path& out) const {
+        Image mask;
+        const auto view = Check::rowView();
+        for (unsigned y = 0; y < H; ++y)
+            for (unsigned x = 0; x < W; ++x)
+                if (const auto ray = view.camera.ray((x + .5f) / W, (y + .5f) / H))
+                    for (std::size_t i = 0; i < cards(); ++i) {
+                        const auto p = ray->origin - ray->direction * (ray->origin.z / ray->direction.z) - cardAt(i);
+                        if (std::max(std::abs(p.x), std::abs(p.y)) < cardSide * .5f - .03f)
+                            mask.set(x, y, {float(i + 1) / 255.f, 0, 0});
+                    }
+        mask.write(out);
+    }
     void references(const fs::path& out) const {
+        facing(out / "coat-facing.mask.ppm");
         reference(out / "coat.ppm");
         reference(out / "coat-lamp.ppm", true);
         reference(out / "coat-even.ppm", false, CoatFault::even);

@@ -750,7 +750,7 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
                        glm::dvec3 l, double coat, double stretch, const Decoded& lobe, bool soften = true) {
     const auto sum = l + v; // Zero with the light right behind a thin body.
     const auto h = sum / std::sqrt(std::max(glm::dot(sum, sum), 1e-16));
-    const double nl = saturate(glm::dot(frame.n, l)), nv = std::max(glm::dot(frame.n, v), .001);
+    const double nl = saturate(glm::dot(frame.n, l)), nv = std::clamp(glm::dot(frame.n, v), .001, 1.0);
     const double nh = saturate(glm::dot(frame.n, h));
     const double alpha = square(std::max(.072, roughness)), a2 = alpha * alpha;
     const double nh2 = nh * nh, lh = saturate(glm::dot(h, l));
@@ -815,7 +815,7 @@ inline glm::dvec3 brdf(glm::dvec3 pigment, double roughness, double metal, const
         // The coat reflects at its own normal and passes what is left to the base below.
         const bool own = lobe.coatRoughness >= 0 && glm::dot(frame.coat, frame.coat) > 0;
         const glm::dvec3 c = own ? frame.coat : frame.n;
-        const double cl = saturate(glm::dot(c, l)), cv = std::max(glm::dot(c, v), .001);
+        const double cl = saturate(glm::dot(c, l)), cv = std::clamp(glm::dot(c, v), .001, 1.0);
         const double ch = saturate(glm::dot(c, h));
         const double filmA2 = coatAlpha2(lobe, roughness);
         const double filmD = filmA2 / (pi * square((1 - ch * ch) + ch * ch * filmA2));
