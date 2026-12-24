@@ -29,6 +29,8 @@ A robot drives with WASD. Its [animation graph](template/moves.hpp) blends Idle 
 
 A new player chooses its initial quality. On Windows, **F5–F8** select Auto, Low, Medium and High. In the browser use the list in the upper right. On a touchscreen steer with the stick and tap Space with your other thumb. See [resolution and touch](../../docs/reach.md) for the exact limits and tests.
 
+The robot hums as it drives, pops when it leaves a copy and ticks when its look changes. `sounds.play("copy")` in [main.cpp](template/main.cpp) plays the file of that name from [sounds](template/sounds). [Generate them again](sounds.mjs) or put in your own. A browser is silent until the first click, tap or key press, and the game says so. See [Play sounds](../../docs/sound.md).
+
 Leave `./dev` running while you work. [Saving a file changes the running game](#change-it-while-it-runs).
 
 Without a checkout, the [create-raysynapse](../../packages/create-raysynapse/README.md) package makes the same project. It is not on the npm registry yet. [Build it from a checkout](#check-the-package) to try it.
@@ -86,7 +88,7 @@ With `./dev` or `./dev --web` running, edit the project and save. Nothing else i
 | `game.json` | Apply the new values in place | 0.1–0.3 s | 0.1–0.3 s |
 | A model | Import a changed model or add and remove a small prop | 0.1 s | 0.1 s |
 | `.slang` | Recompile a surface shader and reload it | 1.5–4.5 s | 0.9–2.7 s |
-| C++ | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
+| C++, a sound or a font | Rebuild, restart and restore the saved game state | 6.3–8.3 s | 9.2–11.0 s |
 
 These are save-to-screen observations on an RTX 4090, rounded to tenths of a second, and indicative: the GPU and CPU were shared. The `.slang` row is from `review/live.mjs`, two runs on Windows and one in Chromium ([test log](../../docs/progress.md#draw-glass-cloth-and-brushed-metal)); the others are from [one 23-save check](../../docs/progress.md#game-developer-interface-review) per player. Larger scenes take longer. The first live model or JSON edit warms an import cache. Later HUD saves check file metadata and reuse unchanged packs. A model save hashes that file again, even if its length and timestamp match. Changed packs and the scene list are installed together. Packaging still uses the normal build. The packaged game has no editor.
 
@@ -119,7 +121,7 @@ Keep your own files outside `dist/windows`, `dist/web` and the generated ZIPs. P
 
 The Windows program carries the C++ runtime and opens without a console window. A computer with Windows 10 or 11 and a Direct3D 12 graphics card needs nothing installed. Packaging stops if the program would need a DLL that Windows does not include.
 
-The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every package holds a `licenses/` folder. `NOTICES.txt` in it lists what is built into the game. Beside it are the licence texts of the RaySynapse renderer, GLM and stb_truetype, of Emscripten and its WebGPU port in the web package, and any licence file from your `fonts/` folder. The texts come from the renderer and the local build, including SDK versions that keep Dawn and its bindings in separate directories. When one is not found, `./dev package` names it after the list of outputs, and `NOTICES.txt` gives its address instead. Add your own notices for models, fonts and code you bring.
+The project keeps the starter code and asset credits in `RAYSYNAPSE.md`. Every package holds a `licenses/` folder. `NOTICES.txt` in it lists what is built into the game. Beside it are the licence texts of the RaySynapse renderer, GLM, stb_truetype, stb_vorbis and dr_mp3, of Emscripten and its WebGPU port in the web package, and any licence file from your `fonts/` folder. The texts come from the renderer and the local build, including SDK versions that keep Dawn and its bindings in separate directories. When one is not found, `./dev package` names it after the list of outputs, and `NOTICES.txt` gives its address instead. Add your own notices for models, fonts and code you bring.
 
 A package is written only when it is complete. The web package needs every file its page loads, which is `host.js`, `support.js`, `game.js`, `game.wasm` and `game.data` for the template. If one is missing, the command names it and the file that loads it, and `dist/` keeps the last package, folder and zip together. To recover, build the player again and package once more.
 

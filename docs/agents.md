@@ -133,6 +133,8 @@ Plays a deterministic JSON input script at a fixed time step (`1 / fps`, default
 }
 ```
 
+**Sound.** `game.sound` in the state of a new game says what plays: `status`, `reason`, `playing`, the files and `problems`, which names each file that did not play. Scripted runs are silent but count as if they were heard. See [Play sounds](sound.md).
+
 **Precedence with `Game::script`.** Supplying `--input` (or `--script` on Windows / `?script=1` in the browser) overrides `Game::script(unsigned frame)` for that run. Without an external input script (`./dev check`, `--smoke`, `--tour`, `?smoke=N`), the player calls `Game::script(frame)` as before.
 
 ### `./dev compare <a.png> <b.png> [--out diff.png] [--threshold N] [--max-percent N] [--json]`

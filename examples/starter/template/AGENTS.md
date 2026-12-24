@@ -31,7 +31,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - `models/` — `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` files (player and scenery), with their pictures beside them. Export walks in place; apply transforms in Blender.
 - `levels/` — `.glb` levels laid out in Blender; `"level"` in [game.json](game.json) picks one. Custom property `spawn` = `player` marks the start. See `docs/levels.md` in the renderer.
 - `shaders/` — Slang surface shaders (list names in `CMakeLists.txt` and `Quality::shaders`).
-- `fonts/` — TTF fonts for HUD text.
+- `fonts/` — TTF fonts for HUD text. `sounds/` — `.wav`, `.ogg` or `.mp3` files: `sounds.play("jump")` plays `sounds/jump.wav`. See `docs/sound.md` in the renderer.
 - [CMakeLists.txt](CMakeLists.txt) — `GAME_ACTIONS`, extra C++ sources and `engine_stage_material(...)`.
 
 **Leave alone (managed by RaySynapse):**
@@ -48,7 +48,7 @@ Long-running commands (`./dev --json`, `./dev serve --json`) print one JSON `"ev
 - **`game.json` is strict:** unknown keys or explicit `null` values stop the build. Read [game.schema.json](game.schema.json) before editing.
 - **Models live in `models/`:** reference them by bare filename (e.g. `"robot.glb"`), case-sensitively. Never include `models/` in `game.json` values.
 - **Actions match `GAME_ACTIONS`:** every action listed in `GAME_ACTIONS` in [CMakeLists.txt](CMakeLists.txt) must exist under `player.actions` in [game.json](game.json) for animated models.
-- **Custom state for assertions:** override `void state(host::StateWriter& out) const override` in [main.cpp](main.cpp) to add fields (score, health, mode) under `"game"` in state JSON.
+- **Custom state for assertions:** override `void state(host::StateWriter& out) const override` in [main.cpp](main.cpp) to add fields (score, health, mode) under `"game"` in state JSON. The starter reports `game.sound` there: `status`, the `reason`, how many copies are `playing`, and `problems` with the name of each file that did not play. `blocked` means that the browser waits for the first click, tap or key press. Scripted runs play at volume 0, with the same counts.
 - **Starter HUD layout and greeting cycle:** `host::Overlay` draws the greeting at `y=22` (cycles 6 languages every 2 s by elapsed time, not OS locale: `Hello!`, `Γειά σου!`, `Привет!`, `こんにちは`, `你好`, `안녕하세요`), `game.json` lines at `y=84..114`, status at `y=142..166`, animation errors at `y=500` and `./dev` reload `problem` at `y=560`. Queue custom HUD items via `hud.text(...)` (safe band `y=195..460` for text up to 32 px, `Overlay::safeTop..safeBottom`), `hud.rect(...)`, `hud.sprite(...)` or `hud.append(...)` rather than calling `pipeline->setHud(...)` directly.
 - **Input script steps (`./dev shot --input`):** fixed `60` Hz step by default (`1/fps` s/frame; starter `walkSpeed` = `4` m/s, `arenaLimit` = `±14` m in `main.cpp`; defaults to `--windows` on Windows, `--web` elsewhere). JSON array of `{"shot":"name"}`, `{"wait":s}` (or `{"wait":true,"frames":n}`), `{"hold":"key","seconds":s}` (`"frames":n`), `{"press":"key"}`, `{"stick":[x,y],"seconds":s}`, `{"look":[dx,dy],"seconds":s}`. Valid keys match `host::Key`: `w`, `a`, `s`, `d`, `up`, `left`, `down`, `right`, `q`, `e`, `space`, `enter`, `shift`, `backtick`, `digit1`..`digit6` (`digit5` HDR, `digit6` auto exposure), `c` (next level camera). `stick: [x, y]` is quantised to `w`/`a`/`s`/`d` outside a `0.25` deadzone.
 - **State JSON shape (UTF-8):** state files are UTF-8 (contain multilingual HUD text). Player is `"name":"player"`, scenery uses its model name, and extra `stage.spawn(...)` copies also use the model name (e.g. `"robot.pack"`), so count copies via `game` or `objects.length`. HUD text lives in `hud.lines`; custom fields live in `game` (also echoed in `shot --json` as `shots[*].game`):
@@ -103,13 +103,13 @@ Query the offline pinned digest and recipes in `.raysynapse/api/` and `.raysynap
 - `cameras` — `camera::Director`, `Orbit`, `Subject`, `Fly`, `State`, `Lens`, `look()`, `from()`, `Film`, `Shot`, `Key`, `Rail`
 - `lights` — `lights::Light`, `shadows::Options`, `shadows::sunSplits`, `materials::Environment`, `bakeEnvironment`
 - `animation` — `Rig`, `Player`, `Graph`, `Animator` (blend spaces, transitions, IK, look-at, root motion), `attachment()`
-- `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
+- `text` — `Fonts`, `Style`, `Layout`, `text::draw` · `sound` — `sound::Mixer`, `Voice`, `Group`, `Play` · `assets` — `loadScene`, `CancelScope`, background `Stream<T>`, `Source`, `sceneDecoder`
 - `gameplay` — fixed-topology pooled `game::World`, `game::Style`, BVH `game::Picker`
 
 **Compiled recipes (`.raysynapse/recipes/` — fetch any with `./dev docs <name>`):**
 - Scene & animation: `place-a-model`, `pickup`, `move-each-frame`, `play-and-blend-clips`, `animation-graph`, `attach-to-hand`, `load-unload-level`, `load-a-level`
 - Lighting & materials: `add-and-move-light`, `campfire`, `day-and-night`, `custom-surface-shader`, `change-material-runtime`, `car-paint`, `skin`, `eyes`, `hair`, `sun-shadow-cascades`, `automatic-exposure`, `hdr-display`, `compressed-textures`
-- HUD, input & cameras: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `cutscene`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`
+- HUD, input, cameras & sound: `text-and-counter`, `picture-on-screen`, `input-key-pad-touch`, `pick-under-pointer`, `second-camera-monitor`, `follow-camera`, `cutscene`, `change-quality-slow-device`, `loading-state`, `report-error-to-player`, `save-screenshot`, `play-a-sound`
 <!-- raysynapse:digest:end -->
 <!-- raysynapse:managed:end -->
 

@@ -19,6 +19,40 @@
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Play sounds
+
+25 December 2026 · [Play sounds](sound.md), `engine::sound` · Apple M5, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#sound)
+
+**Outcome.** The starter plays sound on Windows and in the browser from the same C++. Files start, stop, loop, fade and change pitch, belong to groups, and never clip. Browsers wait for the first click or key, and the game says so.
+
+**Our own mixer.** Libraries were compared first. A mixer has to run on a single thread beside a page that cannot share memory, give the same samples on both platforms and later carry reverb and headphone sound. A library would have covered the simple part and left us its threads to fight. Only the readers for Ogg Vorbis and MP3 are libraries.
+
+**Tested without a sound card.** [The tests](../engine/sound/tests.cpp) mix into a buffer and look at the samples.
+
+| Check | Result |
+|---|---|
+| A file at volume 1 and its own pitch | Same samples as the file |
+| Start, stop, delay, fade, loop | At the exact sample, largest step no more than the sound itself makes |
+| 200 full volume sounds together | Peak at −1 dBFS, no sample above |
+| The same game at 15 to 375 frames a second | Same samples |
+| Windows, macOS, Linux and WebAssembly against one stored mix | Limit −80 dB, met on all four. macOS and WebAssembly −117 dB |
+| Loudness against the EBU Tech 3341 tones | Within 0.1 LU |
+| Thousands of damaged files | Refused or read, no crash, with address and undefined behaviour checks |
+| One sound replaced 3,000 times while the game runs | Nothing leaks |
+| Mixing on its own thread, without a device | No race, with a thread checker |
+
+**Cost.** One thread, time to mix 21.3 ms of sound:
+
+| Voices | At their own pitch | Changed pitch |
+|---|---:|---:|
+| 64 mono | 0.08 ms | 0.32 ms |
+| 64 stereo | 0.14 ms | 0.49 ms |
+| 256 stereo | | 1.76 ms |
+
+WebAssembly takes 10 to 20% more on the same computer. Chromium reports 29 ms from the mix to the output and WebKit 16 ms, both without a real device. The module for the audio thread is 182 kB, 81 kB as a host sends it compressed.
+
+**Not tested on real hardware.** Speakers and unplugged headphones on Windows, phones, and Bluetooth. CI computers have no sound device, so CI proves the path without one.
+
 ## Follow, blend and cut cameras
 
 25 December 2026 · [Game cameras](game-cameras.md) · New games use it · CPU tests, and the starter in Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 runs the same code and was only built and tested without a picture

@@ -1562,6 +1562,28 @@ Guide: [Draw text with your own fonts](../text.md).
 
 **Line breaks.** Closing marks stay with the previous character. `missing` characters draw as a box or the font's own replacement mark.
 
+## Sound
+
+Guide: [Play sounds](../sound.md).
+
+**Three parts.** `Mixer` runs in the game and keeps a ledger of every voice: its file, age, loop, volume and group. The [core](../../engine/sound/core.hpp) does the mixing and knows nothing of files or devices. A backend carries commands one way and a snapshot of what ended the other way. Tests use the backend that mixes into a buffer.
+
+**The same mix everywhere.** The core works at 48 kHz in blocks of 128 samples, 2.7 ms. Windows, the browser and the tests run the same C++ with fused multiplies turned off, so a mix differs only by rounding. Commands take effect at a sample position, not at the frame that sent them, so the frame rate is not audible.
+
+**The audio thread.** It never allocates, locks or reads a file. Commands arrive through a ring of 32-bit words. Samples are handed over by pointer once a worker has decoded them, and memory goes back to the game to be freed.
+
+**Pitch.** A windowed sinc of 8 taps and 256 phases, with five cutoffs, reads between samples. A sound at its own pitch that starts on a sample skips the filter and is copied exactly.
+
+**The limiter.** It looks 96 samples ahead and keeps the largest sample at −1 dBFS. Below that it changes nothing, not one bit.
+
+**Windows.** WASAPI in shared mode, driven by its event, at 48 kHz float stereo. Windows converts to the rate of the device. A notification says when the default device changes and the output moves over. Without a device the mix goes on at the pace of the clock, so timing in the game stays the same, and the output looks for a device every two seconds.
+
+**The browser.** Shared memory needs server headers that a plain web host does not send, so the page and the audio thread exchange messages. The core is compiled a second time as a small module for an `AudioWorklet`, and a worker with the same module decodes files. Both are embedded in the game and start from a blob address, so there is no other file to serve. One buffer per frame carries the commands and comes back with the snapshot. Samples go in pieces of 128 kB, each acknowledged, so that a large file never holds up the audio thread. The output accepts any device rate and converts from 48 kHz.
+
+**Blocked, interrupted and stuck.** The page listens for keys, clicks and taps for as long as it lives, because a phone can stop the sound again after a call. When the clock of the browser stands still for two seconds the page suspends and resumes it, and then builds the output again. `Backend::live()` numbers each mixer that runs. When the number changes, the ledger starts every loop and long sound again where it would be, and drops short ones that are over.
+
+**Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
+
 ## Quality tiers and touch
 
 Guide: [Choose quality and use touch controls](../reach.md).

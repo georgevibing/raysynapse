@@ -2,7 +2,7 @@
 
 Choose RaySynapse if you want to own a C++ game loop and ship the same scene, shaders and gameplay to Windows and a WebGPU browser. The starter handles the window, player controls, live saves and packaging. You can also link individual modules. Try the [unchanged starter](../examples/starter/README.md) before committing to a renderer.
 
-Choose a full engine if your team needs a visual game editor, physics, audio or console tooling. For an existing JavaScript application, the [npm package](typescript.md) or another browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
+Choose a full engine if your team needs a visual game editor, physics or console tooling. For an existing JavaScript application, the [npm package](typescript.md) or another browser library avoids a C++ build. If you already have a scene system and shaders, a rendering abstraction gives you more control over those choices.
 
 ## Compare the work you will own
 
@@ -16,7 +16,7 @@ External documentation checked 20 December 2026. Each link points to the relevan
 | Assets | [glTF to game packs](import-support.md) | [glTF and Blender scene import](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html) | [glTF loader](https://threejs.org/docs/pages/GLTFLoader.html) | [Geometry and shader compilers](https://bkaradzic.github.io/bgfx/tools.html) |
 | Light | [Cascades, exposure, optional screen effects](features.md) | [Multiple global illumination methods](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [Metallic and roughness material](https://threejs.org/docs/pages/MeshStandardMaterial.html) | [Shadow map examples](https://bkaradzic.github.io/bgfx/examples.html) |
 | Motion | [Character graph and IK](animation-graph.md) | [AnimationTree](https://docs.godotengine.org/en/stable/classes/class_animationtree.html) | [AnimationMixer](https://threejs.org/docs/pages/AnimationMixer.html) | [Supply your animation and draw data](https://bkaradzic.github.io/bgfx/bgfx.html) |
-| Physics and audio | Supply both. Example sound is game code. | [3D physics and audio buses](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [Rapier add-on](https://threejs.org/docs/pages/RapierPhysics.html) and [Web Audio](https://threejs.org/docs/pages/Audio.html) | [Host framework responsibilities](https://bkaradzic.github.io/bgfx/overview.html) |
+| Physics and audio | [Sound](sound.md) is an optional module. Supply physics. | [3D physics and audio buses](https://docs.godotengine.org/en/stable/about/list_of_features.html) | [Rapier add-on](https://threejs.org/docs/pages/RapierPhysics.html) and [Web Audio](https://threejs.org/docs/pages/Audio.html) | [Host framework responsibilities](https://bkaradzic.github.io/bgfx/overview.html) |
 | Licence | [MIT](../LICENSE) | [MIT](https://docs.godotengine.org/en/stable/about/complying_with_licenses.html) | [MIT](https://github.com/mrdoob/three.js) | [BSD 2-Clause](https://bkaradzic.github.io/bgfx/overview.html) |
 | Maturity | [Developer preview](releases.md), small community | [Stable branches and maintenance policy](https://docs.godotengine.org/en/stable/about/release_policy.html) | [Numbered library releases](https://github.com/mrdoob/three.js/releases) | [Versioned API and sample suite](https://bkaradzic.github.io/bgfx/examples.html) |
 

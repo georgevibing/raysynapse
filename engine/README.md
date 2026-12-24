@@ -10,7 +10,7 @@ To produce an SDK, configure with `-DRAYSYNAPSE_INSTALL=ON -DBUILD_TESTING=OFF` 
 
 This directory builds independently with CMake 3.28 and a C++23 compiler. It reuses existing dependency targets or fetches pinned GLM and, for editing, nlohmann/json. Start with the layers your host needs. Optional renderer modules and the diagnostic studio default to off. A top-level CMake build enables tests through CTest. Pass `-DBUILD_TESTING=OFF -DENGINE_BUILD_SAMPLE=OFF` for a library-only build without generated studio fixtures.
 
-The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [GPU particle operations](../docs/gpu-particles.md) and [grid transport](../docs/flow.md) with your own inputs. The example applications own their own meshes, shaders, effect design and sound.
+The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [GPU particle operations](../docs/gpu-particles.md) and [grid transport](../docs/flow.md) with your own inputs. The example applications own their own meshes, shaders, effect design and sound files.
 
 | Target | Enable | Role |
 |---|---|---|
@@ -19,6 +19,7 @@ The host supplies all content. Use [particle emitters](../docs/fx-runtime.md), [
 | [`engine::assets-stream`](../docs/loading.md) | Assets, link explicitly | Load packs in the background where threads are available. Cooperative decode can take a full frame |
 | [`engine::device`](device/README.md) | `ENGINE_BUILD_DEVICE` | Direct3D 12 or WebGPU, Slang shaders, lighting and presentation |
 | [`engine::text`](../docs/text.md) | `ENGINE_BUILD_TEXT` | TrueType and OpenType text for the HUD. Unicode, fallback fonts and line wrapping |
+| [`engine::sound`](../docs/sound.md) | `ENGINE_BUILD_SOUND` | Play, loop, fade and mix sound files on Windows and in the browser |
 | [`engine::animation`](animation/README.md) | `ENGINE_BUILD_ANIMATION` | Clip playback, blending, morphs, skinning, optional pack reader with assets |
 | [`engine::stage`](../docs/stage.md) | `ENGINE_BUILD_ASSETS` and `ENGINE_BUILD_ANIMATION` | Load, spawn, move, tint, animate and remove models during play, with handles and budgets |
 | [`engine::materials`](materials/README.md) | `ENGINE_BUILD_MATERIALS` | Inherited PBR definitions, texture binding, per-draw instances and glTF sidecars |

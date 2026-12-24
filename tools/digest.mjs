@@ -142,6 +142,16 @@ export const MODULES = Object.freeze([
     skipSymbols: new Set(),
   },
   {
+    id: 'sound',
+    title: 'Sound',
+    target: 'engine::sound',
+    include: '#include <engine/sound/sound.hpp>',
+    summary: 'Mixer that plays files by name on Windows and in the browser: voices, groups, fades, state and problems.',
+    headers: ['engine/sound/sound.hpp', 'engine/sound/backend.hpp'],
+    skipSymbols: new Set(['statusName', 'readFile']),
+    note: 'The mixing core and its commands are in `engine/sound/core.hpp`.',
+  },
+  {
     id: 'assets',
     title: 'Asset Packs and Background Streaming',
     target: 'engine::assets + engine::assets-stream',

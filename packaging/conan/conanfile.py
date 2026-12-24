@@ -8,7 +8,7 @@ from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
 from conan.tools.files import copy
 
 
-MODULES = ("assets", "animation", "materials", "text", "editor", "device")
+MODULES = ("assets", "animation", "materials", "text", "sound", "editor", "device")
 
 
 class RaySynapse(ConanFile):
@@ -83,6 +83,9 @@ class RaySynapse(ConanFile):
         CMake(self).install()
         for name in ("LICENSE", "NOTICES.md"):
             copy(self, name, src=self.source_folder, dst=str(Path(self.package_folder) / "licenses"))
+        if self.options.sound:
+            copy(self, "LICENSE.txt", src=str(Path(self.source_folder) / "engine/sound/third-party"),
+                 dst=str(Path(self.package_folder) / "licenses/sound"))
 
     def package_info(self):
         # Use the SDK's exported targets, component checks and shader staging helpers.
