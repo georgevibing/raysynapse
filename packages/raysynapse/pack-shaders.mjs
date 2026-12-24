@@ -194,7 +194,7 @@ export function packGroup(programs, base = [], write = (line) => line) {
   return { format: FORMAT, files: programs.map(([name]) => name), sets, of, shared: runs, text: rows.map(({ text }) => text).join('\n') };
 }
 
-export const linesOf = (group) => (group.text ? group.text.split('\n') : []);
+export const linesOf = (group) => (group.text ? group.text.split(/\r?\n/) : []);
 export function unpackGroup(group, base = []) {
   const out = group.files.map(() => []), give = (set, lines) => group.sets[set].forEach((file) => out[file].push(...lines));
   linesOf(group).forEach((line, i) => give(group.of[i], [line]));
@@ -213,7 +213,7 @@ export function sameAfterPacking(source, packed, names) {
 
 export function packShaders(lists, output) {
   const groups = new Map(readdirSync(lists).filter((name) => name.endsWith('.txt')).sort().map((name) =>
-    [name.slice(0, -4), readFileSync(join(lists, name), 'utf8').split('\n').filter(Boolean).map((path) => [basename(path), readFileSync(path, 'utf8')])]));
+    [name.slice(0, -4), readFileSync(join(lists, name), 'utf8').split(/\r?\n/).filter(Boolean).map((path) => [basename(path), readFileSync(path, 'utf8')])]));
   if (!groups.has('base')) throw Error('The base group is missing from ' + lists);
   for (const [part, names] of Object.entries(parts)) {
     const base = groups.get('base'), some = names.map((name) => base.find(([file]) => file === name + '.wgsl') ?? name), gone = some.find((one) => typeof one === 'string');
