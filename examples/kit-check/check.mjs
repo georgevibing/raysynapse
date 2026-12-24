@@ -43,7 +43,7 @@ import { PNG } from 'pngjs';
 import { checkBloom } from './bloom.mjs';
 import { checkTemporal, W, H, MARGIN, EVENT } from './temporal.mjs';
 import { reach } from './reach.mjs';
-import { checkCoats, checkLobes } from './lobes.mjs';
+import { checkCoats, checkLobeShade, checkLobes } from './lobes.mjs';
 import { checkEyes } from './eye.mjs';
 import { checkHair } from './hair.mjs';
 import { checkScatter } from './scatter.mjs';
@@ -225,6 +225,7 @@ async function captureLobes(player, out) {
       await page.evaluate((step) => window.lobes.draw(step), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
+    writeFileSync(join(out, 'ao.json'), await page.evaluate(() => window.lobes.shades()));
     writeFileSync(join(out, 'coat.json'), await page.evaluate(() => window.lobes.coats()));
     writeFileSync(join(out, 'scatter.json'), await page.evaluate(() => window.lobes.scatters()));
     writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
@@ -612,6 +613,7 @@ else if (args[0] === '--coats' && args.length === 2) checkCoats(args[1]);
 else if (args[0] === '--scatter' && args.length === 2) checkScatter(args[1]);
 else if (args[0] === '--eyes' && args.length === 2) checkEyes(args[1]);
 else if (args[0] === '--hair' && args.length === 2) checkHair(args[1]);
+else if (args[0] === '--lobe-shade' && args.length === 2) checkLobeShade(args[1]);
 else if (args[0] === '--lobes' && args[1] === '--web' && args.length === 5) {
   await captureLobes(args[2], args[3]);
   checkLobes(args[3], args[4]);

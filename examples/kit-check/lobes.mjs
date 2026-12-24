@@ -539,21 +539,64 @@ export function skin(read, ref) {
 }
 
 // Lobes with ambient occlusion (lobe-occlusion.hpp), on the last of AO_FRAMES frames from a cut.
-// Limits, frozen before the first run (S6 merge round):
+// Limits, frozen before the first run:
 //   a. stock surfaces with lobes on are within AO_SAME codes of the same frame with lobes off;
-//   b. the lobed sphere is within AO_SAME codes of the same frame without Quality::ambientOcclusion
-//      (lobed surfaces are not occluded);
-//   c. the blended card drawn after the glass pane is within AO_SAME codes of the frame without it.
+//   b. occlusion darkens every lobed ball by the factor by which it darkens a stock ball of its colour in
+//      its place, within AO_LIKE codes on average and AO_WORST at any pixel, skin also with its blur;
+//   c. the blended card drawn after the glass pane is within AO_SAME codes of the frame without it;
+//   d. balls whose lobes change nothing are within AO_SAME codes of stock balls, also with holes, at
+//      four samples and in probe light;
+//   e. in probe light at most 1% of the same pixels are over 4 codes from probes read at every
+//      pixel, the limit of --indirect;
+//   f. with traced contact they are within AO_RAYS codes of stock balls on average. The rays carry
+//      small differences of the probes further, so two runs of one build differ by up to 4 codes;
+//   g. glass in front of a crease is within AO_SAME codes of the frame without occlusion.
 // Controls: occlusion darkens at least AO_PIXELS[part] pixels of each part by more than AO_SEEN
 // codes (green) where it is drawn occluded; the pane differs by more than AO_SEEN where it hangs.
 // With the transmissive pass binding the group without the field (WebGPU), c fails.
-const AO_FRAMES = 6, AO_SAME = 1, AO_SEEN = 3, AO_PIXELS = { stock: 2000, sphere: 300, card: 300, pane: 300 };
+const AO_FRAMES = 6, AO_SAME = 1, AO_SEEN = 3, AO_LIKE = 1, AO_WORST = 3, AO_RAYS = .25;
+const AO_PIXELS = { stock: 2000, sphere: 300, card: 300, pane: 300, window: 300 };
+const AO_BALLS = ['paint', 'hair', 'sheen', 'skin', 'eye'];
+// The balls stand side by side with a gap between them, so columns tell them apart.
+function aoBalls(mask, width) {
+  const used = Array.from({ length: width }, () => false);
+  mask.forEach((v, i) => { if (v) used[i % width] = true; });
+  const starts = used.flatMap((v, x) => (v && !used[x - 1] ? [x] : []));
+  assert.equal(starts.length, AO_BALLS.length, 'ao-mask: a lobed ball is missing');
+  return AO_BALLS.map((name, k) => [name, mask.map((v, i) => v && i % width >= starts[k] && i % width < (starts[k + 1] ?? width) ? 1 : 0)]);
+}
+// Light before the curve x / (1 + x) and the sRGB encoding, and back.
+const aoLight = (code) => { const c = code / 255, x = c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; return x / (1 - Math.min(x, .999)); };
+const aoCode = (light) => { const x = light / (1 + light); return 255 * (x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055); };
+// ambient-occlusion.hpp, multiBounce: the light left in a crease of openness v on a surface of this colour.
+const aoBounce = (v, a) => Math.min(1, Math.max(v, ((v * (2.0404 * a - .3324) - 4.7951 * a + .6417) * v + 2.7552 * a + .6903) * v));
+function aoOpen(left, a) {
+  let low = 0, high = 1;
+  for (let i = 0; i < 24; ++i) { const v = (low + high) / 2; if (aoBounce(v, a) < left) low = v; else high = v; }
+  return (low + high) / 2;
+}
+// How far a frame is from the one without occlusion times what occlusion leaves on a stock ball. The stock
+// balls say how open each place is. Light bounces more in a crease of a brighter colour. Hair has the
+// colour that it shows in even light, the others that of the stock balls.
+const AO_AMBIENT = .6, AO_ALBEDO = .5;
+function aoLike(frame, open, stock, plain, where, own) {
+  let sum = 0, worst = 0, count = 0;
+  for (let i = 0; i < where.length; ++i)
+    if (where[i])
+      for (let k = i * 3; k < i * 3 + 3; ++k) {
+        const light = aoLight(open.rgb[k]), left = aoLight(stock.rgb[k]) / Math.max(aoLight(plain.rgb[k]), 1e-6);
+        const kept = own ? aoBounce(aoOpen(left, AO_ALBEDO), Math.min(light / AO_AMBIENT, 1)) : left;
+        const off = Math.abs(frame.rgb[k] - aoCode(light * kept));
+        sum += off; worst = Math.max(worst, off); ++count;
+      }
+  return { mean: sum / count, worst };
+}
 function aoParts(mask, erode = 2) {
   const { width: w, height: h } = mask;
-  const part = new Uint8Array(w * h); // 1 stock (blue), 2 sphere (green), 3 card (red), 4 pane (yellow).
+  const part = new Uint8Array(w * h); // 1 stock (blue), 2 sphere (green), 3 card (red), 4 pane (yellow), 5 window (cyan).
   for (let i = 0; i < w * h; ++i) {
     const [r, g, b] = [mask.rgb[i * 3] > 127, mask.rgb[i * 3 + 1] > 127, mask.rgb[i * 3 + 2] > 127];
-    part[i] = r && g && !b ? 4 : r && !g && !b ? 3 : g && !r && !b ? 2 : b && !r && !g ? 1 : 0;
+    part[i] = r && g && !b ? 4 : r && !g && !b ? 3 : g && !r && !b ? 2 : b && !r && !g ? 1 : b && g && !r ? 5 : 0;
   }
   const out = new Uint8Array(w * h);
   for (let y = 0; y < h; ++y)
@@ -570,38 +613,103 @@ function aoParts(mask, erode = 2) {
     }
   return out;
 }
+function meanOn(a, b, where) {
+  let sum = 0, n = 0;
+  for (let i = 0; i < where.length; ++i)
+    if (where[i]) {
+      sum += Math.abs(a.rgb[i * 3 + 1] - b.rgb[i * 3 + 1]);
+      ++n;
+    }
+  return sum / n;
+}
+function farOn(a, b, where) {
+  let far = 0, n = 0;
+  for (let i = 0; i < where.length; ++i)
+    if (where[i]) {
+      if (Math.abs(a.rgb[i * 3 + 1] - b.rgb[i * 3 + 1]) > 4) ++far;
+      ++n;
+    }
+  return far / n;
+}
 function darkened(occluded, open, where) {
   let n = 0;
   for (let i = 0; i < where.length; ++i)
     if (where[i] && open.rgb[i * 3 + 1] - occluded.rgb[i * 3 + 1] > AO_SEEN) ++n;
   return n;
 }
-function aoLobes(read) {
+function aoLobes(read, points) {
   const last = (name) => read(`${name}-${AO_FRAMES - 1}`);
   const parts = aoParts(read('ao-mask'));
   const on = (k) => select(parts.length, (i) => parts[i] === k);
-  const [stock, sphere, card, pane] = [on(1), on(2), on(3), on(4)];
-  const [lobed, stockOnly, none, plain, glass] = ['ao-lobes', 'ao-stock', 'ao-none', 'ao-plain', 'ao-glass'].map(last);
-  const a = worstOn(lobed, stockOnly, stock), b = worstOn(lobed, none, sphere), c = worstOn(glass, lobed, card);
-  const seen = {
-    stock: darkened(stockOnly, plain, stock), sphere: darkened(stockOnly, plain, sphere),
-    card: darkened(lobed, none, card),
-  };
-  const paneShown = worstOn(glass, lobed, pane);
-  const lines = [
-    `ao-lobes: stock surfaces ${a.worst} codes from lobes off over ${a.count} px; lobed sphere ${b.worst} codes from ` +
-      `no occlusion over ${b.count} px; blended card after glass ${c.worst} codes from no glass over ${c.count} px`,
-    `ao-lobes controls: occlusion darkens ${seen.stock} stock px, ${seen.sphere} px of the sphere drawn stock, ` +
-      `${seen.card} card px; the pane changes ${paneShown.worst} codes over ${paneShown.count} px`,
-  ];
-  for (const [name, part] of Object.entries({ stock, sphere, card, pane }))
+  const [stock, sphere, card, pane, window] = [on(1), on(2), on(3), on(4), on(5)];
+  for (const [name, part] of Object.entries({ stock, sphere, card, pane, window }))
     assert(part.reduce((n, v) => n + v, 0) >= AO_PIXELS[name], `ao-mask: too few ${name} pixels`);
-  assert(a.worst <= AO_SAME, `ao-lobes: stock surfaces are ${a.worst} codes from the frame with lobes off`);
-  assert(b.worst <= AO_SAME, `ao-lobes: the lobed sphere is ${b.worst} codes from the frame without occlusion`);
-  assert(c.worst <= AO_SAME, `ao-glass: the blended card after glass is ${c.worst} codes from the frame without glass`);
-  for (const [name, n] of Object.entries(seen))
-    assert(n >= AO_PIXELS[name], `negative control passed: occlusion darkens only ${n} ${name} pixels`);
-  assert(paneShown.worst > AO_SEEN, 'negative control passed: the glass pane does not draw');
+  // Lobed surfaces must not send a view back from its light points to every pixel.
+  for (const [step, used] of Object.entries(points)) assert.equal(used, /^ao-(points|probes)/.test(step) && !/every|none/.test(step), `${step}: light points ${used ? 'drew' : 'did not draw'}`);
+  const [none, plain, blurNone] = ['ao-none', 'ao-plain', 'ao-blur-none'].map(last);
+  const balls = aoBalls(sphere, none.width);
+  const lines = [];
+  for (const run of ['ao', 'ao-points']) {
+    const title = run === 'ao' ? 'ao-lobes' : run;
+    const [lobed, stockOnly, idle, blur, glass] = [title, `${run}-stock`, `${run}-idle`, `${run}-blur`, `${run}-glass`].map(last);
+    const a = worstOn(lobed, stockOnly, stock), c = worstOn(glass, lobed, card), d = worstOn(idle, stockOnly, sphere);
+    const like = balls.map(([name, where]) => [name, aoLike(lobed, none, stockOnly, plain, where, name === 'hair')]);
+    like.push(['skin with its blur', aoLike(blur, blurNone, stockOnly, plain, balls[3][1])]);
+    const seen = {
+      stock: darkened(stockOnly, plain, stock), sphere: darkened(stockOnly, plain, sphere),
+      card: darkened(lobed, none, card),
+      ...Object.fromEntries(balls.map(([name, where]) => [name, darkened(lobed, none, where)])),
+    };
+    const paneShown = worstOn(glass, lobed, pane);
+    lines.push(
+      `${title}: stock surfaces ${a.worst} codes from lobes off over ${a.count} px; balls with idle lobes ${d.worst} codes from ` +
+        `stock balls over ${d.count} px; blended card after glass ${c.worst} codes from no glass over ${c.count} px`,
+      `${title}, against the shade of a stock ball: ${like.map(([name, r]) => `${name} ${r.mean.toFixed(2)} (${r.worst.toFixed(1)})`).join(', ')}`,
+      `${title} controls: occlusion darkens ${seen.stock} stock px, ${seen.sphere} px of the balls drawn stock, ` +
+        `${seen.card} card px; the pane changes ${paneShown.worst} codes over ${paneShown.count} px`,
+    );
+    assert(a.worst <= AO_SAME, `${title}: stock surfaces are ${a.worst} codes from the frame with lobes off`);
+    assert(d.worst <= AO_SAME, `${title}: balls with idle lobes are ${d.worst} codes from stock balls`);
+    for (const [name, r] of like)
+      assert(r.mean <= AO_LIKE && r.worst <= AO_WORST, `${title}: occlusion on ${name} is ${r.mean.toFixed(2)} codes from a stock ball, ${r.worst.toFixed(1)} at worst`);
+    assert(c.worst <= AO_SAME, `${title}: the blended card after glass is ${c.worst} codes from the frame without glass`);
+    for (const [name, n] of Object.entries(seen))
+      assert(n >= (AO_PIXELS[name] ?? AO_PIXELS.sphere), `${title}: occlusion darkens only ${n} ${name} pixels`);
+    assert(paneShown.worst > AO_SEEN, `negative control passed: the glass pane of ${title} does not draw`);
+  }
+  // Glass writes no depth. What the shade says at its pixels is about the thing behind it.
+  for (const step of ['ao-window', 'ao-points-window']) {
+    const r = worstOn(last(step), last('ao-window-none'), window), behind = darkened(last('ao-lobes'), none, window);
+    lines.push(`${step}: glass in front of a crease ${r.worst} codes from the frame without occlusion over ${r.count} px, which darkens ${behind} px behind it`);
+    assert(behind >= AO_PIXELS.window, `${step}: occlusion darkens only ${behind} px behind the glass`);
+    assert(r.worst <= AO_SAME, `${step}: glass takes the shade of what is behind it, ${r.worst} codes`);
+  }
+  const solid = last('ao-points-stock');
+  for (const step of ['ao-points-cut', 'ao-points-4x']) {
+    const r = worstOn(last(step), last(`${step}-stock`), sphere);
+    lines.push(`${step}: balls with idle lobes ${r.worst} codes from stock balls over ${r.count} px`);
+    assert(r.worst <= AO_SAME, `${step}: balls with idle lobes are ${r.worst} codes from stock balls`);
+  }
+  const [probes, probesStock, probesEvery, probesNone] = ['ao-probes', 'ao-probes-stock', 'ao-probes-every', 'ao-probes-none'].map(last);
+  const all = sphere.map((v, i) => v || stock[i] || card[i]);
+  const same = worstOn(probes, probesStock, all), every = farOn(probes, probesEvery, sphere), lit = darkened(probesNone, probes, sphere);
+  lines.push(
+    `ao-probes: balls with idle lobes, stock surfaces and a blended card ${same.worst} codes from the frame with lobes off over ${same.count} px, ` +
+      `${(every * 100).toFixed(2)}% of the balls over 4 from probes at every pixel; probe light shows on ${lit} px`,
+  );
+  const [traced, tracedStock] = ['ao-probes-traced', 'ao-probes-traced-stock'].map(last);
+  const rays = meanOn(traced, tracedStock, sphere), dim = meanOn(traced, probes, sphere), shaded = darkened(traced, probes, all);
+  lines.push(
+    `ao-probes-traced: balls with idle lobes ${rays.toFixed(2)} codes from stock balls on average, ` +
+      `${dim.toFixed(2)} from the frame without rays; rays darken ${shaded} px`,
+  );
+  assert(rays <= AO_RAYS, `ao-probes-traced: idle lobes are ${rays.toFixed(2)} codes from stock balls`);
+  assert(dim > AO_RAYS, 'negative control passed: the frame without rays');
+  assert(shaded >= AO_PIXELS.sphere, `ao-probes-traced: rays darken only ${shaded} px`);
+  assert(same.worst <= AO_SAME, `ao-probes: the frame is ${same.worst} codes from the one with lobes off at light points`);
+  assert(every <= .01, `ao-probes: ${(every * 100).toFixed(2)}% of idle lobes at light points are over 4 codes from every pixel`);
+  assert(lit >= AO_PIXELS.sphere, `ao-probes: probe light shows on only ${lit} px`);
+  assert(worstOn(last('ao-points-cut-stock'), solid, sphere).worst > AO_SEEN, 'negative control passed: ao-points-cut has no holes');
   return lines;
 }
 
@@ -681,6 +789,11 @@ function coat(read, ref, dir, browser) {
   return lines;
 }
 
+export function checkLobeShade(dir) {
+  const points = JSON.parse(readFileSync(join(dir, 'ao.json'), 'utf8'));
+  for (const line of aoLobes((name) => readImage(join(dir, `${name}.png`)), points)) console.log(line);
+  console.log('lobe shade: passed');
+}
 export function checkCoats(dir) {
   const lines = coat((name) => readImage(join(dir, `${name}.png`)), (name) => readPpm(join(dir, `${name}.ppm`)), dir, false);
   console.log(lines.join('\n'));
@@ -732,7 +845,7 @@ export function checkLobes(dir, references = dir) {
   lines.push(...hosted(read));
   lines.push(...ground(read, ref, references));
   lines.push(...skin(read, ref));
-  lines.push(...aoLobes(read));
+  lines.push(...aoLobes(read, JSON.parse(readFileSync(join(dir, 'ao.json'), 'utf8'))));
   lines.push(...scatter(read, ref, dir, references));
   lines.push(...eyes(read, ref, dir, references));
   lines.push(...hair(read, ref, dir, references));

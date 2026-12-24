@@ -15,6 +15,7 @@ inline bool makeSkin(host::World& world, const host::Model& model, std::string_v
     skin->roughness = 0.55f;                                // Keep the colour and the bumps of the model.
     skin->coat = 0.3f;                                      // Oil: a second, sharper highlight.
     skin->lobes.coatRoughness = 0.3f;
+    skin->lobes.coatNormalMap = skin->normal;               // Pores break the oil too, or it looks like plastic.
     skin->lobes.scatter = 1.f;
     skin->lobes.scatterDistance = {0.0011f, 0.0004f, 0.0002f}; // Metres for red, green and blue.
     return world.stage.bakeThickness(model.model, name);    // Light through the ears. About a second.

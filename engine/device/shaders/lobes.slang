@@ -37,6 +37,7 @@ struct Lobes {
     float across,tilt; // Roughness across the strand, and the lift of its scales in radians.
     float3 strand;     // From root to tip.
     float turn;        // Radians by which the strands bend over `hair` metres of depth.
+    float bend;        // The same for the surface, in the direction of the view. Never below zero.
     float3 hairColour; // The base colour, which hairSurface replaces.
     float buried;      // Units of hair over the strand, from the occlusion map.
 };
@@ -113,6 +114,7 @@ Lobes readLobes(Transform normal) {
     l.strandMap=(asuint(normal.w.y)&1024u)!=0u;
     l.strand=0;
     l.turn=0;
+    l.bend=0;
     l.hairColour=0;
     l.buried=0;
     return l;
@@ -210,6 +212,8 @@ float hairVariance(float along) {
     float b=clamp(along,.072,1.);
     return square(.726*b+.812*b*b+3.7*pow(b,20.));
 }
+// How much hair lies behind the strands that show, up to a factor: little where a round head turns away.
+float hairWayOut(float xo,float co,float bend) { return pow(xo,.457)*pow(co,1.313)*pow(max(bend,1e-5),-.561); }
 // Light that meets one strand on its way: its reflection, what goes through it and what turns back inside.
 float3 hairStrand(Lobes h,float3 colour,float4 angles,float variance,float cd,float cphi) {
     float b=clamp(h.across,.05,1.), b2=b*b;
@@ -236,14 +240,15 @@ float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
     a.yw=sqrt(1-a.xz*a.xz);
     float3 li=(l-h.strand*a.x)/a.y, vo=(v-h.strand*a.z)/a.w;
     float ci=a.y, viewed=a.w, xi=dot(n,li), xo=max(dot(n,vo),.02), cphi=dot(li,vo);
+    // At a flat angle every strand reflects well, so near an outline dark hair passes light on too.
+    float slant=1-sqrt(max(.5*(1+a.y*a.w+a.x*a.z),0.));
+    float3 glance=min(2.48*pow(max(slant,1e-6),1.156)*exp(-.111*pow(-log(colour),1.577)*hairWayOut(xo,viewed,h.bend)),.95);
     // The strands that show lie a little below the surface, where a round head has turned them.
     float ts,tc;
-    sincos(clamp(1.15*h.turn*a.z/max(a.w,.25),-.3,.3),ts,tc);
+    sincos(clamp(h.turn*a.z/max(a.w,.25),-.3,.3),ts,tc);
     a.xz=clamp(a.xz*tc+a.yw*float2(xi,xo)*ts,-.999,.999);
     a.yw=sqrt(1-a.xz*a.xz);
-    // At a flat angle every strand reflects well, so dark hair passes light on too.
     float cd=sqrt(max(.5*(1+a.y*a.w+a.x*a.z),0.));
-    float glance=min(1.413*pow(max(1-cd,1e-6),1.617),.95);
     float crossed=min(depth+h.buried/max(xi,.2),60.)*ci*(1-.458*(1-ci)), shift=-h.tilt, variance=hairVariance(rough);
     float lit=max(xi,0.), left=exp(-crossed);
     // Share of the light that meets its first strand where the view does.
@@ -270,9 +275,11 @@ float3 hairLight(Lobes h,float rough,float3 n,float3 v,float3 l,float depth) {
 // Share of even light from all sides that hair sends to the viewer.
 float3 hairEven(Lobes h,float3 n,float3 v) {
     float so=clamp(dot(h.strand,v),-.999,.999), co=sqrt(1-so*so), xo=max(dot(n,v)/co,.02);
-    float glance=min(.153*pow(max(1-co,1e-6),1.108),.9), edge=.289*pow(max(1-xo*co,1e-6),1.442);
+    float flat=1-xo*co;
     float3 colour=clamp(h.hairColour,.001,.84);
-    return min(1.321*pow(colour+(1-colour)*glance,.835)*((20+xo)/21)+edge,1.);
+    float3 deep=saturate(colour+(1-colour)*(.015+.095*flat*flat+colour*(flat-.037)));
+    // Round an outline the way through the hair is short, and light from behind comes through.
+    return 1-(1-deep)*(1-exp(.406*log(colour)*hairWayOut(xo,co,h.bend)));
 }
 
 // An eye: a clear cornea above a flat iris, as render::lobes::irisSeen, irisLight and irisEven. Lengths

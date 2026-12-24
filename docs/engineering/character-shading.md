@@ -98,10 +98,10 @@ Each stage lands on `main` by itself, with its fallback, tests and guide.
 | 1 | Clear coat with its own roughness, normal and maps, drawn from glTF | [Done](../progress.md#give-clear-coat-a-surface-of-its-own) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 2 | Skin with a screen-space blur, two highlights and light through thin parts | [Done](../progress.md#spread-light-under-skin) on 23 December 2026. Motion, cost and the review come with stage 5 |
 | 3 | Eyes with a refracting cornea | [Done](../progress.md#an-iris-behind-a-cornea) on 23 December 2026. Motion, cost and the review come with stage 5 |
-| 4 | Hair with strand highlights and light from behind | Planned |
-| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Planned |
+| 4 | Hair with strand highlights and light from behind | [Done](../progress.md#hair-that-lets-light-through) on 24 December 2026. Motion, cost and the review come with stage 5 |
+| 5 | Ambient occlusion on all of them, the example, the starter settings, motion and cost | Started. [Occlusion and light points](../progress.md#shade-on-skin-hair-eyes-and-paint) draw on all of them. A real head showed that [dark hair turned grey](../progress.md#dark-hair-stays-dark-along-its-strands), which is fixed |
 
-Stage 5 also has to give these surfaces light points. A lobed surface makes the whole view look at every pixel for its [shade](how-it-works.md#shade-at-light-points), and it looks for probes itself. A character with such materials would cost the starter about a third of what light points save.
+Stage 5 also had to give these surfaces light points. A lobed surface made the whole view look at every pixel for its [shade](how-it-works.md#shade-at-light-points), and it looked for probes itself. A character with such materials would have cost the starter about a third of what light points save. Now lobed surfaces [write their depth first](../progress.md#shade-on-skin-hair-eyes-and-paint) and use the points like any other.
 
 ## How it is built
 

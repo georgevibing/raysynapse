@@ -2107,7 +2107,7 @@ void lobes() {
     validateQuality(reflecting);
     reflecting.lobes = true;
     validateQuality(reflecting);
-    // Ambient occlusion draws with lobes: lobed surfaces are not occluded (docs/ambient-occlusion.md).
+    // Ambient occlusion draws with lobes and darkens lobed surfaces too (docs/ambient-occlusion.md).
     gpu::Quality occluded{.photometric = true, .lobes = true};
     occluded.ambientOcclusion = true;
     validateQuality(occluded);

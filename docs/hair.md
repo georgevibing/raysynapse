@@ -52,10 +52,10 @@ view.sampling = engine::render::Sampling::temporal;
 - **The mesh is yours.** The renderer lights cards, shells and closed shapes. It grows no strands and moves none.
 - **Light through hair needs a shadow map.** A lamp without shadow pages guesses the depth from the way the surface faces.
 - **Anything in front counts as hair.** The shadow map gives a distance, so a wall close behind a head darkens it as so much hair would.
-- **Even light has no highlight.** The sky, probes and bounced light reach hair without a clear highlight and turn the outline of dark hair grey. [Screen reflections](reflections.md) leave it out.
+- **Even light has no highlight.** The sky, probes and bounced light reach hair without a clear highlight. They lighten the outline of dark hair, whatever stands behind it. [Screen reflections](reflections.md) leave it out.
 - **The lightest hair is 0.84.** A brighter base colour draws as 0.84, because white strands would return more light than they get.
 - **Hair is not glass, cloth, skin or an eye.** The same material cannot set their fields, nor `anisotropy`, `specular` or `coatRoughness`. A `coat` is left out.
-- **Lobed surfaces skip [ambient occlusion](ambient-occlusion.md).** The occlusion map does that work.
+- **[Ambient occlusion](ambient-occlusion.md) sees the cards, not the strands.** Paint the shade between strands into the occlusion map.
 - **glTF has no agreed setting for hair yet.** Set it in code or in a material library.
 - **Hair needs [`Quality::lobes`](surfaces.md#limits)** and shares its incompatible settings. The forward Device refuses it by name.
 

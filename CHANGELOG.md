@@ -12,6 +12,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - The [TypeScript package](docs/typescript.md#cost) downloads a quarter less on a first visit, and 29% less with a first model. Nothing was taken out. [Sizes](docs/progress.md#make-the-typescript-package-lighter).
 - The option `ENGINE_WEB_EXCEPTIONS` builds a C++ game for the browser with the [smaller kind of exceptions](docs/build.md#build-a-smaller-browser-module).
+- [Ambient occlusion](docs/ambient-occlusion.md) darkens skin, hair, eyes, car paint, cloth and brushed metal. They left creases bright before. A view that shows them keeps its [light points](docs/ambient-occlusion.md#cost), so probe light and shade cost less there.
+
+### Fixed
+
+- Blended surfaces take their [probe light](docs/indirect-light.md#light-a-level-with-probes) at every pixel on Direct3D 12 again. Some took it from the points of the surfaces behind them and came out too bright or too dark beside other objects.
 
 ## [0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · 2026-12-23
 

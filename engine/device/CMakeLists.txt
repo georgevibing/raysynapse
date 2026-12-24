@@ -299,7 +299,8 @@ set_property(TARGET engine-indirect-shaders PROPERTY FILES "${indirectPrograms}"
 
 # Material lobes: transmission, sheen, specular, ior and glTF anisotropy. Separate programs
 # for lobed materials only, plus the scene-colour mip chain. Staged by engine_stage_lobes.
-set(lobeOptions -DPHOTOMETRIC=1 -DLOBES=1)
+# They always carry the occlusion term, so a view with and without it needs one program.
+set(lobeOptions -DPHOTOMETRIC=1 -DLOBES=1 -DOCCLUSION=1)
 # WebGPU allows 16 textures a stage. The clear coat maps fit beside the packed lobe maps only.
 set(independentLobes ${lobeOptions})
 if(EMSCRIPTEN)

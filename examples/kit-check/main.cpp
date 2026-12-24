@@ -1061,6 +1061,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeScatters() {
     json = lobeScatter().describe();
     return json.c_str();
 }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeShades() {
+    static std::string json;
+    json = lobeOcclusion().describe();
+    return json.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* lobeCoats() {
     static std::string json;
     json = lobeCoat().describe();
@@ -1422,6 +1427,16 @@ void eyesMain(const fs::path& root, const fs::path& out, bool debug) {
     eyes.references(out);
 }
 // The hair of --lobes alone (--hair).
+void lobeShadeMain(const fs::path& root, const fs::path& out, bool debug) {
+    lobecheck::OcclusionLobes ao(root, debug);
+    for (const auto& step : lobecheck::occlusionSteps()) {
+        std::cout << step.name << std::flush;
+        ao.draw(step);
+        std::cout << ' ' << ao.pipeline->adapter() << std::endl;
+        ao.pipeline->capture(out / (step.name + ".png"));
+    }
+    std::ofstream(out / "ao.json") << ao.describe();
+}
 void hairMain(const fs::path& root, const fs::path& out, bool debug) {
     lobecheck::HairCheck hair(root, debug);
     for (const auto& step : lobecheck::hairSteps) {
@@ -1482,16 +1497,7 @@ int lobesMain(const fs::path& root, const fs::path& out, bool debug) {
         std::ofstream(out / "ground.json") << ground.describe();
     }
     lobeSkinMain(root, out, debug);
-    {
-        lobecheck::OcclusionLobes ao(root, debug);
-        for (const auto& step : lobecheck::occlusionSteps()) {
-            std::cout << step.name << std::flush;
-            ao.draw(step);
-            std::cout << ' ' << ao.pipeline->adapter() << std::endl;
-            ao.pipeline->capture(out / (step.name + ".png"));
-        }
-        ao.release();
-    }
+    lobeShadeMain(root, out, debug);
     coatsMain(root, out, debug);
     scatterMain(root, out, debug);
     eyesMain(root, out, debug);
@@ -1670,6 +1676,7 @@ int main(int argc, char** argv) try {
     const bool scatter = std::ranges::find(args, "--scatter") != args.end();
     const bool eyes = std::ranges::find(args, "--eyes") != args.end();
     const bool hair = std::ranges::find(args, "--hair") != args.end();
+    const bool lobeShade = std::ranges::find(args, "--lobe-shade") != args.end();
     const bool coatScene = std::ranges::find(args, "--coat-scene") != args.end();
     const bool skinScene = std::ranges::find(args, "--skin-scene") != args.end();
     const bool eyeScene = std::ranges::find(args, "--eye-scene") != args.end();
@@ -1694,10 +1701,10 @@ int main(int argc, char** argv) try {
         throw std::invalid_argument("AMD SSSR comparison builds require --reflections");
 #endif
     if (args.empty() ||
-        args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
+        args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
                            reflections + vectors + baked + shade + blended + sky ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
-        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --occlusion | --options | --indirect | --fog [--games] | "
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
+        throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --occlusion | --options | --indirect | --fog [--games] | "
                                     "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
@@ -1737,6 +1744,10 @@ int main(int argc, char** argv) try {
     }
     if (hair) {
         hairMain(root, out, debug);
+        return 0;
+    }
+    if (lobeShade) {
+        lobeShadeMain(root, out, debug);
         return 0;
     }
     if (occlusion)

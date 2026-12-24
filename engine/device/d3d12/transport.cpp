@@ -122,8 +122,8 @@ struct StudioTimestamps {
 #endif
 
 // With Quality::lobes each material table also holds the lobe maps, t0-t8 in space 2:
-// the scene colour table (t10 on) is unbounded. With ambient occlusion the signature ends with
-// its field, at root parameter *field (t5 in space 1).
+// the scene colour table (t10 on) is unbounded. With ambient occlusion or lobes the signature ends with
+// the occlusion field, at root parameter *field (t5 in space 1).
 ComPtr<ID3D12RootSignature> transportSignature(ID3D12Device& gpu, bool physical, bool pages, bool sky, bool lobes,
                                                bool occlusion, UINT* field, bool reflect = false) {
     const std::array<D3D12_DESCRIPTOR_RANGE, 2> materialRanges{
@@ -311,7 +311,7 @@ struct TransportStates {
                    sky = quality.atmosphere != nullptr;
         const UINT samples = quality.sceneSamples;
         const bool reflect = physical && !sky && !trace;
-        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion,
+        mesh = transportSignature(*ctx.gpu.Get(), physical, pages, sky, quality.lobes, quality.ambientOcclusion || quality.lobes,
                                   &occlusionField, reflect);
         fogVolume = physical && !sky ? UINT(pages ? ATMOSPHERE : PAGE_TABLE) : 0;
         if (reflect)
@@ -581,8 +581,7 @@ struct TransportStates {
                     lobed.caster[side] = build(ctx, depth);
                 }
             }
-            // The lobe programs have no occlusion variant: with ambient occlusion lobed surfaces
-            // draw unoccluded (docs/ambient-occlusion.md), so the name drops the occlusion prefix.
+            // One program serves with and without ambient occlusion, so the name has no occlusion prefix.
             const std::string lobePass = pages ? std::string(detail::pageProgram(quality)) : std::string("scene");
             const Shader surface(dir / (variant + "lobes-" + lobePass + "-ps.dxil"));
             if (quality.layerInspection)
@@ -598,6 +597,11 @@ struct TransportStates {
                 desc.RasterizerState.MultisampleEnable = samples > 1;
                 lobed.opaque[side] = build(ctx, desc);
                 lobed.blended[side] = build(ctx, blend(desc));
+                // The stock depth programs serve lobed surfaces too: same vertices, same alpha test.
+                desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+                desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+                lobed.shaded[side] = build(ctx, desc);
+                desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
                 if (lobed.layers)
                     (*lobed.layers)[side] = build(ctx, countLayers(desc));
             }
@@ -792,13 +796,14 @@ struct Pipeline::Impl {
     // occlusion. A surface that cuts its own holes is not in them, and neither is a split thin one.
     // Once one was seen the answer stays no, so that the picture does not change as it comes and goes.
     bool partialDepth = false, probeLight = false;
-    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, bool lobes) {
+    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws) {
         partialDepth |= !states.cutDepth || states.masked || std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         if (!partialDepth && !states.hosts.empty())
             partialDepth = std::ranges::any_of(draws, [&](unsigned id) {
                 const auto& material = scene.materials[scene.draws[id].material];
-                const int shader = material.shader < 0 && lobes && material.lobes.active() ? lobeProgram : material.shader;
-                return shader >= 0 && !states.hosts[size_t(shader)].cutDepth;
+                if (material.shader < 0) // Lobed surfaces write theirs with the stock programs. Glass has none.
+                    return false;
+                return !states.hosts[size_t(material.shader)].cutDepth;
             });
         return !partialDepth;
     }
@@ -2007,7 +2012,7 @@ struct Pipeline::Impl {
             atPoints.occlusion = occlude.enabled && occlusion.ready() &&
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
-                                 depthHolds(states, packet.opaque, !effects.disableLobes);
+                                 depthHolds(states, packet.opaque);
             if (atPoints.probes || atPoints.occlusion)
                 reservePoints(samples, packet.temporal.width, packet.temporal.height);
         }
@@ -2140,9 +2145,10 @@ struct Pipeline::Impl {
         }
         // Any buffer serves while the field is off: the shader reads it only with a strength.
         D3D12_GPU_VIRTUAL_ADDRESS cameraField = 0;
-        if (occlusion.ready()) {
-            cameraField = frame.occlusion.x > 0 && !shadeAtPoints ? occlusion.field(outputSlot)
-                                                                       : localData->GetGPUVirtualAddress();
+        if (states.occlusionField) {
+            cameraField = occlusion.ready() && frame.occlusion.x > 0 && !shadeAtPoints
+                              ? occlusion.field(outputSlot)
+                              : localData->GetGPUVirtualAddress();
             list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
         }
         if (atmosphere)
@@ -2179,16 +2185,25 @@ struct Pipeline::Impl {
                             draw(ids, *chosen);
                     });
                 };
-                if (shader >= 0) {
+                const auto stock = [&](std::span<const unsigned> ids) {
+                    const Choice whole = effects.jointFiltering ? nullptr : mirror ? &*states.cutDepth :
+                                         solids ? &*states.solidDepth : nullptr;
+                    emit(ids, whole, cutsFirst ? &*states.cutDepth : nullptr);
+                };
+                if (shader >= 0 && shader == lobeProgram) {
+                    if (states.paged)
+                        detail::splitGlass(run, scene, [&](auto ids, bool glass) {
+                            if (!glass)
+                                stock(ids);
+                        });
+                } else if (shader >= 0) {
                     const auto& host = states.hosts[size_t(shader)];
                     if (host.cutDepth)
                         layered(list, active, run, shader, [&](auto part) {
                             emit(part, mirror ? &*host.cutDepth : solids ? &*host.solidDepth : nullptr, &*host.cutDepth);
                         });
                 } else if (states.paged) {
-                    const Choice whole = effects.jointFiltering ? nullptr : mirror ? &*states.cutDepth :
-                                         solids ? &*states.solidDepth : nullptr;
-                    emit(run, whole, cutsFirst ? &*states.cutDepth : nullptr);
+                    stock(run);
                 }
             });
         };
@@ -2196,8 +2211,7 @@ struct Pipeline::Impl {
         // The colour of a host surface, behind that depth where it went first.
         const auto hostDraws = [&](std::span<const unsigned> ids, int shader, const TransportStates::Sides& once,
                                    const TransportStates::Sides& shaded, bool whole, FrameStats::Pass* counts = nullptr) {
-            const bool first = states.hosts[size_t(shader)].cutDepth.has_value();
-            layered(list, active, ids, shader, [&](auto part) {
+            const auto emit = [&](std::span<const unsigned> part, bool first) {
                 using Choice = const TransportStates::Sides*;
                 detail::drawOpaque(part, packet.instances, Choice(first && whole ? &shaded : &once),
                                    first ? std::optional<Choice>(&shaded) : std::nullopt,
@@ -2206,7 +2220,13 @@ struct Pipeline::Impl {
                                        list.SetGraphicsRoot32BitConstant(DRAW, chosen == &shaded && pointsDrawn, 2);
                                        draw(some, *chosen, counts);
                                    });
-            });
+            };
+            if (shader == lobeProgram)
+                detail::splitGlass(ids, scene, [&](auto part, bool glass) { emit(part, states.paged && !glass); });
+            else
+                layered(list, active, ids, shader, [&](auto part) {
+                    emit(part, states.hosts[size_t(shader)].cutDepth.has_value());
+                });
             list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
         };
         if (shadowDepth) {
@@ -2436,12 +2456,14 @@ struct Pipeline::Impl {
             if (shader >= 0) {
                 const auto& host = states.hosts[size_t(shader)];
                 const auto& chosen = host.colour(reflecting, inspect, false);
-                if (shader == lobeProgram && (needColour || blurs)) {
-                    // Light points know the surfaces that wrote their depth first. These did not.
-                    list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
+                if (shader == lobeProgram && !inspect)
+                    detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr, [&](auto ids) {
+                        hostDraws(ids, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
+                    });
+                else if (shader == lobeProgram && (needColour || blurs))
                     detail::holdLobes(run, scene, needColour ? &held : nullptr, blurs ? &heldSkin : nullptr,
                                       [&](auto ids) { draw(ids, chosen, opaqueStats); });
-                } else if (inspect)
+                else if (inspect)
                     layered(list, active, run, shader, [&](auto part) { draw(part, chosen, opaqueStats); });
                 else
                     hostDraws(run, shader, chosen, host.behindDepth(reflecting), whole, opaqueStats);
@@ -2457,6 +2479,8 @@ struct Pipeline::Impl {
                                effects.jointFiltering ? &states.integrated.value() : nullptr,
                                whole && stock ? &stock->shaded : nullptr);
         });
+        // Thin and blended surfaces wrote no depth first, so no points stand for them.
+        list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
         const auto splitDraw = [&](const auto& ids, const auto& pipelines, const auto& ranges) {
             if (splitIndices)
                 list.IASetIndexBuffer(&splitView);
@@ -2476,14 +2500,17 @@ struct Pipeline::Impl {
             sky.draw(list, active, MATERIAL, DRAW, reverse);
         if (fogged) // The background has no surface to carry the fog in front of it.
             fog.background(list, DRAW, reverse);
-        if (needColour || blurs)
-            list.SetGraphicsRoot32BitConstants(DRAW, 2, std::array{0u, 0u}.data(), 1);
         if (blurs) {
             const auto z = offscreen ? offscreen->dsv.cpu(0) : dsv.cpu(raster->dsv);
             scatter.record(list, outputSlot, UINT(offscreen ? offscreen->cursor : cursor), rtv(HDR),
                            *surface(*raster, MOTION, offscreen).Get(), rtv(MOTION), z, packet.scatter, frame.vp,
                            {packet.temporal.width, packet.temporal.height}, active, FRAME, MATERIAL,
-                           [&] { draw(heldSkin, *states.scattering, opaqueStats); });
+                           [&] {
+                               // With light points every one of these has written its depth first.
+                               list.SetGraphicsRoot32BitConstant(DRAW, pointsDrawn, 2);
+                               draw(heldSkin, *states.scattering, opaqueStats);
+                               list.SetGraphicsRoot32BitConstant(DRAW, 0, 2);
+                           });
             heldSkin.clear();
             const auto first = rtv(HDR);
             list.OMSetRenderTargets(2, &first, TRUE, &z);
@@ -2613,7 +2640,7 @@ struct Pipeline::Impl {
             list.SetGraphicsRootShaderResourceView(LOCALS, localData->GetGPUVirtualAddress());
             list.SetGraphicsRootDescriptorTable(ATLAS, active.gpu(RESERVED));
             list.SetGraphicsRootDescriptorTable(SUN, active.gpu(raster->srv + NORMALS));
-            if (occlusion.ready())
+            if (states.occlusionField)
                 list.SetGraphicsRootShaderResourceView(states.occlusionField, cameraField);
             if (shadowDepth) {
                 list.SetGraphicsRootShaderResourceView(PAGE_TABLE, localData->GetGPUVirtualAddress() +

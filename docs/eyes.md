@@ -55,7 +55,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set the 
 - **The texture must show the eye from the front**, evenly round the iris. A texture that wraps round the ball like a map of the world does not fit, and `fitCornea` says so.
 - **One iris and one flat plane.** The pupil is a disc in the texture. A slit of a cat works as painted, but `pupil` widens it as a circle.
 - **An eye is not glass, cloth or a tinted metal.** The same material cannot set `transmission`, `thickness`, `sheenColour` or `specularColour`. A tear film can go on top with `coat`, and the white can use [`scatter`](skin.md).
-- **The eyelid needs its own shadow.** Lobed surfaces skip [ambient occlusion](ambient-occlusion.md). Paint the shade under the lid into the occlusion map, or place a thin dark mesh there.
+- **The eyelid needs its own shadow.** [Ambient occlusion](ambient-occlusion.md) darkens the socket and is too coarse for the thin line under the lid. Paint that into the occlusion map, or place a thin dark mesh there.
 - **Only the sun and lamps leave a bright crescent.** The sky and light that bounces reach the iris without one.
 - **The back of a double-sided eye** draws as painted.
 - **glTF has no agreed setting for eyes yet.** Set them in code or in a material library.

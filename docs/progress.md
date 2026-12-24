@@ -36,6 +36,64 @@ Compiled for the smallest size (`-Oz`) the boxes took 1.13 ms, so that was dropp
 
 **Bundlers.** `.glb` with a normal map, Draco, KTX2 and Meshopt, USD and FBX load from builds of Vite 5, Vite 8 and webpack 5 in both browsers.
 
+## Dark hair stays dark along its strands
+
+24 December 2026 · Shading P4.2, stage 5 of [character and car shading](engineering/character-shading.md) · `render::lobes::hairEven`, `hairLight` · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** Black and brown hair seen along its strands looked grey in the light of the sky, most of all above a forehead. Now it keeps its colour. The outline of a head still turns lighter, where the way through the hair is short.
+
+**Cause.** The formula for even light added white wherever strands are seen at a slant. It had been fitted to tresses, which are thin and round, and there light from behind does come through. On a head it does not. For hair of colour 0.02 on a flat bed, seen at 45 degrees along the strands, it gave 0.17 and the truth is 0.04. Our unit test only looked across the strands.
+
+**How.** We traced round bodies between 4 and 90 units of hair in radius and a flat bed, strand by strand, with light from everywhere and from single directions. The way through the hair now depends on how fast the surface turns in the direction of the view. Mean error in steps of 255 on bodies and tresses that the fit had not seen:
+
+| Light | Before | Now |
+|---|---:|---:|
+| Even light, traced bodies | 19.34 | 3.58 |
+| Even light, tresses in Cycles | 4.78 | 3.28 |
+| One direction, traced bodies | 17.05 | 15.36 |
+| One direction, tresses in Cycles | 12.82 | 11.97 |
+
+**Against Cycles and Unreal.** The sixteen pictures of [the comparison](#hair-that-lets-light-through), drawn again:
+
+| Light | Before | Now | Unreal |
+|---|---:|---:|---:|
+| Sun from the front | 6.42 | 6.41 | 24.67 |
+| Sun from the side | 14.64 | 14.98 | 27.51 |
+| Sun from behind | 19.45 | 18.55 | 107.11 |
+| Even light | 4.82 | 3.49 | 16.01 |
+
+Light from the side is a third of a step worse. The other rows are equal or better, and all sixteen together went from 11.33 to 10.86. Lit from 0, 30 and 60 degrees both highlights lie within 1.5 degrees of Cycles. It was 1.3 before and the limit is 2.
+
+**Checks.** `lobes-tests` holds 36 traced values for views along the strands. The new formula is at most 0.14 away, at the outline of a head, and dark hair on a flat bed is at most 1.14 times as bright as it should be. The old one fails with 0.31 and 4.5 times. `kit-check --hair` compares both shaders with the CPU copies again, 0.67 steps apart at most from the front and 1.05 from behind, for a limit of 3.
+
+**What went wrong.** The simulator first counted the tilt of the scales the other way round. The first highlight then sat 2.1 degrees from Cycles, above the limit, and that led to the mistake. The numbers above come from the corrected runs.
+
+## Shade on skin, hair, eyes and paint
+
+24 December 2026 · Shading P4.2, stage 5 of [character and car shading](engineering/character-shading.md) · Direct3D 12 and WebGPU · RTX 4090
+
+**Outcome.** [Ambient occlusion](ambient-occlusion.md) now darkens creases on skin, hair, eyes, clear coat, cloth and brushed metal. On a head that is the shade below the brow, in the ears, at the nostrils and along the hairline. These surfaces also use light points, so a character no longer makes a whole view look up probes and shade at every pixel.
+
+**How.** Surfaces with lobes write their depth before the light points are made, with the stock depth programs. Glass never does. Each program reads the shade of the light points, or the field of the last frame where a view has none.
+
+**Checks.** `kit-check --lobe-shade` draws balls of each kind above a floor and compares the shade on them with the shade on a stock ball at the same place. The largest mean difference, in steps of 255:
+
+| Surface | At every pixel | At light points |
+|---|---:|---:|
+| Clear coat | 0.00 | 0.00 |
+| Hair | 0.29 | 0.29 |
+| Cloth sheen | 0.16 | 0.19 |
+| Eye | 0.14 | 0.16 |
+| Skin, without and with the blur | 0.00 and 0.03 | 0.00 and 0.03 |
+
+Both backends give the same numbers within 0.01. A stock surface beside them keeps its value exactly, also with cut-out holes and at 4×. With probe light, surfaces with idle lobes are at most one step from the frame with lobes off over 473,000 pixels. With traced contact, which changes a little from run to run, the mean difference was at most 0.11. Without the rays it is 0.6.
+
+**Cost.** Each program with lobes grew by about 6 KB. Programs without lobes changed only by the switch below.
+
+**Two faults found on the way.** Glass took the shade of what was behind it. A windscreen lost its reflection in dark dashes along the pillar inside. The check now hangs a sheet of glass in front of a crease. It was 14 steps off and is 0 now. The second fault was there before: on Direct3D 12 the setting that says a view has light points stayed on for blended surfaces. They read the light of whatever lay behind them. They now look up probes themselves again, as they do in the browser.
+
+**Limits.** The shade under an eyelid is finer than the field. The [eye guide](eyes.md#limits) says to paint it.
+
 ## Keep outdoor light out at the edges of a room
 
 24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · MacBook Air M5, Chromium WebGPU · RTX 4090, Direct3D 12 and Chrome WebGPU

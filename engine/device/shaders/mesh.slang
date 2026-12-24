@@ -408,11 +408,17 @@ void hairSurface(inout Surface s,Instance a,float2 du,float2 dv,float3 dx,float3
         // The instance holds the way across the strands.
         float3 strand=cross(n,t)*(handed*a.detail.x)-t*a.detail.y;
         strand=unit(strand-s.n*dot(strand,s.n));
-        // How far the normal turns over a metre along the strand.
-        float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy);
-        float2 along=float2(dot(strand,dx),dot(strand,dy));
-        along=float2(yy*along.x-xy*along.y,xx*along.y-xy*along.x)/max(xx*yy-xy*xy,1e-20);
-        s.lobe.turn=clamp(dot(bx*along.x+by*along.y,strand)*s.lobe.hair*(front?1.:-1.),-.5,.5);
+        // How far the normal turns over a metre along the strand and beside it.
+        float3 beside=cross(s.n,strand);
+        float xx=dot(dx,dx), xy=dot(dx,dy), yy=dot(dy,dy), reach=s.lobe.hair*(front?1.:-1.)/max(xx*yy-xy*xy,1e-20);
+        float2 a1=float2(dot(strand,dx),dot(strand,dy)), a2=float2(dot(beside,dx),dot(beside,dy));
+        float3 turned=(bx*(yy*a1.x-xy*a1.y)+by*(xx*a1.y-xy*a1.x))*reach;
+        float3 rolled=(bx*(yy*a2.x-xy*a2.y)+by*(xx*a2.y-xy*a2.x))*reach;
+        s.lobe.turn=clamp(dot(turned,strand),-.5,.5);
+        // In the direction of the view. Seen from straight above there is none, and the mean stands in.
+        float2 way=float2(dot(view,strand),dot(view,beside));
+        s.lobe.bend=clamp((dot(turned*way.x+rolled*way.y,strand*way.x+beside*way.y)+.025*(dot(turned,strand)+dot(rolled,beside)))
+                          /(dot(way,way)+.05),0.,.5);
         s.lobe.strand=strand;
         s.lobe.hairColour=s.base.rgb;
         s.lobe.buried=-.6*log(clamp(s.ao,.02,1.));

@@ -250,6 +250,18 @@ void holdLobes(std::span<const unsigned> ids, const render::Scene& scene, std::v
     if (first < ids.size())
         emit(ids.subspan(first));
 }
+// Within a lobe run, tell glass from the rest, in order. What stands behind glass shows through it, so
+// glass never writes its depth first.
+template <class Emit>
+void splitGlass(std::span<const unsigned> ids, const render::Scene& scene, Emit&& emit) {
+    const auto glass = [&](unsigned id) { return scene.materials[scene.draws.at(id).material].lobes.transmission > 0; };
+    for (size_t first = 0, i = 0; first < ids.size(); first = i) {
+        const bool clear = glass(ids[first]);
+        while (i < ids.size() && glass(ids[i]) == clear)
+            ++i;
+        emit(ids.subspan(first, i - first), clear);
+    }
+}
 void reverseDepth(Constants& frame, glm::vec2 planes);
 void configureAtmosphere(Constants& frame, const Effects& effects);
 void configurePhotometry(Constants& frame, const Effects& effects, bool environment, bool local,

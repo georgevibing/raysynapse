@@ -20,6 +20,7 @@ struct HairPixel {
     glm::dvec3 strand{0, -1, 0}; // From root to tip.
     glm::dvec3 n{0, 0, 1};       // Of the mesh, towards the viewer.
     double turn = 0;             // Radians by which the strands bend over one MaterialLobes::hair of depth.
+    double bend = 0;             // The same for the surface, in the direction of the view. Never below zero.
     double occlusion = 1;        // Of the material's map. It says how deep between its neighbours a strand lies.
 };
 
@@ -47,6 +48,10 @@ inline double hairBox(double x, double width, double s) {
 inline double hairVariance(double along) {
     const double b = std::clamp(along, .072, 1.0);
     return square(.726 * b + .812 * b * b + 3.7 * std::pow(b, 20.0));
+}
+// How much hair lies behind the strands that show, up to a factor: little where a round head turns away.
+inline double hairWayOut(double xo, double co, double bend) {
+    return std::pow(xo, .457) * std::pow(co, 1.313) * std::pow(std::max(bend, 1e-5), -.561);
 }
 // Light that meets one strand on its way: the reflection, the light through the strand and the light that
 // turns back inside. Per radian and steradian, as Chiang's sum over p.
@@ -87,15 +92,20 @@ inline glm::dvec3 hairLight(const HairPixel& h, glm::dvec3 v, glm::dvec3 l, doub
     const auto li = (l - h.strand * a.si) / a.ci, vo = (v - h.strand * a.so) / a.co;
     const double ci = a.ci, xi = glm::dot(h.n, li), xo = std::max(glm::dot(h.n, vo), .02), viewed = a.co;
     const double cphi = glm::dot(li, vo);
+    // At a flat angle every strand reflects well, so near an outline dark hair passes light on too.
+    const double slant = std::max(1 - std::sqrt(std::max(.5 * (1 + a.ci * a.co + a.si * a.so), 0.0)), 1e-6);
+    const double wayOut = hairWayOut(xo, viewed, h.bend);
+    glm::dvec3 lifted; // The colour with that light in it.
+    for (int c = 0; c < 3; ++c) {
+        const double glance = std::min(2.48 * std::pow(slant, 1.156) * std::exp(-.111 * std::pow(-std::log(colour[c]), 1.577) * wayOut), .95);
+        lifted[c] = std::min(colour[c] + (1 - colour[c]) * glance, .995);
+    }
     // The strands that show lie a little below the surface, where a round head has turned them.
-    const double turn = std::clamp(1.15 * h.turn * a.so / std::max(a.co, .25), -.3, .3), ts = std::sin(turn), tc = std::cos(turn);
+    const double turn = std::clamp(h.turn * a.so / std::max(a.co, .25), -.3, .3), ts = std::sin(turn), tc = std::cos(turn);
     a.so = std::clamp(a.so * tc + a.co * xo * ts, -.999, .999);
     a.si = std::clamp(a.si * tc + a.ci * xi * ts, -.999, .999);
     a.ci = std::sqrt(1 - a.si * a.si);
     a.co = std::sqrt(1 - a.so * a.so);
-    // At a flat angle every strand reflects well, so dark hair passes light on too.
-    const double cd = std::sqrt(std::max(.5 * (1 + a.ci * a.co + a.si * a.so), 0.0));
-    const double glance = std::min(1.413 * std::pow(1 - cd, 1.617), .95);
     // Under n units of hair 2 E3(n) of an even sky is left, close to exp(-n / .6).
     const double buried = -.6 * std::log(std::clamp(h.occlusion, .02, 1.0)) / std::max(xi, .2);
     const double n = std::min(depth + buried, 60.0) * ci * (1 - .458 * (1 - ci)), shift = -h.tilt, variance = hairVariance(h.along);
@@ -112,10 +122,10 @@ inline glm::dvec3 hairLight(const HairPixel& h, glm::dvec3 v, glm::dvec3 l, doub
                         (1 - std::exp(-6 * n)) * (std::max(-xi, 0.0) + .306) * std::exp(-2.625 * cphi) * (xo + .165) / 1.165;
     glm::dvec3 near(0), far(0), even(0);
     // The spread after a few bounces depends on the colour. Green stands for all three.
-    const double middle = std::min(colour.g + (1 - colour.g) * glance, .995), few = 1.272 + .775 * middle, most = few + 1.612 + 4.407 * middle;
+    const double middle = lifted.g, few = 1.272 + .775 * middle, most = few + 1.612 + 4.407 * middle;
     const double narrow = hairAlong(a, few * shift, variance * .4 * few), broad = hairAlong(a, most * shift, variance * 1.215 * most);
     for (int c = 0; c < 3; ++c) {
-        const double C = std::min(colour[c] + (1 - colour[c]) * glance, .995), L = -std::log(C);
+        const double C = lifted[c], L = -std::log(C);
         const double many = saturate(.76 - .36 * C), open = .914 + .483 * L;
         near[c] = ci * 1.627 * C * std::exp(-1.498 * C - (.293 + .195 * L) * cphi) * out * lit / (lit + xo) *
                   (open + lit) * (open + xo) / square(open + 1) *
@@ -131,11 +141,13 @@ inline glm::dvec3 hairLight(const HairPixel& h, glm::dvec3 v, glm::dvec3 l, doub
 inline glm::dvec3 hairEven(const HairPixel& h, glm::dvec3 v) {
     const double so = std::clamp(glm::dot(h.strand, v), -.999, .999), co = std::sqrt(1 - so * so);
     const double xo = std::max(glm::dot(h.n, v) / co, .02);
-    const double glance = std::min(.153 * std::pow(1 - co, 1.108), .9), edge = .289 * std::pow(std::max(1 - xo * co, 0.0), 1.442);
+    const double flat = 1 - xo * co, wayOut = hairWayOut(xo, co, h.bend);
     glm::dvec3 even;
     for (int c = 0; c < 3; ++c) {
         const double colour = std::clamp(h.colour[c], .001, hairLightest);
-        even[c] = std::min(1.321 * std::pow(colour + (1 - colour) * glance, .835) * (20 + xo) / 21 + edge, 1.0);
+        const double deep = saturate(colour + (1 - colour) * (.015 + .095 * flat * flat + colour * (flat - .037)));
+        // Round an outline the way through the hair is short, and light from behind comes through.
+        even[c] = 1 - (1 - deep) * (1 - std::exp(.406 * std::log(colour) * wayOut));
     }
     return even;
 }

@@ -1124,6 +1124,28 @@ void hair() {
     std::cout << "hair sends back at most " << worst << ", the two ways to light it differ by at most " << off << '\n';
     require(worst < 1.02 && off < .25, "Hair does not make light");
 
+    // The same seen along the strands: a flat bed, a head of thirty units and a lock of five, traced strand by strand.
+    struct Traced {
+        double colour, bend;
+        std::array<double, 4> even; // Seen from straight above, then at 45, 60 and 75 degrees along the strands.
+    };
+    constexpr std::array traced{Traced{.02, 0, {.034, .042, .063, .126}}, Traced{.02, 1. / 30, {.035, .047, .085, .256}}, Traced{.02, .2, {.038, .145, .282, .475}},
+                                Traced{.07, 0, {.079, .095, .126, .199}}, Traced{.07, 1. / 30, {.080, .106, .166, .363}}, Traced{.07, .2, {.101, .292, .449, .601}},
+                                Traced{.3, 0, {.284, .327, .378, .458}}, Traced{.3, 1. / 30, {.299, .367, .464, .644}}, Traced{.3, .2, {.467, .684, .783, .844}}};
+    double far = 0, glow = 0;
+    for (const auto& row : traced) {
+        h = {.colour = dvec3(row.colour), .strand = {1, 0, 0}, .n = {0, 0, 1}, .turn = row.bend, .bend = row.bend};
+        constexpr std::array degrees{0., 45., 60., 75.};
+        for (std::size_t i = 0; i < degrees.size(); ++i) {
+            const double angle = glm::radians(degrees[i]), even = hairEven(h, {std::sin(angle), 0, std::cos(angle)}).x;
+            far = std::max(far, std::abs(even - row.even[i]));
+            if (row.colour < .05 && row.bend == 0)
+                glow = std::max(glow, even / row.even[i]);
+        }
+    }
+    std::cout << "hair seen along its strands under even light: at most " << far << " from the traced hair, dark hair at most " << glow << " times as bright\n";
+    require(far < .15 && glow < 1.35, "Dark hair stays dark when it is seen along its strands");
+
     // Where the first highlight lies says which way the scales point.
     h = {.colour = dvec3(.001), .along = .2, .strand = {0, -1, 0}, .n = {0, 0, 1}};
     const auto peak = [&](double tilt) {

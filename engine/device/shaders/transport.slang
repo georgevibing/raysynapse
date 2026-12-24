@@ -138,8 +138,8 @@ float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,b
 [[vk::binding(6,0)]] Texture2D<float4> irradianceAtlas : register(t1,space1);
 #endif
 
-// Only the occlusion programs (-DOCCLUSION=1, engine_stage_ambient_occlusion) carry this, so
-// every other program compiles exactly as before.
+// Only programs with -DOCCLUSION=1 carry this: those of engine_stage_ambient_occlusion and the lobed
+// ones, which serve frames with and without it. Every other program compiles exactly as before.
 #ifdef OCCLUSION
 #if !defined(PHOTOMETRIC) || defined(RAY) || defined(DIFFERENTIAL_MOTION) || defined(JOINT_FILTER)
 #error "Ambient occlusion needs a photometric raster program"
@@ -1007,10 +1007,15 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
     float lampless=0.;
     [branch] if(nearBody) occluded=shadeSky(i.position,unit(i.normal)*(front?1:-1));
     float3 bodySky=occluded,screenOpen=1.;
-// Lobed programs (-DLOBES) have no screen occlusion term.
 #ifdef OCCLUSION_APPLY
     // The screen and the capsules can find the same contact. It darkens once.
-    [branch] if(holds(PART_EFFECTS) && frame.occlusion.x>0.)
+#ifdef LOBES
+    // Glass writes no depth, so the shade at its pixels belongs to what is behind it.
+    #define OWN_SHADE (s.lobe.transmission<=0)
+#else
+    #define OWN_SHADE true
+#endif
+    [branch] if(holds(PART_EFFECTS) && frame.occlusion.x>0. && OWN_SHADE)
     {
         // 8 and more: this frame's light points hold it. occlusion.zw say where they are.
         bool atPoints=frame.occlusion.x>=8.,relit=frame.occlusion.x>=4. && !atPoints;

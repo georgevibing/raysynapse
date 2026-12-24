@@ -356,6 +356,11 @@ struct HairCheck {
                     h.strand = glm::normalize(h.strand - shaded * glm::dot(h.strand, shaded));
                     const double flat = glm::dot(h.strand, n);
                     h.turn = m.hair * bend * (1 - flat * flat);
+                    // A ball turns alike in every direction along its own surface, which a normal map leaves.
+                    const auto beside = glm::cross(shaded, h.strand);
+                    const double level = glm::dot(beside, n), s = glm::dot(v, h.strand), b = glm::dot(v, beside), away = s * flat + b * level;
+                    const double mean = 1 - .5 * (flat * flat + level * level);
+                    h.bend = m.hair * bend * (s * s + b * b - away * away + .05 * mean) / (s * s + b * b + .05);
                     h.occlusion = ball.mapped && !how.open ? orm[0] / 255. : 1;
                     const double depth = how.lamp == Lamp::guess ? 10 * std::max(-glm::dot(shaded, l), 0.) : ball.card ? 0 : 2 * radius * std::max(-facing, 0.) / m.hair;
                     hdr = hairEven(h, v) * (double(ambient) * (ball.mapped ? orm[0] / 255. : 1));

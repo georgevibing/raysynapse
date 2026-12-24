@@ -32,6 +32,8 @@ auto face = b.material({.name = "face", .base = {.8f, .55f, .42f, 1}, .roughness
 
 The distances are real metres. A head modelled at ten times its size needs ten times the distance. Keep the colour of the skin in the base colour as before. Paint the red of `scatterMap` black where a beard, a brow or make-up covers the skin.
 
+The oil is a smooth film until you say otherwise, and a smooth film looks like plastic. When the face has a normal map, set `lobes.coatNormalMap` to the same texture. Its pores then break the highlight.
+
 ### Let light through the ears
 
 A leaf or a sheet of wax has one `thickness`. A head needs a map, or all of it would glow. One call works it out from the mesh of a loaded model, while the level loads:
@@ -65,7 +67,7 @@ In a [material library](../engine/materials/README.md#surface-contract) set `sca
 - **Light does not cross a gap** wider than six times the widest distance in the scene, and than a 500th of the way to the camera. Lips that just touch share their light.
 - **Sixteen different distances** in one scene. A further material is blurred like the closest one.
 - **Skin or glass.** A material scatters light or transmits it, never both.
-- **Lobed surfaces skip [ambient occlusion](ambient-occlusion.md)**, skin included. Bake the shade of nostrils and ears into the occlusion map.
+- **[Ambient occlusion](ambient-occlusion.md) sees only what is on screen.** It darkens the creases of a face, but bake the shade inside nostrils and ears into the occlusion map.
 - **glTF has no agreed setting for skin yet.** The importers list `KHR_materials_diffuse_transmission` and do not draw it. Set skin in code or in a material library.
 - **Skin needs [`Quality::lobes`](surfaces.md#limits)** and shares its incompatible settings. The forward Device refuses it by name.
 

@@ -88,7 +88,7 @@ It draws with lamps, the sun, the environment and [screen reflections](reflectio
 - **Incompatible settings.** Lobes require photometric raster without the atmosphere, sample cutouts, directional refinement, joint filtering, differential motion, separate coverage, a second raster profile, compact or hard page filters, live material maps or compute bends. [Supplied indirect light](indirect-light.md) can stay on. See the [compatibility table](game-api.md#which-features-work-together).
 - **Skin and wax** have [their own guide](skin.md). A material is glass or skin, never both. So do [eyes](eyes.md), whose iris lies behind a cornea, and [hair](hair.md), which has strands.
 - **Shader slots.** Lobes take one of the 16 host shader slots. A material with a host surface shader draws that shader without its lobes.
-- **Lobed surfaces skip [ambient occlusion](ambient-occlusion.md).** Stock surfaces beside them still darken in a crease.
+- **Glass takes no [ambient occlusion](ambient-occlusion.md).** What shows through it keeps its own shade. Paint, cloth and brushed metal darken in a crease like any other surface.
 - **Lobe and coat maps from files** draw on the UV set of the base colour without a texture transform, except in the model viewer. The thickness map is not drawn.
 
 ## When it fails
