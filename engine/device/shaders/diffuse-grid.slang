@@ -203,6 +203,9 @@ static const bool fieldSplits=bodyPass; // Only bodies ask, shadePanels.
 #endif
 // Points that differ by more than this in the share of the emitters' light do not stand for a pixel.
 static const float panelSpread=.06;
+// What a place gets that no probe sees, as in a gap narrower than their spacing: a share of the light
+// around it. In a slot of 0.5 m between tall blocks a wall gets 4 to 12% of the light outside from 1 m in.
+static const float fieldUnseen=.1;
 struct FieldLight {
     float3 bounce;
     float sky;
@@ -221,6 +224,34 @@ struct FieldPoint {
     float4 mean,x,y,z; // Light, and the open share of the sky in w.
     float3 shape; // How narrow the light and the open sky are, and the emitters' share. See fieldShape.
 };
+#ifndef DIFFUSE_CAPTURE
+// The mean light of the nearest probes, whether they see the place or not, and the open share of the sky.
+// Rest: the brightness of that light without what comes straight from emitters.
+float4 fieldAround(uint base,float3 p,out float rest) {
+    float4 sum=0.;
+    float weights=0.;
+    rest=0.;
+    [loop] for(uint level=0u;level<fieldLevels && weights<.01;++level) {
+        float3 q=p/fieldSpacing(base,level)-fieldShift;
+        int3 lo=int3(floor(q)),inside=lo-fieldOrigin(base,level);
+        if(any(inside<0)||any(inside>=fieldSize-1)) continue;
+        float3 f=q-float3(lo);
+        [loop] for(uint k=0u;k<8u;++k) {
+            int3 o=int3(int(k&1u),int((k>>1u)&1u),int(k>>2u)),cell=lo+o;
+            uint slot=fieldSlot(base,level,cell),state=GRID[slot+1u];
+            if(GRID[slot]!=fieldKey(base,cell)||(state&65535u)<8u||(state>>31u)!=0u) continue;
+            float3 t=max(select(o==1,f,1.-f),.001);
+            float w=t.x*t.y*t.z;
+            float4 light=float4(fieldHalf(GRID[slot+2u]),fieldHalf(GRID[slot+3u]).x,fieldHalf(GRID[slot+8u]).x);
+            sum+=w*light;
+            rest+=w*max(0.,dot(light.rgb,fieldGrey)-fieldHalf(GRID[slot+523u]).x);
+            weights+=w;
+        }
+    }
+    rest/=max(weights,1.e-9);
+    return sum/max(weights,1.e-9);
+}
+#endif
 // V points to the viewer. Clear: the metres toward it that hold nothing.
 FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #ifdef FIELD_ONLY
@@ -363,26 +394,41 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
         left-=share;
         if(left<.01) break;
     }
+    // How far to trust probes that barely see the place, from none at a weight of 1e-6 to all at 1e-3.
+    float known=smoothstep(0.,1.,log2(max(hidden,1.e-6)*1.e6)*.1);
     // In a corner that probes barely see, those share their light, so no dark line follows the foot
-    // of a wall. A place fully behind a wall gets none of it. Beyond the field the sky is open.
+    // of a wall. A place fully behind a wall gets none of it, only fieldUnseen of the light around it.
+    // Beyond the field the sky is open. A probe's own rays get neither, or light would leak on and on.
 #ifndef DIFFUSE_CAPTURE
-    guess*=smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    float4 around=0.;
+    float aroundRest=0.;
+    float blank=left*(1.-known)*fieldUnseen;
+    [branch] if(blank>1.e-4) around=blank*fieldAround(base,p+n*.1,aroundRest);
+    aroundRest*=blank;
+    light.bounce+=around.rgb;
+    light.sky+=around.a;
+    guess*=known/max(hidden,1.e-9);
     light.bounce+=left*guess.rgb;
     light.sky+=left*guess.a;
 #endif
 #ifdef FIELD_SPLIT
-    light.rest+=left*dim*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    light.rest+=left*dim*known/max(hidden,1.e-9);
+#ifndef DIFFUSE_CAPTURE
+    light.rest+=aroundRest;
+#endif
 #endif
     light.sky=saturate(light.sky+outside);
 #ifdef FIELD_ONLY
-    float blind=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    float blind=left*known/max(hidden,1.e-9);
     light.far+=blind*farGuess;
     light.open+=blind*openGuess;
-    light.open.x+=outside;
+    light.open.x+=outside+around.a;
+    light.far.x+=aroundRest;
 #endif
 #ifdef LIGHT_POINTS
-    float shared=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
+    float shared=left*known/max(hidden,1.e-9);
     [unroll] for(int i=0;i<4;++i) rows[i]+=shared*guesses[i];
+    rows[0]+=around;
     rows[0].w+=outside;
     [unroll] for(int m=0;m<2;++m) {
         spread[m].squares+=shared*spreadGuess[m].squares;

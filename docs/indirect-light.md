@@ -134,7 +134,7 @@ Use `setIndirectSurfaces({})` to empty the list. An empty list, zero radius or z
 
 The grid reservation adds 4 MiB for surface data, 12 MiB for triangle trees and 16 MiB for probes beside the light list. `pipeline.diffuseBytes()` reports the renderer’s allocation and peak acceleration payload without driver overhead. See the [timing procedure](../examples/kit-check/README.md#time-the-room). Prepare the pipeline during loading, especially in Chromium. Light points add 6.5 bytes per pixel, 13.5 MB at 1920 × 1080.
 
-On a MacBook Air, probes [do not hold 60 frames a second](progress.md#time-indirect-light-on-a-macbook-air) at Medium or High. [Colour history](lighting-motion.md#cost) costs extra. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
+On a MacBook Air, probes [hold 60 frames a second](progress.md#time-bounce-light-again-on-a-macbook-air) at Medium and High. [Colour history](lighting-motion.md#cost) costs extra. Check [room and level costs](progress.md#indirect-light-at-level-scale) and [panel measurements](engineering/measurements.md#indirect-light-68).
 
 ### Cost and limits
 

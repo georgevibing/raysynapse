@@ -2,6 +2,32 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light a gap that no probe sees
+
+24 December 2026 · rendering P4.1, row 1 · `DiffuseLight::probes` · RTX 4090, Direct3D 12 and Chrome WebGPU · not run on a MacBook yet
+
+**Outcome.** A narrow gap between two buildings is dark now, and no longer black with a ragged edge. This was the flaw to fix after [the last timing on a MacBook Air](#time-bounce-light-again-on-a-macbook-air).
+
+**Cause.** The gaps in District are 0.5 m wide and the nearest probes stand 0.75 m apart, farther away up to 6 m. No probe saw the walls inside, so they got no light at all.
+
+**What is right.** A small path tracer followed the light in a slot of 0.5 m between blocks 10 m tall. A wall gets 24% of the light outside at 0.5 m from the street, 11 to 17% at 1 m and 4 to 11% at 2.5 m. The old flat ambient light is much too bright there, and black is too dark.
+
+**How.** A place that no probe sees gets a tenth of the light that the nearest probes hold. It fades in as their view ends. The rays of the probes themselves do not read it, so nothing builds up.
+
+| District's lap at Medium, pixels below 14 codes that are above 35 without bounce light | Before | Now |
+|---|---:|---:|
+| Frame 520, the widest view into a gap | 6,388 | 3,246 |
+| Frame 525 | 4,242 | 2,695 |
+| Frame 405 | 2,841 | 2,485 |
+
+What is left is mostly dark windows and asphalt, for which a tenth of the light is below 14 codes. In ten frames spread over the lap, away from the gaps, at most 78 of 921,600 pixels changed by more than 4 codes.
+
+**Checks.** `kit-check --indirect` ends without a failure on both backends, without a debug layer message on Direct3D 12. The sealed room stays at 0 and the closed house at 0.61%.
+
+**Tried first.** Looking at the wall from closer to it helped a little and cost more. Leaving out probes that hold no light made no difference.
+
+**Limits.** The share is the same at every depth, so the far end of a deep gap is a little too bright. The edge of what probes see is still slightly uneven in a still picture. The cost was not timed. Only places that no probe sees do the extra reads.
+
 ## Time bounce light again on a MacBook Air
 
 24 December 2026 · Roadmap row 1 · rendering P4.1 · Measurements only, no engine or preset change · Engine `bd2b9e1` · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 161.0.8219.4 of Playwright 1.66.1, WebGPU over Metal
