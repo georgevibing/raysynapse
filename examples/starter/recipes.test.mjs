@@ -815,9 +815,10 @@ class RecipeHarness final : public host::Game {
         if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
 
         if (mode == "second-camera-monitor") {
-            setupDualTargets(*pipeline, width, height);
-            drawDualView(*pipeline, *world, observed, hud, shot, camera(384.f / 216.f), light, effects,
-                         width, height, time, false, animation, problem, outStatus, cascades);
+            setupMonitor(*pipeline);
+            drawMonitor(*pipeline, *world, hud, camera(384.f / 216.f), light, effects, width, height, time, false,
+                        animation, problem, outStatus);
+            observed.draw(*pipeline, view, light, effects, world->stage.policy(), cascades);
         } else if (mode == "neg-old-hud") {
             static OldBrokenScoreHud oldHud(content);
             oldHud.drawScore(*pipeline, 42, width, height);

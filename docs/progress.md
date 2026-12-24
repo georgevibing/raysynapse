@@ -2,6 +2,53 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Show a live view in the HUD
+
+24 December 2026 · `Pipeline::setTargets`, `renderTo`, `setHud`, `draw` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090
+
+**Outcome.** A window that draws with `Pipeline::draw` can show render targets in its HUD. The game calls `renderTo` for each one before `draw`. A target drawn in every frame keeps its own history and exposure, so its edges are as clean as those of a window. A skipped one keeps its picture. Before, `setHud` refused `Hud::target`, `draw` refused to follow `renderTo`, and every window draw restarted all targets.
+
+**How it was checked.** [`kit-check --views`](../examples/kit-check/README.md#a-window-beside-render-targets) walks a robot for 40 frames while the camera goes round it, and turns a second robot on a stand that only the target sees. Six setups: the sun map, four samples with cascades and host shaders, exposure with fog, occlusion, outlines and reflections, both kinds of bounce light, and the settings of the starter's High level. Both backends pass 112 shots.
+
+| Test | Result |
+|---|---|
+| The window with and without a target that opens, waits, goes on and closes | The same to the last bit in four setups. With probes at most one code, in as many pixels as two runs of the same window differ (up to 560 of 518,400) |
+| The window without targets, this code against the code before it | 28 of 42 pictures are the same file. The 14 with probes differ by one code in up to 285 pixels, as above. The same in Chromium, in up to 503 |
+| The other pictures of the host against the code before: stock with targets through `present`, fog, reflections, Direct3D 12 | All the same |
+| A target as large as the window, showing what the window shows | The same picture |
+| A target that nobody draws for six frames | Keeps its picture, then starts its history again |
+| A HUD with a target without a picture, one outside the set, a changed set | Refused by name before anything is drawn. The window keeps its picture and the next good frame is the one that would have come |
+| A resize with a target on screen | The target keeps its picture, the window starts again |
+
+**What a target used to disturb.** All views share some things, and a second view took them from the window:
+
+- A target without bounce light restarted the window's probes every frame.
+- A target with other casters in view made the window's shadow pages stale.
+- The first target of a frame could erase the motion of a skinned body for the views after it.
+- `setTargets` restarted the history of the window.
+- In a browser the window got no fine history when a target was recorded before its first draw.
+- Outline images were made again whenever two views of different sizes had outlines.
+- Direct3D 12 had one HUD program for the window and one for targets. The first menu could compile the second.
+
+[How the features work](engineering/how-it-works.md#second-views-hud-and-vsync) has the rules that hold now.
+
+**Cost.** A window of 1920 × 1080 and a target of 480 × 720 with one skinned robot, a sun and a floor. Each figure is GPU milliseconds of a whole frame, the fastest tenth of 540 frames. Other programs used the card, so the medians say little. Old and new code took turns three times, and the range is over those rounds. Direct3D 12 by `--views-cost`, Chromium by `--views --cost`.
+
+| Setup | Before | Now, no target | Declared, not drawn | Drawn |
+|---|---|---|---|---|
+| D3D12, a sun map | 0.17 | 0.16 to 0.17 | 0.16 to 0.17 | 0.21 |
+| D3D12, exposure, fog, occlusion and reflections | 1.61 to 1.62 | 1.60 to 1.62 | 1.60 to 1.61 | 1.68 to 1.72 |
+| D3D12, the starter's High | 1.68 to 1.74 | 1.59 to 1.72 | 1.65 to 1.74 | 1.82 to 1.95 |
+| Chromium, a sun map | 0.18 to 0.47 | 0.18 | 0.18 | 0.24 to 0.45 |
+| Chromium, exposure, fog, occlusion and reflections | 2.23 to 2.99 | 2.16 to 2.64 | 2.15 to 2.57 | 2.43 to 2.78 |
+| Chromium, the starter's High | 3.43 to 4.43 | 3.55 to 3.74 | 3.57 to 3.66 | 3.64 to 3.95 |
+
+The card was shared, so the Chromium rows show no more than that a window without a target costs what it did. On a quiet card one round on Direct3D 12 gave medians of 0.18, 1.64 and 1.84 ms without a target, and 0.24, 1.71 and 1.98 ms with one.
+
+**Left out: a clear background.** Colour alpha is coverage only until the temporal resolve. After it the history alpha holds depth and the display alpha holds a brightness. A clear background needs one more history, one more output in every resolve program on both backends, and colour divided by coverage around the tone curve. Unity and Unreal offer it as a setting for a whole project, with a price. The background colour or a picture on a plane behind the character does the job for a panel.
+
+**Next check.** Browser times of the larger setups on a quiet card. A Mac, a phone and an HDR screen were not tried.
+
 ## See under roofs
 
 24 December 2026 · `Effects::cutaways`, `DrawStyle::cutaway` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540

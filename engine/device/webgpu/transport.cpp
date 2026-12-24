@@ -90,8 +90,9 @@ struct Pipeline::Impl final : MapScene {
     // Whether the depth pass draws every opaque surface in view, so that points can hold occlusion. A
     // surface that cuts its own holes is not in it, and neither is a split thin one. Once one was seen
     // the answer stays no, so that the picture does not change as such a surface comes and goes.
-    bool partialDepth = false;
-    bool depthHolds(std::span<const unsigned> draws, std::span<const render::Instance> instances) {
+    bool partialDepths[2]{}; // Of the window and of the render targets.
+    bool depthHolds(std::span<const unsigned> draws, std::span<const render::Instance> instances, bool offscreen) {
+        auto& partialDepth = partialDepths[offscreen];
         partialDepth |= std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         bool prepared = true;
         for (const auto id : draws) {
@@ -241,7 +242,7 @@ struct Pipeline::Impl final : MapScene {
     const render::Scene& scene;
 
     // Optional post-resolve HUD, created by the first nonempty setHud,
-    // render target set or present. Only the direct path draws these quads.
+    // render target set or present. The window's draw keeps its quads here. A present brings its own.
     struct Overlay {
         HudPass pass;
         std::vector<HudQuad> quads;
@@ -265,6 +266,7 @@ struct Pipeline::Impl final : MapScene {
     std::vector<render::Format> formats;
     std::vector<MaterialMaps> bound;
     DisplayTargets display;
+    bool beside = false; // The last window frame was a draw, so render targets stand beside a window.
     bool mapsEnabled = false, deformsOnDevice = false, bent = false;
     std::vector<uint8_t> moving; // Host shaders with materialVertex, by Quality::shaders index.
     // Quality::outputPass: automatic exposure and the extended-range canvas.
@@ -1155,7 +1157,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if (mapsEnabled || bent)
             throw std::logic_error("Scene edits need Quality::computeBend = false and Quality::materialMaps = false");
         if (display.recorded > 0)
-            throw std::logic_error("Present the recorded views before editing the scene");
+            throw std::logic_error("Draw or present the window before editing the scene");
         (void)detail::SkinUpload{scene};
         skins.follows(scene);
         const auto maps = render::boundMaterials(scene);
@@ -1341,7 +1343,7 @@ fn gone(p: vec3<f32>) -> f32 {
     // The window makes its history on its first draw. A game that shows only render targets has none.
     bool windowDetail() {
         auto& window = camera.window;
-        if (!reconstruction || field.program.enabled() || window.temporal.bytes || display.recorded > 0)
+        if (!reconstruction || field.program.enabled() || window.temporal.bytes)
             return window.temporal.bytes != 0;
         const auto history = detailBytes(size.width, size.height, windowBudget);
         if (!history)
@@ -1840,7 +1842,7 @@ fn gone(p: vec3<f32>) -> f32 {
             fog.validateExtent(target.width, target.height);
         const auto budgets = shareBudget(list);
         if (display.recorded > 0)
-            throw std::logic_error("Present the recorded views before changing targets");
+            throw std::logic_error("Draw or present the window before changing render targets");
         if (!list.empty() && bent)
             throw std::logic_error("Display targets require Quality::computeBend = false");
         if (std::ranges::equal(list, display.items, {}, {}, &DisplayTarget::shape))
@@ -1919,6 +1921,7 @@ fn gone(p: vec3<f32>) -> f32 {
         // A rejected HUD leaves the recorded views ready for another present.
         detail::checkHud(hud.quads(), modes, display.rendered, formats, sourceFormats());
         checkDisplay();
+        beside = false;
         const auto output = acquire();
         if (!output) {
             display.recorded = 0;
@@ -1934,13 +1937,18 @@ fn gone(p: vec3<f32>) -> f32 {
         display.recorded = 0;
     }
 
+    // The views share one pair of outline images, which must not shrink and grow as they take turns.
+    glm::uvec2 largestView() const {
+        glm::uvec2 out(size.width, size.height);
+        for (const auto& target : display.items)
+            out = glm::max(out, glm::uvec2(target.shape.width, target.shape.height));
+        return out;
+    }
+
     // Null selects the window. Rejects before any queue write.
     DisplayTarget* select(const Packet& packet) {
-        if (packet.target == UINT32_MAX) {
-            if (display.recorded > 0)
-                throw std::logic_error("Present the recorded views before drawing to the window");
+        if (packet.target == UINT32_MAX)
             return nullptr;
-        }
         if (packet.target >= display.items.size())
             throw std::invalid_argument("Render target out of range");
         auto& target = display.items[packet.target];
@@ -2009,8 +2017,10 @@ fn gone(p: vec3<f32>) -> f32 {
             output = target->view;
         } else {
             const auto surfaceImage = acquire();
-            if (!surfaceImage)
+            if (!surfaceImage) {
+                display.recorded = 0;
                 return false;
+            }
             output = surfaceImage.CreateView();
         }
         // Smooth light at a few points of the picture instead of at every pixel. It needs the depth first.
@@ -2022,7 +2032,7 @@ fn gone(p: vec3<f32>) -> f32 {
             atPoints.occlusion = occlude.enabled && occlusion.ready() &&
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
-                                 depthHolds(packet.opaque, packet.instances);
+                                 depthHolds(packet.opaque, packet.instances, target != nullptr);
             if ((atPoints.probes || atPoints.occlusion) && !reservePoints(packet.temporal.width, packet.temporal.height))
                 atPoints = {};
         }
@@ -2154,11 +2164,13 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         if (packet.diffuseOffset && !packet.diffuseReuse)
             solveDiffuse(encoder, packet.diffuseCells, packet.diffuseWide, packet.diffuseField);
-        // An unchanged still pose records nothing. Views recorded for one present share the
-        // pose the first of them wrote.
+        // An unchanged still pose records nothing. The views of one window frame share the pose the
+        // first of them wrote. A window that starts again poses once more, because it shows no motion
+        // then. A render target that starts again beside a window must not take the motion from it.
         if (skinning.count) {
-            if (!(target && display.recorded > 0))
-                (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning, packet.view.reset, target != nullptr);
+            if (!display.recorded || (!target && packet.view.reset))
+                (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning,
+                                   packet.view.reset && !(target && beside), target != nullptr);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)
@@ -2702,7 +2714,7 @@ fn gone(p: vec3<f32>) -> f32 {
                 }
             };
             outlines.encode(queue, encoder, packet.outline, uniforms.temporal.z, uniforms.eyeTime.w, {viewWidth, viewHeight},
-                            images.history[images.write].view, output, !target && hdrActive,
+                            largestView(), images.history[images.write].view, output, !target && hdrActive,
                             [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned samples) {
                                 return image(extent, format, ATTACH, 1, samples);
                             }, draws);
@@ -2734,6 +2746,9 @@ fn gone(p: vec3<f32>) -> f32 {
         if (target) {
             display.rendered[packet.target] = 1;
             ++display.recorded;
+        } else {
+            display.recorded = 0;
+            beside = true;
         }
         return true;
     }
@@ -2802,15 +2817,14 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
                                      std::uint32_t rows, std::span<const std::uint8_t> rgba) {
     return impl_->terrainLayers.paint(slot, column, row, columns, rows, rgba);
 }
-void Pipeline::setHud(const Hud& hud) {
+void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
     auto& impl = *impl_;
     if (hud.empty()) {
         if (impl.overlay)
             impl.overlay->quads.clear();
         return;
     }
-    // The direct path shows no render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.modes, {}, impl.formats, impl.sourceFormats());
+    detail::checkHud(hud.quads(), impl.modes, declared, impl.formats, impl.sourceFormats());
     if (!impl.overlay)
         impl.createOverlay();
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());

@@ -63,7 +63,7 @@ struct DisplayTargets {
     std::vector<DisplayTarget> items;
     std::vector<uint8_t> rendered;        // Nonzero once drawn, in target order.
     std::vector<SurfaceMaterial> monitor; // Scene materials showing feeds. Empty without feeds.
-    unsigned recorded = 0;                // Views submitted since the last present.
+    unsigned recorded = 0;                // Views submitted since the last window frame.
 };
 
 // Fits three 1920 x 1080 views at four samples without optional effects. Window images are separate.

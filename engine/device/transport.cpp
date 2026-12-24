@@ -383,7 +383,7 @@ void Pipeline::setShadowPages(const render::shadows::Options& options) {
     (void)render::shadows::requirePages(pageCount, options, sources);
     if (options != shadowOptions) {
         if (batch || preparing)
-            throw std::logic_error("Present offscreen views before changing shadow pages");
+            throw std::logic_error("Draw or present the window before changing shadow pages");
         shadowOptions = options;
         reset();
     }
@@ -491,7 +491,7 @@ void Pipeline::setOutput(const Output& output) {
     if (output.hdr != Hdr::off && !outputPass)
         throw std::invalid_argument("Output::hdr requires Quality::outputPass");
     if (batch || preparing)
-        throw std::logic_error("Present the active batch before changing the output");
+        throw std::logic_error("Draw or present the window before changing the output");
     applyOutput(output);
     hdrRequested = output.hdr != Hdr::off;
 }
@@ -524,7 +524,7 @@ std::optional<ExposureReading> Pipeline::exposure(unsigned target) const {
 
 void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limits) {
     if (batch)
-        throw std::logic_error("Present offscreen views before changing triangle ordering");
+        throw std::logic_error("Draw or present the window before changing triangle ordering");
     if (limits)
         preparedOptions.call(detail::Option::Pipeline_setTriangleOrder);
     order = limits ? std::make_unique<render::TriangleOrder>(*shadowScene, *limits) : nullptr;
@@ -534,7 +534,7 @@ void Pipeline::setTriangleOrder(std::optional<render::TriangleOrderLimits> limit
 
 void Pipeline::setTargets(std::span<const RenderTarget> list) {
     if (batch || preparing)
-        throw std::logic_error("Present the active batch before changing render targets");
+        throw std::logic_error("Draw or present the window before changing render targets");
     if (!list.empty() && (customResolve || fieldProgram.enabled()))
         throw std::invalid_argument("Programmable fields and resolves need the primary window");
     detail::validateTargets(list, shadowScene->materials.size(), 16384);
@@ -555,7 +555,22 @@ void Pipeline::setTargets(std::span<const RenderTarget> list) {
     configureTargets(list);
     targets.swap(specs);
     views.swap(next);
-    renderer.reset();
+    batch.configure(targets.size());
+}
+
+void Pipeline::endBatch() {
+    const auto drawn = batch.end();
+    for (size_t i = 0; i < views.size(); ++i)
+        if (!(drawn >> i & 1))
+            views[i]->renderer.reset();
+}
+
+void Pipeline::setHud(const Hud& hud) {
+    // Any declared target will do here. It can get its picture between now and the draw.
+    std::array<uint8_t, maxTargets> declared;
+    declared.fill(1);
+    storeHud(hud, std::span(declared).first(targets.size()));
+    shownTargets = detail::Batch::shown(hud.quads());
 }
 
 void Pipeline::present(const Hud& hud, glm::vec4 clear) {
@@ -564,13 +579,9 @@ void Pipeline::present(const Hud& hud, glm::vec4 clear) {
         throw std::logic_error("A present without views needs photometric raster with fixed maps and no compute "
                                "bend. Otherwise draw a view with setHud");
     presentTargets(hud, clear);
-    for (auto& view : views) {
-        if (!view->used)
-            view->renderer.reset();
-        view->used = false;
-    }
+    endBatch();
     renderer.reset();
-    batch = false;
+    windowLight = DiffuseLight::off; // The targets have the store of bounce light to themselves.
 }
 
 void Pipeline::setSunCascades(unsigned cascades, float distance) {

@@ -75,7 +75,7 @@ device.present(hud);
 
 Use the same rectangle for `hud.target` and `drawDebug`, so lines stay inside their view.
 
-With the HDR [Pipeline](display.md), call `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` then order each view after culling. Pass the Hud to `present(hud)` when drawing targets. For a direct `draw`, use the whole window rectangle and call `setHud` before drawing.
+With the HDR [Pipeline](display.md), call `pipeline.setTriangleOrder(engine::render::TriangleOrderLimits{})` once before drawing. Both `draw` and `renderTo` then order each view after culling. Pass the Hud to `present(hud)` when targets fill the window. For a window with its own `draw`, use the whole window rectangle and call `setHud` before drawing.
 
 ### Draw debug lines
 

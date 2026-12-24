@@ -74,8 +74,8 @@ class OutlinePass {
     }
 
     // Before the list records anything. Larger images than the last ones wait for the GPU once.
-    void reserve(Context& context, glm::uvec4 area, glm::uvec2 output) {
-        const auto next = detail::outlineImage(size, area, output);
+    void reserve(Context& context, glm::uvec4 area, glm::uvec2 output, glm::uvec2 largest) {
+        const auto next = detail::outlineImage(size, area, output, largest);
         if (next == size)
             return;
         if (marked)

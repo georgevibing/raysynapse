@@ -39,6 +39,7 @@ struct Fixture {
     vec3 sun{0, 0, 1}, point{-.2f, .4f, 1}, focus{};
     float extent = 4;
     FrameView view;
+    uint32_t viewId = 0;
     Set set;
 
     void add(vec3 lo, vec3 hi, bool caster = true) {
@@ -60,7 +61,8 @@ struct Fixture {
     }
 
     Stats build() {
-        set.build(count, size, options, scene, instances, states, sources, sun, point, focus, extent, view);
+        set.build(count, size, options, scene, instances, states, sources, sun, point, focus, extent, view, nullptr,
+                  viewId);
         const auto info = set.stats();
         require(info.updates + info.hits == info.pages && info.pages + info.fallbacks == info.requests &&
                     info.pages <= count && info.bytes == set.words().size_bytes() && info.bytes <= MAX_BYTES,
@@ -490,7 +492,8 @@ void motion() {
 // Several cameras render one after another into the same pool. Each can hide
 // different casters and look elsewhere. After every build the retained pages
 // must equal a full redraw made for that camera alone.
-void sharedViews() {
+// With `windowed` the first camera is the window and the others are render targets.
+void sharedViews(bool windowed) {
     for (uint32_t divisions : {1u, 2u}) {
         Fixture live;
         live.add({-.2f, -.2f, .7f}, {.2f, .2f, .8f});
@@ -517,6 +520,7 @@ void sharedViews() {
                 live.states[2].visible = view != 0;
                 live.view.viewProjection = fresh.view.viewProjection;
                 live.view.viewProjection[3].x += float(view) * .4f;
+                live.viewId = windowed ? view : 0;
                 const auto stat = live.build();
                 fresh.set.reset();
                 fresh.set.build(live.count, live.size, live.options, live.scene, live.instances, live.states,
@@ -548,7 +552,7 @@ void sharedViews() {
             }
         }
         require(hits && updates, "Shared views never exercised both reuse and redraw");
-        std::cout << "shared views, " << divisions << " divisions, " << hits << " hits, " << updates
+        std::cout << (windowed ? "window and targets, " : "shared views, ") << divisions << " divisions, " << hits << " hits, " << updates
                   << " updates, " << compared << " pages compared\n";
     }
 }
@@ -702,6 +706,67 @@ struct Fitted {
         return out;
     }
 };
+
+// Render targets drawn beside the window, with another camera, other casters and other sources, cost
+// the window no page: it hits and redraws exactly what it does alone.
+void windowBesideTargets() {
+    // Lights and a sun map of fixed size.
+    for (const bool shadowed : {true, false}) {
+        Fixture both;
+        both.add({-.2f, -.2f, .7f}, {.2f, .2f, .8f});
+        both.count = 150;
+        Fixture alone = both;
+        const auto wanted = both.options;
+        const auto lens = both.view.viewProjection;
+        for (unsigned frame = 0; frame < 40; ++frame) {
+            // The target shows what the window hides, which moves, and a view without shadows asks for none.
+            both.viewId = 1;
+            both.states[1].visible = false, both.states[2].visible = true;
+            both.instances[2].world[3].x = std::sin(float(frame) * .3f);
+            both.view.viewProjection = lens;
+            both.view.viewProjection[3].x += .4f;
+            if (!shadowed)
+                both.options = {};
+            both.build();
+            both.viewId = 0;
+            both.options = wanted;
+            both.view.viewProjection = lens;
+            for (auto* f : {&both, &alone}) {
+                f->states[1].visible = true, f->states[2].visible = false;
+                f->instances[1].world[3].x = frame < 20 ? 0.f : std::sin(float(frame) * .13f);
+            }
+            const auto a = both.build(), b = alone.build();
+            require(a.pages == b.pages && a.hits == b.hits && a.updates == b.updates && a.draws == b.draws &&
+                        a.invalidations == b.invalidations && a.fallbacks == b.fallbacks,
+                    "A render target changed what the window's shadow pages cost");
+            require(frame == 0 || frame >= 20 || !a.updates, "A still window redrew a page");
+        }
+    }
+    // Cascades that follow each camera, in a pool with room for both.
+    Fitted both;
+    both.add({-1, 0, -8}, {1, 2, -7});
+    both.count = 8;
+    Fitted alone = both;
+    const auto still = both.camera;
+    for (unsigned frame = 0; frame < 40; ++frame) {
+        both.viewId = 2;
+        both.camera = still;
+        both.camera.eye.x += .3f * float(frame);
+        both.states[1].visible = false, both.states[2].visible = true;
+        both.instances[2].world[3].x = std::sin(float(frame) * .3f);
+        both.build();
+        both.viewId = 0;
+        for (auto* f : {&both, &alone}) {
+            f->camera = still;
+            f->states[1].visible = true, f->states[2].visible = false;
+            f->build();
+        }
+        const auto &a = both.set.stats(), &b = alone.set.stats();
+        require(a.pages == b.pages && a.hits == b.hits && a.updates == b.updates && a.draws == b.draws,
+                "A render target changed what the window's cascades cost");
+        require(frame == 0 || !a.updates, "A still window redrew a cascade");
+    }
+}
 
 void requireNamed(auto action, std::string_view setting) {
     try {
@@ -1492,7 +1557,9 @@ int main(int argc, char** argv) try {
     orientedDemand();
     offscreen();
     motion();
-    sharedViews();
+    sharedViews(false);
+    sharedViews(true);
+    windowBesideTargets();
     for (bool refine : {false, true}) {
         movingCoverage(false, refine);
         movingCoverage(true, refine);

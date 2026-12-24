@@ -117,7 +117,7 @@ void drawRoom(engine::render::Scene& scene, const engine::gpu::Config& config,
 }
 ```
 
-In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. For temporal targets use `renderTo` for every view and finish with one `present`. A direct window draw restarts the other views.
+In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. Draw a temporal target with `renderTo` in every window frame. One that a frame leaves out starts its history again.
 
 | Input | Meaning |
 |---|---|

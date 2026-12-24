@@ -190,7 +190,9 @@ class DiffusePass {
     }
 
     void submitted(DiffuseTechnique technique, UINT64 serial, bool deformed) noexcept {
-        resident = technique;
+        // A view without bounce light leaves what another view stored.
+        if (technique != DiffuseTechnique::off)
+            resident = technique;
         if (!hierarchy)
             return;
         auto& h = *hierarchy;

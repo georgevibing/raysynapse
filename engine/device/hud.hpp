@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace engine::gpu {
@@ -63,6 +64,7 @@ struct HudQuad {
     static constexpr uint32_t feed = 0x80000000u; // Source bit selecting a render target.
     static constexpr uint32_t glyphs = 0x7fffffffu; // The HUD's glyph sheet.
 };
+static_assert(maxTargets <= 32); // detail::Batch keeps one bit for each.
 static_assert(sizeof(HudQuad) == 96 && offsetof(HudQuad, mode) == 48 && offsetof(HudQuad, bounds) == 64);
 
 struct DisplayStats {
@@ -310,6 +312,54 @@ inline void validateTargets(std::span<const RenderTarget> targets, size_t materi
     }
 }
 
+[[noreturn]] inline void missingTarget(unsigned id, size_t count) {
+    throw std::invalid_argument("The HUD shows render target " + std::to_string(id) + ", but setTargets declared " +
+                                std::to_string(count) + ". Set a HUD without it, or declare it");
+}
+[[noreturn]] inline void emptyTarget(unsigned id) {
+    throw std::logic_error("The HUD shows render target " + std::to_string(id) +
+                           ", which has no picture yet. Draw it with renderTo first");
+}
+
+// The render targets drawn since the last window frame. The next window draw or present ends the batch.
+class Batch {
+  public:
+    // A new set has no pictures.
+    void configure(size_t targets) noexcept {
+        count = targets;
+        used = pictures = 0;
+    }
+    void add(unsigned target) noexcept {
+        used |= 1u << target;
+        pictures |= 1u << target;
+    }
+    explicit operator bool() const noexcept { return used != 0; }
+    // One bit for each target that a HUD shows.
+    [[nodiscard]] static uint32_t shown(std::span<const HudQuad> quads) noexcept {
+        uint32_t bits = 0;
+        for (const auto& quad : quads)
+            if (quad.source != HudQuad::none && (quad.source & HudQuad::feed))
+                bits |= 1u << (quad.source & ~HudQuad::feed);
+        return bits;
+    }
+    // Call before the window draws. It throws while nothing is lost: the batch stays open.
+    void require(uint32_t shown) const {
+        for (unsigned id = 0; id < maxTargets; ++id)
+            if (shown >> id & 1) {
+                if (id >= count)
+                    missingTarget(id, count);
+                if (!(pictures >> id & 1))
+                    emptyTarget(id);
+            }
+    }
+    // The targets that were drawn, one bit each. The others start their history again.
+    uint32_t end() noexcept { return std::exchange(used, 0u); }
+
+  private:
+    size_t count = 0;
+    uint32_t used = 0, pictures = 0; // Drawn in this batch, and at any time.
+};
+
 // textures: hudMode per scene texture. targets: nonzero once rendered.
 // formats: uploaded GPU formats (optional). sourceFormats: kept for call-site compatibility.
 // Resolved 8-bit UNORM and block-compressed textures (rgba8, srgb8, bc7, astc4x4, etc2) are
@@ -325,9 +375,9 @@ inline void checkHud(std::span<const HudQuad> quads, std::span<const uint8_t> te
         if (source & HudQuad::feed) {
             const auto id = source & ~HudQuad::feed;
             if (id >= targets.size())
-                throw std::invalid_argument("HUD references a missing render target");
+                missingTarget(id, targets.size());
             if (!targets[id])
-                throw std::logic_error("HUD references a render target with no rendered content");
+                emptyTarget(id);
         } else {
             if (source >= textures.size()) {
                 throw std::invalid_argument("HUD sprite references texture " + std::to_string(source) +

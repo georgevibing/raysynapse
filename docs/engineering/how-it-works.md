@@ -424,7 +424,20 @@ Guide: [Draw several cameras and a HUD](../display.md).
 
 **Verification.** The [CPU checks](../../engine/device/hud-tests.cpp) cover layout, styles, clipping, batching and validation. [`kit-check --hud`](../../examples/kit-check/README.md#hud-shapes) compares both backends with a drawing on the CPU. Compare a monitor in motion, a window resize and both backends on hardware before relying on a new setup.
 
-**How views are submitted.** Windows records all views into one command list. WebGPU submits each view separately.
+**How views are submitted.** The forward Device records all views into one command list on Windows. A Pipeline, and the browser, submit each view separately. `renderTo` copies its packet, so one renderer can prepare every view. A target is therefore complete before the window's draw reads it.
+
+**A target beside a window.** `renderTo` puts a bit into the batch of the frame. `present` or `draw` ends the batch and restarts the history of every target without one. The rest of a window frame is shared, and these rules keep a target from changing it:
+
+- **Shadow pages.** The window and the targets each keep their own view of what casts and which pages they asked for. A page of the other side goes only when the pool is full. On Direct3D 12 each target also keeps up to three page tables of about 0.3 MB.
+- **Bounce light.** One store holds the probe field or the surface grid. The window leads while it uses it. A target beside it reads its probes. Without a window the last target that asked leads, as before.
+- **Light lists.** Each view keeps the list it drew last. Two views that take turns with `setLights` do not cut each other's history.
+- **Skinning.** The first view of a frame poses, and all others read that pose. A target that starts its history again does not erase the motion that the window reads. A window that starts again poses once more.
+- **Outlines.** The views share one pair of images, as large as the largest view needs.
+- **Smoke.** Volumes take the steps that the largest view of the frame needs.
+
+**When the HUD is checked.** `setHud` refuses a target that is not declared. It accepts one without a picture, because the HUD often comes before `renderTo` in a frame, and stays for later ones. `draw` checks again before it records anything, so a refused frame costs nothing and can still be finished.
+
+**Why a target has no transparent background.** The alpha of the HDR image holds coverage only until the resolve. History keeps depth there, and the tone-mapped picture keeps 1 or the metered light. Smooth edges would need one more history, one more output in every resolve program on both backends, and the background taken out before the tone curve and put back after it. Shipped engines pay this for the whole project. Unity's HDRP asks for [16-bit float colour in rendering and post-processing](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@17.1/manual/Alpha-Output.html), or the alpha jitters under temporal antialiasing. Unreal has [a project setting](https://dev.epicgames.com/documentation/en-us/unreal-engine/cinematic-render-passes-in-unreal-engine) that carries alpha through every post-process pass.
 
 ## Meshes and materials
 
@@ -1748,7 +1761,7 @@ Fog keeps its own history and reprojects by world position. Moving the shadow ce
 
 With `TemporalScale::off`, changes in zoom and lighting keep fog history. The neighbourhood limit holds old light to this frame's neighbours. With shared reconstruction, a lens or lighting change large enough to reset scene colour resets fog too. Set `ViewInput::cut` for an abrupt scene change.
 
-A window draw resets each target's colour history. A target using shared reconstruction therefore starts its next fogged frame fresh. Use `renderTo` and `present` on consecutive frames to maintain history.
+A target that a window frame leaves out starts its colour history again. With shared reconstruction its next fogged frame therefore starts fresh too. Draw it in every frame to maintain history.
 Slices are spaced as `d(w) = k((1 + D/k)^w − 1)` with `k = D/32`. Slices are about `0.11 D/slices` thick near the eye and `3.5 D/slices` at the far end. For `D = 64` and 64 slices, the first slice is 11 cm and the last 3.5 m.
 
 In the scene pass every photometric surface program reads the integrated volume at its pixel and depth, with trilinear interpolation, and applies `colour · T + S`. This happens before the temporal resolve, bloom, exposure and the output pass, so the fog is scene-linear radiance like everything else.

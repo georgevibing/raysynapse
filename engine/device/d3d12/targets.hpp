@@ -46,7 +46,6 @@ struct TargetView {
 };
 
 struct TargetSet {
-    HudPass hud;
     std::array<Slot, FRAME_COUNT> slots; // Window composition only.
     std::array<UploadRing, FRAME_COUNT> rings;
     std::vector<TargetView> targets;

@@ -54,11 +54,11 @@ class OutlinePass {
     // Queue writes come before the submission of this encoder. `marks` draws the runs with the group of
     // the page constants it is handed. scene is the resolved history of this frame.
     void encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder, const gpu::detail::OutlineWork& work,
-                float packed, float time, glm::uvec2 outputSize, const wgpu::TextureView& scene,
+                float packed, float time, glm::uvec2 outputSize, glm::uvec2 largest, const wgpu::TextureView& scene,
                 const wgpu::TextureView& output, bool hdr, const MakeImage& image,
                 const std::function<void(const wgpu::RenderPassEncoder&, const wgpu::Buffer&)>& marks) {
         using namespace wgpu;
-        reserve(work.area, outputSize, image);
+        reserve(work.area, outputSize, largest, image);
         // The last frames may still read theirs, and a write to those would hold this frame back.
         now = (now + 1) % unsigned(turns.size());
         const auto& turn = turns[now];
@@ -103,8 +103,8 @@ class OutlinePass {
     }
 
   private:
-    void reserve(glm::uvec4 area, glm::uvec2 output, const MakeImage& image) {
-        const auto next = gpu::detail::outlineImage(size, area, output);
+    void reserve(glm::uvec4 area, glm::uvec2 output, glm::uvec2 largest, const MakeImage& image) {
+        const auto next = gpu::detail::outlineImage(size, area, output, largest);
         if (next == size)
             return;
         const wgpu::Extent3D extent{next.x, next.y, 1};

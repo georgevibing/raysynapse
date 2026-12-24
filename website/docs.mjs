@@ -46,7 +46,7 @@ const sources = [
   ["Features", "Image", "optics", "Camera settings", "docs/optics.md", "Lens, exposure and clean edges for a studio camera."],
   ["Features", "Image", "game-optics", "Focus and motion blur", "docs/game-optics.md", "Depth of field and blur for a game camera."],
   ["Features", "Image", "cameras", "Cameras and projection", "docs/cameras.md", "Perspective, orthographic and screen-to-world maths."],
-  ["Features", "Image", "display", "Second views, HUD and vsync", "docs/display.md", "Draw to a texture, add a HUD and control presentation."],
+  ["Features", "Image", "display", "Second views, HUD and vsync", "docs/display.md", "Put text, bars and a live second camera over the game."],
   ["Features", "Materials", "meshes", "Meshes and materials", "docs/meshes.md", "Your own geometry, its paint and its textures."],
   ["Features", "Materials", "surfaces", "Glass, cloth and car paint", "docs/surfaces.md", "Bend light, soften cloth, brush metal and lay a clear coat."],
   ["Features", "Materials", "skin", "Skin, wax and marble", "docs/skin.md", "Soften faces and let light through ears."],

@@ -320,6 +320,55 @@ void sources() {
     rejects<std::logic_error>([&] { draw([&](Hud& h) { h.target(0, box); }, pending); }, "unrendered target");
     rejects<std::invalid_argument>([&] { draw([&](Hud& h) { h.target(1, box); }, ready); }, "missing target");
     draw([&](Hud& h) { h.target(0, box); }, ready);
+    rejectsWith<std::invalid_argument>([&] { draw([&](Hud& h) { h.target(3, box); }, ready); }, "render target 3", "",
+                                       "missing target is named");
+    rejectsWith<std::logic_error>([&] { draw([&](Hud& h) { h.target(0, box); }, pending); }, "render target 0", "",
+                                  "unrendered target is named");
+}
+
+// Render targets drawn in the same frame as the window, as Pipeline::renderTo, draw and present use them.
+void frames() {
+    using gpu::detail::Batch;
+    const glm::vec4 box{0, 0, 4, 4};
+    Hud hud;
+    check(Batch::shown(hud.quads()) == 0, "an empty HUD shows no target");
+    hud.rect(box, glm::vec4(1)).sprite(2, box).target(1, box).target(15, box).target(1, box);
+    check(Batch::shown(hud.quads()) == (1u << 1 | 1u << 15), "targets a HUD shows");
+
+    Batch batch;
+    batch.require(0);
+    check(!batch && batch.end() == 0, "a window without targets has nothing to end");
+    rejectsWith<std::invalid_argument>([&] { batch.require(1); }, "render target 0", "", "no target is declared");
+
+    batch.configure(3);
+    rejectsWith<std::logic_error>([&] { batch.require(1u << 1); }, "render target 1", "", "a target without a picture");
+    check(!batch, "a rejected HUD opens no batch");
+    batch.add(1);
+    check(bool(batch), "a drawn view opens the batch");
+    batch.require(1u << 1);
+    rejectsWith<std::logic_error>([&] { batch.require(1u << 1 | 1u << 2); }, "render target 2", "", "one of two is not drawn");
+    rejectsWith<std::invalid_argument>([&] { batch.require(1u << 1 | 1u << 3); }, "render target 3", "", "one of two is missing");
+    check(bool(batch), "a rejected HUD keeps the recorded views");
+    batch.add(0);
+    batch.add(1);
+    check(batch.end() == 3u && !batch, "the targets of this frame go on, the others start again");
+
+    // The menu is closed for a frame and shows its last picture again.
+    batch.require(1u << 0 | 1u << 1);
+    check(batch.end() == 0, "a frame without targets restarts all of them");
+    batch.require(1u << 0);
+
+    // Another set has no pictures, and a smaller one no longer has the target.
+    batch.configure(1);
+    rejects<std::logic_error>([&] { batch.require(1); }, "a new set starts without pictures");
+    rejects<std::invalid_argument>([&] { batch.require(1u << 1); }, "a target that the new set does not have");
+    batch.add(0);
+    batch.require(1);
+    (void)batch.end();
+    batch.configure(gpu::maxTargets);
+    batch.add(gpu::maxTargets - 1);
+    batch.require(1u << (gpu::maxTargets - 1));
+    check(batch.end() == 1u << (gpu::maxTargets - 1), "the last target");
 }
 } // namespace
 
@@ -334,6 +383,7 @@ int main() {
     targets();
     clearHints();
     sources();
+    frames();
     if (failures)
         std::fprintf(stderr, "%d HUD checks failed\n", failures);
     else

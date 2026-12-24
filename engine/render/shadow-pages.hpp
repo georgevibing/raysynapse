@@ -386,6 +386,9 @@ struct Slot {
         return drawn.empty() || (id / 64 < drawn.size() && (drawn[id / 64] >> (id % 64) & 1));
     }
 };
+// Bit of a key: the page belongs to the render targets and not to the window. Below it are the view of
+// a fitted cascade in 15 bits, then the source, the face and the detail page.
+inline constexpr uint64_t OFFSCREEN = 1ull << 63;
 struct Page {
     uint64_t key;
     uint32_t address;
@@ -402,6 +405,11 @@ class Set {
     std::vector<detail::Page> pending;
     std::vector<detail::Change> edits;
     std::vector<detail::Demand> demand;
+    // The window and the render targets each compare with what they saw last themselves. This is the
+    // side that is not drawing now, so that neither pays for casters or lights that the other changes.
+    std::vector<detail::Object> otherObjects;
+    std::vector<detail::Demand> otherDemand;
+    bool offscreen = false;
     detail::Selection selection{};
     unsigned nextFace{};
     uint64_t clock{};
@@ -432,6 +440,8 @@ class Set {
         slots.clear();
         objects.clear();
         demand.clear();
+        otherObjects.clear();
+        otherDemand.clear();
         edits.clear();
         changes.clear();
         table.clear();
@@ -444,7 +454,9 @@ class Set {
     // submission, device loss, texture replacement or external atlas write.
     // With Options::sunDistance the camera is required. It is the unjittered lens of view.
     // Each `viewId` keeps its own fitted cascades in the pool, so views that take turns
-    // reuse their pages while their cameras and casters hold still.
+    // reuse their pages while their cameras and casters hold still. View 0 is the window. The
+    // others are render targets: they share pages among themselves and take none that the window
+    // still shows, unless the pool is too small for both.
     // `readers` says who looks the sun up in this view's fitted cascades before the next build.
     // The default is always safe. See Readers.
     void build(uint32_t count, uint32_t pageSize, const Options& options, const Scene& scene,
@@ -538,6 +550,8 @@ inline void Set::gather(const Scene& scene, std::span<const Instance> instances,
         slots.clear();
         objects.clear();
         demand.clear();
+        otherObjects.clear();
+        otherDemand.clear();
         owner = &scene;
     }
     const Frustum camera(view.viewProjection);
@@ -631,7 +645,7 @@ inline void Set::source(uint32_t id, uint32_t kind, std::span<const detail::Proj
         std::memcpy(table.data() + face, &proj.matrix, 64);
         table[face + 17] = std::bit_cast<uint32_t>(proj.width);
         table[face + 18] = std::bit_cast<uint32_t>(radius);
-        const auto key = (view << 48) | (uint64_t(id + 1) << 32) | (i << 24);
+        const auto key = (offscreen ? OFFSCREEN : 0) | (view << 48) | (uint64_t(id + 1) << 32) | (i << 24);
         pending.push_back({key, face + 16, crop(proj.matrix, size, 1, 0, 0), UINT32_MAX, UINT32_MAX});
         auto& current = demand[nextFace++];
         if (divisions == 1) {
@@ -803,9 +817,15 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         if (page.old != UINT32_MAX)
             retained[page.old] = true;
     // Without `keep` every page this view does not ask for is freed. With it, pages of other
-    // views stay until a caster changes inside them or their slot is needed.
+    // views stay until a caster changes inside them or their slot is needed. What the window holds
+    // is not for a render target to free, nor the other way round: `edits` says nothing about it.
+    bool shared = keep;
     for (size_t slot = 0; slot < slots.size(); ++slot)
         if (!retained[slot] && slots[slot].key) {
+            if (bool(slots[slot].key & detail::OFFSCREEN) != offscreen) {
+                shared = true;
+                continue;
+            }
             if (keep) {
                 const Frustum volume(slots[slot].matrix);
                 bool lost = false;
@@ -822,7 +842,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
     for (const auto& page : pending) {
         uint32_t index = page.old;
         if (index == UINT32_MAX) {
-            if (keep) {
+            if (shared) {
                 // An empty slot first, then the one another view used longest ago.
                 for (uint32_t slot = 0; slot < slots.size(); ++slot)
                     if (!retained[slot] && (index == UINT32_MAX || !slots[slot].key ||
@@ -843,7 +863,7 @@ inline void Set::schedule(bool cache, bool all, bool keep) {
         auto& slot = slots[index];
         table[page.address] = index + 1;
         const Frustum volume(page.matrix);
-        const bool fitted = (page.key >> 48) != 0; // A sun cascade that follows the camera.
+        const bool fitted = (page.key & ~detail::OFFSCREEN) >> 48 != 0; // A sun cascade that follows the camera.
         const bool padded = fitted || apart;
         const auto cascade = uint32_t(page.key >> 24) & 0xff;
         const auto inside = [&](const detail::Object& object) {
@@ -955,6 +975,11 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
             divisions = std::max(divisions, options.directionalDivisions[i]);
     for (const auto n : options.localDivisions)
         divisions = std::max(divisions, n);
+    if (offscreen != (viewId != 0)) {
+        offscreen = !offscreen;
+        objects.swap(otherObjects);
+        demand.swap(otherDemand);
+    }
     gather(scene, instances, states, view);
     slots.resize(count);
     if (!options.cache || divisions == 1)
@@ -1046,7 +1071,7 @@ inline void Set::build(uint32_t count, uint32_t pageSize, const Options& options
             }
         }
         source(SUN, DIRECTIONAL, {projections.data(), faces}, options.allPages, -1.f, options, 0,
-               options.sunDistance > 0 ? uint64_t(viewId & 0xffff) + 1 : 0);
+               options.sunDistance > 0 ? uint64_t(viewId & 0x3fff) + 1 : 0);
         // Keep the receiver interpolation identical for fine controls,
         // under pressure and when the requested pages all fit.
         const auto sunWords = table[4];

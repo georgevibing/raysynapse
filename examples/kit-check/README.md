@@ -346,6 +346,14 @@ The picture is a formula of the direction, so each reading has a known value: ah
 
 Quads without a style must match within one code. Turned, swept and rounded ones may miss an edge pixel by 16 codes, or 24 where a line is thinner than a pixel, and their total light by 0.5%. A quad with a clip must equal the open one inside it and leave nothing outside. The lines of a grid at a third of its size must each keep their light within 20%. The forward Device and the Pipeline must agree. Hard edges, a turn the wrong way, light that covers and a grid with one level must all fail. `--exposure` reads added light and a turned box in an HDR window.
 
+## A window beside render targets
+
+`kit-check <new folder> --views [--debug]` draws 112 shots of [a live view in the HUD](../../docs/display.md#show-a-live-view-in-the-hud) from [views.hpp](views.hpp). `node examples/kit-check/check.mjs --views <folder>` compares them in [views.mjs](views.mjs). In the browser use `--views --web <player folder> <new folder>`.
+
+A camera goes round a walking robot for 40 frames, and a second robot turns on a stand that only the target sees. The same frames run without a target, and with one that opens, is held for six frames, goes on and closes. Outside its box the window must be the same to the last bit, with the sun map, four samples and cascades, automatic exposure with fog, occlusion, outlines and reflections, both kinds of bounce light, and the settings of the starter's High level. With probes one code in 1,000 pixels is allowed, because two runs of the same window differ that much. A held target must keep its picture, and a target as large as the window must draw what the window draws. A HUD that names a target without a picture or outside the set is refused, the window keeps its picture, and the next good frame is the one that would have come.
+
+A build with `-DKIT_CHECK_COST=ON` times it with `--views-cost`. In the browser use `node examples/kit-check/check.mjs --views --cost <player folder>`.
+
 ## Light layers, outlines and cutaways
 
 `kit-check <new folder> --marks [--debug]` draws 108 shots of [light layers](../../docs/many-lights.md#light-only-chosen-objects), [outlines](../../docs/outlines.md) and [cutaways](../../docs/cutaways.md) from [marks.hpp](marks.hpp). `node examples/kit-check/check.mjs --marks <folder>` compares them. In the browser use `--marks --web <player folder> <new folder>`.

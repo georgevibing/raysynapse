@@ -87,6 +87,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Compress maps](import-support.md) | Yes | Yes | Packages | See guide | UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps. |
 | [Draw text](text.md) | Yes | Yes | All | See guide | Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory. |
 | [Draw a HUD that turns, sweeps and glows](display.md#turn-sweep-and-light-up-the-hud) | Yes | Yes | All | See guide | Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small. |
+| [Show a live view in the HUD](display.md#show-a-live-view-in-the-hud) | Yes | Yes | All | See guide | A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none. |
 | [Stream a level](streaming.md) | Yes | Yes | Opt-in | See guide | Set a resident budget. Include in-flight and replacement uploads. |
 | [Drive a game with an agent](agents.md) | Yes | Yes | Developer tools | See guide | Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable. |
 | [Collect a frame and pass times](frame-stats.md) | Yes | Yes | Opt-in | See guide | Check timestamp support. Readbacks can stall. |

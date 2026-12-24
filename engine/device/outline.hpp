@@ -175,17 +175,19 @@ struct OutlineWork {
 }
 
 // Sides of the images that hold an area. They grow in steps, so that a figure that comes closer does
-// not ask for new ones in every frame.
-[[nodiscard]] inline glm::uvec2 outlineImage(glm::uvec2 have, glm::uvec4 area, glm::uvec2 size) {
-    const auto side = [](unsigned now, unsigned need, unsigned most) {
-        if (now >= need && now <= most)
+// not ask for new ones in every frame. `size` is the view and `largest` the largest of all views, for
+// images that several views share.
+[[nodiscard]] inline glm::uvec2 outlineImage(glm::uvec2 have, glm::uvec4 area, glm::uvec2 size,
+                                             glm::uvec2 largest = glm::uvec2(0)) {
+    const auto side = [](unsigned now, unsigned need, unsigned most, unsigned any) {
+        if (now >= need && now <= std::max(most, any))
             return now;
         unsigned step = 128;
         while (step < need)
             step += step / 2;
         return std::max(need, std::min(step, most));
     };
-    return {side(have.x, area.z, size.x), side(have.y, area.w, size.y)};
+    return {side(have.x, area.z, size.x, largest.x), side(have.y, area.w, size.y, largest.y)};
 }
 } // namespace detail
 } // namespace engine::gpu

@@ -66,7 +66,7 @@ For a planetary sky, clear `fogTile`, stage `engine_stage_atmosphere(game)` and 
 
 ### When the fog starts again
 
-Set `view.cut = true` for one frame when teleporting. Fog also starts fresh after a resize, a camera jump, a change to the medium or a reset of shared temporal colour. Moving the shadow centre with the player keeps history. To keep several views steady, use `renderTo` and `present` on consecutive frames.
+Set `view.cut = true` for one frame when teleporting. Fog also starts fresh after a resize, a camera jump, a change to the medium or a reset of shared temporal colour. Moving the shadow centre with the player keeps history. To keep a render target steady, draw it with `renderTo` in every window frame.
 
 ## Cost
 

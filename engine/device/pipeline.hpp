@@ -640,15 +640,18 @@ class Pipeline final {
     [[nodiscard]] const ViewProfile& viewProfile() const noexcept { return activeViews; }
     // Clear temporal accumulation history (call after camera cuts or look switches).
     void reset();
-    // Declare persistent offscreen views before recording a batch. Each target has
-    // independent camera cuts and linear history. Present consumes the batch.
+    // Declare the offscreen views, between frames and best while loading: it allocates every image,
+    // and D3D12 waits for the GPU once. A target that no frame draws costs only this memory. Each
+    // has its own camera, history and exposure. The same list again does nothing. Another list
+    // replaces them all without pictures, and leaves the window's picture and history alone.
     void setTargets(std::span<const RenderTarget> targets);
     // Bytes charged for this configured target's images, or zero for an absent index.
     // D3D12 includes allocation padding. WebGPU reports logical texel storage.
     // Excludes shared resources, transient replacements and driver overhead.
     [[nodiscard]] std::uint64_t targetStorage(unsigned index) const noexcept;
     [[nodiscard]] RasterStorage rasterStorage() const noexcept;
-    // Show the batch's targets through the HUD and present the window. Without a renderTo in
+    // Show the batch's targets through the HUD and present the window without a view of its own.
+    // For a window with one, set the HUD with setHud and call draw instead. Without a renderTo in
     // the batch it shows only the clear colour (sRGB, like Lighting::clear) and the HUD, for a
     // loading screen; it then restarts every target's history. Needs the same pipeline as
     // setTargets: photometric raster, fixed maps and no compute bend.
@@ -675,8 +678,11 @@ class Pipeline final {
     // What the last view drew, with which technique and why. See docs/volumes.md.
     [[nodiscard]] VolumeState volumeState() const;
 
-    // Copy a HUD composited after the display resolve on every later draw.
-    // Sprites and text only. An empty Hud removes it. Stage engine_stage_hud.
+    // Copy a HUD composited after the display resolve on every later draw. An empty Hud removes it.
+    // Hud::target shows a target of setTargets: its picture of this frame, or the last one if this
+    // frame did not draw it. Throws std::invalid_argument for a target that is not declared. draw
+    // checks again, because the set can change and a target can still be without a picture.
+    // Stage engine_stage_hud.
     void setHud(const Hud& hud);
 
     // Between frames only, outside policy callbacks, on the render thread.
@@ -754,9 +760,6 @@ class Pipeline final {
     void setTriangleOrder(std::optional<render::TriangleOrderLimits> limits);
     [[nodiscard]] render::TriangleOrderStats triangleOrderStats() const { return lastOrder; }
 
-    // Lighting changes invalidate history unless continuous motion is declared.
-    // A window draw restarts every render target's history. For temporal targets draw every
-    // view, the window included, with renderTo and present. See docs/display.md.
     // Poll on the submitting thread. False means pending, true consumes the snapshot.
     // Unknown tags and spans of the wrong length are rejected without consuming data.
     bool pollField(uint64_t tag, std::span<glm::vec4> destination);
@@ -770,23 +773,26 @@ class Pipeline final {
     // Lighting changes invalidate history unless continuous motion is declared.
     // Optional snapshot is overwritten, never retained. views == 1 only
     // after a successful submission. Counts exclude HUD, resolves and shadows.
+    // It ends the frame that renderTo began: call it after every renderTo of the frame. Targets
+    // that the frame left out restart their history. When the HUD shows a target without a picture
+    // (std::logic_error) or one that is no longer declared (std::invalid_argument) nothing is
+    // drawn, the window keeps its last picture and the frame stays open. Draw the target or set
+    // another HUD, then call draw again. See docs/display.md.
     template <class Policy = render::ScenePolicy>
     void draw(render::ViewInput input, const Lighting& lighting = {}, const Effects& effects = {},
               Policy&& policy = Policy{}, const render::Bend* bend = nullptr,
               FrameStats::Totals* stats = nullptr, FieldFrame field = {}) {
         if (stats)
             *stats = {};
-        if (batch)
-            throw std::logic_error("Present offscreen views before drawing to the window");
+        batch.require(shownTargets); // Before anything is recorded.
         run(renderer, direct, UINT32_MAX, width, height, input, lighting, effects,
             std::forward<Policy>(policy), bend, stats, field);
-        for (auto& view : views)
-            view->renderer.reset();
+        endBatch();
     }
 
-    // Draw one offscreen view into the batch. A target keeps its history only while every
-    // window frame is a present: a window draw restarts it, and present restarts targets
-    // left out of the batch.
+    // Draw one offscreen view of this frame, before the draw or present that shows it. A target
+    // drawn in every window frame keeps its own history and exposure. One that a frame leaves out
+    // keeps its picture and restarts its history at its next renderTo.
     template <class Policy = render::ScenePolicy>
     void renderTo(unsigned target, render::ViewInput input, const Lighting& lighting = {},
                   const Effects& effects = {}, Policy&& policy = Policy{},
@@ -798,8 +804,7 @@ class Pipeline final {
         auto& view = *views[target];
         run(view.renderer, view.history, target, targets[target].width, targets[target].height,
             input, lighting, effects, std::forward<Policy>(policy), nullptr, stats);
-        view.used = true;
-        batch = true;
+        batch.add(target);
     }
 
 #ifndef __EMSCRIPTEN__
@@ -877,6 +882,7 @@ class Pipeline final {
         void considerDiffuse(unsigned id);
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
+        bool diffuseLeads = false; // This view decides what the shared store of bounce light holds.
         unsigned diffuseField = 0; // Passes over the probe field, 0 for the surface grid.
         bool lampMoved = false;    // A mesh light moved in the last frames. Traced occlusion forgets faster.
         bool diffuseMasks = false;
@@ -971,6 +977,10 @@ class Pipeline final {
     std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry;
     std::vector<std::pair<unsigned, DiffuseMesh>> diffuseRoots;
     unsigned diffusePass = 0;
+    // All views share one store of bounce light. This is who wrote it last, and the technique of the
+    // window while it draws, which render targets beside it then use too.
+    unsigned diffuseView = UINT32_MAX;
+    DiffuseLight windowLight = DiffuseLight::off;
     std::map<std::array<unsigned, 8>, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
     unsigned fieldUpdate = 0; // Updates since the probe field last started again.
@@ -1045,6 +1055,9 @@ class Pipeline final {
         bool stockMirror = false;
         glm::uvec2 size{};
         std::uint64_t frames = 0;
+        // The light list of the last draw. Views can take turns with setLights.
+        std::vector<render::lights::Light> lights;
+        render::lights::Options selection;
     } direct;
     struct View {
         View(const render::Scene& scene, bool pages, const detail::VertexMotion& motion) : renderer(scene) {
@@ -1055,12 +1068,14 @@ class Pipeline final {
         }
         render::Renderer<1, Packet> renderer;
         History history;
-        bool used = false;
     };
     std::unique_ptr<render::TriangleOrder> order;
     render::TriangleOrderStats lastOrder;
     bool gpuDeformation = false;
-    bool batch = false, preparing = false;
+    detail::Batch batch;             // Views recorded for this window frame.
+    std::uint32_t shownTargets = 0; // By the HUD of setHud, one bit each.
+    void endBatch();
+    bool preparing = false;
     struct Preparing {
         explicit Preparing(bool& value) : flag(value) { flag = true; }
         ~Preparing() { flag = false; }
@@ -1072,6 +1087,7 @@ class Pipeline final {
     std::vector<std::unique_ptr<View>> views;
     void configureTargets(std::span<const RenderTarget> list);
     void presentTargets(const Hud& hud, glm::vec4 clear);
+    void storeHud(const Hud& hud, std::span<const std::uint8_t> declared);
     bool outputPass = false, hdrRequested = false, bloomPyramid = false;
     bool screenReflections = false; // Quality::screenReflections.
     ReflectionState activeReflection{};
@@ -1116,6 +1132,10 @@ class Pipeline final {
         }
         checkProfile(input, lighting, effects);
         checkShaders(active.source());
+        // The window keeps the store of bounce light. A view beside it reads the window's probes. A grid
+        // fits only one view, so without probes it draws the light that any pipeline has.
+        if (target != UINT32_MAX && windowLight != DiffuseLight::off && effects.diffuseLight != DiffuseLight::off)
+            effects.diffuseLight = windowLight == DiffuseLight::probes ? DiffuseLight::probes : DiffuseLight::off;
         const bool diffuse = effects.diffuseLight != DiffuseLight::off && effects.indirect > 0;
         auto& output = active.output();
         output.mirror.index = UINT32_MAX;
@@ -1165,6 +1185,9 @@ class Pipeline final {
             output.masks.clear();
             output.diffuseMasks = false;
         }
+        // A list that another view used meanwhile is no change for this one.
+        history.lightsChanged = history.lightsChanged && !(history.frames && history.selection == selection &&
+                                                           std::ranges::equal(history.lights, sources));
         const auto sun = lightView(lighting, effects);
         // Automatic exposure adapts every frame. Its pre-exposure is not a lighting change.
         const bool adapting = effects.exposure.mode == ExposureMode::automatic;
@@ -1306,15 +1329,18 @@ class Pipeline final {
                 activeDiffuseLimited = packet.diffuseLimited;
                 activeTraced = effects.ambientOcclusion.enabled && packet.diffuseField &&
                                effects.ambientOcclusion.quality == OcclusionQuality::traced;
+                surfaceBytes = packet.diffuseOffset ? packet.diffuseStorage : 0;
+                if (target == UINT32_MAX)
+                    windowLight = packet.diffuseOffset ? effects.diffuseLight : DiffuseLight::off;
                 if (packet.diffuseOffset) {
                     diffuseUploaded = unsigned(diffuseGeometry.size());
                     diffusePass = packet.diffusePass;
                     lastDiffuse.swap(diffuseWords);
-                    surfaceBytes = packet.diffuseStorage;
-                } else {
+                    if (packet.diffuseLeads)
+                        diffuseView = target;
+                } else if (diffuseView == target) {
                     lastDiffuse.clear();
                     fieldUpdate = 0; // Light goes stale while the field is off.
-                    surfaceBytes = 0;
                 }
                 if (stats) {
                     const auto pixels = std::uint64_t(w) * h;
@@ -1350,7 +1376,10 @@ class Pipeline final {
         }
         if (bend)
             lastBend = *bend;
-        history.lightsChanged = false;
+        if (std::exchange(history.lightsChanged, false)) {
+            history.lights = sources;
+            history.selection = selection;
+        }
         history.reconstruction = selection.reconstructSpots;
         history.stockMirror = stockMirror;
         history.effects = effects;

@@ -2396,6 +2396,12 @@ void outlines() {
     require(first.x >= 200 && first.y >= 300 && first.x <= size.x && first.y <= size.y &&
                 outlineImage(first, {5, 5, 100, 100}, size) == first && outlineImage(first, {0, 0, size.x, size.y}, size) == size,
             "Images hold the area and no more than the picture");
+    // A window and a taller render target take turns with one pair of images.
+    const glm::uvec2 window(960, 540), target(480, 720), largest(960, 720);
+    const auto tall = outlineImage({0, 0}, {0, 0, 300, 700}, target, largest);
+    require(tall.y >= 700 && tall.y <= target.y && outlineImage(tall, {0, 0, 200, 300}, window, largest) == tall,
+            "Views that take turns keep the images");
+    require(outlineImage(tall, {0, 0, 200, 300}, window).y <= window.y, "Without the taller view they shrink again");
 
     gpu::Effects effects;
     require(!effects.outlines[0].shows(), "No outline by default");

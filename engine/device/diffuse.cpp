@@ -436,11 +436,14 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     words[start + 10] = unsigned(contiguous) | (simple && emitters == 1 ? 2u : 0u) | (coarse ? 4u : 0u);
     packet.diffuseField = 0;
     if (effects.diffuseLight == DiffuseLight::probes) {
-        // One field serves every view. It follows the largest one. Another view takes over when
-        // that one has not been drawn for a while.
+        // One field serves every view. It follows the window, and without one the largest target.
+        // Another target takes over when that one has not been drawn for a while.
         const auto pixels = std::uint64_t(packet.temporal.width) * packet.temporal.height;
-        const bool leads = packet.target == fieldView || pixels > fieldPixels || ++fieldIdle > 8 || !fieldUpdate;
-        const bool first = !fieldUpdate;
+        const bool window = packet.target == UINT32_MAX;
+        const bool leads = window || (windowLight == DiffuseLight::off &&
+                                      (packet.target == fieldView || pixels > fieldPixels || ++fieldIdle > 8 || !fieldUpdate));
+        // The window starts again after a target beside it, whose place and light can be others.
+        const bool first = !fieldUpdate || (window && batch && fieldView != UINT32_MAX);
         // Settle before the first picture. After a jump a shorter burst gives every probe
         // one look around, at most twice a second.
         const bool jumped = leads && !fieldRest && glm::distance(fieldEye, packet.camera.eye) > 12;
@@ -570,6 +573,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         packet.diffuseWide = false;
         packet.diffusePass = 0;
         packet.diffuseReuse = !leads || (resting && !settle);
+        packet.diffuseLeads = leads;
         packet.lightWords = words;
         packet.diffuseStorage = diffuseEnd - render::lights::MAX_BYTES;
         return;
@@ -621,6 +625,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     }
     packet.diffuseOffset = start;
     packet.diffuseCells = cells;
+    packet.diffuseLeads = true;
     // On compatible edits replace one fourth of the links each frame. Direct
     // lighting is current on every update. Reset immediately on layout or
     // technique changes and never mix different offscreen views.

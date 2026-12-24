@@ -21,6 +21,7 @@
 #include "shade.hpp"
 #include "sky.hpp"
 #include "hud-check.hpp"
+#include "views.hpp"
 #include "marks.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
@@ -1365,6 +1366,38 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* hudLog() {
     bakedText = huds->describe();
     return bakedText.c_str();
 }
+// A window beside render targets: the same page protocol, and one frame of its cost at a time.
+std::unique_ptr<viewcheck::Check> viewed;
+viewcheck::Check& viewCheck() {
+    if (!viewed)
+        viewed = std::make_unique<viewcheck::Check>("/shaders", "/robot.rig", false);
+    return *viewed;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int drawViews(int shot) try {
+    viewCheck().draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* viewsLog() {
+    bakedText = viewCheck().describe();
+    return bakedText.c_str();
+}
+// restart begins with a new pipeline.
+extern "C" EMSCRIPTEN_KEEPALIVE int viewsTime(int setup, int menu, int restart) try {
+    static std::unique_ptr<viewcheck::Cost> trial;
+    if (restart) {
+        trial.reset();
+        trial = std::make_unique<viewcheck::Cost>("/shaders", viewcheck::readFile("/robot.rig"), viewcheck::Setup(setup),
+                                                  viewcheck::Menu(menu), false);
+    }
+    trial->frame();
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
 // Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
 std::unique_ptr<reflectcheck::Check> reflected;
 std::string reflectionText;
@@ -1696,6 +1729,11 @@ int main(int argc, char** argv) try {
         temporalcheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--views-cost") {
+        const auto folder = fs::absolute(argv[0]).parent_path();
+        viewcheck::cost(folder / "shaders", folder / "robot.rig");
+        return 0;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--sky-cost") {
         skycheck::cost(fs::absolute(argv[0]).parent_path() / "shaders");
         return 0;
@@ -1745,6 +1783,7 @@ int main(int argc, char** argv) try {
     const bool sky = std::ranges::find(args, "--sky") != args.end();
     const bool marks = std::ranges::find(args, "--marks") != args.end();
     const bool overlay = std::ranges::find(args, "--hud") != args.end();
+    const bool views = std::ranges::find(args, "--views") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
@@ -1755,10 +1794,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky + marks + overlay ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + overlay > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky + marks + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + marks + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --hud] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --marks | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -1903,6 +1942,16 @@ int main(int argc, char** argv) try {
             check.capture(out / (check.shots[i].name + ".png"));
         }
         std::cout << "hud " << check.shots.size() << " shots " << check.adapter() << '\n';
+        return 0;
+    }
+    if (views) {
+        viewcheck::Check check(root / "shaders", root / "robot.rig", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.session->pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "views.json") << check.describe();
+        std::cout << "views " << check.shots.size() << " shots " << check.session->pipeline->adapter() << '\n';
         return 0;
     }
     if (baked) {

@@ -822,8 +822,9 @@ struct Pipeline::Impl {
     // Whether the depth draws of a view hold every opaque surface in it, so that points can hold
     // occlusion. A surface that cuts its own holes is not in them, and neither is a split thin one.
     // Once one was seen the answer stays no, so that the picture does not change as it comes and goes.
-    bool partialDepth = false, probeLight = false;
-    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws) {
+    bool partialDepths[2]{}, probeLight = false; // Of the window and of the render targets.
+    bool depthHolds(const d3d12::TransportStates& states, std::span<const unsigned> draws, bool offscreen) {
+        auto& partialDepth = partialDepths[offscreen];
         partialDepth |= !states.cutDepth || states.masked || std::ranges::find(thin.enabled, 1) != thin.enabled.end();
         if (!partialDepth && !states.hosts.empty())
             partialDepth = std::ranges::any_of(draws, [&](unsigned id) {
@@ -861,7 +862,8 @@ struct Pipeline::Impl {
     d3d12::SkinPass skins;
     std::unique_ptr<d3d12::Rays> rays;
     d3d12::DiffusePass diffuse;
-    // Optional post-resolve HUD, created by the first nonempty setHud.
+    // Optional post-resolve HUD, created by the first nonempty setHud, render target set or present.
+    // The window's draw keeps its quads and uploads here. A present brings its own.
     struct Overlay {
         d3d12::HudPass pass;
         std::array<d3d12::UploadRing, d3d12::FRAME_COUNT> rings;
@@ -869,11 +871,22 @@ struct Pipeline::Impl {
         std::shared_ptr<const render::GlyphSheet> sheet;
     };
     std::unique_ptr<Overlay> overlay;
+    Overlay& ensureOverlay() {
+        if (!overlay) {
+            auto next = std::make_unique<Overlay>();
+            next->pass.create(context, shaderDirectory, geometry.textures);
+            if (hdrActive)
+                next->pass.enableHdr(context);
+            overlay = std::move(next);
+        }
+        return *overlay;
+    }
     // Optional offscreen views, created by the first configureTargets or presentTargets.
     std::unique_ptr<d3d12::TargetSet> views;
     std::vector<render::MaterialMaps> bound; // Scene textures per material. Empty with live maps.
     bool gpuDeformation = false, bent = false;
-    bool posed = false; // GPU skinning ran for a view that waits for present.
+    bool posed = false;  // GPU skinning ran for a render target of this window frame.
+    bool beside = false; // The last window frame was a draw, so render targets stand beside a window.
     std::filesystem::path shaderDirectory;
     // Quality::outputPass: automatic exposure and HDR for the window.
     d3d12::OutputPass mapping;
@@ -1187,8 +1200,6 @@ struct Pipeline::Impl {
         if (use) {
             if (overlay)
                 overlay->pass.enableHdr(context);
-            if (views)
-                views->hud.enableHdr(context);
         }
         const float peak = request.peak > 0 ? request.peak : found.peak > 0 ? found.peak : detail::fallbackPeak;
         state = {.hdr = use,
@@ -1474,7 +1485,6 @@ struct Pipeline::Impl {
                 scatterViews(1 + UINT(&target - views->targets.data()), &target);
                 targetTables(target, all);
             }
-            views->hud.refresh(context, geometry.textures, change.textures);
         }
         if (overlay)
             overlay->pass.refresh(context, geometry.textures, change.textures);
@@ -1763,7 +1773,7 @@ struct Pipeline::Impl {
         if (bent)
             throw std::logic_error("Pipeline render targets require Quality::computeBend = false");
         auto next = std::make_unique<d3d12::TargetSet>();
-        next->hud.create(context, shaderDirectory, geometry.textures);
+        (void)ensureOverlay();
 #ifdef ENGINE_STUDIO_BENCHMARK
         if (timestamps[0].queries)
             targetTimer.create(context);
@@ -1790,7 +1800,7 @@ struct Pipeline::Impl {
                     scatter.release(i);
                 }
                 for (UINT i = 0; i < maxTargets; ++i)
-                    views->hud.setFeed(context, i, nullptr);
+                    overlay->pass.setFeed(context, i, nullptr);
                 views->targets.clear();
                 views->drawn.clear();
             }
@@ -1859,8 +1869,8 @@ struct Pipeline::Impl {
         v.drawn = std::move(drawn);
         reflectTargets();
         for (UINT i = 0; i < maxTargets; ++i)
-            v.hud.setFeed(context, i,
-                          i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
+            overlay->pass.setFeed(context, i,
+                                  i < v.targets.size() ? v.targets[i].images[TargetView::COLOR].Get() : nullptr);
         context.diagnostics();
         v.failed = false;
     }
@@ -1879,7 +1889,8 @@ struct Pipeline::Impl {
         // Validation failures record nothing, so the caller can correct the input and retry.
         validateLighting({.clear = clear});
         auto& v = ensureViews();
-        detail::checkHud(hud.quads(), v.hud.modes(), v.drawn, v.hud.formats(), geometry.sourceFormats());
+        auto& pass = overlay->pass;
+        detail::checkHud(hud.quads(), pass.modes(), v.drawn, pass.formats(), geometry.sourceFormats());
         checkDisplay();
         v.failed = true;
         auto& slot = v.slots[v.cursor];
@@ -1900,11 +1911,11 @@ struct Pipeline::Impl {
         transition(list, window, PRESENTING, DRAWING);
         const float scale = hdrScale();
         if (scale > 0) {
-            v.hud.enableHdr(context);
+            pass.enableHdr(context);
             clear = encodeClear(clear, scale);
         }
         list.ClearRenderTargetView(output, &clear.x, 0, nullptr);
-        v.hud.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
+        pass.draw(context, list, ring, output, width, height, hud.quads(), hud.glyphSheet(), scale);
         transition(list, window, DRAWING, PRESENTING);
 #ifdef ENGINE_STUDIO_BENCHMARK
         targetTimer.mark(list, StudioTimestamps::FRAME_END);
@@ -1917,11 +1928,20 @@ struct Pipeline::Impl {
         targetSum = {};
 #endif
         v.cursor = (v.cursor + 1) % v.slots.size();
-        posed = false;
+        posed = beside = false;
         display.present(context, vsync);
         context.diagnostics();
         rendered = true;
         v.failed = false;
+    }
+
+    // The views share one pair of outline images, which must not shrink and grow as they take turns.
+    glm::uvec2 largestView() const {
+        glm::uvec2 out(width, height);
+        if (views)
+            for (const auto& target : views->targets)
+                out = glm::max(out, glm::uvec2(target.shape.width, target.shape.height));
+        return out;
     }
 
     // Null selects the window path. Throws before anything is recorded.
@@ -2014,7 +2034,7 @@ struct Pipeline::Impl {
         if (linear && pyramid)
             mapping.prepareBloom(context, outputSlot);
         if (packet.outline.active()) {
-            outlines.reserve(context, packet.outline.area, {viewWidth, viewHeight});
+            outlines.reserve(context, packet.outline.area, {viewWidth, viewHeight}, largestView());
             if (!offscreen && hdrActive)
                 outlines.enableHdr(context);
         }
@@ -2099,7 +2119,7 @@ struct Pipeline::Impl {
             atPoints.occlusion = occlude.enabled && occlusion.ready() &&
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
-                                 depthHolds(states, packet.opaque);
+                                 depthHolds(states, packet.opaque, offscreen != nullptr);
             if (atPoints.probes || atPoints.occlusion)
                 reservePoints(samples, packet.temporal.width, packet.temporal.height);
         }
@@ -2224,11 +2244,13 @@ struct Pipeline::Impl {
         if (skinning.count || deformed) {
             (void)skin.bindPose();
             // A skipped still pose keeps the resident tail and the current BLAS.
-            // Views recorded for one present share the pose the first of them wrote.
+            // The views of one window frame share the pose the first of them wrote. A window that starts
+            // again poses once more, because it shows no motion then. A render target that starts again
+            // beside a window must not take the motion from it.
             if (skinning.count)
-                deformed = !(offscreen && posed) &&
+                deformed = (!posed || (!offscreen && packet.view.reset)) &&
                            skins.encode(context, list, slot.posing, *geometry.vertices.Get(), skin.offset(), skinning,
-                                        packet.view.reset, offscreen != nullptr);
+                                        packet.view.reset && !(offscreen && beside), offscreen != nullptr);
             else
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
             if (deformed)
@@ -2958,6 +2980,7 @@ struct Pipeline::Impl {
         skin.committed();
         skins.committed();
         posed = offscreen != nullptr;
+        beside = beside || !offscreen;
         if (offscreen) {
 #ifdef ENGINE_STUDIO_BENCHMARK
             measureTarget(slot.serial, false);
@@ -2971,7 +2994,7 @@ struct Pipeline::Impl {
         }
 #ifdef ENGINE_STUDIO_BENCHMARK
         lastTargetSerial = 0;
-        targetSum = {};
+        lastComposition = std::exchange(targetSum, {}); // The render targets of this window frame.
 #endif
         cursor = (cursor + 1) % slots.size();
         write = 1 - write;
@@ -3078,21 +3101,15 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
 SceneStorage Pipeline::store(const render::SceneEdit& change) {
     return impl_->edit(change);
 }
-void Pipeline::setHud(const Hud& hud) {
+void Pipeline::storeHud(const Hud& hud, std::span<const uint8_t> declared) {
     auto& impl = *impl_;
     if (hud.empty()) {
         if (impl.overlay)
             impl.overlay->quads.clear();
         return;
     }
-    if (!impl.overlay) {
-        auto next = std::make_unique<Impl::Overlay>();
-        next->pass.create(impl.context, impl.shaderDirectory, impl.geometry.textures);
-        impl.overlay = std::move(next);
-    }
-    // The direct window path cannot show render targets. Sprites, text and rectangles only.
-    detail::checkHud(hud.quads(), impl.overlay->pass.modes(), {}, impl.overlay->pass.formats(),
-                     impl.geometry.sourceFormats());
+    const auto& pass = impl.ensureOverlay().pass;
+    detail::checkHud(hud.quads(), pass.modes(), declared, pass.formats(), impl.geometry.sourceFormats());
     impl.overlay->quads.assign(hud.quads().begin(), hud.quads().end());
     impl.overlay->sheet = hud.glyphSheet();
 }
@@ -3156,7 +3173,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
                       FrameStats::Totals* stats) {
     if (!impl_->record(packet, light, effects, stats, customResolve || fieldProgram.enabled()))
         return false;
-    activeDiffuse = impl_->diffuse.active();
+    activeDiffuse = packet.diffuseOffset ? impl_->diffuse.active() : DiffuseTechnique::off;
     activePoints = impl_->lastPoints;
     activeScatter = impl_->lastScatter;
     if (!impl_->smoke.jobs.empty())
@@ -3191,7 +3208,13 @@ BenchmarkSample Pipeline::benchmarkSample() const {
         return impl_->lastComposition;
     }
     const auto latest = impl_->latestSlot();
-    return impl_->timestamps[latest].read(impl_->context, impl_->slots[latest].serial);
+    auto frame = impl_->timestamps[latest].read(impl_->context, impl_->slots[latest].serial);
+    const auto& beside = impl_->lastComposition; // The render targets of the same frame.
+    frame.lightMs += beside.lightMs;
+    frame.sceneMs += beside.sceneMs;
+    frame.resolveMs += beside.resolveMs;
+    frame.gpuMs += beside.gpuMs;
+    return frame;
 }
 #endif
 } // namespace engine::gpu

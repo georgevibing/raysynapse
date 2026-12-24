@@ -159,7 +159,8 @@ pipeline.present(hud);
 - Every view repeats the directional light pass, scene and resolve.
 - Targets need photometric raster without compute bends and with fixed material maps. Share a CPU or [GPU pose](../../docs/stage.md#share-one-gpu-pose-across-cameras) between views. Directional shadows, fog and spots from `setLights` work in every view. Reserve `Quality::shadowPages` to [shadow selected lights](../../docs/display.md#cast-spotlight-shadows-in-every-view) in all of them.
 - If `setTargets` reports a limit, the old set still works. If `present` rejects the HUD, correct it and call `present` again. If Direct3D 12 reports a failed submission, recreate the pipeline.
-- Call `setTargets({})` to release the targets and return to `draw`.
+- A window that draws a view of its own shows targets too. Put them in the HUD of `setHud`, call `renderTo` for each and finish with `draw` instead of `present`. See [a live view in the HUD](../../docs/display.md#show-a-live-view-in-the-hud).
+- Call `setTargets({})` to release the targets.
 
 See the [complete example, device differences and recovery table](../../docs/display.md#draw-several-hdr-views).
 
@@ -744,7 +745,7 @@ You can also write the arrays yourself. `appendStatic` is only a convenience for
 Materials, nodes and draws are read from the scene on every edit and need no entry of their own. The call returns `SceneStorage` with the bytes it sent, the vertex and index bytes now reserved, the bytes of replaced storage still waiting for frames in flight and whether anything grew.
 
 - **Only grow.** Never erase or reorder elements. To take something away, hide its draw and give its vertices, indices and draw to the next mesh. Keep the white and flat textures the constructor appended.
-- **Between frames.** Call it after changing the arrays and before the next draw, and not between `renderTo` and `present`.
+- **Between frames.** Call it after changing the arrays and before the next draw, and not between `renderTo` and the `draw` or `present` that ends the frame.
 - **Animation.** The [animated tail](#lifetime-and-inputs) may appear or start earlier with an edit. List the vertices it newly covers. Poses published before the edit are still sent.
 - **Settings.** Edits need `Tracing::raster`, `Quality::computeBend = false` and `Quality::materialMaps = false`. With ray tracing, a [bend](#bend-a-flexible-mesh) or live material maps the call throws `std::logic_error` and names them. With [GPU skinning](../../docs/skinning.md#add-and-remove-actors-while-the-game-runs) add or remove the actor in the same step. The [Stage](../../docs/stage.md) tracks the new range if a growing static mesh displaces the animated vertices.
 - **Errors.** An unusable edit throws `std::invalid_argument` before anything changes. On D3D12 a texture whose data does not match its size throws `std::runtime_error`, also before anything changes. A scene that outgrows the device throws `std::length_error` that names both sizes. `Pipeline::limits()` returns them beforehand: 4 GiB for one buffer on D3D12, the device's `maxBufferSize` and `maxStorageBufferBindingSize` on WebGPU.

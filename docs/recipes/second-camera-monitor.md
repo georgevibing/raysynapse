@@ -1,42 +1,33 @@
 # Show a second camera on a monitor
 
-Configure persistent `engine::gpu::RenderTarget` views, render both cameras, record state for `./dev check`, and append `host::Overlay` so the HUD and reload errors stay visible.
+Draw a live picture of another camera in the HUD. The window keeps drawing as before, `./dev check` still records its state, and `host::Overlay` keeps the starter HUD and reload errors visible.
 
 ```cpp
 #include "host/hud.hpp"
-#include <array>
 
-// Call after creating or resizing Pipeline (only when dimensions change).
-inline void setupDualTargets(engine::gpu::Pipeline& pipeline, unsigned width, unsigned height) {
-    const std::array<engine::gpu::RenderTarget, 2> targets{{
-        {.width = width, .height = height}, // Target 0: main viewport.
-        {.width = 384, .height = 216},      // Target 1: picture-in-picture monitor.
-    }};
-    pipeline.setTargets(targets);
+// Call after creating the Pipeline, or before every draw. The same list again does nothing.
+inline void setupMonitor(engine::gpu::Pipeline& pipeline) {
+    const engine::gpu::RenderTarget monitor{.width = 384, .height = 216};
+    pipeline.setTargets({&monitor, 1});
 }
 
-// Call in MyGame::draw() in place of pipeline->setHud(...) + observed.draw(...).
-inline void drawDualView(engine::gpu::Pipeline& pipeline, host::World& world, host::Observed& observed,
-                         host::Overlay& hud, const engine::render::Perspective& mainCam,
-                         const engine::render::Perspective& pipCam, const engine::gpu::Lighting& light,
-                         const engine::gpu::Effects& effects, unsigned width, unsigned height, float time,
-                         bool motionFilter, const engine::stage::UpdateReport& animation,
-                         std::string_view problem, std::string_view output, unsigned cascades) {
-    const engine::render::ViewInput mainView{mainCam, width, height, time, engine::render::Sampling::temporal};
-    const engine::render::ViewInput pipView{pipCam, 384, 216, time, engine::render::Sampling::temporal};
-    pipeline.renderTo(0, mainView, light, effects, world.stage.policy(), observed.statsPtr());
-    observed.record(mainCam, light, cascades, effects.exposure.mode == engine::gpu::ExposureMode::automatic,
-                    pipeline.lightStats().lights);
-    pipeline.renderTo(1, pipView, light, effects, world.stage.policy());
-
+// Call in MyGame::draw() in place of pipeline->setHud(...). Keep observed.draw(...) after it.
+inline void drawMonitor(engine::gpu::Pipeline& pipeline, host::World& world, host::Overlay& hud,
+                        const engine::render::Perspective& camera, const engine::gpu::Lighting& light,
+                        const engine::gpu::Effects& effects, unsigned width, unsigned height, float time,
+                        bool motionFilter, const engine::stage::UpdateReport& animation,
+                        std::string_view problem, std::string_view output) {
     engine::gpu::Hud frameHud;
-    frameHud.target(0, {0.f, 0.f, float(width), float(height)})
-            .rect({float(width) - 408.f, 16.f, 392.f, 224.f}, {0.05f, 0.05f, 0.08f, 0.9f})
-            .target(1, {float(width) - 404.f, 20.f, 384.f, 216.f});
+    frameHud.rect({float(width) - 408.f, 16.f, 392.f, 224.f}, {.05f, .05f, .08f, .9f})
+            .target(0, {float(width) - 404.f, 20.f, 384.f, 216.f});
     hud.append(frameHud, width, height, time, world.text, motionFilter, animation, problem, output);
-    pipeline.present(frameHud);
+    pipeline.setHud(frameHud); // Quads draw in this order, so text lies over the picture.
+    const engine::render::ViewInput view{camera, 384, 216, time, engine::render::Sampling::temporal};
+    pipeline.renderTo(0, view, light, effects, world.stage.policy());
 }
 ```
+
+Use the same three calls for a character in an inventory, a portrait or a mirror. See [a live view in the HUD](../display.md#show-a-live-view-in-the-hud).
 
 ## What you should see
 
@@ -44,5 +35,6 @@ The main view fills the window with a live 384×216 picture-in-picture monitor i
 
 ## Likely mistakes
 
-- **Skipping `observed.statsPtr()` and `observed.record(...)`**: `./dev check` and `./dev shot` will emit `camera: null` and zero draw counts even though the frame renders.
-- **Skipping `hud.append(frameHud, ...)` or calling `pipeline.draw()` before `pipeline.present(frameHud)`**: omitting `append` hides the starter HUD and reload errors; calling `draw()` mid-batch throws `std::logic_error`.
+- **Calling `renderTo` after `observed.draw`**: `draw` ends the frame, so the monitor shows the picture of the frame before. On the first frame `draw` throws, because the monitor has no picture yet.
+- **Drawing the monitor only now and then**: its history starts again each time, so its edges look rough. Draw it in every frame that shows it, or leave it out for as long as it is hidden.
+- **Giving the camera the aspect of the window**: use the aspect of the target, `384.f / 216.f`, or the picture is stretched.

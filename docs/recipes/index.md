@@ -39,7 +39,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [picture-on-screen](picture-on-screen.md) — Upload a texture and draw a sprite quad on the HUD.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
-- [second-camera-monitor](second-camera-monitor.md) — Render two `RenderTarget` views and composite picture-in-picture.
+- [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.
 - [follow-camera](follow-camera.md) — Orbit and smoothly damp a third-person camera behind the player.
 - [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
