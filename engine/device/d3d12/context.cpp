@@ -56,8 +56,16 @@ Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
         check(candidate->GetDesc1(&desc), "Query adapter");
         if ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0)
             continue;
-        if (FAILED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&gpu))))
+        char utf8[512]{};
+        if (WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, utf8, sizeof(utf8), nullptr, nullptr) == 0)
+            throw std::runtime_error("Invalid DXGI adapter name");
+        const HRESULT made = D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&gpu));
+        if (FAILED(made)) {
+            // A busy card can refuse. Another one is slower and draws a slightly different picture.
+            std::fprintf(stderr, "%s did not start Direct3D 12 (0x%08lX). Looking for another graphics card.\n", utf8,
+                         static_cast<unsigned long>(made));
             continue;
+        }
         D3D12_FEATURE_DATA_SHADER_MODEL shaders{D3D_SHADER_MODEL_6_5};
         if (FAILED(gpu->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaders, sizeof(shaders))) ||
             shaders.HighestShaderModel < D3D_SHADER_MODEL_6_5) {
@@ -69,9 +77,6 @@ Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
             SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
             options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
         adapter = std::move(candidate);
-        char utf8[512]{};
-        if (WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, utf8, sizeof(utf8), nullptr, nullptr) == 0)
-            throw std::runtime_error("Invalid DXGI adapter name");
         name = utf8;
         break;
     }
