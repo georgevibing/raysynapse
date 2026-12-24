@@ -127,6 +127,8 @@ main>section.strip{padding:0}
 .term b i{font-style:normal;color:var(--ember)}
 .term u{text-decoration:none;color:var(--chalk)}
 .term em{font-style:normal;color:var(--ember)}
+/* Browsers give code its own typeface. Commands use the one of the block around them. */
+pre code{font:inherit}
 .ln{display:block}
 /* The command is typed when the terminal comes into view, then the answer prints line by line. */
 .term.typing .typed:after{content:"";display:inline-block;width:.58em;height:1.05em;margin-left:2px;vertical-align:-.16em;background:var(--chalk);animation:blink .9s steps(1) infinite}
