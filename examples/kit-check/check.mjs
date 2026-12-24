@@ -29,6 +29,7 @@
 // Shade behind bodies made of capsules, the same way: --shade instead of --baked.
 // Temporal antialiasing behind blended panes, the same way: --panes instead of --baked.
 // A panorama behind the scene, the same way: --sky instead of --baked.
+// HUD quads against a CPU drawing of the same quads, the same way: --hud instead of --baked. See hud.mjs.
 // Shadow receivers on curved ground under a low sun. See receiver.mjs.
 //   node check.mjs --receiver <capture directory from kit-check --receiver>
 //   node check.mjs --receiver --web <player folder> <new directory>
@@ -453,6 +454,9 @@ function checkExposure(dir) {
       // The HUD keeps its SDR codes on the extended canvas.
       const hud = pixel(png(name), 60, 50);
       assert(hud.every((c, i) => Math.abs(c - code([0.2, 0.6, 0.9][i])) <= 1), `${name}: HUD shows ${hud}`);
+      const added = pixel(png(name), 240, 60), turned = pixel(png(name), 360, 60);
+      assert(added.every((c, i) => Math.abs(c - code(Math.min(1, srgb(display) + [0.15, 0.1, 0.05][i]))) <= 1), `${name}: added light shows ${added}`);
+      assert(turned.every((c, i) => Math.abs(c - hud[i]) <= 1), `${name}: a turned box shows ${turned}`);
     } else {
       const scrgb = display * output.paperWhite / 80;
       const step = 2 ** (Math.floor(Math.log2(scrgb)) - 10); // One FP16 code at this value
@@ -468,6 +472,11 @@ function checkExposure(dir) {
       const colour = [0.2, 0.6, 0.9];
       assert(hud.every((v, i) => Math.abs(v / (decode(colour[i]) * output.paperWhite / 80) - 1) < 0.002),
         `${name}: HUD scRGB ${hud}`);
+      // Added light and a turned box, in linear light over the card.
+      const added = readPfm(join(dir, `${name}.pfm`)).at(240, 60), turned = readPfm(join(dir, `${name}.pfm`)).at(360, 60);
+      assert(added.every((v, i) => Math.abs(v / (scrgb + 0.5 * decode([0.3, 0.2, 0.1][i]) * output.paperWhite / 80) - 1) < 0.002),
+        `${name}: added light scRGB ${added}`);
+      assert(turned.every((v, i) => Math.abs(v / hud[i] - 1) < 0.002), `${name}: a turned box scRGB ${turned}`);
       const shown = pixel(png(name), 60, 50);
       assert(shown.every((c, i) => Math.abs(c - code(colour[i])) <= 1), `${name}: HUD rendition ${shown}`);
     }
@@ -603,6 +612,11 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], kind);
   else if (args.length !== 2) throw Error(`Usage: node check.mjs --${kind} [--web <player folder>] <directory>`);
   check(args.at(-1), kind);
+} else if (args[0] === '--hud') {
+  const [{ capture }, { check }] = await Promise.all([import('./baked.mjs'), import('./hud.mjs')]);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'hud');
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --hud [--web <player folder>] <directory>');
+  check(args.at(-1));
 } else if (args[0] === '--options') {
   const { capture, check } = await import('./options.mjs');
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);

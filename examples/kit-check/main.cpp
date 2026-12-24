@@ -20,6 +20,7 @@
 #include "baked.hpp"
 #include "shade.hpp"
 #include "sky.hpp"
+#include "hud-check.hpp"
 #include "panes.hpp"
 #include "vectors.hpp"
 #include "fog.hpp"
@@ -519,6 +520,9 @@ struct ExposureCheck {
                 pipeline->setOutput({.hdr = gpu::Hdr::always, .paperWhite = 203, .peak = 1000});
             panel.clear();
             panel.rect({20, 20, 120, 80}, {.2f, .6f, .9f, 1});
+            // Added light and a turned, rounded box. hud.mjs grades their edges in an SDR window.
+            panel.rect({200, 20, 80, 80}, {.3f, .2f, .1f, .5f}, {.add = 1});
+            panel.rect({320, 20, 80, 80}, {.2f, .6f, .9f, 1}, {.turn = .4f, .corner = 12});
             if (step.level == 0) {
                 pipeline->present(panel, {.25f, .5f, .75f, 1});
                 return "null";
@@ -1325,6 +1329,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* skyLog() {
     bakedText = skies->describe();
     return bakedText.c_str();
 }
+// HUD quads: the same page protocol.
+std::unique_ptr<hudcheck::Check> huds;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawHud(int shot) try {
+    if (!huds)
+        huds = std::make_unique<hudcheck::Check>("/shaders", false);
+    huds->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* hudLog() {
+    if (!huds)
+        huds = std::make_unique<hudcheck::Check>("/shaders", false);
+    bakedText = huds->describe();
+    return bakedText.c_str();
+}
 // Screen-space reflections: one page draws every shot in order. reflectionLog describes them.
 std::unique_ptr<reflectcheck::Check> reflected;
 std::string reflectionText;
@@ -1698,6 +1719,7 @@ int main(int argc, char** argv) try {
     const bool shade = std::ranges::find(args, "--shade") != args.end();
     const bool blended = std::ranges::find(args, "--panes") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
+    const bool overlay = std::ranges::find(args, "--hud") != args.end();
     const bool games = std::ranges::find(args, "--games") != args.end();
     const bool receivers = std::ranges::find(args, "--receiver") != args.end();
     const bool ground = std::ranges::find(args, "--terrain") != args.end();
@@ -1708,10 +1730,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + sky ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + blended + sky + overlay ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + sky + overlay > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --sky | --hud] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -1832,6 +1854,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "sky.json") << check.describe();
         std::cout << "sky " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (overlay) {
+        hudcheck::Check check(root / "shaders", debug);
+        std::ofstream(out / "hud.json") << check.describe();
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.capture(out / (check.shots[i].name + ".png"));
+        }
+        std::cout << "hud " << check.shots.size() << " shots " << check.adapter() << '\n';
         return 0;
     }
     if (baked) {

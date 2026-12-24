@@ -103,6 +103,59 @@ void clipping() {
     check(hud.size() == 1, "clear resets the clip");
 }
 
+// A turn, a sweep and round corners. The shader draws the shape, so the whole box and the clip reach it.
+void styles() {
+    const glm::vec4 box{20, 30, 40, 10}, uv{.25f, .5f, .5f, .25f}, all{0, 0, 1, 1}, white(1);
+    Hud hud;
+    hud.rect(box, white).sprite(1, box).target(0, box);
+    hud.rect(box, white, {}).sprite(1, box, all, white, {}).target(0, box, all, white, {});
+    for (int i = 0; i < 3; ++i) {
+        const auto &q = hud.quads()[size_t(i)], &same = hud.quads()[size_t(i) + 3];
+        check(!(q.mode & HudQuad::shaped) && q.add == 0 && q.turn == 0 && q.sweep == 1 && q.corner == 0, "plain style");
+        check(q.rect == same.rect && q.uv == same.uv && q.mode == same.mode && q.source == same.source &&
+                  q.add == same.add && q.bounds == same.bounds,
+              "the default style changes nothing");
+    }
+    hud.clear();
+    // Adding light alone keeps the quad on the ordinary path, clipped by the CPU.
+    hud.clip({30, 0, 1000, 1000}).sprite(1, box, uv, white, {.add = .25f});
+    check(hud.quads()[0].add == .25f && !(hud.quads()[0].mode & HudQuad::shaped) &&
+              hud.quads()[0].rect == glm::vec4(30, 30, 30, 10),
+          "added light is trimmed like any quad");
+    hud.clear();
+    hud.clip({30, 32, 12, 100});
+    hud.sprite(1, box, uv, white, {.turn = .5f}).rect(box, white, {.sweep = .25f}).rect(box, white, {.corner = 5});
+    check(hud.size() == 3, "three shapes");
+    for (const auto& q : hud.quads())
+        check((q.mode & HudQuad::shaped) && q.rect == box && q.bounds == glm::vec4(30, 32, 42, 132),
+              "a shape keeps its box and carries the clip");
+    check(hud.quads()[0].uv == uv && hud.quads()[0].turn == .5f && hud.quads()[1].sweep == .25f &&
+              hud.quads()[2].corner == 5,
+          "style record");
+    check(hud.batches() == 1, "a style does not split a batch");
+    hud.unclip().rect(box, white, {.corner = 5});
+    check(hud.quads()[3].bounds.x < -1e6f && hud.quads()[3].bounds.w > 1e6f, "no clip, no limit");
+    hud.clear();
+    hud.rect(box, white, {.sweep = 0}).sprite(1, box, uv, white, {.sweep = 0});
+    check(hud.empty(), "a sweep of zero draws nothing");
+    // The box misses the clip, but its turned corner may not.
+    hud.clip({38, 0, 4, 28}).rect(box, white, {.corner = 5}).rect(box, white, {.turn = 1.57f});
+    check(hud.size() == 2, "a shape that may reach into the clip is kept");
+    hud.clear();
+    hud.clip({200, 0, 10, 100}).rect(box, white, {.turn = 1}).rect(box, white, {.corner = 5});
+    hud.clip({30, 30, 0, 10}).rect(box, white, {.turn = 1});
+    check(hud.empty(), "shapes outside the clip are dropped");
+    const float nan = std::numeric_limits<float>::quiet_NaN(), infinity = std::numeric_limits<float>::infinity();
+    for (const gpu::HudStyle bad :
+         {gpu::HudStyle{.add = -.1f}, {.add = 1.1f}, {.add = nan}, {.turn = nan}, {.turn = infinity}, {.turn = -2e4f},
+          {.sweep = -.1f}, {.sweep = 1.1f}, {.sweep = nan}, {.corner = -1}, {.corner = nan}, {.corner = infinity}}) {
+        rejectsWith<std::invalid_argument>([&] { hud.rect(box, white, bad); }, "HudStyle", "", "invalid style");
+        rejects<std::invalid_argument>([&] { hud.sprite(1, box, uv, white, bad); }, "invalid sprite style");
+        rejects<std::invalid_argument>([&] { hud.target(0, box, uv, white, bad); }, "invalid target style");
+    }
+    check(hud.empty(), "rejected styles add nothing");
+}
+
 void invalid() {
     Hud hud;
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -274,6 +327,7 @@ int main() {
     records();
     text();
     clipping();
+    styles();
     invalid();
     extremes();
     batching();

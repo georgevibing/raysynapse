@@ -6,6 +6,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Added
 
+- HUD rectangles, sprites and views can [turn, sweep, have round corners and add light](docs/display.md#turn-sweep-and-light-up-the-hud). Give them a `HudStyle` for cooldowns, gauges, glows and minimaps. Their edges are smooth.
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
 - `Quality::movingShadows` keeps the [shadows of a place](docs/sun-shadows.md#let-bodies-move-without-drawing-the-place-again) while bodies move in it. A page of the sun or of a lamp then takes only the triangles of what moves. Skinned characters count by themselves and `style.moves = true` marks the rest. Off by default. It needs as much memory again as the shadow pages. [Times](docs/progress.md#keep-the-shadows-of-a-place-while-bodies-move).
 - A ram stands beside the path in [Hills](examples/hills/README.md), with wool, skin, eyes and horn. Start it with `HILLS=ram` or `?hills=ram`.
@@ -13,6 +14,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- A HUD sprite drawn smaller than its picture reads the [smaller levels](docs/display.md#hud-coordinates-and-colour) of its texture, so fine lines no longer break up. A picture with one level looks as before.
 - A browser game can hold a scene of up to 1 GB where the graphics card allows it. Before, every browser stopped at 256 MB. `Pipeline::limits()` reports what the device gives, and a scene that is too large names both sizes. A project made before this needs the new [support.js](examples/starter/template/host/web/support.js). [Limits](docs/stage.md#limits).
 - [Screen reflections](docs/reflections.md) cost less in a large scene. Only what can reflect is drawn a second time, with a short program, and the rest leaves its depth alone. The picture is the same. `style.reflects = false` in the draw policy leaves out a surface that [never mirrors](docs/reflections.md#leave-out-what-never-mirrors), and `reflectionState()` counts what was drawn as `draws` and `triangles`. [Times](docs/progress.md#draw-only-what-reflects-a-second-time).
 - The [TypeScript package](docs/typescript.md#cost) downloads 29% less on a first visit, and a third less with a first model. Nothing was taken out. Sizes of the [first](docs/progress.md#make-the-typescript-package-lighter) and the [second step](docs/progress.md#load-only-the-shaders-that-a-page-draws-with).

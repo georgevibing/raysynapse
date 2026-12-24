@@ -2,6 +2,35 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Turn, sweep and light up the HUD
+
+24 December 2026 · `HudStyle` · D3D12 with the debug layer and Chromium WebGPU, RTX 4090, 960 × 540
+
+**Outcome.** A HUD rectangle, sprite or view can turn, show part of a circle, have round corners and add light. Its edges are smooth at any angle. A sprite drawn smaller than its picture reads the smaller levels of its texture, so fine lines stay even.
+
+**How it was checked.** [`kit-check --hud`](../examples/kit-check/README.md#hud-shapes) draws 10 shots. The grader draws the same quads on the CPU from 256 samples a pixel. Both backends pass with the same worst errors:
+
+| Shot | Worst pixel, codes | Total light |
+|---|---:|---:|
+| Quads without a style | 1 | −0.04% |
+| Eight angles, with needles down to 0.6 pixel | 21 | −0.02% |
+| Five corner radii, with lines of one pixel and half a pixel | 19 | 0.01% |
+| Seven sweeps | 12 | 0.01% |
+| Added light over four grounds | 4 | −0.01% |
+| A turned sprite, a pill and a ring sector | 11 | −0.02% |
+| The same under a clip | 8 | under 0.01% |
+
+- The errors over 16 codes lie on lines thinner than a pixel, where the limit is 24. Pixels within 2.5 of the middle of a sweep are left out, because one distance cannot describe the tip of a wedge.
+- Inside the clip the picture equals the open one to the bit, and nothing shows outside it.
+- The lines of a grid at 32% of its size keep their light within 9.3% on D3D12 and 15.2% in the browser. With one level, as every HUD sprite was drawn before, some lines disappear and others are 155% too bright.
+- The forward Device and the Pipeline draw the same picture. A camera's view is the same on an upright, a rounded and an upside-down screen.
+- Hard edges, a turn the wrong way and light that covers all fail the check.
+- In an HDR window added light and a turned box read within 0.2% of their linear value on D3D12 and within one code in the browser.
+
+**Quads without a style.** The same HUD of rectangles, noise sprites and text drawn by the version before and by this one on D3D12 differs by one code at most, apart from two of 518,400 pixels. Those two lie in a see-through noise sprite and differ by two. The colour is now multiplied by its alpha before it is blended, so it is rounded once more.
+
+**Not measured.** The cost. A quad takes 96 bytes instead of 64. Apple and AMD GPUs were not tried.
+
 ## Keep the shadows of a place while bodies move
 
 24 December 2026 · `Quality::movingShadows`, off by default · Chromium WebGPU and D3D12 on an RTX 4090 at 1920 × 1080 on High

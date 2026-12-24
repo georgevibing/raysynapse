@@ -66,6 +66,7 @@ const rows = [
   ['Import FBX, OBJ, USD, STL, PLY and VRM','import-support','All','','Converted once, when you build. The picture is the same as from a GLB. A level is a GLB.'],
   ['Compress maps','import-support','Packages','','UASTC transcodes once. BC7 or ASTC where supported. ETC2-only devices fall back to uncompressed maps.'],
   ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
+  ['Draw a HUD that turns, sweeps and glows','display#turn-sweep-and-light-up-the-hud','All','','Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small.'],
   ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],
   ['Drive a game with an agent','agents','Developer tools','','Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable.'],
   ['Collect a frame and pass times','frame-stats','Opt-in','','Check timestamp support. Readbacks can stall.'],

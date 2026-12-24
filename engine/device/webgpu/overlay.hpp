@@ -34,7 +34,8 @@ class HudPass {
         const BufferDescriptor constants{.usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = 16};
         for (auto& set : sets)
             set.frame = gpu.CreateBuffer(&constants);
-        const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear};
+        const SamplerDescriptor linear{.magFilter = FilterMode::Linear, .minFilter = FilterMode::Linear,
+                                       .mipmapFilter = MipmapFilterMode::Linear};
         clamp = gpu.CreateSampler(&linear);
         // Untextured batches sample white. The shader ignores it, but the group must be bound.
         const TextureDescriptor white{.usage = TextureUsage::TextureBinding | TextureUsage::CopyDst,
@@ -130,11 +131,11 @@ class HudPass {
     wgpu::ShaderModule vertexModule, pixelModule;
     wgpu::PipelineLayout layout;
 
-    // Straight alpha over the display image. Alpha accumulates coverage.
+    // Premultiplied over the display image, so a sprite can also add light. Alpha accumulates coverage.
     wgpu::RenderPipeline makeState(wgpu::TextureFormat format) const {
         using namespace wgpu;
         const BlendState blend{
-            .color = {BlendOperation::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha},
+            .color = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha},
             .alpha = {BlendOperation::Add, BlendFactor::One, BlendFactor::OneMinusSrcAlpha}};
         const ColorTargetState target{.format = format, .blend = &blend};
         const FragmentState fragment{

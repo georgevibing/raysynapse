@@ -37,20 +37,33 @@ inline constexpr size_t maxTargets = 16;
 // Colour and depth together use 8 bytes per pixel, 256 MiB at this limit.
 inline constexpr uint64_t maxTargetPixels = uint64_t(1) << 25;
 
+// How one HUD rectangle, sprite or target is laid over the picture. The defaults cover, upright and whole.
+struct HudStyle {
+    float add = 0;    // 0 covers what is behind, 1 adds light to it. Between them, fire with smoke in it.
+    float turn = 0;   // Radians clockwise about the middle of the box.
+    float sweep = 1;  // Part of a full circle that shows, clockwise from the top of the box. For a cooldown.
+    float corner = 0; // Radius of the corners in pixels. Half the shorter side makes a circle or a pill.
+};
+
 // GPU record. Pixel rectangles are x, y, width, height from the top left.
 // UV is u, v, du, dv. Colour is straight alpha in display (sRGB encoded) units.
 struct HudQuad {
     glm::vec4 rect, uv, color;
-    uint32_t mode, source, reserved0, reserved1;
+    uint32_t mode, source;
+    float add, turn;
+    glm::vec4 bounds; // Shaped quads only: the clip as left, top, right, bottom in pixels.
+    float sweep, corner;
+    uint32_t reserved0, reserved1;
     static constexpr uint32_t textured = 1; // Multiply by the source texel.
     static constexpr uint32_t encoded = 2;  // Backend flag: re-encode an sRGB-decoded texel.
     static constexpr uint32_t opaque = 4;   // Ignore source alpha. Used for render targets.
     static constexpr uint32_t coverage = 8; // Use the red channel as alpha.
+    static constexpr uint32_t shaped = 16;  // Turned, swept or rounded. The shader smooths its edges and clips it.
     static constexpr uint32_t none = UINT32_MAX;
     static constexpr uint32_t feed = 0x80000000u; // Source bit selecting a render target.
     static constexpr uint32_t glyphs = 0x7fffffffu; // The HUD's glyph sheet.
 };
-static_assert(sizeof(HudQuad) == 64 && offsetof(HudQuad, mode) == 48);
+static_assert(sizeof(HudQuad) == 96 && offsetof(HudQuad, mode) == 48 && offsetof(HudQuad, bounds) == 64);
 
 struct DisplayStats {
     unsigned views = 0; // renderTo calls in the last presented frame
@@ -63,24 +76,26 @@ class Hud {
   public:
     static constexpr size_t capacity = 65536;
 
-    Hud& target(unsigned id, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 tint = glm::vec4(1)) {
+    Hud& target(unsigned id, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 tint = glm::vec4(1),
+                HudStyle style = {}) {
         // IDs at or past maxTargets can never name a live target, and feed | 0x7fffffff would
         // equal HudQuad::none. Smaller IDs without a live target still fail later in checkHud.
         if (id >= maxTargets)
             throw std::invalid_argument("Invalid HUD target");
-        push(box, uv, tint, HudQuad::textured | HudQuad::opaque, HudQuad::feed | id);
+        push(box, uv, tint, HudQuad::textured | HudQuad::opaque, HudQuad::feed | id, style);
         return *this;
     }
-    Hud& rect(glm::vec4 box, glm::vec4 color) {
-        push(box, {0, 0, 1, 1}, color, 0, HudQuad::none);
+    Hud& rect(glm::vec4 box, glm::vec4 color, HudStyle style = {}) {
+        push(box, {0, 0, 1, 1}, color, 0, HudQuad::none, style);
         return *this;
     }
-    // Index into scene.textures. RGBA8 or sRGB8 sources only.
+    // Index into scene.textures. RGBA8 or sRGB8 sources only. A box smaller than its part of the
+    // texture reads the smaller levels, when the texture has them.
     Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1},
-                glm::vec4 color = glm::vec4(1)) {
+                glm::vec4 color = glm::vec4(1), HudStyle style = {}) {
         if (texture >= HudQuad::glyphs)
             throw std::invalid_argument("Invalid HUD texture");
-        push(box, uv, color, HudQuad::textured, texture);
+        push(box, uv, color, HudQuad::textured, texture, style);
         return *this;
     }
     // Each byte selects one cell of a 16 x 16 atlas, row-major from the top left.
@@ -133,7 +148,7 @@ class Hud {
             sheet = source;
         return *this;
     }
-    // Restrict later quads to a rectangle. The CPU trims rectangles and UVs.
+    // Restrict later quads to a rectangle. The CPU trims rectangles and UVs, the shader shaped quads.
     Hud& clip(glm::vec4 box) {
         if (!finite(box) || box.z < 0 || box.w < 0)
             throw std::invalid_argument("Invalid HUD clip");
@@ -189,6 +204,7 @@ class Hud {
     // Far beyond any screen or atlas, yet sums and clip results stay finite in float.
     // Clip bounds need no limit: results lie inside the already bounded quad.
     static constexpr float coordLimit = 1e8f;
+    static constexpr float turnLimit = 1e4f; // About 1,600 turns. Past that a float loses the angle.
 
     template <class V> static bool finite(const V& v) {
         for (int i = 0; i < V::length(); ++i)
@@ -205,14 +221,32 @@ class Hud {
                !glm::any(glm::greaterThan(c, glm::vec4(1)));
     }
 
-    void push(glm::vec4 r, glm::vec4 uv, glm::vec4 color, uint32_t mode, uint32_t source) {
+    void push(glm::vec4 r, glm::vec4 uv, glm::vec4 color, uint32_t mode, uint32_t source, HudStyle style = {}) {
         if (!bounded(r) || r.z < 0 || r.w < 0 || !bounded(uv) || !validColor(color))
             throw std::invalid_argument(
                 "HUD rectangles need bounded finite nonnegative sizes, bounded UVs and "
                 "colours in [0, 1]");
-        if (r.z == 0 || r.w == 0)
+        // Written so that NaN fails.
+        if (!(style.add >= 0 && style.add <= 1) || !(std::abs(style.turn) <= turnLimit) ||
+            !(style.sweep >= 0 && style.sweep <= 1) || !(style.corner >= 0 && style.corner <= coordLimit))
+            throw std::invalid_argument("HudStyle needs add and sweep in [0, 1], a finite turn in radians "
+                                        "and a corner of zero or more pixels");
+        if (r.z == 0 || r.w == 0 || style.sweep == 0)
             return;
-        if (clipped) {
+        glm::vec4 limits(-coordLimit, -coordLimit, coordLimit, coordLimit);
+        const bool shaped = style.turn != 0 || style.sweep < 1 || style.corner > 0;
+        if (shaped) {
+            // The whole shape goes to the shader, which knows where its middle and corners are.
+            mode |= HudQuad::shaped;
+            if (clipped) {
+                const glm::vec2 middle(r.x + r.z / 2, r.y + r.w / 2);
+                const float reach = .5f * std::hypot(r.z, r.w) + 1;
+                limits = {bounds.x, bounds.y, bounds.x + bounds.z, bounds.y + bounds.w};
+                if (!(limits.z > limits.x) || !(limits.w > limits.y) || middle.x + reach <= limits.x ||
+                    middle.x - reach >= limits.z || middle.y + reach <= limits.y || middle.y - reach >= limits.w)
+                    return;
+            }
+        } else if (clipped) {
             const float x0 = std::max(r.x, bounds.x), y0 = std::max(r.y, bounds.y);
             const float x1 = std::min(r.x + r.z, bounds.x + bounds.z);
             const float y1 = std::min(r.y + r.w, bounds.y + bounds.w);
@@ -227,7 +261,7 @@ class Hud {
         }
         if (items.size() >= capacity)
             throw std::length_error("HUD quad capacity exceeded");
-        items.push_back({r, uv, color, mode, source, 0, 0});
+        items.push_back({r, uv, color, mode, source, style.add, style.turn, limits, style.sweep, style.corner, 0, 0});
     }
 };
 

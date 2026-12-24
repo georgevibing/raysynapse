@@ -365,13 +365,15 @@ Guide: [Draw several cameras and a HUD](../display.md).
 
 **Clear hints in detail.** A matching hint lets Windows clear faster and avoids debug layer warning 820 for that clear. The first draw that sees an undrawn monitor clears that monitor to black, which may cause a one-time mismatch with a nonblack hint. To avoid that warning, draw monitors first with a matching `Lighting::clear`. The hint never changes a pixel. `Lighting::clear` still sets the colour. WebGPU and the HDR Pipeline validate the hint, then ignore it. Changing only the hint leaves the old targets unchanged, including their old hint. To apply a new one, call `setTargets({})` first, then draw every target again.
 
+**Shapes in the HUD.** A turned, swept or rounded quad keeps its whole box in the record. The shader finds the distance from each pixel to the edge and works out how much of the pixel is covered, so no extra samples or triangles are needed. Such a quad is drawn one pixel larger on every side to leave room for that edge. Colours leave the shader multiplied by their alpha, and `add` lowers only the alpha that hides what is behind. One blend state therefore draws both kinds, and a glow can share a draw with the icons around it. Quads without a style skip all of this and are trimmed on the CPU as before.
+
 **Loading screens on Windows.** The window is created with an opaque black clear hint: another colour clears more slowly and the debug layer reports warning 820, so draw a full-window HUD rectangle for a coloured screen. A loading screen restarts every target's history and needs the same photometric raster pipeline as render targets.
 
 **Measured cost of spotlight shadow pages.** Reserving a pool selects a larger surface shader for every view, even with no light chosen. [Night Shift's measured cost](../progress.md#cast-spotlight-shadows-in-every-view) added 1.0 ms with hard edges and 2.5 ms with soft edges on an RTX 4090.
 
 **Replacing a target set.** During replacement both sets may be alive. WebGPU can report a device error asynchronously. Leave headroom for the previous set and other GPU resources. Each set of targets may use up to 768 MiB, on top of the limits of 16 targets and 33,554,432 pixels.
 
-**Verification.** The [CPU checks](../../engine/device/hud-tests.cpp) cover layout, clipping, batching and validation. Compare a monitor in motion, a window resize and both backends on hardware before relying on a new setup.
+**Verification.** The [CPU checks](../../engine/device/hud-tests.cpp) cover layout, styles, clipping, batching and validation. [`kit-check --hud`](../../examples/kit-check/README.md#hud-shapes) compares both backends with a drawing on the CPU. Compare a monitor in motion, a window resize and both backends on hardware before relying on a new setup.
 
 **How views are submitted.** Windows records all views into one command list. WebGPU submits each view separately.
 

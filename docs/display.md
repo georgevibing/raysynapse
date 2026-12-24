@@ -4,7 +4,7 @@ Render several cameras into your own targets, show one on a monitor inside the s
 
 ## Use it
 
-Start with the [forward Device](../engine/device/README.md#integrate-a-player), or go to [several HDR views](#draw-several-hdr-views) for shadows, spot lights and history per camera. In [Night Shift](../examples/game/README.md) **V** toggles a split view, and its [draw function](../examples/game/game.hpp) drives either renderer. See also [cameras](cameras.md) and [frame statistics](frame-stats.md).
+Start with the [forward Device](../engine/device/README.md#integrate-a-player), or go to [several HDR views](#draw-several-hdr-views) for shadows, spot lights and history per camera. In [Night Shift](../examples/game/README.md) **V** toggles a split view, and its [draw function](../examples/game/game.hpp) drives either renderer.
 
 ### Compose a frame
 
@@ -56,7 +56,7 @@ Call `configure` once, and again only to change a size or material. Keep the `Hu
 - **Monitors.** Use a white, opaque, unlit material with zero alpha cutoff, as in `addScreenMaterial`, and white vertex colours and UVs from 0 to 1. The feed replaces only the albedo map. A monitor seen by its own camera shows its original texture.
 - **Monitor colour.** A monitor applies fog, exposure and the display transform again, so it usually looks darker than the same feed drawn with `hud.target`.
 - **Scaling.** Draw a small target into a larger rectangle to scale resolution. Crop with the third `target` argument, `{u, v, du, dv}`. `Device::resize` affects only the window.
-- **Clear hint.** With a custom `Lighting::clear`, put the same colour in `RenderTarget::clearHint`: `RenderTarget{960, 1080, UINT32_MAX, light.clear}`. Windows then clears faster and avoids debug warning 820. To change it, call `setTargets({})` and draw every target again.
+- **Clear hint.** With a custom `Lighting::clear`, put the same colour in `RenderTarget::clearHint`. [Windows then clears faster](engineering/how-it-works.md#second-views-hud-and-vsync).
 
 ### Present without vsync
 
@@ -69,6 +69,7 @@ On Windows set `Config::vsync = false` to present without waiting, with tearing 
 | `target(id, rect, uv, tint)` | A rendered target. Its alpha is ignored |
 | `rect(rect, color)` | A solid rectangle |
 | `sprite(texture, rect, uv, color)` | Part of a scene texture, by index into `scene.textures` |
+| The same three with a `HudStyle` last | [Turned, swept, rounded or adding light](#turn-sweep-and-light-up-the-hud) |
 | `text(texture, string, origin, size, color)` | One cell per byte from a 16 × 16 atlas |
 | `clip(rect)`, `unclip()` | Trim later calls to a rectangle on the CPU |
 | `clear()` | Remove all calls and the clip, keep the allocation |
@@ -79,9 +80,31 @@ On Windows set `Config::vsync = false` to present without waiting, with tearing 
 | UV | Normalised, 0 to 1 |
 | Colour | Straight alpha in display units from 0 to 1, as in an image editor. Blended after tone mapping, without jitter |
 | Sprite or font texture | `rgba8` or `srgb8` with straight alpha, added to the scene before creating the device. The engine ships no font |
+| Texture levels | A sprite drawn smaller than its picture reads the smaller levels in `Texture::levels`, so fine lines stay even. With one level they break up |
 | Text | The byte value picks the cell, row by row from the top left. `'\n'` starts a line and a space only advances. Leave a transparent margin in each cell |
 
 For real fonts and Unicode see [text](text.md). On Windows, `capture` after `present` on an offscreen device includes the HUD.
+
+### Turn, sweep and light up the HUD
+
+`rect`, `sprite` and `target` take a `HudStyle` as their last argument. Name only the fields you need.
+
+```cpp
+const float size = 64;
+hud.sprite(icon, {40, 40, size, size}, {0, 0, 1, 1}, glm::vec4(1), {.corner = 8});           // A rounded skill icon.
+hud.rect({40, 40, size, size}, {0, 0, 0, .7f}, {.sweep = left / cooldown, .corner = 8});     // What is left of its cooldown.
+hud.sprite(needle, {200, 30, 12, 120}, {0, 0, 1, 1}, glm::vec4(1), {.turn = angle});         // A gauge.
+hud.sprite(flash, {20, 20, 104, 104}, {0, 0, 1, 1}, {1, .6f, .2f, glow}, {.add = 1});        // Light when it is ready.
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `add` | 0 | 0 covers what is behind and 1 adds light to it. Between them a picture does both, like fire with smoke in it |
+| `turn` | 0 | Radians clockwise about the middle of the box |
+| `sweep` | 1 | The part of a full circle that shows, clockwise from the top of the box. 0 draws nothing. It turns with the box |
+| `corner` | 0 | Radius of the corners in pixels. Half the shorter side makes a circle or a pill |
+
+These boxes have smooth edges at any position and size. `clip` cuts them along its own upright rectangle. The starter's `host::Overlay` takes the same argument.
 
 ### HUD over the HDR pipeline
 
@@ -159,7 +182,7 @@ void drawViews(gpu::Pipeline& pipeline, const std::array<render::Perspective, 3>
 }
 ```
 
-Expect the torch cone in all three views, sun shadows under your casters and a map without perspective. The torch casts no shadow until you [reserve shadow pages](#cast-spotlight-shadows-in-every-view). [Night Shift](../examples/game/game.hpp) uses the same calls in `Game::draw`, `Game::lightRoom` and `Game::configureLighting`.
+Expect the torch cone in all three views, sun shadows under your casters and a map without perspective. The torch casts no shadow until you [reserve shadow pages](#cast-spotlight-shadows-in-every-view).
 
 Draw feeds first, as with the Device. Set `ViewInput::cut` for a jump in a camera. These restart temporal history:
 
@@ -206,7 +229,7 @@ A host that never calls these functions keeps the original path and never loads 
 - **Every view draws again.** Each `renderTo` repeats the directional light pass, the scene and the resolve. Shrink or refresh secondary views less often first. `Quality::sceneSamples` applies to the whole Pipeline. [FramePacer and scaledTarget](../engine/device/pacing.hpp) help choose a size.
 - **First use.** The first `setTargets` loads the HUD program and allocates the images, so call it while loading. The Windows [pipeline cache](pipeline-cache.md) can reuse compiled programs.
 - **Changing the set.** On Windows `setTargets` waits for the GPU when the set changes. Frames never read back or wait beyond the usual fences.
-- **HUD.** Consecutive calls with the same source share one draw. `displayStats()` reports the last presented frame.
+- **HUD.** Consecutive calls with the same source share one draw, with or without a style. A quad uploads 96 bytes a frame. `displayStats()` reports the last frame.
 - **Spotlight shadows.** A 512 px page is 1 MiB of depth. On Direct3D 12 each target keeps up to three page-table upload buffers of about 0.3 MB. A reserved pool selects a larger surface shader for every view, even with no light chosen, so leave `shadowPages` at zero when you do not need it. See [Night Shift's measured cost](progress.md#cast-spotlight-shadows-in-every-view).
 
 <a id="memory-and-speed"></a>
@@ -219,16 +242,16 @@ A host that never calls these functions keeps the original path and never loads 
 | [Reflections](reflections.md) reserved at 1920 × 1080 | About 26.4 MiB more per view, even at zero strength. Use fewer targets or reduce their dimensions |
 | Forward Device targets at their limit | About 256 MiB of colour and depth |
 
-Old and new sets coexist during a replacement. The scene, shadow map and window images are extra. [`pipeline.targetStorage(index)`](frame-stats.md#read-target-storage) reports the images in use. Measure your scene on both backends before choosing sizes.
+Old and new sets coexist during a replacement. The scene, shadow map and window images are extra. [`pipeline.targetStorage(index)`](frame-stats.md#read-target-storage) reports the images in use.
 
 ## Limits
 
-- **Size.** Up to 16 targets and 33,554,432 pixels in total. Up to 65,536 HUD quads, one per rectangle, sprite, target or visible character. The forward Device takes up to 64 `renderTo` calls per `present`, counting repeated draws into one target.
+- **Size.** Up to 16 targets and 33,554,432 pixels in total. Up to 65,536 HUD quads, one per rectangle, sprite, target or visible character.
+- **HUD pictures in one sheet.** The smaller levels mix neighbours. Leave 4 pixels between pictures that you draw at a quarter of their size.
+- **Added light on an HDR screen.** Windows adds it in linear light, so a glow over a bright scene looks a little different there.
 - **Forward Device targets** are 8-bit display colour without MSAA and need `Config::materialMaps = false`. `renderTo` takes only direct packets: leave `ViewInput::gpuDriven` false, even with `Config::gpuCulling` on.
 - **Pipeline targets** need photometric raster with fixed material maps and no compute bend. A parallel view rejects `Quality::reversedDepth`, an atmosphere and active ray tracing.
 - **Monitors.** A feed has one mip, so a distant screen can shimmer. Filtering and perspective also change its pixels.
-- **Undrawn monitors on Windows** are cleared to black once per target set, which can report warning 820 with `Config::debug`. Draw monitors first.
-- **Clear hints** are validated, then ignored, on WebGPU and by the HDR Pipeline.
 
 | | Direct3D 12 | WebGPU |
 |---|---|---|
@@ -246,7 +269,7 @@ Old and new sets coexist during a replacement. The scene, shadow map and window 
 | `setTargets` asks for photometric raster with fixed maps and no compute bend | Recreate the pipeline without ray tracing, `materialMaps` or `computeBend`, or draw one view with `draw` |
 | `renderTo` throws `std::invalid_argument` | Correct the target, size, camera, lighting or effects and repeat that view. Earlier views stay recorded. An unknown target or a packet prepared at another size is rejected before anything is recorded |
 | The forward Device's `renderTo` throws `std::logic_error` | More than 64 calls since the last `present`. Present first |
-| A `Hud` call throws | An invalid rectangle, UV or colour, a quad beyond the capacity or a `hud.target` ID of 16 or above. The failed call adds no quads |
+| A `Hud` call throws | An invalid rectangle, UV, colour or `HudStyle`, a quad beyond the capacity or a `hud.target` ID of 16 or above. The failed call adds no quads |
 | `present` rejects the HUD | It names a target missing from the current set, a target not drawn since the set changed, or a missing or unsupported texture. The views stay recorded. Correct the `Hud` or pass an empty one and call `present` again without repeating `renderTo` |
 | `setShadowPages` throws `std::logic_error` or asks you to present offscreen views | Choose shadowed lights before the first `renderTo` of a frame, or call `present` first |
 | `present` without a view asks for photometric raster | A frame with only the HUD needs the same pipeline as render targets. Otherwise draw a view with `setHud` |

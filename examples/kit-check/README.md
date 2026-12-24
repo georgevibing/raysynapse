@@ -340,6 +340,12 @@ The shots cover the sky, single lamps, lamps with and without a shadow page, 4×
 
 The picture is a formula of the direction, so each reading has a known value: ahead, across the seam, straight up and down, with 4× samples, with reversed depth, after a quarter turn and in a mirrored floor. A picture of one colour must match a clear colour of the same value at edges, through glass and with the fog programs. A checkered sky must stay sharp in a pan with history, at native size and from 67%. With the motion of the sky left out, those pans differ by 80 to 97 codes where 40 and 60 are allowed. A build with `-DKIT_CHECK_COST=ON` times it with `--sky-cost`.
 
+## HUD shapes
+
+`kit-check <new folder> --hud [--debug]` draws ten shots of [HUD quads](../../docs/display.md#turn-sweep-and-light-up-the-hud) from [hud-check.hpp](hud-check.hpp). `node examples/kit-check/check.mjs --hud <folder>` draws the same quads on the CPU from 256 samples a pixel and compares them in [hud.mjs](hud.mjs). In the browser use `--hud --web <player folder> <new folder>`.
+
+Quads without a style must match within one code. Turned, swept and rounded ones may miss an edge pixel by 16 codes, or 24 where a line is thinner than a pixel, and their total light by 0.5%. A quad with a clip must equal the open one inside it and leave nothing outside. The lines of a grid at a third of its size must each keep their light within 20%. The forward Device and the Pipeline must agree. Hard edges, a turn the wrong way, light that covers and a grid with one level must all fail. `--exposure` reads added light and a turned box in an HDR window.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

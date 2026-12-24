@@ -81,6 +81,12 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 - `unsigned material = UINT32_MAX`
 - `glm::vec4 clearHint{.025f, .035f, .05f, 1}` — Optimisation hint for D3D12, like Config::offscreenClear. The default equals Lighting{}.clear.
 
+### `engine::gpu::HudStyle` — How one HUD rectangle, sprite or target is laid over the picture.
+- `float add = 0` — 0 covers what is behind, 1 adds light to it. Between them, fire with smoke in it.
+- `float turn = 0` — Radians clockwise about the middle of the box.
+- `float sweep = 1` — Part of a full circle that shows, clockwise from the top of the box. For a cooldown.
+- `float corner = 0` — Radius of the corners in pixels. Half the shorter side makes a circle or a pill.
+
 ### `engine::gpu::DisplayStats`
 - `unsigned views = 0` — renderTo calls in the last presented frame
 - `size_t quads = 0`
@@ -88,9 +94,9 @@ Note: Low-level uniform packing (`Uniforms`, `HudQuad`) remains in `engine/devic
 
 ### `engine::gpu::Hud` — Draw order is call order. Later quads blend over earlier ones. clear() keeps the allocation, so a host can rebuild the same Hud every frame.
 - `static constexpr size_t capacity = 65536`
-- `Hud& target(unsigned id, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 tint = glm::vec4(1))`
-- `Hud& rect(glm::vec4 box, glm::vec4 color)`
-- `Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 color = glm::vec4(1))` — Index into scene.textures.
+- `Hud& target(unsigned id, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 tint = glm::vec4(1), HudStyle style = {})`
+- `Hud& rect(glm::vec4 box, glm::vec4 color, HudStyle style = {})`
+- `Hud& sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 color = glm::vec4(1), HudStyle style = {})` — Index into scene.textures.
 - `Hud& text(unsigned texture, std::string_view ascii, glm::vec2 origin, glm::vec2 cell, glm::vec4 color = glm::vec4(1))` — Each byte selects one cell of a 16 x 16 atlas, row-major from the top left. '\n' starts a new line at origin.x and a space only advances. cell is one glyph in pixels.
 - `Hud& glyphs(const std::shared_ptr<const render::GlyphSheet>& source, std::span<const render::GlyphQuad> quads, glm::vec2 origin, glm::vec4 color = glm::vec4(1))` — Text from engine::text, or any host cache that fills a GlyphSheet. The origin snaps to whole pixels so glyphs map one to one. The HUD keeps it alive.
 - `Hud& clip(glm::vec4 box)` — Restrict later quads to a rectangle.

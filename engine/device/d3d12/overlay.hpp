@@ -218,7 +218,7 @@ class HudPass {
         desc.RTVFormats[0] = format;
         auto& blend = desc.BlendState.RenderTarget[0];
         blend.BlendEnable = TRUE;
-        blend.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+        blend.SrcBlend = blend.SrcBlendAlpha = D3D12_BLEND_ONE; // The shader multiplies by alpha.
         blend.DestBlend = blend.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
         return desc;
     }

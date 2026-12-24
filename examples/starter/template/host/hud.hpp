@@ -63,12 +63,14 @@ class Overlay {
     struct ExtraRect {
         glm::vec4 box{};
         glm::vec4 colour{1};
+        engine::gpu::HudStyle style{};
     };
     struct ExtraSprite {
         unsigned texture = 0;
         glm::vec4 box{};
         glm::vec4 uv{0, 0, 1, 1};
         glm::vec4 colour{1};
+        engine::gpu::HudStyle style{};
     };
     engine::text::Fonts fonts;
     engine::text::Fonts::Id font;
@@ -91,10 +93,12 @@ class Overlay {
         extraText.push_back({std::u8string(words.begin(), words.end()), at, size, colour});
     }
     // Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
-    void rect(glm::vec4 box, glm::vec4 colour) { extraRects.push_back({box, colour}); }
+    // The style turns, sweeps, rounds or adds light. See docs/display.md in the renderer.
+    void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {}) { extraRects.push_back({box, colour, style}); }
     // Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
-    void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1)) {
-        extraSprites.push_back({texture, box, uv, colour});
+    void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1),
+                engine::gpu::HudStyle style = {}) {
+        extraSprites.push_back({texture, box, uv, colour, style});
     }
     // Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
     void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines,
@@ -104,9 +108,9 @@ class Overlay {
         using glm::vec2, glm::vec4;
         (void)fonts.beginFrame();
         for (const auto& r : extraRects)
-            target.rect(r.box, r.colour);
+            target.rect(r.box, r.colour, r.style);
         for (const auto& s : extraSprites)
-            target.sprite(s.texture, s.box, s.uv, s.colour);
+            target.sprite(s.texture, s.box, s.uv, s.colour, s.style);
         auto& report = detail::observedHud();
         if (report.active) {
             report.hostOverlay = true;

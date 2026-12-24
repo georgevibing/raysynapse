@@ -158,8 +158,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `static constexpr float problemY = errorY + 60.f` — ./dev reload problem line (560).
 - `explicit Overlay(const std::filesystem::path& content)`
 - `void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1))` — Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
-- `void rect(glm::vec4 box, glm::vec4 colour)` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
-- `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1))` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
+- `void rect(glm::vec4 box, glm::vec4 colour, engine::gpu::HudStyle style = {})` — Queue a screen-pixel filled rectangle {x, y, w, h} drawn behind text on the next draw/append.
+- `void sprite(unsigned texture, glm::vec4 box, glm::vec4 uv = {0, 0, 1, 1}, glm::vec4 colour = glm::vec4(1), engine::gpu::HudStyle style = {})` — Queue a screen-pixel sprite {x, y, w, h} from scene.textures[texture] on the next draw/append.
 - `void append(engine::gpu::Hud& target, unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Append the starter overlay and queued extras onto an existing Hud (e.g. after Hud::target for multi-view).
 - `const engine::gpu::Hud& draw(unsigned width, unsigned height, float time, std::span<const Words> lines, bool motionFilter, const engine::stage::UpdateReport& animation, std::string_view problem, std::string_view output = {})` — Clear the owned Hud, build the full starter overlay plus queued extras, and return it for Pipeline::setHud.
 
