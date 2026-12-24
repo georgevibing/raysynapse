@@ -2,6 +2,64 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Time bounce light again on a MacBook Air
+
+24 December 2026 · Roadmap row 1 · rendering P4.1 · Measurements only, no engine or preset change · Engine `bd2b9e1` · MacBook Air, Apple M5 with a 10-core GPU, 32 GB, macOS 26.6, mains power, 60 Hz · Chromium 161.0.8219.4 of Playwright 1.66.1, WebGPU over Metal
+
+**Outcome.** [Probes](indirect-light.md#light-a-level-with-probes) now hold 60 frames a second for ten minutes at **Medium and High**, in the starter and in District. [Traced contact](ambient-occlusion.md#contact-shadows-for-probes) holds it at **Medium only**. In [the last timing](#time-indirect-light-on-a-macbook-air) neither held it anywhere. One flaw should go before a default: with probes a narrow gap between two buildings in District turns black.
+
+| Late frames on the walk, ten minutes at 60 Hz, no GPU timers | Off | Probes | Probes and traced |
+|---|---:|---:|---:|
+| Starter, Medium | 0.00% | 0.00% | 0.00% |
+| District, Medium | 0.00% | 0.00% | 2.45% |
+| Starter, High | 0.00% | 0.00% | **35.5%** |
+| District, High | 0.00% | 0.73% | **54.6%**, three laps |
+
+The limit is 5% over the ten minutes. High holds without bounce light, so its misses belong to traced contact. District at High was already far over the limit in a short run and got no long one.
+
+| GPU ms on the walk, median (95th percentile) | Off | Probes | Probes and traced |
+|---|---:|---:|---:|
+| Starter, Medium, 2027 × 1023 | 5.7 (6.8) | 8.5 (11.2) | 12.1 (15.5) |
+| District, Medium | 5.6 (8.1) | 10.8 (15.8) | 16.8 (22.5) |
+| Starter, High, 2702 × 1364 | 10.7 (14.9) | 15.8 (20.0) | 22.3 (27.2) |
+| District, High | 10.3 (13.6) | 17.1 (24.6) | 26.9 (33.2) |
+
+**Method.** As in the last timing: the same walks, three runs of each setting taking turns in mirrored order, no display limit, a warm machine, numbers not scaled. A lap of the starter is 480 frames, so it ends where it began. The starter is the template with probes and traced contact added as the guides say. District was built with `-DDISTRICT_TRACED=ON`. The state output named the right technique in every run.
+
+**These GPU times overstate a game at 60 Hz.** Without a display limit the GPU never rests and each frame takes longer. District with traced contact at Medium took 16.8 ms that way and 12.3 (16.3) in one lap at 60 Hz with timers. So the late frames decide, not the GPU times.
+
+**Heat decides the close ones.** The starter at High with traced contact had 0.4% late frames in a short run on a cooler machine, 35.5% in the ten minutes and 19 to 23% a lap when repeated hot. District at Medium with traced contact had none for the first five laps, then 0.3 to 6.2% a lap without growing further. One lap of 42 was over 5%.
+
+**Cost of [the last change to probe light](#light-walls-and-ground-right-under-an-open-sky)**, `54f36b6` against `bd2b9e1`, District's walk at Medium, 1920 × 1080, 24 rounds of 75 frames in turns, ± two standard errors:
+
+| | Before | After | Difference |
+|---|---:|---:|---:|
+| Probes | 13.3 (15.8) | 13.0 (15.5) | −0.1 ± 0.3 ms |
+| Probes and traced | 17.2 (22.3) | 17.3 (22.5) | +0.3 ± 0.2 ms |
+
+Probes show no difference. The two halves for traced contact gave +0.5 and 0.0 ms, so read it as at most half a millisecond.
+
+**The picture on Metal.** `kit-check --indirect --web` ends without a `FAIL` or a validation error. The shares for light points match the RTX 4090: yard 0.39% and 0.63%, traced contact 0.61%. In both walks twelve moving frames were compared with the same pose held still for 90 frames, at Medium.
+
+- **A black gap in District**, with probes and with traced contact. The wall inside a narrow gap between two buildings falls from 89 codes to 8 or less, with a ragged edge, moving or still. With probes, High and `54f36b6` draw it too.
+- **A darker strip on a wall in District** while the player walks past a recess, 10 codes on average and 35 at worst. It is gone when the view rests.
+- **Light that fades late.** District's cloud takes the sun away in one frame. The bounce light needs about 20 frames to follow.
+- **The robot in the starter.** The shadow between its wheels gets 16 codes darker only after it stops, and faint blotches move over its underside.
+
+Blocks of 8 × 8 pixels flicker no more than without bounce light. No new specks and no light through a wall were found in these two scenes.
+
+| Medium, starter / District | Off | Probes | Probes and traced |
+|---|---|---|---|
+| Buffers | 48 / 516 MB | 135 / 642 MB | 160 / 669 MB |
+| First frame | 1.04 / 1.04 s | 1.24 / 1.17 s | 1.21 / 1.19 s |
+| Download, compressed | 1.52 / 1.55 MB | 2.16 / 1.55 MB | 2.79 / 1.55 MB |
+
+District's build carries all three. With traced contact its data file is 11.3 MB, over the 10 MiB that the site's test allows.
+
+**Limits.** One computer, the newest Air. Direct3D 12, Safari and Low were not run. The busiest views were timed but not counted for late frames: with 120 robots District takes 16.8 (24.0) ms at Medium with probes and 23.3 (29.8) with traced contact. With eight copies of the robot, traced contact takes 33.9 ms in the starter at Medium. The light room was not watched in motion. The pictures were judged from captured frames, not by a person at normal speed. A remote desktop program stayed open and used under 3% of a processor core.
+
+**Next check.** Look at the gap in District again once it is no longer black. Time traced contact at High again when it is cheaper.
+
 ## Let every shadow page choose its detail
 
 24 December 2026 · [Detail levels](lod.md) on a stage, on by default · D3D12 on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)
