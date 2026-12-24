@@ -783,7 +783,7 @@ class Pipeline final {
     static constexpr unsigned triangleBegin = diffuseBegin + (4u << 20);
     static constexpr unsigned fieldBegin = triangleBegin + (12u << 20);
     static constexpr unsigned fieldCount = 2048, fieldLevels = 4;
-    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 526 * 4;
+    static constexpr unsigned diffuseEnd = fieldBegin + fieldCount * fieldLevels * 527 * 4;
     struct Packet : render::FramePacket<1> {
         FieldFrame field{};
         detail::Mirror mirror;

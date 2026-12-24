@@ -184,13 +184,15 @@ void smoothPass(uint3 group:SV_DispatchThreadID) {
     int2 blocks=pointBlocks();
     Place place;
     if(any(id.xy>=blocks) || !placeAt(id,place)) return;
+    // Along a surface seen at a flat angle two blocks reach far, and would smear a contact shadow.
+    float block=4./occlusion.up.w*(parallelView()?1.:dot(place.p,occlusion.forward.xyz));
     float sum=0.,squares=0.,weights=0.,weights2=0.;
     [loop] for(int k=0;k<50;++k) {
         int2 d=int2((k>>1)%5,(k>>1)/5)-2;
         int3 other=int3(id.xy+d,k&1);
         Place near;
         if(any(other.xy<0) || any(other.xy>=blocks) || !placeAt(other,near)) continue;
-        float w=pointBeside(place,near,d),v=f16tof32(raw[pointIndex(other)]);
+        float w=pointBeside(place,near,d)*saturate(2.-distance(near.p,place.p)/(3.*block)),v=f16tof32(raw[pointIndex(other)]);
         sum+=w*v;
         squares+=w*v*v;
         weights+=w;

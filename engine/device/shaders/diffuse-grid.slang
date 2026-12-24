@@ -98,15 +98,16 @@ float3 emitterPoint(uint base,uint emitter,float3 p,float2 xi,out float3 d,out f
 // or a draw, so no surface pattern shows and a moving character reads the same smooth light.
 // A probe always looks in the same 256 directions, the texels of a 16x16 octahedral map. It
 // remembers the plane each ray met and the light that came back, so a still scene gives a still
-// picture and a thin wall stays a wall. It takes 526 words: its world cell, its age (bit 31 when
+// picture and a thin wall stays a wall. It takes 527 words: its world cell, its age (bit 31 when
 // inside a solid, bits 16 to 18 its steps), 16 halves of first-order spherical harmonics (light and
 // open sky), the 256 planes as a half distance and an octahedral normal, its step out of a nearby
-// surface, the 256 colours and the brightness and colour that come straight from emitters. Word 23 of the
-// header leads to 28 words: the centre and the inner spacing, then the distant sky's irradiance over
-// pi as a mean and three slopes, the sun, and the strengths that the traced occlusion pass needs. Word 31 counts the boxes behind it, fieldMovers.
+// surface, the 256 colours, the brightness and colour that come straight from emitters and the shape of
+// the light, fieldShape. Word 23 of the header leads to 28 words: the centre and the inner spacing,
+// then the distant sky's irradiance over pi as a mean and three slopes, the sun, and the strengths that
+// the traced occlusion pass needs. Word 31 counts the boxes behind it, fieldMovers.
 // Probes start at word 27.
 static const int3 fieldSize=int3(16,8,16);
-static const uint fieldProbes=2048u,fieldStride=526u,fieldLevels=4u;
+static const uint fieldProbes=2048u,fieldStride=527u,fieldLevels=4u;
 // Floors and walls often stand on whole metres. Keep the probes off them.
 static const float3 fieldShift=float3(.37,.31,.43);
 float fieldSpacing(uint base,uint level) { return asfloat(GRID[GRID[base+23u]+3u])*float(1u<<level); }
@@ -190,15 +191,7 @@ float3 fieldUnpack(uint w) {
     return float3(float(w&511u),float((w>>9u)&511u),float((w>>18u)&511u))*exp2(float(w>>27u)-24.);
 }
 float2 fieldHalf(uint word) { return float2(f16tof32(word&65535u),f16tof32(word>>16u)); }
-// Irradiance over pi from a mean and three slopes. A straight line through them would give a lamp
-// overhead three quarters of its light on the floor and a false quarter on the walls beside it.
-// This curve keeps the same mean and slope, and it is exact for even light.
-float4 fieldBend(float4 mean,float4 x,float4 y,float4 z,float3 n) {
-    float4 strength=min(sqrt(x*x+y*y+z*z)/max(mean,1.e-6),.98);
-    float4 q=.5+.5*clamp((x*n.x+y*n.y+z*n.z)/max(strength*mean,1.e-6),-1.,1.);
-    float4 power=1.+2.*strength,even=(1.-strength)/(1.+strength);
-    return mean*(even+(1.-even)*(power+1.)*pow(max(q,1.e-4),power));
-}
+#include "light-shape.slang"
 // Light arriving at a surface from others, as irradiance over pi, and the open share of the sky.
 // Traced occlusion takes the emitters' own light apart from the rest.
 #if defined(FIELD_ONLY) || defined(LIGHT_POINTS) || (defined(OCCLUSION) && !defined(DIFFUSE_CAPTURE))
@@ -226,6 +219,7 @@ struct FieldLight {
 // What the probes give a place as light from all sides, turned to a normal later. See points.slang.
 struct FieldPoint {
     float4 mean,x,y,z; // Light, and the open share of the sky in w.
+    float3 shape; // How narrow the light and the open sky are, and the emitters' share. See fieldShape.
 };
 // V points to the viewer. Clear: the metres toward it that hold nothing.
 FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
@@ -256,6 +250,9 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     float4 guess=0.;
 #ifdef LIGHT_POINTS
     float4 rows[4]={float4(0),float4(0),float4(0),float4(0)},guesses[4]={float4(0),float4(0),float4(0),float4(0)};
+    FieldMoments spread[2],spreadGuess[2];
+    [unroll] for(int b=0;b<2;++b) spread[b].squares=spread[b].mixed=spreadGuess[b].squares=spreadGuess[b].mixed=0.;
+    float lampsAll=0.,lampsGuess=0.;
 #endif
     [loop] for(uint level=0u;level<fieldLevels;++level) {
         float s=fieldSpacing(base,level);
@@ -276,6 +273,9 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
 #endif
 #ifdef LIGHT_POINTS
         float4 around[4]={float4(0),float4(0),float4(0),float4(0)};
+        FieldMoments spreadAround[2];
+        [unroll] for(int m=0;m<2;++m) spreadAround[m].squares=spreadAround[m].mixed=0.;
+        float lampsAround=0.;
 #endif
         // Beside a ball the lifted point can lie inside it, where few probes see it. Then look once more
         // from straight above the surface. Both looks share one mean, so neither leaves an edge.
@@ -294,7 +294,8 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                 float2 a=fieldHalf(GRID[slot+2u]),b=fieldHalf(GRID[slot+3u]),c=fieldHalf(GRID[slot+4u]);
                 float2 d=fieldHalf(GRID[slot+5u]),e=fieldHalf(GRID[slot+6u]),g=fieldHalf(GRID[slot+7u]);
                 float2 h=fieldHalf(GRID[slot+8u]),j=fieldHalf(GRID[slot+9u]);
-                float4 arriving=fieldBend(float4(a,b.x,h.x),float4(b.y,c,h.y),float4(d,e.x,j.x),float4(e.y,g,j.y),n);
+                float4 shape=fieldShape(GRID[slot+526u]);
+                float4 arriving=fieldBend(float4(a,b.x,h.x),float4(b.y,c,h.y),float4(d,e.x,j.x),float4(e.y,g,j.y),shape.xxxz,shape.w,n);
                 sum+=w*arriving.rgb;
                 open+=w*arriving.a;
 #ifdef LIGHT_POINTS
@@ -302,6 +303,12 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                 around[1]+=w*float4(b.y,c,h.y);
                 around[2]+=w*float4(d,e.x,j.x);
                 around[3]+=w*float4(e.y,g,j.y);
+                // Probes lean different ways, so their shapes add up as moments and not as numbers.
+                float bright=dot(float3(a,b.x),fieldGrey);
+                float3 lean=float3(dot(float3(b.y,c),fieldGrey),dot(float3(d,e.x),fieldGrey),dot(float3(e.y,g),fieldGrey)),gap=float3(h.y,j);
+                spreadAround[0].add(lean/max(length(lean),1.e-9),w*bright*shape.x);
+                spreadAround[1].add(gap/max(length(gap),1.e-9),w*h.x*shape.z);
+                lampsAround+=w*bright*shape.w;
 #endif
 #ifdef FIELD_SPLIT
                 if(fieldSplits) {
@@ -311,7 +318,7 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
                 float4 other=float4(dot(float3(a,b.x),grey),dot(float3(b.y,c),grey),dot(float3(d,e.x),grey),dot(float3(e.y,g),grey))-
                              float4(fieldHalf(GRID[slot+523u]),fieldHalf(GRID[slot+524u]));
                 other.x=max(other.x,0.);
-                rest+=w*fieldBend(other.xxxx,other.yyyy,other.zzzz,other.wwww,n).x;
+                rest+=w*fieldBend(other.xxxx,other.yyyy,other.zzzz,other.wwww,shape.yyyy,0.,n).x;
 #ifdef FIELD_ONLY
                 farAround+=w*other;
                 openAround+=w*float4(h,j);
@@ -342,6 +349,15 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
             rows[r]+=around[r]*(share/max(weights,1.e-9));
             guesses[r]+=around[r]*fade;
         }
+        float part=share/max(weights,1.e-9);
+        [unroll] for(int m=0;m<2;++m) {
+            spread[m].squares+=spreadAround[m].squares*part;
+            spread[m].mixed+=spreadAround[m].mixed*part;
+            spreadGuess[m].squares+=spreadAround[m].squares*fade;
+            spreadGuess[m].mixed+=spreadAround[m].mixed*fade;
+        }
+        lampsAll+=lampsAround*part;
+        lampsGuess+=lampsAround*fade;
 #endif
         hidden+=weights*fade;
         left-=share;
@@ -368,9 +384,17 @@ FieldLight fieldLight(uint base,float3 p,float3 n,float3 v
     float shared=left*smoothstep(1.e-6,1.e-4,hidden)/max(hidden,1.e-9);
     [unroll] for(int i=0;i<4;++i) rows[i]+=shared*guesses[i];
     rows[0].w+=outside;
+    [unroll] for(int m=0;m<2;++m) {
+        spread[m].squares+=shared*spreadGuess[m].squares;
+        spread[m].mixed+=shared*spreadGuess[m].mixed;
+    }
+    float bright=dot(rows[0].rgb,fieldGrey);
+    point.shape.x=spread[0].narrow(bright,float3(dot(rows[1].rgb,fieldGrey),dot(rows[2].rgb,fieldGrey),dot(rows[3].rgb,fieldGrey)));
+    point.shape.y=spread[1].narrow(rows[0].w,float3(rows[1].w,rows[2].w,rows[3].w));
+    point.shape.z=saturate((lampsAll+shared*lampsGuess)/max(bright,1.e-9));
     // Every probe bends its own light. The blend bends a little less, so scale it until it gives the
     // surface itself exactly the light above.
-    float4 own=fieldBend(rows[0],rows[1],rows[2],rows[3],n),exact=float4(light.bounce,light.sky);
+    float4 own=fieldBend(rows[0],rows[1],rows[2],rows[3],point.shape.xxxy,point.shape.z,n),exact=float4(light.bounce,light.sky);
     float4 scale=select(own>1.e-6,min(exact/max(own,1.e-6),4.),1.);
     point.mean=rows[0]*scale;
     point.x=rows[1]*scale;
@@ -411,6 +435,7 @@ FieldLight fieldPoints(uint base,PointView view,float3 n) {
     uint info=GRID[base+23u],start=GRID[info+28u];
     int2 blocks=int2(int(GRID[info+29u]),int(GRID[info+30u]));
     float4 mean=0.,x=0.,y=0.,z=0.;
+    float3 shape=0.;
     float weights=0.;
 #ifdef FIELD_SPLIT
     float rest=0.,least=1.,most=0.;
@@ -425,6 +450,8 @@ FieldLight fieldPoints(uint base,PointView view,float3 n) {
         x+=w*float4(fieldHalf(GRID[at+4u]),fieldHalf(GRID[at+5u]));
         y+=w*float4(fieldHalf(GRID[at+6u]),fieldHalf(GRID[at+7u]));
         z+=w*float4(fieldHalf(GRID[at+8u]),fieldHalf(GRID[at+9u]));
+        uint form=GRID[at+12u];
+        shape+=w*float3(uint3(form,form>>11u,form>>22u)&uint3(2047u,2047u,1023u));
 #ifdef FIELD_SPLIT
         rest+=w*f16tof32(GRID[at+10u]&0xffffu);
         uint hue=GRID[at+11u];
@@ -435,7 +462,8 @@ FieldLight fieldPoints(uint base,PointView view,float3 n) {
         weights+=w;
     }
     float scale=1./max(weights,1.e-30);
-    float4 arriving=fieldBend(mean*scale,x*scale,y*scale,z*scale,n);
+    shape=shape*scale*float3(1.5/2047.,1.5/2047.,1./1023.)-float3(.5,.5,0.);
+    float4 arriving=fieldBend(mean*scale,x*scale,y*scale,z*scale,shape.xxxy,shape.z,n);
     FieldLight light;
     light.bounce=arriving.rgb;
     light.sky=saturate(arriving.a);

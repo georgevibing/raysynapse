@@ -1,12 +1,13 @@
 // Light points: smooth light terms of a view at one place in each block of 4x4 pixels, and at a second
 // one where the block holds another surface. light-points.slang writes them into the light buffer
 // and the camera pass mixes the points around a pixel. See light-points.hpp and docs/indirect-light.md.
-// A point is twelve words: 0 its key (the inverse axial depth, or the axial depth of a parallel view,
+// A point is thirteen words: 0 its key (the inverse axial depth, or the axial depth of a parallel view,
 // 0 for none), 1 its normal, place in the block and unsmoothed openness, 2 to 9 light as in a probe,
 // 10 the share of that light that does not come straight from emitters and the openness, both as
 // halves, 11 the hue of the emitters and the share of their light that bodies leave, a byte each and
-// as square roots, which keep dark values fine.
-static const uint pointStride=12u;
+// as square roots, which keep dark values fine, 12 the shape of the light, fieldShape: how narrow it
+// and the open sky are in 11 bits each and the emitters' share in 10.
+static const uint pointStride=13u;
 static const float pointReach=.03; // Metres off a point's plane that make another surface.
 
 uint encodeNormal(float3 n) {

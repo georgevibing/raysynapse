@@ -25,10 +25,10 @@ float3 faceAt(int2 px,float3 p) {
     n=size>1e-20?n/size:v;
     return dot(n,v)<0.?-n:n;
 }
-void place(int3 id,int k,float z,float3 p) {
+void place(int3 id,int k,float z,float3 n) {
     uint at=pointWord(id);
     pointData[at]=asuint(depthKey(z));
-    pointData[at+1u]=encodeNormal(faceAt(4*id.xy+int2(k&3,k>>2),p))|(uint(k)<<16u)|0xfff00000u;
+    pointData[at+1u]=encodeNormal(n)|(uint(k)<<16u)|0xfff00000u;
     pointData[at+10u]=f32tof16(1.)<<16u;
 }
 [shader("compute")][numthreads(8,8,1)]
@@ -52,10 +52,13 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
     if(chosen<0) return;
     int2 px=corner+int2(chosen&3,chosen>>2);
     float3 p=positionAt(float2(px)+.5,depths[chosen]),n=faceAt(px,p);
-    place(id,chosen,depths[chosen],p);
+    place(id,chosen,depths[chosen],n);
     // The first pixel off that plane stands for the other surface. Without one, a plane seen at a
-    // flat angle gets its second point where the block reaches farthest along it.
+    // flat angle gets its second point where the block reaches farthest along it. Light of probes changes
+    // much from one end to the other, so there the first point moves to the near end. A search for shade
+    // alone keeps its middle place, which is calmer in motion.
     int other=-1;
+    bool apart=false;
     float reach=.0025*dot(p,p);
     [loop] for(int j=0;j<16;++j) {
         int k=outward[j];
@@ -66,9 +69,32 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
             other=k;
             reach=dot(to,to);
         }
+        apart=off;
         if(off) break;
     }
-    if(other>=0) place(behind,other,depths[other],positionAt(float2(corner+int2(other&3,other>>2))+.5,depths[other]));
+    if(other<0) return;
+    bool ends=!apart && occlusion.depth.w>0.;
+    if(ends) {
+        int first=chosen;
+        float nearest=dot(p,p),farthest=nearest;
+        other=chosen;
+        [loop] for(int j=0;j<16;++j) {
+            int k=outward[j];
+            if(isSky(depths[k])) continue;
+            float3 to=positionAt(float2(corner+int2(k&3,k>>2))+.5,depths[k]);
+            float away=dot(to,to);
+            if(away<nearest) { nearest=away; first=k; }
+            if(away>farthest) { farthest=away; other=k; }
+        }
+        px=corner+int2(first&3,first>>2);
+        float3 start=faceAt(px,positionAt(float2(px)+.5,depths[first]));
+        // At the rim of a surface the depth around a pixel tells no normal. Then its plane does.
+        place(id,first,depths[first],dot(start,n)<.9?n:start);
+    }
+    int2 to=corner+int2(other&3,other>>2);
+    float3 facing=faceAt(to,positionAt(float2(to)+.5,depths[other]));
+    if(ends && dot(facing,n)<.9) facing=n;
+    place(behind,other,depths[other],facing);
 }
 #endif
 
@@ -97,6 +123,8 @@ void pointPass(uint3 group:SV_DispatchThreadID) {
         pointData[at+2u+2u*i]=h.x|(h.y<<16u);
         pointData[at+3u+2u*i]=h.z|(h.w<<16u);
     }
+    uint3 form=uint3(saturate(float3((point.shape.xy+.5)/1.5,point.shape.z))*float3(2047.,2047.,1023.)+.5);
+    pointData[at+12u]=form.x|(form.y<<11u)|(form.z<<22u);
     float rest=light.rest/max(dot(light.bounce,float3(.2126,.7152,.0722)),1.e-9);
     pointData[at+10u]=f32tof16(clamp(rest,0.,65000.))|(f32tof16(1.)<<16u);
     float panels=1.;
