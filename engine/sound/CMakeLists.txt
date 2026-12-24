@@ -18,7 +18,7 @@ add_library(engine::sound ALIAS engine-sound)
 target_link_libraries(engine-sound PUBLIC engine::render)
 target_compile_options(engine-sound PRIVATE ${warnings} ${rounding})
 if(WIN32)
-    target_link_libraries(engine-sound PUBLIC ole32 avrt) # Both are part of Windows.
+    target_link_libraries(engine-sound PUBLIC ole32) # Part of Windows.
 elseif(EMSCRIPTEN)
     # The mixer and the decoders again, as a module of their own for the audio thread of the browser. It is
     # built into the library, so a page has no other file to serve. Games link neither copy twice: the first

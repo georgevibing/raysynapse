@@ -13,7 +13,6 @@
 #include <windows.h>
 
 #include <audioclient.h>
-#include <avrt.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <propidl.h>
@@ -184,12 +183,41 @@ void withoutDevice(Feed& feed, HANDLE changed) {
             feed.pull(out.data(), 512);
     }
 }
+// Asks Windows to run this thread before others, as it does for every player of sound. Without avrt.dll the
+// thread asks for its own priority, so a game does not need the file to start.
+class Priority {
+    HMODULE library = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HANDLE task = nullptr;
+
+    template <class F>
+    F find(const char* name) const {
+        return reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(library, name)));
+    }
+
+  public:
+    Priority() {
+        DWORD index = 0;
+        if (library)
+            if (const auto set = find<HANDLE(WINAPI*)(LPCWSTR, LPDWORD)>("AvSetMmThreadCharacteristicsW"))
+                task = set(L"Pro Audio", &index);
+        if (!task)
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    }
+    Priority(const Priority&) = delete;
+    Priority& operator=(const Priority&) = delete;
+    ~Priority() {
+        if (task)
+            if (const auto revert = find<BOOL(WINAPI*)(HANDLE)>("AvRevertMmThreadCharacteristics"))
+                revert(task);
+        if (library)
+            FreeLibrary(library);
+    }
+};
 } // namespace
 
 void play(Feed& feed) {
+    const Priority first;
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-    DWORD task = 0;
-    const HANDLE fast = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
     const HANDLE due = CreateEventW(nullptr, FALSE, FALSE, nullptr), changed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     feed.signal = changed;
     {
@@ -209,8 +237,6 @@ void play(Feed& feed) {
             devices->UnregisterEndpointNotificationCallback(&watcher);
     }
     CloseHandle(due); // `changed` stays until the Mixer is gone, because wake() may still use it.
-    if (fast)
-        AvRevertMmThreadCharacteristics(fast);
     if (com)
         CoUninitialize();
 }
