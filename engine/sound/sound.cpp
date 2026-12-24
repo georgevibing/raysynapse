@@ -32,7 +32,7 @@ bool readable(const std::string& extension) {
     return extension == ".wav" || extension == ".ogg" || extension == ".mp3";
 }
 // Letters to change to turn one name into the other, for "Did you mean".
-std::size_t distance(std::string_view a, std::string_view b) {
+std::size_t edits(std::string_view a, std::string_view b) {
     std::vector<std::size_t> row(b.size() + 1);
     for (std::size_t j = 0; j <= b.size(); ++j)
         row[j] = j;
@@ -292,7 +292,7 @@ struct Mixer::Impl {
             std::string_view closest;
             std::size_t best = name.size() / 2 + 1;
             const auto consider = [&](const std::string& other) {
-                if (const auto d = distance(name, other); d < best || (d == best && !closest.empty() && other < closest))
+                if (const auto d = edits(name, other); d < best || (d == best && !closest.empty() && other < closest))
                     best = d, closest = other;
             };
             for (const auto& [other, path] : listed)

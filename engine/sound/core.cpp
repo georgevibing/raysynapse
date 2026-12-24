@@ -125,7 +125,7 @@ void Core::take(std::span<const std::uint32_t> words) {
 
 void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     const auto read = [&]<class T>(T value) {
-        std::memcpy(&value, words, std::min(sizeof(T), std::size_t(count) * 4));
+        std::memcpy(static_cast<void*>(&value), words, std::min(sizeof(T), std::size_t(count) * 4));
         return value;
     };
     switch (op) {

@@ -102,8 +102,9 @@ template <class T, std::uint32_t N>
 class Ring {
     static_assert(std::has_single_bit(N));
     std::vector<T> items = std::vector<T>(N);
-    alignas(64) std::atomic<std::uint32_t> head{0}; // Next to read.
-    alignas(64) std::atomic<std::uint32_t> tail{0}; // Next to write.
+    std::atomic<std::uint32_t> head{0}; // Next to read.
+    [[maybe_unused]] char apart[60]{};  // Each thread writes a cache line of its own.
+    std::atomic<std::uint32_t> tail{0}; // Next to write.
 
   public:
     [[nodiscard]] std::uint32_t room() const {
