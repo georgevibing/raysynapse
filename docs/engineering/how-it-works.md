@@ -1613,6 +1613,16 @@ Guide: [Mix music, speech and effects](../sound-mix.md).
 
 **Loudness.** The [meter](../../engine/sound/core.hpp) follows ITU-R BS.1770-5 and is checked with the first six signals of EBU Tech 3341. It keeps a table of 1,000 loudness steps in place of the whole history, so it never grows. The same measure is taken of each file when it is read. `level` uses it, and turns a file up only until its peak reaches the ceiling of the limiter.
 
+## Many sounds
+
+Guide: [Play many sounds at once](../sound-voices.md).
+
+**Who is mixed.** In every block of 2.7 ms the core works out the volume of each voice with everything that affects it. Voices with peaks under -60 dBFS drop out. The rest are ranked by priority, then by volume times the loudness of the file, and the first 64 are mixed. One that is heard already counts half as much again, so two that are equally loud do not take turns.
+
+**Going on in silence.** A silent voice only moves its position, with the same whole numbers as the reader uses. So it comes back at the very sample where it would be. It reads no memory of the file. It takes about 36 cycles for a block and fades for 5 ms each way.
+
+**Limits.** `play` checks them in the game's thread, before anything is sent. It estimates loudness from the volume, the groups, the distance and the file. A copy that makes room fades for 8 ms. The core keeps 32 more places than the game may use, for voices that fade out.
+
 ## Sounds in space
 
 Guide: [Place sounds in the world](../sound-space.md).

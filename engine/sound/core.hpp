@@ -24,7 +24,7 @@ inline constexpr float WIDE = 14.5507468f;         // Octaves above 1 Hz: 24 kHz
 inline constexpr unsigned speakerCount(unsigned channels) { return channels >= 8 ? 8 : channels >= 6 ? 6 : 2; }
 
 struct Limits {
-    std::uint32_t voices = 256; // Sounds that can play at once.
+    std::uint32_t voices = 544; // Sounds that can play at once.
     std::uint32_t sounds = 1024;
     std::uint32_t groups = 32;
     bool operator==(const Limits&) const = default;
@@ -54,6 +54,7 @@ struct Start {
     float volume = 1, pitch = 1, pan = 0;
     float fade = 0, delay = 0, from = 0; // Seconds.
     float treble = WIDE; // Octaves above 1 Hz. Higher tones are cut.
+    std::uint32_t priority = 1; // 0 to 3. A higher one is mixed first, however quiet it is.
 };
 struct Stop {
     std::uint32_t voice = 0, version = 0;
@@ -99,6 +100,7 @@ struct Measure { // Forget the loudness so far.
 
 struct Ears {
     std::uint32_t headphones = 0; // Not zero: a placed voice reaches both ears as it would in the world.
+    std::uint32_t most = 64;      // Voices that are mixed at once. The others go on without a sound.
 };
 struct Place { // Where a voice comes from, as the listener hears it.
     std::uint32_t voice = 0, version = 0;
@@ -243,7 +245,7 @@ class Core {
         const std::int16_t* data = nullptr;
         std::uint32_t version = 0, frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
         std::uint32_t users = 0;
-        float loudness = -70, peak = 0;
+        float loudness = -70, peak = 0, weight = 0; // weight: how loud it is as a factor.
         bool leaving = false;
     };
     // How loud a channel of a file is in each speaker. For headphones the 16 are filters, eight for each ear,
@@ -262,10 +264,17 @@ class Core {
         std::array<float, 9> spot{}, spotTo{}; // Of Place: way, volume, treble and pitch.
         std::uint32_t spotLeft = 0;            // Samples until it is there.
         std::array<Aim, 2> aims;               // Of each channel, at the end of the last block.
+        // Worked out for the block that comes next.
+        unsigned from = 0;             // Samples to wait.
+        float next = 0, before = 0;    // Volume of all kinds at its end and at its start.
+        float rateNext = 1, octaves = WIDE;
+        Ramp real{1, 1};               // Falls to zero when the voice goes on without a sound.
+        std::uint32_t priority = 1;
         std::array<std::array<float, PAST>, 2> past{};
         std::array<std::array<float, 2>, 2> cut{}; // What the treble filter of each channel remembers.
         float rate = 1;                            // Pitch at the end of the last block.
-        bool active = false, loop = false, held = false, leaving = false, fresh = true, looped = false, attached = false;
+        bool active = false, loop = false, held = false, leaving = false, starting = true, looped = false, attached = false;
+        bool fresh = true, ready = false, chosen = false; // fresh: it was not mixed in the last block.
         bool placed = false, around = false, cutting = false, drained = false; // around: the aims are of headphones.
     };
     struct Bus {
@@ -292,7 +301,10 @@ class Core {
     void finish(Voice& voice, std::uint32_t index, What what);
     void drop(std::uint32_t sound);
     void read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate);
-    bool mixVoice(Voice& voice, std::uint32_t index);
+    bool prepare(Voice& voice, std::uint32_t index); // False: there is nothing to hear of it in this block.
+    void choose(); // Prepares all voices and finds the ones to mix.
+    void mixVoice(Voice& voice, std::uint32_t index);
+    void skip(Voice& voice, std::uint32_t index); // Goes on without a sound.
     [[nodiscard]] Aim aim(const Voice& voice, unsigned channels, unsigned channel, float level) const;
     void soften(Voice& voice, unsigned channels, float treble);
     void paint(unsigned channel, const Aim& from, const Aim& to, bool around);
@@ -301,6 +313,12 @@ class Core {
 
     Limits limits_;
     std::vector<Voice> voices;
+    struct Rank {
+        float value = 0;
+        std::uint32_t voice = 0;
+    };
+    std::vector<Rank> ranks; // Voices that can be heard now.
+    std::uint32_t ranked = 0, most = 64;
     std::vector<Samples> sounds;
     std::vector<Bus> buses;
     std::array<Ducker, DUCKS> ducks{};

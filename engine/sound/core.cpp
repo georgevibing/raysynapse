@@ -19,6 +19,7 @@ constexpr std::uint32_t PATIENCE = RATE;     // Without a beat for this long the
 constexpr std::uint32_t LATE = RATE / 2;     // A short sound that loads longer than this is not played.
 constexpr std::uint32_t TAIL = 96;           // The end of a file that does not end in silence is rounded off.
 constexpr float SETTLE = .005f, BREATH = .04f;
+constexpr float QUIET = .001f; // Nobody hears a peak of -60 dBFS.
 constexpr float OPEN = 20000; // From here on the treble filter does nothing.
 constexpr unsigned AHEAD = 4; // Samples the delay to an ear looks ahead.
 static_assert(ears::TAPS == 64 && ears::FILTERS == 8 && BLOCK >= 64);
@@ -194,7 +195,7 @@ float Core::Ramp::step() {
 Core::Core(const Limits& limits)
     : limits_(limits), voices(limits.voices), sounds(limits.sounds), buses(std::max(limits.groups, 1u)),
       kernels(CUTS.size() * PHASES * TAPS * 2), pending(limits.voices + limits.sounds), head(2 * ears::FILTERS) {
-    shares.resize(MIXES * buses.size());
+    shares.resize(MIXES * buses.size()), ranks.resize(voices.size());
     for (auto& b : blends)
         b = {0, 0};
     limiter.reset();
@@ -276,7 +277,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         s.version = a.version, s.frames = a.frames, s.channels = std::clamp(a.channels, 1u, 2u);
         s.loopEnd = a.loopEnd > 0 && a.loopEnd <= a.frames ? a.loopEnd : a.frames;
         s.loopStart = a.loopStart < s.loopEnd ? a.loopStart : 0;
-        s.users = 0, s.leaving = false, s.loudness = a.loudness, s.peak = a.peak;
+        s.users = 0, s.leaving = false, s.loudness = a.loudness, s.peak = a.peak, s.weight = std::pow(10.f, std::max(a.loudness, -60.f) / 20);
         break;
     }
     case Op::drop: {
@@ -301,7 +302,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         v.volume.set(s.volume, 0), v.volume.step();
         v.pitch.set(s.pitch, 0), v.rate = v.pitch.step();
         v.pan = s.pan;
-        v.treble = {s.treble, s.treble};
+        v.treble = {s.treble, s.treble}, v.priority = std::min(s.priority, 3u);
         v.delay = std::uint32_t(double(s.delay) * RATE + .5);
         v.at = std::uint64_t(double(s.from) * RATE + .5) << 32;
         if (s.fade > 0)
@@ -394,7 +395,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         meter.reset();
         break;
     case Op::ears:
-        headphones = read(Ears{}).headphones != 0;
+        headphones = read(Ears{}).headphones != 0, most = read(Ears{}).most;
         break;
     case Op::place: {
         const auto p = read(Place{});
@@ -518,7 +519,8 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     }
 }
 
-bool Core::mixVoice(Voice& v, std::uint32_t index) {
+// Moves everything about a voice to the end of the next block, except its position in the file.
+bool Core::prepare(Voice& v, std::uint32_t index) {
     auto& samples = sounds[v.sound];
     if (!v.attached) {
         if (samples.version != v.soundVersion || !samples.data || samples.leaving) {
@@ -550,7 +552,7 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
             v.looped = true;
         }
     }
-    auto& bus = buses[v.group];
+    const auto& bus = buses[v.group];
     const bool hold = v.held || bus.still;
     if (hold != (v.gate.target == 0))
         v.gate.set(hold ? 0.f : 1.f, SETTLE);
@@ -559,7 +561,7 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
             finish(v, index, What::stopped);
         return false;
     }
-    unsigned from = 0;
+    v.from = 0;
     if (v.delay) {
         if (v.leaving) {
             finish(v, index, What::stopped);
@@ -569,17 +571,11 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
             v.delay -= BLOCK;
             return false;
         }
-        from = std::exchange(v.delay, 0u);
+        v.from = std::exchange(v.delay, 0u);
     }
-    const unsigned channels = samples.channels;
-    const bool around = headphones && v.placed;
-    if (v.fresh) {
-        v.around = around;
-        const float level = v.trim * v.volume.value * power(v.fade.value) * v.gate.value * bus.total * (v.placed ? v.spot[6] : 1);
-        for (unsigned c = 0; c < channels; ++c)
-            v.aims[c] = aim(v, channels, c, level);
-    }
-    v.fresh = false;
+    const auto level = [&] { return v.trim * v.volume.value * power(v.fade.value) * v.gate.value * bus.total * (v.placed ? v.spot[6] : 1); };
+    if (v.starting)
+        v.before = level(), v.starting = false;
     if (v.spotLeft > BLOCK) {
         const float part = float(BLOCK) / float(v.spotLeft);
         for (std::size_t i = 0; i < v.spot.size(); ++i)
@@ -587,12 +583,78 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
         v.spotLeft -= BLOCK;
     } else if (v.spotLeft)
         v.spot = v.spotTo, v.spotLeft = 0;
-    const float rate = v.pitch.step() * (v.placed ? v.spot[8] : 1);
-    read(v, samples, from, BLOCK - from, rate);
-    v.rate = rate;
-    if (const float most = std::min(v.treble.step(), bus.cut); v.placed || v.cutting || most < WIDE)
-        soften(v, channels, std::min(most < WIDE ? std::exp2(most) : 24000.f, v.placed ? v.spot[7] : 24000.f));
-    const float level = v.trim * v.volume.step() * power(v.fade.step()) * v.gate.step() * bus.total * (v.placed ? v.spot[6] : 1);
+    v.rateNext = v.pitch.step() * (v.placed ? v.spot[8] : 1);
+    v.octaves = std::min(v.treble.step(), bus.cut);
+    v.volume.step(), v.fade.step(), v.gate.step();
+    v.next = level();
+    return true;
+}
+
+// The most important voices are mixed, and of those that are as important the loudest.
+void Core::choose() {
+    ranked = 0;
+    for (std::uint32_t i = 0; i < voices.size(); ++i) {
+        auto& v = voices[i];
+        v.chosen = false;
+        if (!v.active)
+            continue;
+        ++seen.playing;
+        if (v.ready = prepare(v, i); !v.ready)
+            continue;
+        // One that is heard now stays unless another is clearly louder, so that two do not take turns.
+        const auto& samples = sounds[v.sound];
+        const bool now = v.real.target == 1;
+        const float level = std::max(v.before, v.next);
+        if (level * samples.peak >= (now ? QUIET : QUIET * 1.4f))
+            ranks[ranked++] = {float(v.priority) * 1000 + std::min(level * samples.weight * (now ? 1.5f : 1.f), 999.f), i};
+    }
+    const auto count = std::min(ranked, most);
+    if (count < ranked)
+        std::nth_element(ranks.begin(), ranks.begin() + count, ranks.begin() + ranked,
+                         [](const Rank& a, const Rank& b) { return a.value != b.value ? a.value > b.value : a.voice < b.voice; });
+    for (std::uint32_t i = 0; i < count; ++i)
+        voices[ranks[i].voice].chosen = true;
+}
+
+// As read() moves, to the last bit, so a sound comes back exactly where it would be.
+void Core::skip(Voice& v, std::uint32_t index) {
+    constexpr std::uint64_t one = 1ull << 32;
+    const auto& samples = sounds[v.sound];
+    const std::uint64_t count = BLOCK - v.from;
+    if (v.rate == 1 && v.rateNext == 1 && !(v.at & (one - 1)))
+        v.at += count << 32;
+    else {
+        const auto turn = std::int64_t((double(v.rateNext) - double(v.rate)) * double(one) / double(count));
+        v.at += count * std::uint64_t(double(v.rate) * double(one)) + std::uint64_t(turn) * (count * (count + 1) / 2);
+    }
+    if (const std::uint64_t end = samples.loopEnd; v.loop && (v.at >> 32) >= end) {
+        v.at = (samples.loopStart + ((v.at >> 32) - end) % (samples.loopEnd - samples.loopStart)) << 32 | (v.at & (one - 1));
+        v.looped = true;
+    }
+    v.rate = v.rateNext, v.before = v.next;
+    if (v.leaving && v.fade.value == 0)
+        finish(v, index, What::stopped);
+    else if (!v.loop && (v.at >> 32) >= samples.frames)
+        finish(v, index, What::finished);
+}
+
+void Core::mixVoice(Voice& v, std::uint32_t index) {
+    const auto& samples = sounds[v.sound];
+    auto& bus = buses[v.group];
+    const unsigned channels = samples.channels;
+    const bool around = headphones && v.placed;
+    if (v.fresh) {
+        v.around = around, v.cutting = false;
+        for (unsigned c = 0; c < channels; ++c)
+            v.past[c].fill(0), v.aims[c] = aim(v, channels, c, v.before * v.real.value);
+    }
+    v.fresh = false;
+    read(v, samples, v.from, BLOCK - v.from, v.rateNext);
+    v.rate = v.rateNext;
+    if (v.placed || v.cutting || v.octaves < WIDE)
+        soften(v, channels, std::min(v.octaves < WIDE ? std::exp2(v.octaves) : 24000.f, v.placed ? v.spot[7] : 24000.f));
+    v.before = v.next;
+    const float level = v.next * v.real.step();
     if (bus.watched)
         for (unsigned c = 0; c < channels; ++c)
             for (unsigned i = PAST; i < PAST + BLOCK; ++i)
@@ -617,7 +679,6 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
         finish(v, index, What::stopped);
     else if (!v.loop && (v.at >> 32) >= samples.frames && (!around || std::exchange(v.drained, true)))
         finish(v, index, What::finished); // One block later with headphones, because the last samples are on their way.
-    return true;
 }
 
 Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float level) const {
@@ -846,12 +907,24 @@ const float* Core::mix() {
     out.fill(0);
     balance();
     seen.playing = seen.heard = 0;
-    if (breath.value > 0 || breath.target > 0)
-        for (std::uint32_t i = 0; i < voices.size(); ++i)
-            if (voices[i].active) {
-                ++seen.playing;
-                seen.heard += mixVoice(voices[i], i);
+    if (breath.value > 0 || breath.target > 0) {
+        choose();
+        for (std::uint32_t i = 0; i < voices.size(); ++i) {
+            auto& v = voices[i];
+            if (!v.active || !v.ready)
+                continue;
+            if (v.chosen != (v.real.target == 1)) {
+                if (v.fresh && !v.chosen) // It was never heard.
+                    v.real = {0, 0};
+                else
+                    v.real.set(v.chosen ? 1.f : 0.f, SETTLE);
             }
+            if (v.chosen || v.real.value > 0)
+                mixVoice(v, i), ++seen.heard;
+            else
+                v.fresh = true, skip(v, i);
+        }
+    }
     listen();
     const float before = breath.value, after = breath.step();
     if (before != 1 || after != 1)
