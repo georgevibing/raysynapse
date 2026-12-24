@@ -823,6 +823,13 @@ export interface Quality {
      */
     diffuseGrid: boolean;
     /**
+     * Metres that a mesh may stray in live light. It traces the simplest version within them, from
+     * `DrawStyle.levels`, `Scene.levels` or `Scene.clusters`. The default is an eighth of the distance
+     * between two probes. Zero traces every mesh in full.
+     * @defaultValue 0.09375
+     */
+    diffuseError: number;
+    /**
      * Opt in once at creation. A single-sampled view still uses the stock full-size resolve.
      * @defaultValue 'off'
      */

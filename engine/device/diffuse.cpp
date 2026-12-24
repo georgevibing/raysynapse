@@ -66,17 +66,14 @@ void flatten(std::vector<Word>& words, unsigned base, std::span<Bounds> items, u
 // Only collapse a triangle shell to its exact slab intersection if each face
 // is covered by two complementary triangles. In particular a frame, open box
 // or a wall with an aperture always keeps its triangles.
-bool closedBox(const render::Scene& scene, const render::Draw& draw) {
-    if (draw.indexCount != 36 || glm::any(glm::lessThanEqual(draw.maximum - draw.minimum, vec3(.0002f))))
+bool closedBox(std::span<const vec3> corner, const render::Draw& draw) {
+    if (corner.size() != 36 || glm::any(glm::lessThanEqual(draw.maximum - draw.minimum, vec3(.0002f))))
         return false;
     unsigned faces[6]{};
     for (unsigned i = 0; i < 36; i += 3) {
         unsigned corners[3]{};
         for (unsigned j = 0; j < 3; ++j) {
-            const auto idx = scene.indices[draw.firstIndex + i + j];
-            if (idx >= scene.vertices.size())
-                return false;
-            const auto p = scene.vertices[idx].position;
+            const auto p = corner[i + j];
             for (unsigned k = 0; k < 3; ++k)
                 if (p[k] == draw.maximum[k])
                     corners[j] |= 1u << k;
@@ -99,44 +96,47 @@ bool closedBox(const render::Scene& scene, const render::Draw& draw) {
     return std::ranges::all_of(faces, [](auto mask) { return mask == 256; });
 }
 
-unsigned meshTree(const render::Scene& scene, render::Draw& draw, bool skin, std::vector<Word>& words,
-                  unsigned base, unsigned limit) {
-    if (!draw.indexCount || draw.indexCount % 3 || draw.firstIndex > scene.indices.size() ||
-        draw.indexCount > scene.indices.size() - draw.firstIndex)
+// At most one node per triangle with median splitting and four per leaf.
+constexpr unsigned sites = 9;
+constexpr std::uint64_t treeWords(std::uint64_t triangles) { return sites + 17 * triangles; }
+
+unsigned meshTree(const render::Scene& scene, const detail::DiffuseSource& source, bool mirrored, render::Draw& draw,
+                  bool skin, std::vector<Word>& words, unsigned base, unsigned limit) {
+    if (!source.valid)
         return missing;
-    if (!skin && closedBox(scene, draw))
+    const auto cut = detail::diffuseCut(source);
+    const auto triangles = unsigned(detail::diffuseTriangles(source, cut));
+    // A closed box needs no room.
+    const bool fits = treeWords(triangles) <= limit - words.size();
+    if (!triangles || (!fits && triangles != 12))
+        return missing;
+    const auto corners = detail::diffuseCorners(scene, source, cut, mirrored);
+    if (corners.empty())
+        return missing;
+    if (!skin && closedBox(corners, draw))
         return solid;
-    const auto triangles = draw.indexCount / 3;
-    // At most one node per triangle with median splitting and four per leaf.
-    constexpr unsigned sites = 9;
-    if (limit - words.size() < sites || triangles > (limit - words.size() - sites) / 17)
+    if (!fits)
         return missing;
     // The animation palette changes the draw's culling box, not the
     // positions in the CPU stream. Derive a stable coordinate frame for
     // this part only, once per resident tree. Keep live bounds for selection.
     if (skin) {
         Bounds bind;
-        for (auto index : std::span(scene.indices).subspan(draw.firstIndex, draw.indexCount)) {
-            if (index >= scene.vertices.size())
-                return missing;
-            bind.include(scene.vertices[index].position);
-        }
+        for (const auto& corner : corners)
+            bind.include(corner);
         draw.minimum = bind.lo;
         draw.maximum = bind.hi;
-        if (closedBox(scene, draw))
+        if (closedBox(corners, draw))
             return solid;
     }
     std::vector<Bounds> items(triangles);
     const auto centre = (draw.minimum + draw.maximum) * .5f;
-    const auto vertex = [&](unsigned i) { return scene.vertices[scene.indices[i]].position - centre; };
+    const auto vertex = [&](unsigned i) { return corners[i] - centre; };
     for (unsigned i = 0; i < triangles; ++i) {
         auto& box = items[i];
-        box.id = draw.firstIndex + i * 3;
-        for (unsigned j = 0; j < 3; ++j) {
-            if (scene.indices[box.id + j] >= scene.vertices.size())
-                return missing;
+        box.id = i * 3;
+        for (unsigned j = 0; j < 3; ++j)
             box.include(vertex(box.id + j));
-        }
     }
     // A coarse face can cover a whole sparse mesh. Seed each direction on
     // an actual triangle instead of firing through the centre of empty space.
@@ -200,14 +200,16 @@ bool rounded(const render::Scene& scene, const render::Draw& draw, vec3 middle, 
 
 // Select during ordinary draw classification. Hidden slots cost no extra
 // traversal, and only the nearest region reaches the solve.
-void Pipeline::Packet::considerDiffuse(unsigned id) {
+void Pipeline::Packet::considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material) {
     const auto& draw = diffuseDraws[id];
     const auto& world = instances[id].world;
     const auto delta = vec3(world * vec4((draw.minimum + draw.maximum) * .5f, 1)) - camera.eye;
     const vec3 h = (draw.maximum - draw.minimum) * .5f;
     const auto outside = glm::max(glm::abs(delta) - glm::abs(vec3(world[0])) * h.x - glm::abs(vec3(world[1])) * h.y -
                                       glm::abs(vec3(world[2])) * h.z, vec3(0));
-    const Candidate c{glm::dot(outside, outside), id};
+    const auto glows = [](vec3 c) { return glm::any(glm::greaterThan(c, vec3(0))); };
+    const Candidate c{glm::dot(outside, outside), id,
+                      {style.levels, style.levelShift, style.clusters, glows(material.emissive) || glows(style.emissive)}};
     if (!std::isfinite(c.distance)) {
         diffuseLimited = true;
         return;
@@ -238,61 +240,78 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     // A region change need only append previously unseen geometry. The device
     // sees the new suffix once. A failed submission cannot advance its cursor.
     if (count == slots)
-        std::sort(chosen.begin(), chosen.end(), [](auto a, auto b) { return a.draw < b.draw; });
+        std::sort(chosen.begin(), chosen.end(), [](const auto& a, const auto& b) { return a.draw < b.draw; });
+    const auto skinned = [&](unsigned id) { return skinningSetup && id >= scene.deform.firstDraw; };
+    // A simpler version of a mesh stops the same light. Characters and what else changes its shape
+    // keep their own triangles.
+    auto& meshSources = diffuseSources;
+    meshSources.resize(count);
     bool repack = diffuseRoots.size() != count;
-    for (unsigned i = 0; !repack && i < count; ++i)
-        repack = diffuseRoots[i].first != chosen[i].draw;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto id = chosen[i].draw;
+        const auto& draw = scene.draws[id];
+        const auto& world = packet.instances[id].world;
+        const float tolerance = id < scene.deform.firstDraw ? detail::diffuseTolerance(draw, world, diffuseError, chosen[i].detail.glows) : 0.f;
+        auto& s = meshSources[i];
+        s.mesh = detail::diffuseSource(scene, id, chosen[i].detail, tolerance);
+        s.mirrored = glm::determinant(glm::mat3(world)) < 0;
+        // The triangles, their winding and the coordinate frame of the tree. A draw can give the same
+        // triangles more conservative bounds.
+        s.key = {};
+        const auto at = std::uint64_t(s.mesh.clusters ? std::uintptr_t(s.mesh.clusters) : std::uintptr_t(s.mesh.indices.data()));
+        s.key[0] = unsigned(at);
+        s.key[1] = unsigned(at >> 32);
+        s.key[2] = s.mesh.clusters ? std::bit_cast<unsigned>(s.mesh.error) : unsigned(s.mesh.indices.size());
+        s.key[3] = s.mesh.clusters ? 2u : unsigned(s.mirrored);
+        if (skinned(id)) {
+            s.key[4] = UINT32_MAX; // Cannot alias a finite rigid bound.
+        } else {
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                s.key[4 + axis] = std::bit_cast<unsigned>(draw.minimum[axis]);
+                s.key[7 + axis] = std::bit_cast<unsigned>(draw.maximum[axis]);
+            }
+        }
+        repack = repack || diffuseRoots[i].draw != id || diffuseRoots[i].key != s.key;
+    }
     if (repack) {
         lastDiffuse.clear();
         diffuseRoots.clear();
-        // A draw can give the same index range more conservative bounds.
-        // Include the coordinate frame used to build the mesh in the key.
-        const auto skinned = [&](unsigned id) { return skinningSetup && id >= scene.deform.firstDraw; };
-        const auto key = [&](unsigned id) {
-            const auto& draw = scene.draws[id];
-            std::array<unsigned, 8> k{draw.firstIndex, draw.indexCount};
-            if (skinned(id)) {
-                k[2] = UINT32_MAX; // Cannot alias a finite rigid bound.
-                return k;
-            }
-            for (unsigned axis = 0; axis < 3; ++axis) {
-                k[2 + axis] = std::bit_cast<unsigned>(draw.minimum[axis]);
-                k[5 + axis] = std::bit_cast<unsigned>(draw.maximum[axis]);
-            }
-            return k;
-        };
+        const auto room = [](const detail::DiffuseSource& s) { return treeWords(detail::diffuseTriangles(s, detail::diffuseCut(s))); };
         // Reclaim nonresident trees when they would crowd out a new region.
         // Keep shared meshes across ordinary camera motion.
         constexpr auto capacity = (fieldBegin - triangleBegin) / 4;
         bool compact = false;
-        for (const auto& candidate : chosen) {
-            const auto& draw = scene.draws[candidate.draw];
-            const auto found = diffuseMeshes.find(key(candidate.draw));
-            compact |= found != diffuseMeshes.end() ? found->second.root == missing
-                         : 9ull + 17ull * (draw.indexCount / 3) > capacity - diffuseGeometry.size();
+        for (const auto& s : meshSources) {
+            const auto found = diffuseMeshes.find(s.key);
+            compact = compact || (found != diffuseMeshes.end() ? found->second.root == missing
+                                                               : room(s.mesh) > capacity - diffuseGeometry.size());
         }
         // Keep admission identical to a cold build, including the worst-case
         // space check. An omitted mesh may fit after another leaves the set.
         const auto fill = [&](auto& meshes, auto& geometry, bool reuse) {
             bool complete = true;
-            for (const auto& candidate : chosen) {
-                const auto k = key(candidate.draw);
-                auto& mesh = meshes[k];
+            for (unsigned i = 0; i < count; ++i) {
+                const auto id = chosen[i].draw;
+                const auto& s = meshSources[i];
+                auto& mesh = meshes[s.key];
                 if (!mesh.root) {
-                    auto draw = scene.draws[candidate.draw];
-                    const auto old = reuse ? diffuseMeshes.find(k) : diffuseMeshes.end();
+                    auto draw = scene.draws[id];
+                    const auto old = reuse ? diffuseMeshes.find(s.key) : diffuseMeshes.end();
                     if (old != diffuseMeshes.end() && old->second.root > missing &&
-                        9ull + 17ull * (draw.indexCount / 3) <= capacity - geometry.size()) {
+                        room(s.mesh) <= capacity - geometry.size()) {
                         mesh = old->second;
                         mesh.root = detail::copyDiffuseTree(diffuseGeometry, mesh.root, triangleBegin / 4, geometry);
                     } else {
-                        mesh.root = meshTree(scene, draw, skinned(candidate.draw), geometry, triangleBegin / 4, capacity);
+                        mesh.root = meshTree(scene, s.mesh, s.mirrored, draw, skinned(id), geometry, triangleBegin / 4, capacity);
                         mesh.minimum = draw.minimum;
                         mesh.maximum = draw.maximum;
+                        mesh.round = rounded(scene, draw, (draw.maximum + draw.minimum) * .5f, (draw.maximum - draw.minimum) * .5f);
+                        if (s.mesh.clusters) // Its address names the tree.
+                            mesh.clusters = *std::ranges::find(scene.clusters.meshes, s.mesh.clusters, [](const auto& m) { return m.get(); });
                     }
                 }
                 complete &= mesh.root != missing;
-                diffuseRoots.emplace_back(candidate.draw, mesh);
+                diffuseRoots.push_back({id, s.key, mesh.root, mesh.minimum, mesh.maximum, mesh.round});
             }
             return complete;
         };
@@ -363,7 +382,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
     for (unsigned id = 0; id < count; ++id) {
         const auto source = chosen[id].draw;
         const auto at = start + header + stride * id;
-        const auto& mesh = diffuseRoots[id].second;
+        const auto& mesh = diffuseRoots[id];
         auto draw = scene.draws[source];
         draw.minimum = mesh.minimum;
         draw.maximum = mesh.maximum;
@@ -386,7 +405,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             store(at + 32 + k * 4, {inverse[k], halfSize[k]});
         }
         places[id] = {center - extent, center + extent};
-        const bool curved = round[id] = rounded(scene, draw, middle, halfSize);
+        const bool curved = round[id] = mesh.round;
         const auto kind = packet.masks[source] & 1 ? (curved ? 2.f : 1.f) : 3.f;
         // Non-casting draws still need their triangles for mesh emission.
         packet.diffuseLimited |= root == missing;

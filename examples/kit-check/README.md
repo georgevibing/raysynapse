@@ -372,6 +372,12 @@ Bumpy rings and crowns of 1,500 leaves stand between two and forty metres away. 
 
 One scene starts with nothing that has clusters and gets its models later. D3D12 must draw them from clusters at once. A browser must say that it still compiles and draw detail levels, then change over by itself. After that the picture must be the one of a scene that had the models from the start, shadows included.
 
+## Bounce light among detailed models
+
+`kit-check <new folder> --dense-light [--debug]` draws [probe light](../../docs/indirect-light.md#light-a-place-full-of-detailed-models) from [dense-light.hpp](dense-light.hpp). `node examples/kit-check/check.mjs --dense-light <folder>` grades it with [dense-light.mjs](dense-light.mjs). In the browser use `--dense-light --web <player folder> <new folder>`.
+
+Two closed rooms share a wall. A ball glows in one of them. Their eleven rough slabs have 64,000 triangles each. Seen from the dark room less than a thousandth of the light may come through, and the lit room must keep within 10% of its brightness with plain boxes. This holds with levels in the scene, levels in the draw style, clusters alone and mirrored copies. Without any simpler version the control must let light through and report it.
+
 ## Smooth edges behind glass
 
 `kit-check <new folder> --panes [--debug]` draws 22 shots from [panes.hpp](panes.hpp). `node examples/kit-check/check.mjs --panes <folder>` compares 13 pairs of them. In the browser use `--panes --web <player folder> <new folder>`.

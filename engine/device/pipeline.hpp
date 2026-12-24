@@ -1,6 +1,7 @@
 #pragma once
 #include "ambient-occlusion.hpp"
 #include "clusters.hpp"
+#include "diffuse-mesh.hpp"
 #include "light-points.hpp"
 #include "device.hpp"
 #include "frame-stats.hpp"
@@ -321,6 +322,10 @@ struct Quality {
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
+    // Metres that a mesh may stray in live light. It traces the simplest version within them, from
+    // DrawStyle::levels, Scene::levels or Scene::clusters. The default is an eighth of the distance
+    // between two probes. Zero traces every mesh in full. See docs/indirect-light.md.
+    float diffuseError = .09375f;
     // Draw Scene::baked, DrawStyle::baked and lights::Light::bakedLamp: bounced light, the share
     // of the sky and the shadows of up to four overlapping lamps, worked out ahead of time by
     // the caller. 12 bytes a vertex. Stage engine_stage_baked_light last. See docs/baked-light.md.
@@ -903,13 +908,14 @@ class Pipeline final {
         struct Candidate {
             float distance;
             unsigned draw;
+            detail::DiffuseDetail detail;
             bool operator<(const Candidate& other) const {
                 return distance != other.distance ? distance < other.distance : draw < other.draw;
             }
         };
         std::vector<Candidate> nearby;
         std::span<const render::Draw> diffuseDraws;
-        void considerDiffuse(unsigned id);
+        void considerDiffuse(unsigned id, const render::DrawStyle& style, const render::Material& material);
         unsigned diffusePass = 0;
         bool diffuseLimited = false, diffuseReuse = false, diffuseWide = false;
         bool diffuseLeads = false; // This view decides what the shared store of bounce light holds.
@@ -976,7 +982,7 @@ class Pipeline final {
             // Keep occlusion and shading independent, even outside both view frusta.
             if (diffuseMasks) {
                 if (visible)
-                    considerDiffuse(id);
+                    considerDiffuse(id, style, material);
                 masks[id] = visible ? ((style.castsShadow && !style.blend) ? 3 : 4) : 0;
                 return;
             }
@@ -1014,18 +1020,35 @@ class Pipeline final {
     std::vector<uint32_t> shadeWords;
     DiffuseTechnique activeDiffuse = DiffuseTechnique::off;
     std::uint64_t activeDiffuseBytes = 0, surfaceBytes = 0;
+    using DiffuseKey = std::array<unsigned, 10>;
     struct DiffuseMesh {
         unsigned root = 0;
         glm::vec3 minimum{}, maximum{};
+        bool round = false;
+        std::shared_ptr<const render::clusters::Data> clusters{};
+    };
+    struct DiffuseRoot {
+        unsigned draw = 0;
+        DiffuseKey key{};
+        unsigned root = 0;
+        glm::vec3 minimum{}, maximum{};
+        bool round = false;
+    };
+    struct DiffuseTriangles {
+        detail::DiffuseSource mesh;
+        bool mirrored = false;
+        DiffuseKey key{};
     };
     std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry;
-    std::vector<std::pair<unsigned, DiffuseMesh>> diffuseRoots;
+    std::vector<DiffuseRoot> diffuseRoots;
+    std::vector<DiffuseTriangles> diffuseSources;
+    float diffuseError = 0;
     unsigned diffusePass = 0;
     // All views share one store of bounce light. This is who wrote it last, and the technique of the
     // window while it draws, which render targets beside it then use too.
     unsigned diffuseView = UINT32_MAX;
     DiffuseLight windowLight = DiffuseLight::off;
-    std::map<std::array<unsigned, 8>, DiffuseMesh> diffuseMeshes;
+    std::map<DiffuseKey, DiffuseMesh> diffuseMeshes;
     unsigned diffuseUploaded = 0;
     unsigned fieldUpdate = 0; // Updates since the probe field last started again.
     unsigned fieldView = UINT32_MAX, fieldIdle = 0, fieldRest = 0;

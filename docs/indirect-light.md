@@ -44,7 +44,7 @@ const bool limited = pipeline.diffuseLimited();
 const auto bytes = pipeline.diffuseBytes();
 ```
 
-Read these values after a successful draw. For several cameras, read them after each view. `technique` reports the active `gpu::DiffuseTechnique`. A true `limited` means some geometry, lighting or surface detail was approximated or omitted to fit the solve. It can also indicate a deformed mesh. The camera still draws the scene.
+Read these values after each successful draw. `technique` reports the active `gpu::DiffuseTechnique`. A true `limited` means some geometry, lighting or surface detail was approximated or omitted to fit the solve. It can also indicate a deformed mesh.
 
 | `gpu::DiffuseLight` request | What the player uses |
 |---|---|
@@ -55,7 +55,7 @@ Read these values after a successful draw. For several cameras, read them after 
 | `low` | `surface` with a coarser grid, two area samples and eight visibility rays per cell. |
 | `enhanced` | Explicit experimental request for `rayTraced` on Windows with DXR 1.1. WebGPU and unsupported configurations use `surface`. |
 
-Zero strength keeps the reserved memory. If a `grid-` program is missing, move the staging call after the last material and lobe calls, then rebuild and relink the player.
+Zero strength keeps the reserved memory.
 
 Use `fx.diffuseSamples` of 4, 8 or 16. Start with 8. Low and probes use fixed counts.
 
@@ -69,27 +69,29 @@ Probes also shade `Lighting::ambient` and the environment, so an alley or a room
 
 To save time the renderer reads the probes at a few **light points** of the picture and spreads the result. Textures, normals and direct shadows keep every pixel. `pipeline.lightPoints()` tells whether the last view did so. Set `fx.lightPoints = engine::gpu::LightPoints::everyPixel;` to compare.
 
+### Light a place full of detailed models
+
+Import scans and props as they are. The light traces the simplest version of each model that strays at most 9 cm from it. The [importer](lod.md) makes these versions and a [Stage](stage.md) hands them over. In your own loop they come from `DrawStyle::levels`, `Scene::levels` or `Scene::clusters`. Set `q.diffuseError = .03f;` for finer shapes. A mesh without simpler versions counts in full, and there is room for about 185,000 triangles.
+
 ### Follow a moving receiver
 
 Use `q.temporalScale = gpu::TemporalScale::native;` before creating the grid pipeline above and set `view.sampling = engine::render::Sampling::temporal;`. Keep `fx.indirect = 1`. Walk past a lit object, stop and check its contact shadow. [67% and 50%](lighting-motion.md) work too. Recreate the pipeline with `TemporalScale::off` to restore the stock filter.
 
-A cut resets view history. Leave indirect light off if contact flashes.
-
 ### Check the energy
 
-Hold exposure constant. Compare strength 1 with 0. In a room lit only by a panel, the ceiling beside it should darken. A metallic surface has no diffuse return. Use [reflections](reflections.md) for a glossy image.
+Compare strength 1 with 0 at a constant exposure. In a room lit only by a panel, the ceiling beside it should darken. A metal has no diffuse return. Use [reflections](reflections.md) for it.
 
 ### Keep a supplied panel list
 
-Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rectangles. The panels replace the sun gather with one diffuse bounce. Only those rectangles can reflect, emit or block this light. If a mesh moves or disappears, the game must update the list.
+Older games may use `Pipeline::setIndirectSurfaces` for a few hand-authored rectangles. The panels replace the sun gather with one diffuse bounce. Only they can reflect, emit or block this light, and the game must keep the list up to date.
 
-**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`. Restore your material programs and follow [the scene setup](#in-your-own-loop). Compare the same camera at fixed exposure.
+**To migrate**, make sure the visible meshes include the emitters and blockers. Remove `setIndirectSurfaces` calls, `Quality::indirectSurfaces` and `engine_stage_indirect_light`, and follow [the scene setup](#in-your-own-loop).
 
 Light from a supplied list can [jump at a contact](progress.md#bound-indirect-light-work) while the camera turns.
 
 ### Try it in District
 
-Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dusk,bounce`. On Windows set `$env:DISTRICT` and use `.\dev.cmd district`. For `./dev district --web` append `?district=manual,dusk,bounce` to the player address. Walk toward the screen. The second run lights the street and the crowd below the same amber lamp. [District](../examples/district/main.cpp) shares the position, axes and radiance between the visible lamp and the lighting calculation. The game leaves both options off by default.
+Run `./dev district` with `DISTRICT=manual,dusk,lamp`, then `DISTRICT=manual,dusk,bounce`. For `--web` append `?district=manual,dusk,bounce` to the player address. Walk toward the screen. The second run lights the street and the crowd below the same amber lamp. [District](../examples/district/main.cpp) shares position, axes and radiance between the visible lamp and the calculation.
 
 ### Supply the surfaces
 
@@ -117,7 +119,7 @@ void drawRoom(engine::render::Scene& scene, const engine::gpu::Config& config,
 }
 ```
 
-In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries. A list change marks every view's light history dirty. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`. Draw a temporal target with `renderTo` in every window frame. One that a frame leaves out starts its history again.
+In a loop keep the Pipeline. Call `setIndirectSurfaces` between draws when the **complete list** changes. It copies at most 32 entries and starts the light history of every view again. For continuous edits use `Effects::continuousLighting` and signal discontinuities with `ViewInput::cut`.
 
 | Input | Meaning |
 |---|---|
@@ -148,13 +150,13 @@ Keep `indirectGrid² × source rectangles × all rectangles ≤ 256` per active 
 
 Keep `Quality::tracing` at `Tracing::raster`. Choose the grid or supplied panels for one Pipeline. Both replace the sun gather. Ambient light and probes remain additive. Exclude dynamic light from the bake. Enhanced falls back to shared visibility if inline queries, complete uploads or memory are unavailable.
 
-Moving contact shadows can flash. The grid can miss thin blockers or distant lamps. Secondary light uses material factors and can miss the detail of a texture, cutout or animated surface. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
+Moving contact shadows can flash. The grid can miss thin blockers or distant lamps. Secondary light uses material factors, not textures or cut-outs. Use finite transforms with perpendicular axes and nonzero scale. See [how the grid and panels work](engineering/how-it-works.md#indirect-lighting).
 
 ## When it fails
 
-- **Light crosses a wall.** Probes need walls of 10 cm. Check openings, all dividers and any baked or ambient contribution.
-- **Light vanishes or flashes.** Check `diffuseLimited()` and the nearest lights. Compare with strength zero. Use direct light and [baked probes](local-probes.md) if necessary.
+- **Light crosses a wall.** Probes need walls of 10 cm. If `diffuseLimited()` is true, import the models again so that they have [simpler versions](#light-a-place-full-of-detailed-models). Check openings, all dividers and any baked or ambient contribution.
+- **Light vanishes or flashes.** Check `diffuseLimited()` and the nearest lights. Compare with strength zero, or use [baked probes](local-probes.md).
 - **The panel work limit throws.** Reduce the grid or register a smaller group with all its blockers. Never drop a required divider. Set strength or radius to zero to disable the return.
-- **A grid program is missing.** Stage the grid last and rebuild both players. After an incomplete upload, recreate the Pipeline before retrying enhanced visibility.
+- **A `grid-` program is missing.** Stage the grid after the last material and lobe calls and rebuild both players. After an incomplete upload, recreate the Pipeline before retrying enhanced visibility.
 
 [Compiled example](../examples/light-room/main.cpp) · [How this was measured](../examples/kit-check/README.md#automatic-diffuse-light) · [Contact comparisons](progress.md#measure-temporal-detail)

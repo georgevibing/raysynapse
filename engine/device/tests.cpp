@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -419,6 +420,78 @@ void diffuseTreeRelocation() {
     }
 }
 
+// Live light traces the simplest version of a mesh that stays close enough, wherever the version comes from.
+void diffuseMeshes() {
+    using namespace engine::gpu::detail;
+    render::Scene scene;
+    for (const glm::vec3 p : {glm::vec3(0), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}})
+        scene.vertices.push_back({.position = p});
+    scene.indices = {0, 1, 2, 0, 2, 3, 0, 3, 4, 1, 2, 3, 2, 3, 4, /* a copy of its own */ 4, 3, 2};
+    render::Draw draw{0, 0, 0, 15, glm::vec3(0), glm::vec3(1)};
+    scene.draws = {draw, draw};
+    scene.levelIndices = {0, 1, 3, 1, 3, 4, 0, 3, 4};
+    scene.levels = {{1, 0, 6, .05f}, {1, 6, 3, .2f}};
+    const auto first = [](const DiffuseSource& s) { return s.indices.empty() ? 99u : s.indices[0] * 100 + s.indices[1] * 10 + s.indices[2]; };
+    require(first(diffuseSource(scene, 0, {}, .1f)) == 12 && diffuseSource(scene, 0, {}, .1f).indices.size() == 15,
+            "A mesh without simpler versions stands for itself");
+    require(first(diffuseSource(scene, 1, {}, .1f)) == 13 && first(diffuseSource(scene, 1, {}, .2f)) == 34 &&
+                diffuseSource(scene, 1, {}, .01f).indices.size() == 15 && diffuseSource(scene, 1, {}, 0).indices.size() == 15,
+            "Each version waits until its error is allowed");
+    const render::MeshLevel mine[]{{0, 3, .02f}, {900, 3, .03f}};
+    require(first(diffuseSource(scene, 1, {mine, 15}, .2f)) == 432, "The versions of a DrawStyle come first and stay inside the scene");
+    require(!diffuseSource(scene, 1, {mine, 900}, .2f).indices.empty(), "Without them those of the scene follow");
+    scene.draws[0].firstIndex = 9;
+    require(!diffuseSource(scene, 0, {}, 0).valid, "A mesh outside the scene is left out");
+    scene.draws[0].firstIndex = 0;
+    // Two triangles, and one that replaces them within .05.
+    auto data = std::make_shared<render::clusters::Data>();
+    data->head = {.origin = glm::vec3(-1), .step = .5f, .roots = 2, .depth = 1, .pages = 1, .clusters = 2, .triangles = 2};
+    data->records = {{.error = .05f, .count = render::clusters::GROUP | 1}, {.error = 3.e38f, .count = render::clusters::GROUP | 1, .at = 1}};
+    const auto cluster = [&](unsigned slot, float error, std::initializer_list<unsigned> triangles, std::initializer_list<glm::uvec3> corners) {
+        render::clusters::Cluster c{.error = error, .size = unsigned(triangles.size()) | unsigned(corners.size()) << 16,
+                                    .corner = unsigned(data->words.size()), .finer = slot ? 0u : render::clusters::NONE};
+        for (const auto n : corners)
+            data->words.insert(data->words.end(), {n.x | n.y << 21, n.y >> 11 | n.z << 10, 0, 0, 0, 0, 0});
+        c.triangle = unsigned(data->words.size());
+        data->words.insert(data->words.end(), triangles);
+        std::memcpy(data->words.data() + 16 * slot, &c, sizeof(c));
+    };
+    data->words.resize(32);
+    cluster(0, 0, {0x020100, 0x030200}, {{2, 2, 2}, {4, 2, 2}, {2, 4, 2}, {2, 2, 4}});
+    cluster(1, .05f, {0x020001}, {{2, 2, 2}, {4, 2, 2}, {2, 4, 4}});
+    data->pages = {0, unsigned(data->words.size())};
+    render::clusters::check(*data);
+    scene.clusters.meshes = {data};
+    scene.clusters.draws = {0, 0};
+    const auto corners = [&](float tolerance, bool mirrored = false) {
+        const auto source = diffuseSource(scene, 0, {}, tolerance);
+        const auto cut = diffuseCut(source);
+        const auto out = diffuseCorners(scene, source, cut, mirrored);
+        require(out.size() == 3 * diffuseTriangles(source, cut), "Room is counted before the corners are read");
+        return out;
+    };
+    using Corners = std::vector<glm::vec3>;
+    require(corners(.04f) == Corners{glm::vec3(0), {1, 0, 0}, {0, 1, 0}, glm::vec3(0), {0, 1, 0}, {0, 0, 1}}, "A cut of the clusters");
+    require(corners(.13f) == Corners{{1, 0, 0}, glm::vec3(0), {0, 1, 1}} && corners(.13f, true) == corners(.13f),
+            "A coarser cut keeps its winding, also in a mirrored draw");
+    require(corners(0).size() == 15 && corners(0, true)[1] == glm::vec3(0, 1, 0), "The indices of a mirrored draw turn back");
+    require(diffuseSource(scene, 0, {.clusters = render::clusters::NONE}, .13f).clusters == data.get() &&
+                diffuseSource(scene, 0, {}, .13f).error == diffuseSource(scene, 0, {}, .24f).error,
+            "Copies of about one size share a cut");
+    scene.clusters.draws = {};
+    require(diffuseSource(scene, 0, {.clusters = 0}, .13f).clusters == data.get(), "A DrawStyle names the clusters of a draw");
+    // Thin walls keep both sides, and a lamp keeps its area. The scale of the draw counts.
+    draw.maximum = {4, 3, .1f};
+    const glm::mat4 one(1), two = glm::scale(one, glm::vec3(2));
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-6f; };
+    require(near(diffuseTolerance(draw, one, .09375f, false), .05f) && near(diffuseTolerance(draw, one, .02f, false), .02f) &&
+                near(diffuseTolerance(draw, two, .09375f, false), .046875f) && near(diffuseTolerance(draw, one, .09375f, true), .0125f) &&
+                diffuseTolerance(draw, one, 0, false) == 0,
+            "How far a version may stray");
+    draw.maximum.z = 0;
+    require(near(diffuseTolerance(draw, one, .09375f, false), .09375f), "A card has no other side");
+}
+
 // Every use of a part must ask for it. A part that is missed would leave its light or shadow out.
 void cameraVersions() {
     using namespace engine::gpu::detail;
@@ -686,6 +759,8 @@ void transport() {
         gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .outputPass = true,
                                       .diffuseGrid = true, .temporalScale = Scale::percent50});
     }
+    gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = 0});
+    rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = -.1f}); });
     gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .bakedLight = true});
     rejects([] { gpu::detail::validateQuality({.bakedLight = true}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .bakedLight = true}); });
@@ -2519,6 +2594,7 @@ int main() try {
     bends();
     mirroredViews();
     diffuseTreeRelocation();
+    diffuseMeshes();
     cameraVersions();
     transport();
     skinRanges();

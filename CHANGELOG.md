@@ -19,6 +19,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. `Quality::diffuseError` says how far a version may stray, 9 cm by default. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
 - New games [bounce light](docs/indirect-light.md) at Medium and High, from probes around the camera. `bounceLight` in `raster.hpp` turns it off. Games made earlier stay as they are. The state that tools read says which technique drew, as `rendering.bounceLight`.
 - Probe light is right on walls and ground under an open sky, and a gap too narrow for the probes is dark instead of black.
 - A HUD sprite drawn smaller than its picture reads the [smaller levels](docs/display.md#hud-coordinates-and-colour) of its texture, so fine lines no longer break up. A picture with one level looks as before.

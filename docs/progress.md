@@ -2,6 +2,23 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Light a place full of detailed models
+
+24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError` · D3D12 on an RTX 4090
+
+**Outcome.** A room of detailed models stops the light of a lamp behind its wall.
+
+Two closed rooms of eleven slabs with 64,000 triangles each, and a glowing ball in one of them. Mean brightness of each picture without the ball, at the exposure of the scene:
+
+| | Plain boxes | Before | Now, levels | Now, clusters |
+|---|---:|---:|---:|---:|
+| Dark room | 0.0000 | 0.0280 | 0.0000 | 0.0000 |
+| Lit room | 1.175 | 0.352 | 1.142 | 1.131 |
+
+Before, the trees held every mesh in full. The balls and one of the slabs filled the 12 MiB that they have, and light left through the others.
+
+**How it is checked.** [`kit-check --dense-light`](../examples/kit-check/README.md#bounce-light-among-detailed-models). A room without simpler versions still lets light through and says so, which keeps the check honest.
+
 ## Draw scanned models and forests from clusters
 
 24 December 2026 · [Virtual geometry](virtual-geometry.md), `Quality::virtualGeometry`, on by default · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [The scene and the other engines](engineering/dense-scenes.md)

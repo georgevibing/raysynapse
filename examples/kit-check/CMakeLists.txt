@@ -130,13 +130,14 @@ add_custom_command(OUTPUT "${robot}"
 add_custom_target(kit-check-robot DEPENDS "${robot}")
 add_dependencies(kit-check kit-check-robot)
 set_property(TARGET kit-check APPEND PROPERTY LINK_DEPENDS "${robot}") # Either player takes it along when it links.
-set(clusters "${CMAKE_CURRENT_BINARY_DIR}/clusters") # The models of kit-check --clusters.
+set(clusters "${CMAKE_CURRENT_BINARY_DIR}/clusters") # The models of kit-check --clusters and --dense-light.
 add_custom_command(OUTPUT "${clusters}/ring.pack" "${clusters}/crown.pack" "${clusters}/plate.pack"
+           "${clusters}/slab.pack" "${clusters}/knob.pack"
     COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${clusters}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
             "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
             "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
-    COMMENT "Making the models of kit-check --clusters"
+    COMMENT "Making the models of kit-check --clusters and --dense-light"
     VERBATIM)
 add_custom_target(kit-check-clusters DEPENDS "${clusters}/ring.pack")
 add_dependencies(kit-check kit-check-clusters)

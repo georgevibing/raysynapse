@@ -1,7 +1,7 @@
-// The models of kit-check --clusters:
+// The models of kit-check --clusters and --dense-light:
 //   node cluster-models.mjs <folder>
 // A bumpy ring and a crown of loose leaves with enough triangles that the importer makes clusters by itself, and a
-// ground plate without.
+// ground plate without. A rough slab, 4 by 3 m and 20 cm thick with 64,000 triangles, and a knobbly ball of 16,000.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { importModel } from '../../engine/animation/model.mjs';
@@ -34,9 +34,18 @@ for (let i = 0; i < 1500; ++i) { // Each leaf grows out of a ball and folds alon
   const side = unit(cross(way, lean)), up = cross(side, way), foot = .75 + .2 * Math.sin(11 * i);
   patch(crown, 2, 3, (s, t) => way.map((w, k) => w * (foot + .3 * t) + side[k] * .07 * (2 * s - 1) * Math.max(.12, Math.sin(Math.PI * t)) + up[k] * .03 * Math.abs(2 * s - 1) + (k === 1 ? 1.1 : 0)));
 }
+// Closed: the faces are rough and flat at their edges, where the four narrow sides meet them.
+const slab = mesh(), rough = (x, y) => .02 * Math.min(1, 8 * (2 - Math.abs(x)), 8 * (1.5 - Math.abs(y))) * (Math.sin(9 * x + 2 * Math.sin(5 * y)) * Math.cos(8 * y) + .5 * Math.sin(31 * x) * Math.sin(27 * y));
+for (const side of [1, -1]) patch(slab, 160, 98, (s, t) => { const x = side * (4 * s - 2), y = 3 * t - 1.5; return [x, y, side * (.1 + rough(x, side * y))]; });
+for (const [ux, uy, half, reach] of [[1, 0, 2, 1.5], [0, 1, 1.5, 2], [-1, 0, 2, 1.5], [0, -1, 1.5, 2]])
+  patch(slab, 40, 4, (s, t) => { const along = half * (2 * s - 1), out = [uy, -ux].map((v) => v * reach); return [ux * along + out[0], uy * along + out[1], .2 * t - .1]; });
+const knob = patch(mesh(), 128, 64, (s, t) => {
+  const a = turn * s, b = Math.PI * (.004 + .992 * t), r = 1 + .06 * Math.sin(7 * a) * Math.sin(b) ** 2 * Math.sin(9 * b) + .02 * Math.sin(23 * a + 11 * b) * Math.sin(b) ** 2;
+  return [r * Math.sin(b) * Math.cos(-a), -r * Math.cos(b), r * Math.sin(b) * Math.sin(-a)];
+});
 const plate = patch(mesh(), 4, 4, (s, t) => [12 * s - 6, 0, 6 - 12 * t]);
 mkdirSync(folder, { recursive: true });
-await Promise.all(Object.entries({ ring, crown, plate }).map(async ([name, made]) => {
+await Promise.all(Object.entries({ ring, crown, plate, slab, knob }).map(async ([name, made]) => {
   const source = join(folder, `${name}.glb`);
   writeFileSync(source, glb(made));
   await importModel(source, join(folder, `${name}.pack`));
