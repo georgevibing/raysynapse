@@ -16,6 +16,7 @@ class Buffer final : public Offline {
     std::vector<std::uint32_t> attach;
     unsigned at = core::BLOCK; // Samples of the current block that were handed out.
     const float* block = nullptr;
+    std::uint32_t opened = 1;
 
   public:
     Buffer(const core::Limits& limits, unsigned channels) : core(limits) { core.speakers(channels); }
@@ -47,7 +48,8 @@ class Buffer final : public Offline {
         core.take(words);
         words.clear();
     }
-    std::uint32_t live() const override { return 1; }
+    std::uint32_t live() const override { return opened; }
+    void restart() override { ++opened; } // The mixer is told everything again, as in a browser that opens its sound.
     void poll(std::vector<Loaded>& loaded, std::vector<core::Event>& events, core::Snapshot& snapshot) override {
         for (auto& l : done)
             loaded.push_back(std::move(l));

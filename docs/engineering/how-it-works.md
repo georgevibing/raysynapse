@@ -1677,7 +1677,7 @@ Guide: [See and fix sounds](../sound-tools.md).
 
 Guide: [Sounds that feel alive](../sound-feel.md).
 
-**A name for several files** is an entry like a file, without samples of its own. Starting it picks one of its files that are ready, leaves out the two that played last, and starts that one. Limits count both the file and the name.
+**A name for several files** is an entry like a file, without samples of its own. Starting it picks one of its files that are ready and starts that one. Of four files or more the last two stay out, and of three the last one, because otherwise they would come in a fixed order. A start that a limit turns away does not count. Limits count both the file and the name.
 
 **Choices repeat.** They come from one small generator with a seed, whose results the C++ standard fixes. So a test, a replay and both platforms hear the same order.
 

@@ -910,6 +910,20 @@ void variations(const std::filesystem::path& folder) {
     check(!repeats, "none of the last two files plays again");
     check(!times[0] && std::ranges::all_of(times | std::views::drop(1), [](int n) { return n >= 8 && n <= 22; }), "all of them have their turn");
     check(steps(0, 20) == steps(1, 20) && steps(1, 20) != steps(2, 20), "the seed decides");
+    { // Of three files, with three starts in each frame of which a limit lets one through.
+        Stage s(folder);
+        s.sounds.vary("three", {.files = {"wood/step_1", "wood/step_2", "wood/step_3"}}), s.sounds.limit("three", {.apart = .01f});
+        std::vector<std::string> order;
+        for (int i = 0; i < 60; ++i) {
+            for (int k = 0; k < 3; ++k)
+                s.sounds.play("three");
+            order.push_back(s.sounds.voices().front().file), s.run(.1);
+        }
+        int back = 0, twice = 0;
+        for (std::size_t i = 2; i < order.size(); ++i)
+            back += order[i] == order[i - 2], twice += order[i] == order[i - 1];
+        check(!twice && back > 12 && back < 45, "three files do not come in a fixed order, also when some are turned away: " + std::to_string(back));
+    }
 
     Stage s(folder);
     const auto step = s.sounds.info(s.sounds.load("wood/step"));
@@ -1429,6 +1443,31 @@ void mistakes(const std::filesystem::path& folder) {
     full.run(.1);
     check(full.sounds.state().playing == 0 && bool(full.sounds.play("tone")), "and stopping them all makes room");
 }
+// A browser opens its sound late, or again. The mixer then gets all rules once more.
+void startingOver() {
+    const auto play = [](bool again) {
+        auto s = std::make_unique<Stage>(OFF);
+        s->sounds.load("tone", wav(48000, sine(440, .3))), s->sounds.load("words", wav(48000, sine(1000, .2))), s->sounds.load("steps", wav(48000, sine(3000, .2)));
+        s->sounds.duck(groups::music, groups::speech, {.volume = .25f}), s->sounds.level(groups::speech, -30), s->sounds.volume(groups::effects, .5f);
+        s->sounds.save("far", {{groups::effects, .5f}}), s->sounds.blend("far"), s->sounds.listen(Listener{});
+        s->sounds.play("tone", {.loop = true, .group = groups::music}), s->sounds.play("words", {.loop = true, .group = groups::speech});
+        s->sounds.play("steps", {.loop = true, .at = glm::vec3(3, 0, 0)});
+        s->run(1.5);
+        if (again)
+            s->sounds.restart();
+        s->run(1.5);
+        return s;
+    };
+    const auto once = play(false), twice = play(true);
+    near(once->sounds.state().ducked, decibel(.25), .1, "music is down"), near(twice->sounds.state().ducked, decibel(.25), .1, "and still after the mixer started over");
+    for (const double hertz : {440., 1000., 3000.})
+        for (const unsigned side : {0u, 1u})
+            near(tone(*twice, hertz, 3 * 48000 - 9600, 9600, side).first, tone(*once, hertz, 3 * 48000 - 9600, 9600, side).first, .001, "all is as loud as before");
+    const auto now = once->sounds.voices();
+    check(now.size() == 3, "all three play");
+    for (const auto& v : now)
+        near(v.level, v.file == "words" ? -30 : v.file == "tone" ? decibel(.3) - 3.7 : v.level, .8, "voices() knows the loudness that a group asks for: " + v.file);
+}
 void replacing() {
     Stage s;
     const auto sound = s.sounds.load("tone", wav(48000, sine(300)));
@@ -1658,7 +1697,7 @@ int main(int, char** argv) {
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     variations(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-steps");
     reasons(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-reasons");
-    replacing(), ownGroups(), files(), compressed(), damage(), platforms();
+    startingOver(), replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__
     speakersOfThisComputer();
 #endif

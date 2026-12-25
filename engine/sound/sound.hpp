@@ -163,7 +163,7 @@ struct Play {
 
 // How a sound differs each time, so that repeats do not sound like a machine.
 struct Vary {
-    std::vector<std::string> files{}; // One of them plays, never one of the last two. Empty: those the name stands for.
+    std::vector<std::string> files{}; // One of them plays, never the last one, and of four or more none of the last two. Empty: those the name stands for.
     float pitch = .06f; // Higher or lower by at most this share. .06 is a semitone.
     float volume = .2f; // Quieter by at most this share.
 };

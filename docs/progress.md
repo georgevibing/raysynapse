@@ -120,7 +120,7 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Outcome.** Numbered files play in turns that nobody can predict and never twice in a row. Engines, wind and the like follow a value. Footsteps come from animation events.
 
-**Tested without a sound card.** Of four files none of the last two plays again in 60 starts, and each has between 8 and 22 turns. The same seed gives the same order on each platform. Pitch stays within its share both ways, and volume only falls. Two loops that follow a value have the level and pitch of their curves within 0.002, together with volume and pitch of the voice. A value that rises for two seconds sounds the same at 20, 60 and 144 frames a second within 0.012 of full scale, without a click.
+**Tested without a sound card.** Of four files none of the last two plays again in 60 starts, and each has between 8 and 22 turns. Three files never play twice in a row and come in no fixed order, also when a limit turns two of three starts away. The same seed gives the same order on each platform. Pitch stays within its share both ways, and volume only falls. Two loops that follow a value have the level and pitch of their curves within 0.002, together with volume and pitch of the voice. A value that rises for two seconds sounds the same at 20, 60 and 144 frames a second within 0.012 of full scale, without a click.
 
 **Not tested.** By ear, with recorded steps and engines.
 
@@ -214,6 +214,8 @@ The limit set before was 0.1 ms for 512 silent sounds.
 | macOS and WebAssembly against the stored mix | −144 dB |
 
 **Cost.** The meter takes 28,000 cycles for 21.3 ms of sound, about 0.007 ms. 64 sounds with a place take 0.05 ms, 0.10 ms when all of them are muffled.
+
+**Found on the way.** In a browser the first rule of `duck` did nothing. When the mixer starts there, it is told all rules, and the free places after them ended the first one. Tests that mix into a buffer never started a mixer twice. They do now, and compare the levels before and after.
 
 **Not tested.** Whether the default times suit real music and speech was judged from other tools and not by listeners.
 
