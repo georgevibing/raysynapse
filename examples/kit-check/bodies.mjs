@@ -64,6 +64,7 @@ export function beside(dir, file, names) {
 
 export function check(dir) {
   const { states } = JSON.parse(readFileSync(join(dir, 'bodies.json'), 'utf8')), images = new Map(), failures = [], unmet = [];
+  if (!states.rest) throw Error(`${dir} shows another model, from --rig. It has no limits. Look at it with --beside`);
   const image = (name) => images.get(name) ?? images.set(name, read(dir, name)).get(name);
   const pixels = (a, b) => {
     const x = image(a).data, y = image(b).data;

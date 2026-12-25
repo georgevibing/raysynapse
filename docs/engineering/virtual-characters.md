@@ -290,7 +290,7 @@ Later work: blend shapes on clusters. Unreal has none, so this would go past the
 | One close body gets slower | One, in stage 3 | Keep today's path for a body that fills the view |
 | A cable that bends by more than 45 degrees at a joint strays by up to 2 pixels near the camera | Cables in Near, in stage 3 | A smaller error for that draw, with `DrawStyle::clusterError`. Else such cables keep today's path near the camera |
 | Loose boxes hide little | Clusters drawn beside those truly seen, in stage 4 | A sphere for each joint |
-| Weights in 11 bits show on a large hero | Hero against full weights, in stage 3 | Two words for a corner more |
+| Weights in 11 bits show on a large hero | Not on the driver, up to 0.7 m. Still open for a hero of 500,000 triangles | Two words for a corner more |
 | Hair and lashes hardly simplify. 75,000 triangles of the driver's hair stay whole up to 20 m | Five hundred | They stay on today's path with levels of their own |
 | Import takes about five times as long with the option | [Measured](#the-option-the-reader-and-the-detail-levels) | It is off by default. Before stage 7, make the parts of a model at the same time |
 
@@ -390,9 +390,12 @@ The [player](../../examples/kit-check/bodies.cpp) draws a trunk of 8 joints with
 - **The missed limit.** The pixels are single ones on edges of leaves and holes, up to 88 of 255 without temporal antialiasing and up to 24 with it. The clusters keep positions on a grid of about a micrometre, so an edge that passes that close to the middle of a pixel falls on its other side. Today's path has the same effect: a body that the processor posed and the same one from the graphics card differ in 4 pixels, up to 20 of 255. A finer grid would not end it.
 - **The two backends** differ from each other as much as they do with every triangle.
 - **The body and its shadow.** The body comes from clusters and its shadow from the simpler versions. Close up, in a low sun and where both change their detail no stripes appeared. What differs from every triangle is the border of the shadow on the body, by up to 16 of 255, and it differs as much today, because the shadow is the same one.
+- **The driver**, from `--rig`, with cut-out hair and lashes. Whole and from 3 m it looks the same from clusters, from the simpler versions and from every triangle. With the face 0.7 m away and no antialiasing the clusters stray more than the simpler versions: 16 blocks of 8,040 against 11, 0.20% against 0.14%. All five are at the eyes, where one pixel of error thins the lashes. At .001 pixels none differs. With temporal antialiasing both have 8. The body of this test has no such lashes, so the check does not catch it.
+- **Rounded weights.** The same character with every triangle, imported with and without the option, differs by at most 2 of 255, and by 8 in one pixel of the close face.
+- **Scenes without such a body.** The cluster check of static models was drawn on Direct3D 12 7 times before this change and 10 times after it, in Chromium 5 and 4 times. Pictures that never change before it, 28 of 48 on Direct3D 12 and 25 of 48 in Chromium, are the same bytes after it. The others change from run to run before it as well. One run in ten after it, the first, ended the shot `disk` with four pieces still on their way from the disk, so it failed. The shot has a fixed 120 frames. No later run did that, and the cause is not known. All 20 pictures of `--vectors`, with a skinned model, are the same bytes on both backends.
 - **What falls back** draws its triangles, and `virtualGeometry().keeps` says why: shape keys, a see-through or outlined draw, a wireframe, a shader that moves vertices, no matrices, too many joints for the lists, no room for the simplest pieces. A device with too few bindings names that in `reason`.
 
-Not done in this stage: any time, the cables of the plan in a picture, a hero with full weights beside one with rounded ones, and a person who watches it.
+Not done in this stage: any time, the cables of the plan in a picture, a graphics card with few bindings, and a person who watches it.
 
 ## Changes that wait
 
