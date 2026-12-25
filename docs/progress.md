@@ -2,6 +2,20 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## The Last Coal plays through the sound module
+
+25 December 2026 · MacBook Air M5, Chromium · offline mix, live page
+
+**Outcome.** The example had its own audio twice: XAudio2 with Media Foundation on Windows and Web Audio in the browser, 585 lines. [One file](../examples/last-coal/playback.hpp) for both and a button for the page replace them, 210 lines. The game no longer needs Media Foundation, which some editions of Windows lack.
+
+**Same mix.** Against the old formula with the same recordings, eight camera places and modes, each side is within 1.1 dB. The flame and the embers now have a place, so headphones on Windows hear them in front or behind.
+
+**Memory.** 3.0 MB, because the tracks stay compressed. The old players held 24.9 MB on Windows and 49.8 MB in the browser. The page downloads 0.16 MB more than before.
+
+**Check.** [Its test](../examples/last-coal/sound-tests.cpp) mixes into a buffer: levels, left and right, pause, restart, silence and missing files. [The live test](../examples/last-coal/review/README.md#check-the-live-mix) passes in Chromium with real clicks and two failed downloads.
+
+**Found on the way.** `load()` of a file that is not there gave a `Sound` that could not be asked. It converts to false now.
+
 ## Sound in the TypeScript package
 
 25 December 2026 · `raysynapse/sound` · MacBook Air M5, Chromium and Playwright WebKit without speakers

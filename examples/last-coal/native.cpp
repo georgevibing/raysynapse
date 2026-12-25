@@ -1,5 +1,5 @@
 #include "scene.hpp"
-#include "sound-win.hpp"
+#include "playback.hpp"
 #include <engine/device/d3d12/display.hpp>
 #include <windowsx.h>
 #include <algorithm>
@@ -637,6 +637,21 @@ LRESULT CALLBACK events(HWND window, UINT message, WPARAM key, LPARAM data) {
 
 constexpr auto title = L"The Last Coal   |   B burn   L scatter   T refraction   G gust   F fuel   R restart   Space pause   ` fly";
 
+std::wstring label(sound::Playback::Mode mode, sound::Playback::Status status) {
+    using Status = sound::Playback::Status;
+    const std::wstring name = mode == sound::Playback::Mode::music ? L"Fire + music" : L"Fire only";
+    switch (status) {
+    case Status::off: return L"Off";
+    case Status::loading: return L"Loading";
+    case Status::failed: return L"Unavailable, M to retry";
+    case Status::silent: return name + L" (no speakers)";
+    case Status::blocked:
+    case Status::muted: return name + L" (muted)";
+    case Status::playing: break;
+    }
+    return name;
+}
+
 HWND create(Controls& controls) {
     WNDCLASSW cls{};
     cls.hInstance = GetModuleHandleW(nullptr);
@@ -755,9 +770,10 @@ int main(int argc, char** argv) try {
     controls.allowAudio = interactive && !debug;
     HWND window = interactive ? create(controls) : nullptr;
     auto directory = fs::absolute(argv[0]).parent_path();
+    controls.audio = sound::Playback(directory / "audio");
     Player player(window, directory, debug, shot.capacity, ordered);
     if (interactive) {
-        const wchar_t* lastStatus = nullptr;
+        std::pair heard{sound::Playback::Mode::fire, sound::Playback::Status::failed};
         auto previous = Clock::now();
         double owed = 1.;
         ShowWindow(window, SW_SHOW);
@@ -795,10 +811,10 @@ int main(int argc, char** argv) try {
             }
             if (controls.allowAudio) {
                 bool muted = controls.paused || GetForegroundWindow() != window || IsIconic(window);
-                auto status = controls.audio.update(shot.frame, directory, muted);
-                if (status != lastStatus) {
-                    SetWindowTextW(window, (std::wstring(title) + L"   |   M audio   " + status).c_str());
-                    lastStatus = status;
+                const auto status = controls.audio.update(shot.frame, float(dt), muted);
+                if (std::pair now{controls.audio.playing(), status}; now != heard) {
+                    heard = now;
+                    SetWindowTextW(window, (std::wstring(title) + L"   |   M audio   " + label(now.first, now.second)).c_str());
                 }
             }
         }

@@ -4,7 +4,7 @@ Use the [review runner](run.mjs) to compare the native and WebGPU players at 167
 
 ## Check the live mix
 
-Build with `make coal-web`. Run `node examples/last-coal/review/audio.mjs` with Google Chrome installed and the Playwright setup below. It runs the live player with browser output muted. It checks startup without MP3 requests, two failed downloads, retry, all four loop lengths, signal level, wind response, pause, restart, the three sound modes and the switch to video. It blocks the video download. The separate [recording check](../audio/README.md#rebuild-the-soundtrack) uses FFmpeg.
+Build with `make coal-web`. Run `node examples/last-coal/review/audio.mjs` with Google Chrome installed and the Playwright setup below. Set `VIEWER_CHANNEL=chromium` to use Playwright's own browser. It runs the live player with browser output muted. It checks startup without MP3 requests, two failed downloads, retry, all four tracks, signal level, wind response, pause, restart, the three sound modes and the switch to video. It blocks the video download. The separate [recording check](../audio/README.md#rebuild-the-soundtrack) uses FFmpeg.
 
 ## Run a matched check
 

@@ -219,6 +219,7 @@ async function setup() {
     const medium = device.createBindGroup({layout:composite.getBindGroupLayout(0),
         entries:[...inputs,{binding:2,resource:{buffer:field[0]}},{binding:1,resource:{buffer:velocity[0]}},{binding:7,resource:scene},{binding:13,resource:reflected}]})
     audio=soundPlayer(host,$("#sound"),playerAsset)
+    window.inspectSound=audio.inspect
     let camera=entrance(), saved=null, paused=options.has("manual")||reduced, fuel=true
     let gust=0, tick=0, wind=0, mode=Number(options.get("mode")||0), exposure=1, highOrder=true
     let water=options.has("water"), hearth=options.has("hearth"), scatter=options.has("scatter"), refraction=options.has("refraction")
@@ -469,7 +470,7 @@ async function setup() {
         owed-=steps
         for(let i=1;i<steps;i++)draw(true,false)
         draw(steps>0)
-        audio.update()
+        audio.update(dt)
         if(tick%6===0)update()
         requestAnimationFrame(animate)
     }
