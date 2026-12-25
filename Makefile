@@ -98,7 +98,7 @@ lab-test: ## Run the native particle replay without a GPU
 	$(call ctest,lab-test)
 
 ##@ Windows players. make start builds and opens them
-.PHONY: game crossing orbit district hills fires coal relay viewer viewer-capture station relay-models
+.PHONY: game crossing orbit district sound-walk hills fires coal relay viewer viewer-capture station relay-models
 game: station ## Pack Night Line and build the native game into BUILD/game/player
 	$(call build,game,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)")
 	$(call ctest,game)
@@ -112,6 +112,8 @@ orbit: ## Build Tidal Relay for D3D12 and test its spawn and collision rules
 
 district: ## Build the District level for D3D12: streamed blocks, a GPU-posed crowd and a live screen
 	$(call build,district,examples/district)
+sound-walk: ## Build Sound Walk for D3D12: a yard that uses the whole sound module
+	$(call build,sound-walk,examples/sound-walk)
 hills: ## Build Hills for D3D12: the robot on heightfield terrain with a painted path
 	$(call build,hills,examples/hills)
 
@@ -140,7 +142,7 @@ relay-models: ## Generate Relay's editable Blender keys and compile both rigs
 	node examples/relay/build.mjs "$(BUILD)/relay-models"
 
 ##@ Browser players. Activate Emscripten first, or use make start
-.PHONY: game-web crossing-web orbit-web district-web hills-web fires-web coal-web relay-web viewer-web starter-web particle-lab-web site
+.PHONY: game-web crossing-web orbit-web district-web sound-walk-web hills-web fires-web coal-web relay-web viewer-web starter-web particle-lab-web site
 game-web: station ## Pack Night Line and build the WebGPU game into BUILD/game-web/player
 	$(call build,game-web,examples/game,"-DSTATION_PACK:FILEPATH=$(station_pack)",emcmake)
 
@@ -152,6 +154,8 @@ orbit-web: ## Build Tidal Relay for WebGPU
 
 district-web: ## Build the District level for WebGPU
 	$(call build,district-web,examples/district,,emcmake)
+sound-walk-web: ## Build Sound Walk for WebGPU
+	$(call build,sound-walk-web,examples/sound-walk,,emcmake)
 hills-web: ## Build Hills for WebGPU
 	$(call build,hills-web,examples/hills,,emcmake)
 
@@ -180,7 +184,7 @@ typescript-web: npm ## Build the TypeScript example with that package
 particle-lab-web: ## Build the particle editor with Emscripten and Slang
 	$(call build,particle-lab,examples/particle-lab,,emcmake)
 
-site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web ## Build the WebGPU games, Studio, flights and searchable documentation
+site: coal-web particle-lab-web game-web orbit-web viewer-web starter-web district-web sound-walk-web ## Build the WebGPU games, Studio, flights and searchable documentation
 	$(call build,worlds-web,examples/worlds,,emcmake)
 	node website/build.mjs
 	node --test website/site.test.mjs

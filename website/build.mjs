@@ -43,17 +43,20 @@ for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
 writeFileSync(output+"/starter/index.html",readFileSync("out/starter-web/player/index.html","utf8").replace("</head>",
   `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
-// District uses the starter's page and script, with its own program and content.
-mkdirSync(output+"/district",{recursive:true});
-for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
-  copyFileSync("out/district-web/player/"+file,output+"/district/"+file);
-writeFileSync(output+"/district/index.html",readFileSync("out/district-web/player/index.html","utf8").replace("</head>",
-  `<meta property="og:image" content="${site}media/share.jpg">
+// These use the starter's page and script, with their own program and content.
+for (const game of ["district","sound-walk"]) {
+  mkdirSync(output+"/"+game,{recursive:true});
+  for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
+    copyFileSync(`out/${game}-web/player/${file}`,`${output}/${game}/${file}`);
+  writeFileSync(`${output}/${game}/index.html`,readFileSync(`out/${game}-web/player/index.html`,"utf8").replace("</head>",
+    `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
+}
 // These pages carry the licences of what is built into them, as a packaged game does.
-// District copies its font from the starter.
+// District and Sound Walk copy their font from the starter.
 for (const [game,title,project] of [["starter","the RaySynapse starter","examples/starter/template"],
                                     ["district","District","examples/starter/template"],
+                                    ["sound-walk","Sound Walk","examples/starter/template"],
                                     ["worlds","the RaySynapse worlds","examples/worlds"]]) {
   const unlisted = writeNotices(output+"/"+game,{project,title,web:true,build:"out/"+game+"-web"});
   if (unlisted.length) throw new Error(`The hosted ${game} page has no licence text for ${unlisted.join(", ")}.`);

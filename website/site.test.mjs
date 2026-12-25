@@ -83,8 +83,8 @@ test("both games are playable from their own project paths with local shaders", 
   assert.ok(existsSync(output+"night-shift/station.mjs"));
   assert.doesNotMatch(home,/game\.data|orbit\.data/);
 });
-test("the starter game and District are hosted under their own paths and check the browser first", () => {
-  for (const game of ["starter","district"]) {
+test("the starter game, District and Sound Walk are hosted under their own paths and check the browser first", () => {
+  for (const game of ["starter","district","sound-walk"]) {
     for (const file of ["index.html","host.js","support.js","game.js","game.wasm","game.data"])
       assert.ok(statSync(output+game+"/"+file).size > 0, game+"/"+file);
     const page=readFileSync(output+game+"/index.html","utf8");
@@ -93,9 +93,9 @@ test("the starter game and District are hosted under their own paths and check t
     // Each hosted game carries the licences of what is built into it.
     for (const file of ["NOTICES.txt","RaySynapse.txt","GLM.txt","stb_truetype.txt","Emscripten.txt","Emdawnwebgpu.txt","fonts-OFL.txt"])
       assert.ok(statSync(output+game+"/licenses/"+file).size > 0, game+"/licenses/"+file);
-    // The starter plays sound, so it carries the two readers of sound files and the head for headphones.
+    // A game that plays sound carries the two readers of sound files and the head for headphones.
     for (const file of ["stb_vorbis.txt","dr_mp3.txt","SADIE-II.txt"])
-      assert.equal(existsSync(output+game+"/licenses/"+file), game === "starter", game+"/licenses/"+file);
+      assert.equal(existsSync(output+game+"/licenses/"+file), game !== "district", game+"/licenses/"+file);
     const notices=readFileSync(output+game+"/licenses/NOTICES.txt","utf8");
     assert.doesNotMatch(notices,/was not found/);
     // The texture transcoder is optional. Its licence ships exactly when the build has it.
@@ -105,6 +105,7 @@ test("the starter game and District are hosted under their own paths and check t
   }
   // The download a player waits for. The guides state it.
   assert.ok(statSync(output+"district/game.data").size < 10*1024*1024);
+  assert.ok(statSync(output+"sound-walk/game.data").size < 8*1024*1024);
 });
 test("particle editor has a local simulation, GPU kernels and searchable guides", () => {
   const html=readFileSync(output+"index.html","utf8");

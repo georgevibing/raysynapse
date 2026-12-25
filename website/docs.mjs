@@ -129,6 +129,7 @@ const sources = [
   ["Examples", "Games", "station-finishes", "Dress the station", "examples/game/surfaces.md", "The station's materials."],
   ["Examples", "Games", "orbit", "Tidal Relay source", "examples/orbit/README.md", "A top-down arcade game."],
   ["Examples", "Games", "district", "District", "examples/district/README.md", "Many features working together in one level."],
+  ["Examples", "Games", "sound-walk", "Sound Walk", "examples/sound-walk/README.md", "A yard to listen to: places, echo, walls and music."],
   ["Examples", "Games", "typescript-example", "TypeScript example", "examples/typescript/README.md", "The robot in a small game written in TypeScript."],
   ["Examples", "Games", "crossing", "Signal Crossing", "examples/stage-check/README.md", "Spawn, move and recover models."],
   ["Examples", "Games", "relay", "Relay", "examples/relay/README.md", "A small game on the stock pipeline."],
