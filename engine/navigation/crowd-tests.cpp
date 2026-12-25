@@ -130,12 +130,12 @@ void corridor() {
         const float side = i % 2 ? 1.f : -1.f, far = float(i / 8) * .9f, z = float(i / 2 % 4) * .9f - 1.35f;
         s.actors.push_back({{side * (8 + far), 0, z}, {-side * (8 + float(4 - i / 8) * .9f), 0, z}});
     }
-    walk(s, "corridor", 60, .25f, 6, 2, 0xfcd797995ff6bc87);
+    walk(s, "corridor", 60, .25f, 6, 2, 0x9ae8a779c0d9fcd4);
 }
 void crossing() {
     Scene s;
     s.floor(-18, -18, 18, 18), s.grid(7, 7, {-10, 0, 0}, 1, {20, 0, 0}), s.grid(7, 7, {0, 0, -10}, 1, {0, 0, 20});
-    walk(s, "crossing", 40, .2f, 4, 2, 0x16ed7835aa4c1b87);
+    walk(s, "crossing", 40, .2f, 4, 2, 0xc16cc13ae707e77c);
 }
 void circle() {
     Scene s;
@@ -766,6 +766,26 @@ void ferry() {
     run(8);
     CHECK(crowd.state(late).doing == Doing::arrived && map.problems().empty() && crowd.restore(crowd.save()));
 }
+// Others stand close around a place, but not on it. Whoever is sent there gets as near as it can, and says that it has arrived.
+void between() {
+    test::Level level;
+    test::box(level, {}, {-8, -.5f, -8}, {8, 0, 8});
+    Map map({.threads = 0});
+    map.add({.points = level.points, .indices = level.indices});
+    map.finish();
+    for (int turn = 0; turn < 16; ++turn)
+        for (const float apart : {.62f, .7f, .78f, .9f}) {
+            Crowd crowd(map);
+            for (const auto& [x, z] : {std::pair(1.f, 0.f), {-1.f, 0.f}, {0.f, 1.f}, {0.f, -1.f}})
+                crowd.add({.at = {x * apart, 0, z * apart}});
+            const float angle = float(turn) * .3927f;
+            const auto last = crowd.add({.at = {5 * std::cos(angle), 0, 5 * std::sin(angle)}});
+            crowd.go(last, {0, 0, 0});
+            for (int i = 0; i < 60 * 15; ++i)
+                map.update(), crowd.update(tick);
+            CHECK(crowd.state(last).doing == Doing::arrived && flat(crowd.state(last).at) < 1.91f);
+        }
+}
 // The ship goes at every possible moment: while somebody waits for it, steps on, rides, steps off or asks for a way.
 void sinking() {
     test::Level land, deck;
@@ -813,7 +833,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

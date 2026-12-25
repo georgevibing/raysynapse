@@ -133,6 +133,8 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 Nobody stood still for longer than 0.9 s on the way. In the last row 18 took the stones and the others the bridge, because the queue counts. Over the stones alone it would take 80 s.
 
+**Places that are taken.** Four people stand close around a goal, at four distances, and one more is sent there from 16 sides. In 6 of 64 cases it stood in front of them and never said that it had arrived. Now it does in all of them, after 11 s at the latest, and moves up when there is room.
+
 **Speed.** One processor thread. The town has 8 by 8 blocks, 180 m on a side, with 40,000 triangles and 9,090 polygons of ground.
 
 | | Native | WebAssembly |

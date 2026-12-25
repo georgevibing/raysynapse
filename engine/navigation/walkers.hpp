@@ -463,7 +463,8 @@ struct Walkers {
             return;
         }
         const float top = std::max(w.set.speed * std::max(1.f, w.how.pace), .1f);
-        const float hurry = stands || (w.next + 1 == w.path.corners.size() && w.left < w.set.radius * 5) ? 0 : std::min(2.5f, std::max(0.f, w.held - .5f)); // Rather aside than still, after a while.
+        const float patience = w.next + 1 == w.path.corners.size() && w.left < w.set.radius * 5 ? 4 : .5f; // Near to its goal it waits longer.
+        const float hurry = stands ? 0 : std::min(2.5f, std::max(0.f, w.held - patience)); // Rather aside than still, after a while.
         const auto score = [&](glm::vec2 v, float worst) {
             float cost = 2 * length(v - w.desired) / top + .75f * length(v - w.velocity) / top + hurry * std::max(0.f, 1 - length(v) / top);
             if (cost >= worst)
@@ -931,17 +932,19 @@ struct Walkers {
             else
                 rest(w, goal == Why::nothing ? Doing::arrived : Doing::stopped), w.why = goal;
         };
+        const auto later = [&] { // It goes on as soon as the others have left.
+            const auto place = w.path.corners.back().at;
+            const bool own = !w.returning && !w.follows && w.why == Why::nothing;
+            there();
+            if (own)
+                w.post = place;
+        };
         if (away <= (w.returning ? .1f : w.how.stop) + .02f || (w.returning && w.held > 3))
             return there();
         if (w.held > 2 && away < w.how.stop + w.set.radius * 4)
             for (std::uint32_t k = 0; k < w.nears; ++k) // Somebody stands on that very place: beside it is there.
                 if (const auto& o = all[w.near[k].index]; o.doing != Doing::going && o.doing != Doing::waiting && length(flat(o.at) - flat(w.path.corners.back().at)) < w.set.radius + o.set.radius) {
-                    const auto place = w.path.corners.back().at;
-                    const bool own = !w.returning && !w.follows && w.why == Why::nothing && between(o.goal, w.goal) > w.set.radius;
-                    there();
-                    if (own)
-                        w.post = place; // As soon as the other one has left.
-                    return;
+                    return between(o.goal, w.goal) > w.set.radius ? later() : there();
                 }
         const auto atWall = [&] { // One is right beside it, and nobody is close.
             if (w.walls.empty() || std::ranges::any_of(std::span(w.near).first(w.nears), [&](const Near& one) { return length(flat(all[one.index].at) - flat(w.at)) < (w.set.radius + all[one.index].set.radius) * 1.5f; }))
@@ -950,12 +953,15 @@ struct Walkers {
             const auto edge = b - a, from = flat(w.at) - a;
             return length(from - edge * std::clamp(dot(from, edge) / std::max(dot(edge, edge), 1e-9f), 0.f, 1.f)) < w.set.radius;
         };
-        if (w.held > 2 && away < w.how.stop + w.set.radius && (!w.nears || w.why != Why::nothing || atWall())) // No further because of a wall.
+        if (away < w.how.stop + w.set.radius && (w.held > 6 || (w.held > 2 && (!w.nears || w.why != Why::nothing || atWall())))) // No further because of a wall, or of others.
             return there();
-        if (w.held > 8 && w.why != Why::nothing && away < w.how.stop + w.set.radius * 10) // Or of others, who may have got no further either.
-            for (std::uint32_t k = 0; k < w.nears; ++k)
-                if (const auto& o = all[w.near[k].index]; length(flat(o.at) - flat(w.at)) < (w.set.radius + o.set.radius) * 1.5f)
-                    return there();
+        if (w.held > 8 && away < w.how.stop + w.set.radius * (w.why != Why::nothing ? 10 : 6)) // Or of others, who may have got no further either.
+            for (std::uint32_t k = 0; k < w.nears; ++k) {
+                const auto& o = all[w.near[k].index];
+                const bool blocks = w.why != Why::nothing || (o.doing != Doing::going && o.doing != Doing::waiting && length(flat(w.path.corners.back().at) - flat(o.at)) < away);
+                if (blocks && length(flat(o.at) - flat(w.at)) < (w.set.radius + o.set.radius) * 1.5f)
+                    return later();
+            }
         // Others stand there already: next to them is there too.
         bool touches = false;
         for (std::uint32_t k = 0; k < w.nears && !touches; ++k) {
