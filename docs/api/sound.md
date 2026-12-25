@@ -18,6 +18,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `using engine::sound::Walls = std::function<Barrier(const glm::vec3& sound, const glm::vec3& listener)>`
 - `enum class engine::sound::Priority : std::uint32_t { low, normal, high, vital, automatic }` — Who is heard when too much plays at once.
 - `enum class engine::sound::When : std::uint32_t { now, beat, bar, end }` — What something waits for in the music.
+- `using engine::sound::Driven = std::vector<Loop>`
 - `enum class engine::sound::Headphones { automatic, on, off }` — How sounds with a place reach the ears.
 - `enum class engine::sound::Status { playing, starting, blocked, paused, silent, failed, offline }` — Why sound comes out of the speakers, or does not.
 - `std::shared_ptr<Backend> engine::sound::speakers(const core::Limits& limits)` — Speakers of this computer or this page.
@@ -114,6 +115,21 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `glm::vec3 facing{0, 0, -1}` — Where the cone points to.
 - `Space space{}`
 
+### `engine::sound::Vary` — How a sound differs each time, so that repeats do not sound like a machine.
+- `std::vector<std::string> files{}` — One of them plays, never one of the last two. Empty: those the name stands for.
+- `float pitch = .06f` — Higher or lower by at most this share. .06 is a semitone.
+- `float volume = .2f` — Quieter by at most this share.
+
+### `engine::sound::Curve` — A line through points {value, result}, in rising order.
+- `std::vector<glm::vec2> points`
+- `float at(float value, float otherwise) const` — otherwise: without points.
+
+### `engine::sound::Loop` — A sound that follows a value of the game, such as the revs of an engine.
+- `std::string file`
+- `Curve volume{}` — Without points: 1, 1 and 24000 hertz.
+- `Curve pitch{}`
+- `Curve treble{}`
+
 ### `engine::sound::Layer` — A piece of music.
 - `std::string file`
 - `float volume = 1` — 0 is silent, and costs nothing until layer() turns it up.
@@ -142,6 +158,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::uint32_t voices = 512` — Copies that can play at once. The least important one makes room for one more.
 - `std::uint32_t heard = 64` — The most that are mixed at once. The rest go on in silence and come back in time.
 - `std::uint64_t memory = 128ull << 20` — Bytes of samples. A second in stereo takes 192 kB.
+- `std::uint32_t seed = 1` — Of what vary() chooses. The same seed gives the same choices.
 - `float stream = 20` — Seconds. A longer file stays compressed in memory and is read while it plays.
 - `bool keepPlaying = false` — The mix fades out and waits when update() has not been called for a second: the page is hidden, the window is minimized or a debugger stopped the game.
 - `Headphones headphones = Headphones::automatic`
@@ -205,6 +222,9 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `bool ready() const` — Nothing is loading any more.
 - `Voice play(std::string_view file, const Play& play = {})`
 - `Voice play(Sound sound, const Play& play = {})`
+- `bool vary(std::string_view name, const Vary& how = {})` — Sounds that are never quite the same. step1.wav, step2.wav and step3.wav need no more than play("step"). vary("step") changes pitch and volume a little too, and vary("hit", {.files = {"clang", "thud"}}) makes a new name.
+- `Voice drive(const Driven& sound, float value, const Play& play = {})` — Start a sound that follows a value, then tell it the value every frame.
+- `bool drive(Voice voice, float value, float seconds = .05f)`
 - `bool stop(Voice voice, float fade = .02f)`
 - `void stop(Group group, float fade = .02f)`
 - `bool pause(Voice voice)`

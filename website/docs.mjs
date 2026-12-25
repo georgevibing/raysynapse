@@ -91,6 +91,7 @@ const sources = [
   ["Features", "Game kit", "sound-voices", "Play many sounds at once", "docs/sound-voices.md", "Priorities, limits and sounds that wait in silence."],
   ["Features", "Game kit", "sound-rooms", "Echo and walls", "docs/sound-rooms.md", "Rooms that answer and walls that muffle."],
   ["Features", "Game kit", "music", "Music that follows the game", "docs/music.md", "Change on the beat, add layers and stream long files."],
+  ["Features", "Game kit", "sound-feel", "Sounds that feel alive", "docs/sound-feel.md", "Steps that differ and engines that follow a value."],
   ["Features", "Game kit", "reach", "Quality tiers and touch", "docs/reach.md", "Fit each device and play with fingers."],
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
