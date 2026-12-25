@@ -1619,7 +1619,8 @@ void distant() {
     stage.detail(0);
     check(second.prepare({camera, 100, 100}, {}, stage.policy()).ranges.empty() && stage.stats().simplified == 0,
           "Zero draws every triangle");
-    check(offered(idAt(-3)).levels.empty(), "In shadows too");
+    const auto shadows = offered(idAt(-3));
+    check(shadows.levelError == 0 && shadows.clusters == render::clusters::NONE, "In shadows too");
     stage.detail(.5f);
     bool refused = false;
     try {
