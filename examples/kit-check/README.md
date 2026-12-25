@@ -396,6 +396,7 @@ The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when
 - at next to no error a block of 8 × 8 pixels differs by more than 3 of 255
 - at one pixel of error, near, far or with 12 bodies, more than 1% of the blocks differ by more than 2, or one by more than 16
 - close to a low sun, or on a walk from 1.2 to 8 m, more blocks differ than with simpler versions
+- the camera looks away and back, or the detail changes, and the body is not as it should be at once
 - a body with too little memory leaves something out
 - shape keys, a see-through body or missing matrices do not fall back to the same picture, or do not say why
 - joints that are one frame old go unseen. That is the control.
@@ -408,6 +409,12 @@ To look at a model of your own, import it with `--virtual-characters` and give i
 out/kit-check/bodies-player/kit-check-bodies.exe out/hero-win --rig out/hero.rig
 node examples/kit-check/bodies.mjs --web out/kit-check-web/bodies-player out/hero-web out/hero.rig
 node examples/kit-check/bodies.mjs --beside out/hero-win out/hero.png near far edge
+```
+
+`--cost` times groups of bodies at 1920 × 1080 with every triangle, from simpler versions and from virtual geometry: here 12 of them 3 m away and 24 at 20 m. The player for Windows needs `-DKIT_CHECK_COST=ON`. Add `--web` and the folder of the browser player to time a browser, and `--world <folder>` to put them in a town of [dense-scene.mjs](reference/dense-scene.mjs).
+
+```sh
+node examples/kit-check/bodies.mjs --cost out/kit-check-cost/bodies-player/kit-check-bodies.exe 12:3,24:20 out/hero.rig
 ```
 
 ## Hidden objects

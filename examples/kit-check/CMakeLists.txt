@@ -170,7 +170,7 @@ add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E cop
     "${cluster_pages}" "${folder}/cluster-pages" VERBATIM)
 
 # Posed bodies from clusters: kit-check-bodies (bodies.cpp), a small player of its own.
-if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR AND NOT KIT_CHECK_COST)
+if(NOT KIT_CHECK_RECORD_INPUTS AND NOT KIT_CHECK_TEMPORAL_CEILING AND NOT KIT_CHECK_FSR2 AND NOT KIT_CHECK_SSSR)
     set(bodyFolder "${CMAKE_CURRENT_BINARY_DIR}/bodies-player")
     set(bodyModels "${CMAKE_CURRENT_BINARY_DIR}/bodies")
     add_executable(kit-check-bodies bodies.cpp)

@@ -2,6 +2,9 @@
 // Posed bodies drawn from clusters by kit-check-bodies (bodies.cpp), against the same frame with every triangle.
 //   node bodies.mjs <folder from kit-check-bodies>
 //   node bodies.mjs --web <player folder> <new folder> [<other.rig>]
+//   node bodies.mjs --cost [--web [--passes]] [--world <folder>] <player> <bodies>:<metres>[,...] [<file.rig> ...]
+//     times bodies with every triangle, from simpler versions and from clusters, twice each. The player for Windows needs
+//     -DKIT_CHECK_COST=ON. --world takes a folder of reference/dense-scene.mjs and draws each file as it is
 //   node bodies.mjs --beside <folder> <new picture> [<shot> ...]   puts clusters, detail levels and triangles side by side
 // Limits chosen before the first run, in 8-bit codes:
 //  - with next to no error (`Stage::detail(.001f)`) no pixel differs by more than 3, at rest and while the body moves;
@@ -16,41 +19,99 @@
 // miss is printed as LIMIT NOT MET, and what fails instead is a block of 8 by 8 pixels that differs by more than 3.
 // --web needs Playwright. Set PLAYWRIGHT_PATH if it is installed elsewhere.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { PNG } from 'pngjs';
 
-async function capture(player, out, rig) {
-  mkdirSync(out);
-  if (rig) copyFileSync(rig, join(player, 'other.rig'));
+// Opens the player in a browser and hands its page to `use`.
+async function visit(player, query, size, flags, use) {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
   const port = await new Promise((done) => {
     const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)); });
   });
   const server = spawn(process.execPath, [resolve(import.meta.dirname, '../../website/serve.mjs'), String(port), player]);
-  const browser = await chromium.launch({ channel: 'chromium', args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])] });
+  const browser = await chromium.launch({ channel: 'chromium', args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), ...flags] });
   try {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: size[0], height: size[1] }, deviceScaleFactor: 1 });
+    page.on('console', (message) => console.log(message.text()));
     for (let tries = 0; ; ++tries) {
-      try { await page.goto(`http://127.0.0.1:${port}/${rig ? '?rig=other.rig' : ''}`); break; } catch (error) {
+      try { await page.goto(`http://127.0.0.1:${port}/?${query.join('&')}`); break; } catch (error) {
         if (tries === 20) throw error;
         await new Promise((done) => setTimeout(done, 100));
       }
     }
     console.log('bodies', JSON.stringify(await page.evaluate(() => window.ready)));
+    await use(page);
+  } finally {
+    await browser.close();
+    server.kill();
+  }
+}
+
+async function capture(player, out, rig) {
+  mkdirSync(out);
+  if (rig) copyFileSync(rig, join(player, 'other.rig'));
+  await visit(player, rig ? ['rig=other.rig'] : [], [960, 540], [], async (page) => {
     const { shots } = JSON.parse(await page.evaluate(() => window.shotLog()));
     for (const [i, name] of shots.entries()) {
       await page.evaluate((shot) => window.draw(shot), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
     writeFileSync(join(out, 'bodies.json'), await page.evaluate(() => window.shotLog()));
-  } finally {
-    await browser.close();
-    server.kill();
+  });
+}
+
+// What groups of bodies cost, drawn from every triangle, from simpler versions and from clusters, each twice and in turns.
+// `player` is a program that was built with -DKIT_CHECK_COST=ON, or with --web the folder of a web player. With `world`, a
+// folder of reference/dense-scene.mjs, they stand between still objects from clusters, and each file is a way of its own.
+// `passes` also prints the time of each pass of a browser frame.
+async function cost(player, { web, world, passes }, scenes, rigs) {
+  const ways = world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0]];
+  const say = (label) => { // What else runs on the card. This player does not draw yet.
+    const seen = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,power.draw,clocks.gr,memory.used', '--format=csv,noheader'], { encoding: 'utf8' });
+    console.log(`CARD ${label} ${seen.stdout?.trim() || 'unknown'}`);
+  };
+  const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  if (!web) {
+    for (const [count, distance] of scenes) {
+      await pause(1000);
+      say(`${count} at ${distance} m`);
+      const done = spawnSync(player, ['--cost', String(count), String(distance), ...rigs.flatMap((rig) => ['--rig', rig]), ...(world ? ['--world', world] : [])], { stdio: 'inherit' });
+      if (done.status) throw Error(`The player stopped with ${done.status}`);
+    }
+    return;
   }
+  const files = rigs.map((rig, i) => { copyFileSync(rig, join(player, `other${i}.rig`)); return `other${i}.rig`; });
+  const parts = world ? readdirSync(world).filter((name) => name.endsWith('.pack') || name === 'scene.txt') : [];
+  if (world) mkdirSync(join(player, 'world'), { recursive: true });
+  for (const name of parts) copyFileSync(join(world, name), join(player, 'world', name));
+  const query = ['cost', ...(files.length ? [`rigs=${files}`] : []), ...(world ? [`world=${parts.map((name) => `world/${name}`)}`] : []), ...(passes ? ['passes'] : [])];
+  // At 60 frames a second a fast card has little to do and lowers its clock.
+  await visit(player, query, [1920, 1080], ['--disable-gpu-vsync', '--disable-frame-rate-limit'], async (page) => {
+    for (const [count, distance] of scenes) {
+      await page.evaluate(([count, distance]) => window.costGroup(count, distance), [count, distance]);
+      await pause(1000);
+      say(`${count} at ${distance} m`);
+      for (let half = 0; half < 2; ++half) for (const [draws, name, file] of ways) {
+        const { all, state } = await page.evaluate(async ([draws, file, early]) => {
+          window.costOpen(draws, file);
+          const all = [];
+          for (let i = -early; i < 60; ++i) {
+            const one = await window.costFrame();
+            if (i >= 0) all.push(one);
+            await window.costBusy();
+          }
+          return { all, state: window.costState() };
+        }, [draws, file, world ? 60 : 20]);
+        const middle = (list, share) => list.sort((a, b) => a - b)[Math.floor(share * (list.length - 1))], part = (k, share) => middle(all.map((one) => one[k]), share).toFixed(2);
+        console.log(`COST ${count} ${distance} ${name} ${half} ${part(1, .5)} ${part(1, .95)} - - ${part(0, .5)} ${part(0, .95)} | ${state}`);
+        for (const pass of new Set(all.flatMap((one) => Object.keys(one[2])))) console.log(`PASS ${count} ${distance} ${name} ${half} ${middle(all.map((one) => one[2][pass] ?? 0), .5).toFixed(3)} ${pass}`);
+      }
+    }
+  });
 }
 
 const read = (dir, name) => PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
@@ -134,6 +195,12 @@ export function check(dir) {
 }
 
 const args = process.argv.slice(2);
+if (args[0] === '--cost') {
+  const at = args.indexOf('--world'), [, world] = at < 0 ? [] : args.splice(at, 2), web = args.includes('--web'), passes = args.includes('--passes');
+  const [player, scenes, ...rigs] = args.slice(1).filter((a) => a !== '--web' && a !== '--passes');
+  if (!scenes || (world && !rigs.length)) throw Error('Usage: node bodies.mjs --cost [--web [--passes]] [--world <folder>] <player> <bodies>:<metres>[,...] [<file.rig> ...]');
+  await cost(player, { web, world, passes }, scenes.split(',').map((scene) => scene.split(':').map(Number)), rigs);
+} else
 if (args[0] === '--beside' && args.length >= 3) beside(args[1], args[2], args.length > 3 ? args.slice(3) : ['near', 'far', 'edge']);
 else if (args[0] === '--web' && (args.length === 3 || args.length === 4)) {
   await capture(args[1], args[2], args[3]);

@@ -3,11 +3,13 @@
 // with cut-out leaves and a star (body-models.mjs) must look as they do with every triangle, at rest and while they
 // move. Where clusters cannot draw a body its triangles do, and the state says why. bodies.mjs compares the frames.
 //   kit-check-bodies <new folder> [--debug] [--rig <file>]
-// --rig draws another model in the place of the trunk, to look at. Its frames have no limits.
+// --rig draws another model in the place of the trunk, to look at. Its frames have no limits. bodies.mjs --cost times a
+// group of bodies instead.
 #include <engine/device/pipeline.hpp>
 #include <engine/materials/environment.hpp>
 #include <engine/stage/stage.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -19,6 +21,10 @@
 #include <vector>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#elif defined(ENGINE_STUDIO_BENCHMARK)
+#include "busy.hpp"
+#include <chrono>
+#include <iomanip>
 #endif
 
 namespace {
@@ -34,6 +40,7 @@ struct Look {
     float distance = 1.9f; // From the camera to the axis of the body.
     float error = .001f;   // Stage::detail, in pixels. So little asks for every triangle, and 0 would turn clusters off.
     bool gpu = true, moves = false, temporal = true, close = false, low = false;
+    bool away = false, steps = false; // The camera turns away and back. The detail changes on the way.
     int bodies = 1;
     unsigned most = 256; // Quality::virtualGeometry.
     Trick trick = Trick::none;
@@ -95,6 +102,9 @@ struct Check {
         add("far", {.distance = 9, .error = 1, .moves = true}, true);
         add("many", {.distance = 5, .error = 1, .moves = true, .bodies = 12}, true);
         add("small", {.error = 1, .moves = true, .most = 1}, true);
+        // Vertices that nobody reads are not posed. They have to be there, with their motion, as soon as somebody does.
+        add("back", {.error = 1, .moves = true, .away = true}, true);
+        add("steps", {.error = 1, .moves = true, .steps = true}, true);
         // The edge between a body and its shadow, which comes from the simpler versions.
         add("edge", {.distance = .7f, .error = 1, .temporal = false, .close = true, .low = true}, true);
         add("edge-moving", {.distance = .7f, .error = 1, .moves = true, .close = true, .low = true}, true);
@@ -163,6 +173,8 @@ struct Check {
         if (look.trick == Trick::late)
             remember();
         (void)place->update(look.moves ? 1 / 60.f : 0.f);
+        if (look.steps && shot.draws != Draws::triangles)
+            place->detail(look.error * std::array{3.f, 1.f, .3f, 3.f, 1.f}[std::size_t(drawn / 5)]);
         (void)place->sync(*pipeline);
         gpu::Lighting l;
         l.direction = glm::normalize(look.low ? glm::vec3(.9f, .32f, .35f) : glm::vec3(.45f, .62f, .35f));
@@ -178,6 +190,8 @@ struct Check {
                                .width = width, .height = height, .time = 2,
                                .sampling = look.temporal ? render::Sampling::temporal : render::Sampling::single};
         view.cut = drawn == 0;
+        if (look.away && drawn >= 8 && drawn < 22)
+            view.camera.forward = -view.camera.forward;
         if (look.trick == Trick::none)
             pipeline->draw(view, l, e, place->policy());
         else
@@ -203,10 +217,108 @@ struct Check {
         return text.str();
     }
 };
+
+// --cost: what a group of bodies costs at 1920 x 1080 and High, from every triangle, from the simpler versions and from
+// clusters. They stand in rows of six, a step apart, and move. The first row is `distance` metres from the camera.
+// With `world`, a folder of reference/dense-scene.mjs, they stand in a street whose still objects always come from
+// clusters. Each file of a body is then a way of its own: one without clusters draws as it did before.
+struct Cost {
+    static constexpr unsigned WIDE = 1920, HIGH = 1080;
+    fs::path shaders;
+    std::string canvas = "#view";
+    materials::Environment light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, {.42f, .48f, .58f}), 32, 64);
+    std::unique_ptr<stage::Stage> place;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    fs::path plate, world;
+    int count = 1, drawn = 0;
+    float distance = 3;
+    static constexpr float STREET = 60; // Where the first row stands in the world.
+
+    Cost(fs::path programs, fs::path floor, fs::path town, int many, float away) : shaders(std::move(programs)), plate(std::move(floor)), world(std::move(town)), count(many), distance(away) {}
+    void spawn(const fs::path& body) {
+        place = std::make_unique<stage::Stage>(stage::Budget{.vertexBytes = 2ull << 30, .indexBytes = 1ull << 30}, stage::Skin::gpu);
+        const auto load = [&](const fs::path& path, const std::string& name) {
+            std::ifstream file(path, std::ios::binary);
+            const std::vector<char> bytes(std::istreambuf_iterator<char>(file), {});
+            if (bytes.empty())
+                throw std::runtime_error("No file " + path.string());
+            return place->load(std::as_bytes(std::span(bytes)), name);
+        };
+        if (world.empty())
+            (void)place->spawn(load(plate, "plate"));
+        else { // As dense-scene.hpp reads it.
+            std::ifstream text(world / "scene.txt");
+            float unused = 0;
+            for (int i = 0; i < 15; ++i)
+                text >> unused;
+            std::size_t kinds = 0, objects = 0, which = 0;
+            text >> kinds;
+            std::vector<stage::Model> models(std::min<std::size_t>(kinds, 64));
+            for (auto& model : models) {
+                std::string name;
+                text >> name;
+                model = load(world / (name + ".pack"), name);
+            }
+            text >> objects;
+            for (glm::vec4 at{}; objects && text >> which >> at.x >> at.y >> at.z >> at.w >> unused; --objects)
+                (void)place->spawn(models.at(which), glm::scale(glm::rotate(glm::translate(glm::mat4(1), glm::vec3(at)), at.w, {0, 1, 0}), glm::vec3(unused)));
+            if (!text)
+                throw std::runtime_error("No scene.txt from reference/dense-scene.mjs in " + world.string());
+        }
+        const auto model = load(body, "body");
+        for (int i = 0; i < count; ++i) {
+            const float side = count == 1 ? 0.f : (world.empty() ? .9f : .6f) * (float(i % 6) - 2.5f), back = (world.empty() ? 0 : STREET) - float(i / 6);
+            const auto one = place->spawn(model, glm::rotate(glm::translate(glm::mat4(1), {side, 0, back}), .5f * float(i % 5) - 1, {0, 1, 0}));
+            (void)place->play(one, 0, true, 0);
+        }
+    }
+    void open(Draws draws, const fs::path& body) {
+        pipeline = nullptr;
+        spawn(body);
+        drawn = 0;
+        place->detail(draws == Draws::triangles ? 0.f : 1.f);
+        gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
+        q.temporalScale = gpu::TemporalScale::native;
+        q.sunCascades = 4, q.pageSize = 1024, q.sunDistance = 80;
+        q.virtualGeometry = draws != Draws::clusters ? 0 : world.empty() ? 256 : 1024;
+        q.occlusionCulling = true;
+        q.skinning = place->skinning();
+#ifdef ENGINE_STUDIO_BENCHMARK
+        q.benchmark = true;
+#endif
+        pipeline = std::make_unique<gpu::Pipeline>(place->scene(), gpu::Config{.width = WIDE, .height = HIGH, .shaderDirectory = shaders, .canvas = canvas.c_str(), .repeatable = true}, q);
+    }
+    void frame() {
+        (void)place->update(1 / 60.f);
+        (void)place->sync(*pipeline);
+        gpu::Lighting l;
+        l.direction = glm::normalize(glm::vec3(.45f, .62f, .35f));
+        l.radiance = {3.4f, 3.1f, 2.7f};
+        l.ambient = glm::vec3(0);
+        l.clear = {.42f, .48f, .58f, 1};
+        gpu::Effects e;
+        e.extent = 80;
+        e.indirect = e.bounceRadius = e.reflections = 0;
+        e.samples = 1;
+        const float street = world.empty() ? 0 : STREET;
+        const glm::vec3 eye(0, 1.7f, street + distance), aim(0, .9f, street - .5f * float((count - 1) / 6));
+        render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), distance > 10 ? .5f : 1.1f, float(WIDE) / HIGH, .05f, 200},
+                               .width = WIDE, .height = HIGH, .time = float(drawn) / 60, .sampling = render::Sampling::temporal};
+        view.cut = drawn++ == 0;
+        pipeline->draw(view, l, e, place->policy());
+    }
+    [[nodiscard]] std::string state() const {
+        const auto s = pipeline->virtualGeometry();
+        std::ostringstream text;
+        text << s.draws << " bodies' parts from clusters, " << s.kept << " kept " << s.keeps << ", " << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
+        return text.str();
+    }
+};
 } // namespace
 
 #ifdef __EMSCRIPTEN__
 namespace {
+std::unique_ptr<Cost> cost;
 std::unique_ptr<Check> check;
 std::string text;
 Check& open() {
@@ -221,6 +333,34 @@ extern "C" EMSCRIPTEN_KEEPALIVE int drawBodies(int shot) try {
     std::cerr << e.what() << '\n';
     return 0;
 }
+// A group of bodies, then one of its ways to draw with one of the page's files, then its frames. See Cost.
+extern "C" EMSCRIPTEN_KEEPALIVE int costGroup(int count, float distance) try {
+    cost = nullptr;
+    cost = std::make_unique<Cost>("/shaders", "/bodies/plate.pack", fs::exists("/world") ? "/world" : "", count, distance);
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int costOpen(int draws, int file) try {
+    const auto other = "/other" + std::to_string(file) + ".rig";
+    cost->open(Draws(draws), fs::exists(other) ? other : "/bodies/star.rig");
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE int costFrame() try {
+    cost->frame();
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* costState() {
+    text = cost->state();
+    return text.c_str();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE const char* bodiesLog() {
     text = open().describe();
     return text.c_str();
@@ -229,17 +369,67 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* bodiesLog() {
 int main(int argc, char** argv) try {
     std::vector<std::string_view> args(argv + 1, argv + argc);
     const bool debug = std::erase(args, "--debug") > 0;
-    std::string rig;
-    if (const auto at = std::ranges::find(args, "--rig"); at != args.end() && at + 1 != args.end()) {
-        rig = *(at + 1);
-        args.erase(at, at + 2);
+    std::vector<std::string> rigs;
+    std::string world;
+    const auto take = [&](std::string_view name, auto use) {
+        for (auto at = std::ranges::find(args, name); at != args.end() && at + 1 != args.end(); at = std::ranges::find(args, name)) {
+            use(std::string(*(at + 1)));
+            args.erase(at, at + 2);
+        }
+    };
+    take("--rig", [&](std::string file) { rigs.push_back(std::move(file)); });
+#ifdef ENGINE_STUDIO_BENCHMARK
+    // In a build with -DKIT_CHECK_COST=ON: --cost <bodies> <metres> [--rig <file>]... [--world <folder>]. Each way to
+    // draw twice, in turns.
+    take("--world", [&](std::string folder) { world = std::move(folder); });
+    if (args.size() == 3 && args[0] == "--cost") {
+        const fs::path root = fs::absolute(argv[0]).parent_path();
+        if (rigs.empty())
+            rigs.push_back((root / "bodies/star.rig").string());
+        struct Way {
+            Draws draws;
+            std::string name, rig;
+        };
+        std::vector<Way> ways;
+        if (world.empty())
+            ways = {{Draws::triangles, "triangles", rigs[0]}, {Draws::levels, "levels", rigs[0]}, {Draws::clusters, "clusters", rigs[0]}};
+        else
+            for (const auto& file : rigs)
+                ways.push_back({Draws::clusters, fs::path(file).stem().string(), file});
+        Cost cost(root / "shaders", root / "bodies/plate.pack", world, std::stoi(std::string(args[1])), std::stof(std::string(args[2])));
+        costcheck::Busy busy;
+        std::cout << std::fixed << std::setprecision(2);
+        for (int half = 0; half < 2; ++half)
+            for (const auto& [draws, name, file] : ways) {
+                cost.open(draws, file);
+                std::vector<double> whole, light, scene, sent;
+                for (int i = world.empty() ? -20 : -60; i < 60; ++i) {
+                    const auto from = std::chrono::steady_clock::now();
+                    cost.frame();
+                    const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+                    cost.pipeline->benchmarkWait();
+                    if (i >= 0) {
+                        const auto sample = cost.pipeline->benchmarkSample();
+                        whole.push_back(sample.gpuMs), light.push_back(sample.lightMs), scene.push_back(sample.sceneMs), sent.push_back(took);
+                    }
+                    busy();
+                }
+                const auto part = [](std::vector<double>& list, double share) {
+                    std::ranges::sort(list);
+                    return list[std::size_t(share * double(list.size() - 1))];
+                };
+                std::cout << "COST " << args[1] << ' ' << args[2] << ' ' << name << ' ' << half << ' ' << part(whole, .5) << ' ' << part(whole, .95) << ' ' << part(light, .5) << ' ' << part(scene, .5) << ' '
+                          << part(sent, .5) << ' ' << part(sent, .95) << " | " << cost.state() << " | " << cost.pipeline->adapter() << std::endl;
+            }
+        return 0;
     }
+#endif
     if (args.size() != 1 || args[0].starts_with("--"))
         throw std::runtime_error("Usage: kit-check-bodies <new folder> [--debug] [--rig <file>]");
     const fs::path out(args[0]), root = fs::absolute(argv[0]).parent_path();
     if (!fs::create_directories(out))
         throw std::runtime_error("Choose a fresh folder");
-    Check check(root / "shaders", root / "bodies", debug, rig);
+    Check check(root / "shaders", root / "bodies", debug, rigs.empty() ? "" : rigs[0]);
     for (std::size_t i = 0; i < check.shots.size(); ++i) {
         while (check.draw(i)) {
         }
