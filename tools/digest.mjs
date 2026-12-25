@@ -209,6 +209,15 @@ export const MODULES = Object.freeze([
     headers: ['engine/render/gameplay.hpp'],
     skipSymbols: new Set(),
   },
+  {
+    id: 'debug',
+    title: 'Debugging Tools',
+    target: 'engine::render',
+    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, debug-draw.hpp',
+    summary: 'A profiler for the game and the graphics card, its panel, and shapes and words in the world.',
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/debug-draw.hpp'],
+    skipSymbols: new Set(),
+  },
 ]);
 
 const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail', 'doll_detail']);

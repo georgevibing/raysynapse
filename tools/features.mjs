@@ -102,7 +102,8 @@ const rows = [
   ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],
   ['Drive a game with an agent','agents','Developer tools','','Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable.'],
   ['Draw shapes and words in the world','debug-draw','Opt-in','Q.debugDraw E.debugDraw','Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes.'],
-  ['Collect a frame and pass times','frame-stats','Opt-in','','Check timestamp support. Readbacks can stall.'],
+  ['Find what makes a frame slow','profiler','Opt-in','','Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms.'],
+  ['Count what each camera draws','frame-stats','Opt-in','','Draws, triangles and target memory on the processor. A cap for the frame rate.'],
   ['Run particles','fx','Opt-in','','Use an explicit particle budget. Simulation and draw costs scale with live count.'],
 ];
 

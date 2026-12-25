@@ -34,6 +34,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Debug shapes are off by default** because a finished game rarely needs them. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.debugDraw = true;`. Add `engine_stage_debug_draw(game)` to CMakeLists.txt. In `main.cpp`, include `<engine/render/debug-draw.hpp>` and add the member `engine::render::DebugDraw draws;` to the game. At the start of `update` add `draws.frame(seconds);` and `draws.sphere(position, 2);`. In `draw`, after the line that starts with `auto effects =`, add `effects.debugDraw = &draws;`. A ball of lines follows the player.
 
+### [The profiler](profiler.md)
+
+**The profiler is off by default** because a finished game does not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the panel is drawn with them. In `main.cpp`, include `<engine/render/profile-panel.hpp>` and add the members `engine::render::Profiler profiler;` and `engine::render::ProfilePanel panel;` to the game. At the end of the constructor add `profiler.start();`. At the start of `update` add `profiler.frame();`. In `draw`, before `effects.debugDraw = &draws;`, add `panel.draw(draws, profiler);`.
+
 ### [Roofs that open](cutaways.md)
 
 **Holes are off by default** because only you know what may open. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.cutaways[0] = {.position = player + glm::vec3(0, 1, 0), .radius = 2};`. In `main.cpp`, at the end of the constructor and of `reload`, add `for (const auto i : world->level->having("pushable")) (void)world->stage.cutaway(world->level->object(i), true);`. Walk past a crate until it stands between the player and the camera: it opens. In a level of your own, give each roof and wall a custom property such as `opens` in Blender and use that name.

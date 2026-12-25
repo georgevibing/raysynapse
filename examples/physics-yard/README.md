@@ -21,6 +21,7 @@ A yard to break. Walk a crash test dummy up the stairs, swim, drive a buggy thro
 | **3** | Let go and fall. Again to get up |
 | **Q** | Hold to go back in time, up to eight seconds |
 | **4** | Show what the physics sees, and its cost |
+| **5** | Show where the time of a frame goes |
 | **`** | Fly freely, and back |
 
 ## What to try
@@ -34,6 +35,7 @@ A yard to break. Walk a crash test dummy up the stairs, swim, drive a buggy thro
 | The glass | It falls to pieces where it is hit | [Breaking](../../docs/breaking.md) |
 | The roof at the back | It stands on four pillars. One less costs a corner and two bring it down | [Breaking](../../docs/breaking.md) |
 | The pond | Light crates float, heavy ones lie deep, and you can push them | [Floating](../../docs/floating.md) |
+| Anywhere, with key 5 | What each step costs, and what holds the frame back | [Profiler](../../docs/profiler.md) |
 | Anywhere, with key Q | Everything runs back, with what broke and who fell | [Going back](../../docs/physics-saves.md) |
 
 ## How it is made

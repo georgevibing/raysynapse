@@ -29,6 +29,7 @@ draws.box(low, high, world, {.depth = DebugDepth::always});        // Never dimm
 | `circle`, `arc`, `plane`, `triangle`, `polygon` | Flat shapes. `arc` shows what somebody can see |
 | `frustum`, `mesh` | What a camera sees, and your own triangles |
 | `text` | Words in ASCII, with `\n` for a new line |
+| `screenText`, `screenBox`, `screenLine` | The same at pixels of the picture, over everything else |
 | `add` | Lines from elsewhere, or all shapes of another `DebugDraw` |
 
 | Field of `DebugStyle` | Meaning |

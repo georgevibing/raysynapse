@@ -2031,6 +2031,26 @@ Guide: [Draw shapes and words in the world](../debug-draw.md).
 
 **Letters** are strokes on a grid of 4 by 6, drawn for this file. They become lines in the plane of the camera, sized by their distance.
 
+## The profiler
+
+Guide: [Find what makes a frame slow](../profiler.md).
+
+**Sources.** [Recorder](../../engine/render/profile.hpp) · [Panel](../../engine/render/profile-panel.hpp) · [D3D12 times](../../engine/device/d3d12/timing.hpp) · [WebGPU times](../../engine/device/webgpu/timing.hpp) · [Tests](../../engine/render/profile-tests.cpp)
+
+**Zones.** A zone reads the clock twice and writes 32 bytes into a ring of its own thread. No thread waits for another. `frame()` empties the rings into one ring for all, and the frame keeps the numbers of its first and last entry. The order in which zones end, and their depth, give the tree exactly. The start times would not, because a browser gives several zones the same one.
+
+**Work and waiting.** The work of a frame ends with its last zone. What follows is the browser before its next callback, or a loop that sleeps. Zones of the kind `wait` inside are taken off too: the wait for the graphics card and for the screen.
+
+**The graphics card.** Each pass writes the clock at its start and end into one query set that lives as long as the pipeline. On D3D12 the last command copies them to memory that the processor reads once the fence has passed. In a browser a submission of its own copies them, because some drivers write the last times only when the first one has ended, and four buffers take turns to be read. If none is free, the frame goes unmeasured. Nothing waits.
+
+**Overlap.** A card starts the next pass while the last still runs, and tiled ones do so for most of a frame. So the raw times count the same moment several times. Sorted by their ends, each pass gets what lies between the end before it and its own. The sum is the time in which the card was busy.
+
+**Two clocks.** D3D12 reads both clocks at one moment. WebGPU has no call for this, but no pass starts before it was sent. The smallest distance ever seen between the two is the offset.
+
+**The limit.** Work of 80% of the frame or more counts as full, as clocks and drivers take a part. Both full, one, or none name the limit.
+
+**Names in other tools.** On D3D12 each step is also an event in the layout that [PIX publishes](https://github.com/microsoft/PixEvents). In a browser the passes have labels.
+
 ## Debug lines and transparency
 
 Guide: [Draw debug lines and sort glass](../draw-tools.md).
