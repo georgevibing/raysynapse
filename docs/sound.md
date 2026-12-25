@@ -40,7 +40,7 @@ sounds.pitch(motor, .7f + .4f * speed, .2f);
 sounds.stop(motor, .5f);                  // Fade out for half a second.
 ```
 
-A voice that has ended ignores these calls and they return false. It never touches another sound.
+A voice that has ended ignores these calls and they return false. It never touches another sound. For steps, shots and engines see [sounds that feel alive](sound-feel.md).
 
 | `Play` option | Meaning | Default |
 |---|---|---|
