@@ -172,6 +172,13 @@ void memory() {
     rejects([] { Profiler wrong({.target = 0}); }, "no target");
 }
 
+// A browser build has threads only when it asks for them.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+constexpr int WORKERS = 0;
+#else
+constexpr int WORKERS = 4;
+#endif
+
 void threads() {
     { const Zone nothing("nobody records"); }
     Profiler profiler;
@@ -180,7 +187,7 @@ void threads() {
     require(Profiler::active() == &profiler, "which the renderer finds");
     std::vector<std::thread> workers;
     std::atomic<bool> go = true;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < WORKERS; ++i)
         workers.emplace_back([&, i] {
             nameProfileThread("worker " + std::to_string(i));
             while (go) {
@@ -203,11 +210,13 @@ void threads() {
     profiler.frame();
     const auto rows = profiler.rows(ProfileTrack::threads, 0);
     require(profiler.lost() == 0, "all of it arrived");
-    require(rows.size() == 12 && rows[1].name == "job" && rows[2].name == "part" && rows[2].depth == 2,
-            "each thread has its table, also after it ended");
-    require(rows[0].name.starts_with("worker") && rows[0].ms >= rows[1].ms * .999, "below its name");
+    if (WORKERS) {
+        require(rows.size() == 12 && rows[1].name == "job" && rows[2].name == "part" && rows[2].depth == 2,
+                "each thread has its table, also after it ended");
+        require(rows[0].name.starts_with("worker") && rows[0].ms >= rows[1].ms * .999, "below its name");
+        require(profiler.trace().find("worker 2") != std::string::npos, "the file has the names");
+    }
     require(profiler.rows().size() == 1 && profiler.rows()[0].name == "game", "apart from the game");
-    require(profiler.trace().find("worker 2") != std::string::npos, "the file has the names");
     profiler.stop();
     { const Zone nothing("after the end"); }
     Profiler next;
