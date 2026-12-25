@@ -1,4 +1,5 @@
 // Input without a device: every press, stick and mouse here is made up.
+#include "backend.hpp"
 #include "input.hpp"
 
 #include <algorithm>
@@ -532,9 +533,33 @@ void mistakes() {
     b.input.update();
     check(!b.input.down(Do::jump), "broken events are nothing");
 }
+
+void comingBack() {
+    Bench b;
+    engine::input::detail::Held held;
+    const auto say = [&](Pad control, glm::vec2 value) { held.say(b.devices, b.pad, control, value, b.devices.now()); };
+    const auto frame = [&](float south, float trigger, glm::vec2 stick) {
+        say(Pad::south, {south, 0}), say(Pad::rightTrigger, {trigger, 0}), say(Pad::leftStick, stick), held.back();
+        b.frame();
+    };
+    frame(1, 0, {0, 0});
+    check(b.input.pressed(Do::jump), "a pad presses");
+    b.input.update();
+    check(!b.input.pressed(Do::jump) && b.input.down(Do::jump), "an update without a new poll repeats nothing");
+    frame(1, 0, {0, 0});
+    check(b.input.down(Do::jump) && b.devices.events().empty(), "and says it once");
+    held.away(), b.devices.focusLost();
+    b.frame();
+    frame(1, 1, {0, 1});
+    check(!b.input.down(Do::jump) && !b.input.down(Do::fire) && b.input.stick(Do::move).y > .9f, "what was held elsewhere starts nothing, but a stick goes on");
+    frame(0, 0, {0, 1});
+    frame(1, 1, {0, 1});
+    check(b.input.pressed(Do::jump) && b.input.pressed(Do::fire), "until it has been let go");
+}
 } // namespace
 
 int main() {
+    comingBack();
     names();
     sticks();
     neverLosesAPress();

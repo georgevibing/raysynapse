@@ -153,6 +153,7 @@ class Devices {
     std::optional<glm::vec2> pointerAt;
     double time = 0, zero = 0;
     std::uint32_t slots = 0;
+    std::uint64_t polls = 0;
     bool virtualTime = false, wanted = false, holding = false;
     std::unique_ptr<detail::Backend> backend; // Goes first.
 
@@ -343,6 +344,7 @@ class Actions : public State {
     Source used = Source::keyboard, wanted = Source::keyboard;
     Device usedDevice{}, wantedDevice{};
     double switched = -1e9;
+    std::uint64_t seen = UINT64_MAX; // The poll that the last update read.
 
     void notice(const Event& event);
 };

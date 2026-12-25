@@ -44,6 +44,7 @@ void Devices::advance(double by) {
     move();
 }
 void Devices::move() {
+    ++polls;
     // Devices report on their own threads, so their events can arrive a little out of order.
     std::ranges::stable_sort(incoming, {}, &Event::time);
     const auto later = std::ranges::upper_bound(incoming, time, {}, &Event::time);
@@ -646,8 +647,8 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
         for (const auto& binding : action.bindings) {
             for (const auto part : binding.parts)
                 devices.use(part);
-            for (const auto held : binding.with)
-                devices.use(held);
+            for (const auto modifier : binding.with)
+                devices.use(modifier);
         }
 }
 void Actions::update() {
@@ -655,7 +656,9 @@ void Actions::update() {
         return !event.device || !mine || std::ranges::find(*mine, event.device) != mine->end();
     };
     start(devices.now());
-    for (const auto& event : devices.events())
+    // Without a new poll nothing has happened since, and a press must not count twice.
+    const bool news = std::exchange(seen, devices.polls) != devices.polls;
+    for (const auto& event : news ? devices.events() : std::span<const Event>())
         if (accept(event)) {
             notice(event);
             process(event);
@@ -840,9 +843,9 @@ Prompt Actions::prompt(Id action, Source source) const {
         if (from != source)
             continue;
         out.binding = binding;
-        for (const auto held : binding.with)
-            if (held)
-                out.text += label(devices, held, out.family) + " + ";
+        for (const auto modifier : binding.with)
+            if (modifier)
+                out.text += label(devices, modifier, out.family) + " + ";
         if (binding == dpad)
             out.text += "D-pad";
         else

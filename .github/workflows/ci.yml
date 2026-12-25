@@ -40,7 +40,7 @@ jobs:
       - name: Configure, build and test C++23 CPU core
         shell: bash
         run: |
-          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_SOUND=ON -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out/core -DBUILD_TESTING=ON -DENGINE_BUILD_TEXT=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build out/core --config Release --parallel
           ctest --test-dir out/core -C Release --output-on-failure --no-tests=error
 
