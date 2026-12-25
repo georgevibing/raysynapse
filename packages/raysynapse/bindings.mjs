@@ -16,6 +16,7 @@ export const structs = [
     skip: {
       photometric: 'always on in the package',
       tracing: 'browsers have no ray tracing',
+      rayShadows: 'browsers have no ray tracing',
       computeBend: 'needs a bend field, which only C++ supplies',
       environment: 'set with the sky option',
       sky: 'set with the sky option',
@@ -43,6 +44,7 @@ export const structs = [
       resolve: 'a custom resolve needs the Slang compiler',
       firstPackedDraw: 'set by the stage',
       packedMotion: 'set by the stage',
+      rayShadows: 'browsers have no ray tracing',
     },
     lists: { outlines: true, cutaways: true }, // Always all of them.
   },
@@ -165,7 +167,7 @@ export const classes = [
     cpp: 'engine::gpu::Pipeline', file: pipeline,
     methods: {
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
-      localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
+      localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'), rayShadows: skipped('browsers have no ray tracing'),
       diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', contactLamps: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',

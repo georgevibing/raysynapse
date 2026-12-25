@@ -21,6 +21,7 @@ const rows = [
   ['Blur what a lens leaves out of focus','game-optics','All, with a lens stop','Q.focusBlur','About 7 bytes a pixel and no time until a camera has a stop. A simpler filter draws without it.'],
   ['Sharpen a soft picture','finish#sharpen-the-picture','Opt-in','','Set Finish::sharpen, start at 0.5. Needs the output pass. Four more reads per pixel. Also raises grain and stair steps that are already there.'],
   ['Outline objects, also behind walls','outlines','Opt-in','Q.outlineSamples E.outlines E.outlineMargin','Draws the outlined objects once more, then three short passes over the part of the picture that holds them. Seven looks a frame. See-through surfaces hide nothing. Read outlineState.'],
+  ['Trace shadows with rays','ray-traced-shadows','High','Q.rayShadows E.rayShadows','The sun and up to four lamps with a shadow map. About 30 bytes a triangle of the different meshes and 12 a pixel. Read rayShadows().','Rays, or shadow maps with contact shadows','Shadow maps with contact shadows'],
   ['See under roofs','cutaways','Opt-in','E.cutaways','A soft hole in marked objects around up to four places. No memory. Shadows and mirrors keep the whole roof. DrawStyle::cutaway marks what may open.'],
   ['Smooth motion while walking','lighting-motion','All','E.feedback','Use Sampling::temporal. History per view. Thin lines flash and 46 frozen results remain unmet.'],
   ['Fill air with light','fog','Opt-in','Q.fogTile Q.fogSlices E.fog','Tile 16 adds 0.05 ms, tile 8 adds 0.11 ms. Beam edges soften in pans.'],
@@ -116,7 +117,7 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
   if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true,320},' +
-    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320}' ||
+    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true,320,true}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

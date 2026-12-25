@@ -111,6 +111,7 @@ view.set_editor_property('show_flag_settings', flags)
 for key in ('capture_every_frame', 'capture_on_movement'):
     view.set_editor_property(key, False)
 view.set_editor_property('always_persist_rendering_state', True)
+view.set_editor_property('use_ray_tracing_if_enabled', options['rays'])  # A capture ignores the project's setting without it.
 view.set_editor_property('override_custom_near_clipping_plane', True)
 view.set_editor_property('custom_near_clipping_plane', 100 * data['near'])
 view.set_editor_property('fov_angle', math.degrees(2 * math.atan(math.tan(data['fov'] / 2) * width / height)))

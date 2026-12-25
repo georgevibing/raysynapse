@@ -75,6 +75,23 @@ So a page never takes more draws than without the setting. A cascade that follow
 
 `Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
 
+## Ray-traced shadows
+
+Guide: [Ray-traced shadows](../ray-traced-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
+
+The passes run between the depth of a view and its colour, where contact shadows would, and leave the shade in the same words. The colour pass then reads one number and skips the 36 samples of the soft filter.
+
+- **One ray first.** Every pixel sends one ray to a point on each light. Sixteen neighbours aim at sixteen different points that cover the light evenly.
+- **More where they disagree.** Where five by five pixels around a pixel do not agree, it lies at an edge. Only there eight more rays go out, from different places inside the pixel to different points on the light. Everywhere else the first ray is the answer.
+- **A small filter.** What is left of the pattern is smoothed over at most five by five pixels of the same surface. The hits say how soft the edge is there, and a hard edge is not smoothed at all.
+- **No history.** The pattern is the same in every frame. A still camera draws the same bytes, nothing trails, and a cut is right at once.
+- **Where a ray starts.** About a pixel above the surface, plus what the depth buffer rounds away. The camera may show a simpler version of a mesh than rays do, and that version strays by less than a pixel.
+- **Round bodies made of flat triangles.** Near the edge of light a triangle can be turned away from a lamp that the round shape still sees. A ray from its surface would hit the body at once, and the triangle would show as a hard dark patch. Such a pixel sends its ray from just inside the body, and the ray may pass the back of a face as long as it is less than a pixel deep. The colour pass then fades the light where the smooth normal turns away too. The limit in pixels fits small and large bodies alike and keeps light from coming through walls. This is the [shadow terminator problem](https://doi.org/10.1145/3306307.3328172).
+- **One tree for each mesh.** All copies of a wall share it. The card builds the trees from the vertices it already has, up to half a million triangles a frame, and packs each one as soon as its final size is known. A tree over all objects is built again only when something moved.
+- **Bodies** have a tree each, which follows the pose. A tree that only follows gets slower with time, so one of them is built afresh each frame.
+- **Holes.** Only objects with a cutoff stop a ray to read their texture. A scene without them uses programs that never ask.
+- **The maps stay.** They shade what the depth does not hold, such as glass. Where a host shader moves a caster or can cut holes in it, or its finest pieces stream, the triangles in the scene are not those on screen. Such a caster is in the maps alone, and the darker of both wins.
+
 ## Contact shadows of the sun and of lamps
 
 Guide: [Contact shadows](../contact-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).

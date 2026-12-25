@@ -40,7 +40,7 @@ A published answer to light on bumps that a surface has turned away from was als
 5. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 4 draw everywhere else.
 6. **Lamp cost** on a laptop, with a default that fits.
 
-Steps 1 to 4 are done. Step 3 was added on 25 December 2026, after the first review. It [missed two of its limits](../progress.md#sun-shadows-into-the-distance) and step 4 [missed one, and its time by one of two measures](../progress.md#contact-shadows-from-lamps). None was changed.
+Steps 1 to 5 are done. Step 3 was added on 25 December 2026, after the first review. It [missed two of its limits](../progress.md#sun-shadows-into-the-distance) and step 4 [missed one, and its time by one of two measures](../progress.md#contact-shadows-from-lamps). Step 5 [missed two of its times](../progress.md#ray-traced-shadows). None was changed.
 
 The filter stays at 36 samples. The owner decided that on 23 December 2026.
 
@@ -94,6 +94,32 @@ If the first films show that lamp maps already hold the contact as well as Unrea
 
 They did not, so the pass went in. `street` missed its limit: 17% fewer pixels are too light, not 25%. What is left there lies on the skyline and in the relief of the bricks.
 
+### Ray-traced shadows
+
+Set on 25 December 2026 from what Unreal 5.9 measured with `r.RayTracing.Shadows` on the same paths. This was written down after the first picture of our own had been seen, which is later than it should have been. No number of ours was known and no setting had been changed.
+
+| | Limit |
+|---|---|
+| Beside the same pass with 256 rays for every pixel and no filter, `scan` by day and at night, three paths | Pixels off by more than 12 codes: at most a quarter of what the shadow maps with contact shadows leave, in every path. Mean difference smaller |
+| Time at 1920 × 1080 on an RTX 4090, with the tree over all objects | No more than Unreal takes for its shadows in the same path. By day `street` 0.58 ms, `roofs` 0.57, `close` 0.55. At night with lamps 0.52, 0.51 and 0.44 |
+| Start and edits | The shadow maps draw until the trees are ready. No frame waits for them |
+| Memory | At most 64 bytes for each triangle of the different meshes, and the state says how much |
+| Still camera | Two frames in a row are the same, byte for byte |
+| Characters and cut-out leaves | Their shadow has the shape they are drawn with |
+| Off, a card that cannot trace, every browser | The pictures of steps 1 to 4, byte for byte. `Pipeline::shadowTechnique()` says which one drew |
+| In motion | A reviewer who sees footage at normal speed finds nothing that crawls, flickers or trails and that Unreal does not show as strongly |
+
+**The times in this table were measured wrong.** Unreal's camera for such pictures ignores ray tracing unless it has a switch of its own, and ours did not set it. So those runs drew shadow maps, and the profile was read without the time that the lamps spend on looking them up. Read right, on the same card and paths:
+
+| Unreal 5.9, ms for all shadows | Day `street` | `roofs` | `close` | Night `street` | `roofs` | `close` |
+|---|---|---|---|---|---|---|
+| Shadow maps | 0.74 | 0.65 | 0.76 | 1.40 | 0.70 | 1.27 |
+| Rays, with its filter | 0.79 | 0.71 | 0.72 | 2.63 | 0.76 | 2.80 |
+
+At night Unreal traces all six lamps and ours four. The limits above stay as they were written, and [the result](../progress.md#ray-traced-shadows) is held against both. The reference now fails when no ray ran.
+
+The reference picture of our own starts its rays in the same places as the pass, so it cannot show an error in where they start. Unreal's traced pictures are the check for that. The limits for memory and for edits are our own choice. Unreal was not measured there.
+
 ## Tried and left out
 
 - **A shadowing term for bumps**, after [Chiang, Li and Burley](https://doi.org/10.1145/3306307.3328172) (2019). It removed the stripes in one close-up, and made every frame darker than Unreal. With that term and five simpler ones, pixels too dark rose from 0.54% to between 0.73 and 0.89% over eight frames.
@@ -101,4 +127,6 @@ They did not, so the pass went in. `street` missed its limit: 17% fewer pixels a
 - **A soft edge at contact everywhere, with contact shadows to hold small things.** It hid the teeth on a body. But a 5 cm cube on flat ground lost its shadow in a sun 11 degrees high, 6.75 cm from the cube on, because contact shadows end after 60 pixels. In the film beside Unreal the gain in `close` fell from 31% to 5%. So the soft edge now belongs to bodies alone.
 - **One wide map for the distance.** Out to 320 m its texels are 0.8 m wide, and light came through the foot of the houses right behind the last cascade. Out to 160 m it was clean and ended too early. Two maps have both.
 - **A thickness for lamps that grows with the distance**, as for the sun. A ledge 40 m away counted as 20 cm deep and drew a smudge on the wall behind it. For a lamp it ends at 5 cm.
+- **A fixed way out of a body for rays.** A ray from a triangle turned away from a lamp may leave its own body again. Within 10 cm it came through the stone into the joints of a wall. Within 3 cm bars stayed on an arch. A fixed depth of 3 mm drew both right close up, but fits no large body seen from afar. Two pixels of depth still let light in at the thin lip of a joint, which [the second review](../progress.md#ray-traced-shadows) found. One pixel does not.
+- **Its first ray first.** Looking for that way out before anything else took 2.5 ms in the street by day, because the ray had to pass every triangle on its way. Asking first what lies beyond takes 0.4 ms, since the body itself stops nearly every such ray.
 - **Contact shadows from pixels at an edge.** The published code lets them cast unless a game asks otherwise. On hills their crests drew 669 dots. They cast nothing now, and the film beside Unreal kept its gain.

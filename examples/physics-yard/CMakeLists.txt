@@ -34,6 +34,7 @@ engine_stage_focus(physics-yard) # raster.hpp asks for it.
 engine_stage_sky(physics-yard) # The clouds behind the yard.
 engine_stage_reflections(physics-yard) # The water, at High.
 engine_stage_contact_shadows(physics-yard) # raster.hpp asks for them at Medium and High.
+engine_stage_ray_shadows(physics-yard) # raster.hpp asks for them at High, on Windows cards that can trace.
 cmake_language(DEFER CALL engine_stage_diffuse_grid physics-yard) # Light that bounces, at Medium and High.
 
 # The crash test dummy, made and imported by the build.

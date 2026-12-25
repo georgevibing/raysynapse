@@ -8,10 +8,27 @@ float4 localRecord(uint offset) {
 #include "body-shade.slang"
 #if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
 // How much of up to four lamps contact-shadows.slang takes from this pixel. See lampContacts.
-static float4 lampDark=0.;
-float lampContact(uint id) {
+static float4 lampDark=0.,lampKeep=1.;
+static float3 lampSmooth=0.; // The normal between the corners of the triangle.
+float lampContact(uint id,float3 face,float3 toLight) {
     if(!holds(PART_CONTACT_LAMPS)) return 1.;
-    return 1.-dot(float4(frame.contactLamps==float4(float(id))),lampDark);
+    float4 own=float4(frame.contactLamps==float4(float(id)));
+    float dark=dot(own,lampDark);
+#ifndef WEB
+    [branch] if(frame.rays.y>0.) {
+        float strength=dot(own,frame.contactStrengths);
+        dark=strength-(strength-dark)*turned(face,lampSmooth,toLight);
+    }
+#endif
+    return 1.-dark;
+}
+// How much of a lamp's shadow is still that of its map, where rays took over the rest.
+float lampMap(uint id) {
+#ifdef WEB
+    return 1.;
+#else
+    return 1.-dot(float4(frame.contactLamps==float4(float(id))),1.-lampKeep);
+#endif
 }
 #endif
 
@@ -114,19 +131,24 @@ float3 localContribution(uint id,Surface s,Instance a,float3 view,float3 positio
 #ifdef SAMPLE_CUTOUTS
     // Opacity, cone and shadow must refer to the same covered site.
     bool sampled=lightSet[offset+14]!=0u;
-    float touch=lampContact(id);
+    float touch=lampContact(id,geometricNormal,direction);
     [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,sampled,-delta),touch);
     weight*=touch;
 #elif !defined(BARE_CAMERA)
     if(holds(PART_LAMP_PAGES) && !simple) {
         bool corrected=frame.reserved[3].z>0 && lightSet[offset+14]!=0u;
         // The darker of the two. The map has nothing to add where contact shadows leave no light.
-        float touch=lampContact(id);
+        float touch=lampContact(id,geometricNormal,direction);
 #ifdef LOBES
-        [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,corrected,receiver),touch);
+        float3 gap=receiver;
 #else
-        [branch] if(touch>0.) touch=min(pageVisibility(id,position,geometricNormal,direction,true,corrected,-delta),touch);
+        float3 gap=-delta;
 #endif
+        float kept=lampMap(id);
+        [branch] if(touch>0. && kept>0.) {
+            float shown=pageVisibility(id,position,geometricNormal,direction,true,corrected,gap);
+            touch=kept<1.?touch-kept*(1.-shown):min(shown,touch);
+        }
         weight*=touch;
     }
 #endif

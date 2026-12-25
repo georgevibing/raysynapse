@@ -2,6 +2,58 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Ray-traced shadows
+
+25 December 2026 · [Ray-traced shadows](ray-traced-shadows.md), `Quality::rayShadows` · RTX 4090, Direct3D 12 · [Plan and limits](engineering/shadows.md#ray-traced-shadows)
+
+**Outcome.** On a card that can trace, the sun and up to four lamps throw shadows with the exact shape of what stands in the light. Beside a reference with 256 rays for every pixel they leave less than a fiftieth of the wrong pixels that the maps leave with contact shadows. They take less time than Unreal Engine 5.9 needs for its own shadows in all six views. Two of our own time limits were missed. Every other card and every browser draws as before.
+
+**Beside 256 rays**, the scanned town, 20 frames of each path. Pixels off by more than 12 of 255:
+
+| Path | Maps and contact shadows, lighter | Darker | Mean | Rays, lighter | Darker | Mean |
+|---|---|---|---|---|---|---|
+| Day, close | 0.088% | 0.190% | 0.153 | 0.001% | 0.000% | 0.018 |
+| Day, street | 0.093% | 0.423% | 0.292 | 0.004% | 0.001% | 0.041 |
+| Day, roofs | 0.067% | 0.713% | 0.629 | 0.001% | 0.000% | 0.058 |
+| Night, close | 0.286% | 1.289% | 0.771 | 0.018% | 0.001% | 0.038 |
+| Night, street | 0.101% | 0.820% | 0.682 | 0.007% | 0.002% | 0.034 |
+| Night, roofs | 0.001% | 0.005% | 0.026 | 0.000% | 0.000% | 0.002 |
+
+**Time** at 1920 × 1080, in milliseconds for all shadows of a frame. Ours has the tree over all objects and leaves out the maps, which still draw for glass and hair. Unreal traces six lamps at night and ours four.
+
+| Path | Ours | Unreal, rays | Unreal, maps | Limit we had set |
+|---|---|---|---|---|
+| Day, street | 0.31 | 0.79 | 0.74 | 0.58 |
+| Day, roofs | 0.33 | 0.71 | 0.65 | 0.57 |
+| Day, close | 0.23 | 0.72 | 0.76 | 0.55 |
+| Night, street | 0.82 | 2.63 | 1.40 | 0.52, missed |
+| Night, roofs | 0.27 | 0.76 | 0.70 | 0.51 |
+| Night, close | 0.66 | 2.80 | 1.27 | 0.44, missed |
+
+The limits came from runs of Unreal that traced nothing and were [read too low](engineering/shadows.md#ray-traced-shadows). They were not moved. Against Unreal read right, ours is faster in every view.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| Memory | 27.4 bytes for each of 1,987,764 different triangles, 54 MB. The limit was 64 |
+| `--rays`: boxes, a card with holes, a body that bends, a lamp, four samples, glass, an object that comes in during play, compared with rays that the processor sends | Pass, with the debug layer |
+| Two frames of a still view | The same, byte for byte |
+| Off, and never asked for | The pictures of the maps, byte for byte |
+| Chromium | The same requests draw the maps, byte for byte, and `Pipeline::rayShadows()` gives the reason |
+| The starter and Hills at High, frames 3, 12, 60 and 240 | Rays draw from the third frame on or before. At Medium the maps draw |
+
+@REVIEW@
+
+**Found on the way**
+
+- The range of a lamp never reached the pass, so pixels that a lamp cannot light sent rays too. The street at night fell from 1.10 to 0.82 ms.
+- The filter first widened hard edges by a pixel and drew a light rim at night. It now leaves an edge that is sharp as it is.
+- Clear glass would have thrown a black shadow, and a host shader that cuts holes the shadow of a whole body. Glass throws none now, and the maps hold the other.
+- A scene too large for the card had no limit. The trees now take at most half of the memory that is free, and otherwise the maps draw.
+
+**Not tried.** Another make of card, a laptop, and a crowd in which every body has a tree of its own.
+
 ## Contact shadows from lamps
 
 25 December 2026 · [Contact shadows](contact-shadows.md#light-a-scene-with-lamps), `ContactShadows::lamps` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#contact-shadows-from-lamps)

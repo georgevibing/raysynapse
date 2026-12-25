@@ -3151,6 +3151,9 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeRays = {};
+    if (effects.rayShadows.enabled)
+        activeRays.reason = "A browser cannot trace rays yet";
     activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->lastPointBytes;

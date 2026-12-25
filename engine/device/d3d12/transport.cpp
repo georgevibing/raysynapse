@@ -23,6 +23,7 @@
 #include "depth-pyramid.hpp"
 #include "hidden.hpp"
 #include "contact-shadows.hpp"
+#include "ray-shadows.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -86,7 +87,7 @@ static_assert(UINT(MOTION) - UINT(HDR) == UINT(TargetView::MOTION) &&
 // One query set per command slot. Slot::begin waits on the previous use before
 // recording again, even if the host skipped reading one or more warmup frames.
 struct StudioTimestamps {
-    enum Stamp : UINT { FRAME_START, LIGHT_START, SCENE_START, RESOLVE_START, FRAME_END, STAMP_COUNT };
+    enum Stamp : UINT { FRAME_START, LIGHT_START, SCENE_START, RESOLVE_START, FRAME_END, SHADE_START, SHADE_END, STAMP_COUNT };
     using Ticks = std::array<UINT64, STAMP_COUNT>;
     ComPtr<ID3D12QueryHeap> queries;
     Resource readback;
@@ -102,6 +103,9 @@ struct StudioTimestamps {
         if (!queries)
             return;
         list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, stamp);
+        if (stamp == SCENE_START) // A frame without the shade passes counts them as nothing.
+            for (const auto none : {SHADE_START, SHADE_END})
+                list.EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, none);
         if (stamp == FRAME_END)
             list.ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, STAMP_COUNT, readback.Get(),
                                   0);
@@ -115,7 +119,7 @@ struct StudioTimestamps {
         Ticks ticks{};
         const Mapping mapped(*readback.Get(), {0, sizeof(ticks)});
         std::memcpy(ticks.data(), mapped.data(), sizeof(ticks));
-        if (!context.frequency || !std::ranges::is_sorted(ticks) || ticks.front() == ticks.back())
+        if (!context.frequency || !std::ranges::is_sorted(ticks.begin(), ticks.begin() + SHADE_START) || ticks[SHADE_START] > ticks[SHADE_END] || ticks[FRAME_START] == ticks[FRAME_END])
             throw std::runtime_error("Invalid studio graphics queue timestamps");
         const auto ms = [&](Stamp from, Stamp to) {
             return static_cast<double>(ticks[to] - ticks[from]) * 1000.0 /
@@ -125,7 +129,8 @@ struct StudioTimestamps {
                 .sceneMs = ms(SCENE_START, RESOLVE_START),
                 .resolveMs = ms(RESOLVE_START, FRAME_END),
                 .gpuMs = ms(FRAME_START, FRAME_END),
-                .videoBytes = context.allocated()};
+                .videoBytes = context.allocated(),
+                .shadeMs = ms(SHADE_START, SHADE_END)};
     }
 };
 #endif
@@ -870,6 +875,8 @@ struct Pipeline::Impl {
     d3d12::ContactPass contacts; // Quality::contactShadows.
     bool lastContact = false;
     unsigned lastContactLamps = 0;
+    d3d12::RayShadowPass rayShadows; // Quality::rayShadows, on a card that can trace.
+    RayShadowState lastRays;
     d3d12::ScatterPass scatter; // Quality::scatterBlur.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
@@ -1204,7 +1211,7 @@ struct Pipeline::Impl {
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes || quality.contactShadows
+                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes || quality.contactShadows || quality.rayShadows
                                            ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                            : D3D12_RESOURCE_FLAG_NONE);
             pointsBegin = lightBytes;
@@ -1215,6 +1222,10 @@ struct Pipeline::Impl {
             }
             if (quality.contactShadows && !trace) {
                 contacts.create(context, config.shaderDirectory);
+                readableDepth = true;
+            }
+            if (quality.rayShadows && !trace && context.raytracing) {
+                rayShadows.create(context, config.shaderDirectory);
                 readableDepth = true;
             }
             if (quality.diffuseGrid && quality.temporalScale != TemporalScale::off)
@@ -1570,6 +1581,7 @@ struct Pipeline::Impl {
         const auto serial = context.latest();
         if (!change.levelsOnly) {
             diffuse.edited(change, vertices, indices, scene);
+            rayShadows.scene.edited(change, vertices, indices, scene);
             skin.rebind();
             skins.edited();
         }
@@ -2253,8 +2265,43 @@ struct Pipeline::Impl {
         const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
         const auto touching = contacts.created() && !rays && states.paged ? detail::contactShown(effects, frame, packet.shadowWords)
                                                                            : detail::ContactLights{};
-        const bool contact = touching.any();
+        const auto traced = rayShadows.created() && !rays && states.paged ? detail::raysShown(effects, frame, packet.shadowWords)
+                                                                          : detail::ContactLights{};
+        // The trees of a new scene come in over some frames. The shadow maps draw until they are there.
+        lastRays = {};
+        d3d12::RayScene::Look casting;
+        if (traced.any())
+            casting = rayShadows.scene.look(context, scene, geometry, packet.instances, packet.casters,
+                                            frame.temporal.z >= 0 ? unsigned(frame.temporal.z) : UINT32_MAX,
+                                            [&](unsigned id, const render::Material& material, const render::Instance& inst) {
+                                                using Caster = d3d12::RayScene::Caster;
+                                                if (colour && !effects.disableLobes && material.shader < 0 &&
+                                                    render::lobes::shadowStrength(material.lobes.transmission, inst.surface.y) == 0)
+                                                    return Caster::none; // As lobeShadowCut in mesh.slang.
+                                                // Only the shader itself knows where it moves a corner or cuts a hole.
+                                                if (packet.motion.moves(material.shader) ||
+                                                    (material.shader >= 0 && (inst.surface.w > 0 || !states.hosts[size_t(material.shader)].cutDepth)))
+                                                    return Caster::maps;
+                                                const auto mesh = packet.store && !packet.choices.empty() ? packet.choices[id].mesh : render::clusters::NONE;
+                                                return mesh != render::clusters::NONE && !scene.clusters.meshes[mesh]->away.empty() ? Caster::maps : Caster::rays;
+                                            },
+                                            [&] { return localHeadroom(); });
+        const bool tracing = traced.any() && casting.ready, contact = touching.any() && !tracing;
         detail::ContactPlan contactPlan;
+        detail::RayFrame rayPlan;
+        if (tracing) {
+            rayShadows.prepare(context, samples, packet.temporal.width, packet.temporal.height);
+            reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, true));
+            unsigned count = 0;
+            rayPlan = detail::rayView(frame, effects, traced, packet.lightWords, packet.shadowWords, packet.temporal.width,
+                                      packet.temporal.height, reverse, unsigned(contactBegin / 4), casting.mapped, count);
+            lastRays = {.drawn = true, .lamps = count};
+        } else if (effects.rayShadows.enabled) {
+            lastRays.reason = !rayShadows.created() ? "This graphics card cannot trace rays, or Quality::rayShadows is off"
+                              : casting.full        ? "The graphics card has too little free memory for the trees"
+                              : traced.any()        ? "The trees of the scene are being built"
+                                                    : "This view has no shadow that rays could draw";
+        }
         if (points || contact) {
             if (points && !lightPoints.ready(samples))
                 lightPoints.add(context, samples, probeLight, occlusion.ready());
@@ -2410,6 +2457,8 @@ struct Pipeline::Impl {
         // The light phase builds the shadow map or updates the DXR hierarchy.
         timer.mark(list, StudioTimestamps::LIGHT_START);
 #endif
+        if (deformed)
+            rayShadows.scene.posed();
         if (rays) {
             rays->setMasks(packet.masks);
             rays->update(list, packet.instances, *slot.acceleration.Get(), deformed);
@@ -2901,7 +2950,7 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = depthDrawn || points || contact || picking || culling ||
+        const bool whole = depthDrawn || points || contact || tracing || picking || culling ||
                            (early && !inspect && !effects.jointFiltering &&
                             detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
@@ -2911,8 +2960,20 @@ struct Pipeline::Impl {
         if (early && !inspect && !depthDrawn)
             depthFirst(opaqueDraws, whole);
         auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (contact || traced.any())
+            timer.mark(list, StudioTimestamps::SHADE_START);
+#endif
         if (contact)
             contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), contactPlan);
+        if (traced.any())
+            rayShadows.scene.update(context, list, geometry, tracing);
+        if (tracing)
+            rayShadows.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), geometry, active, rayPlan);
+#ifdef ENGINE_STUDIO_BENCHMARK
+        if (contact || traced.any())
+            timer.mark(list, StudioTimestamps::SHADE_END);
+#endif
         if (points)
             lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
                                *localData.Get(),
@@ -2920,7 +2981,7 @@ struct Pipeline::Impl {
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
-        if (points || contact)
+        if (points || contact || tracing)
             restore(reflecting);
         pointsDrawn = atPoints.probes;
         lastPoints = atPoints;
@@ -3225,6 +3286,8 @@ struct Pipeline::Impl {
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
+            rayShadows.scene.submitted(slot.serial);
+            lastRays.triangles = rayShadows.scene.triangles(), lastRays.bytes = rayShadows.scene.bytes();
             if (sets)
                 sets->budget.submitted(cursor);
             if (linear)
@@ -3465,6 +3528,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = packet.diffuseOffset ? impl_->diffuse.active() : DiffuseTechnique::off;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeRays = impl_->lastRays;
     activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     if (!impl_->smoke.jobs.empty())

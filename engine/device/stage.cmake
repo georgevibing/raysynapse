@@ -212,6 +212,13 @@ function(engine_stage_contact_shadows target)
     engine_stage_shaders(${target} engine-contact-shadow-shaders)
 endfunction()
 
+# Effects::rayShadows. Pair with Quality::rayShadows. Stages nothing for a browser. See docs/ray-traced-shadows.md.
+function(engine_stage_ray_shadows target)
+    if(NOT EMSCRIPTEN)
+        engine_stage_shaders(${target} engine-ray-shadow-shaders)
+    endif()
+endfunction()
+
 function(engine_stage_joint_filtering target)
     engine_stage_shaders(${target} engine-joint-filtering-shaders)
 endfunction()

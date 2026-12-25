@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Ray-traced shadows on both players: kit-check --rays (docs/ray-traced-shadows.md). A box, the same box turned,
+// a card with square holes and a body that changes its shape throw shadows on a white floor, in a wide sun and
+// under a lamp. The readings are compared with rays that the processor sends through the same triangles.
+// baked.mjs reads the shots. A browser cannot trace, so there the same requests must draw the shadow maps.
+#include "baked.hpp"
+#include <algorithm>
+#include <engine/render/append.hpp>
+
+namespace raycheck {
+using namespace engine;
+using bakedcheck::Read, bakedcheck::width, bakedcheck::height;
+
+inline render::Perspective above() {
+    const glm::vec3 eye(0, 5, 5);
+    return {eye, glm::normalize(glm::vec3(0, 0, .3f) - eye), .75f, float(width) / height, .1f, 60};
+}
+// Draws without a shadow.
+struct Bare : render::ScenePolicy {
+    bool bare = false;
+    void configure(unsigned, const render::Material&, render::DrawStyle& style) const { style.castsShadow = style.castsShadow && !bare; }
+};
+
+struct Check {
+    struct Shot {
+        std::string name;
+        std::function<void()> draw;
+    };
+    struct Setup {
+        bool reserved = true, four = false, lamp = false, grown = false, glass = false, cut = false, round = false;
+        bool operator==(const Setup&) const = default;
+    };
+    enum Way { bare, maps, rays };
+    std::vector<Shot> shots;
+    std::vector<Read> reads;
+    std::vector<std::array<std::string, 3>> equal;
+    std::string refusals = "[]";
+    std::filesystem::path shaders;
+    bool debug;
+    std::string canvas;
+    render::Scene scene, grown, glazed, holed, round;
+    render::Scene* shown = nullptr;
+    std::unique_ptr<gpu::Pipeline> pipeline;
+    Setup current;
+    unsigned turned = 0;
+    static constexpr float softness = .03f, lampSize = .12f;
+    static constexpr glm::vec3 lampAt{.3f, 2.4f, .4f};
+    static glm::vec3 sun() { return glm::normalize(glm::vec3(.45f, 1, .2f)); }
+
+    Check(const std::filesystem::path& directory, bool debugLayer, std::string selector = "#view")
+        : shaders(directory), debug(debugLayer), canvas(std::move(selector)) {
+        const auto at = [](glm::vec3 p) { return glm::translate(glm::mat4(1), p); };
+        const auto flat = [&](glm::vec3 p) { return glm::rotate(at(p), -glm::half_pi<float>(), {1, 0, 0}); };
+        {
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            render::Texture squares{.name = "Squares", .width = 32, .height = 32, .levels = 1, .format = render::Format::srgb8};
+            for (int y = 0; y < 32; ++y)
+                for (int x = 0; x < 32; ++x)
+                    for (const int v : {255, 255, 255, open(x / 32.f, y / 32.f) ? 0 : 255})
+                        squares.bytes.push_back(std::uint8_t(v));
+            const auto holes = b.material({.name = "Holes", .base = {.5f, .5f, .5f, 1}, .roughness = 1, .cutoff = .5f, .doubleSided = true},
+                                          {.albedo = b.texture(std::move(squares))});
+            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+            const auto box = b.geometry(render::box(.5f, .6f, .4f));
+            (void)b.mesh(box, white, at({-2.2f, .3f, -.2f}));
+            turned = unsigned(b.mesh(box, white, turn(0)).index());
+            (void)b.mesh(b.geometry(render::plane(1.2f, 1.2f)), holes, flat({.9f, .9f, -.1f}));
+            // The body is last, as the animated part of a scene has to be.
+            const auto body = b.mesh(b.geometry(render::box(.3f, .9f, .3f)), white, at({2.5f, .45f, .5f}));
+            scene = b.finish();
+            scene.deform.firstDraw = body.index();
+            scene.deform.firstVertex = *std::ranges::min_element(std::span(scene.indices).subspan(scene.draws[body.index()].firstIndex, scene.draws[body.index()].indexCount));
+            rest.assign(scene.vertices.begin() + scene.deform.firstVertex, scene.vertices.end());
+        }
+        {
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+            (void)b.mesh(b.geometry(render::box(.5f, .6f, .4f)), white, at({-1.2f, .3f, 0}));
+            grown = b.finish();
+        }
+        {
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            render::Material pane{.name = "Clear glass", .base = {.5f, .5f, .5f, 1}, .doubleSided = true};
+            pane.lobes.transmission = .9f;
+            const auto clear = b.material(pane);
+            pane.name = "Milk glass", pane.lobes.transmission = .3f;
+            const auto milk = b.material(pane);
+            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+            (void)b.mesh(b.geometry(render::box(.5f, .6f, .4f)), white, at({-1.2f, .3f, 0}));
+            // Above the camera's view. Only their shadows could be seen.
+            (void)b.mesh(b.geometry(render::plane(1.6f, 1.6f)), clear, flat({3.2f, 4.5f, .9f}));
+            (void)b.mesh(b.geometry(render::plane(1, 1)), milk, flat({-1, 4.5f, 1.4f}));
+            glazed = b.finish();
+        }
+        {
+            // Holes that only a host shader knows, once through the cutoff and once with its own discard.
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            const auto alpha = b.material({.name = "Alpha", .base = {.5f, .5f, .5f, 1}, .cutoff = .5f, .doubleSided = true, .shader = 0});
+            const auto own = b.material({.name = "Own", .base = {.5f, .5f, .5f, 1}, .doubleSided = true, .shader = 1});
+            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+            // Above the camera's view, as the glass.
+            (void)b.mesh(b.geometry(render::box(1, .8f, .8f)), alpha, at({.6f, 4.6f, .9f}));
+            (void)b.mesh(b.geometry(render::box(1, .8f, .8f)), own, at({3.2f, 4.6f, .9f}));
+            holed = b.finish();
+        }
+        {
+            // A ball, a thick wall whose normals lean toward a sun that is behind it, and rods as thin as a pixel.
+            render::MeshBuilder b;
+            const auto white = b.material({.name = "White", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+            (void)b.mesh(b.geometry(render::plane(14, 10)), white, flat({0, 0, 0}));
+            (void)b.mesh(b.geometry(render::sphere(1.1f, 20, 12)), white, at({-1.3f, 1.3f, 0}));
+            auto wall = render::box(1, 1.4f, 1.4f);
+            for (auto& v : wall.vertices)
+                if (v.normal.x < -.5f)
+                    v.normal = glm::normalize(glm::vec3(-.6f, .8f, 0));
+            (void)b.mesh(b.geometry(std::move(wall)), white, at({2.4f, .7f, 0}));
+            const auto rod = b.geometry(render::box(.01f, .01f, 1.6f));
+            for (int i = 0; i < 4; ++i)
+                (void)b.mesh(rod, white, glm::rotate(at({.2f + .25f * float(i), 1.6f, .3f}), .2f + .3f * float(i), {0, 1, 0}));
+            round = b.finish();
+        }
+        makeShots();
+    }
+    // Four by four squares, every second one a hole.
+    static bool open(float u, float v) { return (int(std::floor(u * 4)) + int(std::floor(v * 4))) & 1; }
+    static glm::mat4 turn(int pose) {
+        return glm::rotate(glm::translate(glm::mat4(1), {-.8f, .55f, pose ? .9f : .2f}), .7f + float(pose), glm::normalize(glm::vec3(.4f, 1, .2f)));
+    }
+    std::vector<render::Vertex> rest;
+    // The body leans, and the turned box moves.
+    void pose(int which) {
+        for (std::size_t i = 0; i < rest.size(); ++i) {
+            auto v = rest[i];
+            v.position.x += which ? -.9f * (v.position.y + .45f) : 0.f;
+            scene.vertices[scene.deform.firstVertex + i] = v;
+        }
+        ++scene.deform.revision;
+        (void)scene.deform.record(scene.deform.firstVertex, std::uint32_t(rest.size()));
+        auto& node = scene.nodes[scene.draws[turned].node];
+        node.local = node.world = turn(which);
+    }
+
+    void use(const Setup& setup) {
+        if (pipeline && setup == current)
+            return;
+        pipeline.reset(); // One pipeline per window.
+        shown = setup.grown ? &grown : setup.glass ? &glazed : setup.cut ? &holed : setup.round ? &round : &scene;
+        gpu::Quality q{.shadowResolution = 256, .photometric = true};
+        q.rayShadows = setup.reserved;
+        q.lobes = setup.glass;
+        if (setup.cut)
+            q.shaders = {"cut", "cut_discard"};
+        q.sceneSamples = setup.four ? 4 : 1;
+        q.shadowPages = 24;
+        gpu::Config c{.width = width, .height = height, .shaderDirectory = shaders, .debug = debug, .repeatable = true};
+        c.canvas = canvas;
+        pipeline = std::make_unique<gpu::Pipeline>(*shown, c, q);
+        current = setup;
+    }
+    void render(const Setup& setup, Way way, int frames = 1) {
+        use(setup);
+        Bare policy;
+        policy.bare = way == bare;
+        gpu::Lighting light;
+        light.clear = {0, 0, 0, 1};
+        light.radiance = setup.lamp ? glm::vec3(0) : glm::vec3(2);
+        light.direction = sun();
+        light.ambient = glm::vec3(0);
+        gpu::Effects fx{.extent = 10, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+        fx.penumbra = softness * 256;
+        fx.measurement = gpu::Measurement::exposed;
+        fx.channel = 1;
+        fx.rayShadows.enabled = way == rays;
+        if (setup.lamp) {
+            render::lights::Light lamp;
+            lamp.position = lampAt, lamp.range = 12, lamp.intensity = glm::vec3(30), lamp.radius = lampSize;
+            pipeline->setLights({&lamp, 1});
+            pipeline->setShadowPages({.lights = {0}, .divisions = 1});
+        }
+        const render::ViewInput view{.camera = above(), .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false, .cut = false};
+        for (int i = 0; i < frames; ++i)
+            pipeline->draw(view, light, fx, policy);
+        const auto& state = pipeline->rayShadows();
+#ifdef __EMSCRIPTEN__
+        const bool able = false;
+#else
+        const bool able = setup.reserved;
+#endif
+        if (state.drawn != (way == rays && able) || state.reason.empty() != (way != rays || able) || state.lamps != unsigned(state.drawn && setup.lamp) ||
+            (pipeline->shadowTechnique() == gpu::ShadowTechnique::rayTraced) != state.drawn)
+            throw std::runtime_error("Pipeline::rayShadows() is wrong: " + std::string(state.reason));
+        if (state.drawn && (!state.triangles || !state.bytes))
+            throw std::runtime_error("Pipeline::rayShadows() has no triangles");
+    }
+
+    // How much of the light arrives at a place, from rays through every triangle.
+    struct Triangle {
+        glm::vec3 a, b, c;
+        glm::vec2 ua, ub, uc;
+        bool holes;
+    };
+    static std::vector<Triangle> triangles(const render::Scene& s) {
+        std::vector<Triangle> all;
+        for (std::size_t id = 1; id < s.draws.size(); ++id) { // Not the floor.
+            const auto& d = s.draws[id];
+            const auto& world = s.nodes[d.node].world;
+            if (s.materials[d.material].lobes.transmission > .5f)
+                continue; // Light goes through.
+            for (unsigned i = 0; i < d.indexCount; i += 3) {
+                const auto &x = s.vertices[s.indices[d.firstIndex + i]], &y = s.vertices[s.indices[d.firstIndex + i + 1]], &z = s.vertices[s.indices[d.firstIndex + i + 2]];
+                const auto place = [&](const render::Vertex& v) { return glm::vec3(world * glm::vec4(v.position, 1)); };
+                all.push_back({place(x), place(y), place(z), x.uv, y.uv, z.uv, s.materials[d.material].cutoff > 0});
+            }
+        }
+        return all;
+    }
+    static bool stopped(std::span<const Triangle> all, glm::vec3 from, glm::vec3 way, float reach) {
+        for (const auto& t : all) {
+            const auto e1 = t.b - t.a, e2 = t.c - t.a, h = glm::cross(way, e2);
+            const float det = glm::dot(e1, h);
+            if (std::abs(det) < 1e-9f)
+                continue;
+            const auto s = from - t.a, q = glm::cross(s, e1);
+            const float u = glm::dot(s, h) / det, v = glm::dot(way, q) / det, far = glm::dot(e2, q) / det;
+            if (u < 0 || v < 0 || u + v > 1 || far <= 0 || far > reach)
+                continue;
+            if (const auto uv = (1 - u - v) * t.ua + u * t.ub + v * t.uc; !t.holes || !open(uv.x, uv.y))
+                return true;
+        }
+        return false;
+    }
+    static float arrives(std::span<const Triangle> all, glm::vec3 p, bool lamp) {
+        constexpr int COUNT = 100;
+        const auto middle = lamp ? lampAt - p : sun();
+        const auto way = glm::normalize(middle), side = glm::normalize(glm::cross(glm::vec3(0, 0, 1), way)), rise = glm::cross(way, side);
+        int lit = 0;
+        for (int i = 0; i < COUNT; ++i) {
+            const float r = std::sqrt((float(i) + .5f) / COUNT) * (lamp ? lampSize : softness), angle = 2.3999632f * float(i);
+            const auto to = middle + r * (std::cos(angle) * side + std::sin(angle) * rise);
+            lit += !stopped(all, p, glm::normalize(to), lamp ? glm::length(to) : 100);
+        }
+        return float(lit) / COUNT;
+    }
+    // Places on the floor that nothing hides and where the light is sure, most of them at the edge of a shadow.
+    void compare(const std::string& shot, const std::string& of, const render::Scene& s, bool lamp = false) {
+        const auto all = triangles(s);
+        const auto camera = above();
+        unsigned edges = 0, others = 0;
+        for (int y = 12; y < height - 12; y += 5)
+            for (int x = 12; x < width - 12; x += 7) {
+                const auto floor = [&](float dx, float dy) {
+                    const auto ray = camera.ray((float(x) + .5f + dx) / width, (float(y) + .5f + dy) / height).value();
+                    return ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+                };
+                const auto p = floor(0, 0);
+                // sample() in baked.mjs takes the mean of three by three whole pixels, and all of them have to show the floor.
+                bool hidden = std::abs(p.x) > 6 || std::abs(p.z) > 4;
+                for (int k = 0; k < 25 && !hidden; ++k) {
+                    const auto q = floor(float(k % 5) - 2, float(k / 5) - 2);
+                    hidden = stopped(all, camera.eye, glm::normalize(q - camera.eye), glm::length(q - camera.eye));
+                }
+                if (hidden)
+                    continue;
+                float value = 0, raised = 0;
+                for (int k = 0; k < 36; ++k)
+                    value += arrives(all, floor(float(k % 6) * .5f - 1.25f, float(k / 6) * .5f - 1.25f) + glm::vec3(0, 1e-4f, 0), lamp) / 36;
+                raised = arrives(all, p + glm::vec3(0, .02f, 0), lamp);
+                if (std::abs(arrives(all, p + glm::vec3(0, 1e-4f, 0), lamp) - raised) > .04f)
+                    continue; // Where something stands on the floor.
+                const bool edge = value > .01f && value < .99f;
+                if (!edge && (++others % 40 || value > .99f && others % 200))
+                    continue;
+                edges += edge;
+                reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, value, edge ? .15f / value : value > .5f ? .06f : value > 0 ? .06f / value : .02f, edge ? "edge of a shadow" : value > .5f ? "in the light" : "in the shade", of});
+            }
+        if (edges < 20)
+            throw std::logic_error(shot + " reads too few edges: " + std::to_string(edges));
+    }
+
+    // Triangles that are turned away from the sun while the normal between their corners is not.
+    void compareFaces(const std::string& shot, const std::string& of) {
+        const auto camera = above();
+        unsigned balls = 0, walls = 0, rods = 0;
+        struct Seen {
+            float far = 1e9f, face = 0, between = 0;
+            unsigned draw = 0, triangle = 0;
+            glm::vec3 at{0};
+        };
+        const auto look = [&](float x, float y) {
+            const auto ray = camera.ray(x / width, y / height).value();
+            Seen seen;
+            for (unsigned id = 0; id < round.draws.size(); ++id) {
+                const auto& d = round.draws[id];
+                const auto& world = round.nodes[d.node].world;
+                for (unsigned i = 0; i < d.indexCount; i += 3) {
+                    std::array<glm::vec3, 3> p, n;
+                    for (unsigned k = 0; k < 3; ++k) {
+                        const auto& v = round.vertices[round.indices[d.firstIndex + i + k]];
+                        p[k] = glm::vec3(world * glm::vec4(v.position, 1)), n[k] = glm::mat3(world) * v.normal;
+                    }
+                    const auto e1 = p[1] - p[0], e2 = p[2] - p[0], h = glm::cross(ray.direction, e2);
+                    const float det = glm::dot(e1, h);
+                    if (std::abs(det) < 1e-9f)
+                        continue;
+                    const auto s = ray.origin - p[0], q = glm::cross(s, e1);
+                    const float u = glm::dot(s, h) / det, v = glm::dot(ray.direction, q) / det, far = glm::dot(e2, q) / det;
+                    if (u < 0 || v < 0 || u + v > 1 || far <= 0 || far >= seen.far)
+                        continue;
+                    const auto between = glm::normalize((1 - u - v) * n[0] + u * n[1] + v * n[2]);
+                    auto face = glm::normalize(glm::cross(e1, e2));
+                    face *= glm::dot(face, between) < 0 ? -1.f : 1.f;
+                    seen = {far, glm::dot(face, sun()), glm::dot(between, sun()), id, i, ray.origin + far * ray.direction};
+                }
+            }
+            return seen;
+        };
+        for (int y = 12; y < height - 12; y += 2)
+            for (int x = 12; x < width - 12; x += 2) {
+                const auto seen = look(float(x) + .5f, float(y) + .5f);
+                if (seen.draw > 2 && seen.face > .3f && ++rods % 8 == 0)
+                    reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, 1, .06f, "a thin rod in the light", of});
+                // Such places are small on the ball. A few are enough on the wall.
+                if (!seen.draw || seen.draw > 2 || seen.face > -.01f || seen.between < .04f || (seen.draw == 2 && (y % 10 != 2 || x % 14 != 12)))
+                    continue;
+                bool whole = true;
+                for (int k = 0; k < 9 && whole; ++k) {
+                    const auto near = look(float(x) + .5f + 1.5f * float(k % 3 - 1), float(y) + .5f + 1.5f * float(k / 3 - 1));
+                    whole = near.draw == seen.draw && near.triangle == seen.triangle;
+                }
+                if (!whole || (seen.draw == 2 && seen.at.y > 1.1f)) // The sun does reach through the upper edge of the wall.
+                    continue;
+                ++(seen.draw == 1 ? balls : walls);
+                reads.push_back({shot, {float(x) + .5f, float(y) + .5f}, seen.draw == 1 ? (std::min)(1.f, 8 * seen.between) : 0.f, seen.draw == 1 ? .16f : .002f,
+                                 seen.draw == 1 ? "a flat face of a ball" : "a wall before the sun", of});
+            }
+        if (balls < 10 || walls < 10 || rods < 80)
+            throw std::logic_error(shot + " reads too few faces: " + std::to_string(balls) + ", " + std::to_string(walls) + " and " + std::to_string(rods));
+    }
+
+    void makeShots() {
+#ifdef __EMSCRIPTEN__
+        const auto same = [&](const std::string& name) { equal.push_back({name, "maps", "0"}); };
+#endif
+        shots.push_back({"open", [this] { pose(0); render({}, bare); }});
+        shots.push_back({"maps", [this] { render({}, maps); }});
+        shots.push_back({"rays", [this] { render({}, rays); }});
+        shots.push_back({"rays-again", [this] { render({}, rays); }});
+        equal.push_back({"rays", "rays-again", "0"});
+        shots.push_back({"off", [this] { render({}, maps); }});
+        shots.push_back({"never", [this] { render({.reserved = false}, maps); }});
+        equal.push_back({"off", "maps", "0"});
+        equal.push_back({"never", "maps", "0"});
+#ifdef __EMSCRIPTEN__
+        same("rays");
+#else
+        pose(0);
+        compare("rays", "open", scene);
+        // One frame after the change, which has to be enough.
+        shots.push_back({"moved", [this] { pose(0); render({}, rays); pose(1); render({}, rays); }});
+        pose(1);
+        compare("moved", "moved-open", scene);
+        shots.push_back({"moved-open", [this] { pose(1); render({}, bare); pose(0); }});
+        pose(0);
+        // Changed while the maps drew.
+        shots.push_back({"behind", [this] { pose(0); render({}, rays); pose(1); render({}, maps); render({}, rays); pose(0); }});
+        equal.push_back({"behind", "moved", "0"});
+        shots.push_back({"four-open", [this] { render({.four = true}, bare); }});
+        shots.push_back({"four", [this] { render({.four = true}, rays); }});
+        compare("four", "four-open", scene);
+        shots.push_back({"lamp-open", [this] { render({.lamp = true}, bare); }});
+        shots.push_back({"lamp", [this] { render({.lamp = true}, rays); }});
+        compare("lamp", "lamp-open", scene, true);
+        shots.push_back({"glass-open", [this] { render({.glass = true}, bare); }});
+        shots.push_back({"glass", [this] { render({.glass = true}, rays); }});
+        compare("glass", "glass-open", glazed);
+        shots.push_back({"round-open", [this] { render({.round = true}, bare); }});
+        shots.push_back({"round", [this] { render({.round = true}, rays); }});
+        compareFaces("round", "round-open");
+        // The maps hold what a host shader cuts. A ray would see whole boxes there.
+        shots.push_back({"cut-maps", [this] { render({.cut = true}, maps); }});
+        shots.push_back({"cut", [this] { render({.cut = true}, rays); }});
+        equal.push_back({"cut", "cut-maps", "0"});
+        // A box that comes in during play, on the same mesh and with its own.
+        shots.push_back({"grown", [this] {
+            render({.grown = true}, rays);
+            const auto vertices = std::uint32_t(grown.vertices.size()), indices = std::uint32_t(grown.indices.size());
+            if (grown.draws.size() == 2)
+                (void)render::appendStatic(grown, more());
+            const render::SceneEdit::Range v{vertices, std::uint32_t(grown.vertices.size()) - vertices}, i{indices, std::uint32_t(grown.indices.size()) - indices};
+            (void)pipeline->edit({.vertices = {&v, 1}, .indices = {&i, 1}});
+            render({.grown = true}, rays);
+        }});
+        auto after = grown;
+        (void)render::appendStatic(after, more());
+        compare("grown", "grown-open", after);
+        shots.push_back({"grown-open", [this] { render({.grown = true}, bare); }});
+#endif
+        shots.push_back({"refused", [this] { refuse(); render({}, maps); }});
+    }
+    static render::Scene more() {
+        render::MeshBuilder b;
+        const auto white = b.material({.name = "New", .base = {.5f, .5f, .5f, 1}, .roughness = 1});
+        (void)b.mesh(b.geometry(render::box(.8f, .3f, .3f)), white, glm::translate(glm::mat4(1), glm::vec3(1, .7f, .2f)));
+        return b.finish();
+    }
+
+    void refuse() {
+        std::string text = "[";
+        const auto attempt = [&](const char* name, const char* expected, const std::function<void()>& run) {
+            std::string message = "accepted";
+            try {
+                run();
+            } catch (const std::invalid_argument& e) {
+                message = e.what();
+            }
+            text += std::string(text.size() > 1 ? "," : "") + R"({"case":")" + name + R"(","expected":")" + expected + R"(","message":")" + message + "\"}";
+        };
+        use({});
+        const render::ViewInput view{.camera = above(), .width = width, .height = height, .sampling = render::Sampling::single, .jitter = false, .cut = false};
+        const auto with = [&](gpu::RayShadows r) {
+            gpu::Effects fx{.extent = 10, .indirect = 0, .feedback = 0, .samples = 1};
+            fx.rayShadows = r;
+            pipeline->draw(view, gpu::Lighting{}, fx, Bare{});
+        };
+        attempt("lamps", "at most 4", [&] { with({.enabled = true, .lamps = 5}); });
+        attempt("no rays", "in [1, 256]", [&] { with({.enabled = true, .rays = 0}); });
+        attempt("too many rays", "in [1, 256]", [&] { with({.enabled = true, .rays = 257}); });
+        attempt("numbers of a disabled effect", "accepted", [&] { with({.enabled = false, .lamps = 9, .rays = 0}); });
+        pipeline.reset();
+        const auto make = [&](gpu::Quality q) {
+            gpu::Config small{.width = 64, .height = 64, .shaderDirectory = shaders, .repeatable = true};
+            small.canvas = canvas;
+            gpu::Pipeline p(scene, small, q);
+        };
+        attempt("forward", "Quality::photometric", [&] { make({.rayShadows = true}); });
+        attempt("traced frames", "Tracing::automatic", [&] { make({.tracing = gpu::Tracing::automatic, .photometric = true, .rayShadows = true}); });
+        refusals = text + "]";
+    }
+
+    void draw(std::size_t shot) { shots.at(shot).draw(); }
+    std::string describe() const {
+        std::ostringstream text;
+        text << std::setprecision(9) << R"({"shots":[)";
+        for (std::size_t i = 0; i < shots.size(); ++i)
+            text << (i ? "," : "") << '"' << shots[i].name << '"';
+        text << R"(],"patches":[],"equal":[)";
+        for (std::size_t i = 0; i < equal.size(); ++i)
+            text << (i ? "," : "") << R"([")" << equal[i][0] << R"(",")" << equal[i][1] << R"(",)" << equal[i][2] << ']';
+        text << R"(],"reads":[)";
+        for (std::size_t i = 0; i < reads.size(); ++i) {
+            const auto& r = reads[i];
+            text << (i ? "," : "") << R"({"shot":")" << r.shot << R"(","at":[)" << r.at.x << ',' << r.at.y << R"(],"value":)" << r.value
+                 << R"(,"tolerance":)" << r.tolerance << R"(,"note":")" << r.note << R"(","of":")" << r.of << "\"}";
+        }
+        text << R"(],"refusals":)" << refusals << '}';
+        return text.str();
+    }
+};
+} // namespace raycheck

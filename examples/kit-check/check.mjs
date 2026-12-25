@@ -628,13 +628,14 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3]);
   else if (args.length !== 2) throw Error('Usage: node check.mjs --indirect [--web <player folder>] <directory>');
   check(args.at(-1));
-} else if (args[0] === '--baked' || args[0] === '--shade' || args[0] === '--panes' || args[0] === '--painted' || args[0] === '--sky' || args[0] === '--marks') {
+} else if (args[0] === '--baked' || args[0] === '--shade' || args[0] === '--rays' || args[0] === '--panes' || args[0] === '--painted' || args[0] === '--sky' || args[0] === '--marks') {
   const { capture, check } = await import('./baked.mjs');
   const kind = args[0].slice(2);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], kind);
   else if (args.length !== 2) throw Error(`Usage: node check.mjs --${kind} [--web <player folder>] <directory>`);
   check(args.at(-1), kind);
   if (kind === 'marks') (await import('./marks.mjs')).checkMarks(args.at(-1));
+  if (kind === 'rays') (await import('./baked.mjs')).checkEdges(args.at(-1), kind);
 } else if (args[0] === '--focus') {
   const [{ capture }, { checkFocus }] = await Promise.all([import('./baked.mjs'), import('./focus.mjs')]);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'focus');

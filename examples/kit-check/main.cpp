@@ -19,6 +19,7 @@
 #include "vertex.hpp"
 #include "baked.hpp"
 #include "shade.hpp"
+#include "rays.hpp"
 #include "sky.hpp"
 #include "hud-check.hpp"
 #include "views.hpp"
@@ -1340,6 +1341,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* shadeLog() {
     bakedText = shadedFloor->describe();
     return bakedText.c_str();
 }
+// Ray-traced shadows: the same page protocol.
+std::unique_ptr<raycheck::Check> tracedFloor;
+extern "C" EMSCRIPTEN_KEEPALIVE int drawRays(int shot) try {
+    if (!tracedFloor)
+        tracedFloor = std::make_unique<raycheck::Check>("/shaders", false);
+    tracedFloor->draw(std::size_t(shot));
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* raysLog() {
+    if (!tracedFloor)
+        tracedFloor = std::make_unique<raycheck::Check>("/shaders", false);
+    bakedText = tracedFloor->describe();
+    return bakedText.c_str();
+}
 // Blended panes: the same page protocol.
 std::unique_ptr<panescheck::Check> panes;
 extern "C" EMSCRIPTEN_KEEPALIVE int drawPanes(int shot) try {
@@ -1831,10 +1849,11 @@ int main(int argc, char** argv) try {
     const bool dense = (argc == 3 || argc == 4) && std::string_view(argv[2]).starts_with("--dense-");
     const float denseDetail = dense && argc == 4 ? std::stof(argv[3]) : 1.f;
     if (dense && (std::string_view(argv[2]) == "--dense-film" || std::string_view(argv[2]) == "--dense-contact" ||
-                  std::string_view(argv[2]) == "--dense-wide")) {
+                  std::string_view(argv[2]) == "--dense-wide" || std::string_view(argv[2]) == "--dense-rays")) {
         densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true, denseDetail,
                          std::string_view(argv[2]) == "--dense-contact" ? densecheck::Pair::contact
                          : std::string_view(argv[2]) == "--dense-wide"  ? densecheck::Pair::wide
+                         : std::string_view(argv[2]) == "--dense-rays"  ? densecheck::Pair::rays
                                                                         : densecheck::Pair::none);
         return 0;
     }
@@ -1868,9 +1887,11 @@ int main(int argc, char** argv) try {
         lobecheck::motionCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
         return 0;
     }
-    if (dense && (std::string_view(argv[2]) == "--dense-contact-cost" || std::string_view(argv[2]) == "--dense-wide-cost")) {
+    if (dense && (std::string_view(argv[2]) == "--dense-contact-cost" || std::string_view(argv[2]) == "--dense-wide-cost" || std::string_view(argv[2]) == "--dense-rays-cost")) {
         densecheck::pairCost(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]),
-                             std::string_view(argv[2]) == "--dense-wide-cost" ? densecheck::Pair::wide : densecheck::Pair::contact);
+                             std::string_view(argv[2]) == "--dense-wide-cost"   ? densecheck::Pair::wide
+                             : std::string_view(argv[2]) == "--dense-rays-cost" ? densecheck::Pair::rays
+                                                                                : densecheck::Pair::contact);
         return 0;
     }
     if (dense && std::string_view(argv[2]) == "--dense-cost") {
@@ -1935,6 +1956,7 @@ int main(int argc, char** argv) try {
     const bool vectors = std::ranges::find(args, "--vectors") != args.end();
     const bool baked = std::ranges::find(args, "--baked") != args.end();
     const bool shade = std::ranges::find(args, "--shade") != args.end();
+    const bool traced = std::ranges::find(args, "--rays") != args.end();
     const bool blended = std::ranges::find(args, "--panes") != args.end();
     const bool painted = std::ranges::find(args, "--painted") != args.end();
     const bool sky = std::ranges::find(args, "--sky") != args.end();
@@ -1955,10 +1977,10 @@ int main(int argc, char** argv) try {
 #endif
     if (args.empty() ||
         args.size() != 1u + debug + exposure + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + games + receivers +
-                           reflections + vectors + baked + shade + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views ||
-        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views > 1 || (games && !fog))
+                           reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views ||
+        int(exposure) + lobes + coats + scatter + eyes + hair + lobeShade + coatScene + skinScene + eyeScene + hairScene + motionScene + denseScene + occlusion + options + indirect + fog + bloom + temporal + ground + receivers + reflections + vectors + baked + shade + traced + blended + painted + sky + marks + focus + clusters + culling + denseLit + overlay + views > 1 || (games && !fog))
         throw std::invalid_argument("Usage: kit-check <new directory> [--exposure | --lobes | --coats | --scatter | --eyes | --hair | --lobe-shade | --coat-scene | --skin-scene | --eye-scene | --hair-scene | --motion-scene | --dense-scene | --occlusion | --options | --indirect | --fog [--games] | "
-                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --panes | --painted | --sky | --marks | --focus | --clusters | --culling | --dense-light | --hud | --views] [--debug]");
+                                    "--bloom | --temporal | --vectors | --terrain | --receiver | --reflections | --baked | --shade | --rays | --panes | --painted | --sky | --marks | --focus | --clusters | --culling | --dense-light | --hud | --views] [--debug]");
     const fs::path out(argv[1]);
     if (coatScene) {
         lobecheck::drawCoatScene(fs::absolute(argv[0]).parent_path(), out, debug);
@@ -2063,6 +2085,16 @@ int main(int argc, char** argv) try {
         }
         std::ofstream(out / "shade.json") << check.describe();
         std::cout << "shade " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
+        return 0;
+    }
+    if (traced) {
+        raycheck::Check check(root / "shaders", debug);
+        for (std::size_t i = 0; i < check.shots.size(); ++i) {
+            check.draw(i);
+            check.pipeline->capture(out / (check.shots[i].name + ".png"));
+        }
+        std::ofstream(out / "rays.json") << check.describe();
+        std::cout << "rays " << check.shots.size() << " shots " << check.pipeline->adapter() << '\n';
         return 0;
     }
     if (blended) {

@@ -505,6 +505,21 @@ engine_shader(contactFour "${dir}" contact-shadows4 "${contact}" contactPass com
 set(contacts "${contactClear}" "${contactClearFour}" "${contactOne}" "${contactFour}")
 add_custom_target(engine-contact-shadow-shaders DEPENDS ${contacts})
 set_property(TARGET engine-contact-shadow-shaders PROPERTY FILES "${contacts}")
+# Ray-traced shadows, on Direct3D 12 alone. Staged only by engine_stage_ray_shadows.
+set(rayPrograms)
+if(NOT EMSCRIPTEN)
+    foreach(program IN ITEMS "depth COPY" "depth4 COPY FOUR_SAMPLES" "first FIRST" "first-cut FIRST CUTOUTS" "edge EDGE"
+                             "edge-cut EDGE CUTOUTS" "smooth SMOOTH")
+        separate_arguments(program)
+        list(POP_FRONT program name)
+        list(TRANSFORM program PREPEND -D)
+        list(TRANSFORM program APPEND =1)
+        engine_shader(compiled "${dir}" ray-${name} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ray-shadows.slang" rayPass compute ${program})
+        list(APPEND rayPrograms "${compiled}")
+    endforeach()
+endif()
+add_custom_target(engine-ray-shadow-shaders DEPENDS ${rayPrograms})
+set_property(TARGET engine-ray-shadow-shaders PROPERTY FILES "${rayPrograms}")
 # Volumetric fog: froxel lighting, integration and the background. Staged only by
 # engine_stage_fog. The scene programs read its volume through one buffer binding.
 # Its own folder, so a browser build preloads it with one short link option.
@@ -569,7 +584,7 @@ set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
                      engine-output-shaders engine-bloom-shaders engine-focus-shaders engine-outline-shaders engine-reflection-shaders
-                     engine-ambient-occlusion-shaders engine-contact-shadow-shaders)
+                     engine-ambient-occlusion-shaders engine-contact-shadow-shaders engine-ray-shadow-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)

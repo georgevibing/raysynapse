@@ -340,6 +340,8 @@ The shots cover the sky, single lamps, lamps with and without a shadow page, 4×
 
 Seven more shots are the [contact shadows of lamps](../../docs/contact-shadows.md), alone, together with the sun and with 4× samples. Three boxes that no shadow map holds must still darken the floor behind them, on a stock material, one with lobes and a host shader. A bracket right below a lamp must not.
 
+`kit-check <new folder> --rays [--debug]` draws [ray-traced shadows](../../docs/ray-traced-shadows.md) from [rays.hpp](rays.hpp), and `node examples/kit-check/check.mjs --rays <folder>` compares them with rays that the processor sends through the same triangles. A box, a turned box, a card with holes and a body that changes its shape stand in a wide sun and under a lamp. Clear glass must throw no shadow and milk glass a full one. One more box arrives in an edit. In the browser use `--rays --web <player folder> <new folder>`. No browser can trace, so the same requests must draw the shadow maps byte for byte.
+
 ## A picture as the sky
 
 `kit-check <new folder> --sky [--debug]` draws 37 shots of [a picture as the sky](../../docs/sky.md) from [sky.hpp](sky.hpp). `node examples/kit-check/check.mjs --sky <folder>` compares 195 readings and 8 pairs of pictures through [baked.mjs](baked.mjs). In the browser use `--sky --web <player folder> <new folder>`.

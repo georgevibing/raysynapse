@@ -13,7 +13,8 @@ struct Constants {
     // those of lamps or 0. transport.slang, sunContact.
     float4 contact;
     float4 contactLamps, contactStrengths; // Up to four lamps and how strong theirs are. lights.slang, lampContact.
-    float4 spare[5];
+    float4 rays; // x: rays shade the sun. y: and those lamps. z: some casters are in the maps alone, so those count too. ray-shadows.slang.
+    float4 spare[4];
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
 // What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
