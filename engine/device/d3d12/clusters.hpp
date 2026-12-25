@@ -78,6 +78,8 @@ class ClusterPass {
         now.turns = {};
         store.turn(clusters::PACE);
         now.askBytes = store.askBytes();
+        if (now.askBytes)
+            store.looks();
         now.asked = false;
         const bool moved = fit(context, list, now, eye, store, lists, pixels);
         eye.farthest = farthest;

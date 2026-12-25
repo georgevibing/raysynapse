@@ -407,8 +407,12 @@ void streaming() {
     Streamed file(3, PAGES, 64ull << 20);
     for (unsigned m = 0; m < 3; ++m)
         file.apart(m, slow);
+    file.store.follow(file.set);
+    expect(!file.store.waiting(), "nobody waits for models that no frame draws");
+    file.store.looks();
+    expect(file.store.waiting() == 3 * PAGES - 3, "until the first answer a view waits for all that is not there");
     file.frame({});
-    expect(file.store.streams() && file.there() == 3 && !slow->asked, "nothing is read before a view looks for it");
+    expect(!file.store.waiting() && file.store.streams() && file.there() == 3 && !slow->asked, "nothing is read before a view looks for it");
     int frames = 0;
     for (; frames < 40 && file.at(1, 60) == NONE; ++frames)
         file.frame(branch(1, 60));

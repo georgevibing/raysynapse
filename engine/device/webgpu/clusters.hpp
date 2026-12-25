@@ -95,6 +95,8 @@ class ClusterPass {
         }
         store.turn(clusters::PACE);
         askBytes = store.askBytes();
+        if (askBytes)
+            store.looks();
         const bool moved = fit(queue, store, lists, pixels);
         if (!eye.walk[0] || eye.instances.Get() != instances.Get() || eye.pyramid.Get() != pyramid.Get()) {
             eye.instances = instances;

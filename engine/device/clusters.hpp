@@ -226,7 +226,12 @@ class Store {
     [[nodiscard]] bool streams() const { return scarce; }
     [[nodiscard]] unsigned pageCount() const { return size.pages; }
     [[nodiscard]] std::uint64_t askBytes() const { return scarce ? 4ull * size.pages : 0; }
-    [[nodiscard]] unsigned waiting() const { return lacking; }
+    // Until the first answer nobody knows what a view needs, and all that is not there counts.
+    [[nodiscard]] unsigned waiting() const {
+        return looked && !clock ? unsigned(std::ranges::count_if(pages, [](const Page& p) { return p.mesh != NONE && p.at == NONE; })) : lacking;
+    }
+    // A frame that looks for pages is on its way to the graphics card.
+    void looks() { looked = true; }
     // Pages that a file did not give although the last picture looked for them, and why.
     [[nodiscard]] unsigned failed() const { return broken; }
     [[nodiscard]] const std::string& error() const { return trouble; }
@@ -663,7 +668,7 @@ class Store {
     unsigned entryCount = 0, absent = 0, usedWords = 0, lacking = 0, broken = 0;
     unsigned refused = 0, ceiling = 0; // What the first page without room would have shown, in this turn and the last.
     std::string trouble;
-    bool scarce = false;
+    bool scarce = false, looked = false;
     std::size_t followed = 0;
     std::uint64_t clock = 0, arrived = 0, lastArrival = 0; // Pictures that said what they looked for.
     Places freeWords, freeRecords, freePages, freeNames;
