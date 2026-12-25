@@ -3351,3 +3351,443 @@ export declare const choices: Readonly<Record<string, readonly string[]>>;
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
 export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
 ```
+
+## Input, from raysynapse/input
+
+```ts
+/** Everything a player can press, move or touch, by the name it has in saved controls. */
+export type Control = Key | MouseControl | PadControl | TouchControl | `Joystick.button${number}` | `Joystick.axis${number}`;
+declare const combined: unique symbol;
+/** One way to use an action: a control, or what `cross`, `pair` and `chord` make of several. */
+export type Binding = Control | (string & {
+    readonly [combined]: true;
+});
+/** Four buttons that act as a stick: `cross('KeyW', 'KeyA', 'KeyS', 'KeyD')`. */
+export declare const cross: (up: Control, left: Control, down: Control, right: Control) => Binding;
+/** Two buttons that act as an axis. */
+export declare const pair: (negative: Control, positive: Control) => Binding;
+/** The last one goes down while the others are held: `chord('ControlLeft', 'KeyS')`. */
+export declare const chord: (held: Control, ...then: readonly [pressed: Control] | readonly [alsoHeld: Control, pressed: Control]) => Binding;
+/** Multiply a turn by this while the camera is zoomed in, and a thing on the screen passes at the same pace. Both are fields of view in radians. */
+export declare const zoomScale: (now: number, usual: number) => number;
+/** What a player can do, and with what at first. */
+export interface ActionInput {
+    /** `button` is for jump and fire, `axis` for a throttle or zoom, `stick` for walking, and `look` turns a camera. @defaultValue 'button' */
+    readonly type?: ActionType;
+    readonly bindings: readonly Binding[];
+    /** Sets can be turned on and off together. The one of actions that name none is `'game'`, and it is on from the start. */
+    readonly set?: string;
+    /** One press starts it and the next one ends it. Offer this for everything that is held. */
+    readonly toggle?: boolean;
+}
+export type ActionList = Readonly<Record<string, ActionInput>>;
+type Names<List> = Extract<keyof List, string>;
+/** The actions of a list that have one of these types, so a question about another one is an error in the editor. */
+export type Of<List extends ActionList, T extends ActionType> = string extends keyof List ? string : {
+    [K in Names<List>]: (List[K] extends {
+        readonly type: infer Own;
+    } ? Own : 'button') extends T ? K : never;
+}[Names<List>];
+/** The sets of a list. */
+export type SetOf<List extends ActionList> = string extends keyof List ? string : 'game' | {
+    [K in Names<List>]: List[K] extends {
+        readonly set: infer Own extends string;
+    } ? Own : never;
+}[Names<List>];
+/** One device. Compare it with `===`, or use it as a key of a Map. It stays invalid after the device was unplugged. */
+export type Device = number & {
+    readonly device: unique symbol;
+};
+/** A device that is connected. */
+export interface Connected extends DeviceInfo {
+    readonly id: Device;
+}
+/** Something that happened. Actions answer most questions better. */
+export interface Happening {
+    /** `focusLost` means that the player looks at another window, and everything is let go. */
+    readonly type: 'control' | 'connected' | 'lost' | 'focusLost';
+    /** Seconds on the clock of the devices. */
+    readonly time: number;
+    readonly device: Device | null;
+    readonly control: Control | null;
+    /** Buttons, triggers and axes use the first number. Up and right are positive. */
+    readonly value: Vector2Tuple;
+}
+/** What to show for an action. */
+export interface Prompt {
+    /** Null when the action has none for this source. */
+    readonly binding: Binding | null;
+    readonly source: Source;
+    readonly family: Family;
+    /** "Space", "A" or "Cross". Draw your own picture for it where you have one. */
+    readonly text: string;
+}
+/** A new control that a player chose. See {@link Actions.listen}. */
+export interface Change<List extends ActionList = any> {
+    readonly action: Names<List>;
+    /** Which control gave way. Null when one is added. */
+    readonly from: Control | null;
+    readonly to: Control;
+    readonly before: Binding | null;
+    readonly after: Binding;
+    /** Actions of the same set that use the new one already. */
+    readonly others: readonly Names<List>[];
+}
+export interface InputOptions {
+    /** The picture of the game, which gets the mouse and the fingers. */
+    readonly canvas: HTMLElement;
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-input.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/** Listen to the keyboard, the mouse, gamepads and fingers. */
+export declare function createDevices(options: InputOptions): Promise<Devices>;
+/** The devices of a page. One is enough for every player. */
+export declare class Devices {
+    /** The actions of one player. For several, make one each and share the devices out with `own`. */
+    actions<const List extends ActionList>(list: List, settings?: Input<Settings>): Actions<List>;
+    /** Call it once a frame, before `update` of the players. */
+    poll(): void;
+    /** In place of `poll`, for tests and replays that bring their own time. */
+    advance(seconds: number): void;
+    /** Seconds, at the last `poll`. */
+    get now(): number;
+    /** What happened between the last two calls of `poll`. */
+    get events(): readonly Happening[];
+    /** What is connected now. The keyboard, the mouse and the screen always are. */
+    get list(): readonly Connected[];
+    /** Null for one that is gone. */
+    find(device: Device | null): Connected | null;
+    get keyboard(): Device;
+    get mouse(): Device;
+    get touch(): Device;
+    /** Add a device of your own, for a test or for buttons that your page draws in its own way. */
+    connect({ kind, family, name }?: {
+        readonly kind?: DeviceKind;
+        readonly family?: Family;
+        readonly name?: string;
+    }): Device;
+    disconnect(device: Device): void;
+    /** Say what a device does. A button is 1 or 0, and a stick has two numbers. Without a time it happened now. */
+    post(device: Device, control: Control, value: number | Vec2, at?: number): void;
+    /** Let go of everything. */
+    focusLost(): void;
+    /** Hold the mouse for a camera that turns with it. The browser does so at the next click. Escape or another window ends it at any time, so show your menu when `captured` turns false. */
+    capture(on: boolean): void;
+    get captured(): boolean;
+    /** Where the pointer is, in pixels from the left and the top of the picture. Null while it is held or elsewhere. */
+    get pointer(): Vector2Tuple | null;
+    /** The fingers and pens on the picture. */
+    get contacts(): readonly Contact[];
+    /** Effects add up to the strongest. They stop by themselves, and when the player looks at another window. */
+    rumble(device: Device, effect: Input<Rumble>): void;
+    stopRumble(): void;
+    /** The device whose button or key went down since the last frame. Let a new player join with it. */
+    get pressed(): Device | null;
+    /** Write down all that happens, as text: for a test, a demo or a report of a mistake. Keys that no action uses are left out. */
+    record(on: boolean): void;
+    get recording(): string;
+    /** Play a recording back. The real devices are not heard until it ends. False when the text is none. */
+    play(recording: string): boolean;
+    /** End it. */
+    stop(): void;
+    get playing(): boolean;
+    /** The real device whose button went down while a recording plays. End a demo with `stop`. */
+    get interrupted(): Device | null;
+    /** What the player's own keyboard shows on this key, as far as the browser tells. `KeyW` is "Z" in France. */
+    label(key: Key): string;
+    /** Stop listening to the page. The actions end with it. */
+    dispose(): void;
+}
+/** The actions of one player at one moment. */
+export declare class State<List extends ActionList = any> {
+    /** It went down since the last update. */
+    pressed(action: Of<List, 'button'>): boolean;
+    /** How often. A slow frame can hold two. */
+    presses(action: Of<List, 'button'>): number;
+    /** It is held, or was for a moment since the last update. */
+    down(action: Of<List, 'button'>): boolean;
+    /** The player let go. */
+    released(action: Of<List, 'button'>): boolean;
+    /** It ended without the player: a menu opened or the gamepad is gone. */
+    cancelled(action: Of<List, 'button'>): boolean;
+    /** Seconds. 0 when it is up. */
+    heldFor(action: Of<List, 'button'>): number;
+    /** True once, when it has been held for `settings.hold`. */
+    longPressed(action: Of<List, 'button'>): boolean;
+    /** From 0 to 1 on the way there, to draw a ring that fills. */
+    longPress(action: Of<List, 'button'>): number;
+    /** Let go within `settings.tap`. */
+    tapped(action: Of<List, 'button'>): boolean;
+    /** The second of two taps went down. */
+    doubleTapped(action: Of<List, 'button'>): boolean;
+    /** On the press and then again and again while it is held. */
+    repeated(action: Of<List, 'button'>): boolean;
+    /** True once for a press up to `seconds` ago. Ask while the character can jump, and a jump that was pressed just before landing still counts. */
+    take(action: Of<List, 'button'>, seconds?: number): boolean;
+    /** From -1 to 1. */
+    axis(action: Of<List, 'axis'>): number;
+    /** Up to 1 long. Right and up are positive. */
+    stick(action: Of<List, 'stick'>): Vector2Tuple;
+    /** Radians since the last update. Right and up are positive. */
+    look(action: Of<List, 'look'>): Vector2Tuple;
+    /** Of an axis since the last update: the notches of a wheel, and `perSecond` for each second at full strength. */
+    change(action: Of<List, 'axis'>, perSecond?: number): number;
+    /** Steps through a menu from a stick: -1, 0 or 1 to the right and up, repeated while it is held. */
+    navigate(action: Of<List, 'stick'>): Vector2Tuple;
+    /** Seconds, at the last update. */
+    get now(): number;
+}
+/** The actions of one player. The questions are answered for the last `update`. For a function of your own write `Actions<typeof list>`, or `Actions` for any list. */
+export declare class Actions<List extends ActionList = any> extends State<List> {
+    /** Once a frame, after `devices.poll()`. */
+    update(): void;
+    /** For a game that moves in steps of the same length: call it for each step and ask what it returns. Every press reaches exactly one step, at any frame rate. */
+    step(seconds: number): State<List>;
+    /** A set that is turned on later is asked first. What it uses, the sets below it do not see. With `only` they see nothing at all, as under a menu. */
+    enable(set: SetOf<List>, only?: boolean): void;
+    disable(set: SetOf<List>): void;
+    enabled(set: SetOf<List>): boolean;
+    /** The actions as they are now, with the controls that the player chose. */
+    get list(): Readonly<Record<Names<List>, Required<ActionInput>>>;
+    /** What the player can tune. To change one, write `player.settings = { ...player.settings, invertLookY: true }`. What you leave out goes back to its default. */
+    get settings(): Settings;
+    set settings(settings: Input<Settings>);
+    /** Whether one press starts an action and the next one ends it. */
+    toggle(action: Of<List, 'button'>, on: boolean): void;
+    /** Questions about actions that are not there or of another type, each once. */
+    get problems(): readonly string[];
+    /** What the player used last. Show the buttons of this one. */
+    get source(): Source;
+    /** What to show for an action: for the device in use, or for the one you name. */
+    prompt(action: Names<List>, source?: Source): Prompt;
+    /** The words for a control, as in a prompt. */
+    text(binding: Binding | null): string;
+    /**
+     * Let players choose their controls. After this the next key, button or stick that fits is the new one, and
+     * nothing else hears it. Escape or the time ends the wait. `slot` counts the controls that the action has for this
+     * source, and one more than there are adds one. `part` is the direction of four keys: 0 up, 1 left, 2 down, 3 right.
+     */
+    listen(action: Names<List>, source: Source, slot?: number, part?: number, seconds?: number): void;
+    stopListening(): void;
+    /** Seconds that are left. 0 when it is over. */
+    get listening(): number;
+    /** The control that the player chose, once. Look at `others`, ask the player and call `bind`. */
+    heard(): Change<List> | null;
+    /** Take what `heard` gave. The others get the control that became free, or with `share` both use the new one. False when the action has changed since. */
+    bind(change: Change<List>, share?: boolean): boolean;
+    /** Set all controls of an action. */
+    bind(action: Names<List>, bindings: readonly Binding[]): boolean;
+    /** Go back to what the game made: one action, or all controls and toggles. The settings stay. */
+    reset(action?: Names<List>): void;
+    /** Actions that this source cannot reach. */
+    without(source: Source): readonly Names<List>[];
+    /** The player's changes and settings as text, for example for `localStorage`. */
+    save(): string;
+    /** Start from what the game made and take these changes. Returns what could not be used. When the text is no saved controls, nothing changes. */
+    load(saved: string): readonly string[];
+    /** On the gamepad that the player uses, as strong as the settings allow. */
+    rumble(effect: Input<Rumble>): void;
+    /** For several players. The first call limits this one to the devices that it owns. */
+    own(device: Device): void;
+    disown(device: Device): void;
+    /** For a player who leaves. */
+    dispose(): void;
+}
+```
+
+## Input settings, controls and devices
+
+```ts
+export type DeviceKind = 'keyboard' | 'mouse' | 'touch' | 'pad' | 'joystick';
+/** Whose letters are on the buttons. */
+export type Family = 'generic' | 'xbox' | 'playstation' | 'nintendo' | 'steam';
+/** What the player used last. */
+export type Source = 'keyboard' | 'pad' | 'touch' | 'joystick';
+export type ActionType = 'button' | 'axis' | 'stick' | 'look';
+/** A key by its place, as `KeyboardEvent.code` names it. `KeyW` is above `KeyS` on every layout. */
+export type Key = 'KeyA' | 'KeyB' | 'KeyC' | 'KeyD' | 'KeyE' | 'KeyF' | 'KeyG' | 'KeyH' | 'KeyI' | 'KeyJ' | 'KeyK' | 'KeyL' | 'KeyM' | 'KeyN' | 'KeyO' | 'KeyP' | 'KeyQ' | 'KeyR' | 'KeyS' | 'KeyT' | 'KeyU' | 'KeyV' | 'KeyW' | 'KeyX' | 'KeyY' | 'KeyZ' | 'Digit1' | 'Digit2' | 'Digit3' | 'Digit4' | 'Digit5' | 'Digit6' | 'Digit7' | 'Digit8' | 'Digit9' | 'Digit0' | 'Enter' | 'Escape' | 'Backspace' | 'Tab' | 'Space' | 'Minus' | 'Equal' | 'BracketLeft' | 'BracketRight' | 'Backslash' | 'Semicolon' | 'Quote' | 'Backquote' | 'Comma' | 'Period' | 'Slash' | 'CapsLock' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'F13' | 'F14' | 'F15' | 'F16' | 'F17' | 'F18' | 'F19' | 'F20' | 'F21' | 'F22' | 'F23' | 'F24' | 'PrintScreen' | 'ScrollLock' | 'Pause' | 'Insert' | 'Home' | 'PageUp' | 'Delete' | 'End' | 'PageDown' | 'ArrowRight' | 'ArrowLeft' | 'ArrowDown' | 'ArrowUp' | 'NumLock' | 'NumpadDivide' | 'NumpadMultiply' | 'NumpadSubtract' | 'NumpadAdd' | 'NumpadEnter' | 'Numpad1' | 'Numpad2' | 'Numpad3' | 'Numpad4' | 'Numpad5' | 'Numpad6' | 'Numpad7' | 'Numpad8' | 'Numpad9' | 'Numpad0' | 'NumpadDecimal' | 'NumpadEqual' | 'NumpadComma' | 'IntlBackslash' | 'ContextMenu' | 'IntlRo' | 'KanaMode' | 'IntlYen' | 'Convert' | 'NonConvert' | 'Lang1' | 'Lang2' | 'ControlLeft' | 'ShiftLeft' | 'AltLeft' | 'MetaLeft' | 'ControlRight' | 'ShiftRight' | 'AltRight' | 'MetaRight';
+/**
+ * Buttons, the wheel, and how far the mouse moved: `move` while the game holds it and `drag` with
+ * a button down.
+ */
+export type MouseControl = 'Mouse.left' | 'Mouse.right' | 'Mouse.middle' | 'Mouse.back' | 'Mouse.forward' | 'Mouse.button6' | 'Mouse.button7' | 'Mouse.button8' | 'Mouse.wheelUp' | 'Mouse.wheelDown' | 'Mouse.wheelLeft' | 'Mouse.wheelRight' | 'Mouse.move' | 'Mouse.drag' | 'Mouse.wheel';
+/**
+ * The parts of a gamepad by their place, because makers print different letters on them. `south`
+ * is A, Cross or B.
+ */
+export type PadControl = 'Pad.south' | 'Pad.east' | 'Pad.west' | 'Pad.north' | 'Pad.up' | 'Pad.down' | 'Pad.left' | 'Pad.right' | 'Pad.leftBumper' | 'Pad.rightBumper' | 'Pad.leftTrigger' | 'Pad.rightTrigger' | 'Pad.leftStickPress' | 'Pad.rightStickPress' | 'Pad.start' | 'Pad.select' | 'Pad.guide' | 'Pad.share' | 'Pad.touchpad' | 'Pad.paddle1' | 'Pad.paddle2' | 'Pad.paddle3' | 'Pad.paddle4' | 'Pad.leftStickUp' | 'Pad.leftStickDown' | 'Pad.leftStickLeft' | 'Pad.leftStickRight' | 'Pad.rightStickUp' | 'Pad.rightStickDown' | 'Pad.rightStickLeft' | 'Pad.rightStickRight' | 'Pad.leftStick' | 'Pad.rightStick';
+/**
+ * A tap of the picture, a finger that drags it, and what the page draws: an element with
+ * `data-input="Touch.stick"` is a stick.
+ */
+export type TouchControl = 'Touch.tap' | 'Touch.button1' | 'Touch.button2' | 'Touch.button3' | 'Touch.button4' | 'Touch.button5' | 'Touch.button6' | 'Touch.button7' | 'Touch.button8' | 'Touch.stick' | 'Touch.look';
+export interface DeviceInfo {
+    /** @defaultValue 'pad' */
+    readonly kind: DeviceKind;
+    /** @defaultValue 'generic' */
+    readonly family: Family;
+    readonly name: string;
+    /**
+     * USB numbers, or 0 where they are not known.
+     * @defaultValue 0
+     */
+    readonly vendor: number;
+    /** @defaultValue 0 */
+    readonly product: number;
+    /**
+     * What this one can do.
+     * @defaultValue false
+     */
+    readonly rumble: boolean;
+    /** @defaultValue false */
+    readonly triggerRumble: boolean;
+    /** @defaultValue false */
+    readonly motion: boolean;
+    /** @defaultValue false */
+    readonly wireless: boolean;
+    /**
+     * From 0 to 1, or -1 where it is not known.
+     * @defaultValue -1
+     */
+    readonly battery: number;
+}
+/** A finger or a pen on the picture. */
+export interface Contact {
+    /** @defaultValue 0 */
+    readonly id: number;
+    /**
+     * Pixels from the left and the top of the picture.
+     * @defaultValue [0, 0]
+     */
+    readonly at: Vector2Tuple;
+    /**
+     * From 0 to 1, or 0 where the screen cannot tell.
+     * @defaultValue 0
+     */
+    readonly pressure: number;
+    /** @defaultValue false */
+    readonly pen: boolean;
+}
+export interface Rumble {
+    /**
+     * The heavy and the light motor, from 0 to 1.
+     * @defaultValue 0
+     */
+    low: number;
+    /** @defaultValue 0 */
+    high: number;
+    /**
+     * Where `DeviceInfo.triggerRumble` says that there are motors.
+     * @defaultValue 0
+     */
+    leftTrigger: number;
+    /** @defaultValue 0 */
+    rightTrigger: number;
+    /** @defaultValue 0.1 */
+    seconds: number;
+}
+/** How a stick answers. Sticks never rest exactly in the middle and rarely reach the full edge. */
+export interface StickShape {
+    /**
+     * Share of the way that does nothing. New pads rest up to 5% off the middle, worn ones more.
+     * @defaultValue 0.12
+     */
+    inner: number;
+    /**
+     * Share at the edge that already counts as full.
+     * @defaultValue 0.08
+     */
+    outer: number;
+    /**
+     * 1 is even. 2 is finer near the middle.
+     * @defaultValue 1
+     */
+    curve: number;
+    /** @defaultValue false */
+    invertX: boolean;
+    /** @defaultValue false */
+    invertY: boolean;
+}
+/** Where a trigger or a stick used as a button goes down and where it lets go. */
+export interface PressPoints {
+    /** @defaultValue 0.5 */
+    press: number;
+    /** @defaultValue 0.375 */
+    release: number;
+}
+/** What a player can tune. */
+export interface Settings {
+    get leftStick(): StickShape;
+    set leftStick(value: Input<StickShape>);
+    get rightStick(): StickShape;
+    set rightStick(value: Input<StickShape>);
+    /** @defaultValue false */
+    swapSticks: boolean;
+    /** Triggers, and sticks used as buttons. */
+    get triggers(): PressPoints;
+    set triggers(value: Input<PressPoints>);
+    /**
+     * Radians for each count of the mouse. A full turn is 20 cm at 800 dpi.
+     * @defaultValue 0.001
+     */
+    mouseTurn: number;
+    /**
+     * Radians for each pixel of a finger, or of a mouse that drags.
+     * @defaultValue 0.004
+     */
+    touchTurn: number;
+    /**
+     * Radians a second at the edge of the stick, sideways and up.
+     * @defaultValue [3, 2]
+     */
+    get stickTurn(): Vector2Tuple;
+    set stickTurn(value: Vec2);
+    /**
+     * For sticks that turn the camera. 1 is even.
+     * @defaultValue 1.5
+     */
+    lookCurve: number;
+    /** @defaultValue false */
+    invertLookX: boolean;
+    /** @defaultValue false */
+    invertLookY: boolean;
+    /**
+     * Seconds. A press is a tap up to `tap` and a long press from `hold`.
+     * @defaultValue 0.4
+     */
+    hold: number;
+    /** @defaultValue 0.2 */
+    tap: number;
+    /**
+     * Longest pause between two taps.
+     * @defaultValue 0.3
+     */
+    doubleTap: number;
+    /**
+     * For menus.
+     * @defaultValue 0.5
+     */
+    repeatDelay: number;
+    /** @defaultValue 0.1 */
+    repeatEvery: number;
+    /**
+     * 0 turns it off. Offer this.
+     * @defaultValue 1
+     */
+    rumble: number;
+}
+/** Every struct by name, for the functions that read and write them. */
+export interface Structs {
+    DeviceInfo: DeviceInfo;
+    Contact: Contact;
+    Rumble: Rumble;
+    StickShape: StickShape;
+    PressPoints: PressPoints;
+    Settings: Settings;
+}
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8';
+/** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
+export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
+export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
+export declare const structs: readonly (readonly [name: keyof Structs, fields: readonly FieldRow[]])[];
+```

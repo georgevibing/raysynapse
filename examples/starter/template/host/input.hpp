@@ -1,0 +1,105 @@
+#pragma once
+// Reads keyboard, mouse, gamepads and touch for host::Input, and plays the input of automated runs. Both go
+// through host::devices, so the actions of your game in main.cpp see the same.
+
+#include "game.hpp"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace host {
+class Listener {
+    using Id = engine::input::Id;
+    static constexpr unsigned keyCount = unsigned(Key::c) + 1;
+    enum : std::uint16_t { move = keyCount, stick, look, escape, menu };
+
+    // In the order of host::Key, with the button of a gamepad that does the same.
+    static std::vector<engine::input::Action> actions() {
+        using namespace engine::input;
+        using K = engine::input::Key;
+        constexpr std::array<std::pair<K, Pad>, keyCount> table{{
+            {K::w, {}}, {K::a, {}}, {K::s, {}}, {K::d, {}}, {K::up, {}}, {K::left, {}}, {K::down, {}}, {K::right, {}},
+            {K::q, Pad::leftBumper}, {K::e, Pad::rightBumper}, {K::space, Pad::south}, {K::enter, Pad::north},
+            {K::leftShift, Pad::leftStickPress}, {K::backtick, Pad::select}, {K::digit1, Pad::left}, {K::digit2, Pad::up},
+            {K::digit3, Pad::right}, {K::digit4, Pad::down}, {K::digit5, {}}, {K::digit6, {}}, {K::c, Pad::west}}};
+        // For {space} in the text of game.json.
+        constexpr std::array<std::string_view, keyCount> names{
+            "w", "a", "s", "d", "up", "left", "down", "right", "q", "e", "space", "enter", "shift", "backtick",
+            "digit1", "digit2", "digit3", "digit4", "digit5", "digit6", "c"};
+        std::vector<Action> out;
+        for (unsigned i = 0; i < keyCount; ++i) {
+            const auto [key, button] = table[i];
+            Action action{Id(std::uint16_t(i)), std::string(names[i]), Type::button, {key}};
+            if (button != Pad{})
+                action.bindings.push_back(button);
+            if (host::Key(i) == host::Key::space)
+                action.bindings.insert(action.bindings.end(), {Touch::tap, Touch::button1});
+            out.push_back(std::move(action));
+        }
+        out.push_back({Id(move), "move", Type::stick, {wasd, arrows, Pad::leftStick, Touch::stick}});
+        out.push_back({Id(stick), "stick", Type::stick, {Pad::leftStick, Touch::stick}});
+        out.push_back({Id(look), "look", Type::look, {Mouse::drag, Mouse::move, Pad::rightStick, Touch::look}});
+        out.push_back({Id(escape), "escape", Type::button, {K::escape}});
+        out.push_back({Id(menu), "menu", Type::button, {Pad::start}});
+        return out;
+    }
+
+  public:
+    engine::input::Devices devices;
+
+    // Without a window it hears nothing and only plays what it is given.
+    explicit Listener(const std::optional<engine::input::Window>& window)
+        : devices(window.value_or(engine::input::Window{.canvas = ""})), keys(devices, actions()) {
+        host::devices = &devices;
+        host::keys = &keys;
+    }
+    ~Listener() { host::devices = nullptr, host::keys = nullptr; }
+    Listener(const Listener&) = delete;
+    Listener& operator=(const Listener&) = delete;
+
+    // Once a frame, before Game::update.
+    const Input& read() {
+        devices.poll();
+        keys.update();
+        input = {.look = keys.look(Id(look)), .stick = keys.stick(Id(stick))};
+        for (unsigned i = 0; i < keyCount; ++i) {
+            const Id key{std::uint16_t(i)};
+            input.held |= unsigned(keys.down(key)) << i;
+            input.edges |= unsigned(keys.pressed(key)) << i;
+        }
+        return input;
+    }
+    // One frame of an automated run in place of the player.
+    const Input& play(const Input& script, float seconds) {
+        const auto touch = [&](unsigned i, bool on) {
+            devices.post(devices.keyboard(), keys.list()[i].bindings.front().parts[0], on ? 1.f : 0.f);
+        };
+        for (unsigned i = 0; i < keyCount; ++i) {
+            const bool was = input.held >> i & 1, held = script.held >> i & 1, edge = script.edges >> i & 1;
+            if (was && (edge || !held))
+                touch(i, false);
+            if ((held && !was) || edge)
+                touch(i, true);
+            if (edge && !held)
+                touch(i, false);
+        }
+        if (script.look != glm::vec2(0))
+            devices.post(devices.mouse(), engine::input::Mouse::drag, script.look / keys.settings().touchTurn);
+        devices.advance(seconds);
+        keys.update();
+        return input = script; // As written, to the last bit.
+    }
+    [[nodiscard]] const Input& last() const { return input; }
+    // Did Escape or the start button of a gamepad go down? A game without a menu closes only for Escape.
+    [[nodiscard]] bool escaped() const { return keys.pressed(Id(escape)); }
+    [[nodiscard]] bool asked() const { return keys.pressed(Id(menu)); }
+
+  private:
+    engine::input::Actions keys;
+    Input input;
+};
+} // namespace host

@@ -16,7 +16,7 @@ Auto reads [local memory headroom](../engine/device/README.md#choose-the-size-an
 
 Choose **Auto**, **High**, **Medium** or **Low** in the top right. The page shows the actual canvas size. A manual choice is saved for this game when storage is available. Auto clears it and any previous measurement.
 
-On a touchscreen the left stick, or a drag on the left, moves. On the right a short tap presses Space to leave a copy, and a drag turns the camera. Backtick on a keyboard enters or leaves free flight.
+On a touchscreen the left stick, or a drag on the left, moves. [The input guide](input.md#put-a-stick-and-buttons-on-a-touchscreen) adds buttons of your own. On the right a short tap presses Space to leave a copy, and a drag turns the camera. Backtick on a keyboard enters or leaves free flight.
 
 ### Presets
 

@@ -10,7 +10,7 @@ const draws = [
   ['Materials', 'Metal, glass, cloth and skin. Write your own surfaces in Slang.', 'shaders'],
   ['Characters', 'Skeletons, blending and foot placement. Crowds on the GPU.', 'animation-graph'],
   ['Worlds', 'Build levels in Blender. Add terrain, streaming and particles.', 'levels'],
-  ['Game kit', 'Text, input, quality tiers, live reload and packaging.', 'starter'],
+  ['Game kit', 'Cameras, sound, text, keyboard, gamepads and touch, with live reload.', 'starter'],
 ];
 const plays = [
   ['?world=flats&amp;variant=film', 'media/flats-film.webp', 'A driver with a ponytail stands before a large, low sun. Its light catches the hair, and the clouds are out of focus', 'Salt Flats', 'Real lenses, soft focus and clean cuts. It plays live.', 'A film'],

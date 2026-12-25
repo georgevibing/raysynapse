@@ -1,6 +1,6 @@
-# React to a key and touch
+# React to a key, a gamepad and touch
 
-Read `host::Input::move()`, `down()`, `pressed()`, and `look` — the same code responds to the keyboard and to the touch controls in the browser. The starter does not read gamepads yet.
+Read `host::Input::move()`, `down()`, `pressed()`, and `look` — the same code responds to the keyboard, a gamepad and the touch controls in the browser. For names of your own, such as `Do::jump`, and controls you choose, see [actions](../input.md).
 
 ```cpp
 #include "host/game.hpp"
@@ -12,7 +12,7 @@ struct PlayerControl {
     float heading = 0.f, verticalSpeed = 0.f;
     bool grounded = true;
 
-    // The same for WASD, the arrows and the touch stick in the browser.
+    // The same for WASD, the arrows, the left stick and the touch stick in the browser.
     void step(const host::Input& input, float seconds) {
         const glm::vec2 stick = input.move(); // x = right, y = forward; length <= 1.
         const float runSpeed = input.down(host::Key::shift) ? 7.f : 4.f;
@@ -20,7 +20,7 @@ struct PlayerControl {
         position += wish * (runSpeed * seconds);
         if (glm::length(stick) > 0.05f) heading = std::atan2(wish.x, wish.z); // yaw 0 faces +Z.
 
-        // Space, or the touch button, triggers once on press and never repeats while held.
+        // Space, the lower button of a gamepad or the touch button triggers once on press and never repeats while held.
         if (grounded && input.pressed(host::Key::space)) {
             verticalSpeed = 5.5f;
             grounded = false;
@@ -32,7 +32,7 @@ struct PlayerControl {
 };
 ```
 
-On Windows Escape closes the game. Override `escape()` to use the key first, for example to close a panel. The browser keeps Escape for itself, so offer another key or a button there.
+On Windows Escape closes the game. Override `escape()` to use the key first, for example to close a panel. The start button of a gamepad asks the same and closes nothing. In the browser both ask the game too.
 
 ```cpp
 #include "host/game.hpp"
@@ -46,7 +46,7 @@ class PanelGame : public host::Game { // Your MyGame, which also has update, dra
 
 ## What you should see
 
-Pressing WASD/arrows (or dragging the virtual stick on touch screens) moves and turns the character smoothly, holding Shift sprints, and tapping Space jumps once without bouncing repeatedly while held. Escape closes an open panel, and a second press closes the window.
+Pressing WASD/arrows, pushing the left stick of a gamepad or dragging the virtual stick on touch screens moves and turns the character smoothly, holding Shift sprints, and tapping Space jumps once without bouncing repeatedly while held. Escape closes an open panel, and a second press closes the window.
 
 ## Likely mistakes
 

@@ -17,7 +17,7 @@ const check = (files, options = {}) => {
   writeFileSync(config, JSON.stringify({
     compilerOptions: {
       target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], types: [], strict: true, noEmit: true,
-      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')], 'raysynapse/sound': [join(dist, 'sound.d.ts')] }, ...options,
+      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')], 'raysynapse/sound': [join(dist, 'sound.d.ts')], 'raysynapse/input': [join(dist, 'input.d.ts')] }, ...options,
     },
     files,
   }));
@@ -50,6 +50,7 @@ test('mistakes are errors in the editor', () => {
   const file = join(folder, 'mistakes.ts');
   writeFileSync(file, `import { createRenderer, type Renderer } from 'raysynapse';
 import { createSounds, groups, type Sounds } from 'raysynapse/sound';
+import { createDevices, cross, type Actions } from 'raysynapse/input';
 export async function right(canvas: HTMLCanvasElement): Promise<Renderer> {
   const renderer = await createRenderer({ canvas, quality: 'high', effects: { fog: { extinction: 0.01 } } });
   renderer.effects.finish.bloomFilter = 'pyramid';
@@ -65,6 +66,30 @@ export async function heard(renderer: Renderer): Promise<Sounds> {
   sounds.stop(groups.all);
   sounds.listen(renderer.camera);
   return sounds;
+}
+const list = { walk: { type: 'stick', bindings: [cross('KeyW', 'KeyA', 'KeyS', 'KeyD'), 'Pad.leftStick'] }, jump: { bindings: ['Space'] }, accept: { bindings: ['Enter'], set: 'menu' } } as const;
+export async function played(canvas: HTMLCanvasElement): Promise<Actions<typeof list>> {
+  const devices = await createDevices({ canvas }), player = devices.actions(list, { invertLookY: true }), inline = devices.actions({ fire: { bindings: ['Mouse.left', 'Joystick.button3'], set: 'fight' } });
+  devices.poll();
+  if (player.pressed('jump') && inline.down('fire')) player.enable('menu', true);
+  inline.enable('fight');
+  const [x, y] = player.step(1 / 60).stick('walk'), change = player.heard(), any: Actions = player;
+  if (change && x + y > 0) player.bind(change);
+  any.pressed(change?.action ?? 'jump');
+  player.settings = { ...player.settings, stickTurn: { x: 3, y: 2 } };
+  return player;
+}
+export function asked(player: Actions<typeof list>): void {
+  // @ts-expect-error
+  player.pressed('jmp');
+  // @ts-expect-error
+  player.pressed('walk');
+  // @ts-expect-error
+  player.enable('mnu');
+  // @ts-expect-error
+  player.settings = { mouseTrun: 1 };
+  // @ts-expect-error
+  player.bind('jump', ['Spcae']);
 }
 export async function wrong(renderer: Renderer, canvas: HTMLCanvasElement, sounds: Sounds): Promise<void> {
   // @ts-expect-error

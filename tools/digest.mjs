@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 2500,
+  totalMaxLines: 2700, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -140,6 +140,16 @@ export const MODULES = Object.freeze([
     summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing.',
     headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp'],
     skipSymbols: new Set(),
+  },
+  {
+    id: 'input',
+    title: 'Input',
+    target: 'engine::input',
+    include: '#include <engine/input/input.hpp>',
+    summary: 'Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them.',
+    headers: ['engine/input/input.hpp', 'engine/input/controls.hpp', 'engine/input/keys.hpp', 'engine/input/shape.hpp'],
+    skipSymbols: new Set(['keys', 'KeyInfo', 'info', 'keyFromScan', 'keyFromCode', 'shape', 'Shape', 'presses', 'shapeAxis', 'pressedAt']),
+    note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
   },
   {
     id: 'sound',

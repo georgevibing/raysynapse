@@ -1,23 +1,19 @@
-// Canvas, keyboard, pointer and frame loop for the browser. Your game is in main.cpp.
-import { check, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS, createTouch } from './support.js';
+// Canvas, quality and frame loop for the browser. Your game is in main.cpp. The game itself listens to keys,
+// mouse, gamepads and touch. See ../input.hpp.
+import { check, suggest, tuner, pickQuality, renderSize, qualityLabel, TIERS } from './support.js';
 
 const canvas = document.getElementById('view');
 const params = new URLSearchParams(location.search);
-// In the order of host::Key in game.hpp.
-const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'KeyQ', 'KeyE',
-  'Space', 'Enter', 'ShiftLeft', 'Backquote', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6',
-  'KeyC'];
 // In the order of host::Preset in game.hpp. raster.hpp holds the shadow and bloom settings.
 const PRESETS = ['low', 'medium', 'high'];
 const SAVED = 'quality:' + location.pathname, SLOW = 'quality.slow:' + location.pathname;
-const touch = createTouch();
 let quality, auto;
 // Read by automated checks. state ends at "done" or "failed".
-const status = (window.game = { state: 'loading', frames: 0, error: '', quality: 'high', held: 0, taps: 0, frameMs: 0 });
+const status = (window.game = { state: 'loading', frames: 0, error: '', quality: 'high', frameMs: 0 });
+// What the game heard in its last frame.
+Object.defineProperty(status, 'input', { get: () => (runtime?._inputGame ? JSON.parse(runtime.UTF8ToString(runtime._inputGame())) : {}) });
 
 let runtime, device, limit = 8192;
-let held = 0, edges = 0, look = [0, 0], pointer = null;
-let floating = null; // A drag that began on the left half of the picture.
 let tune = null; // Lowers the quality when frames come late. Off once the player chooses.
 let snapshotWaiters = []; // Pending live window.game.snapshot() calls observed on the next frame.
 // The cover lifts when the graphics card has drawn this many frames.
@@ -145,131 +141,18 @@ function menu() {
   report();
 }
 
-function thumb() {
-  if (!document.getElementById('touch')) return;
-  const at = touch.thumb();
-  document.getElementById('knob').style.transform = at ? `translate(${at.x * 75}%, ${at.y * 75}%)` : '';
-  const stick = document.getElementById('stick');
-  stick.classList.toggle('down', !!at);
-  if (!floating) stick.style.cssText = '';
-  document.getElementById('space').classList.toggle('down', (touch.held() & (1 << KEYS.indexOf('Space'))) !== 0);
-}
-// Nothing stays held once the page cannot see a key or a finger lift.
-function letGo() {
-  held = edges = last = 0;
-  look = [0, 0];
-  pointer = floating = null;
-  touch.reset();
-  thumb();
-}
-// A stick for WASD and a button for Space. Each follows its own finger, so both work at once
-// while another finger on the picture still turns the view.
-function fingers() {
-  const box = document.getElementById('touch'), stick = document.getElementById('stick'), space = document.getElementById('space');
-  // Shown at once where touch is the main pointer, and from the first touch elsewhere.
-  if (matchMedia('(pointer: coarse)').matches) box.hidden = false;
-  window.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'touch') box.hidden = false;
-    document.getElementById('hint').hidden = true;
-  }, true);
-  const hold = (element, id) => {
-    try {
-      element.setPointerCapture(id);
-    } catch {
-      // The finger has already lifted.
-    }
-  };
-  stick.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    const edge = stick.getBoundingClientRect();
-    if (touch.grab(event.pointerId, event.clientX, event.clientY, edge.left + edge.width / 2, edge.top + edge.height / 2, edge.width / 2))
-      hold(stick, event.pointerId);
-    thumb();
-  });
-  stick.addEventListener('pointermove', (event) => {
-    touch.move(event.pointerId, event.clientX, event.clientY);
-    thumb();
-  });
-  space.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    if (touch.press(event.pointerId)) {
-      hold(space, event.pointerId);
-      ++status.taps;
-    }
-    thumb();
-  });
-  for (const element of [stick, space]) {
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-      element.addEventListener(type, (event) => {
-        touch.release(event.pointerId);
-        thumb();
-      });
-    element.addEventListener('contextmenu', (event) => event.preventDefault());
-  }
-}
-
+// The game finds the stick and the button of index.html by their data-input and follows the fingers itself.
 function listen() {
-  window.addEventListener('keydown', (event) => {
-    const key = KEYS.indexOf(event.code);
-    if (key < 0 || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target === document.getElementById('tier') && /^(Enter|Space|Arrow)/.test(event.code)) return;
-    event.preventDefault();
-    held |= 1 << key;
-    if (!event.repeat) edges |= 1 << key;
-  });
-  window.addEventListener('keyup', (event) => {
-    const key = KEYS.indexOf(event.code);
-    if (key >= 0) held &= ~(1 << key);
-  });
-  window.addEventListener('blur', letGo);
-  window.addEventListener('pagehide', letGo);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) letGo();
-  });
-  canvas.addEventListener('pointerdown', (event) => {
-    canvas.focus({ preventScroll: true });
-    try {
-      canvas.setPointerCapture(event.pointerId);
-    } catch {
-      // The pointer is already gone. Its events still arrive while it is over the canvas.
-    }
-    const start = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, far: 0 };
-    // A drag on the left half recentres the same stick under the finger.
-    const stick = document.getElementById('stick');
-    if (stick && event.pointerType === 'touch' && event.clientX < window.innerWidth / 2) {
-      const radius = stick.getBoundingClientRect().width / 2;
-      if (touch.grab(start.id, start.x, start.y, start.x, start.y, radius)) {
-        floating = start.id;
-        Object.assign(stick.style, { left: `${start.x - radius}px`, top: `${start.y - radius}px`, bottom: 'auto', pointerEvents: 'none' });
-        thumb();
-      }
-    } else if (!pointer) pointer = start;
-  });
-  canvas.addEventListener('pointermove', (event) => {
-    if (floating === event.pointerId) {
-      touch.move(floating, event.clientX, event.clientY);
-      thumb();
-      return;
-    }
-    if (pointer?.id !== event.pointerId) return;
-    look[0] += (event.clientX - pointer.x) * 0.004;
-    look[1] += (pointer.y - event.clientY) * 0.004;
-    pointer.far += Math.abs(event.clientX - pointer.x) + Math.abs(event.clientY - pointer.y);
-    Object.assign(pointer, { x: event.clientX, y: event.clientY });
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-    canvas.addEventListener(type, (event) => {
-      if (floating === event.pointerId) {
-        touch.release(floating);
-        floating = null;
-        thumb();
-      } else if (pointer?.id === event.pointerId) {
-        if (type === 'pointerup' && event.pointerType === 'touch' && pointer.far < 10 && event.timeStamp - pointer.at < 300)
-          edges |= 1 << KEYS.indexOf('Space'), ++status.taps;
-        pointer = null;
-      }
-    });
-  if (document.getElementById('touch')) fingers();
+  const box = document.getElementById('touch');
+  // Shown at once where touch is the main pointer, and from the first touch elsewhere.
+  if (box && matchMedia('(pointer: coarse)').matches) box.hidden = false;
+  window.addEventListener('pointerdown', (event) => {
+    if (box && event.pointerType === 'touch') box.hidden = false;
+    if (box) document.getElementById('hint').hidden = true;
+  }, true);
+  // The time away is no part of the game.
+  for (const type of ['blur', 'pagehide']) window.addEventListener(type, () => { last = 0; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) last = 0; });
   if (document.getElementById('quality')) menu();
 }
 
@@ -299,18 +182,15 @@ function frame(now) {
   }
   last = now;
   fit();
-  status.held = held | touch.held();
   const captureState = snapshotWaiters.length > 0 && runtime._observeGameState;
   if (captureState) runtime._observeGameState(1);
-  const ok = runtime._stepGame(seconds, canvas.width, canvas.height, status.held, edges | touch.take(), look[0], look[1]);
+  const ok = runtime._stepGame(seconds, canvas.width, canvas.height);
   if (captureState) runtime._observeGameState(0);
   if (!ok) return fail(failure());
   if (captureState) {
     const snap = JSON.parse(runtime.UTF8ToString(runtime._stateGame()));
     for (const waiter of snapshotWaiters.splice(0)) waiter.resolve(snap);
   }
-  edges = 0;
-  look = [0, 0];
   if (++status.frames !== WARM) return void requestAnimationFrame(frame);
   last = 0;
   device.queue.onSubmittedWorkDone().then(() => {

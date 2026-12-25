@@ -1,5 +1,7 @@
 // Entry points for the browser. web/host.mjs calls them. Your game is in main.cpp.
 #include "game.hpp"
+#include "input.hpp"
+#include "keep.hpp"
 #include "live.hpp"
 #include "state.hpp"
 #ifdef RS_TIER_REPLAY
@@ -7,16 +9,19 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <emscripten/emscripten.h>
 #include <exception>
 #include <fstream>
+#include <optional>
 #include <string>
 
 namespace {
-std::unique_ptr<host::Game> game;
+std::optional<host::Listener> listener;
+std::unique_ptr<host::Game> game; // Goes before the listener.
 std::string message, failurePhase;
-std::string stateJson, textureJson;
-unsigned frameCount = 0, lastWidth = 0, lastHeight = 0;
+std::string stateJson, textureJson, inputJson;
+unsigned taps = 0, frameCount = 0, lastWidth = 0, lastHeight = 0;
 double elapsedSeconds = 0;
 host::Live live; // Off until ./dev's page script calls liveGame.
 
@@ -54,6 +59,10 @@ EMSCRIPTEN_KEEPALIVE int startGame(unsigned width, unsigned height, unsigned pre
         lastWidth = width;
         lastHeight = height;
         stateJson.clear();
+        game.reset();
+        listener.reset();
+        // An automated run plays its own script in place of the player.
+        listener.emplace(host::quiet ? std::nullopt : std::optional(engine::input::Window{.canvas = "#view"}));
         game = host::createGame(config, "/content");
     });
 }
@@ -88,11 +97,16 @@ EMSCRIPTEN_KEEPALIVE int chooseQuality(unsigned preset) {
         game->choose();
     });
 }
-EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height, unsigned held, unsigned edges,
-                                  float lookX, float lookY) {
+EMSCRIPTEN_KEEPALIVE int stepGame(float seconds, unsigned width, unsigned height) {
     return guarded("Game::update", [&] {
         (void)live.poll(*game);
-        game->update({held, edges, {lookX, lookY}}, seconds);
+        const auto& input = listener->read();
+        if (listener->escaped() || listener->asked())
+            (void)game->escape();
+        for (const auto& event : host::devices->events())
+            taps += event.control.kind == engine::input::Kind::touch && event.value.x == 1 &&
+                    event.control.code <= unsigned(engine::input::Touch::button8);
+        game->update(input, seconds);
         failurePhase = "Game::draw";
         game->draw(width, height);
         ++frameCount;
@@ -116,7 +130,7 @@ EMSCRIPTEN_KEEPALIVE int scriptedGame(unsigned frame, unsigned width, unsigned h
 #ifdef RS_TIER_REPLAY
         host::tierReplay(*game, frame, width, height);
 #else
-        game->update(game->script(frame), 1.f / 60);
+        game->update(listener->play(game->script(frame), 1.f / 60), 1.f / 60);
         failurePhase = "Game::draw";
         game->draw(width, height);
 #endif
@@ -131,7 +145,7 @@ EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned 
                                         float lookX, float lookY, int wantState, int film) {
     return guarded("Game::update", [&] {
         game->observeState(wantState != 0);
-        game->update({held, edges, {lookX, lookY}}, seconds);
+        game->update(listener->play({held, edges, {lookX, lookY}}, seconds), seconds);
         failurePhase = "Game::draw";
         game->draw(width, height);
         if (film)
@@ -142,6 +156,22 @@ EMSCRIPTEN_KEEPALIVE int stepScriptGame(float seconds, unsigned width, unsigned 
         lastWidth = width;
         lastHeight = height;
     });
+}
+// What the game heard in its last frame. held has a bit for each host::Key. For window.game.input.
+EMSCRIPTEN_KEEPALIVE const char* inputGame() {
+    if (!listener)
+        return "{}";
+    const auto& input = listener->last();
+    const auto move = input.move();
+    inputJson = "{\"held\":" + std::to_string(input.held) + ",\"edges\":" + std::to_string(input.edges) + ",\"move\":[" +
+                std::to_string(move.x) + "," + std::to_string(move.y) + "],\"look\":[" + std::to_string(input.look.x) + "," +
+                std::to_string(input.look.y) + "],\"taps\":" + std::to_string(taps) + ",\"devices\":[";
+    for (const auto& device : host::devices->list()) {
+        inputJson += inputJson.back() == '[' ? "" : ",";
+        host::appendJsonString(inputJson, device.name);
+    }
+    inputJson += "]}";
+    return inputJson.c_str();
 }
 EMSCRIPTEN_KEEPALIVE void observeGameState(int enabled) {
     if (game)

@@ -52,13 +52,13 @@ test('every skipped name has a reason', () => {
 });
 
 test('TypeScript calls the methods that the bridges have', () => {
-  for (const [cpp, ts, type] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds']]) {
+  for (const [cpp, ts, type, part = 0, least = 40] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds'], ['input.cpp', 'input.ts', 'NativeDevices', 0, 20], ['input.cpp', 'input.ts', 'NativeActions', 1]]) {
     const bridge = source(`packages/raysynapse/native/${cpp}`), script = source(`packages/raysynapse/src/${ts}`);
-    const listed = bridge.slice(bridge.indexOf('#define METHOD(name)')).split('\n').slice(1).join('\n');
+    const listed = bridge.split('#define METHOD(name)')[part + 1].split('\n').slice(1).join('\n');
     const inCpp = [...listed.matchAll(/METHOD\((\w+)\)/g)].map((m) => m[1]).sort();
     const block = script.slice(script.indexOf(`export interface ${type} {`)).split('\n}')[0];
-    const inTs = [...block.matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1]).sort();
-    assert.ok(inCpp.length > 40);
+    const inTs = [...block.matchAll(/^ {2}(\w+)(?:\(|: Ask<)/gm)].map((m) => m[1]).sort();
+    assert.ok(inCpp.length > least);
     assert.deepEqual(inTs, inCpp, cpp);
   }
 });
@@ -78,4 +78,18 @@ test('what a sound call leaves out is the same in C++ and TypeScript', () => {
     }
   }
   assert.ok(compared > 8, `only ${compared} were compared`);
+});
+
+test('what an input call leaves out is the same in C++ and TypeScript', () => {
+  const header = parseHeader(source('engine/input/input.hpp'), 'input.hpp'), script = source('packages/raysynapse/src/input.ts');
+  let compared = 0;
+  for (const type of ['State', 'Actions'])
+    for (const { name, signature } of header.find((item) => item.name === type).members)
+      for (const [, parameter, value] of signature.matchAll(/(?:float|unsigned|bool) (\w+) = ([\w.]+?)f?(?=[,)])/g)) {
+        const own = [...script.matchAll(new RegExp(`^ {2}${name}\\(.*\\{.*$`, 'gm'))].map((m) => m[0]).join('\n').match(new RegExp(`\\b${parameter} = ([\\w.]+)`))?.[1];
+        if (name === 'bind') continue; // It takes a change or a list there.
+        assert.equal(JSON.parse(own ?? 'null'), JSON.parse(value.replace(/^\./, '0.')), `${name}: ${parameter}`);
+        ++compared;
+      }
+  assert.ok(compared > 5, `only ${compared} were compared`);
 });

@@ -16,7 +16,7 @@ Keep `RAYSYNAPSE.md` with the starter code and robot. It records their MIT licen
 
 In PowerShell type `./dev.cmd`. Anywhere, `node dev.mjs` does the same.
 
-Move with WASD or the arrow keys. Space leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks, and 3 again for the wobble from shaders/wobble.slang, which moves the vertices. [looks.hpp](looks.hpp) sets each look on the materials. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player, unless `Game::escape()` in your game uses it first. Medium and High use the [bloom pyramid](https://github.com/georgevibing/raysynapse/blob/main/docs/finish.md#bloom-pyramid), which keeps moving lights steady. Press 4 to compare the local filter with coverage bloom and temporal history filtering. Both start off.
+Move with WASD, the arrow keys or the left stick of a gamepad. Space, or the lower button of a gamepad, leaves a blue copy of the player behind, up to eight. Press 1, 2 or 3 for the standard, toon and dissolve looks, and 3 again for the wobble from shaders/wobble.slang, which moves the vertices. [looks.hpp](looks.hpp) sets each look on the materials. Backtick flies the camera with WASD, Q, E and dragging. Press it again to return. Escape closes the Windows player, unless `Game::escape()` in your game uses it first. Medium and High use the [bloom pyramid](https://github.com/georgevibing/raysynapse/blob/main/docs/finish.md#bloom-pyramid), which keeps moving lights steady. Press 4 to compare the local filter with coverage bloom and temporal history filtering. Both start off.
 
 The game picks a starting quality. On Windows press F5 for Auto, F6 for Low, F7 for Medium or F8 for High. In the browser use the quality list. Its selection survives a reload. On a touchscreen the left stick moves and the right button copies. A missing WebGPU adapter stops startup before the game downloads.
 
@@ -54,7 +54,8 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Surface shaders | [shaders](shaders), then the name in `CMakeLists.txt` and in `Quality::shaders` |
 | Fonts | [fonts](fonts), then the file name in [host/hud.hpp](host/hud.hpp) |
 | Sounds | Put a `.wav`, `.ogg` or `.mp3` in [sounds](sounds) and write `sounds.play("name")` in [main.cpp](main.cpp). See [Play sounds](https://github.com/georgevibing/raysynapse/blob/main/docs/sound.md) |
-| Keys, window and loading | [host](host) |
+| Keys, gamepad buttons and touch | [actions.hpp](actions.hpp) names what the player can do and lists the controls for it. See [input](https://github.com/georgevibing/raysynapse/blob/main/docs/input.md) |
+| Window and loading | [host](host) |
 | Title | `raysynapse.json` |
 
 The build prints the clips it found in each file. If `game.json` asks for a clip the file does not have, for example after an action was renamed in Blender, the build stops, lists the clips the file does have and keeps the game you built last. Export walks in place, without forward movement.

@@ -2,7 +2,7 @@
 // it, so defaults, types and names always come from the headers. See options.gen.ts and sound.gen.ts.
 import { fail } from './errors.js';
 import { components } from './math.js';
-import type { FieldRow, Structs } from './options.gen.js';
+import type { Structs } from './options.gen.js';
 import type { Box, Input } from './types.js';
 import type { Memory } from './wasm.js';
 
@@ -31,8 +31,11 @@ export interface Source {
 interface View { readonly native: Source; readonly struct: Struct; readonly address: () => number; readonly changed: () => void; readonly path: string; readonly children: Map<string, object> }
 const views = new WeakMap<object, View>();
 
+/** @internal A row of any generated table. */
+export type AnyRow = readonly [name: string, kind: string, of?: string | undefined, readonly?: boolean];
+
 /** @internal Pair the names of a table with where the compiler put the fields. */
-export function readLayout(words: Uint32Array, table: readonly (readonly [name: string, fields: readonly FieldRow[]])[], enums: Enums): Layout {
+export function readLayout(words: Uint32Array, table: readonly (readonly [name: string, fields: readonly AnyRow[]])[], enums: Enums): Layout {
   let i = 0;
   const next = (): number => words[i++] ?? fail('internal', 'The WebAssembly module and the script are from different versions of raysynapse. Install the package again and clear the bundler cache');
   const layout = new Map<string, Struct>();
@@ -56,6 +59,7 @@ function read(view: View, field: Field): unknown {
     case 'bool': case 'flag': return memory.HEAPU8[at] !== 0;
     case 'i32': return memory.HEAP32[at >> 2];
     case 'u32': return memory.HEAPU32[at >> 2];
+    case 'u16': return memory.HEAPU8[at]! + memory.HEAPU8[at + 1]! * 256;
     case 'u64': return memory.HEAPU32[at >> 2]! + memory.HEAPU32[(at >> 2) + 1]! * 2 ** 32;
     case 'f32': return round(memory.HEAPF32[at >> 2]!);
     case 'f64': return memory.HEAPF64[at >> 3];
@@ -63,8 +67,8 @@ function read(view: View, field: Field): unknown {
     case 'point': return memory.HEAPU8[at + 12] ? Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + 3), round)) : null;
     case 'string': return native.readString(at);
     case 'view': return native.lists!.readView(at);
-    case 'enum': {
-      const value = memory.HEAPU32[at >> 2];
+    case 'enum': case 'enum8': {
+      const value = field.kind === 'enum' ? memory.HEAPU32[at >> 2] : memory.HEAPU8[at];
       return native.layout.enums[field.of]!.find((entry) => entry[1] === value)?.[0] ?? fail('internal', `${view.path}.${field.name} holds the unknown value ${value}`);
     }
     case 'struct': return child(view, field.name, field.of, field.at);

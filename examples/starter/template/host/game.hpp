@@ -2,6 +2,7 @@
 // What your game and the platform files agree on.
 
 #include <engine/device/pipeline.hpp>
+#include <engine/input/input.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -13,7 +14,8 @@
 #include <vector>
 
 namespace host {
-// Physical positions on a US keyboard. To add one, extend windows.cpp and web/host.js in the same order.
+// Physical positions on a US keyboard. input.hpp gives most of them a button of a gamepad too. For controls of
+// your own, use actions as main.cpp does.
 enum class Key : unsigned {
     w, a, s, d, up, left, down, right, q, e, space, enter, shift, backtick, digit1, digit2, digit3, digit4,
     digit5, digit6, c
@@ -29,19 +31,24 @@ inline Preset preset = Preset::high;
 inline std::string locale = "en-US";
 // True in automated runs, which make no noise. The platform file sets it before createGame.
 inline bool quiet = false;
+// Keyboard, mouse, gamepads and touch. The platform file opens them before createGame and polls them before
+// every Game::update. Make your engine::input::Actions from them.
+inline engine::input::Devices* devices = nullptr;
+inline const engine::input::Actions* keys = nullptr; // The actions behind Input, for prompts.
 
 struct Input {
     std::uint32_t held = 0, edges = 0; // One bit for each Key.
-    glm::vec2 look{0};                 // Radians dragged since the last frame. Right and up are positive.
+    glm::vec2 look{0};                 // Radians turned since the last frame. Right and up are positive.
+    glm::vec2 stick{0};                // The left stick of a gamepad, or the one on a touchscreen.
 
     [[nodiscard]] bool down(Key key) const { return held >> unsigned(key) & 1; }
     [[nodiscard]] bool pressed(Key key) const { return edges >> unsigned(key) & 1; } // This frame only.
-    // WASD or arrows. x is right, y is forward, never longer than 1.
+    // WASD, arrows or the stick. x is right, y is forward, never longer than 1.
     [[nodiscard]] glm::vec2 move() const {
         const auto axis = [&](Key a, Key b, Key c, Key d) {
             return float(down(a) || down(b)) - float(down(c) || down(d));
         };
-        const glm::vec2 v(axis(Key::d, Key::right, Key::a, Key::left), axis(Key::w, Key::up, Key::s, Key::down));
+        const glm::vec2 v = stick + glm::vec2(axis(Key::d, Key::right, Key::a, Key::left), axis(Key::w, Key::up, Key::s, Key::down));
         return v / std::max(1.f, glm::length(v));
     }
 };
@@ -53,6 +60,12 @@ enum class Saved {
     shaders, // A surface shader, and perhaps the rest too.
     sounds,  // A file in sounds/.
 };
+
+// Small texts that stay on the player's device: their controls, their volume, how far they came. Windows keeps
+// them in the player's local app data, a browser in the storage of the page. False when the device refuses.
+// Scripted runs keep nothing and find nothing, so a test never depends on who runs it.
+bool keep(std::string_view name, std::string_view text);
+[[nodiscard]] std::string kept(std::string_view name); // Empty when there is none.
 
 inline Input scripted(unsigned frame);
 
@@ -147,10 +160,10 @@ class Game {
     // The active host::preset changed. Select prepared settings for this level.
     // A game that does not override this keeps the quality it started with.
     virtual void choose() {}
-    // Escape went down. Return true when the game used it, for example to close a panel or open a
-    // menu. Otherwise the window closes. Asked once a press, before the update of that frame, on
-    // Windows only: a page cannot close itself, and the browser keeps the key for full screen and
-    // the pointer lock. Alt+F4 and the close button always close.
+    // Escape or the start button of a gamepad went down. Return true when the game used it, for
+    // example to close a panel or open a menu. Otherwise Escape closes the window on Windows. A page
+    // cannot close itself. Asked once a press, before the update of that frame. Alt+F4 and the close
+    // button always close.
     virtual bool escape() { return false; }
 
     // Used by ./dev while the game runs. A packaged game never calls these.

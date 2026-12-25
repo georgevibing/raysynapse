@@ -78,6 +78,34 @@ class Overlay {
     std::vector<ExtraText> extraText;
     std::vector<ExtraRect> extraRects;
     std::vector<ExtraSprite> extraSprites;
+    const engine::input::Actions* actions = nullptr;
+
+    // "{copy} copy" becomes "Space copy", or "A copy" for a player with a gamepad. The names are those of the
+    // game's actions, then of host::Key. Two spaces part the hints, and one for an action that this game does not
+    // have is left out.
+    std::u8string named(std::u8string_view words) const {
+        std::u8string out;
+        while (!words.empty()) {
+            const auto end = std::min(words.find(u8"  "), words.size()), next = std::min(words.find_first_not_of(u8' ', end), words.size());
+            const auto hint = words.substr(0, end), gap = words.substr(end, next - end);
+            words.remove_prefix(next);
+            const auto open = hint.find(u8'{'), close = hint.find(u8'}', open);
+            if (close == hint.npos) {
+                (out += hint) += gap;
+                continue;
+            }
+            const std::string name(hint.begin() + std::ptrdiff_t(open) + 1, hint.begin() + std::ptrdiff_t(close));
+            for (const auto* from : {actions, keys})
+                if (const auto id = from ? from->action(name) : std::nullopt) {
+                    const auto text = from->prompt(*id).text;
+                    out += hint.substr(0, open);
+                    out.append(text.begin(), text.end());
+                    (out += hint.substr(close + 1)) += gap;
+                    break;
+                }
+        }
+        return out;
+    }
 
   public:
     static constexpr float safeTop = 195.f, safeBottom = 460.f, safeMaxSize = 32.f; // Virtual 720p band for text up to 32 px.
@@ -88,6 +116,8 @@ class Overlay {
         : font(fonts.add(readFile(content / "fonts/NotoSans.ttf"))) {
         fonts.fallback(font, fonts.add(readFile(content / "fonts/NotoSansCJK-sample.ttf")));
     }
+    // Lines of game.json can name these in braces.
+    void prompts(const engine::input::Actions& of) { actions = &of; }
     // Queue one UTF-8 line in virtual 720p coordinates (safe band y=195..460 for text up to 32 px) for the next draw/append.
     void text(std::string_view words, glm::vec2 at, float size = 22.f, glm::vec4 colour = glm::vec4(1)) {
         extraText.push_back({std::u8string(words.begin(), words.end()), at, size, colour});
@@ -133,7 +163,7 @@ class Overlay {
         write(greetings[std::size_t(time / 2) % greetings.size()], {32, 22}, 44);
         for (const auto& line : lines) // The "text" lines of game.json.
             if (line.shown(narrow))
-                write(line.words, line.at, line.size);
+                write(named(line.words), line.at, line.size);
         if (motionFilter)
             write(preset == Preset::low ? u8"4  History guard (bloom off)" : u8"4  Coverage bloom + history guard",
                   {32, 142}, 18);

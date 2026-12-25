@@ -32,7 +32,7 @@ const run = (command, args, options = {}) => {
 
 export const compile = (dist) => run(process.execPath, [join(root, 'node_modules/typescript/lib/tsc.js'), '-p', here, '--outDir', dist]);
 
-/** The type files that index.d.ts and sound.d.ts lead to. */
+/** The type files that index.d.ts, sound.d.ts and input.d.ts lead to. */
 export function publicTypes(dist) {
   const reached = [], reach = (file) => {
     if (reached.includes(file)) return;
@@ -45,11 +45,12 @@ export function publicTypes(dist) {
   };
   reach('index.d.ts');
   reach('sound.d.ts'); // raysynapse/sound
+  reach('input.d.ts'); // raysynapse/input
   return reached;
 }
 
 /** Every public type in one text, for api.d.ts. The options are in the generated files already. */
-export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts and src/sound.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
+export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts, src/sound.gen.ts and src/input.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
   ...publicTypes(dist).filter((file) => !file.endsWith('.gen.d.ts')).sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
 
 /** The licence of everything in the package: the WebAssembly module, and the npm packages that the importer bundle holds. */
@@ -82,6 +83,7 @@ export function apiPage(dist) {
     ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Camera', 'camera.d.ts'], ['Follow, blend, cut and film', 'cameras.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'],
     ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
     ['Sound, from raysynapse/sound', 'sound.d.ts'], ['Sound options and state', 'sound.gen.d.ts'],
+    ['Input, from raysynapse/input', 'input.d.ts'], ['Input settings, controls and devices', 'input.gen.d.ts'],
   ];
   const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));
   if (missing.length) throw Error(`Give ${missing} a title in apiPage, packages/raysynapse/build.mjs`);
@@ -90,7 +92,7 @@ export function apiPage(dist) {
     ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
 }
 
-const modules = ['raysynapse.js', 'raysynapse.wasm', 'raysynapse-sound.js', 'raysynapse-sound.wasm'];
+const modules = ['raysynapse', 'raysynapse-sound', 'raysynapse-input'].flatMap((name) => [name + '.js', name + '.wasm']);
 
 export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
   const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');

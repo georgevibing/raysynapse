@@ -45,7 +45,7 @@ if(NOT GAME_TEXTURES STREQUAL "fast" AND NOT GAME_TEXTURES STREQUAL "compressed"
     message(FATAL_ERROR "Unknown GAME_TEXTURES=\"${GAME_TEXTURES}\". Use fast or compressed.")
 endif()
 if(RAYSYNAPSE_USE_PACKAGE)
-    find_package(RaySynapse CONFIG REQUIRED COMPONENTS device stage text sound)
+    find_package(RaySynapse CONFIG REQUIRED COMPONENTS device stage text sound input)
     get_target_property(device_features RaySynapse::device INTERFACE_COMPILE_DEFINITIONS)
     if(GAME_TEXTURES STREQUAL "compressed" AND NOT "ENGINE_BASIS_TRANSCODER=1" IN_LIST device_features)
         message(FATAL_ERROR "GAME_TEXTURES=compressed needs an SDK built with ENGINE_BASIS_TRANSCODER=ON. Install that SDK or use -DGAME_TEXTURES=fast.")
@@ -56,6 +56,7 @@ else()
     set(ENGINE_BUILD_ANIMATION ON)
     set(ENGINE_BUILD_TEXT ON)
     set(ENGINE_BUILD_SOUND ON)
+    set(ENGINE_BUILD_INPUT ON)
     # Keep default ./dev offline: enable the Basis transcoder when packing compressed textures or
     # when the unified cache already holds the C++ sources. Recompute whenever GAME_TEXTURES or the
     # Basis cache changes so a stale OFF from an earlier ./dev build never leaks into ./dev package.
@@ -94,9 +95,9 @@ add_executable(game main.cpp)
 target_compile_features(game PRIVATE cxx_std_23)
 target_compile_definitions(game PRIVATE GAME_TITLE="${GAME_TITLE}")
 if(RAYSYNAPSE_USE_PACKAGE)
-    target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound)
+    target_link_libraries(game PRIVATE RaySynapse::device RaySynapse::stage RaySynapse::text RaySynapse::sound RaySynapse::input)
 else()
-    target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound)
+    target_link_libraries(game PRIVATE engine::device engine::stage engine::text engine::sound engine::input)
 endif()
 set_target_properties(game PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 # Windows takes a program called game.exe for a known game and starts its Game Bar, which

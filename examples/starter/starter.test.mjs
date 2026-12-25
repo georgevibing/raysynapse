@@ -600,8 +600,8 @@ test('Escape asks the game once a press and closes the window only when it is no
   const read = (file) => readFileSync(join(template, 'host', file), 'utf8');
   assert.match(read('game.hpp'), /virtual bool escape\(\) \{ return false; \}/, 'a game without an override closes as before');
   const windows = read('windows.cpp');
-  assert.match(windows, /key == VK_ESCAPE && message == WM_KEYDOWN && !\(data >> 30 & 1\)\)[^\n]*\n\s*w->escape = true;/);
-  assert.match(windows, /if \(std::exchange\(window\.escape, false\) && !game->escape\(\)\)\s*window\.closing = true;/);
+  // The start button asks too, but only Escape closes. engine/input counts the presses.
+  assert.match(windows, /if \(\(listener\.escaped\(\) \|\| listener\.asked\(\)\) && !game->escape\(\) && listener\.escaped\(\)\)\s*window\.closing = true;/);
   assert.match(windows, /case WM_CLOSE:[^\n]*\n\s*w->closing = true;/, 'Alt+F4 and the close button ask nobody');
 });
 
@@ -1754,6 +1754,8 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
     'add_library(engine::text ALIAS engine_text)',
     'add_library(engine_sound INTERFACE)',
     'add_library(engine::sound ALIAS engine_sound)',
+    'add_library(engine_input INTERFACE)',
+    'add_library(engine::input ALIAS engine_input)',
     // Every staging function the template calls, so a new one cannot break this stub.
     ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
       .map((name) => `function(${name} target)\nendfunction()`),

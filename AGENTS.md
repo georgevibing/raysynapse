@@ -23,7 +23,9 @@ This does not reopen the WebGPU-only decision. A browser fallback is always anot
 
 ## What we are building
 
-RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to light an original scene, animate its characters and ship the same game code and shaders on Windows D3D12 and browser WebGPU, with richer techniques where the hardware allows. Keep the underlying library useful for applications with their own passes, simulations and offline tools. The game owns its loop, rules, input, physics and content.
+RaySynapse is a C++23 renderer for real-time 3D games. A team should be able to light an original scene, animate its characters and ship the same game code and shaders on Windows D3D12 and browser WebGPU, with richer techniques where the hardware allows. Keep the underlying library useful for applications with their own passes, simulations and offline tools. The game owns its window, loop, rules, physics and content.
+
+**Owner decision · 25 December 2026.** [Input](docs/input.md) is an optional module, as [sound](docs/sound.md) is. It listens to the window that the game owns and never takes over the loop. A game that does not link it pays nothing, and one with a window library of its own can feed it events.
 
 **Judge quality in a moving game.** Look for readable silhouettes in changing light, stable fine detail while turning, contact between moving characters and the world, responsive controls and predictable frame cost. A showcase with custom passes can establish an art direction. Verify reusable quality on the stock path with unrelated content. Point contributors to [the rendering paths](docs/game-api.md), [the work order](docs/roadmap.md#work-order) and [the acceptance criteria](docs/qualification.md).
 

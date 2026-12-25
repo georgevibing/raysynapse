@@ -19,7 +19,7 @@ mkdirSync(out, { recursive: true });
 cpSync(join(library, 'dist'), files, { recursive: true });
 await build({
   entryPoints: [join(here, 'main.ts')], outfile: join(out, 'main.js'), bundle: true, format: 'esm', target: 'es2023', sourcemap: true, logLevel: 'warning',
-  plugins: [{ name: 'raysynapse', setup: ({ onResolve }) => onResolve({ filter: /^raysynapse(\/sound)?$/ }, ({ path }) => ({ path: path === 'raysynapse' ? './raysynapse/index.js' : './raysynapse/sound.js', external: true })) }],
+  plugins: [{ name: 'raysynapse', setup: ({ onResolve }) => onResolve({ filter: /^raysynapse(\/(sound|input))?$/ }, ({ path }) => ({ path: `./raysynapse/${path.split('/')[1] ?? 'index'}.js`, external: true })) }],
 });
 writeFileSync(join(out, 'index.html'), readFileSync(join(here, 'index.html'), 'utf8').replace('./main.ts', './main.js'));
 cpSync(join(root, 'examples/starter/template/models/robot.glb'), join(out, 'robot.glb'));

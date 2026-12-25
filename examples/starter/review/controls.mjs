@@ -11,7 +11,7 @@ if (!folder || !output) throw Error('Run node examples/starter/review/controls.m
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 await mkdir(output);
 const browser = await chromium.launch({ channel, headless: true,
-  args: ['--enable-unsafe-webgpu', '--use-angle=d3d11', '--force-high-performance-gpu'] });
+  args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : [])] });
 const server = await serveFolder(folder, 'play/sub', 0);
 const url = 'http://127.0.0.1:' + server.address().port + '/play/sub/';
 const shot = (page, name) => page.screenshot({path: join(output, name + '.png')});
@@ -66,10 +66,11 @@ try {
   assert.equal((await read()).tier, 'low');
   await page.evaluate(() => {
     const runtime = window.game.runtime, step = runtime._stepGame;
-    window.input = [];
+    window.heard = [];
     runtime._stepGame = function (...args) {
-      window.input.push([args[3], args[4]]);
-      return step.apply(this, args);
+      const ok = step.apply(this, args);
+      window.heard.push(window.game.input);
+      return ok;
     };
   });
   const cdp = await page.context().newCDPSession(page);
@@ -81,15 +82,15 @@ try {
   };
   const walk = await point(1, '#stick', .85), copy = await point(2, '#space', .5);
   await touch('touchStart', walk);
-  await page.waitForFunction(() => window.input.at(-1)?.[0] === 8);
+  await page.waitForFunction(() => window.heard.at(-1)?.move[0] > .5);
   await touch('touchStart', walk, copy);
-  await page.waitForFunction(() => window.input.some(([held, edge]) => held === 1032 && (edge & 1024)));
+  await page.waitForFunction(() => window.heard.some((input) => input.move[0] > .5 && input.held === 1024 && input.edges === 1024));
   await shot(page, 'two-fingers');
   await touch('touchCancel');
-  await page.waitForFunction(() => window.input.at(-1)[0] === 0);
-  assert.equal(await page.evaluate(() => window.input.filter(([, edge]) => edge & 1024).length), 1);
+  await page.waitForFunction(() => window.heard.at(-1).held === 0 && window.heard.at(-1).move[0] === 0);
+  assert.equal(await page.evaluate(() => window.heard.filter((input) => input.edges & 1024).length), 1);
   await page.keyboard.press('Digit4');
-  await page.waitForFunction(() => window.input.some(([, edge]) => edge & (1 << 17)));
+  await page.waitForFunction(() => window.heard.some((input) => input.edges & (1 << 17)));
   await page.setViewportSize({width: 844, height: 390});
   await page.selectOption('#tier', 'high');
   const before = await page.evaluate(() => window.game.frames);

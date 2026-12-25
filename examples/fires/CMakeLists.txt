@@ -6,6 +6,7 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_INPUT ON)
 set(BUILD_TESTING OFF)
 add_subdirectory("${RAYSYNAPSE_ROOT}/engine" renderer)
 option(FIRES_COST "Print the GPU time of scripted runs on Windows" OFF)
@@ -23,13 +24,14 @@ add_executable(fires main.cpp)
 target_compile_features(fires PRIVATE cxx_std_23)
 target_compile_definitions(fires PRIVATE GAME_TITLE="${GAME_TITLE}")
 target_include_directories(fires PRIVATE "${starter}")
-target_link_libraries(fires PRIVATE engine::device engine::stage engine::text)
+target_link_libraries(fires PRIVATE engine::device engine::stage engine::text engine::input)
 set_target_properties(fires PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${player}")
 engine_stage_pipeline(fires)
 engine_stage_photometric(fires)
 engine_stage_output(fires)
 engine_stage_hud(fires)
 engine_stage_bloom(fires)
+engine_stage_focus(fires) # raster.hpp asks for it.
 engine_stage_fog(fires)         # FIRES=fog.
 engine_stage_reflections(fires) # The wet ground of the yard.
 engine_stage_lobes(fires)       # FIRES=glass.

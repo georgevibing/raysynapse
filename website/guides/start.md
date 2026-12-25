@@ -20,7 +20,7 @@ cd ../my-game
 
 In PowerShell use `./dev.cmd`. Add `--web` to the last command to play in the browser.
 
-The new game has an animated character, sun shadows, text, keyboard and touch input, and live reload. The [starter guide](../../examples/starter/README.md) takes it from there.
+The new game has an animated character, sun shadows, text, input from keyboard, gamepad and touch, and live reload. The [starter guide](../../examples/starter/README.md) takes it from there.
 
 ## Choose your path
 

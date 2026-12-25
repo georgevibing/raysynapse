@@ -2,6 +2,87 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Input in the TypeScript package
+
+25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit
+
+**Outcome.** A page names its actions and asks for them with the calls of the C++ module: sticks, sets, steps, prompts, rumble, controls that players choose, saved controls and recordings. A wrong action, set or control is an error in the editor. The settings and the names of all controls come from the C++ files, and a test compares the calls and the values that they may leave out. The [example](../examples/typescript/README.md) uses it, so it plays with a gamepad too, and its own code for controls went from 75 to 40 lines.
+
+**Check.** [One test](../packages/raysynapse/input.page.test.mjs) plays the finished package in both browsers, under a policy that allows only its own files and WebAssembly: keys, a chord, the wheel, a pretended gamepad, a finger, two players, a new key that is saved and loaded, a recording and ten ordinary mistakes. All 8 parts pass in both. The 13 tests of the C++ module that WebKit can run pass there too.
+
+**Download.** 97 kB with Brotli: 72 kB for the module and 25 kB of script, some of it shared with the renderer. A page that does not import it downloads nothing more.
+
+**Calls.** In Chromium, a frame with one event, 16 actions and 16 questions takes 4 µs, and 12 µs at the 99th percentile. One question takes 0.05 µs.
+
+**Found on the way, and fixed for C++ too.**
+
+- A canvas inside a web component heard no mouse and no fingers, because the page sees only the component.
+- `record(false)` threw the recording away. It ends it now, and `recording()` still gives it.
+- 118 of 298 kB of the module were there to print a number. The browser does that now, and the module is 45 kB smaller with Brotli. A C++ game gains only if nothing else in it writes decimal numbers.
+
+**Not tried.** A real gamepad, Safari itself and a phone.
+
+## Read PlayStation and Switch gamepads on Windows
+
+25 December 2026 · [Input](input.md), `engine::input` · Tests on Apple M5 and WebAssembly, compiled on Windows by CI · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** DualShock 4, DualSense, DualSense Edge and Switch Pro gamepads should work in a Windows game that does not run through Steam. **Nobody has tried a real one.** The layouts come from what the drivers of Linux and SDL document, because no official ones are public.
+
+| Check, with reports made byte by byte | Result |
+|---|---|
+| Buttons, sticks, triggers and battery of each model, by cable and Bluetooth, before and after it is awake | As documented |
+| Damaged Bluetooth reports | Dropped |
+| Orders for the motors, at rest and at full strength | The bytes that the drivers send |
+| 40,000 random reports and calibrations with memory checks | No error, and no stick left its range |
+
+**First things to try with real gamepads.** The upper end of the left stick on a Switch Pro, because its direction is written down nowhere. Rumble on a DualSense by Bluetooth. The same gamepad on both connections. A game through Steam, which must see it once.
+
+**Left out.** Joy-Cons, the gamepads of Switch 2, touchpads, gyros, lights and adaptive triggers.
+
+## Choose controls and record input
+
+25 December 2026 · [Choose controls](own-controls.md), [recordings](input-recordings.md), `engine::input` · Apple M5, WebAssembly and Chromium · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** A player can change every key, button and stick of a game, and finds the choice again after a restart. What a player does can be written down and played back.
+
+| Check | Result |
+|---|---|
+| Keys, mouse buttons, a notch of the wheel, triggers and sticks as the new control | Each is heard once, and starts nothing |
+| Two actions on one key, two directions of the same stick | They change places, and no action is left without a control |
+| Saved text with 4,000 random kinds of damage | No crash, no memory error, and what was saved loads again |
+| 900 frames of random keys, sticks, triggers, mouse, a gamepad that comes and goes, and lost focus, recorded and played back | The same actions in every frame and every step |
+| [The recipe](recipes/choose-controls.md) in the browser | F takes the place of Space |
+
+**What the review of the first version found.** Five mistakes that a player would have felt, each with a test now: a button that closed a menu also jumped in a game with fixed steps. A stick that was pushed while a menu opened moved its cursor. A button of another player stayed down after `own`. Ctrl+S in one set hid S from the sets below. A toggle outlived its set.
+
+**Measured** on the M5, native, 16 actions: a change takes 1 µs (99 of 100 below 3 µs), loading 13 changes 7 µs, and their text has 294 bytes. A recording grows by 499 kB a minute with both sticks in motion, 613 kB with a mouse at 250 reports a second and 2.2 MB at 1,000.
+
+**The saved text** was checked in Chromium: chosen, reloaded and found again. When the browser refuses storage, the game plays on and forgets the choice. On Windows [a test](../tests/keep.cpp) writes and reads the file on CI.
+
+**Not tried.** A real gamepad, a phone, and a restart of a game on a real Windows computer.
+
+## Play with gamepads and touch
+
+25 December 2026 · [Keyboard, mouse, gamepads and touch](input.md), `engine::input` · Apple M5 with Chromium, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** A new game hears keyboard, mouse, gamepads and touch through one module, with the same C++ on Windows and in the browser. The starter plays with a gamepad: the left stick walks at any speed, the right one looks around, and the hints change from "Space" to "A" or "Cross". Games made earlier keep their own `host/` until they upgrade it.
+
+**What was replaced.** The starter had one table of keys for Windows and another for the page, no gamepads on Windows, and it lost a press that began and ended within one frame.
+
+| Check | Where | Result |
+|---|---|---|
+| Actions, sets, chords, steps, prompts, feel | Clang, GCC, MSVC and WebAssembly | Pass |
+| Keys, mouse lock, wheel, two fingers, pen, three kinds of gamepad, focus loss, rumble calls | 14 tests in Chromium | Pass |
+| Keys by place, buttons, drag, wheel, focus loss, raw mouse movement while captured | Messages to a real window on Windows Server in CI | Pass |
+| The starter with keys, a gamepad and fingers | Chromium | Walks, looks, copies, right hints |
+| 28 recipes and the sound recipes | Chromium on the M5 | Pass |
+
+**Cost.** One frame with 40 actions and 136 events, as from a mouse with 8000 reports a second: 2 µs in the middle and 5 µs at the 99th percentile on the M5, 4 and 5 µs in WebAssembly. The starter's download grows by 34.6 kB compressed, from 1016 to 1051 kB.
+
+**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The [page tests](#input-in-the-typescript-package) pass in WebKit since. The rules for them come from their documentation and source code.
+
+**Next.** Real gamepads, then gyros.
+
 ## New eyes and a shot of the headlights in Salt Flats
 
 25 December 2026 · [Salt Flats](../examples/worlds/flats.md) · Chromium WebGPU · MacBook Air M5, 32 GB, mains power

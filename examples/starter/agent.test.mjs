@@ -1369,10 +1369,13 @@ test('offline ./dev docs ranks symbols properly (I3), supports --help (M11), pre
   assert(['host', 'stage'].includes(updateJson.matches[0].module), `update ranked ${updateJson.matches[0].module}`);
   assert(updateJson.matches.some((m) => m.module === 'stage' && m.qualifiedName === 'engine::stage::Stage::update'));
 
-  const inputJson = JSON.parse(runDocs('input', '--json').stdout);
+  const inputJson = JSON.parse(runDocs('input', '--json').stdout); // The module. Its page names the actions.
   assertCliSchema(inputJson, 'docs input --json');
-  assert.equal(inputJson.matches[0].module, 'host');
-  assert.equal(inputJson.matches[0].qualifiedName, 'host::Input');
+  assert.equal(inputJson.kind, 'module');
+  assert(inputJson.content.includes('engine::input::Actions'));
+  const hostInput = JSON.parse(runDocs('host::Input', '--json').stdout);
+  assert.equal(hostInput.matches[0].module, 'host');
+  assert.equal(hostInput.matches[0].qualifiedName, 'host::Input');
 
   const shotRes = runDocs('shot', '--json');
   assert.equal(shotRes.status, 1, 'CLI command word "shot" must not return an unrelated API module');
