@@ -53,6 +53,7 @@ struct Dense {
     std::vector<glm::vec2> at;
     std::vector<std::array<std::uint32_t, 2>> of;
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> in;
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, float>> over; // Jumps: to that point, in so many seconds.
     explicit Dense(const Map& map, float gap = .15f) : w(Access::of(map)) {
         for (std::uint32_t slot = 0; slot < w.slots.size(); ++slot)
             for (std::uint32_t i = 0; i < w.slots[slot].polys.size(); ++i) {
@@ -69,6 +70,18 @@ struct Dense {
                     }
                 }
             }
+        for (const auto& leap : w.leaps) {
+            if (leap.from == nobody)
+                continue;
+            const int parts = std::max(1, int(std::ceil(detail::length(leap.start[1] - leap.start[0]) / gap)));
+            for (int j = 0; j <= parts; ++j) {
+                const float t = float(j) / float(parts);
+                const auto a = leap.start[0] + (leap.start[1] - leap.start[0]) * t, b = leap.end[0] + (leap.end[1] - leap.end[0]) * t;
+                const auto first = std::uint32_t(at.size());
+                in[leap.from].push_back(first), in[leap.to].push_back(first + 1), over[first] = {first + 1, detail::secondsOf(a, b, leap.top)};
+                at.push_back(detail::flat(a)), of.push_back({leap.from, leap.from}), at.push_back(detail::flat(b)), of.push_back({leap.to, leap.to});
+            }
+        }
     }
     float cost(const Spot& from, const Spot& to, const Who& who = {}) const {
         const auto a = detail::flat(from.at), b = detail::flat(to.at);
@@ -88,6 +101,8 @@ struct Dense {
             open.pop();
             if (-minus > dist[i] || -minus >= best)
                 continue;
+            if (const auto jump = over.find(i); jump != over.end() && who.jumping < never && w.allows(w.poly(of[jump->second.first][0]), who))
+                reach(jump->second.first, dist[i] + jump->second.second * who.jumping * who.speed);
             for (const auto p : of[i]) {
                 if (!(price(p) < never))
                     continue;
@@ -152,6 +167,9 @@ std::string wrongParts(const Map& map) {
             for (const auto& on : link.anchors)
                 if (on.from == one || on.to == one)
                     visit(on.from), visit(on.to);
+        for (const auto& leap : w.leaps)
+            if (leap.from != nobody && (leap.from == one || leap.to == one))
+                visit(leap.from), visit(leap.to);
     }, [&](std::uint32_t one) { return w.pieces[w.poly(one).piece].island; }, "islands");
     if (why.empty())
         why = parts([&](std::uint32_t one, const auto& visit) {
@@ -161,7 +179,18 @@ std::string wrongParts(const Map& map) {
             });
         }, [&](std::uint32_t one) { return w.pieces[w.poly(one).piece].together; }, "together");
     // Dead ends.
-    std::unordered_map<std::uint32_t, bool> dead, linked;
+    std::unordered_map<std::uint32_t, bool> dead, linked, jumps;
+    for (std::uint32_t i = 0; i < w.leaps.size(); ++i) {
+        const auto& leap = w.leaps[i];
+        if (leap.from == nobody)
+            continue;
+        if (!w.there(leap.from) || !w.there(leap.to))
+            return "a jump goes nowhere";
+        jumps[leap.from] = jumps[leap.to] = true;
+        for (const auto& [polygon, all_] : {std::pair(leap.from, &w.slots[leap.from >> 12].outs), std::pair(leap.to, &w.slots[leap.to >> 12].ins)})
+            if (!std::ranges::binary_search(*all_, std::pair(polygon & 0xfff, i)))
+                return "a jump is not where it begins or ends";
+    }
     for (const auto& [number, link] : w.links)
         for (const auto& on : link.anchors)
             if (on.from != nobody)
@@ -171,7 +200,7 @@ std::string wrongParts(const Map& map) {
         for (const auto one : all) {
             int ways = 0;
             beside(one, [&](std::uint32_t next) { ways += !dead[next]; });
-            if (!dead[one] && ways < 2 && !linked[one])
+            if (!dead[one] && ways < 2 && !linked[one] && !jumps[one])
                 dead[one] = more = true;
         }
     }
@@ -180,6 +209,8 @@ std::string wrongParts(const Map& map) {
             return "a dead end is " + std::string(dead[one] ? "not known" : "none any more");
         if (w.poly(one).links != linked[one])
             return "a link is " + std::string(linked[one] ? "not known" : "gone");
+        if (w.poly(one).leaps != jumps[one])
+            return "a jump is " + std::string(jumps[one] ? "not known" : "gone");
         beside(one, [&](std::uint32_t next) {
             if (dead[one] && dead[next] && w.poly(one).blind != w.poly(next).blind)
                 why = "one dead end has two numbers";
@@ -270,7 +301,7 @@ void ways() {
     map.finish();
     CHECK(map.problems().empty() && map.stats().waiting == 0 && map.stats().polygons > 300);
     std::printf("  ground %016llx\n", static_cast<unsigned long long>(groundHash(map)));
-    CHECK(groundHash(map) == 0x2fc31e1281320276u); // On every platform. A change of the builder changes it, and makes baked files old.
+    CHECK(groundHash(map) == 0xd7d4274646f51858u); // On every platform. A change of the builder changes it, and makes baked files old.
     { // The order of the triangles does not matter, and neither do the threads.
         test::Level mixed = town;
         Dice dice{3};
@@ -685,6 +716,181 @@ void hanging(const Settings& settings) { // Walls, doors, links and ground come 
 void hangsTogether() { hanging({.threads = 0}); }
 void hangTogether() { hanging({.others = {{.radius = .45f, .height = 2.2f, .step = .5f, .slope = .8f}}, .threads = 0}); }
 
+void hangsJumping() { hanging({.body = {.jumpAcross = 1.6f, .jumpDown = 2.4f, .jumpUp = 2.2f}, .threads = 0}); }
+
+// Every jump of the map, in an order that does not depend on how it came to be.
+std::vector<std::array<float, 13>> jumpsOf(const Map& map) {
+    std::vector<std::array<float, 13>> out;
+    for (const auto& leap : Access::of(map).leaps)
+        if (leap.from != nobody) {
+            const auto &a = leap.start, &b = leap.end;
+            out.push_back({a[0].x, a[0].y, a[0].z, a[1].x, a[1].y, a[1].z, b[0].x, b[0].y, b[0].z, b[1].x, b[1].y, b[1].z, leap.top});
+        }
+    std::ranges::sort(out);
+    return out;
+}
+int leapsIn(const Path& path) { return int(std::ranges::count(path.corners, true, &Corner::jumps)); }
+// The point of a triangle that is nearest to p.
+glm::vec3 nearestIn(glm::vec3 p, glm::vec3 a, glm::vec3 b, glm::vec3 c) {
+    const auto normal = glm::cross(b - a, c - a);
+    if (const float size = glm::dot(normal, normal); size > 0) {
+        const auto on = p - normal * (glm::dot(p - a, normal) / size);
+        if (glm::dot(glm::cross(b - a, on - a), normal) >= 0 && glm::dot(glm::cross(c - b, on - b), normal) >= 0 && glm::dot(glm::cross(a - c, on - c), normal) >= 0)
+            return on;
+    }
+    glm::vec3 best = a;
+    for (const auto& [from, to] : {std::pair(a, b), std::pair(b, c), std::pair(c, a)}) {
+        const auto edge = to - from;
+        const auto on = from + edge * std::clamp(glm::dot(p - from, edge) / std::max(glm::dot(edge, edge), 1e-12f), 0.f, 1.f);
+        if (detail::length(p - on) < detail::length(p - best))
+            best = on;
+    }
+    return best;
+}
+void jumps() { // Down, across and up, where the body can, and nowhere else.
+    test::Level yard;
+    floor(yard, -10, -10, 45, 30);
+    test::box(yard, {}, {0, 0, 0}, {8, 3, 8}), test::box(yard, {}, {9.5f, 0, 0}, {16, 3, 8}), test::box(yard, {}, {20, 0, 0}, {28, 6, 8}); // Two ledges with a gap, and a high one.
+    test::box(yard, {}, {4, 0, 14}, {7, 1, 17}), test::box(yard, {}, {33, 0, 0}, {41, 3, 8}), test::ramp(yard, {{35, 0, 13}, 3.14159265f}, 2, 5, 3); // A crate, and a ledge with a ramp at its side.
+    const auto made = [&](const Body& body) {
+        Map map({.body = body, .threads = 0});
+        map.add(view(yard)), map.finish();
+        CHECK(map.problems().empty() && wrongParts(map).empty());
+        return map;
+    };
+    const glm::vec3 left(4, 3, 4), right(13, 3, 4), high(24, 6, 4), crate(5.5f, 1, 15.5f), ground(4, 0, 11), away(24, 0, 20);
+    auto map = made({.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f});
+    CHECK(map.stats().jumps > 4);
+    const auto down = map.path(left, ground);
+    CHECK(down && leapsIn(down) == 1 && down.corners.size() == 4 && !down.corners[1].link && down.corners[1].leaves());
+    CHECK(std::abs(down.corners[1].at.y - 3) < .05f && std::abs(down.corners[2].at.y) < .05f && down.corners[2].at.z > 8.2f && down.corners[2].at.z < 9.6f);
+    CHECK(std::abs(down.seconds - down.length / 3.5f - detail::secondsOf(down.corners[1].at, down.corners[2].at, down.corners[1].top)) < 1e-3f && map.fresh(down));
+    CHECK(!map.path(ground, left) && !map.path(high, away)); // Too high, both ways.
+    for (const auto& [from, to] : {std::pair(left, right), std::pair(right, left), std::pair(ground, crate), std::pair(crate, ground)})
+        CHECK(leapsIn(map.path(from, to)) == 1 && map.path(from, to));
+    for (const auto& [from, to] : {std::pair(left, ground), std::pair(left, right), std::pair(ground, crate)}) { // For those who do not jump there is none.
+        const auto path = map.path(from, to, {.jumping = never});
+        CHECK(path.is == Is::ends && !leapsIn(path) && !map.reaches(from, to, {.jumping = never}) && map.path(from, to, {.jumping = 50}));
+    }
+    CHECK(!map.fresh(down, {.jumping = never}));
+    CHECK(leapsIn(map.path({40, 3, 4}, {40, 0, 11})) == 1 && !leapsIn(map.path({40, 3, 4}, {40, 0, 11}, {.jumping = 30}))); // Around by the ramp when it is dear.
+    // Each of the three alone, and a little too short.
+    const auto across = made({.jumpAcross = 2}), falls = made({.jumpDown = 3.2f}), climbs = made({.jumpUp = 1.1f}), low = made({.jumpAcross = 1.3f, .jumpDown = 2.8f, .jumpUp = .85f}), none = made({});
+    CHECK(across.path(left, right) && !across.path(left, ground) && !across.path(ground, crate));
+    CHECK(falls.path(left, ground) && falls.path(crate, ground) && !falls.path(ground, crate) && !falls.path(left, right));
+    CHECK(climbs.path(ground, crate) && !climbs.path(left, ground) && !climbs.path(ground, left));
+    CHECK(!low.path(left, right) && !low.path(left, ground) && !low.path(ground, crate) && low.path(crate, ground));
+    CHECK(none.stats().jumps == 0 && !none.path(crate, ground));
+
+    // Something in the way of the curve, or where it lands, and it is gone again.
+    const auto before = jumpsOf(map);
+    const auto fence = map.block(box({.3f, 5, 12}), {.at = {8.75f, 5, 4}});
+    map.finish();
+    CHECK(!map.path(left, right) && map.path(left, ground));
+    const auto pile = map.block(box({30, 2, 6}), {.at = {4, 1, 10.5f}});
+    map.finish();
+    const auto other = map.path(left, away);
+    CHECK(other && leapsIn(other) && other.corners[2].at.z < 8 && !map.fresh(down) && wrongParts(map).empty());
+    map.remove(fence), map.remove(pile), map.finish();
+    CHECK(jumpsOf(map) == before && map.path(left, right));
+    // From a file it is the same.
+    Map loaded({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f}, .threads = 0}), wrong({.body = {.jumpAcross = 2, .jumpDown = 5, .jumpUp = 1.2f}, .threads = 0});
+    const auto bytes = map.bake();
+    CHECK(loaded.load(bytes) && jumpsOf(loaded) == before && loaded.path(left, right) && !wrong.load(bytes));
+    CHECK(refusal([&] { made({.jumpDown = -1}); }).contains("jump") && refusal([&] { made({.jumpAcross = never}); }).contains("jump"));
+}
+void jumpsEverywhere() { // In a town: no curve leads through anything, the ways are as short as they can be, and changes leave nothing behind.
+    const auto town = test::town(3, 5);
+    const Settings settings{.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1}, .threads = 0};
+    Map map(settings), walks({.threads = 0});
+    map.add(view(town)), map.finish(), walks.add(view(town)), walks.finish();
+    const auto& w = Access::of(map);
+    CHECK(wrongParts(map).empty() && map.stats().jumps > 300 && map.stats().islands * 2 < walks.stats().islands);
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid; // Triangles in squares of two metres.
+    const auto cell = [](int x, int z) { return std::uint64_t(std::uint32_t(x)) << 32 | std::uint32_t(z); };
+    const auto at = [](float x) { return int(std::floor(x / 2)); };
+    for (std::uint32_t t = 0; t < town.indices.size(); t += 3) {
+        glm::vec3 low(1e9f), top(-1e9f);
+        for (std::uint32_t k = 0; k < 3; ++k)
+            low = glm::min(low, town.points[town.indices[t + k]]), top = glm::max(top, town.points[town.indices[t + k]]);
+        for (int z = at(low.z - .3f); z <= at(top.z + .3f); ++z)
+            for (int x = at(low.x - .3f); x <= at(top.x + .3f); ++x)
+                grid[cell(x, z)].push_back(t);
+    }
+    float deepest = 0;
+    for (const auto& leap : w.leaps)
+        for (const float side : {.1f, .6f}) {
+            if (leap.from == nobody)
+                continue;
+            const auto a = leap.start[0] + (leap.start[1] - leap.start[0]) * side, b = leap.end[0] + (leap.end[1] - leap.end[0]) * side;
+            const float seconds = detail::secondsOf(a, b, leap.top);
+            CHECK(std::abs(leap.seconds - seconds) < .25f && leap.top >= 0);
+            for (int i = 0; i <= 40; ++i) {
+                const float t = float(i) / 40;
+                const auto feet = detail::thrown(a, b, leap.top, t);
+                if (std::min(detail::length(detail::flat(feet - a)), detail::length(detail::flat(b - feet))) < .3f)
+                    continue; // As near to an end as the body is wide it touches what it stands on.
+                const auto near = grid.find(cell(at(feet.x), at(feet.z)));
+                for (std::size_t k = 0; near != grid.end() && k < near->second.size(); ++k)
+                    for (float y = .3f; y < 1.55f; y += .2f) {
+                        const auto* corner = &town.indices[near->second[k]];
+                        const auto middle = feet + glm::vec3(0, y, 0);
+                        deepest = std::max(deepest, .3f - detail::length(middle - nearestIn(middle, town.points[corner[0]], town.points[corner[1]], town.points[corner[2]])));
+                    }
+            }
+        }
+    std::printf("  %u jumps, %u islands and %u without them, a body gets at most %.2f m into something\n", map.stats().jumps, map.stats().islands, walks.stats().islands, double(deepest));
+    CHECK(deepest < .2f);
+    // Against the search over many points, and with one search for all.
+    const Dense dense(map);
+    Dice dice{4};
+    const Who who;
+    int count = 0, over = 0;
+    double sum = 0;
+    float worst = 0;
+    for (int i = 0; i < 200; ++i) {
+        const auto a = *map.random(std::ref(dice)), b = *map.random(std::ref(dice));
+        const auto path = map.path(a.at, b.at);
+        CHECK(bool(path) == map.reaches(a.at, b.at) && map.fresh(path) && path.corners.size() > 1);
+        if (!path)
+            continue;
+        float cost = 0;
+        for (std::size_t k = 1; k < path.corners.size(); ++k) {
+            const auto &from = path.corners[k - 1], &to = path.corners[k];
+            cost += from.jumps ? detail::secondsOf(from.at, to.at, from.top) * who.jumping * who.speed : detail::length(detail::flat(to.at - from.at));
+            if (!from.jumps) { // It can be walked.
+                const auto start = map.nearest(from.at, {.side = .1f, .up = .5f, .down = .5f});
+                const auto hit = start ? map.line(*start, to.at) : Hit{.wall = true};
+                CHECK(!hit.wall || detail::length(detail::flat(hit.at - to.at)) < .02f);
+            }
+        }
+        const float off = cost / std::max(dense.cost(a, b), 1.f) - 1;
+        ++count, over += leapsIn(path) > 0, sum += double(off), worst = std::max(worst, off);
+    }
+    std::printf("  %d ways, %d with jumps, %.2f%% longer than the best, at most %.1f%%\n", count, over, sum / count * 100, double(worst) * 100);
+    CHECK(count > 150 && over > 10 && sum / count < .001 && worst < .01f);
+    // Blocks, doors and links come and go. In the end the jumps are those of a new map.
+    std::vector<Obstacle> blocks;
+    Map fresh(settings);
+    fresh.add(view(town));
+    for (int step = 0; step < 60; ++step) {
+        for (int k = 0; k < 3; ++k)
+            if (blocks.size() > 12 || (step > 40 && !blocks.empty()))
+                map.remove(blocks.back()), blocks.pop_back();
+            else if (const auto place = map.random(std::ref(dice))->at; true)
+                blocks.insert(blocks.begin(), map.block(box({dice() * 3 + .5f, 2, dice() * 3 + .5f}), {.at = place + glm::vec3(0, 1, 0), .turn = glm::angleAxis(dice() * 6, glm::vec3(0, 1, 0))}));
+        if (step % 3)
+            map.finish();
+        else
+            map.update();
+        CHECK(wrongParts(map).empty());
+    }
+    for (const auto one : blocks)
+        map.remove(one);
+    map.finish(), fresh.finish();
+    CHECK(jumpsOf(map) == jumpsOf(fresh) && groundHash(map) == groundHash(fresh));
+}
+
 void sizes() { // Several bodies in one map. Each has the ground, the ways and the changes that a map of its own would have.
     const std::array<Body, 3> bodies{{{}, {.radius = .2f, .height = 1, .step = .3f, .slope = .8f}, {.radius = 1, .height = 2.9f, .step = .6f, .slope = .7f}}};
     const auto town = test::town(3, 5);
@@ -999,7 +1205,7 @@ Together together(Map& map, std::span<const glm::vec3> from, std::span<const glm
         out.worst = std::max(out.worst, off), out.mean += off / float(from.size());
         out.sum = (out.sum ^ std::uint64_t(path.length * 4096)) * 1099511628211u;
         for (std::size_t k = 0; k + 1 < path.corners.size() && map.fresh(path, who); ++k) // Everybody can walk it.
-            if (const auto link = path.corners[k].link; !link) {
+            if (!path.corners[k].leaves()) {
                 const auto to_ = path.corners[k + 1].at, way = to_ - path.corners[k].at;
                 const auto aside = glm::vec3(-way.z, 0, way.x) * (.002f / std::max(detail::length(way), .01f));
                 bool free = false; // Two millimetres to a side at most, past a corner.
@@ -1034,6 +1240,18 @@ void crowded() {
         const auto all = together(map, from, places, {});
         std::printf("  500 to places near to it: %u steps, worst %.1f%%, mean %.2f%%\n", all.steps, double(all.worst) * 100, double(all.mean) * 100);
         CHECK(!all.others && all.worst < .08f && all.mean < .002f);
+    }
+    { // Over jumps, which lead in one direction, so the shared search takes them backwards.
+        Map high({.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1}, .threads = 0});
+        high.add(view(town)), high.finish();
+        for (const float jumping : {2.f, .8f}) {
+            const auto all = together(high, from, one, {.jumping = jumping});
+            int over = 0;
+            for (const auto& path : all.all)
+                over += leapsIn(path) > 0;
+            std::printf("  with jumps: %u steps, %d jump, worst %.1f%%, mean %.2f%%\n", all.steps, over, double(all.worst) * 100, double(all.mean) * 100);
+            CHECK(!all.others && over > 20 && all.worst < .08f && all.mean < .005f);
+        }
     }
     // Dear and forbidden ground, a door with a key, and links, one of them quicker than walking and one in one direction only.
     for (int i = 0; i < 8; ++i)
@@ -1159,7 +1377,7 @@ void files() {
     Map thin({.body = {.radius = .25f}});
     const auto wrong = thin.load(bytes);
     CHECK(!wrong && wrong.why.contains("Settings::cell") && thin.stats().tiles == 0);
-    CHECK(!thin.load({}) && thin.load(std::as_bytes(std::span("this is no ground at all, only some text that is long enough to have a head of a file"))).why.contains("no baked ground"));
+    CHECK(!thin.load({}) && thin.load(std::as_bytes(std::span("this is no ground at all, only some text that is long enough to have a head of a file, with all the numbers that say how the ground was made"))).why.contains("no baked ground"));
     // Damage is found, and the rest is loaded.
     Dice dice{21};
     for (int i = 0; i < 300; ++i) {
@@ -1245,11 +1463,12 @@ void saves() {
     }
 }
 // A world that is loaded in parts. What is not loaded is never taken for what is not there.
-void parts() {
+void inParts(const Body& body) {
     auto level = test::town(6, 3); // 132 m on a side.
     floor(level, 300, 0, 330, 30), floor(level, 200, 200, 216, 216); // Two islands. A link leads to the first one.
     const LinkSettings bridge{.from = {131, 0, 5}, .to = {301, 0, 5}, .seconds = 40, .kind = 3, .reach = 3};
-    Map whole;
+    const Settings settings{.body = body, .threads = 0};
+    Map whole({.body = body});
     whole.add(view(level));
     const auto over = whole.link(bridge);
     whole.finish();
@@ -1261,7 +1480,7 @@ void parts() {
     unsigned tiles = 0;
     for (int i = 0; i < many * many; ++i) {
         baked.push_back(whole.bake(area(i)));
-        Map one({.threads = 0});
+        Map one(settings);
         const auto report = one.load(baked.back());
         CHECK(report);
         tiles += report.tiles;
@@ -1270,7 +1489,7 @@ void parts() {
     const auto overview = whole.bakeOverview(48);
     std::printf("  overview: %zu kB for %u tiles\n", overview.size() / 1024, tiles);
     { // All parts are the whole again, in any order and beside each other.
-        Map all({.threads = 0});
+        Map all(settings);
         all.link(bridge);
         for (int i = 0; i < many * many; ++i) {
             const auto& bytes = baked[std::size_t(i * 47 % (many * many))];
@@ -1286,7 +1505,7 @@ void parts() {
     double worst = 0, sum = 0;
     int counted = 0;
     for (int round = 0; round < 24; ++round) {
-        Map map({.threads = 0});
+        Map map(settings);
         const bool knows = round % 3;
         if (knows) {
             CHECK(map.loadOverview(overview));
@@ -1327,7 +1546,7 @@ void parts() {
     std::printf("  complete %d, ends %d, notLoaded %d, none %d. What is said to be left: %.2f of the truth, at most %.2f\n", seen[0], seen[1], seen[2], seen[3], sum / counted, worst);
     CHECK(seen[0] > 50 && seen[2] > 200 && sum / counted > .85 && sum / counted < 1.2 && worst < 2);
     // Somebody walks through the world, and only the parts around are there.
-    Map map({.threads = 0});
+    Map map(settings);
     CHECK(map.loadOverview(overview));
     const auto link = map.link(bridge);
     const auto crate = map.block(box({2, 2, 2}), {.at = {60, 1, 60}});
@@ -1349,7 +1568,7 @@ void parts() {
     };
     float seconds = 0;
     unsigned most = 0;
-    int asked = 0;
+    int asked = 0, leaps = 0;
     for (; length(at - goal) > .5f; ++asked) {
         CHECK(asked < 200);
         keep();
@@ -1363,6 +1582,10 @@ void parts() {
         float left = 16; // Metres until it asks again.
         for (std::size_t i = 1; i < path.corners.size() && left > 0; ++i) {
             const auto step = path.corners[i].at - path.corners[i - 1].at;
+            if (path.corners[i - 1].jumps) {
+                at = path.corners[i].at, seconds += detail::secondsOf(path.corners[i - 1].at, at, path.corners[i - 1].top) * 2, ++leaps; // Its price.
+                continue;
+            }
             if (path.corners[i - 1].link) {
                 CHECK(path.corners[i - 1].link == link);
                 at = path.corners[i].at, seconds += bridge.seconds, left = 0;
@@ -1382,7 +1605,7 @@ void parts() {
     for (const auto& bytes : baked)
         CHECK(map.stream(bytes));
     map.finish();
-    Map again;
+    Map again({.body = body});
     again.add(view(level)), again.block(box({2, 2, 2}), {.at = {60, 1, 60}}), again.finish();
     CHECK(groundHash(map) == groundHash(again) && map.path({3, 0, 3}, goal));
     map.remove(crate), map.finish();
@@ -1432,6 +1655,8 @@ void parts() {
     CHECK(map.problems().size() == before + 1);
 }
 // Ground that moves: the same ground, somewhere else.
+void parts() { inParts({}); }
+void partsJumping() { inParts({.jumpAcross = 1.5f, .jumpDown = 4, .jumpUp = 1}); }
 void platforms() {
     constexpr float quarter = 1.57079633f;
     const auto turned = [](float yaw) { return glm::quat(test::cosine(yaw / 2), 0, test::sine(yaw / 2), 0); };
@@ -1574,7 +1799,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

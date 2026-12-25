@@ -204,6 +204,30 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.match(got.wrong, /^option: .*Who::body is 3/);
   });
 
+  test('jumps down from a crate, and up again if it can', async () => {
+    const got = await run(async () => {
+      const crate = { positions: Float32Array.from([-2, 1, -8, -2, 1, -5, 2, 1, -5, -2, 1, -8, 2, 1, -5, 2, 1, -8]) }, from = [0, 1, -6.5], to = [0, 0, -2];
+      const made = async (body) => { const map = await yard({ body }); map.add(crate), map.finish(); return map; };
+      const none = await made({}), down = await made({ jumpDown: 1.5 }), both = await made({ jumpDown: 1.5, jumpUp: 1.2 });
+      const path = down.path(from, to), jump = path.corners.find(({ jumps }) => jumps), next = path.corners[path.corners.indexOf(jump) + 1];
+      const ways = [none, down, both].map((map) => [map.path(from, to).is, map.path(to, from).is, map.stats.jumps > 0]);
+      const never = down.path(from, to, { jumping: Infinity }).is, fresh = [down.fresh(path), down.fresh(path, { jumping: Infinity })];
+      const crowd = down.crowd(), one = crowd.add({ at: from }), seen = [];
+      one.go(to);
+      for (let step = 0; step < 300; ++step) {
+        down.update(), crowd.update(1 / 60);
+        for (const { agent, link, top, seconds, along, from, to } of crowd.crossings) seen.push([agent === one, link, top > 0, seconds < 1, along(0).join() === from.join(), along(1).every((x, i) => Math.abs(x - to[i]) < 1e-3), along(0.2)[1] > to[1]]);
+      }
+      down.block({ box: [8, 1, 3] }, { position: [0, 0.5, -3.5] }), down.finish();
+      return { ways, never, fresh, height: [jump.at[1], next.at[1], jump.top > 0, jump.link], seen, end: [one.doing, one.at[1]], later: down.fresh(path) };
+    });
+    assert.deepEqual(got.ways, [['ends', 'ends', false], ['complete', 'ends', true], ['complete', 'complete', true]]);
+    assert.deepEqual([got.never, got.fresh, got.later], ['ends', [true, false], false]);
+    assert.ok(Math.abs(got.height[0] - 1) < 0.06 && Math.abs(got.height[1]) < 0.06 && got.height[2] && got.height[3] === null, `${got.height}`);
+    assert.deepEqual(got.seen, [[true, null, true, true, true, true, true]]);
+    assert.ok(got.end[0] === 'arrived' && Math.abs(got.end[1]) < 0.06, `${got.end}`);
+  });
+
   test('a save goes on in the next page', async () => {
     const saved = await run(async () => {
       const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });

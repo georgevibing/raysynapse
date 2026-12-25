@@ -26,6 +26,21 @@ export interface Body {
    * @defaultValue 0
    */
   crouched: number;
+  /**
+   * How far it jumps, in metres.
+   * @defaultValue 0
+   */
+  jumpAcross: number;
+  /**
+   * From a ledge.
+   * @defaultValue 0
+   */
+  jumpDown: number;
+  /**
+   * Onto something, or over it.
+   * @defaultValue 0
+   */
+  jumpUp: number;
 }
 
 export interface Settings {
@@ -77,6 +92,11 @@ export interface Who {
    * @defaultValue 2
    */
   crouching: number;
+  /**
+   * The price of a jump, times the seconds that it takes. `never` does not jump.
+   * @defaultValue 2
+   */
+  jumping: number;
   /**
    * One bit for each key. Doors that are closed open for these.
    * @defaultValue 0
@@ -167,10 +187,15 @@ export interface Stats {
    */
   readonly polygons: number;
   /**
-   * Parts of the ground with no ground between them.
+   * Parts of the ground with no way between them.
    * @defaultValue 0
    */
   readonly islands: number;
+  /**
+   * Stretches of an edge from which somebody can jump, of all bodies.
+   * @defaultValue 0
+   */
+  readonly jumps: number;
   /**
    * Tiles that are not built or streamed yet.
    * @defaultValue 0
@@ -233,7 +258,8 @@ export interface AgentSettings {
    */
   driven: boolean;
   /**
-   * The crowd carries it over links in a straight line. Without it call finish().
+   * The crowd carries it over links in a straight line, and through jumps on their curve. Without it
+   * call finish().
    * @defaultValue true
    */
   crosses: boolean;
@@ -334,6 +360,9 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['step', 'f32'],
     ['slope', 'f32'],
     ['crouched', 'f32'],
+    ['jumpAcross', 'f32'],
+    ['jumpDown', 'f32'],
+    ['jumpUp', 'f32'],
   ]],
   ['Settings', [
     ['body', 'struct', 'Body'],
@@ -347,6 +376,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
   ['Who', [
     ['body', 'u8'],
     ['crouching', 'f32'],
+    ['jumping', 'f32'],
     ['keys', 'u32'],
     ['links', 'u32'],
     ['speed', 'f32'],
@@ -371,6 +401,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['tiles', 'u32'],
     ['polygons', 'u32'],
     ['islands', 'u32'],
+    ['jumps', 'u32'],
     ['waiting', 'u32'],
     ['searched', 'u32'],
     ['step', 'u64'],

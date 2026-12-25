@@ -217,6 +217,20 @@ The ground, 1,200 ways and the overviews of three bodies in one map are those of
 
 Whoever stands upright in a map with crouching has the ground of a map without it: 6,000 places in a town agree, and ways differ by 0.1% at most. Twelve people go through a duct of 1.3 m at 1.8 m/s, and each is down at least half a metre before it.
 
+**Jumps.** The town of 180 m, built on one thread. The columns are what a body can do, in metres across, down and up. A box is put down in 40 places. "Islands" are pieces of ground that nobody can walk between.
+
+| | Walks | 0, 4, 0 | 2, 4, 1 | 5, 10, 2 |
+|---|---:|---:|---:|---:|
+| Jumps found, and islands left | 0, 159 | 3,077, 40 | 9,940, 40 | 12,531, 15 |
+| To build all of it, native and WebAssembly | 0.56, 0.64 s | 1.1, 1.2 s | 1.9, 2.1 s | 3.6, 4.2 s |
+| Memory, and as a file | 2.5, 5.2 MB | 2.9, 10.4 MB | 4.2, 14.9 MB | 4.6, 29.3 MB |
+| `path`, median and 99%, native | 0.03, 0.45 ms | 0.05, 0.61 ms | 0.07, 1.3 ms | 0.11, 3.7 ms |
+| 1,000 agents for one frame, native and WebAssembly | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.33, 0.50 ms |
+| A box is in the ground after | 3.4 steps | 4.8 steps | 6.5 steps | 14 steps |
+| All jumps around it are right after | 3.4 steps | 10 steps | 18 steps | 66 steps |
+
+Ways with jumps are at most 0.3% longer than those of a search that tries everything. A character of the physics module made about 10,300 of the jumps in six towns, and all but two ended where the map said. Those two end on rubble right above the landing. 40 people leave a ledge in 8 to 10 s and cross a gap in 8 to 9 s, and are at most 0.2 m into each other when they land. Without jumps the ground is the same as before, to the last bit.
+
 **Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
 
 | | Native | WebAssembly |
@@ -253,9 +267,11 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - Loading a saved crowd could crash when somebody waited for a link. The new test for queues found it.
 - An independent review with random worlds and random orders found 15 mistakes, most of them on links: an agent that got a new goal, a stop, a load or a changed ground at the wrong moment could hang or crash. Each has a test now. After that, 400 more random worlds ran without a crash. In three of them somebody stood before a place that others had filled.
 - Somebody could not find a way that is there, once in tens of thousands of random questions. Three zones across each other gave a polygon that bends inwards, one in 240,000 tiles, and a line of sight ran around in it. Such a tile is drawn again now with every cell of its outline, as already happens when an outline crosses itself. And a line that leaves a polygon where several of its sides lie in one line could take the wrong one and report a wall beside its way.
+- A jump was looked for from the middle of a cell, so a body that can jump 1.3 m went over a gap of 1.5 m. The gap counts from edge to edge now.
+- A new obstacle took up to 66 steps to be in the ground when bodies jump far, since every tile in reach was built again at once. The ground comes first now, and tiles of which only jumps can change come after it.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
-**Not tried.** Safari, a phone, and levels of more than two kilometres. Moving ground, links that place themselves and ways through air and water come later.
+**Not tried.** Safari, a phone, and levels of more than two kilometres. Ways through air and water come later.
 ## Sun shadows into the distance
 
 25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)

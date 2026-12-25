@@ -174,6 +174,10 @@ World::Way World::way(std::uint32_t from, std::uint32_t to, const Who& who, std:
         for (const auto& end : linked) // Few, so all of them each time.
             if (end.first == piece && !seen[end.second] && allows(pieces[end.second].kind, pieces[end.second].door, who))
                 seen[end.second] = true, stack.push_back(end.second);
+        if (const auto& slot = slots[pieces[piece].slot]; who.jumping < never)
+            for (const auto& [polygon, leap_] : slot.outs)
+                if (const auto next = slot.polys[polygon].piece == piece ? poly(leaps[leap_].to).piece : piece; !seen[next] && allows(pieces[next].kind, pieces[next].door, who))
+                    seen[next] = true, stack.push_back(next);
     }
     const bool found = seen[b];
     if (all)

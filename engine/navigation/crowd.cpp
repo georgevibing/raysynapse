@@ -213,6 +213,7 @@ Agent Crowd::state(Member member) const {
     return member.map != walkers->id || at == walkers->where.end() ? Agent{} : walkers->agents[at->second];
 }
 std::span<const Crossing> Crowd::crossings() const { return walkers->crossings; }
+glm::vec3 Crossing::along(float t) const { return jumps ? thrown(from, to, top, t) : from + (to - from) * t; }
 void Crowd::finish(Member member) {
     if (auto* w = walkers->need(member, "finish"); w && w->doing == Doing::crossing)
         walkers->land(*w, walkers->cornerOf(w->path, w->next + 1));
@@ -232,7 +233,7 @@ unsigned Crowd::waiting(Link link) const {
 std::uint32_t Crowd::id() const { return walkers->id; }
 
 namespace {
-constexpr std::uint32_t crowdSave = 0x33434e52; // RNC3
+constexpr std::uint32_t crowdSave = 0x34434e52; // RNC4
 void note(Notes& n, Walker& w, const World& m) {
     auto& s = w.set;
     n(w.number, s.radius, s.speed, s.acceleration, s.turning, s.weight, s.creep, s.who.body, s.who.keys, s.who.links, s.who.speed, s.driven, s.crosses, s.tag);
@@ -243,18 +244,20 @@ void note(Notes& n, Walker& w, const World& m) {
     };
     for (auto& price : s.who.price)
         priced(price);
-    priced(s.who.crouching);
+    priced(s.who.crouching), priced(s.who.jumping);
     n(w.on, w.at, w.velocity, w.wanted, w.facing, w.doing, w.why, w.goalOn, w.goal.at, w.post, w.how.stop, w.how.pace, w.follows, w.party, w.distance, w.held, w.progress, w.last, w.idle, w.free, w.tries, w.returning, w.was, w.crouched);
-    // A link that it is on.
+    // A link that it is on, or a jump.
     std::uint32_t link = 0, on = 0;
     glm::vec3 from(0), to(0);
+    bool jumps = false;
+    float top = 0;
     if (n.writing() && w.doing == Doing::crossing)
-        link = w.path.corners[w.next].link.number, from = w.path.corners[w.next].local, to = w.path.corners[w.next + 1].local, on = w.path.corners[w.next + 1].on.number;
-    n(link, w.back, w.crossed, from, to, on);
+        jumps = w.path.corners[w.next].jumps, top = w.path.corners[w.next].top, link = w.path.corners[w.next].link.number, from = w.path.corners[w.next].local, to = w.path.corners[w.next + 1].local, on = w.path.corners[w.next + 1].on.number;
+    n(link, w.back, w.crossed, from, to, on, jumps, top);
     if (n.writing())
         return;
     if (w.doing == Doing::crossing)
-        w.path.corners = {{from, {link, m.id}, {w.on, w.on ? m.id : 0}, from}, {to, {}, {on, on ? m.id : 0}, to}};
+        w.path.corners = {{from, {link, link ? m.id : 0}, {w.on, w.on ? m.id : 0}, from, jumps, top}, {to, {}, {on, on ? m.id : 0}, to}};
     w.space = m.indexOf(w.on), w.goal.space = w.goalOn == nobody ? 0 : m.indexOf(w.goalOn);
     if (w.space == nobody || w.goal.space == nobody || m.indexOf(on) == nobody)
         w.doing = Doing(255); // A platform that is not there.
@@ -287,7 +290,7 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
         note(n, w, c.world());
         const auto& s = w.set;
         if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::notLoaded || !number(w.at) || !number(w.goal.at) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
-            s.who.body >= c.world().recipes.size() || !(s.radius > 0) || s.radius > c.world().body(s.who.body).radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(s.creep > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !number(w.path.corners[0].at)))
+            s.who.body >= c.world().recipes.size() || !(s.radius > 0) || s.radius > c.world().body(s.who.body).radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(s.creep > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !(number(w.path.corners[0].at) && number(w.path.corners[1].at) && w.path.corners[0].top >= 0 && w.path.corners[0].top < 1e4f)))
             return false;
         last = w.number;
     }
@@ -302,8 +305,10 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
         c.where[w.number] = i;
         if (w.doing == Doing::crossing) {
             w.after.assign(2, 0), w.aim = c.cornerOf(w.path, 1); // The rest of its way it finds at the other end.
-            auto& use = c.uses[w.path.corners[0].link.number];
-            ++use.count, use.back = w.back;
+            if (const auto link = w.path.corners[0].link) {
+                auto& use = c.uses[link.number];
+                ++use.count, use.back = w.back;
+            }
         } else {
             c.settle(w);
             if (w.doing == Doing::going || w.doing == Doing::waiting) {

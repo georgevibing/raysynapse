@@ -40,7 +40,7 @@ void prices(Address from, unsigned count) { std::ranges::copy(view<float>(from, 
 Address shown(const Path& path) {
     row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size(), path.rest).add(path.missing);
     for (const auto& corner : path.corners)
-        row.add(corner.at).add(corner.link.number, corner.on.number).add(corner.local);
+        row.add(corner.at).add(corner.link.number, corner.on.number).add(corner.local).add(corner.jumps, corner.top);
     for (const auto polygon : path.polygons)
         row.add(polygon);
     return row.at();
@@ -135,11 +135,17 @@ class Ways {
         const auto path = map.take(Ticket{ticket, own()});
         return path ? shown(*path) : 0;
     }
-    bool fresh(Address polygons, unsigned count, Address links, unsigned crossed, double version) const {
+    bool fresh(Address polygons, unsigned count, Address links, unsigned crossed, Address jumps, unsigned jumped, double version) const {
         const auto all = view<std::uint32_t>(polygons, count);
         Path path{.is = Is::complete, .corners = {}, .polygons = {all.begin(), all.end()}, .version = std::uint64_t(version)};
         for (const auto link : view<std::uint32_t>(links, crossed))
             path.corners.push_back({.at = {}, .link = {link, own()}, .on = {}, .local = {}});
+        const auto over = view<float>(jumps, jumped * 7); // Both ends of each, and its platform.
+        for (std::size_t i = 0; i < over.size(); i += 7) {
+            const Platform on{std::uint32_t(over[i + 6]), over[i + 6] > 0 ? own() : 0};
+            path.corners.push_back({.at = {}, .link = {}, .on = on, .local = {over[i], over[i + 1], over[i + 2]}, .jumps = true});
+            path.corners.push_back({.at = {}, .link = {}, .on = on, .local = {over[i + 3], over[i + 4], over[i + 5]}});
+        }
         return map.fresh(path, given<Who>());
     }
     bool reaches(float x, float y, float z, float a, float b, float c) const { return map.reaches({x, y, z}, {a, b, c}, given<Who>(), given<Reach>()); }
@@ -211,7 +217,7 @@ class People {
         const auto all = crowd.crossings();
         row.start().add(all.size());
         for (const auto& c : all)
-            row.add(c.member.number, c.link.number, c.kind, c.seconds).add(c.from).add(c.to);
+            row.add(c.member.number, c.link.number, c.kind, c.seconds).add(c.from).add(c.to).add(c.jumps, c.top);
         return row.at();
     }
     val save() const { return array(crowd.save()); }

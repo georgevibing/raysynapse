@@ -35,6 +35,8 @@ void measure(Settings& s, const Body& b, float& cell) {
         refuse("The radius, height and step of a Body must be more than 0");
     if (!(b.crouched >= 0) || b.crouched > b.height)
         refuse("Body::crouched is " + number(double(b.crouched)) + " m. It can be from 0 to the height of " + number(double(b.height)) + " m");
+    if (!(b.jumpAcross >= 0 && b.jumpDown >= 0 && b.jumpUp >= 0) || std::max({b.jumpAcross, b.jumpDown, b.jumpUp}) > 100)
+        refuse("Body::jumpAcross, jumpDown and jumpUp are metres, from 0 to 100");
     if (!(b.slope >= 0) || b.slope > 1.48f)
         refuse("Body::slope is " + number(double(b.slope)) + ". It is in radians, from 0 to 1.48, which is 85 degrees");
     float own = b.radius / 3;
@@ -70,6 +72,14 @@ Recipe recipeOf(const Settings& s, const Body& b) {
         refuse("Ground of " + number(double(b.slope) * 180 / std::numbers::pi) + " degrees rises " + number(across) + " m from one cell to the next but one, more than the step of " + number(double(b.step)) + " m, so it would have holes. Use a smaller Settings::cell, a higher step or a lower slope");
     r.steep = float(cosine(double(b.slope)));
     r.edge = r.radius + 3;
+    if (std::max({b.jumpAcross, b.jumpDown, b.jumpUp}) > 0) {
+        r.across = int(double(b.jumpAcross) / double(s.cell) + 1e-3), r.down = int(double(b.jumpDown) / double(s.rise) + 1e-3), r.up = int(double(b.jumpUp) / double(s.rise) + 1e-3);
+        // From a ledge it gets up to a metre away. The outline may be a cell from the ground at both ends.
+        r.farthest = 2 * r.radius + std::max(r.across, int(std::min(1., double(b.jumpDown) / 2) / double(s.cell))) + 3;
+        r.edge += r.farthest;
+        if (r.edge > 200)
+            refuse("A jump of " + number(double(b.jumpAcross)) + " m goes over " + std::to_string(r.across) + " cells, and about 180 is the most. Use a larger Settings::cell, or a Link for it");
+    }
     r.outlineHeight = float(std::max(1, r.step / 2));
     r.smallest = int(double(s.smallest) / (double(s.cell) * double(s.cell)) + .5);
     return r;
@@ -157,26 +167,44 @@ void World::problem(std::string text) {
         problems.push_back(std::move(text));
 }
 
-void World::touch(glm::vec2 low, glm::vec2 high, std::uint32_t space_, const std::function<void(const Key&, Source&)>& change) {
+void World::touch(glm::vec2 low, glm::vec2 high, std::uint32_t space_, const std::function<void(const Key&, Source&, bool)>& change) {
     for (std::uint32_t one = 0; one < recipes.size(); ++one) {
-        const double more = (recipes[one].edge + 1) * double(recipe.cell);
+        const double more = (recipes[one].edge + 1) * double(recipe.cell), close = more - recipes[one].farthest * double(recipe.cell);
+        const auto off = [&](int tile, float from, float to) { return tile < tileAt(double(from) - close) || tile > tileAt(double(to) + close); };
         for (int z = tileAt(double(low.y) - more); z <= tileAt(double(high.y) + more); ++z)
             for (int x = tileAt(double(low.x) - more); x <= tileAt(double(high.x) + more); ++x)
                 if (const auto key = keyOf(x, z, space_, one); true)
-                    change(key, sources[key]);
+                    change(key, sources[key], off(x, low.x, high.x) || off(z, low.y, high.y));
     }
 }
 
-void World::start() {
-    if (dirty.empty())
+void World::start(bool all) {
+    if (!dirty.empty()) {
+        detail::sort(dirty);
+        start(dirty, 0);
+        dirty.clear();
+    }
+    if (later.empty() || !(all || batches.empty() || step >= since + 120))
         return;
-    detail::sort(dirty);
+    detail::sort(later);
+    later.erase(std::unique(later.begin(), later.end()), later.end());
+    std::erase_if(later, [&](const Key& key) { // Built with its ground meanwhile.
+        const auto at = sources.find(key);
+        return at == sources.end() || at->second.waiting != Source::jumps;
+    });
+    if (later.empty() && batches.empty())
+        lapped = ++lap, opensLater = 0;
+    else
+        start(later, ++lap);
+    later.clear();
+}
+void World::start(const std::vector<Key>& keys, std::uint64_t lap_) {
     Batch batch;
-    batch.number = ++batchNumber;
+    batch.number = ++batchNumber, batch.lap = lap_;
     double cost = 0;
-    for (const auto& key : dirty) {
+    for (const auto& key : keys) {
         auto& source = sources[key];
-        source.waiting = false;
+        source.waiting = Source::nothing;
         std::vector<Triangle> triangles;
         triangles.reserve(source.triangles.size());
         for (const auto& [ground, index] : source.triangles)
@@ -205,7 +233,6 @@ void World::start() {
                 job->done = true;
             });
     }
-    dirty.clear();
     // The same step on every computer, whatever its speed.
     batch.due = std::max(step, batches.empty() ? 0 : batches.back().due) + std::uint64_t(std::ceil(cost));
     batches.push_back(std::move(batch));
@@ -236,11 +263,14 @@ void World::advance(bool all) {
                 problem("The ground of tile " + std::to_string(inside(job->x)) + ", " + std::to_string(inside(job->z)) + " around " + number((inside(job->x) + .5) * tileSize()) + ", " + number((inside(job->z) + .5) * tileSize()) + " could not be built: " + job->builder->why());
         }
         const auto number = batches.front().number;
+        lapped = std::max(lapped, batches.front().lap);
         batches.pop_front();
         publish(made);
         reached = number;
         if (opens && number >= opens)
             opens = 0, ++opened;
+        if (opensLater && lapped >= opensLater)
+            opensLater = 0, ++opened;
     }
 }
 
@@ -259,6 +289,8 @@ void World::publish(std::span<const Laid> tiles) {
                     reopen(slot << 12 | i, again);
     }
     detail::sort(placed);
+    for (const auto slot : jumpers(tiles))
+        unleap(slot, again, tied);
     for (const auto& tile : tiles)
         place(tile);
     for (const auto& tile : tiles)
@@ -279,6 +311,8 @@ void World::publish(std::span<const Laid> tiles) {
         ring(slot);
     for (const auto slot : turns)
         turn(slot);
+    for (const auto slot : jumpers(tiles))
+        leap(slot, again, tied);
     anchor(placed, again, tied);
     std::vector<std::uint32_t> seeds;
     for (const auto slot : rings) {
@@ -340,7 +374,7 @@ void World::place(const Laid& laid) {
     slot.originX = tile->x * tileSize(), slot.originZ = tile->z * tileSize(), slot.base = tile->base * double(recipe.rise);
     for (std::size_t i = 0; i < tile->polygons.size(); ++i) {
         const auto& from = tile->polygons[i];
-        pieces[slot.firstPiece + from.piece].kind = from.area, pieces[slot.firstPiece + from.piece].door = from.door;
+        pieces[slot.firstPiece + from.piece].kind = from.area, pieces[slot.firstPiece + from.piece].door = from.door, pieces[slot.firstPiece + from.piece].slot = index;
         slot.kinds |= std::uint64_t(1) << from.area;
         for (int k = 0; k < from.count; ++k) {
             const auto across = from.beside[std::size_t(k)];
@@ -446,6 +480,9 @@ void World::ring(std::uint32_t index) {
             slot.sides[k].length = length(slot.sides[k + 1 < slot.sides.size() ? k + 1 : poly.first].at - slot.sides[k].at), poly.low = glm::min(poly.low, slot.sides[k].at), poly.high = glm::max(poly.high, slot.sides[k].at);
     }
     leave(old);
+    for (const auto* all : {&slot.outs, &slot.ins})
+        for (const auto& [polygon, leap_] : *all)
+            slot.polys[polygon].leaps = true;
     const auto count = std::uint32_t(slot.sides.size());
     if (sideRanges.size(count) != sideRanges.size(std::uint32_t(old.size())))
         sideRanges.give(slot.firstSide, std::uint32_t(old.size())), slot.firstSide = sideRanges.take(count);
@@ -615,17 +652,22 @@ std::pair<glm::vec2, glm::vec2> around(const Mark& mark) {
 }
 constexpr std::size_t streamed = 3; // Tiles in one update, and more when many wait.
 constexpr std::uint32_t passing = 0x80000000; // Numbers from here on belong to obstacles that are not saved.
-void soil(World& w, const Key& key, Source& source) {
-    if (!source.waiting)
-        source.waiting = true, w.dirty.push_back(key);
+void soil(World& w, const Key& key, Source& source, bool far = false) {
+    if (far && source.waiting == Source::nothing) {
+        if (w.later.empty())
+            w.since = w.step;
+        source.waiting = Source::jumps, w.later.push_back(key);
+    } else if (!far && source.waiting != Source::ground)
+        source.waiting = Source::ground, w.dirty.push_back(key);
 }
 std::uint32_t put(World& w, Mark mark, char what, std::uint32_t number, std::uint32_t keys, std::uint32_t space) {
     const auto [low, high] = around(mark);
-    w.touch(low, high, space, [&](const Key& key, Source& source) { // By number, so that the same one lies on top after a load.
-        source.marks.insert(std::ranges::upper_bound(source.marks, number), number), soil(w, key, source);
+    bool jumps = false;
+    w.touch(low, high, space, [&](const Key& key, Source& source, bool far) { // By number, so that the same one lies on top after a load.
+        source.marks.insert(std::ranges::upper_bound(source.marks, number), number), soil(w, key, source, far), jumps |= far;
     });
     auto& data = w.marks[number];
-    data.mark = std::move(mark), data.number = number, data.space = space, data.what = what, data.keys = keys, data.batch = w.batchNumber + 1;
+    data.mark = std::move(mark), data.number = number, data.space = space, data.what = what, data.keys = keys, data.batch = w.batchNumber + 1, data.lap = jumps ? w.lap + 1 : 0;
     return number;
 }
 void lift(World& w, std::uint32_t number, std::uint32_t map, char what) {
@@ -639,8 +681,8 @@ void lift(World& w, std::uint32_t number, std::uint32_t map, char what) {
     w.marks.erase(at);
     if (what == 'd' && !std::exchange(w.locks[number], {}).open) // Its ground is there already.
         ++w.changes, ++w.opened;
-    w.opens = w.batchNumber + 1;
-    w.touch(low, high, space, [&](const Key& key, Source& source) { std::erase(source.marks, number), soil(w, key, source); });
+    w.opens = w.batchNumber + 1, w.opensLater = w.lap + 1;
+    w.touch(low, high, space, [&](const Key& key, Source& source, bool far) { std::erase(source.marks, number), soil(w, key, source, far); });
 }
 } // namespace
 
@@ -681,11 +723,11 @@ Ground Map::add(const Triangles& triangles, const Pose& pose, float scale, Platf
     std::uint32_t index = 0;
     for (const auto& t : data.triangles) {
         const auto [a, b, c] = t.points;
-        w.touch(flat(glm::min(a, glm::min(b, c))), flat(glm::max(a, glm::max(b, c))), space, [&](const Key& key, Source& source) { source.triangles.emplace_back(number, index), soil(w, key, source); });
+        w.touch(flat(glm::min(a, glm::min(b, c))), flat(glm::max(a, glm::max(b, c))), space, [&](const Key& key, Source& source, bool far) { source.triangles.emplace_back(number, index), soil(w, key, source, far); });
         ++index;
     }
     w.grounds.emplace(number, std::move(data));
-    w.opens = w.batchNumber + 1;
+    w.opens = w.batchNumber + 1, w.opensLater = w.lap + 1;
     return {number, w.id};
 }
 void Map::remove(Ground ground) {
@@ -701,7 +743,7 @@ void Map::remove(Ground ground) {
 }
 void Map::update() {
     ++world->step;
-    world->start();
+    world->start(false);
     world->advance(false);
     if (!world->running || ++world->paused > 10)
         world->paused = 0, world->stream(streamed + world->coming.size() / 64);
@@ -709,7 +751,7 @@ void Map::update() {
 }
 void Map::finish() {
     world->stream(~std::size_t(0));
-    world->start();
+    world->start(true);
     world->advance(true);
 }
 
@@ -850,7 +892,7 @@ void Map::remove(Platform platform) {
             keys.push_back(key), tiles.push_back({std::move(none), index, bodyOf(key.first)});
         }
     for (const auto& key : keys)
-        w.sources.erase(key), std::erase(w.dirty, key);
+        w.sources.erase(key), std::erase(w.dirty, key), std::erase(w.later, key);
     std::erase_if(w.grounds, [&](const auto& one) { return one.second.space == index; });
     w.bring(tiles);
     w.spaces[index] = {}, ++w.lost;
@@ -889,15 +931,15 @@ const Settings& Map::settings() const { return world->settings; }
 std::uint32_t Map::id() const { return world->id; }
 Stats Map::stats() const {
     Stats out;
-    out.step = world->step, out.searched = world->searched, out.waiting = unsigned(world->dirty.size() + world->coming.size());
+    out.step = world->step, out.searched = world->searched, out.waiting = unsigned(world->dirty.size() + world->later.size() + world->coming.size());
     for (const auto& batch : world->batches)
         out.waiting += unsigned(batch.jobs.size());
     const std::scoped_lock hold(world->scratchLock);
     if (world->countedAt == world->changes)
-        return out.tiles = world->counted.tiles, out.polygons = world->counted.polygons, out.bytes = world->counted.bytes, out.islands = world->counted.islands, out;
+        return out.tiles = world->counted.tiles, out.polygons = world->counted.polygons, out.jumps = world->counted.jumps, out.bytes = world->counted.bytes, out.islands = world->counted.islands, out;
     for (const auto& slot : world->slots)
         if (slot.tile)
-            ++out.tiles, out.polygons += unsigned(slot.polys.size()), out.bytes += slot.sides.capacity() * sizeof(Side) + slot.polys.capacity() * sizeof(Poly) + slot.tile->points.capacity() * sizeof(Point) + slot.tile->polygons.capacity() * sizeof(Polygon) + slot.tile->extras.capacity() * sizeof(glm::vec3) + slot.tile->triangles.capacity() * 4;
+            ++out.tiles, out.polygons += unsigned(slot.polys.size()), out.jumps += unsigned(slot.made.size()), out.bytes += slot.made.size() * (sizeof(Leap) + 36) + slot.tile->jumps.capacity() * sizeof(Jump) + slot.sides.capacity() * sizeof(Side) + slot.polys.capacity() * sizeof(Poly) + slot.tile->points.capacity() * sizeof(Point) + slot.tile->polygons.capacity() * sizeof(Polygon) + slot.tile->extras.capacity() * sizeof(glm::vec3) + slot.tile->triangles.capacity() * 4;
     std::vector<std::uint32_t> all;
     for (const auto& piece : world->pieces)
         if (piece.island)
@@ -1058,7 +1100,7 @@ std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::by
         if (rest < sizeof head)
             return fail("It is cut off or empty.");
         std::memcpy(&head, bytes.data() + at, sizeof head);
-        if (std::memcmp(head.magic, magic, 4) || head.version != 2)
+        if (std::memcmp(head.magic, magic, 4) || head.version != 3)
             return fail(std::memcmp(head.magic, magic, 4) ? "It is no baked ground." : "It was baked by another version. Bake it again.");
         std::vector<std::uint32_t> bodies; // That it is for. Two can be the same in cells.
         for (std::uint32_t body = 0; body < w.recipes.size(); ++body)
@@ -1114,7 +1156,7 @@ std::vector<std::byte> Map::bake(const Area& area, Platform on) const {
         if (std::ranges::find(w.recipes, w.recipes[body]) != w.recipes.begin() + body)
             continue; // The same in cells as one before it.
         const auto start = out.size();
-        FileHead head{{'R', 'S', 'N', 'V'}, 2, 0, w.recipes[body]};
+        FileHead head{{'R', 'S', 'N', 'V'}, 3, 0, w.recipes[body]};
         out.resize(start + sizeof head);
         for (const auto& [key, source] : w.sources) {
             if (spaceOf(key.second) != space || bodyOf(key.first) != body || !within(w, area, key))

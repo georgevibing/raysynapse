@@ -5038,6 +5038,9 @@ export interface Corner {
     readonly at: Vector3Tuple;
     /** From here to the next corner it goes over this link. */
     readonly link: Link | null;
+    /** From here to the next corner it jumps. The curve is `top` metres above the higher end. */
+    readonly jumps: boolean;
+    readonly top: number;
     /** The platform that it is on, and its place there, which stays the same while that moves. {@link NavigationMap.now} says where it is now. */
     readonly on: Platform | null;
     readonly local: Vector3Tuple;
@@ -5052,9 +5055,9 @@ export interface Path {
     readonly is: Is;
     /** From the start to the end. */
     readonly corners: readonly Corner[];
-    /** Metres on the ground, without links. */
+    /** Metres on the ground, without links and jumps. */
     readonly length: number;
-    /** At `speed` of the walker, with links. */
+    /** At `speed` of the walker, with links and jumps. */
     readonly seconds: number;
     /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
     readonly missing: Vector3Tuple | null;
@@ -5112,14 +5115,19 @@ export interface LinkOptions extends Input<LinkSettings> {
     readonly fromOn?: Platform | null;
     readonly toOn?: Platform | null;
 }
-/** An agent has begun to cross a link in this update. */
+/** An agent has begun to cross a link or to jump in this update. */
 export interface Crossing {
     readonly agent: Agent;
-    readonly link: Link;
+    /** Null for a jump that the map has found. */
+    readonly link: Link | null;
     readonly kind: number;
     readonly from: Vector3Tuple;
     readonly to: Vector3Tuple;
     readonly seconds: number;
+    /** The highest point of a jump, in metres above its higher end. */
+    readonly top: number;
+    /** Its place from 0 at the start to 1: on the curve of a jump, or on the line of a link. */
+    along(t: number): Vector3Tuple;
 }
 /**
  * Make an empty map. Add ground to it, call `finish()` while your level loads and then `update()` in every step of the
@@ -5234,7 +5242,7 @@ export declare class Agent {
      * - `standing`: it has no goal
      * - `going`
      * - `waiting`: for room on a link
-     * - `crossing`: on a link
+     * - `crossing`: on a link, or in the air
      * - `arrived`: when it is pushed away afterwards it walks back by itself, and has still arrived
      * - `stopped`: it cannot get any nearer, and `why` says why
      */
@@ -5288,7 +5296,7 @@ export declare class Crowd {
         readonly distance?: number;
         readonly channel?: string;
     }): void;
-    /** Who has begun to cross a link in the last update. */
+    /** Who has begun to cross a link or to jump in the last update. */
     get crossings(): readonly Crossing[];
     /** How many stand in front of a link, on both sides. Then a lift can come. */
     waiting(link: Link): number;
@@ -5327,6 +5335,21 @@ export interface Body {
      * @defaultValue 0
      */
     crouched: number;
+    /**
+     * How far it jumps, in metres.
+     * @defaultValue 0
+     */
+    jumpAcross: number;
+    /**
+     * From a ledge.
+     * @defaultValue 0
+     */
+    jumpDown: number;
+    /**
+     * Onto something, or over it.
+     * @defaultValue 0
+     */
+    jumpUp: number;
 }
 export interface Settings {
     get body(): Body;
@@ -5376,6 +5399,11 @@ export interface Who {
      * @defaultValue 2
      */
     crouching: number;
+    /**
+     * The price of a jump, times the seconds that it takes. `never` does not jump.
+     * @defaultValue 2
+     */
+    jumping: number;
     /**
      * One bit for each key. Doors that are closed open for these.
      * @defaultValue 0
@@ -5463,10 +5491,15 @@ export interface Stats {
      */
     readonly polygons: number;
     /**
-     * Parts of the ground with no ground between them.
+     * Parts of the ground with no way between them.
      * @defaultValue 0
      */
     readonly islands: number;
+    /**
+     * Stretches of an edge from which somebody can jump, of all bodies.
+     * @defaultValue 0
+     */
+    readonly jumps: number;
     /**
      * Tiles that are not built or streamed yet.
      * @defaultValue 0
@@ -5528,7 +5561,8 @@ export interface AgentSettings {
      */
     driven: boolean;
     /**
-     * The crowd carries it over links in a straight line. Without it call finish().
+     * The crowd carries it over links in a straight line, and through jumps on their curve. Without it
+     * call finish().
      * @defaultValue true
      */
     crosses: boolean;

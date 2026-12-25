@@ -28,6 +28,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float step = .4f` — How high it climbs without a jump.
 - `float slope = .87f` — Radians. Ground that is steeper is no ground.
 - `float crouched = 0` — Its height when it crouches, for ways under low ceilings. 0 never crouches.
+- `float jumpAcross = 0` — How far it jumps, in metres.
+- `float jumpDown = 0` — From a ledge.
+- `float jumpUp = 0` — Onto something, or over it.
 
 ### `engine::navigation::Area` — A part of the world from above, in x and z. Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
 - `glm::vec2 low{-never}`
@@ -67,6 +70,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `std::uint8_t body = 0` — 0 is Settings::body, and 1 the first of Settings::others.
 - `std::array<float, kinds> price = [] { std::array<float, kinds> all; all.fill(1); return all; }()` — Of a metre on each kind of ground.
 - `float crouching = 2` — The price of a metre where it has to crouch, times that of the ground.
+- `float jumping = 2` — The price of a jump, times the seconds that it takes. `never` does not jump.
 - `std::uint32_t keys = 0` — One bit for each key. Doors that are closed open for these.
 - `std::uint32_t links = ~0u` — One bit for each kind of link that it can use. All of them, if you do not say.
 - `float speed = 3.5f` — Metres in a second, to weigh the seconds of a link against a walk around.
@@ -88,6 +92,9 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `Link link{}` — Goes from here to the next corner over this link.
 - `Platform on{}` — The platform that it is on.
 - `glm::vec3 local{0}` — Its place on that, which stays the same while it moves. See Map::now().
+- `bool jumps = false` — Goes from here to the next corner with a jump, whose curve is `top` metres above the higher end.
+- `float top = 0`
+- `bool leaves() const` — The ground, until the next corner.
 
 ### `engine::navigation::Path`
 - `Is is = Is::none`
@@ -121,7 +128,8 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 ### `engine::navigation::Stats`
 - `unsigned tiles = 0` — Squares with ground, of all bodies.
 - `unsigned polygons = 0` — Of all tiles.
-- `unsigned islands = 0` — Parts of the ground with no ground between them.
+- `unsigned islands = 0` — Parts of the ground with no way between them.
+- `unsigned jumps = 0` — Stretches of an edge from which somebody can jump, of all bodies.
 - `unsigned waiting = 0` — Tiles that are not built or streamed yet.
 - `unsigned searched = 0` — Polygons that the last update() went through for paths.
 - `std::uint64_t step = 0` — How often update() ran.
@@ -210,7 +218,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float weight = 1` — Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
 - `Who who{}` — Who::speed is set to `speed`.
 - `bool driven = false` — The game moves it, for example with a physics character: use `wanted` and call moved().
-- `bool crosses = true` — The crowd carries it over links in a straight line. Without it call finish().
+- `bool crosses = true` — The crowd carries it over links in a straight line, and through jumps on their curve. Without it call finish().
 - `std::uint64_t tag = 0` — Your number for it. The crowd only hands it back.
 
 ### `engine::navigation::Agent`
@@ -232,14 +240,17 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float pace = 1` — Of the speed: .4 to stroll.
 - `Platform on{}` — The goal is in its space, and moves with it. So does a goal in the world that is on a platform.
 
-### `engine::navigation::Crossing` — Somebody has begun to cross a link in this update.
+### `engine::navigation::Crossing`
 - `Member member`
 - `std::uint64_t tag = 0`
-- `Link link`
+- `Link link` — Somebody has begun to cross a link in this update.
 - `std::uint8_t kind = 0`
 - `glm::vec3 from{0}`
 - `glm::vec3 to{0}`
 - `float seconds = 0`
+- `bool jumps = false` — A jump that the map has found, without a link. Its curve is that of something thrown, with its
+- `float top = 0` — highest point so many metres above the higher end.
+- `glm::vec3 along(float t) const` — Its place from 0 at the start to 1: on the curve, or on the line of a link.
 
 ### `engine::navigation::CrowdSettings`
 - `unsigned most = 4096` — How many members it takes.

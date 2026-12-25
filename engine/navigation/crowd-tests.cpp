@@ -239,6 +239,116 @@ void ladders() {
         map.update(), crowd.update(tick);
     CHECK(crowd.state(slow).at.y > 3.9f && crowd.state(slow).doing != Doing::crossing);
 }
+void jumping() { // Down from a ledge, over a gap and onto a crate: beside each other, on their curve, and never into anybody who stands there.
+    Scene s;
+    s.floor(-10, -10, 40, 40);
+    test::box(s.level, {}, {0, 0, 0}, {8, 3, 8}), test::box(s.level, {}, {9.5f, 0, 0}, {16, 3, 8}), test::box(s.level, {}, {4, 0, 14}, {7, 1, 17});
+    const Settings settings{.body = {.jumpAcross = 2, .jumpDown = 4, .jumpUp = 1.2f}, .threads = 0};
+    const auto run = [&](Map& map, Crowd& crowd, float most, const char* name) { // Until all are there. Gives the number of jumps.
+        int jumps = 0, step = 0;
+        float touch = 0, last = 0;
+        std::vector<Crossing> flying;
+        for (; float(step) * tick < most; ++step) {
+            map.update(), crowd.update(tick);
+            for (const auto& one : crowd.crossings()) {
+                CHECK(one.jumps && !one.link && one.seconds > .1f && one.seconds < 1.6f);
+                CHECK(flat(one.along(0) - one.from) < 1e-4f && flat(one.along(1) - one.to) < 1e-4f && std::abs(one.along(1).y - one.to.y) < 1e-3f && one.along(.3f).y > std::min(one.from.y, one.to.y));
+                flying.push_back(one), ++jumps, last = float(step) * tick;
+            }
+            bool there = true;
+            const auto agents = crowd.agents();
+            for (std::size_t i = 0; i < agents.size(); ++i) {
+                const auto& a = agents[i];
+                there = there && (a.doing == Doing::arrived || a.doing == Doing::standing);
+                CHECK(a.doing != Doing::stopped);
+                if (a.doing != Doing::crossing)
+                    CHECK(map.nearest(a.at, {.side = .05f, .up = .1f, .down = .1f}));
+                for (std::size_t j = i + 1; j < agents.size(); ++j)
+                    if (std::abs(agents[j].at.y - a.at.y) < 1.7f)
+                        touch = std::max(touch, .6f - flat(agents[j].at - a.at));
+            }
+            if (there)
+                break;
+        }
+        std::printf("  %s: %zu there after %.1f s, the last jump after %.1f s, at most %.2f m into each other\n", name, crowd.agents().size(), double(float(step) * tick), double(last), double(touch));
+        CHECK(float(step) * tick < most && touch < .2f);
+        return jumps;
+    };
+    const auto many = [&](Crowd& crowd, glm::vec3 from, glm::vec3 to, int count) {
+        for (int i = 0; i < count; ++i)
+            crowd.go(crowd.add({.at = from + glm::vec3(float(i % 8) * .8f - 2.8f, 0, float(i / 8) * .8f - 1.6f)}), to + glm::vec3(float(i % 8) * .7f - 2.4f, 0, float(i / 8) * .7f - 1.4f));
+    };
+    Map map(settings);
+    s.load(map);
+    {
+        Crowd crowd(map);
+        many(crowd, {4, 3, 4}, {4, 0, 25}, 40);
+        CHECK(run(map, crowd, 30, "down") == 40);
+    }
+    {
+        Crowd crowd(map);
+        many(crowd, {4, 3, 4}, {12.8f, 3, 4}, 40);
+        CHECK(run(map, crowd, 30, "across") == 40);
+    }
+    {
+        Crowd crowd(map);
+        for (int i = 0; i < 4; ++i)
+            crowd.go(crowd.add({.at = {4 + float(i), 0, 10}}), {4.9f + float(i % 2) * 1.1f, 1, 14.9f + float(i / 2) * 1.1f});
+        CHECK(run(map, crowd, 20, "onto a crate") == 4);
+    }
+    // One takes off from the place, stays on the curve and lands on the ground. Copies of it in the air go on alike.
+    Crowd crowd(map);
+    const auto hero = crowd.add({.at = {4, 3, 4}});
+    crowd.go(hero, {4, 0, 25});
+    Crossing jump;
+    for (int i = 0; i < 300 && !jump.jumps; ++i) {
+        map.update(), crowd.update(tick);
+        for (const auto& one : crowd.crossings())
+            jump = one;
+    }
+    CHECK(jump.jumps && flat(crowd.state(hero).at - jump.from) < .1f);
+    float seconds = 0;
+    Map other(settings);
+    s.load(other);
+    Crowd copy(other);
+    for (; crowd.state(hero).doing == Doing::crossing; seconds += tick) {
+        CHECK(seconds < 2);
+        crowd.update(tick);
+        if (const auto now = crowd.state(hero); now.doing == Doing::crossing)
+            CHECK(flat(now.at - jump.along((seconds + tick) / jump.seconds)) < .05f && std::abs(now.at.y - jump.along((seconds + tick) / jump.seconds).y) < .05f);
+        if (seconds == 0) {
+            const auto bytes = crowd.save();
+            CHECK(copy.restore(bytes) && copy.save() == bytes);
+        } else {
+            copy.update(tick);
+            CHECK(copy.state({hero.number, copy.id()}).at == crowd.state(hero).at);
+        }
+    }
+    CHECK(std::abs(seconds - jump.seconds) < .05f + tick && std::abs(crowd.state(hero).at.y) < .05f);
+    for (int i = 0; i < 300; ++i)
+        map.update(), other.update(), crowd.update(tick), copy.update(tick);
+    CHECK(crowd.state(hero).doing == Doing::arrived && copy.state({hero.number, copy.id()}).doing == Doing::arrived);
+    // Somebody stands where all want to land, and something is put there just before.
+    Crowd full(map);
+    const auto stands = full.add({.at = {4, 0, 9.2f}, .weight = 100}), jumps = full.add({.at = {4, 3, 6}});
+    full.go(jumps, {4, 0, 25});
+    const auto block = map.block(box({8, 1.5f, 3}), {.at = {4, .75f, 9.8f}}); // Not in the ground yet.
+    for (int i = 0; i < 20; ++i) {
+        full.update(tick);
+        CHECK(full.crossings().empty());
+    }
+    map.remove(block), map.finish();
+    CHECK(run(map, full, 25, "beside one who stands") == 1 && flat(full.state(stands).at - glm::vec3(4, 0, 9.2f)) < 1);
+    // The game plays the jump itself. And one who may not jump stays.
+    Crowd own(map);
+    const auto plays = own.add({.at = {4, 3, 6}, .crosses = false}), afraid = own.add({.at = {2, 3, 2}, .who = {.jumping = never}});
+    own.go(plays, {4, 0, 25}), own.go(afraid, {4, 0, 25});
+    for (int i = 0; i < 90; ++i)
+        map.update(), own.update(tick);
+    CHECK(own.state(plays).doing == Doing::crossing && own.state(plays).at.y > 2.9f && own.state(afraid).at.y > 2.9f && own.state(afraid).why == Why::unreachable);
+    own.finish(plays), own.update(tick);
+    CHECK(std::abs(own.state(plays).at.y) < .05f && own.state(plays).doing == Doing::going);
+}
 void orders() { // What a game can ask for at a bad moment: on a link, beside one, or right after the ground has changed.
     Scene s;
     s.floor(0, 0, 10, 10), s.floor(13, 0, 40, 10);
@@ -958,7 +1068,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"jumping", jumping}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}, {"between", between}, {"sizes", sizes}, {"ducking", ducking}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

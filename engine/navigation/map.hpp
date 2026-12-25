@@ -38,7 +38,8 @@ struct Poly {
     std::uint32_t blind = 0; // The number of a dead end, or 0 if ways can lead through here.
     std::uint16_t count = 0, door = 0; // The number of a door, or 0.
     std::uint8_t kind = 0;
-    bool links = false; // One begins here.
+    bool links = false; // One begins or ends here.
+    bool leaps = false; // The same for jumps.
     std::uint32_t piece = 0; // In World::pieces.
     float bottom = 0, top = 0;
     glm::vec2 low{0}, high{0};
@@ -60,6 +61,13 @@ struct Slot {
         std::uint16_t polygon = 0;
     };
     std::array<std::vector<Border>, 4> borders;
+    std::vector<std::uint32_t> made; // In World::leaps: the jumps that its tile has found.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> outs, ins; // A polygon of this tile, and a jump that begins or ends there. Sorted.
+};
+struct Leap { // A stretch from which one jumps, and the line where one lands, both in one polygon.
+    std::uint32_t from = nobody, to = nobody;
+    std::array<glm::vec3, 2> start{}, end{};
+    float top = 0, seconds = 0; // Of the curve above the higher end, and for one in the middle.
 };
 struct Piece { // Ground that hangs together inside a tile, of one kind and one door.
     std::uint8_t kind = 0;
@@ -67,6 +75,7 @@ struct Piece { // Ground that hangs together inside a tile, of one kind and one 
     std::uint32_t island = 0;   // The same number: there is a way if every door is open and every kind is walked on. 0 is free.
     std::uint32_t together = 0; // The same number: there is a way for everybody.
     std::uint32_t first = 0, count = 0; // Its neighbours in World::beside.
+    std::uint32_t slot = 0;
 };
 // Every tile has its part of some long arrays. A change moves nobody else, and the holes are used again.
 std::string number(double value); // For messages.
@@ -97,7 +106,8 @@ struct MarkData {
     Mark mark;
     std::uint32_t number = 0, space = 0;
     char what = 0; // o, z or d.
-    std::uint64_t batch = 0; // The ground has it from this batch on.
+    std::uint64_t batch = 0; // The ground has it from this batch on, and
+    std::uint64_t lap = 0;   // all jumps from this lap on.
     std::uint32_t keys = 0; // Of a door.
 };
 struct Anchor { // Where a link is on the ground of one body.
@@ -125,7 +135,7 @@ struct Source { // What a tile is made of.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles; // A ground and its triangle.
     std::vector<std::uint32_t> marks;
     std::vector<std::byte> baked; // Its ground from a file.
-    bool waiting = false;
+    enum : std::uint8_t { nothing, jumps, ground } waiting = nothing; // What has changed there since it was built.
 };
 using Key = std::pair<int, int>; // z and x of a tile.
 // The world is space 0, and every platform is one more, with coordinates of its own. Their tiles lie in one table, far
@@ -176,6 +186,7 @@ struct Job {
 };
 struct Batch { // Changes of one step. Their tiles appear together, in a step that depends on their number and not on time.
     std::uint64_t number = 0, due = 0;
+    std::uint64_t lap = 0; // When it is one for jumps.
     std::vector<std::shared_ptr<Job>> jobs;
 };
 
@@ -224,6 +235,10 @@ struct Crowded { // Many ways to one place, looked for at once from there.
     unsigned again = 0;
 };
 
+struct Part { // Of a line, from 0 to 1, and the polygon under it.
+    float from = 0, to = 0;
+    std::uint32_t polygon = nobody;
+};
 struct Around { // Only ground near to a place, and only what can be reached from it.
     glm::vec2 at{0};
     float within = 0;
@@ -250,6 +265,8 @@ struct World {
     std::vector<End> ends, arrivals; // Sorted by polygon. `arrivals` has the polygon where the way over the link ends.
     std::map<Key, Source> sources; // Ordered, so that every platform goes through them the same way.
     std::vector<Key> dirty;
+    std::vector<Key> later; // Only their jumps can be others now. They come when no ground waits, or after two seconds.
+    std::uint64_t lap = 0, lapped = 0, since = 0; // Those that have begun, the last one that is done, and the step when `later` got something.
     std::deque<Batch> batches;
     std::vector<std::shared_ptr<const Overview>> overviews; // By body, or empty.
     std::set<Key> unloaded; // Tiles that had ground and are not loaded.
@@ -268,6 +285,8 @@ struct World {
     std::uint32_t labels = 0, blindNumbers = 0;
     std::vector<std::uint32_t> groupOf, nextOf; // Used in relabel().
     std::vector<std::uint32_t> loose; // Polygons that a link has left since the last change.
+    std::vector<Leap> leaps; // Every jump, and the holes that are free.
+    std::vector<std::uint32_t> freeLeaps;
     std::vector<std::string> problems;
     struct Vertex {
         std::uint64_t key = 0;
@@ -291,6 +310,7 @@ struct World {
     std::uint64_t changes = 0; // Grows with every change of the ground.
     std::uint64_t opened = 0;  // Grows when there may be a better way than before.
     std::uint64_t opens = 0;   // The batch that does it, or 0.
+    std::uint64_t opensLater = 0; // The lap that does it for jumps, or 0.
     unsigned searched = 0;
     std::uint32_t tickets = 0;
     std::deque<Request> requests, longer; // `longer`: those that need more than their share of a step, one after the other.
@@ -316,8 +336,9 @@ struct World {
     void problem(std::string text);
 
     // ---- Building: map.cpp ----
-    void touch(glm::vec2 low, glm::vec2 high, std::uint32_t space, const std::function<void(const Key&, Source&)>& change);
-    void start(); // A batch of everything that is dirty.
+    void touch(glm::vec2 low, glm::vec2 high, std::uint32_t space, const std::function<void(const Key&, Source&, bool)>& change); // `true` where it is too far away for the ground itself.
+    void start(bool all); // A batch of everything that is dirty.
+    void start(const std::vector<Key>& keys, std::uint64_t lap_);
     void advance(bool all);
     void publish(std::span<const Laid> tiles);
     void bring(std::span<const Laid> tiles); // From a file, or without polygons when they leave.
@@ -332,6 +353,10 @@ struct World {
 
     // ---- What hangs together: joined.cpp. Each looks only at what is near to a change ----
     void anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied); // Finds the ground of links.
+    void ground(glm::vec3 a, glm::vec3 b, std::uint32_t space, std::uint32_t body, std::vector<Part>& out) const; // Under a line.
+    std::vector<std::uint32_t> jumpers(std::span<const Laid> tiles) const; // The slots whose jumps can touch these tiles.
+    void unleap(std::uint32_t slot, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied); // Takes out its jumps.
+    void leap(std::uint32_t slot, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied);
     void relabel(std::span<const std::uint32_t> seeds, bool linked); // Which pieces are one island.
     void reopen(std::uint32_t polygon, std::vector<std::uint32_t>& again); // The whole dead end that it is in.
     void blinds(std::vector<std::uint32_t> open); // Finds dead ends.
@@ -396,6 +421,8 @@ struct World {
     bool search(Search& one, unsigned most) const { return spread<false>(one, nullptr, most); }
     template <bool many> bool spread(Search& one, Crowded* all, unsigned most) const;
     void trace(const Search& one, std::uint32_t last, const Found& to, bool back, Path& out) const;
+    void tighten(Path& out, std::size_t corner, const Leap& leap, const Who& who) const;
+    [[nodiscard]] const Leap* leapAt(const Place& from, const Place& to, std::uint32_t body) const;
     void begin(Search& one) const;
     bool gather();            // Takes requests with one goal out of the queue, if there are enough of them.
     void begin(Crowded& all); // From the start, also when the ground has changed.
