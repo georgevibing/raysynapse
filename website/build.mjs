@@ -44,7 +44,7 @@ writeFileSync(output+"/starter/index.html",readFileSync("out/starter-web/player/
   `<meta property="og:image" content="${site}media/share.jpg">
 </head>`));
 // These use the starter's page and script, with their own program and content.
-for (const game of ["district","sound-walk"]) {
+for (const game of ["district","sound-walk","physics-yard"]) {
   mkdirSync(output+"/"+game,{recursive:true});
   for (const file of ["host.js","support.js","game.js","game.wasm","game.data"])
     copyFileSync(`out/${game}-web/player/${file}`,`${output}/${game}/${file}`);
@@ -53,10 +53,11 @@ for (const game of ["district","sound-walk"]) {
 </head>`));
 }
 // These pages carry the licences of what is built into them, as a packaged game does.
-// District and Sound Walk copy their font from the starter.
+// District, Sound Walk and Physics Yard copy their font from the starter.
 for (const [game,title,project,build=game] of [["starter","the RaySynapse starter","examples/starter/template"],
                                     ["district","District","examples/starter/template"],
                                     ["sound-walk","Sound Walk","examples/starter/template"],
+                                    ["physics-yard","Physics Yard","examples/starter/template"],
                                     ["last-coal","The Last Coal","examples/last-coal","coal"],
                                     ["worlds","the RaySynapse worlds","examples/worlds"]]) {
   const unlisted = writeNotices(output+"/"+game,{project,title,web:true,build:"out/"+build+"-web"});

@@ -269,6 +269,24 @@ jobs:
           ls dist/windows/shaders/*.dxil > /dev/null
           dist/windows/ArchiveGame.exe --help
 
+      # The browser build of this example is made with the site. Drawing needs a graphics card.
+      - name: Build Physics Yard for Windows
+        if: matrix.player == 'windows'
+        shell: bash
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          node --input-type=module -e '
+            import { spawnSync } from "node:child_process";
+            import { activate, fetchSlang } from "./tools/toolchain.mjs";
+            await fetchSlang(process.env);
+            const env = await activate(process.env);
+            for (const step of [["-S", "examples/physics-yard", "-B", "out/physics-yard", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", "out/physics-yard"]])
+              if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
+          '
+          test -s out/physics-yard/player/content/dummy.rig
+          ls out/physics-yard/player/shaders/*.dxil > /dev/null
+          out/physics-yard/player/physics-yard.exe --help
+
       - name: Check the browser package
         if: matrix.player == 'web'
         shell: bash

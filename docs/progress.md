@@ -136,6 +136,24 @@ A save of 40 MB in Chromium took 125 ms from the call to the answer, and no `upd
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
 
+## Play in Physics Yard
+
+25 December 2026 · [Physics Yard](../examples/physics-yard/README.md) · Apple M5, Chromium 1280 × 720 and 1600 × 900. CI builds the Windows player. Nobody has played it on a Windows computer yet
+
+**Outcome.** One example uses every part of the physics module: a character, ragdolls, a car, water, things that break, joints, a driven lift, saves and the debug shapes.
+
+| Check | Result |
+|---|---|
+| Up the stairs, over the platform, into the pond, through the glass, under the roof, at High | Seen in motion at 60 frames a second, 45 seconds of film |
+| 900 scripted frames with a throw, a bomb, a rewind and a fall, at Low, Medium and High | No error. 2.1 to 3.0 ms of processor time a frame in the middle. After the first frame the slowest is the bomb with 7.8 ms |
+| The crash with the car, wound back for 3.6 seconds | Everything is whole and stands where it stood |
+| A car at 36 km/h over three people of 70 kg who lie on the road | Climbs by 1.09 m. With `roads` that leave them out, by less than 1 cm |
+| The roof of 47 pieces | Stands by itself. A bomb at one pillar takes 12 pieces down, and a second one at the next pillar all of them |
+
+**Changed on the way.** `VehicleSettings::roads` is new, because the car took off on the first dummy it ran over. A packaged game with the physics module now carries the licence of Jolt Physics. It was missing in the list that `./dev package` writes.
+
+**Left as it is.** The feet of the player are placed on the steps by the example, with the [limbs](animation-graph.md#ik) of the animation graph and a ray below each foot. It is no part of the module.
+
 ## Float, and move the world
 
 25 December 2026 · [Things that float](floating.md) and [Travel far](physics.md#travel-far), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-float)

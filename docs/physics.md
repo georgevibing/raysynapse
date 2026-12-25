@@ -180,7 +180,7 @@ Move your camera, lamps and still objects by the same, and draw that frame as a 
 - **Fast bodies stop at walls, but may skip a trigger.** Cast a ray along the way of a bullet.
 - **32 layers and 16,384 bodies** at once. Raise `Settings::bodies` for more.
 - **Large worlds.** Places are exact to a millimetre within 8 km of the origin. [Travel far](#travel-far) goes on from there.
-- **Not here:** cloth on the graphics card, fluids, networking and cutting models while the game runs.
+- **Not here:** cloth and other soft things, moving fluids, networking and cutting models while the game runs. [Water](floating.md) carries things and tells you about splashes, and drawing it is yours.
 - **Tested so far** on a Mac, in browsers and by Windows and Linux machines without a screen. The [test log](progress.md#add-physics) has the numbers.
 
 ## When it fails
@@ -194,4 +194,4 @@ Wrong settings throw where you give them and say what to change. Nothing throws 
 - **Everything moves in slow motion.** The computer cannot keep up, and `Settings::mostSteps` holds the game together. Look at `world.stats()`.
 - **A push does nothing.** The body is gone, or it does not fall. The call returned false.
 
-[Recipe](recipes/drop-and-hear.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)
+[Recipe](recipes/drop-and-hear.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)

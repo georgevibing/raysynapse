@@ -69,4 +69,4 @@ Under 0.01 ms a step for one character on uneven ground, and nothing on the grap
 - **It moves in jerks.** Draw at `where()`, not at `exact()`.
 - **Its own ray hits it.** Pass `hero.body()` as `Filter::ignore`.
 
-[Recipe](recipes/walk-the-level.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)
+[Recipe](recipes/walk-the-level.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)

@@ -91,4 +91,4 @@ About 0.1 ms a step for 1,000 things that float, and 0.2 ms with waves. In a bro
 - **It floats beside the waves you draw.** Use `sea.seconds()` for the picture, not a clock of your own.
 - **WaterSettings::minimum is not below its maximum.** Swap the corners.
 
-[Recipe](recipes/float-and-swim.md) · [How this was measured](progress.md#float-and-move-the-world) · [How it works](engineering/how-it-works.md#things-that-float)
+[Recipe](recipes/float-and-swim.md) · [Example](../examples/physics-yard/README.md) · [How this was measured](progress.md#float-and-move-the-world) · [How it works](engineering/how-it-works.md#things-that-float)
