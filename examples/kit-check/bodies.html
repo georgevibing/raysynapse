@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Posed bodies from clusters</title>
+<style>body{margin:0}canvas{display:block}</style>
+<canvas id="view" width="960" height="540" aria-label="A trunk with leaves or a star that moves over a floor"></canvas>
+<script type="module">
+// The shots of bodies.cpp, in order. bodies.mjs calls draw() for each. ?rig=<address> takes another model for the trunk.
+window.errors = [];
+window.ready = (async () => {
+    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    if (adapter?.info.isFallbackAdapter !== false) throw Error('Hardware WebGPU required');
+    const gpu = await adapter.requestDevice();
+    gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
+    gpu.lost.then(info => window.errors.push(info.message));
+    const { default: create } = await import('./kit-check-bodies.js');
+    const mod = await create({ canvas: document.querySelector('#view'), preinitializedWebGPUDevice: gpu,
+                               printErr: message => { console.error(message); window.errors.push(message); } });
+    const rig = new URLSearchParams(location.search).get('rig');
+    if (rig) mod.FS_createDataFile('/', 'other.rig', new Uint8Array(await (await fetch(rig)).arrayBuffer()), true, false, true);
+    window.shotLog = () => mod.UTF8ToString(mod._bodiesLog());
+    window.draw = async shot => {
+        for (let drawn = 2; drawn === 2;) {
+            drawn = mod._drawBodies(shot);
+            if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The bodies did not draw');
+            await gpu.queue.onSubmittedWorkDone();
+            await new Promise(done => requestAnimationFrame(done));
+        }
+    };
+    const { vendor, architecture, description, isFallbackAdapter } = adapter.info;
+    return { vendor, architecture, description, isFallbackAdapter };
+})();
+</script>
+</html>
