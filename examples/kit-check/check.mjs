@@ -229,25 +229,34 @@ async function captureExposure(player, out, kind = 'exposure') {
 // Material lobe frames from the browser. The CPU references come from a native run.
 async function captureLobes(player, out) {
   mkdirSync(out);
-  const { browser, open, close } = await serve(player);
-  try {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
-    await open(page, '?lobes');
-    console.log('lobes', JSON.stringify(await page.evaluate(() => window.ready)));
-    const names = await page.evaluate(() => window.lobes.names());
-    for (const [i, name] of names.entries()) {
-      await page.evaluate((step) => window.lobes.draw(step), i);
-      writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
+  // The families of steps share nothing. Each has a browser of its own, because compiling blocks every page of one
+  // browser, and draws its steps in order.
+  const draw = async (family) => {
+    const { browser, open, close } = await serve(player);
+    try {
+      const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+      await open(page, '?lobes');
+      const ready = await page.evaluate(() => window.ready), names = await page.evaluate(() => window.lobes.names());
+      const at = ['skin', 'ao', 'coat'].map((name) => names.findIndex((n) => n.split('-')[0] === name)), cuts = [0, ...at, names.length];
+      if (cuts.some((cut, i) => i && cut <= cuts[i - 1])) throw Error(`The families of lobe steps are out of order: ${cuts}`);
+      console.log('lobes', cuts[family], 'to', cuts[family + 1], JSON.stringify(ready));
+      for (let i = cuts[family]; i < cuts[family + 1]; ++i) {
+        await page.evaluate((step) => window.lobes.draw(step), i);
+        writeFileSync(join(out, `${names[i]}.png`), await page.locator('#view').screenshot());
+      }
+      if (family === 0) writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
+      if (family === 2) writeFileSync(join(out, 'ao.json'), await page.evaluate(() => window.lobes.shades()));
+      if (family === 3) {
+        writeFileSync(join(out, 'coat.json'), await page.evaluate(() => window.lobes.coats()));
+        writeFileSync(join(out, 'scatter.json'), await page.evaluate(() => window.lobes.scatters()));
+      }
+      const errors = await page.evaluate(() => window.errors);
+      if (errors.length) throw Error(errors.join('\n'));
+    } finally {
+      await close();
     }
-    writeFileSync(join(out, 'ao.json'), await page.evaluate(() => window.lobes.shades()));
-    writeFileSync(join(out, 'coat.json'), await page.evaluate(() => window.lobes.coats()));
-    writeFileSync(join(out, 'scatter.json'), await page.evaluate(() => window.lobes.scatters()));
-    writeFileSync(join(out, 'refused.json'), await page.evaluate(() => window.lobes.refused()));
-    const errors = await page.evaluate(() => window.errors);
-    if (errors.length) throw Error(errors.join('\n'));
-  } finally {
-    await close();
-  }
+  };
+  await Promise.all([0, 1, 2, 3].map(draw));
 }
 
 // Thin detail in motion: every frame of every step at the size it draws. See temporal.mjs.
