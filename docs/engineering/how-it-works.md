@@ -2015,6 +2015,22 @@ Guide: [Count frame work on the CPU](../frame-stats.md).
 
 **Sleep overshoot.** An overshooting Windows sleep delays or skips frames.
 
+## Shapes and words in the world
+
+Guide: [Draw shapes and words in the world](../debug-draw.md).
+
+**Sources.** [Shapes](../../engine/render/debug-draw.hpp) · [Constants](../../engine/device/debug-draw.hpp) · [Shader](../../engine/device/shaders/debug-draw.slang) · [D3D12](../../engine/device/d3d12/debug-draw.hpp) · [WebGPU](../../engine/device/webgpu/debug-draw.hpp) · [Tests](../../engine/render/debug-draw-tests.cpp)
+
+**One list.** Every shape becomes lines and triangles of 48 bytes. Faces come first, then lines, then letters. The vertex program reads the list by number, six corners for each entry, so all shapes are one draw without a vertex buffer.
+
+**Lines.** The program cuts a line at the near plane and lays a rectangle around it on the screen. Each pixel measures its distance to the line, which gives round ends and smooth edges at every width.
+
+**Depth.** The shapes come after the output pass, below the HUD, at the size of the output. The resolved picture holds the distance of the visible surface beside its colour, so a pixel knows whether something stands in front. A line counts as hidden only if that is so at the pixel and at its four corners, because a line on a slope is wider than the place it stands for. The room between shape and surface is one centimetre and a 256th of the distance.
+
+**Time.** There are three lists: of this frame, of the last fixed step and of shapes with a duration. `step()` empties the second one. A shape from a step therefore stays through frames without a step, and two steps in one frame do not draw it twice.
+
+**Letters** are strokes on a grid of 4 by 6, drawn for this file. They become lines in the plane of the camera, sized by their distance.
+
 ## Debug lines and transparency
 
 Guide: [Draw debug lines and sort glass](../draw-tools.md).

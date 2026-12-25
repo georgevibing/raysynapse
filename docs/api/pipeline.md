@@ -152,6 +152,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool bloomPyramid = false` — Reserve the bloom pyramid for Finish::bloomFilter pyramid. Requires outputPass and engine_stage_bloom.
 - `bool focusBlur = false` — Draw Finish::defocus in near and far layers after the resolve: wider, smoother and with the light of small lamps kept. Requires outputPass and engine_stage_focus. About 7 bytes a pixel of each view that blurs, from its first blurred frame on.
 - `unsigned outlineSamples = 0` — Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires photometric raster and engine_stage_outlines.
+- `bool debugDraw = false` — Reserve Effects::debugDraw. Requires photometric raster and engine_stage_debug_draw.
 - `bool screenReflections = false` — Reserve screen-space reflections of the previous frame for Effects::screenReflections. Requires photometric raster and engine_stage_reflections.
 - `bool indirectSurfaces = false` — Replace the sun gather with setIndirectSurfaces.
 - `unsigned sunCascades = 0` — Fitted cascades at construction. Zero for both leaves page selection to the caller.
@@ -223,6 +224,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
 - `float outlineMargin = .05f` — Metres in front of a draw from which something counts as hiding it.
+- `const render::DebugDraw* debugDraw = nullptr` — Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs Quality::debugDraw.
 - `std::array<Cutaway, maxCutaways> cutaways{}` — Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that has to stay in sight.
 - `unsigned indirectGrid = 4` — 1..8 cells per axis. Active draws require grid² × reflecting or emitting rectangles × all rectangles <= 256, including blockers in the last count.
 - `bool disableLobes = false` — Draw stock materials without their extra lobes on this view. Requires Quality::lobes.
@@ -306,6 +308,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `TemporalState temporalState() const noexcept` — Last submitted view (window or target). Zero extent before the first successful draw.
 - `ReflectionState reflectionState() const noexcept`
 - `OutlineState outlineState() const noexcept` — What Effects::outlines drew in the last submitted view.
+- `render::DebugDrawStats debugDrawStats() const noexcept` — What Effects::debugDraw drew in the last submitted view, and what it left out.
 - `bool hasScreenReflections() const noexcept` — True when this pipeline reserved the previous-frame screen tracer.
 - `bool hasLobes() const noexcept`
 - `bool hasScatterBlur() const noexcept` — True when this pipeline reserved Quality::scatterBlur.

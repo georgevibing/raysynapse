@@ -131,10 +131,12 @@ There are `Weld`, `Pin`, `Hinge`, `Slider`, `Rope` and `Limb`. `motor` moves one
 
 ### See it
 
-Give the world the [debug lines](draw-tools.md) of your frame. `world.watch(true)` keeps the points of contact:
+Collect the lines of the world and give them to the [shapes of your frame](debug-draw.md). `world.watch(true)` keeps the points of contact:
 
 ```cpp
+engine::render::DebugLines lines;
 world.draw(lines, {.eye = camera.eye});
+draws.add(lines);
 ```
 
 Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.

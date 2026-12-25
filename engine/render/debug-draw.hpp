@@ -94,13 +94,21 @@ inline constexpr float STROKE_HEIGHT = 6, STROKE_ADVANCE = 6, STROKE_LINE = 10;
 [[nodiscard]] constexpr std::string_view strokes(unsigned char c) {
     return c >= 32 && c < 127 ? STROKES[c - 32u] : UNKNOWN_STROKE;
 }
-// Calls line(from, to) with points in letter units, from the left end of the first base line.
+// Calls line(from, to) with points in letter units around the middle of the text. Every line of it is centred.
 template <class F> void writeStrokes(std::string_view text, F&& line) {
-    glm::vec2 pen(0);
-    for (const char character : text) {
-        const auto c = static_cast<unsigned char>(character);
+    const auto start = [&](std::size_t from) { // Left end of the line that begins there.
+        float letters = 0;
+        for (auto i = from; i < text.size() && text[i] != '\n'; ++i)
+            if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
+                ++letters;
+        return -.5f * (letters * STROKE_ADVANCE - (STROKE_ADVANCE - 4));
+    };
+    const auto more = float(std::count(text.begin(), text.end(), '\n'));
+    glm::vec2 pen(start(0), .5f * (more * STROKE_LINE - STROKE_HEIGHT));
+    for (std::size_t letter = 0; letter < text.size(); ++letter) {
+        const auto c = static_cast<unsigned char>(text[letter]);
         if (c == '\n') {
-            pen = {0, pen.y - STROKE_LINE};
+            pen = {start(letter + 1), pen.y - STROKE_LINE};
             continue;
         }
         if ((c & 0xc0) == 0x80) // The rest of a character outside ASCII, which has its one box.
@@ -120,19 +128,6 @@ template <class F> void writeStrokes(std::string_view text, F&& line) {
         }
         pen.x += STROKE_ADVANCE;
     }
-}
-// Width of the widest line and number of lines, in letters.
-[[nodiscard]] inline glm::uvec2 measureStrokes(std::string_view text) {
-    glm::uvec2 size(0, 1);
-    unsigned now = 0;
-    for (const char character : text) {
-        const auto c = static_cast<unsigned char>(character);
-        if (c == '\n')
-            ++size.y, now = 0;
-        else if ((c & 0xc0) != 0x80)
-            size.x = (std::max)(size.x, ++now);
-    }
-    return size;
 }
 } // namespace detail
 
@@ -572,13 +567,10 @@ class DebugDraw {
                 }
                 const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : distance) / height;
                 const auto unitSize = pixel * item.label.size / detail::STROKE_HEIGHT;
-                const auto size = glm::vec2(detail::measureStrokes(item.label.text));
-                const glm::vec2 start(-.5f * (size.x * detail::STROKE_ADVANCE - 2),
-                                      .5f * ((size.y - 1) * detail::STROKE_LINE - detail::STROKE_HEIGHT));
                 const auto place = [&](glm::vec2 p) {
-                    return item.label.position + (sight.right * (start.x + p.x) + sight.up * (start.y + p.y)) * unitSize;
+                    return item.label.position + (sight.right * p.x + sight.up * p.y) * unitSize;
                 };
-                const auto width = (std::max)(1.25f, item.label.size * .11f);
+                const auto width = (std::max)(1.5f, item.label.size * .14f);
                 ++stats.labels;
                 detail::writeStrokes(item.label.text, [&](glm::vec2 from, glm::vec2 to) {
                     put({place(from), pack(item.label.color), place(to), width, glm::vec3(0),

@@ -117,6 +117,7 @@ All means active on each starter tier. Opt-in needs an edit or explicit input. E
 | [Show a live view in the HUD](display.md#show-a-live-view-in-the-hud) | Yes | Yes | All | See guide | A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none. |
 | [Stream a level](streaming.md) | Yes | Yes | Opt-in | See guide | Set a resident budget. Include in-flight and replacement uploads. |
 | [Drive a game with an agent](agents.md) | Yes | Yes | Developer tools | See guide | Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable. |
+| [Draw shapes and words in the world](debug-draw.md) | Yes | Yes | Opt-in | `Quality::debugDraw`, `Effects::debugDraw` | Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes. |
 | [Collect a frame and pass times](frame-stats.md) | Yes | Yes | Opt-in | See guide | Check timestamp support. Readbacks can stall. |
 | [Run particles](fx.md) | Yes | Yes | Opt-in | See guide | Use an explicit particle budget. Simulation and draw costs scale with live count. |
 
@@ -127,7 +128,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | Option or call | Use | Direct exclusions |
 |---|---|---|
 | `Quality::shadowResolution` | Map side, 32 to 8192 | — |
-| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
+| `Quality::tracing` | Only raster covered | `Quality::temporalScale`, `Quality::resolve`, `Quality::field`, `Quality::outlineSamples`, `Quality::debugDraw`, `Quality::diffuseGrid`, `Quality::bakedLight`, `Quality::volumes`, `Quality::sky` |
 | `Quality::computeBend` | Supply the bend field and packed motion | `Quality::indirectSurfaces`, `Pipeline::setTerrainLayers`, `Quality::alternateRaster`, `Pipeline::setTargets`, `Pipeline::setTriangleOrder`, `Pipeline::edit`, `Quality::skinning`, `Quality::lobes` |
 | `Quality::sceneSamples` | One or four samples | — |
 | `Quality::photometric` | Required for this table | — |
@@ -167,13 +168,14 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Quality::bloomPyramid` | Requires `Quality::outputPass`. Stage output before bloom | — |
 | `Quality::focusBlur` | Requires `Quality::outputPass`. Stage output before focus | — |
 | `Quality::outlineSamples` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
+| `Quality::debugDraw` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::resolve`, `Quality::field`, `Quality::tracing` |
 | `Quality::screenReflections` | Stage the shared reflection pass | `Quality::atmosphere` |
 | `Quality::reflectionPlanes` | Requires `Quality::screenReflections`. Enable the shared reflection pass or omit the planes | — |
 | `Quality::reflectionTechnique` | Choose automatic or force the shared screen trace | — |
 | `Quality::temporalHistory` | Limit opted-in temporal views to output-size history | — |
 | `Quality::temporalScale` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::tracing`, `Quality::resolve`, `Quality::field` |
-| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
-| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples` |
+| `Quality::resolve` | Requires `Quality::photometric`. Stage engine_stage_resolve for the primary view | `Quality::field`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
+| `Quality::field` | Requires `Quality::photometric`. Stage engine_stage_field or engine_stage_field_graph for the primary view | `Quality::resolve`, `Quality::tracing`, `Quality::atmosphere`, `Quality::alternateRaster`, `Quality::outputPass`, `Quality::temporalScale`, `Pipeline::setTargets`, `Quality::outlineSamples`, `Quality::debugDraw` |
 | `Quality::diffuseGrid` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::bakedLight` |
 | `Quality::diffuseDraws` | 1 to 2048 draws | — |
 | `Quality::bakedLight` | Requires `Quality::photometric`. Use a photometric raster camera | `Quality::diffuseGrid`, `Quality::indirectSurfaces`, `Quality::tracing`, `Quality::sampleCutouts`, `Quality::jointFiltering`, `Quality::differentialMotion`, `Quality::directionalRefinement` |
@@ -207,6 +209,7 @@ The renderer checks both construction and draw state. This list uses the same di
 | `Effects::finish` | Display finish | — |
 | `Effects::outlines` | Requires `Quality::outlineSamples`. Reserve outlines with 1 or 4 samples and stage engine_stage_outlines | — |
 | `Effects::outlineMargin` | Metres from 0 to 1000 | — |
+| `Effects::debugDraw` | Requires `Quality::debugDraw`. Reserve debug shapes and stage engine_stage_debug_draw | — |
 | `Effects::cutaways` | Up to four soft holes | — |
 | `Effects::recenter` | Temporal view with jitter | `Quality::atmosphere`, `Effects::measurement` |
 | `Effects::firstPackedDraw` | Start in the packed dynamic suffix | — |

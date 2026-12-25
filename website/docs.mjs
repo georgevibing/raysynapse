@@ -110,6 +110,7 @@ const sources = [
   ["Features", "Game kit", "devices", "Devices and browsers", "docs/devices.md", "Where the players run and how to test a device."],
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
   ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Measure what each frame costs."],
+  ["Features", "Game kit", "debug-draw", "Shapes and words in the world", "docs/debug-draw.md", "See what your game thinks: colliders, ways, ranges and names."],
   ["Features", "Game kit", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md", "Draw helpers and see-through surfaces."],
   ["Features", "Game kit", "pipeline-cache", "Faster starts on Windows", "docs/pipeline-cache.md", "Cache compiled pipelines between runs."],
 

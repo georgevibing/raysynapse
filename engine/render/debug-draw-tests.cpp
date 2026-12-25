@@ -50,7 +50,14 @@ void letters() {
     unsigned boxes = 0;
     detail::writeStrokes("\xc3\xa9", [&](glm::vec2, glm::vec2) { ++boxes; }); // One letter of two bytes.
     require(boxes == 4, "a character outside ASCII is one box");
-    require(detail::measureStrokes("ab\nc\xc3\xa9" "de") == glm::uvec2(4, 2), "words are measured in letters");
+    // An H fills its place from 0 to 4 and from 0 to 6, so its lines show where a word begins and ends.
+    std::array<glm::vec2, 2> low{glm::vec2(1e9f), glm::vec2(1e9f)}, high{glm::vec2(-1e9f), glm::vec2(-1e9f)};
+    detail::writeStrokes("HHHH\nHH", [&](glm::vec2 from, glm::vec2 to) {
+        const auto row = std::size_t(from.y < -1);
+        low[row] = glm::min(low[row], glm::min(from, to)), high[row] = glm::max(high[row], glm::max(from, to));
+    });
+    require(low[0].x == -11 && high[0].x == 11 && low[1].x == -5 && high[1].x == 5, "every line is centred");
+    require(low[1].y == -high[0].y, "so is the whole text");
 }
 
 void time() {

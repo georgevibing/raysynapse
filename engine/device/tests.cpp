@@ -30,6 +30,10 @@ using std::clamp;
 using std::sqrt;
 #include "shaders/outline.slang"
 } // namespace outlineMath
+namespace debugMath {
+using std::clamp;
+#include "shaders/debug-draw.slang"
+} // namespace debugMath
 namespace cutawayMath {
 using std::clamp;
 using std::floor;
@@ -2679,6 +2683,51 @@ void outlines() {
     rejects([&] { gpu::detail::validateQuality(quality); });
 }
 
+// Debug shapes: the constants of both lenses, the maths the shader shares and the setting.
+void debugShapes() {
+    using namespace engine;
+    using debugMath::debugCover;
+    using debugMath::debugHides;
+    for (const float parallel : {0.f, 12.f}) {
+        const render::Perspective lens{.eye = {3, 2, 8}, .forward = glm::normalize(glm::vec3(-.3f, -.2f, -1)), .fovY = .9f,
+                                       .aspect = 16.f / 9, .nearClip = .1f, .farClip = 200, .orthoHeight = parallel};
+        const glm::uvec2 size(1280, 720);
+        const auto frame = gpu::detail::debugFrame(lens, size, 0);
+        // What the vertex program does with a point lands where the camera puts it.
+        for (const glm::vec3 world : {glm::vec3(0), glm::vec3(2, 1, -4), glm::vec3(-3, -1, 1)}) {
+            const auto way = world - glm::vec3(frame.eye);
+            const glm::vec3 seen(glm::dot(way, glm::vec3(frame.right)), glm::dot(way, glm::vec3(frame.up)),
+                                 glm::dot(way, glm::vec3(frame.forward)));
+            const float w = frame.eye.w > 0 ? 1.f : seen.z;
+            const auto clip = lens.projection() * lens.view() * glm::vec4(world, 1);
+            require(glm::length(glm::vec2(seen.x / frame.right.w, seen.y / frame.up.w) / w - glm::vec2(clip) / clip.w) < 1e-4f,
+                    "A debug shape stands where the scene has that point");
+            require(std::abs(seen.z - glm::dot(world - glm::vec3(lens.eye), glm::vec3(lens.forward))) < 1e-4f,
+                    "Its distance is measured as the scene measures its own");
+        }
+        render::DebugDraw shapes;
+        gpu::detail::DebugWork work;
+        shapes.line({0, 0, 0}, {1, 0, 0}).text({0, 0, 0}, "ok");
+        work.prepare(shapes, lens, size);
+        require(work.active() && work.stats.lines == work.records.size() && work.stats.labels == 1, "A view gets its shapes");
+        work.clear();
+        require(!work.active() && work.stats == render::DebugDrawStats{}, "The next one starts empty");
+    }
+    require(debugCover(0, 2) == 1 && debugCover(1, 2) == .5f && debugCover(1.5f, 2) == 0, "A line covers its width");
+    require(!debugHides(0, 50) && !debugHides(10, 10) && !debugHides(9.99f, 10), "Sky and its own surface hide nothing");
+    require(debugHides(9.9f, 10) && debugHides(400, 410) && !debugHides(400, 401), "What stands in front hides, near and far");
+
+    render::DebugDraw shapes;
+    gpu::Effects effects;
+    effects.debugDraw = &shapes;
+    require(effects.sharesHistory({}), "Debug shapes lie over the finished picture");
+    gpu::Quality quality{.photometric = true};
+    quality.debugDraw = true;
+    gpu::detail::validateQuality(quality);
+    quality.photometric = false;
+    rejects([&] { gpu::detail::validateQuality(quality); });
+}
+
 // Soft holes in what hides a place: the setting, the maths the shaders share and the draws it picks.
 void cutaways() {
     using namespace engine;
@@ -2760,6 +2809,7 @@ void cutaways() {
 int main() try {
     lightLayers();
     outlines();
+    debugShapes();
     cutaways();
     widthEdits();
     mixedWidths();

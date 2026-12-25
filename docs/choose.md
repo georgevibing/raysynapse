@@ -30,6 +30,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **Outlines are off by default** because each outlined object is drawn once more. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.outlineSamples = 4;`. After the line that starts with `fx.finish =` in `frame`, add `fx.outlines[0] = {.hiddenLine = {1, .5f, .1f, 1}, .hiddenFill = {1, .5f, .1f, .35f}};`. Add `engine_stage_outlines(game)` to CMakeLists.txt. In `main.cpp`, at the end of the constructor and of `reload`, add `(void)world->stage.outline(world->models.front().object, 1);`. Walk behind something: the player's shape shows through it. Call `outline` with 0 to stop.
 
+### [Shapes and words in the world](debug-draw.md)
+
+**Debug shapes are off by default** because a finished game rarely needs them. In `raster.hpp`, after `q.outputPass = true;` in `quality`, add `q.debugDraw = true;`. Add `engine_stage_debug_draw(game)` to CMakeLists.txt. In `main.cpp`, include `<engine/render/debug-draw.hpp>` and add the member `engine::render::DebugDraw draws;` to the game. At the start of `update` add `draws.frame(seconds);` and `draws.sphere(position, 2);`. In `draw`, after the line that starts with `auto effects =`, add `effects.debugDraw = &draws;`. A ball of lines follows the player.
+
 ### [Roofs that open](cutaways.md)
 
 **Holes are off by default** because only you know what may open. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.cutaways[0] = {.position = player + glm::vec3(0, 1, 0), .radius = 2};`. In `main.cpp`, at the end of the constructor and of `reload`, add `for (const auto i : world->level->having("pushable")) (void)world->stage.cutaway(world->level->object(i), true);`. Walk past a crate until it stands between the player and the camera: it opens. In a level of your own, give each roof and wall a custom property such as `opens` in Blender and use that name.

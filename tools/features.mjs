@@ -101,6 +101,7 @@ const rows = [
   ['Show a live view in the HUD','display#show-a-live-view-in-the-hud','All','','A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none.'],
   ['Stream a level','streaming','Opt-in','','Set a resident budget. Include in-flight and replacement uploads.'],
   ['Drive a game with an agent','agents','Developer tools','','Use ./dev check --all --json. Rebuilds cost time. GPU-free Linux play is unavailable.'],
+  ['Draw shapes and words in the world','debug-draw','Opt-in','Q.debugDraw E.debugDraw','Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes.'],
   ['Collect a frame and pass times','frame-stats','Opt-in','','Check timestamp support. Readbacks can stall.'],
   ['Run particles','fx','Opt-in','','Use an explicit particle budget. Simulation and draw costs scale with live count.'],
 ];
