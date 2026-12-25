@@ -595,6 +595,7 @@ class Renderer : public package::Cameras {
     double diffuseBytes() const { return active ? double(active->diffuseBytes()) : 0; }
     bool occlusionTraced() const { return active && active->occlusionTraced(); }
     bool contactShadows() const { return active && active->contactShadows(); }
+    unsigned contactLamps() const { return active ? active->contactLamps() : 0; }
     bool coatMapsLimited() const { return active && active->coatMapsLimited(); }
 
   private:
@@ -755,6 +756,6 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
         METHOD(show) METHOD(showPart) METHOD(play) METHOD(seek) METHOD(clip) METHOD(clipTime) METHOD(clipFinished) METHOD(detail) METHOD(setDetail)
         METHOD(lightsAt) METHOD(changeLights) METHOD(setShadeDistance) METHOD(surfacesAt) METHOD(planesAt)
         METHOD(advance) METHOD(draw) METHOD(pick) METHOD(cast) METHOD(project)
-        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(coatMapsLimited);
+        METHOD(state) METHOD(diffuseTechnique) METHOD(scatterMode) METHOD(focusBlur) METHOD(diffuseLimited) METHOD(diffuseBytes) METHOD(occlusionTraced) METHOD(contactShadows) METHOD(contactLamps) METHOD(coatMapsLimited);
 #undef METHOD
 }

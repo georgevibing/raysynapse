@@ -25,6 +25,7 @@ struct Town {
     glm::vec3 sun{}, sunlight{}, even{};
     std::vector<std::pair<std::string, std::vector<Pose>>> shots;
     materials::Environment light;
+    std::vector<render::lights::Light> lamps; // Of a night, in place of the sun. All have shadows.
     stage::Stage stage;
     bool windy = false; // Some materials move in the wind. See sway.slang.
 
@@ -83,6 +84,13 @@ struct Town {
             material->displacement = wind.x + 2 * wind.z;
             windy = true;
         }
+        if (!(text >> count))
+            count = 0; // A scene that was made before some had lamps.
+        lamps.resize(std::min<std::size_t>(count, 16));
+        for (auto& l : lamps)
+            text >> l.position.x >> l.position.y >> l.position.z >> l.intensity.x >> l.intensity.y >> l.intensity.z >> l.range;
+        if (count && !text)
+            throw std::runtime_error("scene.txt names a lamp without its light");
         light = materials::bakeEnvironment(64, 32, std::vector<glm::vec3>(64 * 32, even), 32, 64);
     }
     // examples/starter/template/raster.hpp at High, without what the comparison leaves out in every engine:
@@ -100,15 +108,33 @@ struct Town {
         q.virtualGeometry = clusters ? most : 0;
         q.occlusionCulling = culling;
         q.contactShadows = contact;
+        if (!lamps.empty()) {
+            q.sunCascades = 0;
+            q.sunDistance = q.sunReach = 0;
+            // Up to 1,024 texels for each side of a lamp, in tiles of 256 where the view needs them.
+            q.pageSize = 256;
+            q.shadowPages = render::shadows::capacity(256);
+        }
         if (windy)
             q.shaders = {"sway"};
         return q;
     }
+    // Once for a new pipeline.
+    void lightUp(gpu::Pipeline& pipeline) const {
+        if (lamps.empty())
+            return;
+        render::shadows::Options shadows{.divisions = 4};
+        for (std::uint32_t i = 0; i < lamps.size(); ++i)
+            shadows.lights.push_back(i);
+        pipeline.setLights(lamps);
+        pipeline.setShadowPages(shadows);
+    }
     // Metres of Quality::sunReach where a step asks for the wide sun maps.
     static constexpr float reach = 320;
-    [[nodiscard]] static gpu::Effects effects(bool contact = false) {
+    [[nodiscard]] static gpu::Effects effects(bool contact = false, unsigned most = gpu::ContactShadows{}.lamps) {
         gpu::Effects e;
         e.contactShadows.enabled = contact;
+        e.contactShadows.lamps = most;
         e.extent = 80;
         e.bias = .01f;
         e.indirect = e.bounceRadius = e.reflections = 0;
@@ -181,6 +207,7 @@ inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool 
             break;
         town.stage.detail(full ? 0 : usual);
         gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters, true, 1024, false, fine, kind == "wide"));
+        town.lightUp(pipeline);
         if (kind == kinds.front())
             std::cout << pipeline.adapter() << ", millions of triangles before the camera\n" << std::fixed << std::setprecision(2);
         float time = 0;
@@ -293,8 +320,13 @@ inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair)
     gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
     std::cout << pipeline.adapter() << ' ' << town.wide << " x " << town.high
               << ", median and longest ms of the graphics card without, with, without and with " << (wide ? "the wide sun maps, with the median for shadow maps and how many were drawn" : "contact shadows") << '\n' << std::fixed << std::setprecision(3);
+    town.lightUp(pipeline);
     float time = 0;
     auto shots = town.shots;
+    // At night each path plays with the four lamps that matter most, then with one.
+    if (!town.lamps.empty())
+        for (const auto& [name, list] : town.shots)
+            shots.emplace_back(name + "-one", list);
     if (wide) {
         // Every frame jumps far enough to draw both wide maps again.
         auto there = shots.back().second.front();
@@ -304,7 +336,7 @@ inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair)
             list.push_back(i & 1 ? Town::Pose{there.eye + step, there.look + step} : there);
     }
     for (const auto& [name, list] : shots) {
-        std::cout << "  " << std::setw(7) << std::left << name;
+        std::cout << "  " << std::setw(10) << std::left << name;
         for (const bool on : {false, true, false, true}) {
             std::vector<double> times;
             std::vector<double> shadows;
@@ -314,7 +346,7 @@ inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair)
             for (int i = -20; i < int(list.size()); ++i) {
                 town.stage.update(1.f / float(town.rate));
                 (void)town.stage.sync(pipeline);
-                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(wide || on), town.stage.policy());
+                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(wide || on, name.ends_with("-one") ? 1 : 4), town.stage.policy());
                 time += 1.f / float(town.rate);
                 pipeline.benchmarkWait();
                 if (i >= 0) {
@@ -387,17 +419,19 @@ struct Browser {
     float time = 0;
     bool contact = false; // Reserves contact shadows when the renderer opens, and draws them.
     bool wide = false;    // The same for the wide sun maps.
+    unsigned lamps = 4;   // How many have contact shadows.
     void open(bool clusters, bool culling, unsigned most, bool medium) {
         pipeline.reset();
         time = 0; // The same wind for both.
         pipeline.emplace(town.stage.scene(),
                          gpu::Config{.width = town.wide, .height = town.high, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
                          town.quality(clusters, culling, most, medium, contact, wide));
+        town.lightUp(*pipeline);
     }
-    void shadows(bool contacts, bool far) {
+    void shadows(bool contacts, bool far, bool one) {
         if (pipeline && far != wide)
             pipeline->setSunCascades(4, 80, far ? Town::reach : 0); // As Town::quality has them at High.
-        contact = contacts, wide = far;
+        contact = contacts, wide = far, lamps = one ? 1 : 4;
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
@@ -412,7 +446,7 @@ struct Browser {
         (void)town.stage.sync(*pipeline);
         auto view = town.view(town.shots.at(shot).second.at(pose), time);
         view.cut = cut;
-        pipeline->draw(view, town.lighting(), Town::effects(contact), town.stage.policy());
+        pipeline->draw(view, town.lighting(), Town::effects(contact, lamps), town.stage.policy());
         time += 1.f / float(town.rate);
     }
 };

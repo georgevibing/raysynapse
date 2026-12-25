@@ -3,6 +3,8 @@
 // Body shade on both players: kit-check --shade (docs/body-shade.md). Two bodies made of capsules
 // stand over a white floor and in front of a white wall. Nothing draws them, so every reading can
 // be compared with the CPU formulas of engine/render/body-shade.hpp. baked.mjs reads the shots.
+// Last come the contact shadows of lamps (docs/contact-shadows.md): three small boxes on the three floors
+// and a bracket at a lamp, all of them missing in the shadow maps.
 #include "baked.hpp"
 #include <engine/render/body-shade.hpp>
 
@@ -22,7 +24,13 @@ inline render::Perspective low() {
     return {eye, glm::normalize(glm::vec3(0, 0, .3f) - eye), .9f, float(width) / height, .1f, 60};
 }
 
-enum Setup { stock, pages, four, occluded, distant, baked, mirrored, foggy, glowing, traced };
+enum Setup { stock, pages, four, occluded, distant, baked, mirrored, foggy, glowing, traced, contacts, contactsFour };
+
+// What no shadow map holds: every draw from the first one on.
+struct NoMap : render::ScenePolicy {
+    unsigned first = 0;
+    void configure(unsigned id, const render::Material&, render::DrawStyle& style) const { style.castsShadow = style.castsShadow && id < first; }
+};
 
 struct Check {
     struct Shot {
@@ -37,7 +45,7 @@ struct Check {
     bool debug;
     std::string canvas;
     render::Scene scene;
-    unsigned mirrorDraw = 0, panelDraw = 0;
+    unsigned mirrorDraw = 0, panelDraw = 0, contactDraw = 0;
     materials::Environment environment;
     gpu::ReflectionPlane surface{{0, .01f, .4f}, {0, 1, 0}, {1, 0, 0}, {3, 2}, .5f};
     std::unique_ptr<gpu::Pipeline> pipeline;
@@ -64,6 +72,12 @@ struct Check {
         // Out of sight above the picture. Only its light shows.
         const auto glow = b.material({.name = "Panel", .base = {0, 0, 0, 1}, .emissive = glm::vec3(12)});
         panelDraw = unsigned(b.mesh(b.geometry(render::box(panelSize, .04f, panelSize)), glow, at(panelAt)).index());
+        // One caster for each lamp of contactLamp(), then the bracket below the last of them.
+        contactDraw = panelDraw + 1;
+        // The last box stands on the other side of its lamp, or it would hide its own shadow.
+        for (const float x : {-2.45f, .55f, 2.45f})
+            (void)b.mesh(b.geometry(render::box(.2f, .15f, .3f)), white, at({x, .075f, 1.6f}));
+        (void)b.mesh(b.geometry(render::box(.04f, .01f, .1f)), white, at(contactLamp(2).position + glm::vec3(.05f, -.12f, 0)));
         scene = b.finish();
         environment = materials::bakeEnvironment(1, 1, std::array{glm::vec3(.5f)}, 64, 64);
         // One body stands on two legs near the wall. The other lies across all three floor parts.
@@ -77,6 +91,14 @@ struct Check {
         render::lights::Light light;
         light.position = which ? glm::vec3(3, 3, 3) : glm::vec3(-2.5f, 2.5f, 1.5f);
         light.intensity = glm::vec3(which ? 14.f : 9.f);
+        return light;
+    }
+    // A low lamp over the lobes, the stock floor and the host shader, each out of reach of the others.
+    static render::lights::Light contactLamp(int which) {
+        render::lights::Light light;
+        light.position = glm::vec3(3 * float(which) - 3, .6f, 1.6f);
+        light.range = 2;
+        light.intensity = glm::vec3(2);
         return light;
     }
     static constexpr float panelSize = 1.2f;
@@ -97,9 +119,11 @@ struct Check {
         gpu::Quality q{.photometric = true, .bakedLight = setup == baked};
         q.shaders = {"plain"};
         q.lobes = true;
-        if (setup == pages)
+        const bool touching = setup == contacts || setup == contactsFour;
+        if (setup == pages || touching)
             q.shadowPages = 24;
-        if (setup == four)
+        q.contactShadows = touching;
+        if (setup == four || setup == contactsFour)
             q.sceneSamples = 4;
         if (setup == occluded)
             q.ambientOcclusion = q.outputPass = true;
@@ -131,17 +155,25 @@ struct Check {
         std::vector<render::lights::Light> lights;
         bool measured = true;
         render::shade::Options options = Check::options();
+        unsigned lamps = 0; // How many get contact shadows.
+        glm::vec3 sun{0};
     };
     void render(const Frame& f) {
         use(f.setup);
         scene.nodes[scene.draws[mirrorDraw].node].visible = f.setup == mirrored;
         const bool panel = f.setup == glowing || f.setup == traced;
         scene.nodes[scene.draws[panelDraw].node].visible = panel;
+        for (unsigned i = 0; i < 4; ++i)
+            scene.nodes[scene.draws[contactDraw + i].node].visible = f.setup == contacts || f.setup == contactsFour;
+        NoMap policy;
+        policy.first = contactDraw;
         gpu::Lighting light;
         light.clear = {0, 0, 0, 1};
-        light.radiance = glm::vec3(0);
+        light.radiance = f.sun;
+        light.direction = glm::normalize(glm::vec3(.1f, 1, .1f));
         light.ambient = f.fill;
         gpu::Effects fx{.extent = 12, .indirect = 0, .feedback = 0, .reflections = f.setup == mirrored ? 1.f : 0.f, .samples = 1};
+        fx.contactShadows = {.enabled = f.lamps > 0, .lamps = f.lamps};
         fx.ambientOcclusion.enabled = f.setup == occluded || f.setup == traced;
         if (panel) {
             fx.indirect = 1;
@@ -161,11 +193,15 @@ struct Check {
         // The first lamp casts a real shadow here, so it takes no body shade.
         if (f.setup == pages)
             pipeline->setShadowPages(f.lights.empty() ? render::shadows::Options{} : render::shadows::Options{.lights = {0}});
+        if (f.setup == contacts || f.setup == contactsFour)
+            pipeline->setShadowPages({.lights = {0, 1, 2}, .divisions = 1});
         pipeline->setBodyShade(f.bodies, f.options);
         const render::ViewInput view{.camera = f.setup == mirrored ? low() : above(), .width = width, .height = height,
                                      .sampling = render::Sampling::single, .jitter = false, .cut = false};
         for (int i = 0; i < (panel ? 60 : f.setup == mirrored || f.setup == occluded ? 4 : 1); ++i)
-            pipeline->draw(view, light, fx);
+            pipeline->draw(view, light, fx, policy);
+        if (pipeline->contactLamps() != f.lamps)
+            throw std::runtime_error("Contact shadows report other lamps than they were given");
         const auto stats = pipeline->bodyShadeStats();
         if (stats.capsules != f.bodies.size() || (stats.bodies == 0) != f.bodies.empty())
             throw std::runtime_error("Body shade reports other bodies than it was given");
@@ -282,6 +318,38 @@ struct Check {
         shots.push_back({"mirror", [this] { render({.setup = mirrored, .bodies = bodies}); }});
         for (const glm::vec3 p : {glm::vec3(.1f, 1.2f, wallZ), glm::vec3(-.3f, .7f, wallZ), glm::vec3(1.2f, .9f, wallZ)})
             reads.push_back({"mirror", pixel({p.x, .02f - p.y, p.z}, low()), render::shade::openSky(bodies, p, out, options()), .03f, "mirrored wall", "mirror-off"});
+        // Three lamps with contact shadows, one floor each. The boxes and the bracket are in no shadow map.
+        const std::vector low3{contactLamp(0), contactLamp(1), contactLamp(2)};
+        for (const unsigned lamps : {0u, 1u, 3u})
+            shots.push_back({"contact-" + std::to_string(lamps), [this, low3, lamps] {
+                render({.setup = contacts, .fill = glm::vec3(0), .lights = low3, .lamps = lamps});
+            }});
+        // With the sun, which writes its shade beside theirs, and with four samples for each pixel.
+        auto dark = low3;
+        for (auto& light : dark)
+            light.intensity = glm::vec3(0);
+        const glm::vec3 sun(.4f);
+        shots.push_back({"contact-sun-alone", [this, dark, sun] { render({.setup = contacts, .fill = glm::vec3(0), .lights = dark, .sun = sun}); }});
+        shots.push_back({"contact-sun", [this, low3, sun] { render({.setup = contacts, .fill = glm::vec3(0), .lights = low3, .lamps = 3, .sun = sun}); }});
+        for (const unsigned lamps : {0u, 3u})
+            shots.push_back({"contact4-" + std::to_string(lamps), [this, low3, lamps] {
+                render({.setup = contactsFour, .fill = glm::vec3(0), .lights = low3, .lamps = lamps});
+            }});
+        const auto contact = [&](glm::vec3 at, bool lit, const std::string& note) {
+            for (const std::string shot : {"contact", "contact4"})
+                reads.push_back({shot + "-3", pixel(at, above()), lit ? 1 : .1f, lit ? .02f : 1, note, shot + "-0"});
+            reads.push_back({"contact-sun", pixel(at, above()), 1, .03f, note + ", in the sun", lit ? "contact-0+contact-sun-alone" : "contact-sun-alone"});
+        };
+        for (int i = 0; i < 3; ++i) {
+            const glm::vec3 lamp = contactLamp(i).position;
+            const float side = i == 2 ? -1.f : 1.f;
+            const std::string floor = i == 0 ? "lobes" : i == 1 ? "stock floor" : "host shader";
+            contact({lamp.x + .72f * side, 0, 1.6f}, false, "behind the box, " + floor);
+            contact({lamp.x + .3f * side, 0, 1.6f}, true, "before the box, " + floor);
+            contact({lamp.x + .3f * side, 0, 2.1f}, true, "beside the box, " + floor);
+        }
+        // The bracket is .13 m from the last lamp, so its shadow is left to the map.
+        contact({contactLamp(2).position.x + .25f, 0, 1.6f}, true, "a lamp's own bracket");
         shots.push_back({"refused", [this] { refuse(); render({}); }});
     }
 

@@ -869,6 +869,7 @@ struct Pipeline::Impl {
     LightPointState lastPoints;
     d3d12::ContactPass contacts; // Quality::contactShadows.
     bool lastContact = false;
+    unsigned lastContactLamps = 0;
     d3d12::ScatterPass scatter; // Quality::scatterBlur.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
@@ -2250,17 +2251,22 @@ struct Pipeline::Impl {
         const bool points = atPoints.probes || atPoints.occlusion;
         // The shade of the view lies behind its light points.
         const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
-        const bool contact = contacts.created() && !rays && states.paged && detail::contactShown(effects, frame);
+        const auto touching = contacts.created() && !rays && states.paged ? detail::contactShown(effects, frame, packet.shadowWords)
+                                                                           : detail::ContactLights{};
+        const bool contact = touching.any();
+        detail::ContactPlan contactPlan;
         if (points || contact) {
             if (points && !lightPoints.ready(samples))
                 lightPoints.add(context, samples, probeLight, occlusion.ready());
             if (contact && !contacts.ready(samples))
                 contacts.add(context, samples);
-            reserveLight(contactBegin + (contact ? detail::contactBytes(packet.temporal.width, packet.temporal.height) : 0));
+            reserveLight(contactBegin + (contact ? detail::contactBytes(packet.temporal.width, packet.temporal.height, touching.lamps) : 0));
         }
         if (contact)
-            frame.contact = detail::contactShade(effects.contactShadows, unsigned(contactBegin / 4), packet.temporal.width);
+            contactPlan = detail::contactView(frame, effects, touching, packet.lightWords, packet.shadowWords, packet.temporal.width,
+                                              packet.temporal.height, reverse, unsigned(contactBegin / 4));
         lastContact = contact;
+        lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
         // Rays start at the points after the camera pass and keep a history. The horizon needs neither.
         const bool raysAtPoints = atPoints.occlusion && occlude.quality == OcclusionQuality::traced;
         const bool shadeAtPoints = atPoints.occlusion && !raysAtPoints;
@@ -2906,10 +2912,7 @@ struct Pipeline::Impl {
             depthFirst(opaqueDraws, whole);
         auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
         if (contact)
-            contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(),
-                            detail::contactFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
-                                                 packet.temporal.height, reverse, unsigned(contactBegin / 4),
-                                                 {glm::vec3(frame.direction), 0}, effects.contactShadows));
+            contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(), contactPlan);
         if (points)
             lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
                                *localData.Get(),
@@ -3462,6 +3465,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = packet.diffuseOffset ? impl_->diffuse.active() : DiffuseTechnique::off;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;

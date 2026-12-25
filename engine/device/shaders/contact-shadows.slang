@@ -12,6 +12,8 @@ struct ContactFrame {
     float4 depth;  // Value of an empty pixel, value at an endless distance, thickness as a share, thickness.
     uint4 layout;  // First word of the shade, width, height, number of fans.
     int4 fans[8];  // First cell across and down, cells across and down.
+    float4 lamp;   // Slot of a lamp from 1, or 0. Pixels around it where nothing casts. Words for each pixel.
+                   // w: how thick a surface can count, times the squared difference to an endless distance. 0: no end.
 };
 [[vk::binding(0,0)]] ConstantBuffer<ContactFrame> contact : register(b0);
 #ifdef FOUR_SAMPLES
@@ -27,8 +29,12 @@ float depthOf(int2 p) { return depthImage.Load(int3(p,0)); }
 [[vk::binding(3,0)]] RWStructuredBuffer<uint> shade : register(u0);
 [shader("compute")][numthreads(64,1,1)]
 void contactPass(uint3 group:SV_GroupID,uint thread:SV_GroupIndex) {
-    uint at=(group.y*256u+group.x)*64u+thread;
-    if(at<contact.layout.y*contact.layout.z) shade[contact.layout.x+at]=0u;
+    uint at=(group.y*256u+group.x)*64u+thread, pixels=contact.layout.y*contact.layout.z;
+    if(at>=pixels*uint(contact.lamp.z)) return;
+    uint depth=0u;
+    // The sun writes the depth beside its shade. If the first light is a lamp, this does.
+    [branch] if(contact.lamp.x>0. && at<pixels) depth=asuint(depthOf(int2(int(at%contact.layout.y),int(at/contact.layout.y))))&0xffffff00u;
+    shade[contact.layout.x+at]=depth;
 }
 #else
 [[vk::binding(3,0)]] RWStructuredBuffer<Atomic<uint>> shade : register(u0);
@@ -44,7 +50,10 @@ groupshared float line[2u*LINE];
 bool within(int2 p) { return all(p>=0) && all(p<int2(contact.layout.yz)); }
 float depthAt(int2 p) { return within(p)?depthOf(p):contact.depth.x; }
 float farther() { return contact.depth.x<.5?-1.:1.; } // Reversed depth falls with the distance.
-float thicknessAt(float z) { return abs(z-contact.depth.y)*contact.depth.z+contact.depth.w; }
+float thicknessAt(float z) {
+    float far=abs(z-contact.depth.y), thick=far*contact.depth.z+contact.depth.w;
+    return contact.lamp.w>0.?min(thick,far*far*contact.lamp.w):thick;
+}
 
 [shader("compute")][numthreads(64,1,1)]
 void contactPass(uint3 group:SV_GroupID,uint thread:SV_GroupIndex) {
@@ -92,7 +101,9 @@ void contactPass(uint3 group:SV_GroupID,uint thread:SV_GroupIndex) {
         bool edge=gap>EDGE*thicknessAt(z);
         float left=distance+way*float(LINE*part);
         // All ways to the light are parallel in this space.
-        line[part*LINE+thread]=!edge && (part==0u||left>0.)?(z+farther()*gap-contact.light.z)/left:farther()*1e10;
+        // What stands right at a lamp is its own shade or bracket.
+        bool casts=!edge && (part==0u||left>0.) && (contact.lamp.y<=0.||left>contact.lamp.y);
+        line[part*LINE+thread]=casts?(z+farther()*gap-contact.light.z)/left:farther()*1e10;
         pixel+=on;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -117,6 +128,13 @@ void contactPass(uint3 group:SV_GroupID,uint thread:SV_GroupIndex) {
     rows=saturate(rows*CONTRAST+1.-CONTRAST);
     float lit=min(touch,dot(rows,.25));
     if(!live || distance<=0. || !within(at) || own==contact.depth.x) return;
-    shade[contact.layout.x+uint(at.y)*contact.layout.y+uint(at.x)].max((asuint(own)&0xffffff00u)|uint(round(lit*255.)));
+    uint word=contact.layout.x+uint(at.y)*contact.layout.y+uint(at.x);
+    if(contact.lamp.x<=0.) {
+        shade[word].max((asuint(own)&0xffffff00u)|uint(round(lit*255.)));
+        return;
+    }
+    // One to eight ones for no light to all of it. The lighter of two results is then their union, and four
+    // lamps share a word. Zeros say that no line came by. The depth is there already.
+    shade[word+contact.layout.y*contact.layout.z].or(((2u<<uint(round(lit*7.)))-1u)<<(8u*uint(contact.lamp.x)-8u));
 }
 #endif

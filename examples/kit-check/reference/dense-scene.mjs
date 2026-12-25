@@ -1,20 +1,21 @@
 // Make the scene of the dense comparison: a generated stone town that every renderer draws the same way.
-//   node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream]
+//   node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream] [--night]
 // `town` has more than a hundred times the triangles of Meridian. `scan` has the same objects in the same
 // places with twenty times finer meshes. `grove` has trees, bushes and grass on the same streets, with every
 // leaf and blade a mesh that moves in the wind. `painted` is the town with four kinds of every mesh, one for each
 // district, and three compressed images of 2048 texels for each kind. `open` is the ground with 400 vases, where
-// nothing hides anything. With --stream the packs leave their detail in .pages files.
+// nothing hides anything. With --stream the packs leave their detail in .pages files. With --night the sun is
+// gone and six lamps light the street. A pack that is in the folder already is kept.
 // Writes one <mesh>.glb and <mesh>.pack for each shape, scene.json for
 // the other renderers and scene.txt for kit-check, with the placements, the light and every camera pose.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dress, paint } from './mesh.mjs';
 
-const stream = process.argv.includes('--stream'), [, , to, size = 'town'] = process.argv.filter((a) => a !== '--stream');
-if (!to || !['town', 'scan', 'grove', 'painted', 'open'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream]');
+const stream = process.argv.includes('--stream'), night = process.argv.includes('--night'), [, , to, size = 'town'] = process.argv.filter((a) => !a.startsWith('--'));
+if (!to || !['town', 'scan', 'grove', 'painted', 'open'].includes(size)) throw Error('Usage: node dense-scene.mjs <new folder> [town | scan | grove | painted | open] [--stream] [--night]');
 const folder = resolve(to), finer = size === 'scan' ? Math.sqrt(20) : 1, turn = 2 * Math.PI;
 mkdirSync(folder, { recursive: true });
 
@@ -222,6 +223,7 @@ const triangles = {};
 const waiting = Object.entries(shapes), compile = async ([name, { patches }]) => {
   const made = mesh(patches), file = join(folder, `${name}.glb`);
   triangles[name] = made.index.length / 3; unique += triangles[name];
+  if (existsSync(join(folder, `${name}.pack`))) return;
   writeFileSync(file, glb(made, name));
   const start = performance.now();
   const run = spawn(process.execPath, ['--max-old-space-size=8192', fileURLToPath(new URL('../../../engine/animation/model.mjs', import.meta.url)), file, join(folder, `${name}.pack`), ...(stream ? ['--stream'] : []), ...(size === 'painted' ? ['--textures', 'compressed'] : [])]);
@@ -242,8 +244,14 @@ const shots = {
   roofs: (t) => ({ eye: [half * .6 - 12 * t, 14, half + 4], look: [-half * .3, 0, -half * .2] }),
   close: (t) => ({ eye: [street(5) + .6, 1.6, half - 9 - 6 * t], look: [street(5) + 2.2, 1.5, half - 10.6 - 6 * t] }),
 };
+// Place, light in candela and range. Two hang beside a wall that they graze, two stand behind an arch and shine through
+// it, one lights a crossing and one lies low among the stones.
+const lamps = !night ? [] : [
+  [1.5, 2.7, 70.3, 6, 4.4, 2.6, 12], [-1.5, 2.5, 63, 5, 3.9, 2.6, 12], [4.4, 2.1, 72.3, 9, 6.6, 3.9, 14], [-4.5, 2, 56, 9, 6.6, 3.9, 14],
+  [0, 4.6, 64, 7, 6.4, 5.6, 14], [-.9, .45, 67.2, 1.6, 1.1, .6, 6],
+];
 const data = {
-  size, width: 1920, height: 1080, fps: 60, fov: .9, near: .05, far: 500, sun: unit([.45, .62, .35]), sunlight: [3.4, 3.1, 2.7], sky: [.42, .48, .58], triangles, placed, total,
+  size, width: 1920, height: 1080, fps: 60, fov: .9, near: .05, far: 500, sun: unit([.45, .62, .35]), sunlight: night ? [0, 0, 0] : [3.4, 3.1, 2.7], sky: night ? [.02, .025, .034] : [.42, .48, .58], lamps, triangles, placed, total,
   materials: Object.fromEntries(Object.entries(shapes).map(([name, { colour, thin = false, wind = null }]) => [name, { base: colour, roughness: .85, thin, wind }])),
   shots: Object.fromEntries(Object.entries(shots).map(([name, at]) => [name, Array.from({ length: FRAMES }, (_, i) => at(i / (FRAMES - 1)))])),
 };
@@ -254,4 +262,5 @@ rows.push([Object.keys(shots).length, FRAMES]);
 for (const [name, frames] of Object.entries(data.shots)) { rows.push([name]); for (const f of frames) rows.push([...f.eye, ...f.look]); }
 const moving = names.filter((n) => shapes[n].wind);
 rows.push([moving.length], ...moving.map((n) => [names.indexOf(n), ...shapes[n].wind]));
+rows.push([lamps.length], ...lamps);
 writeFileSync(join(folder, 'scene.txt'), rows.map((r) => r.join(' ')).join('\n') + '\n');

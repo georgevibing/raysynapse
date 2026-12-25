@@ -282,6 +282,7 @@ struct Pipeline::Impl final : MapScene {
     bool lastSupersampled = false;
     LightPointState lastPoints;
     bool lastContact = false;
+    unsigned lastContactLamps = 0;
     webgpu::ScatterPass scatter; // Quality::scatterBlur.
     Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
     std::optional<Versions> scatteringFront; // The same without what a frame does not use.
@@ -2163,11 +2164,21 @@ fn gone(p: vec3<f32>) -> f32 {
         const bool points = atPoints.probes || atPoints.occlusion;
         // The shade of the view lies behind its light points.
         const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
-        const bool contact = contacts.ready(camera.samples) && camera.depth && detail::contactShown(effects, uniforms) &&
-                             reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height));
-        if (contact)
-            uniforms.contact = detail::contactShade(effects.contactShadows, unsigned(contactBegin / 4), packet.temporal.width);
+        auto touching = contacts.ready(camera.samples) && camera.depth ? detail::contactShown(effects, uniforms, packet.shadowWords)
+                                                                     : detail::ContactLights{};
+        const auto fits = [&](bool lamps) {
+            return reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height, lamps));
+        };
+        // Where the buffer cannot hold those of lamps, the sun keeps its own.
+        touching.lamps = touching.lamps && fits(true);
+        touching.sun = touching.sun && (touching.lamps || fits(false));
+        const bool contact = touching.any();
+        const auto contactPlan = contact ? detail::contactView(uniforms, effects, touching, packet.lightWords, packet.shadowWords,
+                                                               packet.temporal.width, packet.temporal.height, reverse,
+                                                               unsigned(contactBegin / 4))
+                                         : detail::ContactPlan{};
         lastContact = contact;
+        lastContactLamps = contactPlan.count - unsigned(contactPlan.sun);
         Submission submission(*this);
         if (localData) {
             detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.hasLocalLights(),
@@ -2684,10 +2695,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if ((points || contact) && !depthDrawn)
             depthPass(true, atPoints.occlusion || contact);
         if (contact)
-            contacts.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
-                            detail::contactFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
-                                                 packet.temporal.height, reverse, unsigned(contactBegin / 4),
-                                                 {glm::vec3(uniforms.direction), 0}, effects.contactShadows));
+            contacts.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData, contactPlan);
         if (points)
             lightPoints.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
                                detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
@@ -3143,6 +3151,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     activePoints = impl_->lastPoints;
     activeContact = impl_->lastContact;
+    activeContactLamps = impl_->lastContactLamps;
     activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->lastPointBytes;
     if (!impl_->smoke.jobs.empty())
