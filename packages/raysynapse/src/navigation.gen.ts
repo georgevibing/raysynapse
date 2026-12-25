@@ -280,6 +280,29 @@ export interface CrowdSettings {
   sideways: number;
 }
 
+/** What `Map.draw`() shows. */
+export interface Picture {
+  /** @defaultValue [0, 0, 0] */
+  get eye(): Vector3Tuple;
+  set eye(value: Vec3);
+  /**
+   * From the eye.
+   * @defaultValue 40
+   */
+  distance: number;
+  /** @defaultValue true */
+  ground: boolean;
+  /** @defaultValue true */
+  links: boolean;
+  /** @defaultValue true */
+  obstacles: boolean;
+  /**
+   * Whose ground. See `Who.body`.
+   * @defaultValue 0
+   */
+  body: number;
+}
+
 /** Every struct by name, for the functions that read and write them. */
 export interface Structs {
   Body: Body;
@@ -291,6 +314,7 @@ export interface Structs {
   AgentSettings: AgentSettings;
   Go: Go;
   CrowdSettings: CrowdSettings;
+  Picture: Picture;
 }
 
 export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point' | 'view' | 'vector' | 'u16' | 'enum8' | 'u8';
@@ -373,5 +397,13 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['near', 'u32'],
     ['middle', 'u32'],
     ['sideways', 'f32'],
+  ]],
+  ['Picture', [
+    ['eye', 'vec3'],
+    ['distance', 'f32'],
+    ['ground', 'bool'],
+    ['links', 'bool'],
+    ['obstacles', 'bool'],
+    ['body', 'u8'],
   ]],
 ];

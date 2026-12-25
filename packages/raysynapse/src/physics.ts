@@ -1550,3 +1550,120 @@ export class Shards {
     object.scale = [x * size, y * size, z * size];
   }
 }
+
+/** What {@link LevelBodies} reads of a level. One from `renderer.loadLevel` is one. */
+export interface LevelLike {
+  readonly nodes: readonly {
+    readonly name: string; readonly position: Vec3; readonly rotation: Quat; readonly scale: Vec3; readonly parent: number | null;
+    readonly properties: Readonly<Record<string, unknown>>; readonly object: Drawn | null;
+  }[];
+}
+/** What a node of a level is for the physics when its custom properties say nothing. */
+export interface LevelRules {
+  /** The shape of a model. @defaultValue 'mesh' */
+  readonly collider?: 'mesh' | 'hull' | 'box' | 'cylinder' | 'none';
+  readonly layer?: string;
+  /** The body of node n has the tag `firstTag + n`. @defaultValue 0 */
+  readonly firstTag?: number;
+  /** For the nodes that break. */
+  readonly things?: Breakables;
+}
+interface Broken { readonly node: number; readonly options: BodyOptions; readonly how: Input<BreakSettings>; readonly pieces: number[] }
+
+/**
+ * The bodies of a level, by the custom properties of Blender: `collider` (`mesh`, `hull`, `box`, `cylinder` or `none`), `mass`, `driven`,
+ * `trigger`, `material`, `layer`, and for what breaks `breaks`, `shatters`, `carries`, `life`, `rubble` and `held`.
+ *
+ * ```ts
+ * const solid = new LevelBodies(world, await renderer.loadLevel('yard.glb'));
+ * solid.follow(props);
+ * ```
+ */
+export class LevelBodies {
+  readonly #level: LevelLike;
+  readonly #world: World;
+  readonly #bodies = new Map<number, Body>();
+  readonly #things = new Map<number, { readonly thing: Thing; readonly pieces: readonly number[] }>();
+  constructor(world: World, level: LevelLike, { collider = 'mesh', layer, firstTag = 0, things }: LevelRules = {}) {
+    this.#level = level, this.#world = world;
+    const { nodes } = level, shapes = new Map<object, Map<string, Shape>>(), single: (BodyOptions & { readonly shape: Shape; readonly node: number })[] = [], broken = new Map<number, Broken>();
+    const wrong = (at: number, text: string): never => fail('option', `The node ${nodes[at]!.name} ${text}`);
+    const on = (at: number, key: string): boolean => { const value = nodes[at]!.properties[key]; return value !== undefined && value !== false && value !== 0 && value !== '' && value !== 'false'; };
+    const text = (at: number, key: string): string | undefined => { const value = nodes[at]!.properties[key]; return typeof value === 'string' && value ? value : undefined; };
+    const above = (at: number, key: string, needed = false): number => {
+      const value = nodes[at]!.properties[key];
+      if (value === undefined && !needed) return 0;
+      return typeof value === 'number' && value >= 0 && (value > 0 || !needed) ? value : wrong(at, `takes a number ${needed ? 'above' : 'from'} 0 for ${key}, not ${String(value)}`);
+    };
+    // The one that breaks: the node itself or the next above it.
+    const breaks = (at: number | null): number | null => (at === null || nodes[at]!.properties['breaks'] !== undefined ? at : breaks(nodes[at]!.parent));
+    const options = (at: number): BodyOptions => {
+      const { position, rotation } = nodes[at]!, own = text(at, 'layer') ?? layer, material = text(at, 'material');
+      return { position, rotation, tag: firstTag + at, ...(own !== undefined && { layer: own }), ...(material !== undefined && { material }) };
+    };
+    const shapeOf = (at: number, kind: 'mesh' | 'hull' | 'box' | 'cylinder'): Shape => {
+      const { object, scale } = nodes[at]!, model: object = object?.model ?? this;
+      let known = shapes.get(model);
+      if (!known) shapes.set(model, (known = new Map()));
+      let made = known.get(kind);
+      if (!made) known.set(kind, (made = world.shape(object ? kind === 'box' || kind === 'cylinder' ? around(object.model.triangles(), kind) : kind === 'hull' ? { hull: object.model.triangles() } : { mesh: object.model.triangles() } : { box: [2, 2, 2] })));
+      return made.scaled(scale);
+    };
+    nodes.forEach(({ object, properties }, at) => {
+      const whole = breaks(at);
+      if (whole === at) {
+        if (!things) wrong(at, 'breaks. Give LevelBodies the things that world.breakables() made');
+        const mass = above(at, 'mass'), rubble = text(at, 'rubble');
+        broken.set(at, { node: at, pieces: [], options: { ...options(at), motion: properties['mass'] === undefined ? 'still' : 'moving', mass }, how: { strength: above(at, 'breaks', true), shatters: on(at, 'shatters'), carries: above(at, 'carries'), life: above(at, 'life'), ...(rubble !== undefined && { rubble }) } });
+        return;
+      }
+      if (whole !== null) return void (object && (broken.get(whole) ?? wrong(at, 'comes before the one that it is a piece of')).pieces.push(at));
+      const says = text(at, 'collider'), falls = properties['mass'] !== undefined, trigger = on(at, 'trigger');
+      if (says !== undefined && !['mesh', 'hull', 'box', 'cylinder', 'none'].includes(says)) wrong(at, `has the collider ${says}. It can be mesh, hull, box, cylinder or none`);
+      const kind = (says ?? (falls || trigger ? 'hull' : object ? collider : 'none')) as 'mesh' | 'hull' | 'box' | 'cylinder' | 'none', oval = Math.abs(Math.abs(three(nodes[at]!.scale, 'scale')[0]) - Math.abs(three(nodes[at]!.scale, 'scale')[2])) > 1e-3; // An oval is no cylinder.
+      if (kind === 'none') return;
+      if (kind === 'mesh' && falls && object) wrong(at, 'has a mass and the collider mesh. What falls needs hull or box');
+      single.push({ ...options(at), node: at, shape: shapeOf(at, !object ? 'box' : kind === 'cylinder' && oval ? 'hull' : kind), motion: falls ? 'moving' : on(at, 'driven') ? 'driven' : 'still', ...(falls && { mass: above(at, 'mass', true) }), trigger });
+    });
+    world.addAll(single.map(({ node: _, ...one }) => one)).forEach((body, i) => this.#bodies.set(single[i]!.node, body));
+    const same: { readonly key: string; readonly models: readonly object[]; readonly cracks: Cracks }[] = []; // Fifty windows of one kind share theirs.
+    for (const { node, pieces, options: how, how: breaking } of broken.values()) {
+      if (!pieces.length) wrong(node, 'breaks and has no pieces. Make them its children');
+      const back = inverse(poseOf(nodes[node]!, 'LevelBodies')), all = pieces.map((at): Piece => ({ shape: shapeOf(at, 'hull'), ...within(back, poseOf(nodes[at]!, 'LevelBodies')), held: on(at, 'held') }));
+      const models = pieces.map((at) => nodes[at]!.object!.model), key = JSON.stringify(all.map(({ position, rotation, held }, i) => [[...(position as Vector3Tuple), ...(rotation as Vector4Tuple), ...(nodes[pieces[i]!]!.scale as Vector3Tuple)].map((n) => Math.round(n * 1e4)), held]));
+      let cracks = same.find((one) => one.key === key && one.models.every((model, i) => model === models[i]))?.cracks;
+      if (!cracks) same.push({ key, models, cracks: (cracks = world.cracks(all)) });
+      this.#things.set(node, { thing: things!.add(cracks, breaking, how), pieces });
+    }
+  }
+  /** Of a node, by its number or name. Null when it has none, or when it breaks. */
+  body(node: number | string): Body | null { return this.#bodies.get(this.#at(node)) ?? null; }
+  /** Of a node that breaks. */
+  thing(node: number | string): Thing | null { return this.#things.get(this.#at(node))?.thing ?? null; }
+  /** Let the objects of the level that move follow their bodies, and those of what breaks its pieces. */
+  follow(props: Props, shards?: Shards): void {
+    const { nodes } = this.#level;
+    for (const [at, body] of this.#bodies) if (nodes[at]!.object && body.motion !== 'still') props.follow(nodes[at]!.object!, body);
+    if (shards) for (const [at, { thing, pieces }] of this.#things) shards.add(thing, pieces.map((piece) => nodes[piece]!.object!), nodes[at]!.object);
+  }
+  /** Take them out of the world. The pictures stay. */
+  remove(): void {
+    for (const { thing } of this.#things.values()) thing.remove();
+    this.#world.removeAll([...this.#bodies.values()]);
+    this.#things.clear(), this.#bodies.clear();
+  }
+  #at(node: number | string): number {
+    const at = typeof node === 'number' ? node : this.#level.nodes.findIndex((one) => one.name === node);
+    return this.#level.nodes[at] ? at : fail('option', `The level has no node ${node}`);
+  }
+}
+/** The box or the upright cylinder around triangles. */
+const around = (points: Float32Array, kind: 'box' | 'cylinder'): ShapeInput => {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  points.forEach((n, i) => { low[i % 3] = Math.min(low[i % 3]!, n), high[i % 3] = Math.max(high[i % 3]!, n); });
+  const size = low.map((n, i) => Math.max(high[i]! - n, 0.001)) as unknown as Vector3Tuple, position = low.map((n, i) => (n + high[i]!) / 2) as unknown as Vector3Tuple;
+  if (kind === 'box') return { box: size, position };
+  let radius = 0;
+  for (let i = 0; i < points.length; i += 3) radius = Math.max(radius, Math.hypot(points[i]! - position[0], points[i + 2]! - position[2]));
+  return { height: size[1], radius, position };
+};

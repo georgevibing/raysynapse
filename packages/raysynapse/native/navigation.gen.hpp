@@ -148,6 +148,15 @@ static_assert(kindOf<decltype(engine::navigation::CrowdSettings::near)>() == Kin
 static_assert(kindOf<decltype(engine::navigation::CrowdSettings::middle)>() == Kind::u32);
 static_assert(kindOf<decltype(engine::navigation::CrowdSettings::sideways)>() == Kind::f32);
 
+static_assert(complete<engine::navigation::Picture>({PACKAGE_FIELD(engine::navigation::Picture, eye), PACKAGE_FIELD(engine::navigation::Picture, distance), PACKAGE_FIELD(engine::navigation::Picture, ground), PACKAGE_FIELD(engine::navigation::Picture, links), PACKAGE_FIELD(engine::navigation::Picture, obstacles), PACKAGE_FIELD(engine::navigation::Picture, body)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::navigation::Picture");
+static_assert(kindOf<decltype(engine::navigation::Picture::eye)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::navigation::Picture::distance)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::navigation::Picture::ground)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::navigation::Picture::links)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::navigation::Picture::obstacles)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::navigation::Picture::body)>() == Kind::u8);
+
 // For each struct its size, then where each field is. src/options.gen.ts lists them in the same order.
 inline constexpr std::uint32_t layout[]{
     sizeof(engine::navigation::Body), std::uint32_t(offsetof(engine::navigation::Body, radius)), std::uint32_t(offsetof(engine::navigation::Body, height)), std::uint32_t(offsetof(engine::navigation::Body, step)), std::uint32_t(offsetof(engine::navigation::Body, slope)), std::uint32_t(offsetof(engine::navigation::Body, crouched)),
@@ -159,6 +168,7 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::navigation::AgentSettings), std::uint32_t(offsetof(engine::navigation::AgentSettings, at)), std::uint32_t(offsetof(engine::navigation::AgentSettings, radius)), std::uint32_t(offsetof(engine::navigation::AgentSettings, speed)), std::uint32_t(offsetof(engine::navigation::AgentSettings, creep)), std::uint32_t(offsetof(engine::navigation::AgentSettings, acceleration)), std::uint32_t(offsetof(engine::navigation::AgentSettings, turning)), std::uint32_t(offsetof(engine::navigation::AgentSettings, weight)), std::uint32_t(offsetof(engine::navigation::AgentSettings, driven)), std::uint32_t(offsetof(engine::navigation::AgentSettings, crosses)), std::uint32_t(offsetof(engine::navigation::AgentSettings, tag)),
     sizeof(engine::navigation::Go), std::uint32_t(offsetof(engine::navigation::Go, stop)), std::uint32_t(offsetof(engine::navigation::Go, pace)),
     sizeof(engine::navigation::CrowdSettings), std::uint32_t(offsetof(engine::navigation::CrowdSettings, most)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, near)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, middle)), std::uint32_t(offsetof(engine::navigation::CrowdSettings, sideways)),
+    sizeof(engine::navigation::Picture), std::uint32_t(offsetof(engine::navigation::Picture, eye)), std::uint32_t(offsetof(engine::navigation::Picture, distance)), std::uint32_t(offsetof(engine::navigation::Picture, ground)), std::uint32_t(offsetof(engine::navigation::Picture, links)), std::uint32_t(offsetof(engine::navigation::Picture, obstacles)), std::uint32_t(offsetof(engine::navigation::Picture, body)),
 };
 
 // An instance with the defaults of the headers.
@@ -200,6 +210,10 @@ inline const void* defaults(unsigned index) {
         static const engine::navigation::CrowdSettings value{};
         return &value;
     }
+    case 9: {
+        static const engine::navigation::Picture value{};
+        return &value;
+    }
     }
     return nullptr;
 }
@@ -221,6 +235,7 @@ inline void* given(unsigned index) {
     case 6: return &given<engine::navigation::AgentSettings>();
     case 7: return &given<engine::navigation::Go>();
     case 8: return &given<engine::navigation::CrowdSettings>();
+    case 9: return &given<engine::navigation::Picture>();
     }
     return nullptr;
 }
@@ -241,6 +256,7 @@ inline void clear(unsigned index, void* at) {
     case 6: *static_cast<engine::navigation::AgentSettings*>(at) = {}; break;
     case 7: *static_cast<engine::navigation::Go*>(at) = {}; break;
     case 8: *static_cast<engine::navigation::CrowdSettings*>(at) = {}; break;
+    case 9: *static_cast<engine::navigation::Picture*>(at) = {}; break;
     }
 }
 

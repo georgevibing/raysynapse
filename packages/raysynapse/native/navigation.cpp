@@ -5,6 +5,9 @@
 
 #include "navigation.gen.hpp"
 #include "desk.hpp"
+#include "sheet.hpp"
+
+#include <engine/render/debug.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -17,29 +20,9 @@
 namespace {
 using namespace emscripten;
 using namespace engine::navigation;
-using package::address, package::given, package::keep, package::Address;
+using package::address, package::given, package::keep, package::Address, package::view, package::bytes, package::array;
 
-template <class T> std::span<const T> view(Address at, std::size_t count) { return {reinterpret_cast<const T*>(at), count}; }
-std::span<const std::byte> bytes(Address at, std::size_t size) { return view<std::byte>(at, size); }
-val array(std::span<const std::byte> from) { // A copy, which outlives the memory here.
-    return val::global("Uint8Array").new_(typed_memory_view(from.size(), reinterpret_cast<const unsigned char*>(from.data())));
-}
-
-class Row { // Of numbers, until the next call that answers with one.
-    std::vector<double> all;
-
-  public:
-    Row& start() {
-        all.clear();
-        return *this;
-    }
-    template <class... T> Row& add(T... numbers) {
-        (all.push_back(double(numbers)), ...);
-        return *this;
-    }
-    Row& add(glm::vec3 at) { return add(at.x, at.y, at.z); }
-    Address at() const { return reinterpret_cast<Address>(all.data()); }
-} row;
+package::Row row; // Until the next call that answers with one.
 
 struct Place {
     Pose pose;
@@ -171,6 +154,7 @@ class Ways {
 
     unsigned id() const { return own(); }
     Address stats() const { return keep(map.stats()); }
+    Address draw() const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; map.draw(lines, given<Picture>()); draws.add(lines); }); }
     unsigned problems() const { return unsigned(map.problems().size()); }
     std::string problem(unsigned index) const { return index < map.problems().size() ? map.problems()[index] : std::string(); }
 };
@@ -222,6 +206,7 @@ class People {
         row.start(), list(crowd.state(member(number)));
         return row.at();
     }
+    Address draw(float x, float y, float z, float distance) const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; crowd.draw(lines, {x, y, z}, distance); draws.add(lines); }); }
     Address crossings() const {
         const auto all = crowd.crossings();
         row.start().add(all.size());
@@ -237,16 +222,17 @@ class People {
 EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
     package::bindDesk();
     function("prices", &prices);
+    function("sheetWords", +[](unsigned index) { return package::sheet.words(index); });
 #define METHOD(name) .function(#name, &Ways::name)
     class_<Ways>("Ways").constructor<>()
         METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(platform) METHOD(drive) METHOD(pose) METHOD(remove) METHOD(open) METHOD(isOpen)
         METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(stream) METHOD(unload) METHOD(loaded) METHOD(bakeOverview) METHOD(loadOverview) METHOD(save) METHOD(restore)
         METHOD(nearest) METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(line) METHOD(wall) METHOD(slide) METHOD(random)
-        METHOD(id) METHOD(stats) METHOD(problems) METHOD(problem);
+        METHOD(id) METHOD(draw) METHOD(stats) METHOD(problems) METHOD(problem);
 #undef METHOD
 #define METHOD(name) .function(#name, &People::name)
     class_<People>("Crowd").constructor<Ways&>()
         METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update) METHOD(waiting)
-        METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
+        METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(draw) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
 #undef METHOD
 }

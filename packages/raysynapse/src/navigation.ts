@@ -3,13 +3,15 @@
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';
 import { components } from './math.js';
-import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
 import { copyOf } from './options.js';
+import { show, type DebugTarget } from './sheet.js';
 import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
 import { compile, guard, lend, locate, once, start } from './wasm.js';
 
 export { RaySynapseError, type ErrorCode } from './errors.js';
-export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Picture, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
 
 /** What {@link createMap} takes. */
@@ -113,6 +115,11 @@ export interface Area {
   readonly low: Vec2;
   readonly high: Vec2;
 }
+/** What {@link NavigationMap.draw} shows, and how. */
+export interface PictureOptions extends Input<Picture> {
+  /** The group of `renderer.debug` that it is in. @defaultValue 'navigation' */
+  readonly channel?: string;
+}
 /** How reading baked ground went. */
 export interface Report {
   readonly ok: boolean;
@@ -182,6 +189,7 @@ export interface NativeWays {
   slide(x: number, y: number, z: number, polygon: number, ...to: Three): number;
   random(roll: () => number, near: boolean, x: number, y: number, z: number, within: number): number;
   id(): number;
+  draw(): number;
   stats(): number;
   problems(): number;
   problem(index: number): string;
@@ -205,6 +213,7 @@ export interface NativeCrowd {
   agents(): number;
   state(agent: number): number;
   crossings(): number;
+  draw(x: number, y: number, z: number, distance: number): number;
   save(): Uint8Array;
   restore(at: number, size: number): boolean;
 }
@@ -217,6 +226,7 @@ interface Module extends DeskModule {
   Ways: new () => NativeWays & Owned;
   Crowd: new (ways: NativeWays) => NativeCrowd & Owned;
   prices(at: number, count: number): void;
+  sheetWords(index: number): string;
 }
 
 const what = 'Pathfinding';
@@ -384,6 +394,12 @@ export class NavigationMap {
     });
   }
 
+  /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
+  draw(to: DebugTarget, options: PictureOptions = {}): void {
+    const { channel = 'navigation', ...picture } = options;
+    this.#desk.give('Picture', { eye: to.eye, ...picture }, 'draw');
+    show(to, this.#desk.module, this.#run((ways) => ways.draw()), channel);
+  }
   get stats(): Stats { return copyOf(this.#desk, 'Stats', this.#run((ways) => ways.stats())) as Stats; }
   /** What went wrong while the game played, each once, in words. The console has them too. */
   get problems(): readonly string[] { return this.#run((ways) => Array.from({ length: ways.problems() }, (_, i) => ways.problem(i))); }
@@ -590,6 +606,10 @@ export class Crowd {
   get agents(): readonly Agent[] { return this.#owner.rows() && this.#list; }
   /** By the number that a save kept. */
   agent(number: number): Agent | null { return this.agents.find((agent) => agent.number === number) ?? null; }
+  /** Bodies, their ways and where they go as lines, for `renderer.debug`. Call it once a frame. `distance` is in metres from the eye. */
+  draw(to: DebugTarget, { distance = 40, channel = 'crowd' }: { readonly distance?: number; readonly channel?: string } = {}): void {
+    show(to, this.#desk.module, this.#owner.run((own) => own.draw(...to.eye, distance)), channel);
+  }
   /** Who has begun to cross a link in the last update. */
   get crossings(): readonly Crossing[] {
     const at = this.#owner.run((own) => own.crossings()) >> 3, n = this.#desk.memory.HEAPF64.slice(at, at + 1 + this.#desk.memory.HEAPF64[at]! * 10);

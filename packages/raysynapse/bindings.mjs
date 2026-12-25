@@ -402,7 +402,6 @@ const saves = {
 
 // The navigation module. See src/navigation.ts and native/navigation.cpp.
 const navigation = 'engine/navigation/navigation.hpp', crowd = 'engine/navigation/crowd.hpp', inScript = 'in src/navigation.ts';
-const noLines = skipped('the package draws no debug lines');
 const ground = {
   given: true,
   alsoEnums: ['Is', 'Doing', 'Why'],
@@ -416,11 +415,11 @@ const ground = {
     { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it', on: 'AgentOptions in src/navigation.ts has it' } },
     { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
     { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
+    { name: 'Picture', cpp: 'engine::navigation::Picture', file: navigation },
   ],
   otherStructs: {
     [navigation]: {
       Pose: 'position and rotation in Place', Triangles: 'Mesh in src/navigation.ts', Shape: inScript, Handle: inScript, Spot: inScript, Corner: inScript, Path: inScript, Hit: inScript, Refused: inScript, Report: inScript, Area: inScript,
-      Picture: 'the package draws no debug lines',
     },
     [crowd]: { Agent: 'a class in src/navigation.ts', Crossing: inScript },
   },
@@ -434,7 +433,7 @@ const ground = {
         block: 'NavigationMap.block', mark: 'NavigationMap.mark', door: 'NavigationMap.door', open: { to: 'NavigationMap.open', overloads: 2 }, isOpen: 'NavigationMap.isOpen', link: 'NavigationMap.link',
         save: 'NavigationMap.save', restore: 'NavigationMap.restore', nearest: 'NavigationMap.nearest', path: 'NavigationMap.path', find: 'NavigationMap.find', take: 'NavigationMap.find', forget: skipped('an answer that nobody waits for costs one search'),
         fresh: 'NavigationMap.fresh', reaches: 'NavigationMap.reaches', line: 'NavigationMap.line', wall: 'NavigationMap.wall', slide: 'NavigationMap.slide', random: { to: 'NavigationMap.random and NavigationMap.randomNear', overloads: 2 },
-        settings: skipped('the page gave them'), id: 'NavigationMap.id', stats: 'NavigationMap.stats', problems: 'NavigationMap.problems', draw: noLines,
+        settings: skipped('the page gave them'), id: 'NavigationMap.id', stats: 'NavigationMap.stats', problems: 'NavigationMap.problems', draw: 'NavigationMap.draw',
       },
     },
     {
@@ -442,7 +441,7 @@ const ground = {
       methods: {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
         update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
-        draw: noLines, save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
+        draw: 'Crowd.draw', save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
       },
     },
   ],
