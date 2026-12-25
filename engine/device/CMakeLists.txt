@@ -506,9 +506,10 @@ set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusion
 # the light buffer, so there is one set of those.
 set(contact "${CMAKE_CURRENT_SOURCE_DIR}/shaders/contact-shadows.slang")
 engine_shader(contactClear "${dir}" contact-clear "${contact}" contactPass compute -DCLEAR=1)
+engine_shader(contactClearFour "${dir}" contact-clear4 "${contact}" contactPass compute -DCLEAR=1 -DFOUR_SAMPLES=1)
 engine_shader(contactOne "${dir}" contact-shadows "${contact}" contactPass compute)
 engine_shader(contactFour "${dir}" contact-shadows4 "${contact}" contactPass compute -DFOUR_SAMPLES=1)
-set(contacts "${contactClear}" "${contactOne}" "${contactFour}")
+set(contacts "${contactClear}" "${contactClearFour}" "${contactOne}" "${contactFour}")
 add_custom_target(engine-contact-shadow-shaders DEPENDS ${contacts})
 set_property(TARGET engine-contact-shadow-shaders PROPERTY FILES "${contacts}")
 # Volumetric fog: froxel lighting, integration and the background. Staged only by

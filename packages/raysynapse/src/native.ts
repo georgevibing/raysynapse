@@ -117,6 +117,7 @@ export interface NativeRenderer {
   diffuseBytes(): number;
   occlusionTraced(): boolean;
   contactShadows(): boolean;
+  contactLamps(): number;
   coatMapsLimited(): boolean;
 }
 interface Functions {

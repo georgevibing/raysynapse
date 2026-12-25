@@ -93,6 +93,7 @@ node dense-scene.mjs out/scan scan                                       # the s
 node dense-scene.mjs out/grove grove                                     # plants in the wind
 node dense-scene.mjs out/open open                                       # a field where nothing hides anything
 node dense-scene.mjs out/painted painted --stream                        # the town in four stones, with 96 images of 2048 texels
+node dense-scene.mjs out/night scan --night                              # no sun and six lamps, for contact shadows from lamps
 kit-check out/town --dense-scene                                         # ours-*.png, and full-*.png with every triangle
 kit-check out/town --dense-film                                          # the first 60 frames of each path instead
 kit-check out/town --dense-cost                                          # times. Needs -DKIT_CHECK_COST=ON

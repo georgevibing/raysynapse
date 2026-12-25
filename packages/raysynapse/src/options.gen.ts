@@ -161,8 +161,8 @@ export interface Quality {
   ambientOcclusion: boolean;
   /**
    * Reserve contact shadows for `Effects.contactShadows`: readable camera depth, two compute
-   * programs and 4 bytes a pixel of the largest view. Requires photometric raster and
-   * engine_stage_contact_shadows.
+   * programs and 4 bytes a pixel of the largest view, or 8 with lamps. Requires photometric raster
+   * and engine_stage_contact_shadows.
    * @defaultValue false
    */
   contactShadows: boolean;
@@ -362,7 +362,10 @@ export interface Effects {
   /** Off by default. Needs `Quality.ambientOcclusion`. */
   get ambientOcclusion(): AmbientOcclusion;
   set ambientOcclusion(value: Input<AmbientOcclusion>);
-  /** Fine shadows of the sun where things touch. Off by default. Needs `Quality.contactShadows`. */
+  /**
+   * Fine shadows of the sun and of lamps where things touch. Off by default. Needs
+   * `Quality.contactShadows`.
+   */
   get contactShadows(): ContactShadows;
   set contactShadows(value: Input<ContactShadows>);
   /** Volumetric fog. Empty by default. Needs `Quality.fogTile`. */
@@ -637,6 +640,11 @@ export interface ContactShadows {
    * @defaultValue 0.005
    */
   thickness: number;
+  /**
+   * How many lamps with a shadow map have them too: those that light the view most. [0, 4].
+   * @defaultValue 4
+   */
+  lamps: number;
 }
 
 /**
@@ -2054,6 +2062,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['enabled', 'bool'],
     ['strength', 'f32'],
     ['thickness', 'f32'],
+    ['lamps', 'u32'],
   ]],
   ['Fog', [
     ['extinction', 'f32'],

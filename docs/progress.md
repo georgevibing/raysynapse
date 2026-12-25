@@ -43,6 +43,65 @@
 
 **Numbers from yesterday.** The first `./dev measure` saved its times and compared with them later. The same build then came out as slower on a laptop that had become warm. It now keeps the build and plays both in turns.
 
+## Contact shadows from lamps
+
+25 December 2026 · [Contact shadows](contact-shadows.md#light-a-scene-with-lamps), `ContactShadows::lamps` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#contact-shadows-from-lamps)
+
+**Outcome.** Up to four lamps with a shadow map throw the fine shadows that the sun has had since [the first step](#contact-shadows-from-the-sun). Less light comes through the joints of a wall beside a lamp. A reviewer put our street at night before Unreal's. One limit was missed, and the one for time as well if whole frames count.
+
+**Beside Unreal Engine 5.9**, the scanned town at night with six lamps and no sun, 30 frames of each path. Pixels that differ from Unreal by more than 12 of 255:
+
+| Path | Lighter, without | With | Darker, without | With | Mean difference, without | With |
+|---|---|---|---|---|---|---|
+| Close | 0.783% | 0.553% | 2.368% | 2.426% | 3.145 | 3.074 |
+| Street | 0.419% | 0.348% | 2.404% | 2.441% | 2.831 | 2.814 |
+| Roofs | 0.123% | 0.123% | 0.027% | 0.030% | 0.247 | 0.247 |
+
+These lamps have one page of 512 texels a side, 36 MiB in all, and the film is from before the last change to the pass, which is point 2 of the outside look. With up to four pages of 256 a side, from a pool of 56 MiB, the maps alone are better and the pass adds less:
+
+| Path | Lighter, without | With | Darker, without | With | Mean difference, without | With |
+|---|---|---|---|---|---|---|
+| Close | 0.448% | 0.391% | 2.267% | 2.307% | 2.973 | 2.958 |
+| Street | 0.407% | 0.338% | 2.443% | 2.477% | 2.822 | 2.808 |
+| Roofs | 0.123% | 0.123% | 0.028% | 0.029% | 0.251 | 0.251 |
+
+**The limits**
+
+| Limit | Result |
+|---|---|
+| A quarter fewer light pixels in close and street | Close: met, 29%. **Street: missed, 17%.** 0.05% of the picture is skyline, which is dark blue here and black in Unreal, and no shadow changes that. Without it the gain is 19%. With the finer maps the pass takes 13% and 17% more off |
+| Darker pixels at most 0.1 points more, mean no larger | Met in every path with both kinds of map |
+| At most 0.1 ms for a lamp that fills the view, 0.3 ms for four | Met for the pass alone in Chromium: 0.04 to 0.08 ms for one, 0.12 to 0.28 ms for four. On Direct3D 12 only whole frames were timed. They grow by 0.10 to 0.15 ms with one lamp and by 0.10 to 0.31 ms with four. **By that measure it is missed:** in two of three paths with one lamp, and by a hair in street with four. The same frame without the pass varies by up to 0.26 ms |
+| Four more bytes a pixel, only while a lamp uses them | Met |
+| No jump when lamps change places | Met, tested with a camera that walks past six lamps in 4,000 steps |
+| Off, and a view with only a sun | Met, 180 of 180 pictures at night and 360 of 360 in the sun, byte for byte |
+| A lamp inside its own lampshade no darker than its map makes it | Met on both players. The check fails when the rule is switched off |
+| Nothing that crawls, flickers or trails that Unreal does not show as strongly | Met, with one flaw found and removed, below |
+
+**Time** at 1920 × 1080:
+
+| Path | Lamps | Direct3D 12, whole frame without, with, without and with them | Chromium, the pass alone |
+|---|---|---|---|
+| Close | 4 | 11.210, 11.580, 11.311, 11.524 ms | 0.259 ms |
+| Street | 4 | 10.850, 11.132, 10.762, 11.091 ms | 0.281 ms |
+| Roofs | 4 | 6.219, 6.273, 6.174, 6.315 ms | 0.118 ms |
+| Close | 1 | 11.204, 11.446, 11.468, 11.420 ms | 0.079 ms |
+| Street | 1 | 10.584, 10.750, 10.629, 10.771 ms | 0.074 ms |
+| Roofs | 1 | 6.178, 6.300, 6.187, 6.317 ms | 0.039 ms |
+
+Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs without the pass differ by as much. At first the pass took 0.305 ms there with four. The depth beside the shade is now written once and not by every lamp, and where the pass leaves no light the colour pass skips the shadow map. The six lamps with their maps take most of these frames. [Lamp cost](engineering/shadows.md#steps) is a step of its own.
+
+**An outside look.** A reviewer compared 60 frames of each path from ours without, ours with and Unreal, without knowing which was which.
+
+1. Street: ours with contact shadows first, Unreal second, ours without last. Close: ours with and Unreal level, ours without last. Without them bright dashes stand in dark joints.
+2. Roofs: ours without and Unreal level, ours with them last. A ledge about 40 m away drew a faint smudge on the wall behind it. A surface counted as half a percent of its distance thick, 20 cm there. For lamps it is now never more than 5 cm. The smudge is gone and the gain in the other paths is the same.
+3. In both of ours the edge of a shadow shows square notches on the faces of near blocks, where Unreal has soft smudges. That is the shadow map.
+4. Unreal has a mottled band of light in one joint that ours has less of.
+
+**On both players** three small boxes that no shadow map holds darken the floor behind them alike, on a stock material, one with lobes and a host shader, alone, together with the sun and with four samples a pixel (`kit-check --shade`, 156 readings).
+
+**Not tried.** A laptop, a phone and another make of card. The reviewer saw stills and strips, not the film at full speed.
+
 ## Find the way
 
 25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium; Linux, Windows and WebAssembly in CI · [How it works](engineering/how-it-works.md#find-the-way)

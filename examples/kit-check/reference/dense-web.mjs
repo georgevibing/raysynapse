@@ -20,6 +20,7 @@ let at = 16 + Number(words[15]);
 at += 1 + 6 * Number(words[at]);
 const [shots, frames] = words.slice(at, at + 2).map(Number);
 const names = Array.from({ length: shots }, (_, i) => words[at + 2 + i * (1 + 6 * frames)]);
+const night = JSON.parse(readFileSync(join(scene, 'scene.json'), 'utf8')).lamps?.length > 0;
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const port = 20000 + Math.floor(Math.random() * 20000);
@@ -104,8 +105,8 @@ try {
         times.push(`${middle(all, .5, 3)} (${Math.max(...all).toFixed(3)})`);
       }
       console.log(`${name}  graphics card without, with, without and with ${what}, median and longest: ${times.join('  ')}`);
-      if (wide) {
-        for (const [kind, on] of [['near', without], ['wide', both]]) {
+      {
+        for (const [kind, on] of wide ? [['near', without], ['wide', both]] : [['plain', without], ['contact', both]]) {
           const url = await page.evaluate(async ([shot, on]) => {
             window.denseContact(on);
             for (let i = 0; i < 40; ++i) await window.denseDraw(shot, 0, i === 0);
@@ -114,17 +115,20 @@ try {
           }, [shot, on]);
           writeFileSync(join(to, `${kind}-${name}-0.png`), Buffer.from(url.split(',')[1], 'base64'));
         }
-        continue;
+        if (wide) continue;
       }
       // A whole frame also has the waits between its parts. The pass has its own clock.
-      const alone = await page.evaluate(async ([shot, frames]) => {
+      // At night first with the four lamps that matter most, then with one.
+      for (const most of night ? [4, 1] : [0]) {
+      const alone = await page.evaluate(async ([shot, frames, on]) => {
         const all = [];
-        window.denseContact(1);
+        window.denseContact(on);
         for (let i = 0; i < frames; ++i) { all.push(await window.densePass('Contact shadows', shot, i, i === 0)); await window.denseBusy(); }
         return all;
-      }, [shot, frames]);
+      }, [shot, frames, most === 1 ? 5 : 1]);
       if (alone.includes(null)) throw Error('Contact shadows did not draw');
-      console.log(`${name}  the pass alone: ${middle(alone, .5, 3)}, 95% below ${middle(alone, .95, 3)}`);
+      console.log(`${name}  the pass alone${most ? ` with ${most} of the lamps` : ''}: ${middle(alone, .5, 3)}, 95% below ${middle(alone, .95, 3)}`);
+      }
     }
   } else if (travel) {
     await page.evaluate(() => window.denseOpen(true, true, 1024));

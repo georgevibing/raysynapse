@@ -1196,11 +1196,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int denseDraw(unsigned shot, unsigned pose, int 
     std::cerr << e.what() << '\n';
     return 0;
 }
-// 1 for contact shadows, 2 for the wide sun maps, 3 for both. Before denseOpen it also reserves them.
+// 1 for contact shadows, 2 for the wide sun maps, 3 for both. 4 more leaves them to one lamp. Before denseOpen it also reserves them.
 extern "C" EMSCRIPTEN_KEEPALIVE void denseContact(int on) {
     if (!dense)
         dense = std::make_unique<densecheck::Browser>(std::uint64_t(1024) << 20);
-    dense->shadows((on & 1) != 0, (on & 2) != 0);
+    dense->shadows((on & 1) != 0, (on & 2) != 0, (on & 4) != 0);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* denseState() {
     static std::string text;

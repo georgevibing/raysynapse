@@ -91,6 +91,8 @@ export interface RendererStats {
     readonly focus: 'none' | 'compact' | 'layered';
     /** Whether `contactShadows` draw. False where the shadow map alone does. */
     readonly contactShadows: boolean;
+    /** How many lamps have them, at most `ContactShadows.lamps`. */
+    readonly contactLamps: number;
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -909,8 +911,8 @@ export interface Quality {
     ambientOcclusion: boolean;
     /**
      * Reserve contact shadows for `Effects.contactShadows`: readable camera depth, two compute
-     * programs and 4 bytes a pixel of the largest view. Requires photometric raster and
-     * engine_stage_contact_shadows.
+     * programs and 4 bytes a pixel of the largest view, or 8 with lamps. Requires photometric raster
+     * and engine_stage_contact_shadows.
      * @defaultValue false
      */
     contactShadows: boolean;
@@ -1109,7 +1111,10 @@ export interface Effects {
     /** Off by default. Needs `Quality.ambientOcclusion`. */
     get ambientOcclusion(): AmbientOcclusion;
     set ambientOcclusion(value: Input<AmbientOcclusion>);
-    /** Fine shadows of the sun where things touch. Off by default. Needs `Quality.contactShadows`. */
+    /**
+     * Fine shadows of the sun and of lamps where things touch. Off by default. Needs
+     * `Quality.contactShadows`.
+     */
     get contactShadows(): ContactShadows;
     set contactShadows(value: Input<ContactShadows>);
     /** Volumetric fog. Empty by default. Needs `Quality.fogTile`. */
@@ -1378,6 +1383,11 @@ export interface ContactShadows {
      * @defaultValue 0.005
      */
     thickness: number;
+    /**
+     * How many lamps with a shadow map have them too: those that light the view most. [0, 4].
+     * @defaultValue 4
+     */
+    lamps: number;
 }
 /**
  * A participating medium lit by the sun, the local lights and the ambient light. Extinction is

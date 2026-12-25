@@ -75,7 +75,7 @@ So a page never takes more draws than without the setting. A cascade that follow
 
 `Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
 
-## Contact shadows of the sun
+## Contact shadows of the sun and of lamps
 
 Guide: [Contact shadows](../contact-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
 
@@ -90,6 +90,16 @@ The pass runs between the depth of a view and its colour. It follows [Screen Spa
 - **No noise and no history.** Nothing trails, and a cut shows the shade at once.
 
 The words lie in the light buffer behind the light points, so the colour pass needs no other binding on either backend.
+
+**Lamps** run the same pass, once for each. Five differences:
+
+- **Which ones.** Of the lamps with a shadow map, the up to four that light the view most: their brightness, over the squared distance to the camera, times the share of their range that the view can hold. A lamp loses its strength as the next one comes close to it, so two lamps never swap at once.
+- **Where.** Only the lines that cross the box around the range of the lamp. A lamp far off costs a part of the full price.
+- **A second word** behind those of the whole view has a byte for each lamp. It holds one to eight ones, from no light to all of it. Where two lines cross a pixel the lighter one must win, and with this code that is a single `or`, so four lamps share a word without waiting for each other. The depth is written once, by the sun or by the pass that clears.
+- **Its own shade.** Nothing within 25 cm of a lamp counts as a caster. Otherwise a thin lampshade in the picture would darken half a room that the shadow map lights.
+- **Not too thick.** A surface counts as half a percent of its distance thick, but for a lamp never as more than 5 cm. Without that end a ledge 40 m away drew a smudge on the wall behind it.
+
+Where the pass leaves no light at all, the colour pass skips the shadow map of that lamp.
 
 ## Many lights
 

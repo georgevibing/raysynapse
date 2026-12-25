@@ -36,8 +36,9 @@ struct alignas(16) Constants {
     materials::Probes probes;
     glm::vec4 occlusion{}; // Ambient occlusion: x strength or 0, zw field size. Zero while off.
     std::array<CutawayData, maxCutaways> cutaways{}; // The turn of the grain is in shape.w.
-    glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength. Zero while off.
-    glm::vec4 spare[7]{};
+    glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength of the sun's, height with those of lamps.
+    glm::vec4 contactLamps{-1}, contactStrengths{0}; // The lamps that have them, by their place in the list.
+    glm::vec4 spare[5]{};
 };
 static_assert(sizeof(Constants) == 1024 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
@@ -342,11 +343,29 @@ struct ReceiverDraws {
     }
 };
 void reverseDepth(Constants& frame, glm::vec2 planes);
-// Whether a view wants contact shadows and has a sun with shadows that they can add to.
-inline bool contactShown(const Effects& effects, const Constants& frame) {
-    return effects.contactShadows.enabled && effects.contactShadows.strength > 0 && !effects.jointFiltering &&
-           effects.finish.debug != Finish::layers && frame.filter.w >= 0 &&
-           glm::any(glm::greaterThan(glm::vec3(frame.radiance), glm::vec3(0)));
+// Whether a view wants contact shadows, and which lights with shadows it has that they can add to.
+struct ContactLights {
+    bool sun = false, lamps = false;
+    [[nodiscard]] bool any() const { return sun || lamps; }
+};
+inline ContactLights contactShown(const Effects& effects, const Constants& frame, std::span<const uint32_t> pages) {
+    const auto& c = effects.contactShadows;
+    if (!c.enabled || !(c.strength > 0) || effects.jointFiltering || effects.finish.debug == Finish::layers || frame.filter.w < 0)
+        return {};
+    return {glm::any(glm::greaterThan(glm::vec3(frame.radiance), glm::vec3(0))), c.lamps > 0 && contactPages(pages)};
+}
+// Fills the constants of the camera and returns what the pass draws. `first` is the first word of the shade.
+inline ContactPlan contactView(Constants& frame, const Effects& effects, ContactLights shown, std::span<const uint32_t> lights,
+                               std::span<const uint32_t> pages, unsigned width, unsigned height, bool reverse, unsigned first) {
+    const auto& settings = effects.contactShadows;
+    const glm::vec3 eye(frame.eyeTime);
+    const auto lamps = shown.lamps ? contactLamps(lights, pages, frame.vp, eye, width, height, settings.lamps) : ContactLamps{};
+    frame.contact = contactShade(settings, first, width, height, shown.sun, shown.lamps);
+    for (unsigned i = 0; i < lamps.count; ++i) {
+        frame.contactLamps[int(i)] = float(lamps.lamps[i].id);
+        frame.contactStrengths[int(i)] = settings.strength * lamps.lamps[i].strength;
+    }
+    return contactPlan(frame.vp, eye, width, height, reverse, first, glm::vec3(frame.direction), shown.sun, lamps, shown.lamps, settings);
 }
 void configureAtmosphere(Constants& frame, const Effects& effects);
 // With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,
@@ -628,7 +647,8 @@ enum CameraPart : unsigned {
     PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
     PART_CUTAWAYS = 8192,  // Soft holes in what hides a place from the camera.
     PART_CONTACT = 16384,  // Contact shadows of the sun.
-    PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT,
+    PART_CONTACT_LAMPS = 32768, // And those of lamps.
+    PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT | PART_CONTACT_LAMPS,
     // The reflection pass alone: the program ends with the surface that it records. No camera has it.
     PART_SURFACE = 4096,
     // A layer of the picture. In a browser only the programs of ScenePass::layered have it. With
@@ -670,7 +690,8 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
            (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
            (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u) |
-           (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u) | (frame.contact.z > 0 ? PART_CONTACT : 0u);
+           (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u) | (frame.contact.z > 0 ? PART_CONTACT : 0u) |
+           (frame.contact.w > 0 ? PART_CONTACT_LAMPS : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

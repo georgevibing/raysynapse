@@ -314,7 +314,7 @@ struct Quality {
     // See docs/ambient-occlusion.md.
     bool ambientOcclusion = false;
     // Reserve contact shadows for Effects::contactShadows: readable camera depth, two compute programs and
-    // 4 bytes a pixel of the largest view. The depth of a view then draws before its colour. Requires
+    // 4 bytes a pixel of the largest view, or 8 with lamps. The depth of a view then draws before its colour. Requires
     // photometric raster and engine_stage_contact_shadows. See docs/contact-shadows.md.
     bool contactShadows = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
@@ -494,7 +494,7 @@ struct Effects {
     Exposure exposure{};
     // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
     AmbientOcclusion ambientOcclusion{};
-    // Fine shadows of the sun where things touch. Off by default. Needs Quality::contactShadows. See
+    // Fine shadows of the sun and of lamps where things touch. Off by default. Needs Quality::contactShadows. See
     // docs/contact-shadows.md.
     ContactShadows contactShadows{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
@@ -731,6 +731,8 @@ class Pipeline final {
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
     // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
     [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
+    // How many lamps had them in that view, at most ContactShadows::lamps.
+    [[nodiscard]] unsigned contactLamps() const noexcept { return activeContactLamps; }
     // True when the last submitted view ran OcclusionQuality::traced and not its fallback.
     [[nodiscard]] bool occlusionTraced() const noexcept { return activeTraced; }
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
@@ -1195,6 +1197,7 @@ class Pipeline final {
     FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;
     bool activeContact = false;
+    unsigned activeContactLamps = 0;
     ScatterMode activeScatter = ScatterMode::none;
     PictureLayer activeLayer = PictureLayer::finished;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);

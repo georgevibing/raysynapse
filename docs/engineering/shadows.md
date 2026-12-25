@@ -40,7 +40,7 @@ A published answer to light on bumps that a surface has turned away from was als
 5. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 4 draw everywhere else.
 6. **Lamp cost** on a laptop, with a default that fits.
 
-Steps 1 to 3 are done. Step 3 was added on 25 December 2026, after the first review. It [missed two of its limits](../progress.md#sun-shadows-into-the-distance), and none was changed.
+Steps 1 to 4 are done. Step 3 was added on 25 December 2026, after the first review. It [missed two of its limits](../progress.md#sun-shadows-into-the-distance) and step 4 [missed one, and its time by one of two measures](../progress.md#contact-shadows-from-lamps). None was changed.
 
 The filter stays at 36 samples. The owner decided that on 23 December 2026.
 
@@ -76,10 +76,29 @@ Frozen on 25 December 2026, before the first picture of this step. The plan is o
 
 Two limits were missed. The 0.50% was out of reach: 0.60% lies on the skyline and in the relief of the bricks, where a sun map changes nothing. And one map was not enough, so there are two.
 
+### Contact shadows from lamps
+
+Frozen on 25 December 2026, before the first picture of this step. The scene is `scan` at night: no sun, a dim even sky and six lamps, all with shadow maps in both engines. The plan is the pass of the sun, once for each of the four lamps that light the most of a view. A pixel keeps the shade of all four in one more word.
+
+| | Limit |
+|---|---|
+| Beside Unreal, `scan --night`, three paths, even frames 0 to 58 | Pixels lighter than Unreal by more than 12 codes: at least a quarter fewer in `close` and `street`. Darker ones at most 0.1 points more, mean difference no larger in any path |
+| Time at 1920 × 1080 on an RTX 4090 | At most 0.1 ms for a lamp whose light fills the view and 0.3 ms for four, on both backends. Nothing without a lamp |
+| Memory | Four more bytes for each pixel of a view, only while a lamp uses them |
+| Which lamps | No jump when one takes the place of another, or when a lamp comes into view |
+| Off, and a view with only a sun | The same pictures, byte for byte |
+| A lamp inside its own lampshade | No darker than its shadow map makes it |
+| In motion | A reviewer who sees footage at normal speed finds nothing that crawls, flickers or trails and that Unreal does not show as strongly |
+
+If the first films show that lamp maps already hold the contact as well as Unreal does, the step ends there and nothing is added.
+
+They did not, so the pass went in. `street` missed its limit: 17% fewer pixels are too light, not 25%. What is left there lies on the skyline and in the relief of the bricks.
+
 ## Tried and left out
 
 - **A shadowing term for bumps**, after [Chiang, Li and Burley](https://doi.org/10.1145/3306307.3328172) (2019). It removed the stripes in one close-up, and made every frame darker than Unreal. With that term and five simpler ones, pixels too dark rose from 0.54% to between 0.73 and 0.89% over eight frames.
 - **Less room for faces almost along the light.** The filter lets a tap follow the plane of its surface toward the light. Ending that below 3 degrees brought specks back on curved ground, 11 to 76 with the hard filter. It now ends only for faces that have turned away.
 - **A soft edge at contact everywhere, with contact shadows to hold small things.** It hid the teeth on a body. But a 5 cm cube on flat ground lost its shadow in a sun 11 degrees high, 6.75 cm from the cube on, because contact shadows end after 60 pixels. In the film beside Unreal the gain in `close` fell from 31% to 5%. So the soft edge now belongs to bodies alone.
 - **One wide map for the distance.** Out to 320 m its texels are 0.8 m wide, and light came through the foot of the houses right behind the last cascade. Out to 160 m it was clean and ended too early. Two maps have both.
+- **A thickness for lamps that grows with the distance**, as for the sun. A ledge 40 m away counted as 20 cm deep and drew a smudge on the wall behind it. For a lamp it ends at 5 cm.
 - **Contact shadows from pixels at an edge.** The published code lets them cast unless a game asks otherwise. On hills their crests drew 669 dots. They cast nothing now, and the film beside Unreal kept its gain.

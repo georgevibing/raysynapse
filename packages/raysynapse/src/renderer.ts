@@ -94,6 +94,8 @@ export interface RendererStats {
   readonly focus: 'none' | 'compact' | 'layered';
   /** Whether `contactShadows` draw. False where the shadow map alone does. */
   readonly contactShadows: boolean;
+  /** How many lamps have them, at most `ContactShadows.lamps`. */
+  readonly contactLamps: number;
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -591,6 +593,7 @@ export class Renderer {
       scatter: native.run('scatterMode') as RendererStats['scatter'],
       focus: native.run('focusBlur') as RendererStats['focus'],
       contactShadows: native.run('contactShadows') as boolean,
+      contactLamps: native.run('contactLamps') as number,
     });
   }
 

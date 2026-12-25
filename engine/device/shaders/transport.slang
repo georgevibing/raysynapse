@@ -132,13 +132,27 @@ float lobeSun(Surface s,float coat,float3 position,float3 surface,float3 plane,b
 #include "lights.slang"
 // The sun that contact-shadows.slang leaves to a pixel. `steep` is the change of its depth to the next one.
 // Glass and thin lines wrote no depth, so the shade there is that of a surface behind them.
+uint contactPixel(float3 clip) { return uint(frame.contact.x)+uint(clip.y)*uint(frame.contact.y)+uint(clip.x); }
+bool contactOwn(uint word,float3 clip,float steep) {
+    return abs(asfloat(word&0xffffff00u)-clip.z)<=2.*steep+1e-4*clip.z;
+}
 float sunContact(float3 clip,float steep) {
     if(!holds(PART_CONTACT) || frame.contact.z<=0.) return 1.;
-    uint word=lightSet[uint(frame.contact.x)+uint(clip.y)*uint(frame.contact.y)+uint(clip.x)];
-    float depth=asfloat(word&0xffffff00u);
-    bool own=abs(depth-clip.z)<=2.*steep+1e-4*clip.z;
-    return own?1.-frame.contact.z*(1.-float(word&255u)/255.):1.;
+    uint word=lightSet[contactPixel(clip)];
+    return contactOwn(word,clip,steep)?1.-frame.contact.z*(1.-float(word&255u)/255.):1.;
 }
+#if defined(SHADOW_PAGES) && !defined(BARE_CAMERA)
+// The same for lamps, once before localLights. lampContact in lights.slang reads what this finds.
+void lampContacts(float3 clip,float steep) {
+    if(!holds(PART_CONTACT_LAMPS) || frame.contact.w<=0.) return;
+    uint pixel=contactPixel(clip);
+    if(!contactOwn(lightSet[pixel],clip,steep)) return;
+    uint shades=lightSet[pixel+uint(frame.contact.y)*uint(frame.contact.w)];
+    // One to eight ones for each lamp. None where no line came by.
+    float4 steps=float4(uint4(countbits(shades&255u),countbits(shades>>8u&255u),countbits(shades>>16u&255u),countbits(shades>>24u)));
+    lampDark=frame.contactStrengths*select(steps>0.,(8.-steps)/7.,0.);
+}
+#endif
 #if (defined(MATERIAL) || defined(LOBES)) && !defined(DIFFUSE_GRID) && defined(REFLECT)
 #define MATERIAL_PATCHES 1
 #endif
@@ -959,6 +973,9 @@ Result psScene(Varying i,bool front:SV_IsFrontFace
             if(t*den>0.) receiver=origin+r*t;
         }
 #ifdef SHADOW_PAGES
+#if defined(PHOTOMETRIC) && !defined(BARE_CAMERA)
+        lampContacts(i.clip.xyz,depthSteep);
+#endif
 #ifndef SAMPLE_CUTOUTS
         // Uniform for the whole draw. Keep the unshadowed spot loop free
         // of per-light page lookups, retaining sun and built-in point pages.

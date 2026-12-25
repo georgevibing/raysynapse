@@ -66,13 +66,21 @@ unreal.log(f"DENSE {len(data['placed'])} objects in {time.time() - begun:.0f} s"
 sun = actors.spawn_actor_from_class(unreal.DirectionalLight, unreal.Vector(0, 0, 0))
 lamp = sun.light_component
 lamp.set_mobility(unreal.ComponentMobility.MOVABLE)
-strong = max(data['sunlight'])
-lamp.set_editor_property('intensity', strong)
+strong = max(data['sunlight']) or 1
+lamp.set_editor_property('intensity', strong if any(data['sunlight']) else 0)
 lamp.set_light_color(unreal.LinearColor(*(c / strong for c in data['sunlight']), 1), True)
 lamp.set_editor_property('atmosphere_sun_light', False)
 lamp.set_editor_property('dynamic_shadow_distance_movable_light', 8000)  # 80 m, as in ours. Virtual shadow maps ignore it.
 lamp.set_editor_property('dynamic_shadow_cascades', 4)
 sun.set_actor_rotation(unreal.MathLibrary.find_look_at_rotation(place(data['sun']), unreal.Vector(0, 0, 0)), False)
+for x, y, z, r, g, b, far in data.get('lamps', ()):  # The same fall-off as ours: candela over the distance squared, and Unreal's window at the range.
+    bulb = actors.spawn_actor_from_class(unreal.PointLight, place((x, y, z))).light_component
+    bulb.set_mobility(unreal.ComponentMobility.MOVABLE)
+    bulb.set_editor_property('intensity_units', unreal.LightUnits.CANDELAS)
+    bulb.set_editor_property('intensity', max(r, g, b))
+    bulb.set_light_color(unreal.LinearColor(r / max(r, g, b), g / max(r, g, b), b / max(r, g, b), 1), True)
+    bulb.set_editor_property('attenuation_radius', 100 * far)
+    bulb.set_editor_property('source_radius', 1)
 # An even sky of one colour, as in ours.
 with open(os.path.join(folder, 'even.hdr'), 'wb') as file:
     most = max(data['sky'])

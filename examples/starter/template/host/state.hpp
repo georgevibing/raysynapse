@@ -267,6 +267,8 @@ inline std::string serializeStateJson(Game& game, unsigned frame, double elapsed
     out += snap.ambientOcclusion ? "true" : "false";
     out += ",\"contactShadows\":";
     out += game.renderer().contactShadows() ? "true" : "false";
+    out += ",\"contactLamps\":";
+    out += std::to_string(game.renderer().contactLamps());
     out += ",\"screenReflections\":";
     out += snap.screenReflections ? "true" : "false";
     const auto reflection = game.renderer().reflectionState();

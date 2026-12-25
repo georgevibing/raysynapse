@@ -9,8 +9,11 @@ struct Constants {
     float4 occlusion; // Ambient occlusion: x strength or 0, zw field size. transport.slang, occlusionScale.
     // Effects::cutaways: place and radius, then softness, margin, strength and the turn of the grain.
     float4 cutaways[8];
-    float4 contact; // Contact shadows: x first word, y width of the view, z strength or 0. transport.slang, sunContact.
-    float4 spare[7];
+    // Contact shadows: x first word, y width of the view, z strength of the sun's or 0, w height of the view with
+    // those of lamps or 0. transport.slang, sunContact.
+    float4 contact;
+    float4 contactLamps, contactStrengths; // Up to four lamps and how strong theirs are. lights.slang, lampContact.
+    float4 spare[5];
 };
 [[vk::binding(0,0)]] ConstantBuffer<Constants> frame : register(b0);
 // What a camera program holds, one bit each. detail::cameraParts in transport.hpp picks them for a
@@ -29,10 +32,11 @@ static const uint PART_DETAIL=1024u;  // What the resolve reads to rebuild fine 
 static const uint PART_PROBES=2048u;  // The search for probes at every pixel. Without it the light points are read.
 static const uint PART_CUTAWAYS=8192u; // Soft holes in what hides a place. See cutaway.slang.
 static const uint PART_CONTACT=16384u; // Contact shadows of the sun. See contact-shadows.slang.
+static const uint PART_CONTACT_LAMPS=32768u; // And those of lamps. See lampContact.
 static const uint PART_SURFACE=4096u; // The reflection pass alone: only the surface it records. No other frame has it.
 static const uint PART_LAYERS=32768u; // A layer of the picture. With PART_SURFACE nothing else. See layerParts.
 #ifdef WEB
-[[vk::constant_id(14)]] const uint cameraParts = 28639u;
+[[vk::constant_id(14)]] const uint cameraParts = 61407u;
 #elif defined(SURFACE_ONLY)
 static const uint cameraParts = 13571u; // detail::surfaceParts of all.
 #else
