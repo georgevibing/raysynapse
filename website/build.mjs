@@ -54,11 +54,12 @@ for (const game of ["district","sound-walk"]) {
 }
 // These pages carry the licences of what is built into them, as a packaged game does.
 // District and Sound Walk copy their font from the starter.
-for (const [game,title,project] of [["starter","the RaySynapse starter","examples/starter/template"],
+for (const [game,title,project,build=game] of [["starter","the RaySynapse starter","examples/starter/template"],
                                     ["district","District","examples/starter/template"],
                                     ["sound-walk","Sound Walk","examples/starter/template"],
+                                    ["last-coal","The Last Coal","examples/last-coal","coal"],
                                     ["worlds","the RaySynapse worlds","examples/worlds"]]) {
-  const unlisted = writeNotices(output+"/"+game,{project,title,web:true,build:"out/"+game+"-web"});
+  const unlisted = writeNotices(output+"/"+game,{project,title,web:true,build:"out/"+build+"-web"});
   if (unlisted.length) throw new Error(`The hosted ${game} page has no licence text for ${unlisted.join(", ")}.`);
 }
 mkdirSync(output+"/last-coal/audio",{recursive:true});

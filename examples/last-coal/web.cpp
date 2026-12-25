@@ -1,18 +1,35 @@
+#include "playback.hpp"
 #include "scene.hpp"
-#include "sound.hpp"
 #include <emscripten/emscripten.h>
 
 namespace {
 coal::Shot shot;
 coal::Mesh mesh;
+coal::sound::Playback sounds;
 std::array<std::uint32_t, 11> passes;
 } // namespace
 
 extern "C" {
-EMSCRIPTEN_KEEPALIVE const coal::sound::Gains* soundLevels() {
-    static coal::sound::Gains levels;
-    levels = coal::sound::mix(shot.frame);
-    return &levels;
+EMSCRIPTEN_KEEPALIVE void soundMode(int mode) {
+    sounds.set(coal::sound::Playback::Mode(mode));
+}
+EMSCRIPTEN_KEEPALIVE void soundFile(unsigned index, const std::byte* file, unsigned size) {
+    if (index < sounds.files.size())
+        sounds.supply(sounds.files[index], {file, file + size});
+}
+EMSCRIPTEN_KEEPALIVE int soundUpdate(float seconds, int muted) {
+    return int(sounds.update(shot.frame, seconds, muted != 0));
+}
+EMSCRIPTEN_KEEPALIVE void soundRestart() {
+    sounds.restart();
+}
+EMSCRIPTEN_KEEPALIVE void soundClose() {
+    sounds.close();
+}
+EMSCRIPTEN_KEEPALIVE const char* soundState() {
+    static std::string text;
+    text = sounds.json();
+    return text.c_str();
 }
 EMSCRIPTEN_KEEPALIVE unsigned lightGroups() {
     return coal::lighting.groups;

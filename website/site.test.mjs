@@ -142,7 +142,7 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
     return statSync(path).size;
   });
   assert.ok(bytes.every(size => size > 100000) && bytes.reduce((a,b) => a+b) < 3*1024*1024);
-  assert.match(readFileSync(player+"sound.mjs","utf8"),/decodeAudioData/);
+  assert.match(readFileSync(player+"sound.mjs","utf8"),/_soundFile/);
   const fallback = readFileSync(player+"index.html","utf8");
   assert.ok(fallback.includes('url("../media/last-coal.webp")'));
   assert.ok(fallback.includes('id="hearth"'));
@@ -153,7 +153,7 @@ test("fire uses local shaders, a lightweight poster and an optional recording", 
     assert.ok(readFileSync(player+kernel+".wgsl","utf8").includes("fn "+kernel+"("),kernel);
   }
   assert.equal(statSync(player+"coal.bin").size, 5592400);
-  assert.ok(statSync(player+"last-coal.wasm").size < 512*1024);
+  assert.ok(statSync(player+"last-coal.wasm").size < 576*1024);
   assert.match(readFileSync(player+"player.mjs","utf8"),/\.\.\/media\/last-coal\.mp4/);
   const results = JSON.parse(readFileSync(output+"search.json","utf8"));
   for (const guide of ["last-coal","pyro","gpu-particles","flow","fx-runtime","fire-audio","fire-review","fire-research"]) {
