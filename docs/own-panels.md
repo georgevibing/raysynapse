@@ -26,7 +26,6 @@ RaySynapse does not bring the library. Put it in your project, for example under
 #include <stdexcept>
 #include <vector>
 #ifdef _WIN32
-#define NOMINMAX
 #include <d3d12.h>
 #include <imgui_impl_dx12.h>
 #undef near // Windows takes these two words. Your code and the engine use them.
