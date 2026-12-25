@@ -40,6 +40,7 @@ constexpr int raftHolds = 7;                                 // People.
 constexpr vec3 fountain{-7, 0, -12};
 constexpr vec3 terraceLow{8, 0, -21}, terraceHigh{21, 1.6f, -11};
 constexpr float rise = .2f, tread = .36f;
+constexpr vec2 ledge{9.2f, 12.6f};                           // From x to x there is no rail on the south side of the terrace, and people jump down.
 constexpr vec3 gardenLow{12, 0, 7}, gardenHigh{21, 1.1f, 20}, gateAt{12, 0, 13.5f}; // The wall, with a gate and a gap at the back.
 constexpr float gateWide = 2;
 struct Lawn {
@@ -269,10 +270,10 @@ inline render::Scene things() {
         wall({-half, s * (half - .15f)}, {half, s * (half - .15f)}, .7f, Look::plank);
         wall({s * (half - .15f), bank + .15f}, {s * (half - .15f), half}, .7f, Look::plank), wall({s * (half - .15f), -half}, {s * (half - .15f), -bank - .15f}, .7f, Look::plank);
     }
-    // Rails along the two open sides of the terrace.
+    // Rails along the two open sides of the terrace, with a gap where people jump down.
     const float t = terraceHigh.y;
     const auto rail = [&](vec2 a, vec2 b) { kit.put({std::min(a.x, b.x) - .05f, t, std::min(a.y, b.y) - .05f}, {std::max(a.x, b.x) + .05f, t + .7f, std::max(a.y, b.y) + .05f}, Look::white, .03f); };
-    rail({8.1f, -20.9f}, {8.1f, -17.6f}), rail({8.1f, -13.4f}, {8.1f, -11.1f}), rail({8.1f, -11.1f}, {15.3f, -11.1f}), rail({18.7f, -11.1f}, {20.9f, -11.1f});
+    rail({8.1f, -20.9f}, {8.1f, -17.6f}), rail({8.1f, -13.4f}, {8.1f, -11.1f}), rail({8.1f, -11.1f}, {ledge.x, -11.1f}), rail({ledge.y, -11.1f}, {15.3f, -11.1f}), rail({18.7f, -11.1f}, {20.9f, -11.1f});
     return kit.finish();
 }
 inline render::Scene water() {
