@@ -129,6 +129,7 @@ class PhysicsYard final : public host::Game {
     camera::Orbit follow{.distance = 4.2f, .shoulder = {.62f, .22f, 0}, .settle = .22f, .pitch = -.07f, .lens = {.frame = .6f}};
     camera::Fly fly{.lens = {.frame = .6f}};
     bool flying = false, shapes = false;
+    render::DebugDraw draws; // What is solid, and names. Key 4.
 
     // What is solid. The world comes first, because all others use it.
     physics::World world{rules()};
@@ -343,15 +344,23 @@ class PhysicsYard final : public host::Game {
             past.pop_back();
     }
 
+    // What the physics sees, with a name over each thing that has one.
+    void showShapes(const render::Perspective& camera) {
+        render::DebugLines lines;
+        world.draw(lines, {.eye = camera.eye, .distance = 40});
+        draws.add(lines);
+        for (std::size_t i = 0; i < dummies.size(); ++i)
+            draws.text(vec3(dummies[i].doll.where()[3]) + vec3(0, 2, 0), i ? "dummy " + std::to_string(i) : "player", {.color = {1, 1, 1, 1}});
+        const auto at = world.where(car->body());
+        draws.text(at.at + vec3(0, 1.6f, 0), "car\n" + std::to_string(int(glm::length(world.velocity(car->body())) * 3.6f)) + " km/h", {.color = {1, .8f, .3f, 1}});
+        draws.axes(glm::translate(mat4(1), at.at) * glm::mat4_cast(at.turn), 1.2f, {.width = 3, .depth = render::DebugDepth::always});
+        draws.box(pondLow, pondHigh, mat4(1), {.color = {.2f, .7f, 1, 1}, .fill = .18f});
+    }
+
     void write(const camera::Frame& shot, unsigned width, unsigned height) {
         hud.clear();
         (void)fonts.beginFrame();
         const float unit = std::min(float(height) / 720, float(width) / 760);
-        if (shapes) {
-            render::DebugLines lines;
-            world.draw(lines, {.eye = shot.camera.eye, .distance = 22});
-            (void)gpu::drawDebug(hud, lines, shot.camera, {0, 0, width, height}, {.maxQuads = 9000});
-        }
         const auto line = [&](std::string_view words, vec2 at, float size, vec4 colour = vec4(1)) {
             const text::Style style{.size = size * unit, .width = float(width) - at.x * unit};
             if (style.size < 4 || style.width <= 0)
@@ -399,6 +408,7 @@ class PhysicsYard final : public host::Game {
             q.sky = &backdrop;
         q.diffuseGrid = raster::bounces();
         q.screenReflections = raster::level().reflections;
+        q.debugDraw = true;
         pipeline = std::make_unique<gpu::Pipeline>(stage.scene(), config, q);
         raster::shadows(*pipeline);
     }
@@ -586,6 +596,10 @@ class PhysicsYard final : public host::Game {
         effects.extent = 13; // Metres that the one sun map of Low covers to each side.
         const render::lights::Light lamp{.position = flashAt, .range = 16, .intensity = vec3(900, 520, 220) * flash * flash, .radius = .3f};
         pipeline->setLights(std::span(&lamp, flash > 0 ? 1u : 0u));
+        draws.frame(0);
+        if (shapes)
+            showShapes(shot.camera);
+        effects.debugDraw = &draws;
         write(shot, width, height);
         pipeline->resize(width, height);
         (void)stage.sync(*pipeline);

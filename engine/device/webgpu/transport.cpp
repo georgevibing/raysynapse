@@ -13,6 +13,7 @@
 #include "overlay.hpp"
 #include "focus.hpp"
 #include "outline.hpp"
+#include "debug-draw.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
@@ -323,6 +324,7 @@ struct Pipeline::Impl final : MapScene {
     webgpu::OutputPass mapping;
     webgpu::FocusPass focus; // Quality::focusBlur.
     webgpu::OutlinePass outlines;
+    webgpu::DebugPass debugShapes;
     Sides outlined; // Stock draws with an outline.
     detail::OutputTrack track{webgpu::OutputPass::SLOTS};
     // Quality::fogTile: volumetric fog. Every photometric scene program without atmosphere reads
@@ -733,6 +735,8 @@ struct Pipeline::Impl final : MapScene {
             environment = uploadAtlas(atlas.width, atlas.height, atlas.pixels);
             if (quality.outlineSamples)
                 makeOutlines(cfg, quality.outlineSamples);
+            if (quality.debugDraw)
+                makeDebugShapes(cfg);
             if (quality.shadowPages) {
                 makePages(cfg, quality);
                 const wgpu::SamplerDescriptor depthFilter{.magFilter = wgpu::FilterMode::Linear,
@@ -1344,6 +1348,15 @@ fn gone(p: vec3<f32>) -> f32 {
             screen("outline-spread-ps", "psSpread", outlines.spreadLayout, Pass::DISTANCES, false),
             screen("outline-show-ps", "psShow", outlines.showLayout, OUTPUT, true),
             screen("outline-show-ps", "psShow", outlines.showLayout, HDR, true, false)};
+    }
+    void makeDebugShapes(const Config& cfg) {
+        debugShapes.create(gpu);
+        const auto vs = shader(cfg.shaderDirectory, "debug-draw-vs"), ps = shader(cfg.shaderDirectory, "debug-draw-ps");
+        const auto program = [&](wgpu::TextureFormat format, bool begin) {
+            return pipeline({pipelineLayout({debugShapes.layout}), vs, ps, {&format, 1}, "vsDebug", "psDebug", true}, true, true,
+                            false, begin, nullptr, begin);
+        };
+        debugShapes.programs = {program(OUTPUT, true), program(HDR, false)};
     }
     void makePages(const Config& cfg, const Quality& quality) {
         const auto count = quality.shadowPages;
@@ -2924,6 +2937,8 @@ fn gone(p: vec3<f32>) -> f32 {
                                 return image(extent, format, ATTACH, 1, samples);
                             }, draws);
         }
+        if (packet.debug.active())
+            debugShapes.encode(queue, encoder, packet.debug, images.history[images.write].view, output, !target && hdrActive);
         if (!target && overlay && !overlay->quads.empty()) {
             if (hdrActive)
                 overlay->pass.enableHdr();
@@ -3096,7 +3111,7 @@ std::uint64_t Pipeline::targetStorage(unsigned index) const noexcept {
 void Pipeline::chargeViewStorage(RasterStorage& storage) const noexcept {
     storage.histories += impl_->camera.window.temporal.bytes;
     storage.window += impl_->camera.window.reflect.extraBytes + impl_->scatter.bytes(0) +
-                      impl_->outlines.bytes();
+                      impl_->outlines.bytes() + impl_->debugShapes.bytes();
     unsigned slot = 0;
     for (const auto& item : impl_->display.items)
         storage.targets += item.scene.temporal.bytes + item.scene.reflect.extraBytes + impl_->scatter.bytes(++slot);

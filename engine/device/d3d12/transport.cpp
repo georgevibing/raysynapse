@@ -12,6 +12,7 @@
 #include "overlay.hpp"
 #include "focus.hpp"
 #include "outline.hpp"
+#include "debug-draw.hpp"
 #include "output.hpp"
 #include "fog.hpp"
 #include "volumes.hpp"
@@ -971,6 +972,7 @@ struct Pipeline::Impl {
     d3d12::OutputPass mapping;
     d3d12::FocusPass focus; // Quality::focusBlur.
     d3d12::OutlinePass outlines;
+    d3d12::DebugPass debugShapes;
     detail::OutputTrack track{d3d12::OutputPass::SLOTS};
     // Quality::ambientOcclusion: the camera depth is typeless so the pass can read it.
     d3d12::OcclusionPass occlusion;
@@ -1281,6 +1283,8 @@ struct Pipeline::Impl {
             focus.create(context, config.shaderDirectory, d3d12::OutputPass::SLOTS);
         if (quality.outlineSamples)
             outlines.create(context, config.shaderDirectory, *primary.states.mesh.Get(), quality.shaders, quality.outlineSamples);
+        if (quality.debugDraw)
+            debugShapes.create(context, config.shaderDirectory);
         if (primary.states.fogVolume)
             fogOff = FogPass::offHeader(context);
         if (quality.fogTile)
@@ -2162,6 +2166,8 @@ struct Pipeline::Impl {
             if (!offscreen && hdrActive)
                 outlines.enableHdr(context);
         }
+        if (packet.debug.active() && !offscreen && hdrActive)
+            debugShapes.enableHdr(context);
         auto frame = detail::constants(packet, exposed, effects, resolution, skin.firstDraw());
         if (defocused)
             frame.optics.y = 0; // The resolve then draws the motion streaks alone.
@@ -3198,6 +3204,8 @@ struct Pipeline::Impl {
             outlines.finish(context, list, outputSlot, flightIndex, packet.outline, feedback, shown,
                             offscreen ? 0.f : hdrScale());
         }
+        if (packet.debug.active())
+            debugShapes.draw(context, list, outputSlot, flightIndex, packet.debug, feedback, shown, offscreen ? 0.f : hdrScale());
         if (!offscreen && overlay && !overlay->quads.empty()) {
             // After display mapping, before presentation. Slot::begin retired this ring.
             auto& ring = overlay->rings[cursor];

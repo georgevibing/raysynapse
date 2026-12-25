@@ -8,6 +8,7 @@
 #include "device.hpp"
 #include "frame-stats.hpp"
 #include "outline.hpp"
+#include "debug-draw.hpp"
 #include "cutaway.hpp"
 #include "output.hpp"
 #include "focus.hpp"
@@ -333,6 +334,9 @@ struct Quality {
     // Reserve Effects::outlines, with 1 or 4 samples of the outlined shapes. Zero keeps none. Requires
     // photometric raster and engine_stage_outlines. See docs/outlines.md.
     unsigned outlineSamples = 0;
+    // Reserve Effects::debugDraw. Requires photometric raster and engine_stage_debug_draw. Costs nothing in a
+    // frame without shapes. See docs/debug-draw.md.
+    bool debugDraw = false;
     // Reserve screen-space reflections of the previous frame for Effects::screenReflections.
     // Requires photometric raster and engine_stage_reflections. See docs/reflections.md.
     bool screenReflections = false;
@@ -491,6 +495,9 @@ struct Effects {
     // Needs Quality::outlineSamples. See docs/outlines.md.
     std::array<Outline, maxOutlines> outlines{};
     float outlineMargin = .05f; // Metres in front of a draw from which something counts as hiding it.
+    // Shapes and words to draw over this view. Borrowed until the draw call returns. Null draws none. Needs
+    // Quality::debugDraw. See docs/debug-draw.md.
+    const render::DebugDraw* debugDraw = nullptr;
     // Soft holes in the draws with DrawStyle::cutaway, where they stand between the camera and a place that
     // has to stay in sight. Shadows stay whole. See docs/cutaways.md.
     std::array<Cutaway, maxCutaways> cutaways{};
@@ -537,6 +544,7 @@ struct Effects {
         previous.screenReflections = screenReflections; // Reflections read history, they keep none.
         previous.outlines = outlines; // Drawn over the finished picture.
         previous.outlineMargin = outlineMargin;
+        previous.debugDraw = debugDraw;
         previous.cutaways = cutaways; // They follow somebody who walks. The resolve settles each pixel.
         if (continuousLighting && previous.continuousLighting)
             previous.environmentScale = environmentScale; // Dims smoothly, like the other lights.
@@ -711,6 +719,8 @@ class Pipeline final {
     [[nodiscard]] ReflectionState reflectionState() const noexcept { return activeReflection; }
     // What Effects::outlines drew in the last submitted view.
     [[nodiscard]] OutlineState outlineState() const noexcept { return activeOutline; }
+    // What Effects::debugDraw drew in the last submitted view, and what it left out.
+    [[nodiscard]] render::DebugDrawStats debugDrawStats() const noexcept { return activeDebug; }
     // True when this pipeline reserved the previous-frame screen tracer.
     [[nodiscard]] bool hasScreenReflections() const noexcept { return screenReflections; }
     [[nodiscard]] bool hasLobes() const noexcept { return preparedOptions.active[unsigned(detail::Option::Quality_lobes)]; }
@@ -1021,6 +1031,7 @@ class Pipeline final {
         detail::VertexMotion motion;
         std::vector<detail::Outlined> outlined; // Every visible draw with an outline, in scene order.
         detail::OutlineWork outline;
+        detail::DebugWork debug;
         // A changed generation has no correspondence, even when it replaces
         // a surface at the same depth. A whole-view cut already rejects history.
         void invalidateMotion(unsigned id) {
@@ -1276,6 +1287,7 @@ class Pipeline final {
     unsigned volumeLayer = 1;       // Scene pixels across a pixel of the layer in the last view.
     std::uint64_t volumeStorage = 0; // Bytes of the volumes and their layer.
     OutlineState activeOutline{};
+    render::DebugDrawStats activeDebug{};
     unsigned outlineSamples = 0;
     void prepareOutlines(Packet& packet, const Effects& effects, const render::Perspective& camera, glm::uvec2 size);
     void applyOutput(const Output& output);
@@ -1424,6 +1436,7 @@ class Pipeline final {
         // would destroy or desynchronize the view being prepared.
         output.outlined.clear();
         output.outline.clear();
+        output.debug.clear();
         const auto& packet = [&]() -> decltype(auto) {
             const Preparing guard(preparing);
             return active.prepare(input, {sun}, std::forward<Policy>(policy));
@@ -1451,6 +1464,8 @@ class Pipeline final {
             prepareHidden(output, effects);
             if (!output.outlined.empty())
                 prepareOutlines(output, effects, input.camera, {w, h});
+            if (effects.debugDraw)
+                output.debug.prepare(*effects.debugDraw, input.camera, {w, h});
             output.receivers.clear();
             output.panes.clear();
             if (reflecting)
@@ -1503,6 +1518,7 @@ class Pipeline final {
                 activeFocus = !detail::defocuses(effects)  ? FocusTechnique::none
                               : focusReserved ? FocusTechnique::layered : FocusTechnique::compact;
                 activeOutline = {unsigned(packet.outline.draws.size()), packet.outline.area, outlineSamples};
+                activeDebug = packet.debug.stats;
                 activeReflection.draws = unsigned(packet.receivers.size() + packet.panes.size());
                 for (const auto* list : {&packet.receivers, &packet.panes})
                     for (const auto id : *list)

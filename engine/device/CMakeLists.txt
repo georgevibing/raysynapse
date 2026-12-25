@@ -351,6 +351,13 @@ set(outlines "${outlineVS}" "${outlineFind}" "${outlineFind4}" "${outlineSpread}
 add_custom_target(engine-outline-shaders DEPENDS ${outlines})
 set_property(TARGET engine-outline-shaders PROPERTY FILES "${outlines}")
 
+# Debug shapes over the finished picture. Staged only by engine_stage_debug_draw.
+set(debugDraw "${CMAKE_CURRENT_SOURCE_DIR}/shaders/debug-draw.slang")
+engine_shader(debugVS "${dir}" debug-draw-vs "${debugDraw}" vsDebug vertex -DVERTEX=1)
+engine_shader(debugPS "${dir}" debug-draw-ps "${debugDraw}" psDebug fragment -DFRAGMENT=1)
+add_custom_target(engine-debug-draw-shaders DEPENDS "${debugVS}" "${debugPS}")
+set_property(TARGET engine-debug-draw-shaders PROPERTY FILES "${debugVS};${debugPS}")
+
 # Same camera layouts and local-light storage. Only staged for indirect surface users.
 set(indirectPrograms)
 foreach(prefix IN ITEMS "" "occlusion-")
