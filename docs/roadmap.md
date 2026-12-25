@@ -105,7 +105,7 @@ An [adoption review](progress.md#clone-a-game-and-rebuild-it-with-its-own-render
 
 ### How to choose the next change
 
-Fix the first failure that blocks one of these tasks. Prefer a reusable change that helps a second project. Keep a passing example as a regression test. After two failed variations or a check that changes no decision, [park the case](#parked-issues) with its evidence and a reason to reopen. Move to a different open requirement. Use existing tools and focused tests. Do not add inspector modes.
+Fix the first failure that blocks one of these tasks. Prefer a reusable change that helps a second project. Keep a passing example as a regression test. After two failed variations or a check that changes no decision, [park the case](#parked-issues) with its evidence and a reason to reopen. Move to a different open requirement. Use existing tools and focused tests. A new debugging or profiling tool has to help a game developer in their own game.
 
 - **Moving light and edges.** The [lantern](progress.md#read-the-lantern-in-motion) stayed visible. The [first uncovered rail](progress.md#resolve-the-rail-after-a-cut) has no history and the high-sample controls still disagree. Include a fresh occluder, converged reference and a 120-frame turn in task 2. Compare coverage and quality costs together. Leave history weights alone.
 - **Moving surfaces.** [Two overlapping marks](progress.md#animate-a-surface-while-the-world-streams) now follow a second deforming mesh beside an unmarked one during streaming. In task 3 use a painted texture control and a blended rig with previous positions. Reject sliding, bleed, doubled shadows or lost marks across an edit and cut. Check installation and playback separately.
