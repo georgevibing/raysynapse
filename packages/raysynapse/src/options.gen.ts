@@ -158,6 +158,13 @@ export interface Quality {
    */
   ambientOcclusion: boolean;
   /**
+   * Reserve contact shadows for `Effects.contactShadows`: readable camera depth, two compute
+   * programs and 4 bytes a pixel of the largest view. Requires photometric raster and
+   * engine_stage_contact_shadows.
+   * @defaultValue false
+   */
+  contactShadows: boolean;
+  /**
    * Volumetric fog grid for `Effects.fog`: pixels per froxel across, zero for none, and slices in
    * depth. Requires photometric raster and engine_stage_fog.
    * @defaultValue 0
@@ -347,6 +354,9 @@ export interface Effects {
   /** Off by default. Needs `Quality.ambientOcclusion`. */
   get ambientOcclusion(): AmbientOcclusion;
   set ambientOcclusion(value: Input<AmbientOcclusion>);
+  /** Fine shadows of the sun where things touch. Off by default. Needs `Quality.contactShadows`. */
+  get contactShadows(): ContactShadows;
+  set contactShadows(value: Input<ContactShadows>);
   /** Volumetric fog. Empty by default. Needs `Quality.fogTile`. */
   get fog(): Fog;
   set fog(value: Input<Fog>);
@@ -598,6 +608,22 @@ export interface AmbientOcclusion {
   strength: number;
   /** @defaultValue 'medium' */
   quality: OcclusionQuality;
+}
+
+/** Shadows of small things and of what touches, from the depth of the view. */
+export interface ContactShadows {
+  /** @defaultValue false */
+  enabled: boolean;
+  /**
+   * 1 darkens as much as the shadow map, 0 not at all. [0, 1].
+   * @defaultValue 1
+   */
+  strength: number;
+  /**
+   * How thick the march takes a surface to be, as a share of its distance. (0, .1].
+   * @defaultValue 0.005
+   */
+  thickness: number;
 }
 
 /**
@@ -1818,6 +1844,7 @@ export interface Structs {
   Finish: Finish;
   Exposure: Exposure;
   AmbientOcclusion: AmbientOcclusion;
+  ContactShadows: ContactShadows;
   Fog: Fog;
   FogVolume: FogVolume;
   ScreenReflections: ScreenReflections;
@@ -1906,6 +1933,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['lobes', 'bool'],
     ['scatterBlur', 'bool'],
     ['ambientOcclusion', 'bool'],
+    ['contactShadows', 'bool'],
     ['fogTile', 'u32'],
     ['fogSlices', 'u32'],
     ['bloomPyramid', 'bool'],
@@ -1947,6 +1975,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['guardHistory', 'bool'],
     ['exposure', 'struct', 'Exposure'],
     ['ambientOcclusion', 'struct', 'AmbientOcclusion'],
+    ['contactShadows', 'struct', 'ContactShadows'],
     ['fog', 'struct', 'Fog'],
     ['screenReflections', 'struct', 'ScreenReflections'],
     ['outlines', 'list', 'Outline'],
@@ -2004,6 +2033,11 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['radius', 'f32'],
     ['strength', 'f32'],
     ['quality', 'enum', 'OcclusionQuality'],
+  ]],
+  ['ContactShadows', [
+    ['enabled', 'bool'],
+    ['strength', 'f32'],
+    ['thickness', 'f32'],
   ]],
   ['Fog', [
     ['extinction', 'f32'],

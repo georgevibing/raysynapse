@@ -19,6 +19,7 @@
 #include "sky.hpp"
 #include "targets.hpp"
 #include "ambient-occlusion.hpp"
+#include "contact-shadows.hpp"
 #include "light-points.hpp"
 #include "scatter.hpp"
 #include "reflections.hpp"
@@ -99,12 +100,12 @@ struct Pipeline::Impl final : MapScene {
         return clustersReady ? nullptr : "The browser is still compiling its shaders";
     }
     webgpu::LightPointPass lightPoints;
+    webgpu::ContactPass contacts; // Quality::contactShadows.
     unsigned diffuseDraws = 0; // Quality::diffuseDraws, or fewer where a buffer cannot hold them.
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
-    // Room for the light points of the largest view so far. False where a buffer of this device
-    // cannot hold them.
-    bool reservePoints(unsigned width, unsigned height) {
-        const auto bytes = pointsBegin + detail::pointLayout(width, height).bytes();
+    // Room for what the largest view so far keeps there. False where a buffer of this device cannot
+    // hold it.
+    bool reserveLight(uint64_t bytes) {
         if (bytes > std::min(limits.maxStorageBufferBindingSize, limits.maxBufferSize))
             return false;
         if (bytes <= localData.GetSize())
@@ -280,6 +281,7 @@ struct Pipeline::Impl final : MapScene {
     std::uint64_t lastHistoryBytes = 0;
     bool lastSupersampled = false;
     LightPointState lastPoints;
+    bool lastContact = false;
     webgpu::ScatterPass scatter; // Quality::scatterBlur.
     Sides scattering;            // Lobed surfaces that keep their light apart. For packed maps only.
     std::optional<Versions> scatteringFront; // The same without what a frame does not use.
@@ -702,6 +704,10 @@ struct Pipeline::Impl final : MapScene {
                     if (!lightPoints.ready(samples))
                         lightPoints.add(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, samples,
                                         quality.diffuseGrid, quality.ambientOcclusion);
+            if (quality.contactShadows)
+                for (const auto samples : {camera.samples, spareCamera ? spareCamera->samples : camera.samples})
+                    if (!contacts.ready(samples))
+                        contacts.add(gpu, [&](const char* name) { return shader(cfg.shaderDirectory, name); }, samples);
             if (quality.ambientOcclusion || quality.lobes) { // The lobed programs always declare the field.
                 noOcclusion = buffer(wgpu::BufferUsage::Storage, 16);
                 occlusionLayout = true;
@@ -858,7 +864,7 @@ struct Pipeline::Impl final : MapScene {
         // the surfaces that can reflect behind it. So do clusters, which may come with a later model, and
         // the test for hidden objects.
         if (quality.photometric && !quality.differentialMotion &&
-            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.screenReflections || clusterStore || hiding.ready())) {
+            (measured || quality.diffuseGrid || quality.ambientOcclusion || quality.contactShadows || quality.screenReflections || clusterStore || hiding.ready())) {
             wgpu::ShaderSourceWGSL source;
             source.code = "@fragment fn psDepth() {}";
             const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = "depth-first"};
@@ -906,7 +912,7 @@ fn gone(p: vec3<f32>) -> f32 {
 @fragment fn psDepth(@builtin(position) clip: vec4<f32>, @location(0) position: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) color: vec4<f32>, @interpolate(flat) @location(5) id: u32) {
     let base = textureSample(albedo, wrap, uv) * color * draws[id].base;
     if (base.a < draws[id].surface.w) { discard; }
-    if (abs(draws[id].emissive.w) >= 65536.0) {
+    if ((u32(abs(draws[id].emissive.w)) & 65536u) != 0u) {
         let pixel = floor(clip.xy);
         let share = gone(position);
         if (share > 0.0 && share > fract(52.9829189 * fract(0.06711056 * pixel.x + 0.00583715 * pixel.y) + frame.cutaways[1].w)) { discard; }
@@ -2150,9 +2156,18 @@ fn gone(p: vec3<f32>) -> f32 {
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
                                  depthHolds(packet.opaque, packet.instances, target != nullptr);
-            if ((atPoints.probes || atPoints.occlusion) && !reservePoints(packet.temporal.width, packet.temporal.height))
+            if ((atPoints.probes || atPoints.occlusion) &&
+                !reserveLight(pointsBegin + detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes()))
                 atPoints = {};
         }
+        const bool points = atPoints.probes || atPoints.occlusion;
+        // The shade of the view lies behind its light points.
+        const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
+        const bool contact = contacts.ready(camera.samples) && camera.depth && detail::contactShown(effects, uniforms) &&
+                             reserveLight(contactBegin + detail::contactBytes(packet.temporal.width, packet.temporal.height));
+        if (contact)
+            uniforms.contact = detail::contactShade(effects.contactShadows, unsigned(contactBegin / 4), packet.temporal.width);
+        lastContact = contact;
         Submission submission(*this);
         if (localData) {
             detail::configurePhotometry(uniforms, effects, hasEnvironment, packet.hasLocalLights(),
@@ -2410,11 +2425,10 @@ fn gone(p: vec3<f32>) -> f32 {
         };
         const auto& cutouts = inspect ? maskedLayers : masked;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
-        const bool points = atPoints.probes || atPoints.occlusion;
         const bool canDepth = camera.depth && !inspect && !effects.jointFiltering;
         // A tile-based GPU always gains. Elsewhere a view full of triangles draws once.
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        bool depthFirst = canDepth && (tiled || points || picking || culling ||
+        bool depthFirst = canDepth && (tiled || points || contact || picking || culling ||
                                        (measured && detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width,
                                                                       packet.temporal.height, 2)));
         // Only the surfaces in front have points. All others look for probes themselves.
@@ -2665,24 +2679,28 @@ fn gone(p: vec3<f32>) -> f32 {
         };
         lastPoints = atPoints;
         lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
-        if (points) {
-            // Points that hold occlusion need the depth of every surface, also of one that cannot shade after
-            // it yet.
-            if (!depthDrawn)
-                depthPass(true, atPoints.occlusion);
+        // Occlusion and contact shadows need the depth of every surface, also of one that cannot shade after
+        // it yet.
+        if ((points || contact) && !depthDrawn)
+            depthPass(true, atPoints.occlusion || contact);
+        if (contact)
+            contacts.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
+                            detail::contactFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
+                                                 packet.temporal.height, reverse, unsigned(contactBegin / 4),
+                                                 {glm::vec3(uniforms.direction), 0}, effects.contactShadows));
+        if (points)
             lightPoints.encode(queue, encoder, outputSlot, camera.samples, images.depth.view, localData,
                                detail::pointFrame(uniforms.vp, glm::vec3(uniforms.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
-        }
         const bool smoky = smoke.any();
         const bool split = needColour || blurs || smoky;
         pass(split ? "Opaque" : "Opaque and transparent", shading, images.hdr.view, images.motion.view,
              images.depth.view,
              [&](auto& cmds) {
                  viewport(cmds);
-                 if (depthFirst && !points && !depthDrawn)
+                 if (depthFirst && !points && !contact && !depthDrawn)
                      depthDraws(cmds, opaqueDraws, false);
                  detail::splitShaders(opaqueDraws, scene, custom, effects.disableLobes ? -1 : lobeProgram, [&](auto run, int shader) {
                      if (shader >= 0) {
@@ -2740,7 +2758,7 @@ fn gone(p: vec3<f32>) -> f32 {
                  if (!split)
                      transparentDraws(cmds);
              },
-             {0, 0, 0, 0}, split, points || depthDrawn);
+             {0, 0, 0, 0}, split, points || contact || depthDrawn);
         if (blurs) {
             scatter.reserve(outputSlot, {viewWidth, viewHeight, 1}, [&](wgpu::Extent3D extent, wgpu::TextureFormat format, unsigned levels, unsigned samples) {
                 return image(extent, format, ATTACH, levels, samples);
@@ -3124,6 +3142,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
     activeDiffuse = !packet.diffuseOffset ? DiffuseTechnique::off
                     : packet.diffuseField ? DiffuseTechnique::probes : DiffuseTechnique::surface;
     activePoints = impl_->lastPoints;
+    activeContact = impl_->lastContact;
     activeScatter = impl_->lastScatter;
     activeDiffuseBytes = impl_->lastPointBytes;
     if (!impl_->smoke.jobs.empty())

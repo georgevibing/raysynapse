@@ -101,7 +101,7 @@ function writeRecipeProject(projectDir, recipes, { brokenCpp = false, brokenSlan
 add_library(all_recipes OBJECT ${cppFiles.join(' ')})
 target_compile_features(all_recipes PRIVATE cxx_std_23)
 target_include_directories(all_recipes PRIVATE "${templatePath}")
-target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::text engine::sound engine::input engine::assets-stream)
+target_link_libraries(all_recipes PRIVATE engine::device engine::stage engine::shaping engine::sound engine::input engine::physics engine::assets-stream)
 ` : '';
 
   const cmake = `cmake_minimum_required(VERSION 3.28)
@@ -110,9 +110,10 @@ set(BUILD_TESTING OFF)
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
-set(ENGINE_BUILD_TEXT ON)
+set(ENGINE_BUILD_SHAPING ON)
 set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_BUILD_INPUT ON)
+set(ENGINE_BUILD_PHYSICS ON)
 set(ENGINE_BUILD_MATERIALS ON)
 add_subdirectory("${enginePath}" engine)
 ${objBlock}
@@ -539,6 +540,8 @@ class RecipeHarness final : public host::Game {
     LevelFilm levelFilm;
     engine::camera::Director filmCameras;
     PlayerControl playerCtrl;
+    input::Actions chosenActions{*host::devices, actions()};
+    ControlsMenu controlsMenu{chosenActions};
     raster::Controls tierControls;
     Pickups pickups;
     LevelZone zone;
@@ -685,7 +688,14 @@ class RecipeHarness final : public host::Game {
             sounds->update(seconds);
         }
         auto& player = world->models.front();
-        if (mode == "input-key-pad-touch") {
+        if (mode == "choose-controls") {
+            const auto key = [](bool down) { host::devices->post(host::devices->keyboard(), input::Key::f, down ? 1.f : 0.f); };
+            chosenActions.update();
+            (void)controlsMenu.update();
+            if (tick == 2) controlsMenu.change(Do::copy);
+            if (tick == 3) key(true);
+            if (tick == 4) key(false);
+        } else if (mode == "input-key-pad-touch") {
             playerCtrl.step(input, seconds);
             position = playerCtrl.position;
             heading = playerCtrl.heading;
@@ -894,6 +904,7 @@ class RecipeHarness final : public host::Game {
         }
         (void)world->stage.sync(*pipeline);
         if (mode == "text-and-counter") addScoreHud(hud, 42, position);
+        if (mode == "choose-controls") controlsMenu.draw(hud);
         if (mode == "show-the-sounds") showSounds(hud, *sounds, camera(float(width) / float(height)));
         if (mode == "pickup") pickups.drawHud(hud);
         if (mode == "picture-on-screen") addPictureBadge(hud, badgeTex, width);
@@ -937,6 +948,9 @@ export function assertRecipeFrame(state, r, native) {
   if (r.id === 'text-and-counter') {
     assert(state.hud.lines.some((l) => l.includes('Score: 42')), `text-and-counter missing Score: 42: ${JSON.stringify(state.hud.lines)}`);
     assert(state.hud.lines.some((l) => /WASD/i.test(l)), `text-and-counter missing help line: ${JSON.stringify(state.hud.lines)}`);
+  } else if (r.id === 'choose-controls') {
+    assert(state.hud.lines.includes('copy: F'), `F was not chosen: ${JSON.stringify(state.hud.lines)}`);
+    assert(state.hud.lines.includes('move: WASD'), JSON.stringify(state.hud.lines));
   } else if (r.id === 'add-and-move-light') {
     assert.equal(state.lights.localCount, 2, 'M9: lights.localCount must report 2 local lights');
   } else if (r.id === 'day-and-night') {

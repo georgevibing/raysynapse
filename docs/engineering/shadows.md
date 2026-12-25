@@ -1,0 +1,68 @@
+# Shadows plan
+
+25 December 2026 · [Roadmap row 4](../roadmap.md#one-build-a-shared-baseline-more-on-capable-hardware) · [Release gate](../qualification.md)
+
+This page fixes what "done" means for shadows, which techniques were chosen and why. Results go in the [test log](../progress.md). A limit here never moves to fit a result.
+
+## What was wrong
+
+[Sun shadows](../sun-shadows.md) come from maps fitted to the camera, with a soft filter of 36 samples that hardens at contact. Beside Unreal Engine 5.9 on our own scenes, and in play, these faults were left:
+
+1. Shadows a few texels wide in the joints of a carved wall break into stripes.
+2. A thin line of sunlight leaks onto a wall in full shade.
+3. The shadow under a character's chin, belt and arm ends in teeth that crawl as it turns.
+4. A few specks and dashes stay on curved ground and kerbs in low sun.
+5. Nothing darkens the last centimetres where two things touch, except in bounce light.
+6. Ray-traced shadows on Windows are an experiment for a few lamps.
+7. The shadows of many lamps cost 1 to 2.5 ms.
+
+## What others ship
+
+| Source | What it does | What we take |
+|---|---|---|
+| [Bend Studio, Days Gone](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/) (SIGGRAPH 2023, Apache 2.0) | Walks the depth image from every pixel toward the sun. All pixels on one line share their reads. 60 samples, no noise, no history. 0.19 ms at 1440p on a PlayStation 5 | The technique of step 1, with its published settings |
+| [Unreal Engine 5.9](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine) | Virtual maps of 16,384 texels, rays through the map, [contact shadows](https://dev.epicgames.com/documentation/en-us/unreal-engine/contact-shadows-in-unreal-engine) as an option | The reference picture |
+| [Call of Duty: Black Ops Cold War](https://research.activision.com/publications/2021/10/shadows-of-cold-war--a-scalable-approach-to-shadowing) | Map size follows size on screen, a memory budget, a limit on map updates per frame, a cache of still casters | Checklist for lamp cost |
+| [Call of Duty: Modern Warfare](https://www.activision.com/cdn/research/Raytraced_Shadows_in_Call_of_Duty_Modern_Warfare.pdf) | Rays for lamps at half size, cleaned up over time and space. Merged pieces cut 9.12 ms to 1.43. Cut-out textures cost three times as much | Rules for step 5 |
+| [Shadow of the Tomb Raider](https://developer.download.nvidia.com/video/gputechconf/gtc/2019/presentation/s9984-shadows-of-the-tomb-raider-ray-tracing-deep-dive.pdf) | One ray a pixel, up to two more where they disagree | Step 5 |
+| [AMD hybrid shadows](https://gpuopen.com/download/GPUOpen_Hybrid_Shadows.pdf) | The shadow map finds the pixels that are surely lit or shaded. Only the others trace | Step 5 |
+| [Cyberpunk 2077](https://history.siggraph.org/wp-content/uploads/2022/06/2021-Talks-Dybisz_Shadows-Optimizations-in-Cyberpunk-2077.pdf) | Cascades drawn in turns, still and moving casters apart | We already keep still pages |
+| [Neural Shadow Mapping](https://arxiv.org/pdf/2301.05262) | A small network cleans up a hard shadow, under 6 ms | Too slow for us |
+
+A published answer to light on bumps that a surface has turned away from was also tried. See [what was left out](#tried-and-left-out).
+
+## Steps
+
+1. **Contact shadows from the sun**, for every device. The lighter technique of the pair is today's shadow map alone.
+2. **A clean edge on a character's own body.** Everything with a skeleton gets the soft edge that skin and cloth have.
+3. **Shadows into the distance.** Sun shadows end at `sunDistance`, 80 metres at High. Beyond it a street is lit that Unreal draws in shade. A reviewer named it as the strongest difference that is left.
+4. **Contact shadows from lamps**, for the few that matter most in a view.
+5. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 4 draw everywhere else.
+6. **Lamp cost** on a laptop, with a default that fits.
+
+Steps 1 and 2 are done. Step 3 was added on 25 December 2026, after the first review. No limit below changed.
+
+The filter stays at 36 samples. The owner decided that on 23 December 2026.
+
+## Done means
+
+Frozen on 25 December 2026, after the first picture with the published settings and before any setting was changed.
+
+| | Limit |
+|---|---|
+| Beside Unreal, `scan`, three paths, even frames 0 to 58 | Mean difference no larger than before in any path. Pixels lighter than Unreal by more than 12 codes: at least a quarter fewer in `close` and `street`. Pixels darker by more than 12: at most 0.1 points more |
+| Curved ground, `kit-check --receiver` | At most 22 specks with cascades at 1×, as before. Cube, wall, post and panels pass |
+| Terrain, `kit-check --terrain` | Passes |
+| Time | At most 0.15 ms for the pass at 1920 × 1080 on an RTX 4090, on both backends |
+| Off | The pass and its memory are gone |
+| In motion | A reviewer who sees footage at normal speed finds nothing that crawls, flickers or trails and that Unreal does not show as strongly |
+| Row 4 | A character sits on the ground, indoors and outdoors, with no specks |
+
+A line is read where Unreal drew a surface. Its sky is black in these films. The median difference of a frame is taken off first, because the two light the shade a little differently.
+
+## Tried and left out
+
+- **A shadowing term for bumps**, after [Chiang, Li and Burley](https://doi.org/10.1145/3306307.3328172) (2019). It removed the stripes in one close-up, and made every frame darker than Unreal. With that term and five simpler ones, pixels too dark rose from 0.54% to between 0.73 and 0.89% over eight frames.
+- **Less room for faces almost along the light.** The filter lets a tap follow the plane of its surface toward the light. Ending that below 3 degrees brought specks back on curved ground, 11 to 76 with the hard filter. It now ends only for faces that have turned away.
+- **A soft edge at contact everywhere, with contact shadows to hold small things.** It hid the teeth on a body. But a 5 cm cube on flat ground lost its shadow in a sun 11 degrees high, 6.75 cm from the cube on, because contact shadows end after 60 pixels. In the film beside Unreal the gain in `close` fell from 31% to 5%. So the soft edge now belongs to bodies alone.
+- **Contact shadows from pixels at an edge.** The published code lets them cast unless a game asks otherwise. On hills their crests drew 669 dots. They cast nothing now, and the film beside Unreal kept its gain.

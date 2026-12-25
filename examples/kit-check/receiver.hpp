@@ -34,6 +34,10 @@ struct Setup {
     Sun sun;
     gpu::PageFilter filter;
     unsigned samples;
+    bool contact = false; // With Effects::contactShadows.
+    // A setup that must draw the same bytes: contact shadows that are reserved and off, or that a
+    // sun without shadow pages cannot have on Direct3D 12.
+    const char* same = nullptr;
 };
 using enum gpu::PageFilter;
 constexpr std::array setups{
@@ -44,6 +48,13 @@ constexpr std::array setups{
     Setup{"pages-compact-1x", Sun::pages, compact, 1},    Setup{"pages-compact-4x", Sun::pages, compact, 4},
     Setup{"pages-hard-1x", Sun::pages, hard, 1},          Setup{"pages-hard-4x", Sun::pages, hard, 4},
     Setup{"map-1x", Sun::map, soft, 1},
+    Setup{"cascades-contact-1x", Sun::cascades, soft, 1, true}, Setup{"cascades-contact-4x", Sun::cascades, soft, 4, true},
+    Setup{"cascades-reserved-1x", Sun::cascades, soft, 1, false, "cascades-soft-1x"},
+#ifdef __EMSCRIPTEN__
+    Setup{"map-contact-1x", Sun::map, soft, 1, true},
+#else
+    Setup{"map-contact-1x", Sun::map, soft, 1, true, "map-1x"},
+#endif
 };
 // Sun elevations in degrees for the speck views and for the contact views.
 constexpr std::array elevations{5.f, 11.f, 25.f, 60.f};
@@ -234,6 +245,7 @@ struct Check {
         gpu::Quality quality{.shadowResolution = setup.sun == Sun::map ? 2048u : 1024u, .sceneSamples = setup.samples,
                              .photometric = true};
         quality.pageFilter = setup.filter;
+        quality.contactShadows = setup.contact || setup.same;
         if (setup.sun == Sun::cascades) {
             quality.shadowPages = cascades;
             quality.pageSize = cascadePage;
@@ -325,6 +337,7 @@ struct Check {
                                                                                 : nestedExtent,
                              .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
         effects.shadows = f.kind != off;
+        effects.contactShadows.enabled = setup.contact;
         // The contact views use a point sun: the penumbra of the sun's disc lightens the middle
         // of a 5 cm cube's shadow a few texels from it, which is not the receiver's doing.
         if (f.fixture > saddle)
@@ -332,6 +345,9 @@ struct Check {
         pipeline->draw({.camera = view, .width = width, .height = height, .sampling = render::Sampling::single,
                         .jitter = false},
                        light, effects);
+        // The view says whether it drew them. A sun without light or shadows has none.
+        if (pipeline->contactShadows() != (setup.contact && !setup.same && f.kind == on))
+            throw std::runtime_error(std::string(setup.name) + " " + f.name() + ": Pipeline::contactShadows() is wrong");
     }
 
     // Which page shades a point, as pageVisibility picks it: each cascade's square in light
@@ -391,7 +407,8 @@ struct Check {
         for (unsigned i = 0; i < setups.size(); ++i)
             json += std::string(i ? "," : "") + "\"" + setups[i].name + "\"";
         json += "],\"sun\":\"" + std::string(setup.sun == Sun::cascades ? "cascades" : setup.sun == Sun::pages ? "pages" : "map") +
-                "\",\"samples\":" + std::to_string(setup.samples) + ",\"width\":" + std::to_string(width) +
+                "\",\"samples\":" + std::to_string(setup.samples) +
+                (setup.same ? ",\"same\":\"" + std::string(setup.same) + "\"" : std::string()) + ",\"width\":" + std::to_string(width) +
                 ",\"height\":" + std::to_string(height);
         char text[256];
         std::snprintf(text, sizeof text,
@@ -433,6 +450,8 @@ inline int run(const fs::path& root, const fs::path& out, bool debug) {
         std::ofstream(out / ("receiver-" + std::string(setups[s].name) + ".json")) << check.describe();
         std::cout << "receiver " << setups[s].name << ' ' << check.pipeline->adapter() << '\n';
         for (unsigned i = 0; i < list.size(); ++i) {
+            if (check.setup.same && list[i].step)
+                continue; // The first step of each view is enough to compare bytes.
             check.draw(i);
             check.pipeline->capture(out / ("receiver-" + std::string(setups[s].name) + "-" + list[i].name() + ".png"));
         }

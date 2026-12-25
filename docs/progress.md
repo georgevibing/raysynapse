@@ -2,6 +2,252 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Contact shadows from the sun
+
+25 December 2026 · [Contact shadows](contact-shadows.md), `Quality::contactShadows` · RTX 4090, Direct3D 12 and Chromium · [Plan, sources and limits](engineering/shadows.md)
+
+**Outcome.** The sun throws the fine shadows that its map is too coarse for, on both players. Beside Unreal Engine 5.9 a third of the stray light on carved walls is gone. The shadow of a chin, an arm or a belt on a character's own body no longer ends in teeth.
+
+**Beside Unreal**, the scanned town in low sun, 30 frames of each path. Pixels that differ from Unreal by more than 12 of 255:
+
+| Path | Lighter, before | Now | Darker, before | Now | Mean difference, before | Now |
+|---|---|---|---|---|---|---|
+| Close | 0.251% | 0.174% | 0.067% | 0.076% | 0.648 | 0.624 |
+| Street | 0.509% | 0.339% | 0.255% | 0.304% | 1.707 | 1.669 |
+| Roofs | 1.070% | 1.004% | 1.276% | 1.325% | 3.179 | 3.160 |
+
+The limits were a quarter fewer light pixels in the first two, at most 0.1 points more dark ones and no larger mean in any.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| Specks on curved ground, `--receiver` | 6 at 1×, where 22 are allowed, and 154 at 4×. The same as without contact shadows, on both players |
+| Cube, wall, post and panels, `--receiver` | Pass on both players |
+| Edge of a strap's shadow on a body, `--scatter` | Moves by 1.19 mm, and by 1.05 mm with contact shadows. 1.5 is allowed. A model without a skeleton has 3.82 |
+| The starter's robot, 240 frames at Medium and High | No teeth under chin and arm. Nothing else changed but the edges of shadows |
+
+**Time** at 1920 × 1080, each path without, with, without and with them:
+
+| Path | Direct3D 12, whole frame | Chromium, the pass alone |
+|---|---|---|
+| Close | 1.394, 1.465, 1.396, 1.466 ms | 0.076 ms |
+| Street | 1.789, 1.868, 1.797, 1.870 ms | 0.069 ms |
+| Roofs | 1.962, 2.039, 1.964, 2.039 ms | 0.065 ms |
+
+The limit was 0.15 ms. In Chromium the pass first took 0.151 to 0.154 ms. Half of that went to bounds checks, one for each sample. It reads four samples at a time now. The times of Direct3D 12 are from before that change.
+
+**An outside look.** A reviewer compared 180 frames of the town from before with 180 from now and 94 from Unreal, and 480 of the robot with 480, without knowing which was which. Now is better than before in the town and at both levels of the robot. The robot has no flaw that a player would notice. In the town Unreal is still ahead:
+
+1. Beyond 80 m our streets have no shadows, before and now. The scene asks for that distance, and Unreal has no such limit. Contact shadows draw thin lines there now. It is the [next step](engineering/shadows.md#steps).
+2. One wide joint on a near post is half filled, and its dark part changes shape as the camera moves. Before, it was worse.
+3. A faint streak of light, 12 of 255 above its surroundings, stays on a wall in shade. Before, it was more than twice as large.
+
+So row 4 stays open.
+
+**Found on the way**
+
+- Hills drew 669 dots at first. Pixels at the edge of an object now cast nothing, and the dots are gone.
+- A soft edge for every surface was tried and dropped. The shadow of a 5 cm cube on flat ground broke off.
+- Two scripted runs of the starter ended in different places, 16 of them in 30 runs. The first keys waited for as long as the level took to load. All 30 end in the same place now.
+
+**Not tried.** A laptop, a phone and another make of card.
+
+## Text in every script
+
+25 December 2026 · `engine::shaping` · MacBook Air M5, native and WebAssembly, Chromium
+
+**Outcome.** `fonts.shape(text::shaper())` makes the HUD write Arabic, Hebrew, the scripts of India, Thai, Lao, Khmer, Burmese, Tibetan and others, with ligatures and separate accents. Lines wrap, align and mix directions. A game that does not link the module changes in nothing: the old tests pass as they were.
+
+**Beside Chromium.** 20 samples in 14 scripts with the same Noto fonts at 28 to 40 pixels, five of them with vowel signs or stacked letters. Where both draw the same weight, the widths agree within 0.03 pixels and the lines break at the same words, Thai included in WebAssembly. The Hebrew file differs: it is a variable font that starts at its thinnest weight, and only the default instance is supported.
+
+**Directions.** The levels are right in all 91,707 cases of Unicode's BidiCharacterTest, except that cases with a paragraph separator are left out, since a text is cut into lines before.
+
+**Cost.** 103 kB with Brotli in a starter game for the browser. A new sentence of 80 characters that wraps takes 9 µs in Latin and 18 µs in Arabic, and 27 and 43 µs in WebAssembly. Drawn again it takes 2 and 3 µs, less than half of what the text without a shaper takes, because the result is kept.
+
+**In a game.** Arabic, Hindi and Thai lines on the HUD of a starter game in Chromium, looked at in a picture, without a console message.
+
+**Not tried.** Windows beyond the tests in CI, Firefox, Safari, and a reader of each script. Two samples round a few glyphs to another quarter pixel natively than in WebAssembly.
+
+## Add ragdolls and vehicles
+
+25 December 2026 · [Ragdolls](ragdolls.md), [vehicles](vehicles.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#ragdolls)
+
+**Outcome.** An animated character flinches, falls, lies still and gets up. Cars, bikes, tanks and trailers drive with defaults that fit their weight. **Nobody has played either on a real Windows computer yet.**
+
+| Ragdoll of 13 limbs, 75 kg | Result |
+|---|---|
+| Follows a walk | Limbs within 1 mm of the clip |
+| Falls, limp and with muscles | At rest after 2.1 s and 2.5 s. Joints apart by 1.7 cm at most, no knee bends forwards |
+| Twelve thrown against a wall at 35 m/s | None goes through. Joints apart by 12 cm for a moment, which the picture does not show |
+| Hit on the chest with 60 Ns while it walks | Bends by 0.13 rad, comes back, at most 0.14 rad in a frame. The feet go on |
+| Gets up | Its hips move by 1.6 cm in a frame at most |
+| 50 that play clips, 50 that fall | 0.11 ms and 1.1 ms a step on one core, 0.17 ms and 1.4 ms in WebAssembly |
+
+| Vehicle | Result |
+|---|---|
+| Car of 1,400 kg, rear-wheel drive, defaults | 0 to 100 km/h in 8.3 s, 191 km/h at most, stops from 100 km/h within 40 m |
+| Swerves at 113 km/h | Stays upright, slides by 0.21 rad |
+| A hill of 20 degrees | Stands for 5 s within 10 cm, and drives up |
+| 40 bumps of 8 cm, then rubble, at 50 km/h | Stays on its wheels |
+| Bike | 66 km/h after 5 s, leans by 0.55 rad, stops and stands |
+| Tank of 9 tonnes | Turns on the spot by 1.5 rad in 3 s |
+| Trailer | Follows on a pin through curves |
+| A car and a bike for 6.7 s, compared bit by bit | The same on ARM and WebAssembly, with and without threads. x86 in CI |
+| 1 car, 20 cars | 0.007 ms and 0.11 ms a step on one core, 0.02 ms and 0.15 ms in WebAssembly |
+
+**Found on the way.** Swing limits of a limb that bends one way were across and along the wrong way round. A new shape for a body with joints moved the joints. Both are fixed and tested.
+
+**Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
+
+## Break things
+
+25 December 2026 · [Things that break](breaking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#things-that-break)
+
+**Outcome.** A game can give the physics a model that is cut into pieces, and it breaks where it is hit. Levels do it with custom properties.
+
+| Check | Result |
+|---|---|
+| A ball of 5 kg at 14 m/s against a wall of 36 blocks | 4 blocks out, the ball goes on with 1.8 m/s, the rest stands |
+| The same ball at 2 m/s, and forty taps | Nothing breaks |
+| A box of 1,400 kg at 15 m/s against a fence of 60 kg | Goes on with more than 10 m/s |
+| A vase that falls 3 cm, and 1.5 m | Whole, and in pieces with the weight of the whole |
+| A spinning vase that is shot without gravity | Its pieces fly on together, with the push of the bullet |
+| A bridge that loses one of two pillars | Hangs on the other one, or comes down when that is too much for a joint |
+| Saved in the middle of a collapse, loaded, also from bytes in a new world | The same to the last bit |
+| Three walls, a ball and a bomb for 5 seconds, compared bit by bit | The same on ARM and in WebAssembly, and on x86 in CI |
+
+| Pieces | Find the joints, once | Break 24 off | Work out the weight | Break all |
+|---|---|---|---|---|
+| 100 | 0.08 ms (1.9) | 0.03 ms (0.8) | 0.01 ms (0.06) | 0.04 ms (0.6) |
+| 1,024 | 0.91 ms (3.9) | 0.09 ms (0.3) | 0.34 ms (0.46) | 0.43 ms (1.6) |
+
+The numbers in brackets are for WebAssembly, where the first row also has the time to compile.
+
+**Changed on the way.** `World::blast` now pushes each square metre that faces it. Before, each body got the same push, so a pebble flew off at hundreds of metres a second.
+
+## Save the physics
+
+25 December 2026 · [Save the physics and go back](physics-saves.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#saves-of-the-physics)
+
+**Outcome.** A game can save all bodies, joints, characters and vehicles at any moment, and the world goes on from there as it did the first time.
+
+| Check | Result |
+|---|---|
+| 130 bodies, every kind of joint, motors, a lift, a trigger, a character and a car, saved at several moments and played on for 300 steps | Every place and speed the same to the last bit |
+| The same save loaded into a new world from its bytes | Goes on the same, and saves the same bytes again |
+| The bytes on ARM and in WebAssembly, and on Windows and Linux in CI | The same |
+| A ragdoll that plays, flinches, falls and gets up | Goes back in each state and goes on the same |
+| Cut files, a changed byte, another version, a missing or another shape, a load in the middle of a step | Refused with a reason, and the world as it was |
+
+**Time and size**, all bodies in one pile and none at rest:
+
+| Bodies | First save | Next save | Load | File |
+|---|---|---|---|---|
+| 100 | 0.03 ms (0.22) | 0.02 ms (0.05) | 0.02 ms (0.17) | 56 kB |
+| 1,000 | 0.30 ms (1.1) | 0.21 ms (0.38) | 0.18 ms (1.2) | 559 kB |
+| 5,000 | 1.6 ms (5.8) | 1.1 ms (1.9) | 0.92 ms (4.3) | 2.8 MB |
+
+The numbers in brackets are for WebAssembly.
+
+**Download.** The program of [Add physics](#add-physics) now adds 194 kB with Brotli in place of 171 kB, because a box above 500 metres becomes a mesh. Saving adds 29 kB when it is used.
+
+**Found on the way.** Jolt forgets who touches whom when both rest, so a crate that fell asleep in a trigger seemed to leave it. It stays inside now.
+
+**Limits.** Files of another version are refused.
+
+## Add physics
+
+25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)
+
+**Outcome.** A game can add bodies, joints, triggers, questions and a character that walks, with the same code on Windows and in the browser. **Nobody has played it on a real Windows computer yet.** CI compiles it there and runs all tests.
+
+| Check | Result |
+|---|---|
+| A ball, a box and a stick at up to 400 m/s against a floor of 1 cm, a mesh and a height field, 9,000 random throws | None went through |
+| Ten boxes on each other for a minute | At rest within a second, moved by 1.2 cm at most |
+| A character on stairs of 20 cm | 3.00 m/s all the way, and `where()` without a jump |
+| On a lift that starts, stops and turns | Its place on the lift is exact |
+| Slopes up to and above the limit, edges, ceilings, crates, a doorway while crouched | As the guide says |
+| 36,000 bodies added and removed | No memory lost |
+| Rays from other threads during steps | No wrong answer |
+| Wrong shapes, settings, joints and level properties | Refused with a message that names the fix |
+| 400 bodies, joints and a character for 5 seconds, compared bit by bit | The same on ARM, x86 and WebAssembly, with 1 and 4 threads |
+
+**Time of one step**, half of 300 steps are faster. All bodies lie in one pile and none may rest, which a game rarely has:
+
+| Bodies | Touching pairs | M5, one thread | M5, five threads | WebAssembly |
+|---|---|---|---|---|
+| 100 | 153 | 0.10 ms | 0.08 ms | 0.12 ms |
+| 1,000 | 2,058 | 1.8 ms | 1.0 ms | 2.2 ms |
+| 5,000 | 11,290 | 11.2 ms | 5.0 ms | 13.3 ms |
+
+One character on uneven ground of 20,000 triangles takes 0.004 ms, fifty take 0.14 ms, and 0.16 ms in WebAssembly.
+
+**Download.** A program with a world, a joint and a character grows by 813 kB, which are 171 kB with Brotli and 230 kB with gzip.
+
+**Memory.** 33 MB for a default world after its first steps, of which most is room for 16,384 touching pairs. 14 MB with 2,000 bodies and 4 MB with 500.
+
+**Limits.** A tower of ten boxes that may never rest sways by up to 14 cm at its top. It stands. Fast bodies can skip a trigger. A page has no threads, because the site sends no isolation headers.
+## Input in the TypeScript package
+
+25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit
+
+**Outcome.** A page names its actions and asks for them with the calls of the C++ module: sticks, sets, steps, prompts, rumble, controls that players choose, saved controls and recordings. A wrong action, set or control is an error in the editor. The settings and the names of all controls come from the C++ files, and a test compares the calls and the values that they may leave out. The [example](../examples/typescript/README.md) uses it, so it plays with a gamepad too, and its own code for controls went from 75 to 40 lines.
+
+**Check.** [One test](../packages/raysynapse/input.page.test.mjs) plays the finished package in both browsers, under a policy that allows only its own files and WebAssembly: keys, a chord, the wheel, a pretended gamepad, a finger, two players, a new key that is saved and loaded, a recording and ten ordinary mistakes. All 8 parts pass in both. The 13 tests of the C++ module that WebKit can run pass there too.
+
+**Download.** 97 kB with Brotli: 72 kB for the module and 25 kB of script, some of it shared with the renderer. A page that does not import it downloads nothing more.
+
+**Calls.** In Chromium, a frame with one event, 16 actions and 16 questions takes 4 µs, and 12 µs at the 99th percentile. One question takes 0.05 µs.
+
+**Found on the way, and fixed for C++ too.**
+
+- A canvas inside a web component heard no mouse and no fingers, because the page sees only the component.
+- `record(false)` threw the recording away. It ends it now, and `recording()` still gives it.
+- 118 of 298 kB of the module were there to print a number. The browser does that now, and the module is 45 kB smaller with Brotli. A C++ game gains only if nothing else in it writes decimal numbers.
+
+**Not tried.** A real gamepad, Safari itself and a phone.
+
+## Read PlayStation and Switch gamepads on Windows
+
+25 December 2026 · [Input](input.md), `engine::input` · Tests on Apple M5 and WebAssembly, compiled on Windows by CI · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** DualShock 4, DualSense, DualSense Edge and Switch Pro gamepads should work in a Windows game that does not run through Steam. **Nobody has tried a real one.** The layouts come from what the drivers of Linux and SDL document, because no official ones are public.
+
+| Check, with reports made byte by byte | Result |
+|---|---|
+| Buttons, sticks, triggers and battery of each model, by cable and Bluetooth, before and after it is awake | As documented |
+| Damaged Bluetooth reports | Dropped |
+| Orders for the motors, at rest and at full strength | The bytes that the drivers send |
+| 40,000 random reports and calibrations with memory checks | No error, and no stick left its range |
+
+**First things to try with real gamepads.** The upper end of the left stick on a Switch Pro, because its direction is written down nowhere. Rumble on a DualSense by Bluetooth. The same gamepad on both connections. A game through Steam, which must see it once.
+
+**Left out.** Joy-Cons, the gamepads of Switch 2, touchpads, gyros, lights and adaptive triggers.
+
+## Choose controls and record input
+
+25 December 2026 · [Choose controls](own-controls.md), [recordings](input-recordings.md), `engine::input` · Apple M5, WebAssembly and Chromium · [How it works](engineering/how-it-works.md#input)
+
+**Outcome.** A player can change every key, button and stick of a game, and finds the choice again after a restart. What a player does can be written down and played back.
+
+| Check | Result |
+|---|---|
+| Keys, mouse buttons, a notch of the wheel, triggers and sticks as the new control | Each is heard once, and starts nothing |
+| Two actions on one key, two directions of the same stick | They change places, and no action is left without a control |
+| Saved text with 4,000 random kinds of damage | No crash, no memory error, and what was saved loads again |
+| 900 frames of random keys, sticks, triggers, mouse, a gamepad that comes and goes, and lost focus, recorded and played back | The same actions in every frame and every step |
+| [The recipe](recipes/choose-controls.md) in the browser | F takes the place of Space |
+
+**What the review of the first version found.** Five mistakes that a player would have felt, each with a test now: a button that closed a menu also jumped in a game with fixed steps. A stick that was pushed while a menu opened moved its cursor. A button of another player stayed down after `own`. Ctrl+S in one set hid S from the sets below. A toggle outlived its set.
+
+**Measured** on the M5, native, 16 actions: a change takes 1 µs (99 of 100 below 3 µs), loading 13 changes 7 µs, and their text has 294 bytes. A recording grows by 499 kB a minute with both sticks in motion, 613 kB with a mouse at 250 reports a second and 2.2 MB at 1,000.
+
+**The saved text** was checked in Chromium: chosen, reloaded and found again. When the browser refuses storage, the game plays on and forgets the choice. On Windows [a test](../tests/keep.cpp) writes and reads the file on CI.
+
+**Not tried.** A real gamepad, a phone, and a restart of a game on a real Windows computer.
+
 ## Play with gamepads and touch
 
 25 December 2026 · [Keyboard, mouse, gamepads and touch](input.md), `engine::input` · Apple M5 with Chromium, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#input)
@@ -20,9 +266,9 @@
 
 **Cost.** One frame with 40 actions and 136 events, as from a mouse with 8000 reports a second: 2 µs in the middle and 5 µs at the 99th percentile on the M5, 4 and 5 µs in WebAssembly. The starter's download grows by 34.6 kB compressed, from 1016 to 1051 kB.
 
-**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The rules for them come from their documentation and source code.
+**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The [page tests](#input-in-the-typescript-package) pass in WebKit since. The rules for them come from their documentation and source code.
 
-**Next.** Players who choose their own controls, saved controls, recordings, PlayStation and Switch gamepads on Windows without Steam, gyros, and the module in the TypeScript package.
+**Next.** Real gamepads, then gyros.
 
 ## New eyes and a shot of the headlights in Salt Flats
 

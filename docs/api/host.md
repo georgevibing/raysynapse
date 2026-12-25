@@ -14,6 +14,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
 - `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
+- `bool host::keep(std::string_view name, std::string_view text)` — Small texts that stay on the player's device: their controls, their volume, how far they came. False when the device refuses.
+- `std::string host::kept(std::string_view name)` — Empty when there is none.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
@@ -29,7 +31,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline bool raster::bounces()`
 - `using raster::Scale = engine::gpu::TemporalScale`
 - `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic}}` — Low, medium and high.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true}}` — Low, medium and high.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.
@@ -160,6 +162,8 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `std::string status(const engine::gpu::Pipeline& pipeline, bool allowed) const` — Shown for a moment after 5 or 6.
 
 ### `host::Overlay` — Starter HUD overlay with greeting (y=22, cycles 6 languages every 2 s), game.json lines (y=84..114), status (y=142..166), animation errors (y=errorY=500) and ./dev reload problem (y=problemY=560).
+- `engine::text::Fonts fonts` — Add fonts for more scripts and text::shaper() here.
+- `engine::text::Fonts::Id font`
 - `static constexpr float safeTop = 195.f` — Virtual 720p band for text up to 32 px.
 - `static constexpr float safeBottom = 460.f`
 - `static constexpr float safeMaxSize = 32.f`
@@ -195,6 +199,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `engine::gpu::AmbientOcclusion occlusion{}` — Darkens sky and bounce light in creases and under feet. Off by default to keep the frame short on small machines.
 - `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — How frames build up detail. native draws every pixel and keeps thin lines steady. percent67 and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve. The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where that fits.
 - `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
+- `bool contactShadows = false` — Fine shadows of the sun where things touch: feet, stones, folds.
 
 ### `raster::Controls`
 - `host::OutputSwitch output`

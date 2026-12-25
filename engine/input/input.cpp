@@ -1,5 +1,6 @@
 #include "input.hpp"
 #include "backend.hpp"
+#include "table.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -24,10 +25,11 @@ Devices::Devices() : zero(seconds()) {
     incoming.clear(); // Not news.
 }
 Devices::Devices(const Window& window) : Devices() {
-    if (window.window || !window.canvas.empty())
+    if (window.window || !window.canvas.empty()) {
+        virtualTime = false; // What happens before the first poll has its real time too.
         backend = detail::openBackend(*this, window);
+    }
 }
-Devices::~Devices() = default;
 double Devices::clock() const {
     return virtualTime ? time : seconds() - zero;
 }
@@ -51,6 +53,8 @@ void Devices::move() {
     const auto later = std::ranges::upper_bound(incoming, time, {}, &Event::time);
     current.assign(incoming.begin(), later);
     incoming.erase(incoming.begin(), later);
+    if (tape || played)
+        exchangeTape();
     // The strongest of what shakes now. A motor is told when that changes and again before it would stop.
     for (auto& motor : motors) {
         std::erase_if(motor.effects, [&](const auto& effect) { return effect.second <= time; });
@@ -97,6 +101,8 @@ std::string Devices::label(Key key) const {
     return entry ? std::string(entry->label) : "";
 }
 void Devices::use(Control control) {
+    if (control.kind == Kind::key)
+        needed[control.code] = true;
     if (backend)
         backend->use(control);
 }
@@ -128,109 +134,6 @@ void Devices::focusLost() {
     contactList.clear();
     incoming.push_back({.type = Event::Type::focusLost, .time = clock()});
 }
-
-// ---- What the actions of a player share ----
-
-namespace detail {
-struct Table {
-    std::vector<Action> actions;
-    std::vector<std::uint16_t> byId; // Index into actions, or none.
-    Settings settings;
-    std::vector<std::pair<Id, std::string>> problems; // Of questions that make no sense, once for each action.
-    static constexpr std::uint16_t none = 0xFFFF;
-
-    void report(Id action, std::string text) {
-        if (problems.size() >= 64 || std::ranges::contains(problems, action, &std::pair<Id, std::string>::first))
-            return;
-        std::fprintf(stderr, "Input: %s\n", text.c_str());
-        problems.emplace_back(action, std::move(text));
-    }
-};
-// The sets that are on. It never changes. Another one takes its place.
-struct Sets {
-    struct On {
-        Id set;
-        bool only;
-    };
-    std::vector<On> on;                          // The last one is asked first.
-    std::vector<std::vector<std::uint8_t>> open; // Which parts of each binding no higher set takes away.
-
-    Sets(const std::vector<Action>& actions, std::vector<On> list) : on(std::move(list)) {
-        for (const auto& action : actions) {
-            auto& bindings = open.emplace_back();
-            const int at = level(action.set);
-            for (const auto& binding : action.bindings) {
-                std::uint8_t bits = 0;
-                for (unsigned p = 0; p < binding.size(); ++p)
-                    if (at >= 0 && !taken(actions, at, binding.parts[p]))
-                        bits |= std::uint8_t(1u << p);
-                bindings.push_back(bits);
-            }
-        }
-    }
-    [[nodiscard]] int level(Id set) const {
-        for (std::size_t i = on.size(); i--;)
-            if (on[i].set == set)
-                return int(i);
-        return -1;
-    }
-
-  private:
-    // By a set above. A chord takes its last key only while the others are held, which press() looks after.
-    [[nodiscard]] bool taken(const std::vector<Action>& actions, int below, Control control) const {
-        for (auto i = std::size_t(below + 1); i < on.size(); ++i) {
-            if (on[i].only)
-                return true;
-            for (const auto& action : actions)
-                if (action.set == on[i].set)
-                    for (const auto& binding : action.bindings)
-                        for (unsigned p = 0; p < binding.size() && !binding.held(); ++p)
-                            if (binding.parts[p] == control)
-                                return true;
-        }
-        return false;
-    }
-};
-
-namespace {
-bool fits(Type type, const Binding& binding) {
-    const auto kind = shape(binding.parts[0]);
-    const bool press = presses(binding.parts[0]);
-    if (binding.form == Binding::Form::pair)
-        return type == Type::axis;
-    if (binding.form == Binding::Form::cross)
-        return type == Type::stick || type == Type::look;
-    switch (type) {
-    case Type::button: return press;
-    case Type::axis: return press || kind == Shape::axis || binding.parts[0] == Control(Mouse::wheel);
-    case Type::stick: return kind == Shape::stick;
-    case Type::look: return kind == Shape::stick || (kind == Shape::amount && binding.parts[0] != Control(Mouse::wheel));
-    }
-    return false;
-}
-constexpr std::string_view typeNames[]{"a button", "an axis", "a stick", "a look"};
-
-void check(const Action& action, const Binding& binding) {
-    const auto wrong = [&](const std::string& why) {
-        throw std::invalid_argument("The action \"" + action.name + "\" cannot use " + name(binding) + ": " + why);
-    };
-    for (unsigned p = 0; p < binding.size(); ++p) {
-        if (!binding.parts[p])
-            wrong("a part of it is empty");
-        if (binding.size() > 1 && !presses(binding.parts[p]))
-            wrong(name(binding.parts[p]) + " is not a button");
-    }
-    for (const auto held : binding.with)
-        if (held && !presses(held))
-            wrong(name(held) + " cannot be held");
-    if (!fits(action.type, binding))
-        wrong("it does not work as " + std::string(typeNames[std::size_t(action.type)]));
-}
-bool saves(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_' || c == '.';
-}
-} // namespace
-} // namespace detail
 
 // ---- State ----
 
@@ -658,7 +561,7 @@ glm::ivec2 State::navigate(Id action) const {
 
 Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& settings) : devices(devices) {
     table = std::make_shared<detail::Table>();
-    table->settings = settings;
+    table->settings = table->defaultSettings = settings;
     for (std::size_t i = 0; i < list.size(); ++i) {
         const auto& action = list[i];
         if (action.name.empty() || !std::ranges::all_of(action.name, detail::saves) || action.name.front() == ' ' || action.name.back() == ' ')
@@ -674,8 +577,10 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
             throw std::invalid_argument("The actions \"" + list[index].name + "\" and \"" + action.name + "\" have the same number");
         index = std::uint16_t(i);
         for (const auto& binding : action.bindings)
-            detail::check(action, binding);
+            if (const auto problem = detail::misfit(action, binding); !problem.empty())
+                throw std::invalid_argument(problem);
     }
+    table->defaults = list;
     table->actions = std::move(list);
     sets = std::make_shared<const detail::Sets>(table->actions, std::vector<detail::Sets::On>{{Id(), false}});
     actions.resize(table->actions.size());
@@ -698,13 +603,20 @@ void Actions::update() {
     start(devices.now());
     // Without a new poll nothing has happened since, and a press must not count twice.
     const bool news = std::exchange(seen, devices.polls) != devices.polls;
+    const bool choosing = waiting.has_value(); // To the end of this frame.
     for (const auto& event : news ? devices.events() : std::span<const Event>())
         if (accept(event)) {
             notice(event);
+            if (choosing) {
+                hear(event);
+                continue;
+            }
             process(event);
             if (stepping)
                 pending.push_back({event, sets});
         }
+    if (waiting && time >= waiting->until)
+        waiting.reset();
     finish();
     // Prompts follow the player, but not back and forth while both hands are busy.
     if (wanted != used ? time - switched >= .25 : wantedDevice != usedDevice) {
@@ -890,23 +802,37 @@ Prompt Actions::prompt(Id action, Source source) const {
     if (action.value >= table->byId.size() || table->byId[action.value] == detail::Table::none)
         return out;
     for (const auto& binding : table->actions[table->byId[action.value]].bindings) {
-        const auto kind = binding.parts[0].kind;
-        const auto from = kind == Kind::pad ? Source::pad : kind == Kind::touch ? Source::touch
-                          : kind == Kind::joystick ? Source::joystick : Source::keyboard;
-        if (from != source)
+        if (detail::sourceOf(binding.parts[0]) != source)
             continue;
         out.binding = binding;
+        out.text = text(binding, out.family);
+        break;
+    }
+    return out;
+}
+std::string Actions::text(const Binding& binding) const {
+    const auto* pad = devices.find(usedDevice);
+    for (const auto& info : devices.list())
+        if (info.kind == DeviceKind::pad && (!pad || pad->kind != DeviceKind::pad))
+            pad = &info;
+    return text(binding, pad && pad->kind == DeviceKind::pad ? pad->family : Family::generic);
+}
+std::string Actions::text(const Binding& binding, Family family) const {
+    struct { std::string text; Family family; } out{{}, family};
+    if (!binding.parts[0])
+        return out.text;
+    {
         for (const auto modifier : binding.with)
             if (modifier)
                 out.text += label(devices, modifier, out.family) + " + ";
         if (binding == dpad || binding == arrows) {
             out.text += binding == dpad ? "D-pad" : "Arrow keys";
-            break;
+            return out.text;
         }
         if (const auto* device = devices.find(usedDevice); binding == Binding(Pad::select) && out.family == Family::playstation &&
                                                            device && (device->product == 0x05C4 || device->product == 0x09CC)) {
             out.text += "Share"; // The button of a DualShock 4. On a DualSense it is Create.
-            break;
+            return out.text;
         }
         std::string together, apart; // "WASD", but "Page Up Page Down".
         bool single = true;
@@ -917,8 +843,7 @@ Prompt Actions::prompt(Id action, Source source) const {
             apart += (p ? " " : "") + part;
         }
         out.text += single ? together : apart;
-        break;
     }
-    return out;
+    return out.text;
 }
 } // namespace engine::input

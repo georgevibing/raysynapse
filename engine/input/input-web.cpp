@@ -14,9 +14,9 @@
 
 // clang-format off
 // Names in quotes stay as they are under --closure 1.
-EM_JS_DEPS(engine_input, "$UTF8ToString,$stringToUTF8");
+EM_JS_DEPS(engine_input, "$UTF8ToString,$stringToUTF8,$findEventTarget");
 EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
-  const canvas = document.querySelector(UTF8ToString(selector));
+  const canvas = findEventTarget(selector); // Also one that the page named in specialHTMLTargets.
   if (!canvas) return -1;
   const CONTROL = 0, FOCUS = 1, PAD = 2, LOST = 3, CAPTURED = 4, POINTER = 5, CONTACT = 6, LABEL = 7;
   const KEY = 1 << 8, MOUSE = 2 << 8, PADS = 3 << 8, TOUCH = 4 << 8, JOYSTICK = 5 << 8; // Kind of controls.hpp.
@@ -39,12 +39,18 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     return free(event.ctrlKey, 'ControlLeft', 'ControlRight') && free(event.altKey, 'AltLeft', 'AltRight') && free(event.metaKey, 'MetaLeft', 'MetaRight', 'OSLeft', 'OSRight');
   };
   const lift = (key, at) => { if (s.held.delete(key)) put(CONTROL, 0, KEY | key, 0, 0, 0, at); };
+  // An event tells the page only the web component that the canvas is in. The path knows more, unless it is closed.
+  const from = (event) => event.composedPath()[0] ?? event.target;
+  const onCanvas = (event) => {
+    const first = from(event), root = canvas.getRootNode();
+    return first === canvas || (root.mode === 'closed' && first === root.host);
+  };
   const listen = (target, names, call, options) => {
     for (const name of names.split(' ')) target.addEventListener(name, call, { signal: stop.signal, passive: false, ...options });
   };
   listen(window, 'keydown', (event) => {
     const key = s.keys.get(event.code);
-    if (key === undefined || event.isComposing || editing(event.target) || !ours(event)) return;
+    if (key === undefined || event.isComposing || editing(from(event)) || !ours(event)) return;
     if (s.used.has(KEY | key)) event.preventDefault();
     if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key !== ' ' && !s.labels)
       put(LABEL, key, event.key.toUpperCase().codePointAt(0), 0, 0, 0);
@@ -74,7 +80,10 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     const box = canvas.getBoundingClientRect();
     return [(event.clientX - box.left) * canvas.width / (box.width || 1), (event.clientY - box.top) * canvas.height / (box.height || 1)];
   };
-  const locked = () => document.pointerLockElement === canvas;
+  const locked = s.locked = () => {
+    const root = canvas.getRootNode();
+    return root.pointerLockElement === undefined ? document.pointerLockElement === (root.host ?? canvas) : root.pointerLockElement === canvas;
+  };
   s.lock = () => {
     if (locked() || s.asking || !canvas.requestPointerLock) return;
     s.asking = true;
@@ -128,7 +137,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
       const [x, y] = place(event);
       if (s.buttons && s.last) put(CONTROL, 1, MOUSE | 14, event.clientX - s.last[0], s.last[1] - event.clientY, 0, event.timeStamp);
       s.last = [event.clientX, event.clientY];
-      put(POINTER, event.target === canvas || s.buttons ? 1 : 0, 0, x, y, 0, event.timeStamp);
+      put(POINTER, onCanvas(event) || s.buttons ? 1 : 0, 0, x, y, 0, event.timeStamp);
     }
   });
   listen(document, 'mouseleave', () => put(POINTER, 0, 0, 0, 0, 0));
@@ -178,7 +187,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (!touches(event)) return;
     follow(canvas, event.pointerId);
     contact(event, false);
-    const stick = document.querySelector('[data-input="Touch.stick"]');
+    const drawn = '[data-input="Touch.stick"]', stick = document.querySelector(drawn) ?? canvas.getRootNode().querySelector?.(drawn);
     if (stick && !stick.closest('[hidden]') && event.clientX < innerWidth / 2 && !held(10)) {
       // The stick comes to the finger.
       const box = stick.getBoundingClientRect(), radius = box.width / 2 || 1;
@@ -188,15 +197,15 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     } else lower(event, null);
   });
   listen(document, 'pointerdown', (event) => {
-    const element = event.target.closest?.('[data-input]');
+    const element = from(event).closest?.('[data-input]');
     if (!element || !CODES[element.dataset['input']]) return;
     event.preventDefault();
     follow(element, event.pointerId);
     lower(event, element);
   });
-  listen(document, 'contextmenu', (event) => { if (event.target.closest?.('[data-input]')) event.preventDefault(); });
+  listen(document, 'contextmenu', (event) => { if (from(event).closest?.('[data-input]')) event.preventDefault(); });
   listen(document, 'pointermove', (event) => {
-    if (touches(event) && event.target === canvas && (event.buttons || fingers.has(event.pointerId))) contact(event, false);
+    if (touches(event) && onCanvas(event) && (event.buttons || fingers.has(event.pointerId))) contact(event, false);
     const finger = fingers.get(event.pointerId);
     if (!finger) return;
     const dx = event.clientX - finger.x, dy = finger.y - event.clientY;
@@ -212,7 +221,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   };
   const raise = (event) => {
     const finger = fingers.get(event.pointerId);
-    if (touches(event) && event.target === canvas) contact(event, true);
+    if (touches(event) && onCanvas(event)) contact(event, true);
     if (!finger) return;
     fingers.delete(event.pointerId);
     if (finger.code && held(finger.code)) return; // Another finger is still on this button.
@@ -310,7 +319,7 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
 EM_JS(void, engine_input_close, (int id), {
   const s = Module['engineInput'][id];
   s.stop.abort();
-  if (document.pointerLockElement === s.canvas) document.exitPointerLock();
+  if (s.locked()) document.exitPointerLock();
   for (const pad of s.pads) pad?.actuator?.['reset']?.()?.catch?.(() => {});
   Module['engineInput'][id] = null;
 });
@@ -345,7 +354,7 @@ EM_JS(void, engine_input_rumble, (int id, int index, float low, float high, floa
 EM_JS(void, engine_input_capture, (int id, int on), {
   const s = Module['engineInput'][id];
   s.want = !!on;
-  if (!on && document.pointerLockElement === s.canvas) document.exitPointerLock();
+  if (!on && s.locked()) document.exitPointerLock();
 });
 EM_JS(void, engine_input_use, (int id, int control), { Module['engineInput'][id].used.add(control); });
 // clang-format on
@@ -472,7 +481,7 @@ std::unique_ptr<Backend> openBackend(Devices& devices, const Window& window) {
         list += (list.empty() ? "" : ",") + std::string(key.code) + "=" + std::to_string(int(key.key));
     const int id = engine_input_open(window.canvas.c_str(), list.c_str());
     if (id < 0) {
-        std::fprintf(stderr, "Input: the page has no element %s\n", window.canvas.c_str());
+        std::fputs(("Input: the page has no element " + window.canvas + "\n").c_str(), stderr);
         return nullptr;
     }
     return std::make_unique<Page>(devices, id);

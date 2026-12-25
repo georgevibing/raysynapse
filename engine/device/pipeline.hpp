@@ -1,5 +1,6 @@
 #pragma once
 #include "ambient-occlusion.hpp"
+#include "contact-shadows.hpp"
 #include "clusters.hpp"
 #include "diffuse-set.hpp"
 #include "hidden.hpp"
@@ -306,6 +307,10 @@ struct Quality {
     // pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
     // See docs/ambient-occlusion.md.
     bool ambientOcclusion = false;
+    // Reserve contact shadows for Effects::contactShadows: readable camera depth, two compute programs and
+    // 4 bytes a pixel of the largest view. The depth of a view then draws before its colour. Requires
+    // photometric raster and engine_stage_contact_shadows. See docs/contact-shadows.md.
+    bool contactShadows = false;
     // Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and
     // slices in depth. Requires photometric raster and engine_stage_fog. See docs/fog.md.
     unsigned fogTile = 0;
@@ -474,6 +479,9 @@ struct Effects {
     Exposure exposure{};
     // Off by default. Needs Quality::ambientOcclusion. See docs/ambient-occlusion.md.
     AmbientOcclusion ambientOcclusion{};
+    // Fine shadows of the sun where things touch. Off by default. Needs Quality::contactShadows. See
+    // docs/contact-shadows.md.
+    ContactShadows contactShadows{};
     // Volumetric fog. Empty by default. Needs Quality::fogTile. See docs/fog.md.
     Fog fog{};
     // Shape of the screen-space reflections. Needs Quality::screenReflections to change from the
@@ -688,6 +696,8 @@ class Pipeline final {
     [[nodiscard]] FocusTechnique focusBlur() const noexcept { return activeFocus; }
     // What the last submitted view worked out at light points and not at every pixel.
     [[nodiscard]] LightPointState lightPoints() const noexcept { return activePoints; }
+    // True when the last submitted view drew Effects::contactShadows. The shadow map alone draws elsewhere.
+    [[nodiscard]] bool contactShadows() const noexcept { return activeContact; }
     // True when the last submitted view ran OcclusionQuality::traced and not its fallback.
     [[nodiscard]] bool occlusionTraced() const noexcept { return activeTraced; }
     [[nodiscard]] std::uint64_t diffuseBytes() const noexcept { return activeDiffuseBytes + surfaceBytes; }
@@ -1140,6 +1150,7 @@ class Pipeline final {
     bool activeDiffuseLimited = false, activeTraced = false;
     FocusTechnique activeFocus = FocusTechnique::none;
     LightPointState activePoints;
+    bool activeContact = false;
     ScatterMode activeScatter = ScatterMode::none;
     void prepareDiffuse(Packet& packet, const Lighting& lighting, const Effects& effects);
     bool patchesReserved = false;

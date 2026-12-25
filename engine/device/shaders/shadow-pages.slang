@@ -103,7 +103,7 @@ static const float PAGE_RISE=32.;
 #ifndef PAGE_FILTER
 #define PAGE_FILTER 0
 #endif
-// A receiver of skin or cloth sets this to 1 before its lookups. See pageSoft.
+// A receiver of skin or cloth and a body with a skeleton set this to 1 before their lookups. See pageSoft.
 static float pageContact=0.;
 #if PAGE_FILTER==0
 // Contact-hardening filter. Nine gathers provide the blocker search and
@@ -146,8 +146,8 @@ float pageSoft(float2 at,uint layer,float refDepth,float2 slope,float rise,float
     // narrower edge than a disk. At contact the hard edge keeps small casters grounded.
     // One stray sample at a shadow's tip must not darken a pixel alone. The samples' weights add up
     // to 81, and a straight edge 1.5 texels away already covers 18.
-    // On skin and cloth the caster that touches is a strap or a collar, whose edge would show the
-    // steps. There the disk is wide from the start.
+    // On a body, on skin and on cloth the caster that touches is a chin, an arm or a strap, whose edge
+    // would show the steps and crawl as the body turns. There the disk is wide from the start.
     float away=max(smoothstep(2.,6.,texels*gap),pageContact)*smoothstep(0.,18.,blocked);
     if(radius<=.25&&away<=0.) return hard;
     float outer=lerp(radius+.5,max(radius+.5,1.6+.9*pageContact),away),ramp=lerp(1.,clamp(3.5-radius,1.,2.),away);
@@ -255,7 +255,8 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     float tolerance=max(derivative*max(asfloat(shadowTable[2]),texelBias*width/float(shadowTable[3])),
                         depth*2.e-6);
     PAGE_PRECISE float refDepth=min(1.,depth+tolerance);
-    float rise=PAGE_RISE*derivative*clip.w*width/float(shadowTable[3]);
+    // A face turned away from the light is in its own shadow, so nothing there needs the allowance.
+    float rise=(cosine<0?0.:PAGE_RISE)*derivative*clip.w*width/float(shadowTable[3]);
     // For perspective depth the reversed-depth delta divided by receiver
     // depth equals (z_receiver - z_blocker) / z_blocker. For an orthographic
     // source convert depth back to metres and apply its angular radius.

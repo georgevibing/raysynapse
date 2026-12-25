@@ -495,6 +495,15 @@ list(APPEND occlusions ${placePrograms} "${pointShade}" "${pointShadeFour}" "${p
 add_custom_target(engine-ambient-occlusion-shaders DEPENDS ${occlusions})
 add_dependencies(engine-ambient-occlusion-shaders engine-point-shaders)
 set_property(TARGET engine-ambient-occlusion-shaders PROPERTY FILES "${occlusions}")
+# Contact shadows. Staged only by engine_stage_contact_shadows. The camera programs read them from
+# the light buffer, so there is one set of those.
+set(contact "${CMAKE_CURRENT_SOURCE_DIR}/shaders/contact-shadows.slang")
+engine_shader(contactClear "${dir}" contact-clear "${contact}" contactPass compute -DCLEAR=1)
+engine_shader(contactOne "${dir}" contact-shadows "${contact}" contactPass compute)
+engine_shader(contactFour "${dir}" contact-shadows4 "${contact}" contactPass compute -DFOUR_SAMPLES=1)
+set(contacts "${contactClear}" "${contactOne}" "${contactFour}")
+add_custom_target(engine-contact-shadow-shaders DEPENDS ${contacts})
+set_property(TARGET engine-contact-shadow-shaders PROPERTY FILES "${contacts}")
 # Volumetric fog: froxel lighting, integration and the background. Staged only by
 # engine_stage_fog. The scene programs read its volume through one buffer binding.
 # Its own folder, so a browser build preloads it with one short link option.
@@ -559,7 +568,7 @@ set_property(TARGET engine-pipeline-shaders PROPERTY FILES "${passes}")
 if(PROJECT_IS_TOP_LEVEL)
     add_dependencies(engine-device engine-forward-shaders engine-hud-shaders engine-pipeline-shaders
                      engine-output-shaders engine-bloom-shaders engine-focus-shaders engine-outline-shaders engine-reflection-shaders
-                     engine-ambient-occlusion-shaders)
+                     engine-ambient-occlusion-shaders engine-contact-shadow-shaders)
 endif()
 if(BUILD_TESTING)
     add_executable(engine-device-tests tests.cpp)

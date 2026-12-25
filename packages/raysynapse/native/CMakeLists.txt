@@ -1,4 +1,4 @@
-# The renderer as one WebAssembly module with typed bindings, for the npm package, and sound as another.
+# The renderer as one WebAssembly module with typed bindings, for the npm package, and sound and input as two more.
 # Build it with `make npm`. See docs/typescript.md.
 cmake_minimum_required(VERSION 3.28)
 project(RaySynapsePackage LANGUAGES CXX)
@@ -16,6 +16,7 @@ set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
 set(ENGINE_BUILD_SOUND ON)
+set(ENGINE_BUILD_INPUT ON)
 set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
@@ -35,16 +36,21 @@ target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEM
     --no-entry)
 
 # A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
-add_executable(raysynapse-sound sound.cpp)
-set_source_files_properties(sound.cpp PROPERTIES COMPILE_OPTIONS -Os)
-target_compile_features(raysynapse-sound PRIVATE cxx_std_23)
-target_compile_options(raysynapse-sound PRIVATE -Wall -Wextra)
-target_link_libraries(raysynapse-sound PRIVATE engine::sound embind)
-set_target_properties(raysynapse-sound PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
-target_link_options(raysynapse-sound PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sINITIAL_MEMORY=4MB
-    -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
-    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount,stackSave,stackRestore
-    --no-entry)
+# The same holds for input.
+function(small_module name memory methods)
+    add_executable(raysynapse-${name} ${name}.cpp)
+    set_source_files_properties(${name}.cpp PROPERTIES COMPILE_OPTIONS -Os)
+    target_compile_features(raysynapse-${name} PRIVATE cxx_std_23)
+    target_compile_options(raysynapse-${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(raysynapse-${name} PRIVATE engine::${name} embind)
+    set_target_properties(raysynapse-${name} PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
+    target_link_options(raysynapse-${name} PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sINITIAL_MEMORY=${memory}
+        -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
+        -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=${methods}HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount,stackSave,stackRestore
+        --no-entry)
+endfunction()
+small_module(sound 4MB "")
+small_module(input 1MB "specialHTMLTargets,")
 
 # Shader programs stay outside the module, in one file for each group of settings. The library
 # fetches the groups that the chosen quality draws with. src/shaders.ts names the same groups.
@@ -91,6 +97,7 @@ shader_group(outlines engine-outline-shaders)
 shader_group(hidden engine-occlusion-culling-shaders engine-depth-pyramid-shaders)
 shader_group(clusters engine-virtual-geometry-shaders)
 shader_group(occlusion engine-ambient-occlusion-shaders)
+shader_group(contact engine-contact-shadow-shaders)
 shader_group(probes engine-grid-shaders)
 shader_group(indirect engine-indirect-shaders)
 shader_group(filters engine-page-filter-shaders)

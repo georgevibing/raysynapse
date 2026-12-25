@@ -2731,12 +2731,13 @@ void cutaways() {
     // The mark shares a number with the light layers and the switch for reflections.
     for (const std::uint32_t layers : {0u, 1u, 0x8000u, 0xffffu})
         for (const bool reflects : {false, true})
-            for (const bool cut : {false, true}) {
-                const float word = render::detail::packLayers(layers, reflects, cut);
-                require((std::uint32_t(std::abs(word)) & 0xffff) == layers && (word > 0) == reflects &&
-                            render::detail::packedCutaway(word) == cut,
-                        "Layers, reflections and the mark do not disturb one another");
-            }
+            for (const bool cut : {false, true})
+                for (const bool bends : {false, true}) {
+                    const float word = render::detail::packLayers(layers, reflects, cut, bends);
+                    require((std::uint32_t(std::abs(word)) & 0xffff) == layers && (word > 0) == reflects &&
+                                render::detail::packedCutaway(word) == cut && render::detail::packedBends(word) == bends,
+                            "Layers, reflections and the marks do not disturb one another");
+                }
     std::vector<render::Instance> instances(3);
     instances[1].surface.w = .5f;
     instances[2].emissive.w = render::detail::packLayers(1, true, true);

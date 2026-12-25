@@ -97,6 +97,9 @@ kit-check out/town --dense-scene                                         # ours-
 kit-check out/town --dense-film                                          # the first 60 frames of each path instead
 kit-check out/town --dense-cost                                          # times. Needs -DKIT_CHECK_COST=ON
 kit-check out/scan --dense-cost 0.5                                      # with half a pixel of error, also for --dense-film
+kit-check out/scan --dense-contact                                       # that film again with contact shadows
+kit-check out/scan --dense-contact-cost                                  # each path off, on, off and on. Needs -DKIT_CHECK_COST=ON
+node dense-web.mjs out/web/player out/scan out/contact-web --contact --clusters # the same times in a browser
 node dense-web.mjs out/web/player out/town out/town-web                  # the same pictures in a browser, or --time [--medium] [--reverse]
 kit-check out/stream --dense-travel                                      # each path at 60 frames a second, with packs that stream
 node dense-web.mjs out/web/player out/stream out/stream-web --travel     # the same in a browser

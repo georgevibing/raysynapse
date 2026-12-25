@@ -1,18 +1,19 @@
 // The dense comparison in a browser: the town of dense-scene.mjs, drawn by our WebGPU player.
-//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time [--medium] [--reverse] | --travel]
+//   node dense-web.mjs <web player folder of kit-check> <folder of dense-scene.mjs> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --travel]
 // Writes <kind>-<shot>-<frame>.png like kit-check --dense-scene, or prints times with --time: the median and the 95th
-// percentile of the processor and of the graphics card, in ms, at High or at the starter's Medium. `clusters` needs packs that have them. --travel is the journey of
+// percentile of the processor and of the graphics card, in ms, at High or at the starter's Medium. `clusters` needs packs that have them. --contact prints what
+// contact shadows cost. --travel is the journey of
 // kit-check --dense-travel: models that were imported with --stream, read from a server while they draw.
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
-const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel'), medium = args.includes('--medium');
+const args = process.argv.slice(2), time = args.includes('--time'), travel = args.includes('--travel'), medium = args.includes('--medium'), contact = args.includes('--contact');
 // A machine without a fan gets slower while it works. Time it once in each order and take the mean.
 const reverse = args.includes('--reverse');
 const [player, scene, to] = args.filter((a) => !a.startsWith('--')).map((a) => resolve(a));
-if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time [--medium] [--reverse] | --travel]');
+if (!to) throw Error('Usage: node dense-web.mjs <player folder> <scene folder> <new folder> [--time [--medium] [--reverse] | --contact [--clusters] | --travel]');
 mkdirSync(to);
 const words = readFileSync(join(scene, 'scene.txt'), 'utf8').split(/\s+/);
 let at = 16 + Number(words[15]);
@@ -26,7 +27,7 @@ const server = spawn(process.execPath, [resolve(import.meta.dirname, '../../../w
 const browser = await chromium.launch({ channel: 'chromium', args: ['--enable-unsafe-webgpu', '--force-high-performance-gpu',
   ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []),
   // At 60 frames a second a fast card has little to do. It lowers its clock and every pass takes longer.
-  ...(time ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] });
+  ...(time || contact ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] });
 try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   page.on('console', (m) => console.log(m.text()));
@@ -46,7 +47,7 @@ try {
       await new Promise((done) => setTimeout(done, 100));
     }
   console.log(JSON.stringify(await page.evaluate(() => window.ready)));
-  const middle = (list, part = .5) => list.sort((a, b) => a - b)[Math.floor(list.length * part)].toFixed(2);
+  const middle = (list, part = .5, digits = 2) => list.sort((a, b) => a - b)[Math.floor(list.length * part)].toFixed(digits);
   // All shots in turn, a frame for each picture of the screen, with this much room.
   const play = async (name, room, images, rounds) => {
     // The end of the last path first, so the start of the renderer is not part of the journey.
@@ -83,7 +84,34 @@ try {
       }
     console.log(`${requests} requests so far, ${(fetched / 2 ** 20).toFixed(1)} MiB`);
   };
-  if (travel) {
+  // Each path without, with, without and with contact shadows, in one renderer.
+  if (contact) {
+    await page.evaluate((clusters) => { window.denseContact(true); window.denseOpen(clusters, true); }, args.includes('--clusters'));
+    for (const [shot, name] of names.entries()) {
+      const times = [];
+      for (const on of [false, true, false, true])
+        times.push(middle(await page.evaluate(async ([shot, frames, on]) => {
+          const all = [];
+          window.denseContact(on);
+          for (let i = -20; i < frames; ++i) {
+            const [, spent] = await window.denseDraw(shot, Math.max(i, 0), i === -20);
+            if (i >= 0) all.push(spent);
+            await window.denseBusy();
+          }
+          return all;
+        }, [shot, frames, on]), .5, 3));
+      console.log(`${name}  graphics card without, with, without and with contact shadows: ${times.join('  ')}`);
+      // A whole frame also has the waits between its parts. The pass has its own clock.
+      const alone = await page.evaluate(async ([shot, frames]) => {
+        const all = [];
+        window.denseContact(true);
+        for (let i = 0; i < frames; ++i) { all.push(await window.densePass('Contact shadows', shot, i, i === 0)); await window.denseBusy(); }
+        return all;
+      }, [shot, frames]);
+      if (alone.includes(null)) throw Error('Contact shadows did not draw');
+      console.log(`${name}  the pass alone: ${middle(alone, .5, 3)}, 95% below ${middle(alone, .95, 3)}`);
+    }
+  } else if (travel) {
     await page.evaluate(() => window.denseOpen(true, true, 1024));
     const { all, images: { quarter } } = await page.evaluate(() => window.denseState()), most = Math.floor(all / 4 / 2 ** 20);
     await play('', most, quarter, 1);
@@ -93,7 +121,7 @@ try {
   }
   // With --time also without the test for hidden objects.
   const kinds = time ? ['ours-all', 'ours', 'clusters-all', 'clusters'] : ['ours', 'clusters'];
-  if (!travel) for (const kind of reverse ? kinds.reverse() : kinds) {
+  if (!travel && !contact) for (const kind of reverse ? kinds.reverse() : kinds) {
     await page.evaluate(([clusters, culling, medium]) => window.denseOpen(clusters, culling, 1024, 1024, medium), [kind.startsWith('clusters'), !kind.endsWith('-all'), medium]);
     for (const [shot, name] of names.entries()) {
       if (time) {

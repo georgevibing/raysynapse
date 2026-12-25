@@ -22,6 +22,7 @@
 #include "clusters.hpp"
 #include "depth-pyramid.hpp"
 #include "hidden.hpp"
+#include "contact-shadows.hpp"
 #include "light-points.hpp"
 #include "lobes.hpp"
 #include "scatter.hpp"
@@ -866,6 +867,8 @@ struct Pipeline::Impl {
     d3d12::Resource environment, localData, atmosphere;
     d3d12::LightPointPass lightPoints; // Quality::diffuseGrid or ambientOcclusion.
     LightPointState lastPoints;
+    d3d12::ContactPass contacts; // Quality::contactShadows.
+    bool lastContact = false;
     d3d12::ScatterPass scatter; // Quality::scatterBlur.
     // Quality::virtualGeometry: the meshes, the passes that pick from them and the view that draws now.
     std::optional<clusters::Store> clusterStore;
@@ -881,11 +884,9 @@ struct Pipeline::Impl {
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
     uint64_t pointsBegin = 0; // Behind the lights, and behind the probes where there are any.
-    // Room for the light points of the largest view so far.
-    void reservePoints(UINT samples, unsigned w, unsigned h) {
-        if (!lightPoints.ready(samples))
-            lightPoints.add(context, samples, probeLight, occlusion.ready());
-        const auto kept = localData->GetDesc().Width, bytes = pointsBegin + detail::pointLayout(w, h).bytes();
+    // Room for what the largest view so far keeps there.
+    void reserveLight(uint64_t bytes) {
+        const auto kept = localData->GetDesc().Width;
         if (bytes <= kept)
             return;
         context.drain();
@@ -1202,13 +1203,17 @@ struct Pipeline::Impl {
                                         : render::lights::MAX_BYTES + (quality.shadowPages ? render::shadows::MAX_BYTES : 0);
             localData = context.buffer(lightBytes,
                                        D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, L"Local lights",
-                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes
+                                       quality.diffuseGrid || quality.ambientOcclusion || quality.volumes || quality.contactShadows
                                            ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                                            : D3D12_RESOURCE_FLAG_NONE);
             pointsBegin = lightBytes;
             probeLight = quality.diffuseGrid;
             if ((quality.diffuseGrid || quality.ambientOcclusion) && !trace) {
                 lightPoints.create(context, config.shaderDirectory);
+                readableDepth = true;
+            }
+            if (quality.contactShadows && !trace) {
+                contacts.create(context, config.shaderDirectory);
                 readableDepth = true;
             }
             if (quality.diffuseGrid && quality.temporalScale != TemporalScale::off)
@@ -2241,9 +2246,21 @@ struct Pipeline::Impl {
                                  (occlude.quality != OcclusionQuality::traced ||
                                   detail::pointsCarryRays(packet.temporal.width, packet.temporal.height)) &&
                                  depthHolds(states, packet.opaque, offscreen != nullptr);
-            if (atPoints.probes || atPoints.occlusion)
-                reservePoints(samples, packet.temporal.width, packet.temporal.height);
         }
+        const bool points = atPoints.probes || atPoints.occlusion;
+        // The shade of the view lies behind its light points.
+        const auto contactBegin = pointsBegin + (points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0);
+        const bool contact = contacts.created() && !rays && states.paged && detail::contactShown(effects, frame);
+        if (points || contact) {
+            if (points && !lightPoints.ready(samples))
+                lightPoints.add(context, samples, probeLight, occlusion.ready());
+            if (contact && !contacts.ready(samples))
+                contacts.add(context, samples);
+            reserveLight(contactBegin + (contact ? detail::contactBytes(packet.temporal.width, packet.temporal.height) : 0));
+        }
+        if (contact)
+            frame.contact = detail::contactShade(effects.contactShadows, unsigned(contactBegin / 4), packet.temporal.width);
+        lastContact = contact;
         // Rays start at the points after the camera pass and keep a history. The horizon needs neither.
         const bool raysAtPoints = atPoints.occlusion && occlude.quality == OcclusionQuality::traced;
         const bool shadeAtPoints = atPoints.occlusion && !raysAtPoints;
@@ -2726,7 +2743,6 @@ struct Pipeline::Impl {
         const bool inspect = effects.finish.debug == Finish::layers;
         const auto opaqueDraws = thin.partition(packet.opaque, inspect, scene);
         const std::span<const render::Draw> triangleDraws = packet.ranges.empty() ? scene.draws : packet.ranges;
-        const bool points = atPoints.probes || atPoints.occlusion;
         bool depthDrawn = false; // Its depth is there already, from the clusters or the reflection pass.
         // Give the graphics root its tables again after a compute pass with a heap of its own.
         const auto restore = [&](bool reflections) {
@@ -2879,7 +2895,7 @@ struct Pipeline::Impl {
         const auto* const stock = !states.paged ? nullptr : sunOnly && states.bare ? &*states.bare : &*states.paged;
         const auto& solid = inspect ? states.layers.value() : stock ? stock->opaque : states.opaque;
         const bool early = stock || std::ranges::any_of(states.hosts, [](const auto& host) { return host.cutDepth.has_value(); });
-        const bool whole = depthDrawn || points || picking || culling ||
+        const bool whole = depthDrawn || points || contact || picking || culling ||
                            (early && !inspect && !effects.jointFiltering &&
                             detail::depthPays(opaqueDraws, triangleDraws, packet.temporal.width, packet.temporal.height));
         const bool cutFirst = stock && cutsFirst && !inspect;
@@ -2888,17 +2904,22 @@ struct Pipeline::Impl {
         const auto& cutouts = inspect ? states.maskedLayers : cutFirst ? holes : states.masked;
         if (early && !inspect && !depthDrawn)
             depthFirst(opaqueDraws, whole);
-        if (points) {
-            auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+        auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
+        if (contact)
+            contacts.record(context, list, outputSlot, flightIndex, samples, depth, *localData.Get(),
+                            detail::contactFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
+                                                 packet.temporal.height, reverse, unsigned(contactBegin / 4),
+                                                 {glm::vec3(frame.direction), 0}, effects.contactShadows));
+        if (points)
             lightPoints.record(context, list, outputSlot, flightIndex, samples, depth,
                                *localData.Get(),
                                detail::pointFrame(frame.vp, glm::vec3(frame.eyeTime), packet.temporal.width,
                                                   packet.temporal.height, reverse, atPoints.probes ? diffuseBegin / 4 : 0,
                                                   unsigned(pointsBegin / 4), occlude, packet.shadeOffset),
                                {.probes = atPoints.probes, .occlusion = shadeAtPoints});
+        if (points || contact)
             restore(reflecting);
-            pointsDrawn = atPoints.probes;
-        }
+        pointsDrawn = atPoints.probes;
         lastPoints = atPoints;
         lastPointBytes = points ? detail::pointLayout(packet.temporal.width, packet.temporal.height).bytes() : 0;
         auto* const opaqueStats = stats ? &stats->opaque : nullptr;
@@ -3051,7 +3072,6 @@ struct Pipeline::Impl {
             transition(list, *targetMirror.motion.Get(), READ, DRAWING);
         }
         if (!shadeAtPoints && occlusion.ready() && occlusion.running()) {
-            auto& depth = offscreen ? *offscreen->images[TargetView::DEPTH].Get() : *raster->window.depth.Get();
             auto lens = detail::occlusionFrame(frame.vp, glm::vec3(frame.eyeTime), glm::vec2(frame.jitter.z, frame.jitter.w),
                                                packet.temporal.width, packet.temporal.height, occlude,
                                                occlusion.history(), occlusion.history(), unsigned(frame.temporal.y), reverse);
@@ -3441,6 +3461,7 @@ bool Pipeline::submit(const Packet& packet, const Lighting& light, const Effects
         return false;
     activeDiffuse = packet.diffuseOffset ? impl_->diffuse.active() : DiffuseTechnique::off;
     activePoints = impl_->lastPoints;
+    activeContact = impl_->lastContact;
     activeScatter = impl_->lastScatter;
     if (!impl_->smoke.jobs.empty())
         volumeLayer = impl_->smoke.layerScale;

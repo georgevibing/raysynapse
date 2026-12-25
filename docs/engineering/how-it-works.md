@@ -22,7 +22,7 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 - **Covers its depth.** The depth range spans the receivers in the column away from the sun as well as the casters toward it, with a quarter to spare on each side, so ground seen from eye height in any direction stays inside its cascade.
 - **Blends.** Near the edge of a cascade, sideways or in depth, a receiver mixes it with the next. Past `sunDistance` the shadow fades out over the last tenth.
 - **Biases by texel.** Each cascade's depth bias is at least half its own texel size, so far cascades do not stripe flat lit ground. With the soft filter, a shadow that has left its caster by two to six texels gets a cone 1.6 texels in radius, so its steps are hidden. The cone also needs enough blocked samples, so one stray sample does not darken a pixel alone. At contact the edge stays one texel wide, which keeps small casters grounded and leaves teeth where a part shades the body it touches.
-- **Softens contact on skin and cloth.** What touches skin or cloth is a strap, a collar or hair, whose edge shows every step of the map. A material with `lobes.scatter` or `lobes.sheen` therefore starts with a cone 2.5 texels in radius where the caster touches it. A small caster on such a surface loses some of its shadow. Every other material keeps the narrow edge. [The strap in kit-check](../progress.md#a-face-in-motion-beside-unreal) holds both.
+- **Softens contact on bodies, skin and cloth.** What touches a body is its own chin or arm, a strap or a collar, whose edge shows every step of the map and crawls as the body turns. A draw in `Scene::deform`, which holds everything with a skeleton, and a material with `lobes.scatter` or `lobes.sheen` therefore start with a cone 2.5 texels in radius where the caster touches it. A small caster on such a surface loses some of its shadow. Every other material keeps the narrow edge. [The strap in kit-check](../progress.md#a-face-in-motion-beside-unreal) holds both.
 - **Ends that trust 32 texels up.** A surface that lies almost along the light has no end to its plane's rise, so light came through any roof above it. A blocker more than 32 texels of the page above the receiver now always counts. Up to 5 degrees off the light the widest sample needs less than that.
 - **Trusts the receiver's plane only toward the light.** Each filter sample is compared with the plane of the receiver's own triangle, extended to the sample. Where that plane falls away from the light, the sample is compared with the receiver's own depth instead, so a lit slope that rises out of a concave crease next to the pixel no longer shadows it. Where the plane comes toward the light, the sample allows twice that rise. This applies to every page filter, for cascades and nested sun pages, and costs one `abs` and one multiply-add per sample. The comparison at the pixel itself is unchanged, so contact shadows stay attached. The price is at the edge of very low casters. A blocker beside the pixel and less than about a texel above the receiver's plane is ignored on the side facing the sun, so the penumbra of such a caster narrows by less than a texel.
 - **Two bias settings, one for each path.** `shadows::Options::bias`, in metres (default 0.0005), is the least depth offset of every shadow page: sun cascades, nested sun pages and local lights. Fitted cascades add half their own texel on top of it. `Effects::bias` (default 0.002) moves only the single sun map, which Low uses and which the bounce light reads. Neither one changes the other path.
@@ -73,6 +73,22 @@ So a page never takes more draws than without the setting. A cascade that follow
 - **A change of `moves`** counts as a change of what stands still.
 
 `Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
+
+## Contact shadows of the sun
+
+Guide: [Contact shadows](../contact-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
+
+The pass runs between the depth of a view and its colour. It follows [Screen Space Shadows by Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/), with their published settings.
+
+- **A line, not a pixel.** All pixels on one line toward the sun look at the same depths. A group of 64 pixels lies along such a line, reads each depth once and shares it. The picture falls into up to eight fans of lines around the place of the sun.
+- **A plain slope.** Depth as the card stores it changes evenly along a straight line. So a way to the sun is one number for each pixel, and each depth on the way needs one division and one comparison.
+- **60 samples.** The first four darken alone, so that a foot is firm on the ground. The others count in fours, against jagged edges. The last eight fade.
+- **Edges cast nothing.** A line passes up to half a pixel beside the middle of its pixels. On one surface the caster moves away by as much as the surface may fall there. Where two objects meet nobody knows what is between them, so such a pixel shades nothing. When these pixels did, the crests of hills drew dots on the ground behind them, 669 where 22 are allowed. Now there are 6.
+- **The shade carries its depth.** One word for each pixel holds the shade in its low byte and the depth of its surface above. A pixel uses the shade only if the depth is its own, so glass does not take the shade of what stands behind it.
+- **The darker of the two wins.** The colour pass takes the smaller of the map's light and this one. What both see darkens once.
+- **No noise and no history.** Nothing trails, and a cut shows the shade at once.
+
+The words lie in the light buffer behind the light points, so the colour pass needs no other binding on either backend.
 
 ## Many lights
 
@@ -1621,6 +1637,12 @@ Guide: [Draw text with your own fonts](../text.md).
 
 **Damaged fonts.** Damaged files are rejected with `std::invalid_argument`. The parser was run against thousands of damaged fonts, but it is not a sandbox for files from players.
 
+**Scripts.** `Fonts` asks a [`Shaper`](../../engine/text/shaper.hpp) for everything that depends on a script. `engine::shaping` implements it with HarfBuzz for the letters and SheenBidi for the directions, and no header of ours names either. A paragraph is split where the font, the script or the direction changes. A letter and its accents always come from one font. HarfBuzz shapes each piece in the units of the font, so one result serves every size, and the last 500 to 1000 paragraphs are kept.
+
+**Wrapping shaped text.** Widths are added in the order of reading, then each line is put in the order of display. Where a line cuts a joined word, its pieces are shaped again with the text around them, so the letters at the cut keep their joining forms. Joined letters are placed on quarter pixels at every size and never spaced apart.
+
+**Words without spaces.** The starts of Thai, Lao, Khmer and Burmese words come from ICU in Windows and `Intl.Segmenter` in the browser, which use the same dictionaries. On other systems, which only run tests, such a line breaks between letters.
+
 **Line breaks.** Closing marks stay with the previous character. `missing` characters draw as a box or the font's own replacement mark.
 
 ## Sound
@@ -1761,11 +1783,117 @@ Guide: [Keyboard, mouse, gamepads and touch](../input.md).
 
 **Which button to show.** A press or a clear movement of another device changes the prompt. After that it stays for a quarter of a second at least, so two devices in use do not make it flicker.
 
+**The sets of a moment.** A step runs a little behind the frame, so each has its own list of sets. An event carries the sets that were on when it happened. A button that closed a menu still belongs to the menu when a step hears of it later. When a game takes no steps for a quarter of a second, it is paused, and what waits is used up without pressing anything.
+
+**Choosing a control.** While `listen` waits, events go to it and not to the actions. A trigger or a stick counts when it moved 0.6 of its way, so a pedal that rests at one end is not taken for a press. What was held before is cancelled, and the release of the chosen key is ignored.
+
+**Saved controls.** One line for each action, toggle or setting that differs from what the game made, by name. Loading starts from what the game made, takes the lines that fit and keeps those it does not know for the next save. So an older version of the game does not lose the choices of a newer one.
+
+**Recordings.** Each event is a line with its time, device, control and value, in the shortest digits that give the same number back. A line `frame` ends what one frame heard. Playback hands over whole frames, so an event on the border of two frames lands in the right one.
+
+**PlayStation and Switch gamepads on Windows.** XInput does not know them. [A thread](../../engine/input/hid-windows.hpp) looks for the few models it can read when Windows says that a device came or went, and opens nothing else. [A part without any system call](../../engine/input/hid.cpp) turns their bytes into buttons and sticks, so its tests run everywhere. Some rules keep the peace with others:
+
+- Steam lists the gamepads that it passes on itself, and these are left alone.
+- By Bluetooth a PlayStation gamepad speaks briefly until a game first wants it to shake. Asking for more can disturb other programs until the gamepad is switched off.
+- One that hangs on a cable and on Bluetooth is one gamepad. Its address tells, and the cable wins.
+- A Switch gamepad is asked for the rest and the ends of its sticks. Empty or damaged answers are not used.
+- Only a change of buttons gets an entry of its own. The sticks of one frame share the last value.
+
+Through Steam every gamepad looks like one for Xbox. Steam writes a file that says which one the player holds, so a PlayStation gamepad still gets its own names in prompts.
+
+**TypeScript.** `raysynapse/input` is the same `Devices` and `Actions` in a WebAssembly module of its own. [A bridge](../../packages/raysynapse/native/input.cpp) counts actions and sets, and the script keeps their names. [The generator](../../packages/raysynapse/generate.mjs) takes the settings from the headers and the names of controls from the tables that saved controls use.
+
 **In the browser.** [A script](../../engine/input/input-web.cpp) listens to the page and writes rows of seven numbers. The game drains them once a frame in one call. Gamepads have no events, so they are compared with their last state each frame. The page corrects what browsers get wrong: the DualShock 4 without the standard order, the hat of a joystick as one axis, keys that macOS never lets go while Cmd is held, and the Escape press that ends the mouse lock without a key event.
 
 **On Windows.** [The backend](../../engine/input/input-windows.cpp) hooks the window procedure of the game's window, takes keys by scan code and passes every message on. Raw mouse movement is read in batches on a thread of its own with a hidden window, so a mouse with 8000 reports a second does not fill the queue of the game. The same thread looks for gamepads in empty XInput slots, which can take milliseconds each, and ends a rumble on time also when the game hangs. Gamepads in use are read in `poll`, as late as possible.
 
 **Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
+
+## Physics
+
+Guides: [Bodies that fall and collide](../physics.md), [A character that walks](../walking.md), [A character that falls](../ragdolls.md) and [Cars, bikes and tanks](../vehicles.md).
+
+**Jolt behind our own interface.** [jolt.cmake](../../engine/physics/jolt.cmake) fetches one release by its hash and compiles its files into `engine::physics`. No public header names a type of it, so a game sees neither its headers nor its flags, and a later version changes nothing for a game.
+
+**The same result everywhere.** Jolt is built for equal results: no fused multiply and add, its own sine and square root, and one order of work whatever the number of threads. Our own code follows the same rules. A test runs 400 bodies, joints and a character for five seconds and compares one number, made of the bits of every place and speed, on ARM, x86 and WebAssembly, with one thread and with several. The authors of Jolt put the cost at 8% of the time of a step.
+
+**Equal steps, smooth places.** `update` counts the time and takes whole steps. Each body keeps its place before and after the last step, and `where` blends the two. So what is drawn is up to one step old. A body that `place` moved does not blend.
+
+**Handles.** A body is a slot, a version and a number of its world. A call with a body that is gone, or that belongs to another world, finds a different version and returns false. The slot is the number of the body in Jolt too, so no table stands between them.
+
+**Fast bodies.** Jolt sweeps a fast body along its way, but only its shape as it is turned at the start, and not when it spins. So after each step a ray goes from the old to the new centre of each body that moved. If it crosses something that stands still, the body goes back to where the ray hit. 9,000 random bodies at up to 400 m/s all stayed above a floor 1 cm thick.
+
+**Edges inside a floor.** A box that slides over a mesh can catch on the edge between two triangles. Jolt can remove those contacts at the cost of memory and time, so this is only on for meshes, heights and compounds, and not for the pile of boxes on top of them.
+
+**Contacts as news.** Jolt calls back from several threads and for each pair of parts. The world collects this, merges it by pair of bodies and sorts it. A game hears `began` once, `hit` when the two come together again faster than 1 m/s, and `ended` once.
+
+**Characters.** The character is not a body that is pushed. It is a capsule that is swept along its wish and slides along what it meets. Some rules keep it calm:
+
+- It moves in the frame of the ground below it. After the step it is carried by the way that this ground really went, so it stands still on a lift to the last digit.
+- The slope of the ground before it sets the vertical speed, so 4 m/s are 4 m/s uphill, downhill and on stairs.
+- On its round lower end a steep contact can be the edge of a flat step. Then it counts as ground.
+- When the ground falls away by less than `stair`, it is put down on it. After a jump it is not.
+- `where` lags behind a stair and catches up within `smooth` seconds.
+
+**Large pieces.** Jolt tells less exactly where something touches a piece that is kilometres long. On one box of 4 km a wheel at rest jumped by several centimetres. So triangles with an edge above 250 metres are cut in half until none is left, and a box above 500 metres becomes such a mesh.
+
+**Memory.** Jolt needs scratch memory in each step. One block grows to the most that was ever needed and is used again, because asking the system in every step made eight threads slower than one.
+
+**Levels.** `LevelBodies` splits the work: reading the nodes, making the shapes and adding the bodies. Shapes take the time, belong to no world and can be made on any thread. Bodies are added in batches that are sorted into the search tree at once.
+
+### Saves of the physics
+
+**Two halves.** A save has a list of what there is (bodies, their settings, joints) and a list of how it moves. The first half changes only when a body or a joint does, so saves share it.
+
+**All that a step reads.** Jolt can write its state, but leaves out what a game sets: springs and limits of motors, gravity of a body, the order of joints, the free places in its list of bodies and the friction that a tyre had in the last step. The world keeps these and puts them back in the same order, because the order of work changes the last digits.
+
+**Joints from one description.** A joint that is built from places in the world rounds differently after its bodies moved. So each joint is made from places inside its two bodies from the start, and is built again from the same numbers.
+
+**Names.** A body is a slot and a version. The world hands out the slots itself, so a body that comes back has its old handle, and one that came later has none.
+
+**Read first, change later.** `load` checks a sum over all bytes, reads the whole list and finds a shape for every body before it touches the world. A shape is compared by a short number made from its geometry.
+
+### Things that break
+
+**One body until it is hit.** All pieces are one compound, so a wall costs as much as a box. The part that keeps its hold, or the largest one, keeps the body with its handle and its joints. Others become bodies of their own, with the speed that their place in the old one had.
+
+**Joints from faces.** Two pieces hold each other where their faces lie against each other. The area of the common part is the strength of the joint, by the average of all. Contact with an edge or a corner counts only for a piece that has nothing better.
+
+**A blow.** It counts fully within the size of a piece and falls with the square of the distance beyond, so four times the blow makes a hole twice as wide. Each joint remembers what it took. Blows below 15% of its strength leave no trace, so nothing breaks because somebody leans on it.
+
+**Who goes on.** The step that finds the contact treats a wall as if nothing could move it, and the ball loses all its speed. Once the wall gave way, what is left of the blow after the joints took theirs is shared between the two by weight. So a car keeps nearly all of it and a ball little.
+
+**Weight.** With `carries`, the weight of each piece flows through the joints to where the wall is held, as current flows through wires. A joint that has to carry too much breaks, one round in each update, so a roof comes down in steps. It counts weight and no leverage.
+
+### Ragdolls
+
+**Two sources of a pose.** The clips play on a player that belongs to the ragdoll. While they lead, each limb is a driven body that follows its bone. When it lets go, the limbs fall, and the bones follow them. Bones take only the rotation of their limb, and the hips also its place, so an arm never gets longer when a joint gives way under a hard blow.
+
+**Limits from clips.** All clips are read 15 times a second. For each joint this gives the middle of its turns, the direction in which it swings most and how far. The name of the bone adds what a joint of that kind can do at least: a knee bends one way and hardly across, a shoulder nearly everywhere. A knee that the clips bend a little gets the rest of its range on the same side.
+
+**Muscles.** A motor in each joint pulls to the pose of the clip. Its strength is a multiple of what holds the limb up against gravity, so one number suits a finger and a leg. The muscles of a limp character tire.
+
+**A blow.** The limb that is hit and the branch from the hips to it become free bodies with strong muscles. The rest stays driven. The push on one limb is capped by its weight and what is left goes to the one above, so a bullet in the hand moves the arm. After the flinch the branch blends back.
+
+**Getting up.** The character is turned so that the line from hips to head in the first pose of the clip lies along the body on the floor, and it stands on the ground below. From there the pose blends into the clip.
+
+**Steady joints.** A ragdoll asks for 20 rounds of the solver in place of 10, and its limbs have four times their moment of inertia. Together that keeps its joints within 2 cm in a fall.
+
+### Vehicles
+
+**One body and rays that are as thick as wheels.** Jolt moves the body, and each wheel is a round tyre that is swept down along its spring. The wheels are not bodies.
+
+**What we changed in Jolt's tyres.** Three things, all in our own file:
+
+- On flat ground Jolt takes any point along the width of the wheel. That pulls the car to one side. We compute the point from the slope of the ground.
+- The edge of a curb pushes a wheel back along its tilted normal, and the damper took the speed of the car for that of a bump: 165,000 newtons on a wheel that carries 3,400. On an edge the direction is now mostly up. The worst is 12,600.
+- Its curve gives no grip without slip, but the solver removes all slip in one step. So a tyre held in every other step only. Our curve holds from the start.
+
+**Grip.** It is that of the tyre times the friction of the ground over 0.6, the usual one. A tyre that locks or spins holds against the way it slides and has little left for the side. That is what makes the handbrake work.
+
+**Help.** Each step knows what every tyre holds now. The brake of each wheel and the engine stay just below that. The wheels turn only as far as the tyres can follow at this speed.
+
+**Fitted defaults.** The springs, brakes and engine follow from the weight, so a cart and a truck both drive with the same few lines.
 
 ## Quality tiers and touch
 

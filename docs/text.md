@@ -45,6 +45,38 @@ text::draw(hud, fonts, body, message, at, style);
 
 `width` wraps at spaces and between Chinese, Japanese and Korean characters. A word wider than the box breaks inside the word. Pair kerning from the font is applied.
 
+### Write in any script
+
+Arabic letters join, Hebrew runs from right to left, and the letters of Hindi, Thai or Khmer stack and change places. Link `engine::shaping` and turn it on once:
+
+```cmake
+set(ENGINE_BUILD_SHAPING ON)       # Before adding the engine. Brings the text module too.
+target_link_libraries(my_player PRIVATE engine::device engine::shaping)
+```
+
+```cpp
+#include <engine/text/shaping.hpp>
+
+fonts.fallback(body, fonts.add(arabicBytes));
+fonts.shape(text::shaper());       // For all fonts, also those added later.
+
+text::draw(hud, fonts, body, u8"اضغط على زر القفز", at, {.size = 30, .width = 480, .align = text::Align::start});
+```
+
+`Align::start` is the right side for a paragraph that runs from right to left, and `end` the other. `left` and `right` always mean what they say. A paragraph runs the way of its first letter. All text also gets ligatures, and accents written as separate characters.
+
+| `Style` field | Meaning | Default |
+|---|---|---|
+| `direction` | `automatic`, `leftToRight` or `rightToLeft`, for a paragraph that starts with a name or a number | `automatic` |
+| `language` | Such as `"ur"` or `"sr"`, for fonts that draw a letter differently in it | none |
+| `features` | OpenType features, such as `"tnum"` for digits of one width or `"-liga"` | none |
+
+Thai, Lao, Khmer and Burmese write no spaces between words. Lines break where the dictionary of Windows or the browser finds a word. Pass `{.words = ...}` to `text::shaper` for one of your own.
+
+### Show a part of a text
+
+`layout.at[i]` is the first byte of the character that `layout.quads[i]` draws. Lay out the whole line, then draw the quads whose byte is below a limit that grows. Joined letters keep their shape while a line of speech appears.
+
 ### Keep a layout
 
 Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads, origin, color)` for a label that rarely changes. `beginFrame` returns true after it starts an empty sheet. Build your kept layouts again then.
@@ -53,6 +85,7 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 
 - **Memory.** Each loaded face keeps a copy of its file and its glyph geometry. The glyph sheet is one byte per pixel and grows from 1024 to at most 4096 pixels on a side.
 - **First use.** A character is rasterized the first time it is drawn at a size. `measure` does not rasterize.
+- **Other scripts.** `engine::shaping` adds 103 kB to a browser game and nothing to a game without it. A new sentence takes under 0.05 ms. The last 500 are kept, so drawing one again takes a few thousandths of a millisecond.
 
 ## Limits
 
@@ -62,13 +95,14 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 | --- | --- |
 | Latin, Greek, Cyrillic, Armenian, Georgian | Yes, with kerning |
 | Chinese, Japanese, Korean | Yes, left to right |
-| Precomposed accents (NFC) | Yes. Convert combining sequences first, for example with `normalize("NFC")` in a build script |
-| Arabic, Hebrew, Indic scripts, Thai, Khmer | Not supported. They need shaping or right-to-left order. `unshaped` counts them |
-| Colour emoji, ligatures | Not supported |
-| Variable fonts | Default instance only |
+| Arabic, Hebrew, Indic scripts, Thai, Lao, Khmer, Burmese, Tibetan and others | With [`engine::shaping`](#write-in-any-script). Without it `unshaped` counts them |
+| Ligatures and accents as separate characters | With `engine::shaping`. Without it use precomposed accents, for example with `normalize("NFC")` in a build script |
+| Colour emoji, vertical text | Not supported |
+| Variable fonts | Default instance only. In some fonts that is the thinnest weight, so take a static file |
 
 - **Sizes run from 4 to 512 pixels.** Scaling text with a transform softens it, so ask for the final size.
 - **Fonts you ship only.** The parser is not a sandbox for files from players. Check each font's licence before you include it.
+- **Tall scripts.** The distance between lines comes from the first font. Raise `lineHeight` for Urdu, Tibetan or Burmese beside a Latin font.
 - **Fallback faces.** Include glyphs for each script you support and check the fallback face.
 - **Pixel fonts.** The older [cell font](display.md#hud-over-the-hdr-pipeline) `hud.text` still works for them.
 
@@ -76,7 +110,8 @@ Call `layout` once and pass its quads to `hud.glyphs(fonts.sheet(), layout.quads
 
 - **A font is rejected.** `add` throws `std::invalid_argument` for a damaged file.
 - **Boxes appear.** `layout` counts them in `missing`. Add a fallback font with `fonts.fallback`.
-- **A script draws wrongly.** `unshaped` counts characters from a script that is not supported yet.
+- **Letters stand apart or in the wrong order.** `unshaped` counts characters that need `fonts.shape(text::shaper())`.
+- **A feature is refused.** `layout` throws `std::invalid_argument` and names it. Write `"tnum,-liga"`.
 - **Glyphs are absent for a frame.** `deferred` glyphs did not fit the sheet. It clears and grows over the next few frames until they fit. If `deferred` stays above zero, one frame needs more than a 4096 pixel sheet holds. Use fewer different sizes or smaller text.
 - **A kept label vanishes.** `beginFrame` returned true and started an empty sheet. Build the layout again.
 - **A replacement mark appears.** A malformed UTF-8 sequence becomes U+FFFD.

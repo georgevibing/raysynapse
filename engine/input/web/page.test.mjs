@@ -3,7 +3,8 @@
 // by a stand-in for navigator.getGamepads, because no browser can pretend to have one.
 //   emcmake cmake -S . -B out/input-web -DENGINE_BUILD_INPUT=ON -DBUILD_TESTING=ON && cmake --build out/input-web
 //   PLAYWRIGHT_PATH=<folder of playwright-core> ENGINE_INPUT_PAGE=out/input-web/engine/input node --test engine/input/web/page.test.mjs
-// ENGINE_INPUT_BROWSERS names others than chromium.
+// ENGINE_INPUT_BROWSERS names others than chromium, such as chromium,webkit. ENGINE_INPUT_WEBKIT is the program of
+// another WebKit than the one that playwright-core asks for.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,7 +12,7 @@ import { extname, join, resolve } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-const { PLAYWRIGHT_PATH, ENGINE_INPUT_PAGE, ENGINE_INPUT_BROWSERS = 'chromium' } = process.env;
+const { PLAYWRIGHT_PATH, ENGINE_INPUT_PAGE, ENGINE_INPUT_BROWSERS = 'chromium', ENGINE_INPUT_WEBKIT } = process.env;
 const skip = !PLAYWRIGHT_PATH || !ENGINE_INPUT_PAGE ? 'Set PLAYWRIGHT_PATH and ENGINE_INPUT_PAGE' : false;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const XBOX = 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)';
@@ -42,7 +43,7 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     });
     await new Promise((ready) => server.listen(0, '127.0.0.1', ready));
     const playwright = await import(pathToFileURL(join(PLAYWRIGHT_PATH, 'index.mjs')).href);
-    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' ? { channel: 'chromium' } : {}) });
+    browser = await playwright[name].launch({ headless: true, ...(name === 'chromium' && { channel: 'chromium' }), ...(name === 'webkit' && ENGINE_INPUT_WEBKIT && { executablePath: ENGINE_INPUT_WEBKIT }) });
   });
   after(async () => { await browser?.close(); server?.close(); });
   beforeEach(async () => {

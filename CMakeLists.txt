@@ -72,3 +72,12 @@ endif()
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32 AND ENGINE_BUILD_DEVICE)
     add_subdirectory(tools/light-shape)
 endif()
+
+# What a new game writes on the player's computer.
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING AND WIN32)
+    add_executable(starter-keep-tests tests/keep.cpp)
+    target_compile_features(starter-keep-tests PRIVATE cxx_std_23)
+    target_compile_definitions(starter-keep-tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_link_libraries(starter-keep-tests PRIVATE shell32 ole32)
+    add_test(NAME starter-keep-tests COMMAND starter-keep-tests)
+endif()

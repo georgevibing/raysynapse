@@ -102,7 +102,7 @@ cameras.walls = [&](const engine::render::Ray& ray) {
 };
 ```
 
-A physics engine with simple shapes is faster and works the same way. The camera comes closer at once, waits `hold` seconds and eases back over `back` seconds. `room()` is the distance that is left. Fade the player when it is small.
+The [ray of a physics world](physics.md#ask-about-the-world) is faster and works the same way. The camera comes closer at once, waits `hold` seconds and eases back over `back` seconds. `room()` is the distance that is left. Fade the player when it is small.
 
 ### Teleport and respawn
 

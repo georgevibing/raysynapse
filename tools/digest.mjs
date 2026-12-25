@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 2700, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3400, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -51,7 +51,7 @@ export const MODULES = Object.freeze([
     include: '#include <engine/device/pipeline.hpp>',
     summary: 'Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets.',
     headers: ['engine/device/pipeline.hpp', 'engine/device/pictures.hpp', 'engine/device/output.hpp'],
-    skipSymbols: new Set(['lightView']),
+    skipSymbols: new Set(['lightView', 'InferredFlag']), // InferredFlag reads and writes like a bool.
   },
   {
     id: 'volumes',
@@ -137,8 +137,8 @@ export const MODULES = Object.freeze([
     title: 'Unicode HUD Text',
     target: 'engine::text',
     include: '#include <engine/text/hud.hpp>',
-    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing.',
-    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp'],
+    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions.',
+    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp', 'engine/text/shaping.hpp'],
     skipSymbols: new Set(),
   },
   {
@@ -150,6 +150,26 @@ export const MODULES = Object.freeze([
     headers: ['engine/input/input.hpp', 'engine/input/controls.hpp', 'engine/input/keys.hpp', 'engine/input/shape.hpp'],
     skipSymbols: new Set(['keys', 'KeyInfo', 'info', 'keyFromScan', 'keyFromCode', 'shape', 'Shape', 'presses', 'shapeAxis', 'pressedAt']),
     note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
+  },
+  {
+    id: 'characters',
+    title: 'Characters, vehicles and what breaks',
+    target: 'engine::physics',
+    include: '#include <engine/physics/character.hpp>',
+    summary: 'Characters that walk, ragdolls that flinch, fall and get up, cars, bikes and tanks, and walls that fall to pieces. Part of the physics module.',
+    headers: ['engine/physics/character.hpp', 'engine/physics/ragdoll.hpp', 'engine/physics/vehicle.hpp', 'engine/physics/breakable.hpp'],
+    skipSymbols: new Set(),
+    note: 'Ragdolls also need `engine::animation`.',
+  },
+  {
+    id: 'physics',
+    title: 'Physics',
+    target: 'engine::physics',
+    include: '#include <engine/physics/physics.hpp>',
+    summary: 'Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid.',
+    headers: ['engine/physics/physics.hpp', 'engine/physics/shapes.hpp', 'engine/physics/scene.hpp', 'engine/physics/stage.hpp'],
+    skipSymbols: new Set(),
+    note: 'Without a stage, `physics.hpp` alone needs only GLM.',
   },
   {
     id: 'sound',
@@ -182,7 +202,7 @@ export const MODULES = Object.freeze([
   },
 ]);
 
-const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail']);
+const SKIP_NAMESPACES = new Set(['detail', 'ibl', 'mesh_detail', 'attachment_detail', 'map_detail', 'thickness_detail', 'doll_detail']);
 
 function cleanSpaces(text) {
   return text

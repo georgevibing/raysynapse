@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <fstream>
 #include <chrono>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +23,8 @@
 #include <vector>
 
 #include <windows.h>
+// After all others. The headers of Windows take the words near and far.
+#include "keep.hpp"
 
 namespace {
 namespace fs = std::filesystem;

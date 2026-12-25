@@ -143,6 +143,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool lobes = false` — Draw Material::lobes (transmission, volume, sheen, specular, ior, glTF anisotropy) with their own programs. Requires photometric raster and engine_stage_lobes.
 - `bool scatterBlur = false` — Reserve the blur of light under surfaces with MaterialLobes::scatter, for Effects::scatterBlur. Requires lobes and engine_stage_scatter. A view that draws such a surface takes 33 bytes a pixel, or 69 with four sceneSamples.
 - `bool ambientOcclusion = false` — Reserve ambient occlusion for Effects::ambientOcclusion: readable camera depth, its compute programs and 6 bytes a pixel of the largest view, or 12 for each view that works at every pixel (Pipeline::lightPoints). Requires photometric raster and engine_stage_ambient_occlusion.
+- `bool contactShadows = false` — Reserve contact shadows for Effects::contactShadows: readable camera depth, two compute programs and 4 bytes a pixel of the largest view. Requires photometric raster and engine_stage_contact_shadows.
 - `unsigned fogTile = 0` — Volumetric fog grid for Effects::fog: pixels per froxel across, zero for none, and slices in depth. Requires photometric raster and engine_stage_fog.
 - `unsigned fogSlices = 64`
 - `unsigned volumes = 0` — Live fire and smoke for Pipeline::setVolumes: how many at once, zero for none, at most 16, and the cells that each may have, 4096 to 16777216. Requires photometric raster and engine_stage_volumes.
@@ -186,14 +187,6 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `void blur(const render::LensBlur& lens)` — Takes the focus and motion blur of a camera lens, as camera::Director::frame gives them.
 - `bool inspectsSurface() const`
 
-### `engine::gpu::InferredFlag` — World-space bounds of the directional light. One texel covers 2*extent/resolution.
-- `bool enabled = false`
-- `bool supplied = false`
-- `constexpr InferredFlag() = default`
-- `constexpr InferredFlag(bool value)`
-- `constexpr operator bool() const`
-- `constexpr void infer(bool value)`
-
 ### `engine::gpu::Effects`
 - `glm::vec3 center{0}` — World-space focus point (metres) for the non-cascaded sun shadow map.
 - `float extent = 6` — Half-width of the non-cascaded sun map in metres. One texel spans 2*extent/resolution metres.
@@ -225,6 +218,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool guardHistory = false` — Photometric raster only.
 - `Exposure exposure{}` — Manual by default. Automatic needs Quality::outputPass.
 - `AmbientOcclusion ambientOcclusion{}` — Off by default. Needs Quality::ambientOcclusion.
+- `ContactShadows contactShadows{}` — Fine shadows of the sun where things touch. Off by default. Needs Quality::contactShadows.
 - `Fog fog{}` — Volumetric fog. Empty by default. Needs Quality::fogTile.
 - `ScreenReflections screenReflections{}` — Shape of the screen-space reflections. Needs Quality::screenReflections to change from the defaults.
 - `std::array<Outline, maxOutlines> outlines{}` — Lines around chosen draws, also through what hides them. Needs Quality::outlineSamples.
@@ -304,6 +298,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/pictures.hpp`, `engine/dev
 - `bool diffuseLimited() const noexcept` — True when the last submitted view used a reduced region or incomplete geometry.
 - `FocusTechnique focusBlur() const noexcept` — Which filter drew Finish::defocus in the last submitted view.
 - `LightPointState lightPoints() const noexcept` — What the last submitted view worked out at light points and not at every pixel.
+- `bool contactShadows() const noexcept` — True when the last submitted view drew Effects::contactShadows.
 - `bool occlusionTraced() const noexcept` — True when the last submitted view ran OcclusionQuality::traced and not its fallback.
 - `std::uint64_t diffuseBytes() const noexcept`
 - `bool editable() const` — Whether edit() takes scene edits: Tracing::raster, Quality::computeBend = false and Quality::materialMaps = false. render::checkTerrainDevice asks it.

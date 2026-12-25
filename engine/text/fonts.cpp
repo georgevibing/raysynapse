@@ -1,4 +1,4 @@
-#include "fonts.hpp"
+#include "shaper.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 
 // Damaged input must not abort the player. add() checks the tables first.
@@ -105,6 +106,7 @@ struct Face {
     std::vector<std::vector<std::size_t>> pairs;   // GPOS pair subtables of each kern lookup.
     Table kern;                                    // Used only without GPOS kerning.
     std::size_t map = 0;                           // The chosen character map.
+    unsigned place = 0;                            // In a collection.
 
     [[nodiscard]] Bytes bytes() const { return {file}; }
     void check(std::size_t start);
@@ -504,7 +506,31 @@ struct Item {
     float x, advance;
     char32_t code;
     bool visible;
+    unsigned at;
 };
+// Characters with one font, script and level.
+struct Run {
+    enum class Kind { shaped, missing, tab };
+    Kind kind = Kind::shaped;
+    unsigned first = 0, count = 0, face = 0;
+    unsigned glyphs = 0, end = 0; // In the paragraph, from left to right.
+};
+struct Paragraph {
+    std::vector<Character> text;
+    std::vector<Run> runs;
+    std::vector<Glyph> glyphs;
+    std::vector<int> advance;      // Of the glyphs that start with each character, in units of its font.
+    std::vector<unsigned char> cut; // A line can start here: 1 in need, 2 gladly.
+    bool rightToLeft = false;
+    unsigned missing = 0;
+};
+constexpr std::size_t kept = 512; // Paragraphs in each half of the store.
+bool newline(char32_t c) {
+    return c == '\n' || c == 0x2028 || c == 0x2029;
+}
+bool empty(char32_t c) { // Has a width and no ink.
+    return space(c) || c == 0xA0 || c == 0x2007 || c == 0x202F;
+}
 } // namespace
 
 char32_t decode(std::string_view& s) noexcept {
@@ -558,6 +584,10 @@ struct Fonts::Impl {
     std::vector<Shelf> shelves;
     std::vector<unsigned char> scratch;
     std::vector<Item> items;
+    std::unique_ptr<Shaper> shaper;
+    std::unordered_map<std::string, Paragraph> recent, older; // Shaped text, for every size at once.
+    std::string name;                                         // Of a paragraph in there.
+    std::vector<Glyph> again;
     bool overflow = false; // A glyph did not fit since the last beginFrame.
     bool clean = true;     // The sheet started empty at the last beginFrame.
 
@@ -569,6 +599,10 @@ struct Fonts::Impl {
         shared = current;
         cells.clear();
         shelves.clear();
+    }
+    void forget() {
+        recent.clear();
+        older.clear();
     }
     const Face& face(Id id) const {
         if (id >= faces.size())
@@ -634,7 +668,7 @@ struct Fonts::Impl {
         if (const auto found = cells.find(key); found != cells.end())
             return &found->second;
         const auto& info = faces[key.face]->info;
-        const float shift = float(key.phase) * .25f;
+        const float shift = float(key.phase & 3) * .25f, down = float(key.phase >> 2) * .25f;
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         const int stroke = std::max(1, int(key.size) / 128);
         if (key.glyph == box) {
@@ -642,7 +676,7 @@ struct Fonts::Impl {
             x1 = x0 + std::max(3, int(key.size) / 16);
             y0 = -std::max(4, int(key.size) * 7 / 80);
         } else if (faces[key.face]->usable[key.glyph])
-            stbtt_GetGlyphBitmapBoxSubpixel(&info, int(key.glyph), scale, scale, shift, 0, &x0, &y0, &x1, &y1);
+            stbtt_GetGlyphBitmapBoxSubpixel(&info, int(key.glyph), scale, scale, shift, down, &x0, &y0, &x1, &y1);
         Cell cell{x0, y0, {}};
         constexpr int most = int(render::GlyphSheet::maxSize) - 2;
         // A shape no sheet can hold stays blank. Only a damaged box is that large.
@@ -657,7 +691,7 @@ struct Fonts::Impl {
             }
             scratch.assign(std::size_t(w) * h, 0);
             if (key.glyph != box)
-                stbtt_MakeGlyphBitmapSubpixel(&info, scratch.data(), int(w), int(h), int(w), scale, scale, shift, 0,
+                stbtt_MakeGlyphBitmapSubpixel(&info, scratch.data(), int(w), int(h), int(w), scale, scale, shift, down,
                                               int(key.glyph));
             else
                 for (unsigned i = 0; i < w * h; ++i) {
@@ -672,7 +706,43 @@ struct Fonts::Impl {
         }
         return &cells.emplace(key, cell).first->second;
     }
+    // Adds a glyph with its pen at x and y, which counts downwards.
+    void put(Layout& out, unsigned owner, unsigned glyph, unsigned sizeKey, float x, float y, bool fine, unsigned at) {
+        // Quarter-pixel phases keep small text evenly spaced. Large text snaps.
+        const auto snap = [&](float v) { return fine ? std::round(v * 4) : std::round(v) * 4; };
+        const float across = snap(x), below = snap(y), column = std::floor(across / 4), row = std::floor(below / 4);
+        const auto* cell = raster({owner, glyph, sizeKey, unsigned(across - column * 4) | unsigned(below - row * 4) << 2},
+                                  stbtt_ScaleForMappingEmToPixels(&faces[owner]->info, float(sizeKey) / 8));
+        if (!cell) {
+            ++out.deferred;
+            return;
+        }
+        if (!cell->area.width)
+            return;
+        const float texel = 1.f / float(current->size);
+        const glm::vec2 extent(cell->area.width, cell->area.height);
+        out.quads.push_back({{column + float(cell->left), row + float(cell->top), extent},
+                             {float(cell->area.x) * texel, float(cell->area.y) * texel, extent * texel}});
+        out.at.push_back(at);
+    }
+    // What to draw for a character that no font has.
+    void standIn(Id id, unsigned& owner, unsigned& glyph) const {
+        if ((!find(id, replacement, owner, glyph) || !drawable(owner, glyph)) && !drawable(owner = id, glyph = 0))
+            glyph = box;
+    }
+    [[nodiscard]] float advanceOf(unsigned owner, unsigned glyph, float size) const {
+        if (glyph == box)
+            return .6f * size;
+        int wide = 0, bearing = 0;
+        stbtt_GetGlyphHMetrics(&faces[owner]->info, int(glyph), &wide, &bearing);
+        return float(wide) * stbtt_ScaleForMappingEmToPixels(&faces[owner]->info, size);
+    }
     Layout layout(Id id, std::string_view utf8, const Style& style, bool draw);
+    // With a shaper.
+    [[nodiscard]] bool draws(unsigned face, std::span<const Character> cluster) const;
+    bool cover(Id id, std::span<const Character> cluster, unsigned& owner) const;
+    const Paragraph& paragraph(Id id, std::string_view text, const Style& style);
+    void lines(Id id, const Paragraph& text, unsigned start, const Style& style, unsigned sizeKey, float ascent, float advance, bool draw, Layout& out);
 };
 
 Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, bool draw) {
@@ -680,7 +750,8 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
     const auto finite = [](float v) { return std::isfinite(v); };
     if (!(style.size >= 4 && style.size <= 512) || !finite(style.width) || style.width < 0 ||
         !(style.lineHeight >= 0 && style.lineHeight <= 100) || !(std::abs(style.spacing) <= 1000) ||
-        style.align < Align::left || style.align > Align::right)
+        style.align < Align::left || style.align > Align::end || style.direction < Direction::automatic ||
+        style.direction > Direction::rightToLeft)
         throw std::invalid_argument("Invalid text style");
     // Quantize once, so the cache key and the metrics agree.
     const auto sizeKey = unsigned(std::lround(style.size * 8));
@@ -702,7 +773,9 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
         const float length = end ? items[end - 1].x + items[end - 1].advance - style.spacing : 0;
         out.size.x = std::max(out.size.x, length);
         const float room = style.width > 0 ? style.width - length : -length;
-        const float left = style.align == Align::center ? room * .5f : style.align == Align::right ? room : 0;
+        const float left = style.align == Align::center                            ? room * .5f
+                           : style.align == Align::right || style.align == Align::end ? room
+                                                                                      : 0;
         const float baseline = ascent + advance * float(out.lines);
         ++out.lines;
         if (draw) {
@@ -710,22 +783,7 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
                 const auto& item = items[i];
                 if (!item.visible)
                     continue;
-                // Quarter-pixel phases keep small text evenly spaced. Large text snaps.
-                const float x = left + item.x;
-                const float quarters = size <= 48 ? std::round(x * 4) : std::round(x) * 4;
-                const float whole = std::floor(quarters / 4);
-                const auto* cell = raster({item.face, item.glyph, sizeKey, unsigned(quarters - whole * 4)},
-                                          scaleOf(*faces[item.face]));
-                if (!cell) {
-                    ++out.deferred;
-                    continue;
-                }
-                if (!cell->area.width)
-                    continue;
-                const float texel = 1.f / float(current->size);
-                const glm::vec2 extent(cell->area.width, cell->area.height);
-                out.quads.push_back({{whole + float(cell->left), baseline + float(cell->top), extent},
-                                     {float(cell->area.x) * texel, float(cell->area.y) * texel, extent * texel}});
+                put(out, item.face, item.glyph, sizeKey, left + item.x, baseline, size <= 48, item.at);
             }
         }
     };
@@ -737,9 +795,34 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
         pen -= origin;
     };
 
+    const float extent = float(primary.ascent - primary.descent) * scale;
+    if (shaper) {
+        const auto* begin = utf8.data();
+        for (bool more = true; more;) {
+            const auto from = unsigned(utf8.data() - begin);
+            auto rest = utf8;
+            std::size_t length = utf8.size();
+            more = false;
+            while (!rest.empty() && !more) {
+                const auto at = utf8.size() - rest.size();
+                if ((more = newline(decode(rest))))
+                    length = at;
+            }
+            const auto& shaped = paragraph(id, utf8.substr(0, length), style);
+            if (!from)
+                out.rightToLeft = shaped.rightToLeft;
+            out.missing += shaped.missing;
+            lines(id, shaped, from, style, sizeKey, ascent, advance, draw, out);
+            utf8 = rest;
+        }
+        out.size.y = advance * float(out.lines - 1) + std::ceil(extent);
+        return out;
+    }
+    const auto* begin = utf8.data();
     while (!utf8.empty()) {
+        const auto at = unsigned(utf8.data() - begin);
         const char32_t code = decode(utf8);
-        if (code == '\n') {
+        if (newline(code)) {
             flush(items.size());
             items.clear();
             pen = 0;
@@ -747,19 +830,18 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
         }
         if (code != '\t' && invisible(code)) {
             if (code == 0x200B && !items.empty())
-                items.push_back({id, 0, pen, 0, code, false}); // Keeps the break opportunity.
+                items.push_back({id, 0, pen, 0, code, false, at}); // Keeps the break opportunity.
             continue;
         }
         out.unshaped += complex(code);
         unsigned owner = id, glyph = 0;
-        const bool blank = space(code) || code == 0xA0 || code == 0x2007 || code == 0x202F;
+        const bool blank = empty(code);
         bool found = code != '\t' && find(id, code, owner, glyph);
         if (!found && blank && code != 0x3000)
             found = find(id, U' ', owner, glyph);
         if (!found && !blank) {
             ++out.missing;
-            if ((!find(id, replacement, owner, glyph) || !drawable(owner, glyph)) && !drawable(owner = id, glyph = 0))
-                glyph = box;
+            standIn(id, owner, glyph);
         }
         const auto& f = *faces[owner];
         const float unit = scaleOf(f);
@@ -771,7 +853,7 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
         if (!items.empty() && items.back().face == owner && items.back().glyph && glyph && glyph != box &&
             items.back().glyph != box)
             pen += float(f.kerning(items.back().glyph, glyph)) * unit;
-        Item item{owner, glyph, pen, float(wide) * unit * (code == '\t' ? 4.f : 1.f) + style.spacing, code, !blank};
+        Item item{owner, glyph, pen, float(wide) * unit * (code == '\t' ? 4.f : 1.f) + style.spacing, code, !blank, at};
         if (code == 0x3000 && !glyph)
             item.advance = size + style.spacing;
         items.push_back(item);
@@ -789,9 +871,257 @@ Layout Fonts::Impl::layout(Id id, std::string_view utf8, const Style& style, boo
     }
     flush(items.size());
     items.clear();
-    const float extent = float(primary.ascent - primary.descent) * scale;
     out.size.y = advance * float(out.lines - 1) + std::ceil(extent);
     return out;
+}
+
+bool Fonts::Impl::draws(unsigned owner, std::span<const Character> cluster) const {
+    const auto& f = *faces[owner];
+    const auto has = [&](char32_t c) {
+        const auto glyph = f.glyph(c);
+        return glyph && glyph < f.usable.size() && f.usable[glyph];
+    };
+    const auto either = [&](char32_t c) { // Itself, or its parts.
+        char32_t base = 0, mark = 0;
+        return has(c) || (empty(c) && has(' ')) || (shaper->split(c, base, mark) && has(base) && (!mark || has(mark)));
+    };
+    for (std::size_t i = 0; i < cluster.size(); ++i) {
+        const auto c = cluster[i].code;
+        if (invisible(c) || either(c))
+            continue;
+        const auto both = i ? shaper->join(cluster[i - 1].code, c) : 0;
+        if (!both || !has(both))
+            return false;
+    }
+    return true;
+}
+// Depth first through the fallback chain, as find.
+bool Fonts::Impl::cover(Id id, std::span<const Character> cluster, unsigned& owner) const {
+    if (draws(id, cluster)) {
+        owner = id;
+        return true;
+    }
+    return std::ranges::any_of(faces[id]->next, [&](unsigned next) { return cover(next, cluster, owner); });
+}
+
+const Paragraph& Fonts::Impl::paragraph(Id id, std::string_view text, const Style& style) {
+    name.assign(text);
+    name += '\0';
+    name.append(style.language) += '\0';
+    name.append(style.features) += '\0';
+    name += char('0' + int(style.direction) + (style.spacing != 0 ? 4 : 0));
+    name += std::to_string(id);
+    if (const auto found = recent.find(name); found != recent.end())
+        return found->second;
+    if (recent.size() >= kept) {
+        older = std::move(recent);
+        recent.clear();
+    }
+    if (auto found = older.extract(name))
+        return recent.insert(std::move(found)).position->second;
+
+    Paragraph out;
+    for (auto rest = text; !rest.empty();) {
+        const auto at = unsigned(text.size() - rest.size());
+        const auto code = decode(rest);
+        if (code == '\t' || !(code < 0x20 || between(code, 0x7F, 0x9F))) // Control characters draw nothing.
+            out.text.push_back({code, at});
+    }
+    const auto count = unsigned(out.text.size());
+    out.rightToLeft = shaper->examine(out.text, style.direction);
+    const Wish wish{style.language, style.features, style.spacing != 0};
+    for (unsigned i = 0; i < count;) {
+        unsigned end = i + 1;
+        while (end < count && out.text[end].inside && out.text[i].code != '\t')
+            ++end;
+        const auto cluster = std::span(out.text).subspan(i, end - i);
+        Run next{Run::Kind::shaped, i, end - i, id};
+        if (cluster[0].code == '\t')
+            next.kind = Run::Kind::tab;
+        else if (!cover(id, cluster, next.face) && !cover(id, cluster.first(1), next.face))
+            next.kind = Run::Kind::missing;
+        if (!out.runs.empty()) {
+            auto& last = out.runs.back();
+            const auto &a = out.text[last.first], &b = cluster[0];
+            if (last.kind == next.kind && last.face == next.face && a.level == b.level && a.script == b.script) {
+                last.count += next.count;
+                i = end;
+                continue;
+            }
+        }
+        out.runs.push_back(next);
+        i = end;
+    }
+    out.advance.assign(count, 0);
+    out.cut.assign(count, 0);
+    for (auto& run : out.runs) {
+        run.glyphs = unsigned(out.glyphs.size());
+        if (run.kind == Run::Kind::shaped) {
+            shaper->shape(run.face, out.text, run.first, run.count, wish, out.glyphs);
+            for (auto i = std::size_t(run.glyphs); i < out.glyphs.size(); ++i) {
+                auto& glyph = out.glyphs[i];
+                const auto& usable = faces[run.face]->usable;
+                if (glyph.index >= usable.size() || !usable[glyph.index])
+                    glyph.index = 0;
+                out.missing += !glyph.index;
+                out.advance[glyph.character] += glyph.advance;
+                out.cut[glyph.character] = 1;
+            }
+        } else {
+            for (auto i = run.first; i < run.first + run.count; ++i)
+                out.cut[i] = !out.text[i].inside;
+            out.missing += run.kind == Run::Kind::missing ? run.count : 0;
+        }
+        run.end = unsigned(out.glyphs.size());
+    }
+    // A line may start where a glyph does, between two characters that allow it.
+    char32_t before = 0;
+    bool glued = false;
+    for (unsigned i = 0; i < count; ++i) {
+        const auto code = out.text[i].code;
+        if (invisible(code) && code != 0x200B && code != '\t') {
+            glued |= code == 0x2060 || code == 0xFEFF;
+            continue;
+        }
+        if (out.cut[i] && before && !glued && (out.text[i].word || breaks(before, code)))
+            out.cut[i] = 2;
+        before = code;
+        glued = false;
+    }
+    return recent.insert_or_assign(name, std::move(out)).first->second;
+}
+
+void Fonts::Impl::lines(Id id, const Paragraph& p, unsigned start, const Style& style, unsigned sizeKey, float ascent, float advance, bool draw,
+                        Layout& out) {
+    const float size = float(sizeKey) / 8;
+    const float limit = style.width > 0 ? style.width : std::numeric_limits<float>::infinity();
+    const auto count = unsigned(p.text.size());
+    const Wish wish{style.language, style.features, style.spacing != 0};
+    const float gap = advanceOf(id, faces[id]->glyph(' '), size) * 4;
+    const auto spacing = [&](unsigned i) { return p.text[i].joined ? 0.f : style.spacing; };
+    unsigned owner = id, stand = 0;
+    if (std::ranges::any_of(p.runs, [](const Run& run) { return run.kind == Run::Kind::missing; }))
+        standIn(id, owner, stand);
+    const float boxed = stand ? advanceOf(owner, stand, size) : advanceOf(id, 0, size);
+
+    struct Part {
+        const Run* run;
+        unsigned first, end;
+        std::uint8_t level;
+    };
+    std::vector<Part> parts;
+    const auto flush = [&](unsigned first, unsigned end) {
+        while (end > first && (space(p.text[end - 1].code) || (invisible(p.text[end - 1].code) && !p.advance[end - 1])))
+            --end;
+        parts.clear();
+        for (const auto& run : p.runs) {
+            const auto a = std::max(first, run.first), b = std::min(end, run.first + run.count);
+            if (a < b)
+                parts.push_back({&run, a, b, p.text[run.first].level});
+        }
+        // Turn each stretch of a level or higher around, from the highest level down to 1.
+        int top = 0;
+        for (const auto& part : parts)
+            top = std::max(top, int(part.level));
+        for (int level = top; level > 0; --level)
+            for (auto a = parts.begin(); a != parts.end();) {
+                a = std::find_if(a, parts.end(), [&](const Part& part) { return part.level >= level; });
+                const auto b = std::find_if(a, parts.end(), [&](const Part& part) { return part.level < level; });
+                std::reverse(a, b);
+                a = b;
+            }
+        struct Placed {
+            unsigned owner, glyph;
+            float x, y;
+            bool fine;
+            unsigned at;
+        };
+        thread_local std::vector<Placed> placed;
+        placed.clear();
+        float pen = 0, tail = 0; // tail is the last spacing, which nothing follows.
+        for (const auto& part : parts) {
+            const auto& run = *part.run;
+            if (run.kind != Run::Kind::shaped) {
+                for (auto i = part.first; i < part.end; ++i) {
+                    if (p.text[i].inside)
+                        continue;
+                    if (run.kind == Run::Kind::missing)
+                        placed.push_back({owner, stand, pen, 0, size <= 48, p.text[i].at});
+                    pen += (run.kind == Run::Kind::tab ? gap : boxed) + (tail = style.spacing);
+                }
+                continue;
+            }
+            auto glyphs = std::span(p.glyphs).subspan(run.glyphs, run.end - run.glyphs);
+            // Letters at a cut may look different. The text around the cut still tells them how to join.
+            const auto whole = [&](unsigned at) {
+                return std::ranges::any_of(glyphs, [&](const Glyph& glyph) { return glyph.character == at && glyph.whole; });
+            };
+            if ((part.first > run.first && whole(part.first)) || (part.end < run.first + run.count && whole(part.end))) {
+                again.clear();
+                shaper->shape(run.face, p.text, part.first, part.end - part.first, wish, again);
+                glyphs = again;
+            }
+            const float unit = stbtt_ScaleForMappingEmToPixels(&faces[run.face]->info, size);
+            unsigned last = UINT_MAX;
+            for (const auto& glyph : glyphs) {
+                const auto at = glyph.character;
+                if (at < part.first || at >= part.end)
+                    continue;
+                if (last != UINT_MAX && last != at)
+                    pen += spacing(last);
+                last = at;
+                const auto& usable = faces[run.face]->usable;
+                const auto index = glyph.index < usable.size() ? glyph.index : 0;
+                if (index || !empty(p.text[at].code))
+                    placed.push_back({run.face, index, pen + float(glyph.x) * unit, -float(glyph.y) * unit, size <= 48 || p.text[at].joined, p.text[at].at});
+                pen += float(glyph.advance) * unit;
+            }
+            if (last != UINT_MAX)
+                pen += tail = spacing(last);
+        }
+        const float length = parts.empty() ? 0 : pen - tail;
+        out.size.x = std::max(out.size.x, length);
+        const float room = style.width > 0 ? style.width - length : -length;
+        const bool right = style.align == Align::right || style.align == (p.rightToLeft ? Align::start : Align::end);
+        const float left = style.align == Align::center ? room * .5f : right ? room : 0, baseline = ascent + advance * float(out.lines);
+        ++out.lines;
+        if (draw)
+            for (const auto& glyph : placed)
+                put(out, glyph.owner, glyph.glyph, sizeKey, left + glyph.x, baseline + glyph.y, glyph.fine, start + glyph.at);
+    };
+
+    // Widths in the order of reading.
+    std::size_t run = 0;
+    const auto width = [&](unsigned i) {
+        while (i >= p.runs[run].first + p.runs[run].count)
+            ++run;
+        while (i < p.runs[run].first)
+            --run;
+        const auto& r = p.runs[run];
+        if (!p.cut[i])
+            return 0.f;
+        if (r.kind != Run::Kind::shaped)
+            return (r.kind == Run::Kind::tab ? gap : boxed) + style.spacing;
+        return float(p.advance[i]) * stbtt_ScaleForMappingEmToPixels(&faces[r.face]->info, size) + spacing(i);
+    };
+    unsigned first = 0;
+    float pen = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        pen += width(i);
+        if (empty(p.text[i].code) || pen - spacing(i) <= limit || !p.cut[i] || i == first)
+            continue;
+        unsigned split = i;
+        while (split > first && p.cut[split] != 2)
+            --split;
+        if (split == first)
+            split = i;
+        flush(first, split);
+        first = split;
+        pen = 0;
+        for (auto k = split; k <= i; ++k)
+            pen += width(k);
+    }
+    flush(first, count);
 }
 
 Fonts::Fonts(unsigned sheetSize) : impl(std::make_unique<Impl>()) {
@@ -824,7 +1154,17 @@ Fonts::Id Fonts::add(std::span<const std::byte> file, unsigned index) {
     if (face->ascent <= face->descent)
         throw std::invalid_argument("Font has no usable line metrics");
     impl->faces.push_back(std::move(face));
+    if (impl->shaper)
+        impl->shaper->open(std::as_bytes(std::span(impl->faces.back()->file)), index);
+    impl->faces.back()->place = index;
     return Id(impl->faces.size() - 1);
+}
+void Fonts::shape(std::unique_ptr<Shaper> with) {
+    if (with)
+        for (const auto& face : impl->faces)
+            with->open(std::as_bytes(std::span(face->file)), face->place);
+    impl->shaper = std::move(with);
+    impl->forget();
 }
 void Fonts::fallback(Id font, Id next) {
     (void)impl->face(font);
@@ -832,6 +1172,7 @@ void Fonts::fallback(Id font, Id next) {
     if (impl->reaches(next, font))
         throw std::invalid_argument("Font fallbacks form a cycle");
     impl->faces[font]->next.push_back(next);
+    impl->forget();
 }
 bool Fonts::has(Id font, char32_t character) const {
     (void)impl->face(font);

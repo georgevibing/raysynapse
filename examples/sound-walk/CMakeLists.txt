@@ -30,6 +30,7 @@ engine_stage_hud(sound-walk)
 engine_stage_skinning(sound-walk)
 engine_stage_bloom(sound-walk) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
 engine_stage_focus(sound-walk) # raster.hpp asks for it.
+engine_stage_contact_shadows(sound-walk) # raster.hpp asks for them at Medium and High.
 
 # The starter's robot, imported by the build.
 find_program(WALK_NODE node REQUIRED NO_CMAKE_FIND_ROOT_PATH)

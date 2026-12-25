@@ -1774,6 +1774,12 @@ class Stage {
         asset->limbs = animation::fitLimbs(*asset->rig, asset->triangles, most);
         return true;
     }
+    // The capsules alone, for a ragdoll or another shape that follows the joints. None for a model without joints.
+    // Takes some milliseconds.
+    [[nodiscard]] std::vector<animation::Limb> limbs(Model model, unsigned most = 15) const {
+        const auto* asset = find(model);
+        return asset && asset->rig ? animation::fitLimbs(*asset->rig, asset->triangles, most) : std::vector<animation::Limb>{};
+    }
     // The capsules of every visible copy of a fitted model within `distance` metres of the eye,
     // as last posed. At most 64 copies, nearest first. Give them to Pipeline::setBodyShade after
     // update(). The view stays valid until the next call.
@@ -1836,6 +1842,22 @@ class Stage {
             return false;
         minimum = player.minimum();
         maximum = player.maximum();
+        return true;
+    }
+    // Calls face(a, b, c, material) for each triangle of a static model, in its own space and counterclockwise from
+    // the front. The material counts in materials(model). For colliders and tools. False for an animated model.
+    template <std::invocable<glm::vec3, glm::vec3, glm::vec3, std::uint32_t> Face> bool faces(Model model, Face&& face) const {
+        const auto* asset = find(model);
+        if (!asset || asset->rig)
+            return false;
+        for (const auto& part : asset->parts) {
+            const bool turned = glm::determinant(glm::mat3(part.rest)) < 0;
+            const auto corner = [&](std::uint32_t i) {
+                return glm::vec3(part.rest * glm::vec4(glm::vec3(scene_.vertices[scene_.indices[part.firstIndex + i]].position), 1));
+            };
+            for (std::uint32_t i = 0; i + 2 < part.indexCount; i += 3)
+                face(corner(i), corner(i + (turned ? 2 : 1)), corner(i + (turned ? 1 : 2)), part.material - asset->materials.first);
+        }
         return true;
     }
     // Bounds of the model in its own space, for placing and sizing it.

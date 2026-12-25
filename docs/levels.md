@@ -59,7 +59,7 @@ Add them under **Object Properties > Custom Properties**. They reach the game as
 | Array of 1 to 16 numbers | numbers |
 | A group of properties | each value, named `group.name` |
 
-The engine gives them no meaning. The starter reads one: the object with `spawn` set to `player` is where the player starts and which way it faces. Use an empty for it. Pass physics hints such as `collider = box` the same way.
+The engine gives them no meaning. The starter reads one: the object with `spawn` set to `player` is where the player starts and which way it faces. Use an empty for it. [Physics](physics.md#make-a-level-solid) reads `collider`, `mass` and a few more.
 
 ### Export settings
 
@@ -127,7 +127,7 @@ level.clear(stage); // Removes the level's models and copies. Everything else on
 ## Limits
 
 - **No editor inside the game.** Edit in Blender and save. Keep the source files.
-- **No colliders, navigation meshes or lightmaps.** Pass hints as custom properties. Your game owns behaviour.
+- **No navigation meshes or lightmaps.** Pass hints as custom properties. Your game owns behaviour. [Physics](physics.md#make-a-level-solid) makes the level solid.
 - **No loading by distance.** The whole level loads at once. [District](../examples/district/README.md) shows city blocks loading around the player.
 - **No skinned characters, animation or `EXT_mesh_gpu_instancing`.** Put characters in `models/` and use linked duplicates.
 - **Only the sun casts shadows in the starter.**

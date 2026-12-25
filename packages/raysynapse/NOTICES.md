@@ -14,4 +14,4 @@ RaySynapse is under the [MIT license](https://github.com/georgevibing/raysynapse
 | `codecs/sky.wasm` | OpenEXR, which contains libdeflate, and parts of the Emscripten runtime |
 | `codecs/basis_transcoder.js`, `codecs/basis_transcoder.wasm` | Basis Universal, which contains Zstandard |
 
-The shaders were compiled from the RaySynapse sources with Slang.
+The shaders were compiled from the RaySynapse sources with Slang. The contact shadows follow Screen Space Shadows by Bend Studio.

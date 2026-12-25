@@ -368,6 +368,7 @@ class Hills final : public host::Game {
         effects.environmentScale = .6f;
         effects.finish = {.filmic = true, .contrast = 1.05f, .saturation = 1.1f, .bloom = raster::level().bloom};
         raster::bloom(effects, false); // The pyramid on Medium and High, as in the starter.
+        effects.contactShadows.enabled = raster::level().contactShadows;
         // Automatic exposure on Medium and High, as in the starter, compensated for this ground.
         effects.exposure = {.mode = raster::level().autoExposure ? gpu::ExposureMode::automatic : gpu::ExposureMode::manual,
                             .compensation = exposureCompensation};

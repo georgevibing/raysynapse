@@ -51,6 +51,7 @@ export const structs = [
   { name: 'Finish', cpp: 'engine::gpu::Finish', file: pipeline },
   { name: 'Exposure', cpp: 'engine::gpu::Exposure', file: 'engine/device/output.hpp' },
   { name: 'AmbientOcclusion', cpp: 'engine::gpu::AmbientOcclusion', file: 'engine/device/ambient-occlusion.hpp' },
+  { name: 'ContactShadows', cpp: 'engine::gpu::ContactShadows', file: 'engine/device/contact-shadows.hpp' },
   { name: 'Fog', cpp: 'engine::gpu::Fog', file: 'engine/device/fog.hpp', lists: { volumes: 'volumeCount' } },
   { name: 'FogVolume', cpp: 'engine::gpu::FogVolume', file: 'engine/device/fog.hpp' },
   { name: 'ScreenReflections', cpp: 'engine::gpu::ScreenReflections', file: 'engine/device/reflections.hpp' },
@@ -119,7 +120,7 @@ export const structs = [
 ];
 
 // Enums whose C++ name says too little without its namespace.
-export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop: 'LimitStop', Stage: 'SoundStage', Status: 'SoundStatus' };
+export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop: 'LimitStop', Stage: 'SoundStage', Status: 'SoundStatus', Type: 'ActionType' };
 
 // Structs of the pipeline headers that are not options of the package, so that a new one is noticed.
 export const otherStructs = {
@@ -157,7 +158,7 @@ export const classes = [
       shareClips: 'Model.shareClips', fitBodyShade: 'Model.fitBodyShade', bodyShade: skipped('inside the frame loop'), duration: 'Model.duration',
       play: { to: 'SceneObject.play', overloads: 2 }, player: skipped('its calls are on SceneObject'), rig: skipped('for the C++ animation graph'),
       animated: 'Model.animated', bounds: { to: 'Model.bounds', overloads: 2 }, pick: { to: 'Renderer.pick, Renderer.raycast', overloads: 2 }, update: skipped('inside the frame loop'),
-      pendingEditBytes: skipped('the frame loop sends edits at once'), sync: skipped('inside the frame loop'), stats: 'Renderer.stats',
+      faces: skipped('for colliders in C++'), limbs: skipped('for ragdolls in C++'), pendingEditBytes: skipped('the frame loop sends edits at once'), sync: skipped('inside the frame loop'), stats: 'Renderer.stats',
     },
   },
   {
@@ -165,7 +166,7 @@ export const classes = [
     methods: {
       Pipeline: 'createRenderer', adapter: skipped('the GPUAdapter of the page reports it'), textureStats: 'Renderer.stats', compressionSupport: skipped('inside the frame loop'),
       localMemoryHeadroom: skipped('no browser reports it'), limits: skipped('the page asks for them, up to 1 GB'), compiling: 'Renderer.ready', tracing: skipped('browsers have no ray tracing'), shadowTechnique: skipped('always raster in a browser'),
-      diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
+      diffuseLight: 'Renderer.stats', diffuseLimited: 'Renderer.stats', lightPoints: 'Renderer.stats', occlusionTraced: 'Renderer.stats', contactShadows: 'Renderer.stats', diffuseBytes: 'Renderer.stats',
       editable: skipped('always true in the package'), prepareTexture: skipped('inside the frame loop'), resize: 'Renderer.resize', temporalState: 'Renderer.stats', reflectionState: 'Renderer.stats', outlineState: 'Renderer.stats', virtualGeometry: 'Renderer.stats', occlusionCulling: 'Renderer.stats',
       hasScreenReflections: skipped('prepared when a scene needs it'), hasLobes: skipped('prepared when a scene needs it'), hasScatterBlur: skipped('prepared when a scene needs it'), coatMapsLimited: 'Renderer.stats', scatterMode: 'Renderer.stats', focusBlur: 'Renderer.stats',
       rasterProfile: skipped('inside setQuality'), selectRaster: { skip: 'inside setQuality', overloads: 2 }, selectViews: skipped('inside setQuality'), viewProfile: skipped('inside setQuality'),
@@ -201,7 +202,7 @@ export const classes = [
     methods: {
       bind: skipped('inside spawn'), bound: skipped('inside spawn'), boundTo: skipped('inside spawn'), play: 'SceneObject.play', resumeFrom: skipped('for reloading assets in C++'),
       advance: skipped('inside the frame loop'), drive: skipped('for the C++ animation graph'), driven: skipped('for the C++ animation graph'), seek: 'SceneObject.seek',
-      time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished',
+      time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished', looping: skipped('the page said so in play'),
       layer: skipped('lost at the next frame without the C++ animation graph'), rotate: skipped('lost at the next frame without the C++ animation graph'),
       morph: skipped('lost at the next frame without the C++ animation graph'), retimeMorph: skipped('lost at the next frame without the C++ animation graph'),
       aim: skipped('lost at the next frame without the C++ animation graph'), reach: skipped('lost at the next frame without the C++ animation graph'),
@@ -264,5 +265,59 @@ const sounds = {
   ],
 };
 
+// The input module, one more of its own. See src/input.ts and native/input.cpp.
+const input = 'engine/input/input.hpp', shape = 'engine/input/shape.hpp', controls = 'engine/input/controls.cpp';
+const inputs = {
+  given: true, // Structs for the options of a call, though none has a list.
+  alsoEnums: ['Type', 'Source'],
+  names: [
+    { name: 'Key', comment: 'A key by its place, as `KeyboardEvent.code` names it. `KeyW` is above `KeyS` on every layout.', file: 'engine/input/keys.hpp', find: /auto keys = std::to_array<KeyInfo>\(\{([\s\S]*?)\n\}\);/, each: /\{Key::\w+, "(\w+)"/g },
+    { name: 'MouseControl', comment: 'Buttons, the wheel, and how far the mouse moved: `move` while the game holds it and `drag` with a button down.', file: controls, find: /mouseNames\[\]\{([^}]*)\}/, prefix: 'Mouse.' },
+    { name: 'PadControl', comment: 'The parts of a gamepad by their place, because makers print different letters on them. `south` is A, Cross or B.', file: controls, find: /padNames\[\]\{([^}]*)\}/, prefix: 'Pad.' },
+    { name: 'TouchControl', comment: 'A tap of the picture, a finger that drags it, and what the page draws: an element with `data-input="Touch.stick"` is a stick.', file: controls, find: /touchNames\[\]\{([^}]*)\}/, prefix: 'Touch.' },
+  ],
+  structs: [
+    { name: 'DeviceInfo', cpp: 'engine::input::DeviceInfo', file: input, state: true, skip: { id: 'a number in TypeScript. See src/input.ts' } },
+    { name: 'Contact', cpp: 'engine::input::Contact', file: input, state: true },
+    { name: 'Rumble', cpp: 'engine::input::Rumble', file: input },
+    { name: 'StickShape', cpp: 'engine::input::StickShape', file: shape },
+    { name: 'PressPoints', cpp: 'engine::input::PressPoints', file: shape },
+    { name: 'Settings', cpp: 'engine::input::Settings', file: input },
+  ],
+  otherStructs: {
+    [input]: {
+      Device: 'a number in TypeScript', Event: 'Happening in src/input.ts', Window: 'createDevices takes the canvas', Id: 'actions and sets have names in TypeScript',
+      Action: 'ActionInput in src/input.ts, by name', Prompt: 'in src/input.ts, with the control as text', Change: 'in src/input.ts, with the controls as text',
+    },
+  },
+  classes: [
+    {
+      cpp: 'engine::input::Devices', file: input,
+      methods: {
+        Devices: { to: 'createDevices', overloads: 2 }, poll: 'Devices.poll', advance: 'Devices.advance', now: 'Devices.now', events: 'Devices.events', list: 'Devices.list', find: 'Devices.find',
+        keyboard: 'Devices.keyboard', mouse: 'Devices.mouse', touch: 'Devices.touch', connect: 'Devices.connect', disconnect: 'Devices.disconnect', post: { to: 'Devices.post', overloads: 2 },
+        focusLost: 'Devices.focusLost', capture: 'Devices.capture', captured: 'Devices.captured', pointer: 'Devices.pointer', contacts: 'Devices.contacts', rumble: 'Devices.rumble', stopRumble: 'Devices.stopRumble',
+        pressed: 'Devices.pressed', record: 'Devices.record', recording: 'Devices.recording', play: 'Devices.play', stop: 'Devices.stop', playing: 'Devices.playing', interrupted: 'Devices.interrupted', label: 'Devices.label',
+      },
+    },
+    {
+      cpp: 'engine::input::State', file: input,
+      methods: {
+        pressed: 'State.pressed', presses: 'State.presses', down: 'State.down', released: 'State.released', cancelled: 'State.cancelled', heldFor: 'State.heldFor', longPressed: 'State.longPressed', longPress: 'State.longPress',
+        tapped: 'State.tapped', doubleTapped: 'State.doubleTapped', repeated: 'State.repeated', take: 'State.take', axis: 'State.axis', stick: 'State.stick', look: 'State.look', change: 'State.change', navigate: 'State.navigate', now: 'State.now',
+      },
+    },
+    {
+      cpp: 'engine::input::Actions', file: input,
+      methods: {
+        Actions: 'Devices.actions', update: 'Actions.update', step: 'Actions.step', enable: 'Actions.enable', disable: 'Actions.disable', enabled: 'Actions.enabled', list: 'Actions.list',
+        settings: { to: 'Actions.settings', overloads: 2 }, action: skipped('names are the actions in TypeScript'), toggle: 'Actions.toggle', problems: 'Actions.problems', source: 'Actions.source',
+        prompt: { to: 'Actions.prompt', overloads: 2 }, text: 'Actions.text', listen: 'Actions.listen', stopListening: 'Actions.stopListening', listening: 'Actions.listening', heard: 'Actions.heard',
+        bind: { to: 'Actions.bind', overloads: 2 }, reset: { to: 'Actions.reset', overloads: 2 }, without: 'Actions.without', save: 'Actions.save', load: 'Actions.load', rumble: 'Actions.rumble', own: 'Actions.own', disown: 'Actions.disown',
+      },
+    },
+  ],
+};
+
 // The WebAssembly modules of the package, each with its own table of options.
-export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds };
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds, input: inputs };

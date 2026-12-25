@@ -36,7 +36,8 @@ struct alignas(16) Constants {
     materials::Probes probes;
     glm::vec4 occlusion{}; // Ambient occlusion: x strength or 0, zw field size. Zero while off.
     std::array<CutawayData, maxCutaways> cutaways{}; // The turn of the grain is in shape.w.
-    glm::vec4 spare[8]{};
+    glm::vec4 contact{}; // Contact shadows: first word, width of the view, strength. Zero while off.
+    glm::vec4 spare[7]{};
 };
 static_assert(sizeof(Constants) == 1024 && sizeof(Constants) % 256 == 0 &&
               offsetof(Constants, screen) == 352 && offsetof(Constants, finishTone) == 512 &&
@@ -74,6 +75,7 @@ inline Constants mirrorConstants(Constants frame, const Mirror& m, const Reflect
     frame.occlusion = {0, -2, ratio};
     frame.clear = m.equation();
     frame.cutaways = {}; // A mirror shows the whole roof.
+    frame.contact = {};  // The shade belongs to the pixels of the view itself.
     return frame;
 }
 
@@ -340,6 +342,12 @@ struct ReceiverDraws {
     }
 };
 void reverseDepth(Constants& frame, glm::vec2 planes);
+// Whether a view wants contact shadows and has a sun with shadows that they can add to.
+inline bool contactShown(const Effects& effects, const Constants& frame) {
+    return effects.contactShadows.enabled && effects.contactShadows.strength > 0 && !effects.jointFiltering &&
+           effects.finish.debug != Finish::layers && frame.filter.w >= 0 &&
+           glm::any(glm::greaterThan(glm::vec3(frame.radiance), glm::vec3(0)));
+}
 void configureAtmosphere(Constants& frame, const Effects& effects);
 // With `hair` the sun map keeps precise depth. The usual depth steps by a thousandth of the map's range,
 // which is many strands of hair.
@@ -618,7 +626,8 @@ enum CameraPart : unsigned {
     PART_DETAIL = 1024,    // What the resolve reads to rebuild fine detail, and the tint of widened views.
     PART_PROBES = 2048,    // The search for probes at every pixel. Without it the light points are read.
     PART_CUTAWAYS = 8192,  // Soft holes in what hides a place from the camera.
-    PART_ALL = 4095 | PART_CUTAWAYS,
+    PART_CONTACT = 16384,  // Contact shadows of the sun.
+    PART_ALL = 4095 | PART_CUTAWAYS | PART_CONTACT,
     // The reflection pass alone: the program ends with the surface that it records. No camera has it.
     PART_SURFACE = 4096
 };
@@ -648,7 +657,7 @@ inline unsigned cameraParts(const Constants& frame, const std::span<const uint32
            (frame.reserved[0].x > 1 ? PART_SPOTS : 0u) | (bounce ? PART_BOUNCE : 0u) | (bodies ? PART_BODIES : 0u) |
            (lists ? PART_LAMP_LISTS : 0u) | (coats ? PART_COATS : 0u) | (effects ? PART_EFFECTS : 0u) |
            (frame.finishBloom.w >= 4 || frame.reserved[3].w != 0 ? PART_DETAIL : 0u) | (probes ? PART_PROBES : 0u) |
-           (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u);
+           (frame.cutaways[0].place.w > 0 ? PART_CUTAWAYS : 0u) | (frame.contact.z > 0 ? PART_CONTACT : 0u);
 }
 
 // Whether drawing the depth of solid surfaces before their colour costs less than it saves: their

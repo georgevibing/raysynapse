@@ -19,6 +19,8 @@
 //   scatter-fog, scatter-fog-edge   in volumetric fog, with and without the blur
 //   strap-cloth, strap-skin   the shadow of a strap 8 mm above cloth and skin, in a coarse sun page
 //   strap-plain       control: the same on a surface that is neither, where the edge keeps its steps
+//   strap-body        that surface as a body that changes its shape, where the edge is as soft as on skin
+//   strap-contact     the body with contact shadows too
 // Included by main.cpp.
 #pragma once
 #include "lobes.hpp"
@@ -48,6 +50,8 @@ enum ScatterFlag : unsigned {
     scatterStrap = 262144,
     scatterCloth = 524288,
     scatterSkin = 1048576,
+    scatterContact = 2097152,
+    scatterBody = 4194304,
 };
 struct ScatterStep {
     const char* name;
@@ -78,6 +82,8 @@ constexpr std::array scatterSteps{
     ScatterStep{"strap-cloth", scatterStrap | scatterCloth},
     ScatterStep{"strap-skin", scatterStrap | scatterSkin},
     ScatterStep{"strap-plain", scatterStrap},
+    ScatterStep{"strap-body", scatterStrap | scatterBody},
+    ScatterStep{"strap-contact", scatterStrap | scatterBody | scatterContact},
 };
 
 struct ScatterCheck {
@@ -205,14 +211,21 @@ struct ScatterCheck {
             sheet.lobes.scatter = 1, sheet.lobes.scatterDistance = {.0011f, .0004f, .0002f};
         render::Material strap{.name = "Strap", .base = {0, 0, 0, 1}, .emissive = {0, 0, 1}};
         strap.unlit = true;
-        b.mesh(b.geometry(render::plane(1.2f, .8f)), b.material(sheet), glm::mat4(1));
+        // The sheet comes last, so that it can be the part of the scene that changes its shape.
         b.mesh(b.geometry(render::box(.05f, 1, rise)), b.material(strap),
                glm::rotate(glm::translate(glm::mat4(1), {.1f, 0, .5f * rise}), .105f, glm::vec3(0, 0, 1)));
+        b.mesh(b.geometry(render::plane(1.2f, .8f)), b.material(sheet), glm::mat4(1));
         straps = b.finish();
+        if (step.flags & scatterBody) {
+            const auto& last = straps.draws.back();
+            const auto used = std::span(straps.indices).subspan(last.firstIndex, last.indexCount);
+            straps.deform = {.firstDraw = unsigned(straps.draws.size() - 1), .firstVertex = std::ranges::min(used)};
+        }
         gpu::Config config{.width = W, .height = H, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
         config.debug = debug;
         gpu::Quality quality{.photometric = true, .shadowPages = 1, .pageSize = 256};
         quality.lobes = true;
+        quality.contactShadows = step.flags & scatterContact;
         pipeline = std::make_unique<gpu::Pipeline>(straps, config, quality);
         pipeline->setSunCascades(1, 1.2f);
         gpu::Lighting light;
@@ -224,7 +237,9 @@ struct ScatterCheck {
         input.camera = {{0, 0, 1}, {0, 0, -1}, fov, float(W) / H, .1f, 1.2f};
         input.camera.orthoHeight = .4f;
         input.cut = true;
-        pipeline->draw(input, light, {.extent = 1.4f, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1});
+        gpu::Effects effects{.extent = 1.4f, .indirect = 0, .feedback = 0, .reflections = 0, .samples = 1};
+        effects.contactShadows.enabled = quality.contactShadows;
+        pipeline->draw(input, light, effects);
         modes += std::string(modes.empty() ? "" : ",") + '"' + step.name + "\":\"none\"";
     }
     void draw(const ScatterStep& step) {

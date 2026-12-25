@@ -1,8 +1,11 @@
 // Input without a device: every press, stick and mouse here is made up.
 #include "backend.hpp"
+#include "hid.hpp"
 #include "input.hpp"
+#include "table.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -11,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -107,6 +111,20 @@ void sticks() {
     check(shapeStick({std::numeric_limits<float>::quiet_NaN(), 0}) == vec2(0), "a broken number");
     near(zoomScale(.5f, .5f), 1, 1e-6, "no zoom");
     near(zoomScale(.35f, .7f), std::tan(.175) / std::tan(.35), 1e-6, "zoomed in");
+}
+
+// A scripted run presses its first key after a level has loaded, which takes a different time on every run. The press
+// belongs to the first frame and to its first step all the same.
+void firstPressAfterLoading() {
+    Devices devices;
+    Actions input(devices, game());
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    devices.post(devices.keyboard(), Key::space, 1);
+    devices.advance(1. / 60);
+    input.update();
+    check(input.pressed(Do::jump), "the first press of a scripted run waits for the computer's clock");
+    check(input.step(1.f / 60).pressed(Do::jump), "and its first step does");
+    near(input.now(), 1. / 60, 1e-9, "a scripted run starts at zero");
 }
 
 // Presses of 1 to 40 ms at random times. The game moves in steps of 1/60 s while the screen draws at its own pace.
@@ -643,13 +661,328 @@ void toggleEndsWithItsSet() {
     b.frame();
     check(b.input.cancelled(Do::step) && !b.input.down(Do::step), "and ends with its own set");
 }
+
+// Players choose their own controls.
+void remapping() {
+    Bench b;
+    const auto press = [&](Key key) { b.key(key, true), b.frame(), b.key(key, false), b.frame(); };
+    b.key(Key::d, true);
+    b.frame();
+    b.input.listen(Do::jump, Source::keyboard);
+    check(b.input.listening() > 7.9f, "it listens");
+    b.frame();
+    check(b.input.stick(Do::move) == vec2(0) && !b.input.heard(), "what was held neither goes on nor counts");
+    b.key(Key::d, false);
+    b.set(Pad::south, {1, 0}), b.set(Pad::south, {0, 0});
+    b.frame();
+    check(!b.input.heard() && !b.input.pressed(Do::jump), "another device is not meant");
+    b.key(Key::f, true);
+    b.frame();
+    auto change = b.input.heard();
+    check(change && !b.input.heard() && !b.input.listening(), "one answer, once");
+    check(change && change->from == Control(Key::space) && change->to == Control(Key::f) && change->others.empty(), "F for Space");
+    check(!b.input.pressed(Do::jump) && b.input.bind(*change), "it does nothing before it is bound");
+    b.key(Key::f, false);
+    b.frame();
+    press(Key::space);
+    check(!b.input.tapped(Do::jump), "Space is free");
+    b.key(Key::f, true);
+    b.frame();
+    check(b.input.pressed(Do::jump) && b.input.prompt(Do::jump, Source::keyboard).text == "F", "F jumps, and the prompt says so");
+    b.key(Key::f, false);
+    b.set(Pad::south, {1, 0});
+    b.frame();
+    check(b.input.pressed(Do::jump), "the pad stays as it was");
+    b.set(Pad::south, {0, 0});
+    check(!b.input.bind(*change), "a change that is out of date is refused");
+
+    // One direction of four, and a key that is in use.
+    b.input.listen(Do::move, Source::keyboard, 0, 0);
+    b.key(Key::s, true), b.key(Key::s, false);
+    b.frame();
+    change = b.input.heard();
+    check(change && change->after == cross(Key::s, Key::a, Key::w, Key::d), "two directions change places");
+    b.input.listen(Do::pause, Source::keyboard);
+    b.key(Key::f, true), b.key(Key::f, false);
+    b.frame();
+    change = b.input.heard();
+    check(change && change->others.size() == 1 && change->others[0] == Id(Do::jump), "F jumps already");
+    check(change && b.input.bind(*change) && b.input.prompt(Do::jump, Source::keyboard).text == "Esc" && b.input.prompt(Do::pause, Source::keyboard).text == "F", "they swap");
+    b.input.reset();
+    check(b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.save() == "controls 1\n", "back to the start");
+
+    // Ways out, and things that do not fit.
+    b.input.listen(Do::jump, Source::keyboard);
+    press(Key::escape);
+    check(!b.input.listening() && !b.input.heard() && !b.input.pressed(Do::pause), "Escape leaves");
+    b.input.listen(Do::pause, Source::keyboard);
+    press(Key::escape);
+    check(b.input.heard().has_value(), "but it can be chosen for what it does");
+    b.input.listen(Do::jump, Source::keyboard, 0, 0, 1);
+    for (int i = 0; i < 70; ++i) b.frame();
+    check(!b.input.listening(), "the time ends");
+    b.input.listen(Do::jump, Source::pad);
+    b.set(Pad::rightTrigger, {.3f, 0}), b.frame();
+    b.set(Pad::leftStick, {1, 0}), b.frame();
+    check(b.input.listening() > 0, "neither half a trigger nor a stick is a button");
+    b.set(Pad::rightTrigger, {.9f, 0}), b.frame();
+    change = b.input.heard();
+    check(change && change->to == Control(Pad::rightTrigger), "a trigger is");
+    b.input.listen(Do::move, Source::pad);
+    b.set(Pad::rightStick, {0, .9f}), b.frame();
+    change = b.input.heard();
+    check(change && change->after == Binding(Pad::rightStick), "the other stick walks");
+    b.input.listen(Do::fire, Source::keyboard, 1);
+    b.devices.post(b.devices.mouse(), Mouse::wheel, vec2(0, 1)), b.frame();
+    change = b.input.heard();
+    check(change && !change->from && change->to == Control(Mouse::wheelUp) && b.input.bind(*change), "a notch of the wheel, as one more");
+    check(b.input.save() == "controls 1\nbind fire: Mouse.left, Pad.rightTrigger, Mouse.wheelUp\n", b.input.save());
+    b.input.bind(Do::fire, {Mouse::left});
+    const auto missing = b.input.without(Source::pad);
+    check(std::ranges::find(missing, Id(Do::fire)) != missing.end() && std::ranges::find(missing, Id(Do::jump)) == missing.end(), "fire cannot be reached with a pad");
+    refuses([&] { b.input.bind(Do::jump, {Pad::leftStick}); }, "does not work as a button", "a stick for a button");
+}
+void savedControls() {
+    Bench a, b;
+    a.input.bind(Do::jump, {Key::f, chord(Key::leftControl, Key::j), Pad::west});
+    a.input.bind(Do::move, {cross(Key::up, Key::left, Key::down, Key::right), Pad::rightStick});
+    a.input.toggle(Do::fire, true);
+    auto settings = a.input.settings();
+    settings.mouseTurn = .00137f, settings.invertLookY = true, settings.leftStick.inner = .2f, settings.stickTurn.y = 1.1f;
+    a.input.settings(settings);
+    const auto text = a.input.save();
+    check(b.input.load(text).empty() && b.input.save() == text && b.input.settings() == settings, "saved and loaded:\n" + b.input.save());
+    b.key(Key::f, true), b.frame();
+    check(b.input.pressed(Do::jump), "the loaded key works");
+    check(b.input.load("controls 1\r\n  bind jump :  KeyG \r\n").empty() && b.input.prompt(Do::jump, Source::keyboard).text == "G" && b.input.settings() == Settings(), "by hand, and without the rest");
+
+    const auto before = b.input.save();
+    for (const auto* damaged : {"", "x", "controls", "controls x\nbind jump: KeyH", "{\"jump\": 1}"})
+        check(b.input.load(damaged).size() == 1 && b.input.save() == before, "a damaged file changes nothing");
+    const auto said = b.input.load("controls 7\nbind jump: KeyH, Pad.leftStick\nbind fly: KeyV\nset rumble: loud\nset hold: 99\nset gyro: 2\ntoggle move: on\n");
+    check(said.size() == 3 && b.input.prompt(Do::jump, Source::keyboard).text == "Space" && b.input.settings().hold == 10, "what fits is used");
+    check(b.input.save() == "controls 1\nset hold: 10\nbind fly: KeyV\nset gyro: 2\n", "and what is not known is kept:\n" + b.input.save());
+
+    // Any damage: no crash, and the game can be played.
+    std::mt19937 random(7);
+    for (int i = 0; i < 4000; ++i) {
+        auto broken = text;
+        for (int n = 0; n < 1 + i % 6; ++n)
+            broken[random() % broken.size()] = char(random() % 3 ? 32 + random() % 95 : random() % 256);
+        (void)b.input.load(broken);
+        b.key(Key(4 + random() % 30), random() % 2), b.set(Pad::leftStick, {float(random() % 200) / 100 - 1, 0});
+        b.frame(), (void)b.input.step(1.f / 60);
+        check(b.input.load(b.input.save()).empty(), "what was saved can be loaded");
+    }
+}
+void recordings() {
+    const auto digest = [](Actions& input, const State& step) {
+        std::string out;
+        for (const State* s : {static_cast<const State*>(&input), &step})
+            for (const auto id : {Do::jump, Do::fire, Do::pause})
+                out += std::to_string(s->presses(id)) + (s->down(id) ? "d" : "") + (s->tapped(id) ? "t" : "") + (s->longPressed(id) ? "l" : "") + (s->cancelled(id) ? "c" : "") + ' ';
+        const auto way = input.stick(Do::move), turn = input.look(Do::look);
+        return out + std::to_string(way.x) + ' ' + std::to_string(way.y) + ' ' + std::to_string(turn.x) + ' ' + std::to_string(turn.y);
+    };
+    std::vector<std::string> first, second;
+    std::string tape;
+    {
+        Bench b;
+        std::mt19937 random(3);
+        b.devices.record(true);
+        auto late = Device{};
+        for (int i = 0; i < 900; ++i) {
+            if (random() % 9 == 0) b.key(random() % 2 ? Key::space : Key::w, random() % 2);
+            if (random() % 40 == 0) b.key(Key::p, random() % 2); // Of no action, so of no concern.
+            if (random() % 7 == 0) b.set(Pad::leftStick, {float(random() % 2001) / 1000 - 1, float(random() % 2001) / 1000 - 1});
+            if (random() % 11 == 0) b.set(Pad::rightTrigger, {float(random() % 256) / 255, 0});
+            b.devices.post(b.devices.mouse(), Mouse::move, vec2(float(random() % 21) - 10, float(random() % 21) - 10));
+            if (i == 200) late = b.devices.connect({.kind = DeviceKind::pad, .name = "Late one"});
+            if (i > 200 && i < 400 && random() % 5 == 0) b.devices.post(late, Pad::south, float(random() % 2));
+            if (i == 400) b.devices.disconnect(late);
+            if (i == 600) b.devices.focusLost();
+            b.frame();
+            first.push_back(digest(b.input, b.input.step(1.f / 60)));
+        }
+        const auto soFar = b.devices.recording();
+        b.devices.record(false);
+        tape = b.devices.recording();
+        check(tape == soFar, "a recording that ended is still there");
+        b.frame();
+        check(b.devices.recording() == tape, "and nothing is added");
+    }
+    for (const auto& [value, text] : {std::pair(.1, "0.1"), {0., "0"}, {-2.5, "-2.5"}, {1. / 3, "0.3333333333333333"}, {123456.789, "123456.789"}})
+        check(detail::shortest(value) == text, "a number has the same text everywhere: " + detail::shortest(value));
+    for (const auto& [value, text] : {std::pair(.1f, "0.1"), {1.f, "1"}, {-.70710678f, "-0.70710677"}, {.25f, "0.25"}, {.12345679f, "0.12345679"}})
+        check(detail::shortest(value) == text, "and so has a short one: " + detail::shortest(value));
+    check(!tape.contains("KeyP") && tape.contains("Late one"), "only the keys of the game are written");
+    Bench b;
+    const auto there = b.devices.list().size();
+    check(b.devices.play(tape) && b.devices.playing(), "it plays");
+    for (int i = 0; i < 900; ++i) {
+        b.key(Key::space, i % 3 == 0), b.set(Pad::rightTrigger, {1, 0}); // Nobody listens.
+        b.frame();
+        second.push_back(digest(b.input, b.input.step(1.f / 60)));
+    }
+    const auto [one, two] = std::ranges::mismatch(first, second);
+    check(one == first.end(), "the same in every step, but at " + std::to_string(one - first.begin()) + (one == first.end() ? "" : ": " + *one + " / " + *two));
+    b.frame();
+    check(!b.devices.playing() && b.devices.list().size() == there, "and leaves nothing behind");
+    b.key(Key::space, false), b.key(Key::space, true), b.frame();
+    check(b.input.pressed(Do::jump), "then the player is heard again");
+    for (const std::string& bad : {std::string(), std::string("input 1\n"), tape.substr(0, tape.size() / 2), "x" + tape})
+        check(!b.devices.play(bad) && !b.devices.playing(), "a damaged recording is refused");
+    check(b.devices.pressed() == b.devices.keyboard(), "who pressed");
+
+    // A demo that the player ends, and a second recording over the first.
+    b.key(Key::space, false), b.frame();
+    check(b.devices.play(tape), "again");
+    for (int i = 0; i < 250; ++i) b.frame();
+    check(b.devices.list().size() > there && !b.devices.interrupted(), "its gamepads are there");
+    b.key(Key::space, true), b.frame();
+    check(b.devices.interrupted() == b.devices.keyboard() && !b.input.pressed(Do::jump), "a real key is told, but does nothing");
+    check(b.devices.play(tape) && b.devices.list().size() == there, "the second starts without the gamepads of the first");
+    for (int i = 0; i < 250; ++i) b.frame();
+    b.devices.stop();
+    b.frame();
+    check(!b.devices.playing() && !b.devices.interrupted() && b.devices.list().size() == there && !b.input.down(Do::jump) && b.input.stick(Do::move) == vec2(0), "stopped, and all is let go");
+    b.key(Key::space, false), b.key(Key::space, true), b.frame();
+    check(b.input.pressed(Do::jump), "and the player plays");
+}
+
+// Gamepads that Windows does not read by itself. Their reports are made here, byte by byte.
+void pads() {
+    namespace hid = detail::hid;
+    using hid::Model;
+    using Report = std::vector<std::uint8_t>;
+    const auto has = [](const hid::Reading& r, std::initializer_list<Pad> wanted) {
+        std::uint32_t bits = 0;
+        for (const auto pad : wanted)
+            bits |= 1u << unsigned(pad);
+        return r.buttons == bits;
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    const auto sealed = [](Report report) { // As the pad does it, by Bluetooth.
+        const auto sum = hid::checksum(0xA1, hid::Bytes(report).first(74));
+        for (unsigned i = 0; i < 4; ++i)
+            report[74 + i] = std::uint8_t(sum >> 8 * i);
+        return report;
+    };
+    const Report digits{'2', '3', '4', '5', '6', '7', '8', '9'};
+    check(hid::checksum('1', digits) == 0xCBF43926, "the sum that every CRC-32 has");
+
+    // Who is it?
+    using Numbers = std::pair<std::uint16_t, std::uint16_t>;
+    check(hid::numbers(R"(\\?\HID#VID_054C&PID_0CE6&MI_03#7&1b2c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030})") == Numbers(0x054C, 0x0CE6), "by cable");
+    check(hid::numbers(R"(\\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&2f&0&0000#{4d1e55b2})") == Numbers(0x054C, 0x09CC), "by Bluetooth");
+    for (const auto* other : {"", "vid", "vid_", "vid_12&pid_0ce6", "HID#CONVERTEDDEVICE", "vid_054c", "pid_0ce6&vid"})
+        check(!hid::numbers(other), other);
+    check(hid::find(0x054C, 0x0CE6) && hid::find(0x057E, 0x2009) && !hid::find(0x3434, 0xD030) && !hid::find(0x045E, 0x0B12), "only those it can read");
+    check(hid::listed("0x054c/0x0ce6, 0x057E/0x2009", 0x057E, 0x2009) && hid::listed("054c/0ce6", 0x054C, 0x0CE6), "Steam has it");
+    check(!hid::listed("0x054c/0x0ce6", 0x054C, 0x09CC) && !hid::listed("", 1, 1) && !hid::listed("/,x/y,0x/0x,054c", 0x054C, 0x0CE6), "or not");
+    const auto real = hid::steamPad("[slot 0]\r\nname=Xbox\r\nVID=0x045e\r\nPID=0x0b12\r\n[slot 1]\nname = DualSense Wireless Controller\nVID=0x054c\nPID=3302\n", 1);
+    check(real && real->vendor == 0x054C && real->product == 0x0CE6 && real->name == "DualSense Wireless Controller", "the pad behind Steam's");
+    check(!hid::steamPad("[slot 0]\nname=x\n", 0) && !hid::steamPad("VID=0x054c", 0) && !hid::steamPad("", 0), "or nothing");
+
+    // DualSense by cable, by Bluetooth, and by Bluetooth before it is awake.
+    Report sense(64);
+    sense[0] = 1, sense[1] = 255, sense[2] = 0, sense[3] = 128, sense[4] = 127, sense[5] = 255, sense[6] = 51;
+    sense[8] = 0x20 | 1, sense[9] = 0x01 | 0x20, sense[10] = 0x02 | 0x40, sense[53] = 0x17;
+    auto r = hid::read(Model::dualSense, true, sense);
+    check(r && has(*r, {Pad::south, Pad::up, Pad::right, Pad::leftBumper, Pad::start, Pad::touchpad}), "the buttons of a DualSense");
+    check(r && r->left == vec2(1, 1) && near(r->right.x, 0) && near(r->right.y, 0) && r->leftTrigger == 1 && near(r->rightTrigger, .2f) && near(r->battery, .7f), "its sticks, triggers and battery");
+    const auto edge = hid::read(Model::dualSenseEdge, true, sense);
+    check(edge && has(*edge, {Pad::south, Pad::up, Pad::right, Pad::leftBumper, Pad::start, Pad::touchpad, Pad::paddle2}), "an Edge has more");
+    Report air(78);
+    air[0] = 0x31, air[1] = 0x10;
+    std::copy(sense.begin() + 1, sense.end(), air.begin() + 2);
+    check(hid::read(Model::dualSense, false, sealed(air)) == r, "the same by Bluetooth");
+    auto broken = sealed(air);
+    broken[10] ^= 0x80;
+    check(!hid::read(Model::dualSense, false, broken), "a damaged one is dropped");
+    Report brief(78);
+    brief[0] = 1, brief[1] = 0, brief[2] = 255, brief[3] = brief[4] = 128, brief[5] = 0x80 | 8, brief[6] = 0x08, brief[7] = 1, brief[9] = 255;
+    r = hid::read(Model::dualSense, false, brief);
+    check(r && has(*r, {Pad::north, Pad::guide}) && r->left == vec2(-1, -1) && r->rightTrigger == 1 && r->leftTrigger == 0 && r->battery == -1, "a brief one");
+
+    // DualShock 4.
+    Report shock(64);
+    shock[0] = 1, shock[1] = shock[2] = shock[3] = shock[4] = 128, shock[5] = 0x10 | 5, shock[6] = 0x10 | 0x80, shock[7] = 0xFC | 1, shock[8] = 128, shock[30] = 0x1B;
+    r = hid::read(Model::dualShock4, true, shock);
+    check(r && has(*r, {Pad::west, Pad::down, Pad::left, Pad::select, Pad::rightStickPress, Pad::guide}) && near(r->leftTrigger, .5f) && r->battery == 1, "a DualShock 4");
+    Report wide(547);
+    wide[0] = 0x11, wide[1] = 0xC0;
+    std::copy(shock.begin() + 1, shock.end(), wide.begin() + 3);
+    check(hid::read(Model::dualShock4, false, sealed(wide)) == r, "by Bluetooth");
+    wide[1] = 0;
+    check(!hid::read(Model::dualShock4, false, sealed(wide)), "one about sound");
+
+    // Switch Pro, whose sticks have to be asked where they rest.
+    const auto pack = [](unsigned x, unsigned y) { return std::array{std::uint8_t(x), std::uint8_t(x >> 8 | (y & 15) << 4), std::uint8_t(y >> 4)}; };
+    const auto memory = [&](std::initializer_list<std::pair<unsigned, unsigned>> values, bool own) {
+        Report out;
+        if (own)
+            out = {0xB2, 0xA1};
+        for (const auto& [x, y] : values)
+            for (const auto byte : pack(x, y))
+                out.push_back(byte);
+        return out;
+    };
+    hid::Calibration calibration;
+    check(hid::calibrate(calibration, hid::leftStickMade, memory({{1400, 1300}, {2000, 2100}, {1200, 1100}}, false)), "the left stick");
+    check(hid::calibrate(calibration, hid::rightStickMade, memory({{2050, 1950}, {1250, 1150}, {1450, 1350}}, false)), "the right one, in another order");
+    check(!hid::calibrate(calibration, hid::leftStickOwn, Report(11, 0xFF)) && !hid::calibrate(calibration, hid::leftStickMade, Report(9, 0xFF)) &&
+          !hid::calibrate(calibration, hid::leftStickMade, {}) && !hid::calibrate(calibration, 0x1234, Report(11)), "empty memory changes nothing");
+    Report nintendo(64);
+    nintendo[0] = 0x30, nintendo[2] = 0x60, nintendo[3] = 0x04 | 0x80, nintendo[4] = 0x20 | 0x02, nintendo[5] = 0x02 | 0x40;
+    std::ranges::copy(pack(3400, 2100), nintendo.begin() + 6), std::ranges::copy(pack(2050 - 1250, 1950 + 675), nintendo.begin() + 9);
+    r = hid::read(Model::switchPro, true, nintendo, calibration);
+    check(r && has(*r, {Pad::south, Pad::share, Pad::start, Pad::up, Pad::leftBumper}) && r->rightTrigger == 1 && r->leftTrigger == 0 && near(r->battery, .75f), "a Switch pad");
+    check(r && near(r->left.x, 1) && near(r->left.y, 0) && near(r->right.x, -1) && near(r->right.y, .5f), "and its sticks");
+    check(hid::calibrate(calibration, hid::rightStickOwn, memory({{2150, 1950}, {1250, 1150}, {1450, 1350}}, true)) && near(calibration.axes[2].middle, 2150), "the player's own goes first");
+    nintendo[0] = 0x3F;
+    check(!hid::read(Model::switchPro, true, nintendo) && !hid::read(Model::switchPro, true, Report{0x30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}), "not awake yet");
+
+    // What makes them shake.
+    auto out = hid::motors(Model::dualShock4, true, 0, 1, .5f, false);
+    check(out.size() == 32 && out[0] == 5 && out[1] == 1 && out[4] == 128 && out[5] == 255, "a DualShock 4 shakes");
+    out = hid::motors(Model::dualSense, true, 0, 1, .5f, true);
+    check(out.size() == 48 && out[0] == 2 && out[1] == 2 && out[3] == 128 && out[4] == 255 && out[39] == 4, "a DualSense shakes");
+    out = hid::motors(Model::dualSense, false, 18, 1, 0, false);
+    check(out.size() == 78 && out[0] == 0x31 && out[1] == 0x20 && out[2] == 0x10 && out[3] == 3 && out[5] == 0 && out[6] == 128 && out[41] == 0, "an older one, by Bluetooth");
+    const auto sum = hid::checksum(0xA2, hid::Bytes(out).first(74));
+    check(out[74] == std::uint8_t(sum) && out[77] == std::uint8_t(sum >> 24), "with a sum");
+    check(hid::motors(Model::switchPro, true, 17, 0, 0, false) == Report{0x10, 1, 0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40}, "a Switch pad at rest");
+    check(hid::motors(Model::switchPro, true, 0, 1, 1, false) == Report{0x10, 0, 0, 0xC9, 0x40, 0x72, 0, 0xC9, 0x40, 0x72}, "and at full strength");
+    check(hid::order(3, 0x03, Report{0x30}) == Report{1, 3, 0, 1, 0x40, 0x40, 0, 1, 0x40, 0x40, 3, 0x30}, "an order");
+
+    // Any bytes: nothing breaks, and no stick leaves its circle.
+    std::mt19937 random(11);
+    for (int i = 0; i < 40000; ++i) {
+        Report any(random() % 4 ? 64 + random() % 20 : random() % 600);
+        for (auto& byte : any)
+            byte = std::uint8_t(random());
+        if (!any.empty())
+            any[0] = std::array<std::uint8_t, 6>{0x01, 0x11, 0x31, 0x30, 0x21, std::uint8_t(random())}[random() % 6];
+        if (any.size() >= 78 && random() % 2)
+            any = sealed(any);
+        hid::Calibration odd;
+        (void)hid::calibrate(odd, std::array{hid::leftStickMade, hid::rightStickMade, hid::leftStickOwn, hid::rightStickOwn}[random() % 4], any);
+        if (const auto got = hid::read(Model(random() % 4), random() % 2, any, odd))
+            for (const float v : {got->left.x, got->left.y, got->right.x, got->right.y, got->leftTrigger, got->rightTrigger})
+                check(v >= -1 && v <= 1, "within its way");
+    }
+}
 } // namespace
 
 int main() {
+    pads();
+    remapping(), savedControls(), recordings();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();
     comingBack();
     names();
     sticks();
+    firstPressAfterLoading();
     neverLosesAPress();
     sameAtEveryRate();
     lookingAround();

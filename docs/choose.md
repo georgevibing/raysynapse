@@ -1,10 +1,10 @@
 # Choose your features
 
-Medium and High already give you sun cascades, automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure and no bloom. All tiers keep temporal sampling. Medium and High also rebuild fine detail from earlier frames. Thin detail can still flash.
+Medium and High already give you sun cascades, [contact shadows](contact-shadows.md), automatic exposure, subtle bloom and temporal antialiasing while walking. The player requests HDR output on a capable display and otherwise uses SDR. Low uses one sun map, fixed exposure and no bloom. All tiers keep temporal sampling. Medium and High also rebuild fine detail from earlier frames. Thin detail can still flash.
 
 ## Change one setting
 
-In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` is High: `{2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
+In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev check --all --json` and choose High on the quality menu or press F8 on Windows. The last row of `levels` is High: `{2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true}`. The `.15f` is the local bloom setting. With the default pyramid the player uses `pyramidBloom = .06f` instead. Keep the closing brace of the surrounding array. For your own loop, `q` is `engine::gpu::Quality` before construction and `fx` is `engine::gpu::Effects` passed to draw. Stage the Pipeline and photometric programs first. Use one view with a stable ID for temporal effects.
 
 ### [Fog](fog.md)
 
@@ -80,7 +80,7 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 ### More samples and alternate profiles
 
-**Rebuilt detail is on at Medium and High.** The last two values of a row in `raster.hpp` choose it. Medium ends with `Scale::native, History::output` and High with `Scale::native, History::automatic`. To turn it off, write `Scale::off` in that row. To draw a smaller scene, write `Scale::percent67`. Low keeps the original image filter. The starter uses temporal antialiasing on every tier while you walk.
+**Rebuilt detail is on at Medium and High.** Two values near the end of a row in `raster.hpp` choose it, `Scale::native, History::output` at Medium and `Scale::native, History::automatic` at High. To turn it off, write `Scale::off` in that row. To draw a smaller scene, write `Scale::percent67`. Low keeps the original image filter. The starter uses temporal antialiasing on every tier while you walk.
 
 The [starter check](../examples/starter/README.md#check-the-combined-effects) shows how to combine a 67% scene with ambient occlusion, screen reflections and fog. In the captured state, `rendering.temporal` reports `supersampled` when the larger history fits or `shared` when only output-sized history fits.
 

@@ -124,12 +124,14 @@ struct ScenePolicy {
 namespace detail {
 // What the programs read beside a draw's emission. The size holds its light layers and a value below
 // zero keeps out reflections of the picture. No layer at all is a half, so that the sign survives. The bit
-// above the layers marks DrawStyle::cutaway.
-[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false) {
-    const float size = (layers ? float(layers) : .5f) + (cutaway ? float(lights::LAYERS + 1) : 0.f);
+// above the layers marks DrawStyle::cutaway and the next one a draw that changes its shape, such as a skinned body.
+[[nodiscard]] inline float packLayers(std::uint32_t layers, bool reflects, bool cutaway = false, bool bends = false) {
+    const float size = (layers ? float(layers) : .5f) + (cutaway ? float(lights::LAYERS + 1) : 0.f) +
+                       (bends ? 2 * float(lights::LAYERS + 1) : 0.f);
     return reflects ? size : -size;
 }
-[[nodiscard]] inline bool packedCutaway(float word) { return std::abs(word) >= float(lights::LAYERS + 1); }
+[[nodiscard]] inline bool packedCutaway(float word) { return std::uint32_t(std::abs(word)) & (lights::LAYERS + 1); }
+[[nodiscard]] inline bool packedBends(float word) { return std::uint32_t(std::abs(word)) & (2 * (lights::LAYERS + 1)); }
 
 inline void validate(const ViewInput& input) {
     if (!input.width || !input.height || !input.period || !(input.jitterScale > 0 && input.jitterScale <= 1) ||
@@ -496,7 +498,8 @@ class Renderer {
                 throw std::invalid_argument("DrawStyle::layers of " + m.name + " names a light layer above 16");
             if (style.outline > OUTLINES)
                 throw std::invalid_argument("DrawStyle::outline of " + m.name + " must be 0 to 7");
-            const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects, style.cutaway));
+            const auto emission = glm::vec4(style.emissive, detail::packLayers(style.layers, style.reflects, style.cutaway,
+                                                                                  id >= scene.deform.firstDraw));
             auto surface = m.surfaceFactors();
             surface.w *= style.cutoffScale;
             // Below zero no sample is cut. It tells the reflection passes that the surface blends.
