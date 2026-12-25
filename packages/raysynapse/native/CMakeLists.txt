@@ -1,4 +1,4 @@
-# The renderer as one WebAssembly module with typed bindings, for the npm package.
+# The renderer as one WebAssembly module with typed bindings, for the npm package, and sound as another.
 # Build it with `make npm`. See docs/typescript.md.
 cmake_minimum_required(VERSION 3.28)
 project(RaySynapsePackage LANGUAGES CXX)
@@ -15,6 +15,7 @@ set(CMAKE_CXX_FLAGS_RELEASE "-Os -DNDEBUG -flto")
 set(ENGINE_BUILD_DEVICE ON)
 set(ENGINE_BUILD_ASSETS ON)
 set(ENGINE_BUILD_ANIMATION ON)
+set(ENGINE_BUILD_SOUND ON)
 set(ENGINE_ASSETS_THIN_FEATURES OFF CACHE BOOL "" FORCE) # Nothing in the package asks for them.
 set(BUILD_TESTING OFF)
 add_subdirectory("${root}/engine" engine)
@@ -31,6 +32,18 @@ set_target_properties(raysynapse PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OF
 target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576
     -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
     -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=specialHTMLTargets,HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
+    --no-entry)
+
+# A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
+add_executable(raysynapse-sound sound.cpp)
+set_source_files_properties(sound.cpp PROPERTIES COMPILE_OPTIONS -Os)
+target_compile_features(raysynapse-sound PRIVATE cxx_std_23)
+target_compile_options(raysynapse-sound PRIVATE -Wall -Wextra)
+target_link_libraries(raysynapse-sound PRIVATE engine::sound embind)
+set_target_properties(raysynapse-sound PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
+target_link_options(raysynapse-sound PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sINITIAL_MEMORY=4MB
+    -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
+    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
     --no-entry)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library

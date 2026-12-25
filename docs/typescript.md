@@ -79,6 +79,29 @@ renderer.start((seconds) => {
 
 `cameras.film(shots)` plays shots with keys and `cameras.why` says who has the picture. [Game cameras](game-cameras.md), [film shots](film-shots.md) and [lenses](game-optics.md) work as they do in C++, under the same names.
 
+### Play sound
+
+Sound is a part of its own. It downloads when you make a mixer, and it works on a page without the renderer too.
+
+```ts
+import { createSounds, groups } from 'raysynapse/sound';
+
+const sounds = await createSounds();
+for (const name of ['jump', 'talk', 'calm']) await sounds.load(name, `/sounds/${name}.ogg`);
+sounds.duck(groups.music, groups.speech); // Music goes down while somebody speaks.
+sounds.music('calm');
+
+renderer.start((seconds) => {
+  if (hero.position.y === 0) sounds.play('jump', { at: hero.position }); // From a place in the world.
+  sounds.listen(renderer.camera, hero.position);
+  sounds.update(seconds);
+});
+```
+
+`load` takes the address or the bytes of a `.wav`, `.ogg` or `.mp3` file, because a page cannot list a folder. Everything else is as in C++, under the same names: [places](sound-space.md), [mixing](sound-mix.md), [limits](sound-voices.md), [echo and walls](sound-rooms.md), [music](music.md) and [variations](sound-feel.md). `groups::music` there is `groups.music` here.
+
+Browsers play nothing before the first click, tap or key press. The mixer waits for it by itself, and `sounds.state.status` is `'blocked'` until then. `sounds.why('jump')` says in one sentence why a sound is not heard.
+
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large and never throws in a browser. Show `support.title` and `support.steps`, which say what the player can do. There is no WebGL version.
@@ -92,9 +115,9 @@ Vite 8, webpack 5 and Next.js need no settings. In Vite 5 to 7 add one line for 
 export default { optimizeDeps: { exclude: ['raysynapse'] } };
 ```
 
-Importing the package on a server is safe. Call `createRenderer` in the browser only, for example in `useEffect`, and pass an `AbortSignal` that you abort on the way out. A page without a bundler can import `dist/index.js` from the package folder. To serve `raysynapse.wasm`, `shaders/` and `codecs/` from another address, name it in `assetBase`.
+Importing the package on a server is safe. Call `createRenderer` in the browser only, for example in `useEffect`, and pass an `AbortSignal` that you abort on the way out. A page without a bundler can import `dist/index.js` from the package folder. To serve the `.wasm` files, `shaders/` and `codecs/` from another address, name it in `assetBase`.
 
-With a content security policy allow `'wasm-unsafe-eval'` for scripts. Models with KTX2 pictures need `'unsafe-eval'` as well. With `assetBase`, allow its address for scripts too, because the decoders for USD, Draco and KTX2 are scripts.
+With a content security policy allow `'wasm-unsafe-eval'` for scripts, and `blob:` as well for sound. Models with KTX2 pictures need `'unsafe-eval'` as well. With `assetBase`, allow its address for scripts too, because the decoders for USD, Draco and KTX2 are scripts.
 
 ### Build the package yourself
 
@@ -109,7 +132,7 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.8-
 
 ## Cost
 
-A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. Sound is 0.2 MB, and nothing for a page that does not import it. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
 A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more, and one with five pictures of 4096 pixels about three. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
@@ -119,7 +142,7 @@ Every renderer has its own memory. Call `dispose()` when its page closes. Two on
 
 - **Browser only.** For a Windows game with Direct3D 12 use C++. A game in TypeScript does not become one.
 - **No surface shaders of your own.** They need the Slang compiler, so write them in the [C++ starter](shaders.md).
-- **No physics, sound or input.** Add the libraries you like, such as Rapier.
+- **No physics or input.** Add the libraries you like, such as Rapier.
 - **Lights and cameras in a model are left out.** `model.notes` says what a file lost.
 - **WebGPU only.** Without it `checkSupport` explains what to do and nothing draws.
 - **An alpha.** Names can change between versions. The [changelog](../CHANGELOG.md) says what to do.
@@ -141,3 +164,5 @@ Every error is a `RaySynapseError` with a `code` and a sentence that says what t
 | `internal` | A fault in the renderer | [Report it](https://github.com/georgevibing/raysynapse/issues) with the message |
 
 Errors outside your own calls, such as a lost device, go to `onError`. An effect that the device cannot draw is reported there once, and the rest goes on drawing.
+
+A sound that cannot play throws nothing, so the game goes on. `sounds.problems` and the console name it once.

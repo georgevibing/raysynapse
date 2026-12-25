@@ -118,7 +118,7 @@ export const structs = [
 ];
 
 // Enums whose C++ name says too little without its namespace.
-export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat' };
+export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat', Stop: 'LimitStop', Stage: 'SoundStage', Status: 'SoundStatus' };
 
 // Structs of the pipeline headers that are not options of the package, so that a new one is noticed.
 export const otherStructs = {
@@ -208,3 +208,59 @@ export const classes = [
     },
   },
 ];
+
+// The sound module, a WebAssembly module of its own. See src/sound.ts and native/sound.cpp.
+const sound = 'engine/sound/sound.hpp';
+const sounds = {
+  enumFiles: ['engine/sound/backend.hpp'],
+  constants: [{ name: 'groups', of: 'Group', file: sound }],
+  structs: [
+    { name: 'Voice', cpp: 'engine::sound::Voice', file: sound, state: true },
+    { name: 'Group', cpp: 'engine::sound::Group', file: sound },
+    { name: 'Cone', cpp: 'engine::sound::Cone', file: sound },
+    {
+      name: 'Space', cpp: 'engine::sound::Space', file: sound,
+      choices: { curve: { name: 'Falloff', of: 'engine::sound::curves', values: ['natural', 'linear', 'flat'], comment: 'How the volume falls with the distance: half as loud at twice the distance, in a straight line, or not at all up to `reach`.' } },
+    },
+    { name: 'Room', cpp: 'engine::sound::Room', file: sound },
+    { name: 'Zone', cpp: 'engine::sound::Zone', file: sound, listed: true },
+    { name: 'Barrier', cpp: 'engine::sound::Barrier', file: sound },
+    { name: 'Muffle', cpp: 'engine::sound::Muffle', file: sound },
+    { name: 'Duck', cpp: 'engine::sound::Duck', file: sound },
+    { name: 'Part', cpp: 'engine::sound::Part', file: sound, listed: true },
+    { name: 'Limit', cpp: 'engine::sound::Limit', file: sound },
+    { name: 'Play', cpp: 'engine::sound::Play', file: sound },
+    { name: 'Vary', cpp: 'engine::sound::Vary', file: sound },
+    { name: 'Curve', cpp: 'engine::sound::Curve', file: sound },
+    { name: 'Loop', cpp: 'engine::sound::Loop', file: sound, listed: true },
+    { name: 'Layer', cpp: 'engine::sound::Layer', file: sound },
+    { name: 'Music', cpp: 'engine::sound::Music', file: sound },
+    { name: 'Change', cpp: 'engine::sound::Change', file: sound },
+    { name: 'Listener', cpp: 'engine::sound::Listener', file: sound },
+    { name: 'Config', cpp: 'engine::sound::Config', file: sound, skip: { output: 'a mixer without speakers is for C++ tests' } },
+    { name: 'Info', cpp: 'engine::sound::Info', file: sound, state: true },
+    { name: 'State', cpp: 'engine::sound::State', file: sound, state: true },
+    { name: 'Heard', cpp: 'engine::sound::Heard', file: sound, state: true },
+    { name: 'Problem', cpp: 'engine::sound::Problem', file: sound, state: true },
+  ],
+  otherStructs: { [sound]: { Sound: 'TypeScript plays by name' } },
+  classes: [
+    {
+      cpp: 'engine::sound::Mixer', file: sound,
+      methods: {
+        Mixer: { to: 'createSounds', overloads: 2 }, load: { to: 'Sounds.load', overloads: 2 }, unload: 'Sounds.unload', reload: skipped('a page has no folder. Load the name again'),
+        info: 'Sounds.info', ready: 'Sounds.ready', play: { to: 'Sounds.play', overloads: 2 }, vary: 'Sounds.vary', drive: { to: 'Sounds.drive', overloads: 2 },
+        stop: { to: 'Sounds.stop', overloads: 2 }, pause: { to: 'Sounds.pause', overloads: 2 }, resume: { to: 'Sounds.resume', overloads: 2 },
+        volume: { to: 'Sounds.volume', overloads: 3 }, pitch: 'Sounds.pitch', treble: { to: 'Sounds.treble', overloads: 2 },
+        music: { to: 'Sounds.music', overloads: 2 }, stopMusic: 'Sounds.stopMusic', layer: 'Sounds.layer', beat: 'Sounds.beat', move: { to: 'Sounds.move', overloads: 2 }, playing: 'Sounds.playing',
+        group: 'Sounds.group', duck: 'Sounds.duck', save: { to: 'Sounds.save', overloads: 2 }, blend: 'Sounds.blend', level: 'Sounds.level', measure: 'Sounds.measure',
+        limit: { to: 'Sounds.limit', overloads: 3 }, priority: 'Sounds.priority', listen: { to: 'Sounds.listen', overloads: 2 }, headphones: 'Sounds.headphones',
+        rooms: { to: 'Sounds.rooms', overloads: 2 }, walls: 'Sounds.walls', restart: 'Sounds.restart', update: 'Sounds.update',
+        state: 'Sounds.state', problems: 'Sounds.problems', voices: 'Sounds.voices', why: 'Sounds.why', json: 'Sounds.json',
+      },
+    },
+  ],
+};
+
+// The WebAssembly modules of the package, each with its own table of options.
+export const modules = { options: { structs, classes, otherStructs, enumFiles: ['engine/render/texture-format.hpp'] }, sound: sounds };

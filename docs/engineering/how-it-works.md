@@ -1609,6 +1609,8 @@ Guide: [Play sounds](../sound.md).
 
 **Files.** Our own reader takes WAV. [stb_vorbis](https://github.com/nothings/stb) and [dr_mp3](https://github.com/mackron/dr_libs) read the other two formats and are included unchanged, so a file sounds the same everywhere. Every file becomes 16-bit samples at 48 kHz. Loops are converted as a circle, so the end meets the start at any source rate. Loudness is measured by ITU-R BS.1770-5.
 
+**TypeScript.** `raysynapse/sound` is the same `Mixer` in a WebAssembly module of its own, which all mixers of a page share. The generator that reads the renderer's options reads `sound.hpp` too and proves where each field lies. A call writes its options into one struct that waits in the module, and what it leaves out is set by C++, so no default is written twice.
+
 ## Mixing
 
 Guide: [Mix music, speech and effects](../sound-mix.md).

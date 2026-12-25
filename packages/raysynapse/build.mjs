@@ -32,7 +32,7 @@ const run = (command, args, options = {}) => {
 
 export const compile = (dist) => run(process.execPath, [join(root, 'node_modules/typescript/lib/tsc.js'), '-p', here, '--outDir', dist]);
 
-/** The type files that index.d.ts leads to. */
+/** The type files that index.d.ts and sound.d.ts lead to. */
 export function publicTypes(dist) {
   const reached = [], reach = (file) => {
     if (reached.includes(file)) return;
@@ -44,12 +44,13 @@ export function publicTypes(dist) {
     for (const [, other] of text.matchAll(/(?:from|import\()\s*['"]\.\/([\w.-]+)\.js['"]/g)) reach(other + '.d.ts');
   };
   reach('index.d.ts');
+  reach('sound.d.ts'); // raysynapse/sound
   return reached;
 }
 
-/** Every public type in one text, for api.d.ts. The options are in src/options.gen.ts already. */
-export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
-  ...publicTypes(dist).filter((file) => file !== 'options.gen.d.ts').sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
+/** Every public type in one text, for api.d.ts. The options are in the generated files already. */
+export const api = (dist) => ['// Every public type of the package except the options, which are in src/options.gen.ts and src/sound.gen.ts.\n// Update it with: node packages/raysynapse/build.mjs --api\n',
+  ...publicTypes(dist).filter((file) => !file.endsWith('.gen.d.ts')).sort().map((file) => `// ${file}\n` + readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n'))].join('\n');
 
 /** The licence of everything in the package: the WebAssembly module, and the npm packages that the importer bundle holds. */
 function writeLicences(folder, native, { outputs }) {
@@ -58,6 +59,7 @@ function writeLicences(folder, native, { outputs }) {
   files.set('basis-universal-license.txt', apache);
   const readers = join(root, 'packages/readers/licenses');
   for (const file of readdirSync(readers)) files.set(file, readFileSync(join(readers, file)));
+  files.set('sound-readers-license.txt', readFileSync(join(root, 'engine/sound/third-party/LICENSE.txt')));
   const used = Object.values(outputs).flatMap((output) => Object.entries(output.inputs)).filter(([, { bytesInOutput }]) => bytesInOutput).map(([file]) => file);
   for (const file of new Set(used)) {
     const [, at, name] = file.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//) ?? [];
@@ -78,6 +80,7 @@ export function apiPage(dist) {
   const parts = [
     ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Camera', 'camera.d.ts'], ['Follow, blend, cut and film', 'cameras.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'],
     ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
+    ['Sound, from raysynapse/sound', 'sound.d.ts'], ['Sound options and state', 'sound.gen.d.ts'],
   ];
   const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));
   if (missing.length) throw Error(`Give ${missing} a title in apiPage, packages/raysynapse/build.mjs`);
@@ -86,9 +89,11 @@ export function apiPage(dist) {
     ...parts.map(([title, file]) => `## ${title}\n\n\`\`\`ts\n${text(file)}\n\`\`\``)].join('\n\n') + '\n';
 }
 
+const modules = ['raysynapse.js', 'raysynapse.wasm', 'raysynapse-sound.js', 'raysynapse-sound.wasm'];
+
 export async function assemble({ native = join(root, 'out/npm/native'), out = join(root, 'out/npm'), pack = true } = {}) {
   const built = join(native, 'package'), folder = join(out, 'package'), dist = join(folder, 'dist');
-  for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders/base.json'])
+  for (const file of [...modules, 'shaders/base.json'])
     if (!existsSync(join(built, file))) throw Error(`${join(built, file)} is missing. Run make npm, which compiles it first`);
   for (const [file, text] of Object.entries(generate()))
     if (readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n') !== text) throw Error(`${file} is old. Run node packages/raysynapse/generate.mjs, review the change and compile again`);
@@ -101,7 +106,7 @@ export async function assemble({ native = join(root, 'out/npm/native'), out = jo
   cpSync(join(root, 'examples/starter/template/host/web/support.js'), join(dist, 'device-support.js'));
   if (!readFileSync(join(built, 'raysynapse.wasm')).includes('N6engine5stage4FullE\0'))
     throw Error('engine::stage::Full has a new name. Change it in src/native.ts too, or a full scene no longer reports the code "budget"');
-  for (const file of ['raysynapse.js', 'raysynapse.wasm', 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
+  for (const file of [...modules, 'shaders']) cpSync(join(built, file), join(dist, file), { recursive: true });
   for (const file of ['README.md', 'NOTICES.md']) cpSync(join(here, file), join(folder, file));
   cpSync(join(root, 'LICENSE'), join(folder, 'LICENSE'));
   writeLicences(join(folder, 'licenses'), native, bundled);

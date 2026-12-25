@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Sound in the TypeScript package
+
+25 December 2026 · `raysynapse/sound` · MacBook Air M5, Chromium and Playwright WebKit without speakers
+
+**Outcome.** A page loads sounds by address and plays them with the calls of the C++ mixer: places, groups, ducking, saved mixes, limits, rooms, walls, music, variations and driven loops. The options come from `sound.hpp`, and a test compares the names and the values that a call may leave out. The renderer is not needed for it.
+
+**Check.** [One test](../packages/raysynapse/sound.page.test.mjs) plays the finished package in both browsers, under a policy that allows only its own files, WebAssembly and `blob:`. It measures levels left and right, behind a wall and along a curve, and it makes nine ordinary mistakes. CI runs it in Chromium for every commit. The TypeScript example played with real keys: silent before the first click, the motor only while the robot walks, and a copy where it appears.
+
+**Download.** 186 kB with Brotli: 159 kB for the module, which holds the mixer for the audio thread and the headphone table, and 27 kB of script. A page that does not import it downloads nothing more. The package is 2.07 MB packed.
+
+**Calls.** Microseconds in Chromium and in WebKit, the slower of the two: `play` with a place 16, `volume` 5, `move` 0.6, `listen` 1 and `state` 7. A frame that moves 512 sounds and calls `update` takes 0.12 ms.
+
+**Found on the way.** Emscripten's `--closure 1` renamed fields of the messages to the audio thread, so a browser game built with it had no sound. The names are fixed now. The file reader of the mixer brought 40 kB of text and locale code, compressed, and is replaced.
+
+**Left to check.** Safari itself, phones and a person who listens.
+
 ## Game cameras in the TypeScript package
 
 25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run

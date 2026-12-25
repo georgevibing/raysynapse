@@ -1,10 +1,10 @@
 // Option structs of the engine as objects. A property reads and writes the field where C++ keeps
-// it, so defaults, types and names always come from the headers. See options.gen.ts.
+// it, so defaults, types and names always come from the headers. See options.gen.ts and sound.gen.ts.
 import { fail } from './errors.js';
 import { components } from './math.js';
-import type { Native } from './native.js';
-import { enums, structs, type FieldRow, type Structs } from './options.gen.js';
+import type { FieldRow, Structs } from './options.gen.js';
 import type { Box, Input } from './types.js';
+import type { Memory } from './wasm.js';
 
 /** The place of a counter that a list without one has: all of its entries are always there. */
 const FULL = 0xffffffff;
@@ -14,26 +14,38 @@ export interface Field { readonly name: string; readonly kind: string; readonly 
 /** @internal */
 export interface Struct { readonly name: string; readonly index: number; readonly size: number; readonly fields: ReadonlyMap<string, Field> }
 /** @internal */
-export type Layout = ReadonlyMap<string, Struct>;
+export type Enums = Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;
+/** @internal */
+export interface Layout extends ReadonlyMap<string, Struct> { readonly enums: Enums }
+/** @internal What a view needs of its module. */
+export interface Source {
+  readonly memory: Memory;
+  readonly layout: Layout;
+  readString(at: number): string;
+  writeString(at: number, value: string): void;
+  defaultsOf(index: number): number;
+  /** For a table with lists of any length. `resize` fills a list with defaults and returns its first entry. */
+  readonly lists?: { readView(at: number): string; clear(index: number, at: number): void; resize(index: number, at: number, count: number): number };
+}
 
-interface View { readonly native: Native; readonly struct: Struct; readonly address: () => number; readonly changed: () => void; readonly path: string; readonly children: Map<string, object> }
+interface View { readonly native: Source; readonly struct: Struct; readonly address: () => number; readonly changed: () => void; readonly path: string; readonly children: Map<string, object> }
 const views = new WeakMap<object, View>();
 
-/** @internal Pair the names in options.gen.ts with where the compiler put the fields. */
-export function readLayout(words: Uint32Array): Layout {
+/** @internal Pair the names of a table with where the compiler put the fields. */
+export function readLayout(words: Uint32Array, table: readonly (readonly [name: string, fields: readonly FieldRow[]])[], enums: Enums): Layout {
   let i = 0;
   const next = (): number => words[i++] ?? fail('internal', 'The WebAssembly module and the script are from different versions of raysynapse. Install the package again and clear the bundler cache');
   const layout = new Map<string, Struct>();
-  structs.forEach(([name, rows], index) => {
+  table.forEach(([name, rows], index) => {
     const size = next(), fields = new Map<string, Field>();
-    for (const [field, kind, of = '', fixed = false] of rows as readonly FieldRow[]) {
+    for (const [field, kind, of = '', fixed = false] of rows) {
       const at = next(), count = kind === 'list' ? next() : 0, max = kind === 'list' ? next() : 0;
       fields.set(field, { name: field, kind, of, fixed, at, count, max });
     }
     layout.set(name, { name, index, size, fields });
   });
   if (i !== words.length) fail('internal', 'The WebAssembly module and the script are from different versions of raysynapse. Install the package again and clear the bundler cache');
-  return layout;
+  return Object.assign(layout, { enums });
 }
 
 const sizes: Record<string, number> = { vec2: 2, vec3: 3, vec4: 4 };
@@ -49,10 +61,11 @@ function read(view: View, field: Field): unknown {
     case 'f64': return memory.HEAPF64[at >> 3];
     case 'vec2': case 'vec3': case 'vec4': return Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + sizes[field.kind]!), round));
     case 'point': return memory.HEAPU8[at + 12] ? Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + 3), round)) : null;
-    case 'string': return native.call('readString', at);
+    case 'string': return native.readString(at);
+    case 'view': return native.lists!.readView(at);
     case 'enum': {
       const value = memory.HEAPU32[at >> 2];
-      return enums[field.of]!.find((entry) => entry[1] === value)?.[0] ?? fail('internal', `${view.path}.${field.name} holds the unknown value ${value}`);
+      return native.layout.enums[field.of]!.find((entry) => entry[1] === value)?.[0] ?? fail('internal', `${view.path}.${field.name} holds the unknown value ${value}`);
     }
     case 'struct': return child(view, field.name, field.of, field.at);
     default: {
@@ -103,14 +116,14 @@ function write(view: View, field: Field, value: unknown): void {
       break;
     case 'string':
       if (typeof value !== 'string') fail('option', `${name} takes text, not ${show(value)}`);
-      native.call('writeString', at, value as string);
+      native.writeString(at, value as string);
       break;
     case 'enum': {
-      const entry = enums[field.of]!.find((e) => e[0] === value);
-      memory.HEAPU32[at >> 2] = entry ? entry[1] : fail('option', `${name} takes ${enums[field.of]!.map((e) => `'${e[0]}'`).join(', ')}, not ${show(value)}`);
+      memory.HEAPU32[at >> 2] = numberOf(native, field.of, value, name);
       break;
     }
     case 'struct': replace(child(view, field.name, field.of, field.at), value); break;
+    case 'vector': fill(native, field.of, at, value, name); break;
     default: {
       if (!Array.isArray(value)) fail('option', `${name} takes a list`);
       const items = value as unknown[], size = native.layout.get(field.of)!.size;
@@ -123,18 +136,41 @@ function write(view: View, field: Field, value: unknown): void {
   view.changed();
 }
 
+/** @internal The number of an enum value. */
+export function numberOf(native: Source, of: string, value: unknown, name: string): number {
+  const all = native.layout.enums[of]!, entry = all.find((e) => e[0] === value);
+  return entry ? entry[1] : fail('option', `${name} takes ${all.map((e) => `'${e[0]}'`).join(', ')}, not ${show(value)}`);
+}
+
+/** @internal Make the std::vector at `at` as long as `value` and write its entries. */
+export function fill(native: Source, of: string, at: number, value: unknown, name: string): void {
+  if (!Array.isArray(value)) fail('option', `${name} takes a list, not ${show(value)}`);
+  const items = value as unknown[], struct = native.layout.get(of);
+  const first = native.lists!.resize(struct?.index ?? (of === 'string' ? -1 : -2), at, items.length);
+  items.forEach((item, i) => {
+    const path = `${name}[${i}]`;
+    if (struct) replace(viewOf(native, of, () => first + i * struct.size, path), item);
+    else if (of === 'vec2') native.memory.HEAPF32.set(components(item, 2, path), (first >> 2) + i * 2);
+    else native.writeString(first + i * 12, typeof item === 'string' ? item : fail('option', `${path} takes text, not ${show(item)}`)); // sound.cpp proves that a string has 12 bytes.
+  });
+}
+
 const show = (value: unknown): string => (typeof value === 'string' ? `'${value}'` : Array.isArray(value) ? 'a list' : value === null || typeof value !== 'object' ? String(value) : 'an object');
 
 const child = (view: View, key: string, of: string, offset: number): object => {
   let made = view.children.get(key);
-  if (!made) view.children.set(key, (made = makeView(view.native, of as keyof Structs, () => view.address() + offset, `${view.path}.${key}`, view.changed)));
+  if (!made) view.children.set(key, (made = viewOf(view.native, of, () => view.address() + offset, `${view.path}.${key}`, view.changed)));
   return made;
 };
 
 const descriptors = new WeakMap<Struct, PropertyDescriptorMap>();
 
 /** @internal An object whose properties are the fields of the struct at `address`. */
-export function makeView<K extends keyof Structs>(native: Native, name: K, address: () => number, path: string, changed: () => void = () => {}, extra: PropertyDescriptorMap = {}): Structs[K] {
+export const makeView = <K extends keyof Structs>(native: Source, name: K, address: () => number, path: string, changed?: () => void, extra?: PropertyDescriptorMap): Structs[K] =>
+  viewOf(native, name, address, path, changed, extra) as Structs[K];
+
+/** @internal The same for a struct of any table. */
+export function viewOf(native: Source, name: string, address: () => number, path: string, changed: () => void = () => {}, extra: PropertyDescriptorMap = {}): object {
   const struct = native.layout.get(name) ?? fail('internal', `No struct is called ${name}`);
   let properties = descriptors.get(struct);
   if (!properties) {
@@ -149,7 +185,7 @@ export function makeView<K extends keyof Structs>(native: Native, name: K, addre
   }
   const object = Object.defineProperties(Object.defineProperties({}, properties), extra);
   views.set(object, { native, struct, address, changed, path, children: new Map() });
-  return Object.preventExtensions(object) as Structs[K];
+  return Object.preventExtensions(object) as object;
 }
 
 /** @internal A hint for a name with a typing error, or nothing. */
@@ -188,9 +224,9 @@ export function replace(target: object, input: unknown): void {
 
 /** Put every field of an options struct back to the default of the engine, for example `reset(renderer.effects.fog)`. */
 export function reset(target: object): void {
-  const view = views.get(target)!;
-  const base = view.native.call('defaultsOf', view.struct.index) as number;
-  const source = makeView(view.native, view.struct.name as keyof Structs, () => base, view.path);
+  const view = views.get(target)!, { native, struct } = view;
+  if (native.lists) return native.lists.clear(struct.index, view.address());
+  const base = native.defaultsOf(struct.index), source = viewOf(native, struct.name, () => base, view.path);
   for (const field of view.struct.fields.values()) {
     if (field.fixed) continue;
     if (field.kind === 'struct') reset(child(view, field.name, field.of, field.at));
@@ -200,14 +236,17 @@ export function reset(target: object): void {
 }
 
 /** @internal A plain copy of a struct, for results that must not change later. */
-export function snapshot<K extends keyof Structs>(native: Native, name: K, address: number): Structs[K] {
-  const view = views.get(makeView(native, name, () => address, name))!, out: Record<string, unknown> = {};
-  for (const field of view.struct.fields.values()) out[field.name] = field.kind === 'struct' ? snapshot(native, field.of as keyof Structs, address + field.at) : read(view, field);
-  return Object.freeze(out) as unknown as Structs[K];
+export const snapshot = <K extends keyof Structs>(native: Source, name: K, address: number): Structs[K] => copyOf(native, name, address) as Structs[K];
+
+/** @internal The same for a struct of any table. */
+export function copyOf(native: Source, name: string, address: number): object {
+  const view = views.get(viewOf(native, name, () => address, name))!, out: Record<string, unknown> = {};
+  for (const field of view.struct.fields.values()) out[field.name] = field.kind === 'struct' ? copyOf(native, field.of, address + field.at) : read(view, field);
+  return Object.freeze(out);
 }
 
 /** @internal */
-export function readBox(native: Native, address: number): Box | null {
+export function readBox(native: Source, address: number): Box | null {
   if (!address) return null;
   const n = Array.from(native.memory.HEAPF32.subarray(address >> 2, (address >> 2) + 6), round) as number[];
   return Object.freeze({ min: Object.freeze([n[0]!, n[1]!, n[2]!] as const), max: Object.freeze([n[3]!, n[4]!, n[5]!] as const) });

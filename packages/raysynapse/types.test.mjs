@@ -17,7 +17,7 @@ const check = (files, options = {}) => {
   writeFileSync(config, JSON.stringify({
     compilerOptions: {
       target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', lib: ['ES2022', 'DOM', 'DOM.Iterable'], types: [], strict: true, noEmit: true,
-      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')] }, ...options,
+      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, skipLibCheck: false, paths: { raysynapse: [join(dist, 'index.d.ts')], 'raysynapse/sound': [join(dist, 'sound.d.ts')] }, ...options,
     },
     files,
   }));
@@ -49,6 +49,7 @@ test('the code of the guide and the package page compiles', () => {
 test('mistakes are errors in the editor', () => {
   const file = join(folder, 'mistakes.ts');
   writeFileSync(file, `import { createRenderer, type Renderer } from 'raysynapse';
+import { createSounds, groups, type Sounds } from 'raysynapse/sound';
 export async function right(canvas: HTMLCanvasElement): Promise<Renderer> {
   const renderer = await createRenderer({ canvas, quality: 'high', effects: { fog: { extinction: 0.01 } } });
   renderer.effects.finish.bloomFilter = 'pyramid';
@@ -58,7 +59,22 @@ export async function right(canvas: HTMLCanvasElement): Promise<Renderer> {
   renderer.spawn(box, { scale: 2 }).position.x += 1;
   return renderer;
 }
-export async function wrong(renderer: Renderer, canvas: HTMLCanvasElement): Promise<void> {
+export async function heard(renderer: Renderer): Promise<Sounds> {
+  const sounds = await createSounds({ voices: 64 }), voice = sounds.play('hum', { at: { x: 1, y: 2, z: 3 }, space: { reach: 20, curve: 'linear' }, group: groups.music });
+  sounds.stop(voice, 0.5);
+  sounds.stop(groups.all);
+  sounds.listen(renderer.camera);
+  return sounds;
+}
+export async function wrong(renderer: Renderer, canvas: HTMLCanvasElement, sounds: Sounds): Promise<void> {
+  // @ts-expect-error
+  sounds.play('hum', { volum: 1 });
+  // @ts-expect-error
+  sounds.play('hum', { space: { curve: 'steep' } });
+  // @ts-expect-error
+  sounds.play('hum', { group: 'music' });
+  // @ts-expect-error
+  sounds.state.playing = 1;
   // @ts-expect-error
   await createRenderer({ canvas, quality: 'ultra' });
   // @ts-expect-error

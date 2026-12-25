@@ -31,7 +31,8 @@ renderer.start((seconds) => {
 - **WebGPU only.** `checkSupport` tells a player without it what to do. There is no WebGL version.
 - **Bundlers.** Vite 8, webpack 5 and Next.js need no settings. In Vite 5 to 7 add `optimizeDeps: { exclude: ['raysynapse'] }`.
 - **Size.** A first visit downloads about 0.5 MB, compressed. The first model brings the importer, 0.1 MB more.
-- **You bring the rest.** Physics, sound, input and rules are yours.
+- **Sound is optional.** `createSounds` from `raysynapse/sound` plays effects, music and speech with places, echo and mixing. It adds 0.2 MB when you use it.
+- **You bring the rest.** Physics, input and rules are yours.
 - **An alpha.** Names can change between versions, and the changelog says what to do.
 
 ## Licence
