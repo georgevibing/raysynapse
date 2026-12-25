@@ -76,6 +76,8 @@ struct Dense { // The same while it is made: every block of 4 cells, x + 16 y + 
 };
 struct Skin { // How a volume is measured.
     float cell = .25f, radius = .5f;
+    // The radius in cells. A wall that is exactly a radius away does not touch, but one is never missed.
+    [[nodiscard]] float reach() const { return std::max(radius / cell - 1e-3f, 1e-3f); }
     bool operator==(const Skin&) const = default;
 };
 
@@ -127,6 +129,7 @@ struct Trace { // Where a straight line ends.
 };
 struct Dig { // Cubes that appear together. See World::start.
     std::uint64_t due = 0;
+    bool opens = false; // There may be a better way when they are there.
     struct Job {
         glm::ivec3 key{0};
         std::unique_ptr<Digger> digger;
@@ -182,10 +185,12 @@ struct Air final : Follower {
     glm::ivec3 first{0}, count{0}; // Cubes of the grid, in the world.
     glm::dvec3 origin{0};
     std::vector<std::uint32_t> grid; // The number of a cube, or `nobody`. x + y + z.
+    std::vector<std::uint32_t> fences; // For each place a sum of what the rooms are there, and as far around it as a body reaches.
     std::vector<Cube> cubes;
     std::vector<std::uint32_t> freeCubes;
     std::vector<std::uint32_t> islands; // Of all pieces of all cubes.
     std::uint64_t changes = 0, opened = 0, step = 0;
+    bool opens = false; // Something has gone, or has come, that is not in `digs` yet.
 
     struct Source {
         std::vector<std::pair<std::uint32_t, std::uint32_t>> triangles; // A ground and its triangle.
@@ -214,10 +219,12 @@ struct Air final : Follower {
         std::uint32_t number = 0;
         glm::vec3 from{0}, to{0};
         float within = 2;
+        enum Quick : std::uint8_t { no, soon, now } quick = no; // Whether a first stretch is welcome: soon, or now since somebody stands there. The question goes on from its end.
     };
     std::deque<Asked> asked;
     std::vector<std::unique_ptr<Flight>> running; // Those that did not get done in one step, the oldest first.
     std::unordered_map<std::uint32_t, Route> answers;
+    std::unordered_map<std::uint32_t, std::vector<glm::vec3>> stretches;
     std::uint32_t tickets = 0;
     unsigned searched = 0;
     double eager = 1.1; // How much more the rest of a way counts than what is behind. It looks at fewer places and may miss the shortest way by that.
@@ -254,9 +261,10 @@ struct Air final : Follower {
         const auto at = grid[placeOf(k)];
         return at == nobody ? nullptr : &cubes[at];
     }
-    [[nodiscard]] Seen see(glm::ivec3 v) const {
+    // `bare` is always the level alone, without anything that a game has put there.
+    [[nodiscard]] Seen see(glm::ivec3 v, bool bare = false) const {
         const auto* cube = cubeAt(v);
-        return cube ? seeIn(*cube->cells, v) : Seen{v & -cubeSide, cubeSide, 0};
+        return cube ? seeIn(bare ? *cube->base : *cube->cells, v) : Seen{v & -cubeSide, cubeSide, 0};
     }
     [[nodiscard]] static Seen seeIn(const Cells& c, glm::ivec3 v) {
         auto code = c.top[std::size_t(within4(v >> 4))];
@@ -274,24 +282,31 @@ struct Air final : Follower {
     }
     struct Look { // The same for many cells that are near to each other.
         const Air& air;
+        bool bare = false;
         glm::ivec3 key{-1};
         const Cells* cells = nullptr;
         [[nodiscard]] Seen see(glm::ivec3 v) {
             if (const auto k = v >> 6; k != key) {
                 const auto* cube = air.cubeAt(v);
-                key = k, cells = cube ? cube->cells.get() : nullptr;
+                key = k, cells = !cube ? nullptr : bare ? cube->base.get() : cube->cells.get();
             }
             return cells ? seeIn(*cells, v) : Seen{v & -cubeSide, cubeSide, 0};
         }
     };
-    [[nodiscard]] bool free(glm::ivec3 v) const { return see(v).free >> within4(v) & 1; }
+    [[nodiscard]] bool gone(glm::ivec3 v) const { // A part of the world that is not loaded.
+        const auto k = v >> 6;
+        return k.x >= 0 && k.y >= 0 && k.z >= 0 && k.x < count.x && k.y < count.y && k.z < count.z && grid[placeOf(k)] == nobody;
+    }
+    [[nodiscard]] bool free(glm::ivec3 v, bool bare = false) const { return see(v, bare).free >> within4(v) & 1; }
     [[nodiscard]] std::uint32_t islandAt(glm::ivec3 v) const; // 0 if it is not free.
-    [[nodiscard]] Trace trace(glm::dvec3 a, glm::dvec3 b) const;
+    [[nodiscard]] Trace trace(glm::dvec3 a, glm::dvec3 b, bool bare = false) const;
     [[nodiscard]] bool clear(glm::vec3 a, glm::vec3 b) const { return !trace(local(a), local(b)).wall; }
 
     // ---- fly.cpp ----
-    [[nodiscard]] std::optional<glm::vec3> nearest(glm::vec3 point, float within, std::uint32_t island = 0) const; // On this island, or on any.
-    [[nodiscard]] glm::vec3 slide(glm::vec3 from, glm::vec3 to) const;
+    [[nodiscard]] std::optional<glm::vec3> nearest(glm::vec3 point, float within, std::uint32_t island = 0, bool inSight = false) const; // On this island, or on any. `inSight`: no wall of the level is between them.
+    [[nodiscard]] std::pair<glm::vec3, bool> wayOut(glm::vec3 at) const; // Of what stands there, and whether no wall of the level is in between.
+    [[nodiscard]] bool apart(glm::vec3 to, glm::vec3 nearest_) const { return nearest_ != to && free(cellOf(local(to))); } // It is a free place itself, but on another island than the nearest one.
+    [[nodiscard]] glm::vec3 slide(glm::vec3 from, glm::vec3 to, bool bare = false) const;
     void begin(Flight& flight) const;
     [[nodiscard]] bool missing(glm::vec3 to, std::uint32_t island) const; // The way may go on where nothing is loaded.
     [[nodiscard]] bool search(Flight& flight, unsigned most) const; // True when the route is there.
@@ -300,7 +315,9 @@ struct Air final : Follower {
     void pull(std::vector<glm::vec3>& corners) const;   // As short as it gets without going around anything on another side.
     void done(Flight& flight) const;
     [[nodiscard]] Route path(glm::vec3 from, glm::vec3 to, float within) const;
-    std::uint32_t ask(glm::vec3 from, glm::vec3 to, float within);
+    std::uint32_t ask(glm::vec3 from, glm::vec3 to, float within, Asked::Quick quick = Asked::no);
+    [[nodiscard]] Asked* waits(std::uint32_t number); // None if it is under way or answered.
+    void hurry(Asked& one);
     void forget(std::uint32_t number);
     void serve();
 };

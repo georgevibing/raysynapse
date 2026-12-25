@@ -11,7 +11,7 @@
 namespace engine::navigation {
 namespace detail {
 namespace {
-constexpr float slack = 1e-3f; // In cells. A wall that is exactly a radius away does not touch.
+constexpr float slack = 1e-3f; // In cells. See Skin::reach().
 [[noreturn]] void refuse(const std::string& why) { throw std::invalid_argument("Navigation: " + why); }
 bool finite(glm::vec3 p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) && std::abs(p.x) < 1e6f && std::abs(p.y) < 1e6f && std::abs(p.z) < 1e6f; }
 float dot3(glm::vec3 a, glm::vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -309,7 +309,7 @@ void Digger::dig(const Triangle& t) {
     for (std::size_t i = 0; i < 3; ++i)
         p[i] = glm::vec3((glm::dvec3(t.points[i]) - origin) / double(skin.cell));
     const auto low = glm::min(p[0], glm::min(p[1], p[2])), high = glm::max(p[0], glm::max(p[1], p[2])), size = high - low;
-    const float radius = skin.radius / skin.cell - slack;
+    const float radius = skin.reach();
     if (std::max({size.x, size.y, size.z}) < .5f) { // Hundreds of such in one cell count as one box.
         const auto v = glm::ivec3(glm::floor(low)) + 256;
         if (v.x < 0 || v.y < 0 || v.z < 0 || v.x > 1023 || v.y > 1023 || v.z > 1023)
@@ -333,7 +333,7 @@ void Digger::dig(const Triangle& t) {
     });
 }
 void Digger::crumble(glm::vec3 low, glm::vec3 high) {
-    const float radius = skin.radius / skin.cell - slack;
+    const float radius = skin.reach();
     carve(*dense, work, low - radius, high + radius, [&](glm::vec3 middle, float half) {
         const auto off = glm::max(glm::max(low - middle, middle - high) - half, glm::vec3(0));
         return dot3(off, off) < radius * radius;
@@ -341,31 +341,43 @@ void Digger::crumble(glm::vec3 low, glm::vec3 high) {
 }
 // Takes out what is not in the rooms.
 void Digger::fence() {
-    const double cell = double(skin.cell), more = double(skin.radius) - double(slack) * cell;
-    const auto fits = [&](glm::ivec3 at_, int size) { return covered(origin + glm::dvec3(at_) * cell - more, origin + glm::dvec3(at_ + size) * cell + more, *rooms); };
-    if (fits({0, 0, 0}, cubeSide))
-        return;
+    const double cell = double(skin.cell), more = double(skin.reach()) * cell;
+    const auto lowOf = [&](glm::ivec3 at_) { return origin + glm::dvec3(at_) * cell - more; };
+    const auto highOf = [&](glm::ivec3 at_, int size) { return origin + glm::dvec3(at_ + size) * cell + more; };
+    // Only the rooms that touch a part, since there can be thousands of them.
+    const auto touched = [&](std::span<const Room> by, glm::ivec3 at_, int size, std::vector<Room>& out) {
+        const auto low = lowOf(at_), high = highOf(at_, size);
+        out.clear();
+        for (const auto& room : by)
+            if (double(room.low.x) < high.x && double(room.low.y) < high.y && double(room.low.z) < high.z && double(room.high.x) > low.x && double(room.high.y) > low.y && double(room.high.z) > low.z)
+                out.push_back(room);
+    };
+    std::vector<Room> here_, there, close; // Of the cube, of a block of 16 cells and of one of 4.
+    touched(*rooms, {0, 0, 0}, cubeSide, here_);
+    const auto fits = [&](std::span<const Room> by, glm::ivec3 at_, int size) { return covered(lowOf(at_), highOf(at_, size), by); };
     for (int t = 0; t < 64; ++t) {
         const auto corner = glm::ivec3(t & 3, t >> 2 & 3, t >> 4) * 16;
-        if (fits(corner, 16))
+        touched(here_, corner, 16, there);
+        if (fits(there, corner, 16))
             continue;
         for (int n = 0; n < 64; ++n) {
             const auto here = corner + glm::ivec3(n & 3, n >> 2 & 3, n >> 4) * 4;
-            if (fits(here, 4))
+            touched(there, here, 4, close);
+            if (fits(close, here, 4))
                 continue;
             auto& block = dense->blocks[std::size_t(blockOf({here.x >> 2, here.y >> 2, here.z >> 2}))];
             const auto low = origin + glm::dvec3(here) * cell, high = origin + glm::dvec3(here + 4) * cell;
-            if (std::ranges::none_of(*rooms, [&](const Room& room) { return double(room.low.x) < high.x && double(room.low.y) < high.y && double(room.low.z) < high.z && double(room.high.x) > low.x && double(room.high.y) > low.y && double(room.high.z) > low.z; }))
+            if (std::ranges::none_of(close, [&](const Room& room) { return double(room.low.x) < high.x && double(room.low.y) < high.y && double(room.low.z) < high.z && double(room.high.x) > low.x && double(room.high.y) > low.y && double(room.high.z) > low.z; }))
                 block = 0;
             else
                 for (int i = 0; i < 64; ++i)
-                    if (!fits(here + glm::ivec3(i & 3, i >> 2 & 3, i >> 4), 1))
+                    if (!fits(close, here + glm::ivec3(i & 3, i >> 2 & 3, i >> 4), 1))
                         block &= ~(1ull << i);
         }
     }
 }
 void Digger::stamp(const Mark& mark) {
-    const float cell = skin.cell, radius = skin.radius / cell - slack, bottom = float((double(mark.low) - origin.y) / double(cell)), top = float((double(mark.high) - origin.y) / double(cell));
+    const float cell = skin.cell, radius = skin.reach(), bottom = float((double(mark.low) - origin.y) / double(cell)), top = float((double(mark.high) - origin.y) / double(cell));
     std::vector<glm::vec2> outline;
     for (const auto p : mark.outline)
         outline.emplace_back(float((double(p.x) - origin.x) / double(cell)), float((double(p.y) - origin.z) / double(cell)));
@@ -417,7 +429,7 @@ Air::Air(World& w, const VolumeSettings& given) : settings(given), world(&w), wo
         refuse("VolumeSettings::radius is " + number(double(settings.radius)) + ". It must be more than 0");
     if (settings.cell == 0)
         settings.cell = settings.radius / 2;
-    if (!(settings.cell > 0) || settings.radius / settings.cell > 32)
+    if (!(settings.cell > 0) || !std::isfinite(settings.cell) || settings.radius / settings.cell > 32)
         refuse("VolumeSettings::cell is " + number(double(settings.cell)) + " m. It must be more than 0, and a radius of " + number(double(settings.radius)) + " m can have 32 of them");
     if (settings.rooms.empty())
         refuse("VolumeSettings::rooms is empty. Give at least one box of air or water");
@@ -433,13 +445,24 @@ Air::Air(World& w, const VolumeSettings& given) : settings(given), world(&w), wo
     rooms = std::make_shared<const std::vector<Room>>(settings.rooms);
     double cubes_ = 1;
     for (int k = 0; k < 3; ++k)
-        first[k] = int(std::floor(low[k] / cubeSize())), count[k] = int(std::ceil(high[k] / cubeSize())) - first[k], cubes_ *= count[k];
+        cubes_ *= std::ceil(high[k] / cubeSize()) - std::floor(low[k] / cubeSize());
     if (cubes_ > 4e6)
         refuse("The rooms take " + number(cubes_) + " cubes of " + number(cubeSize()) + " m, and 4 million is the most. Use a larger VolumeSettings::cell than " + number(double(settings.cell)) + " m");
+    for (int k = 0; k < 3; ++k)
+        first[k] = int(std::floor(low[k] / cubeSize())), count[k] = int(std::ceil(high[k] / cubeSize())) - first[k];
     origin = glm::dvec3(first) * cubeSize();
-    grid.assign(std::size_t(cubes_), nobody);
+    grid.assign(std::size_t(cubes_), nobody), fences.assign(grid.size(), 0);
+    for (const auto& room : *rooms)
+        around(room.low, room.high, [&](glm::ivec3 key) {
+            const double more = double(skin.reach()) * double(skin.cell);
+            const auto corner = glm::dvec3(key + first) * cubeSize();
+            const std::array<glm::dvec3, 2> part{glm::max(glm::dvec3(room.low), corner - more), glm::min(glm::dvec3(room.high), corner + cubeSize() + more)};
+            if (part[0].x < part[1].x && part[0].y < part[1].y && part[0].z < part[1].z)
+                fences[placeOf(key)] += std::uint32_t(hash(std::as_bytes(std::span(part))) >> 16); // In any order of the rooms.
+        });
     static std::atomic<std::uint32_t> volumes = 0;
-    id = ++volumes;
+    id = ++volumes | 0x40000000; // No map has such a number, since both give out tickets.
+    opens = settings.built;
     if (settings.built)
         for (std::uint32_t place = 0; place < grid.size(); ++place)
             soil(place, true);
@@ -459,7 +482,7 @@ void Air::soil(std::uint32_t place, bool again) {
 template <class Each> void Air::around(glm::vec3 low, glm::vec3 high, const Each& each) const {
     glm::ivec3 from, to;
     for (int k = 0; k < 3; ++k)
-        from[k] = std::max(int(std::floor((double(low[k]) - double(skin.radius) - origin[k]) / cubeSize())), 0), to[k] = std::min(int(std::floor((double(high[k]) + double(skin.radius) - origin[k]) / cubeSize())), count[k] - 1);
+        from[k] = int(std::clamp(std::floor((double(low[k]) - double(skin.radius) - origin[k]) / cubeSize()), 0., double(count[k]))), to[k] = int(std::clamp(std::floor((double(high[k]) + double(skin.radius) - origin[k]) / cubeSize()), -1., count[k] - 1.));
     for (int z = from.z; z <= to.z; ++z)
         for (int y = from.y; y <= to.y; ++y)
             for (int x = from.x; x <= to.x; ++x)
@@ -474,7 +497,7 @@ void Air::look() {
                 return false;
             for (const auto place : old.second)
                 std::erase_if(sources[place].triangles, [&](const auto& one) { return one.first == old.first; }), soil(place, true);
-            return ++opened, true;
+            return opens = true, true;
         });
         const float half = float(cubeSize() / 2);
         for (const auto& [one, ground] : world->grounds) {
@@ -509,7 +532,7 @@ void Air::look() {
         if (at != world->marks.end() && stands(at->second) && at->second.mark == one.second)
             return false;
         touch(one.second, [&](auto& all) { std::erase(all, one.first); });
-        return ++opened, true;
+        return opens = true, true;
     });
     for (const auto& [number_, mark] : world->marks)
         if (stands(mark) && marks.emplace(number_, mark.mark).second)
@@ -559,7 +582,7 @@ void Air::start(bool all) {
         if (source.triangles.empty() && source.marks.empty())
             sources.erase(place);
     }
-    dirty.clear();
+    dirty.clear(), dig.opens = std::exchange(opens, false);
     dig.due = std::max(step, digs.empty() ? 0 : digs.back().due) + std::uint64_t(std::ceil(cost)); // The same step on every computer.
     digs.push_back(std::move(dig));
 }
@@ -583,6 +606,7 @@ void Air::advance(bool all) {
             if (const auto at = making.find(place); !--at->second.count)
                 making.erase(at);
         }
+        opened += digs.front().opens; // And not before, since whoever asks again does it only once.
         digs.pop_front();
         put(made);
     }
@@ -743,7 +767,7 @@ struct FileHead {
 };
 struct CubeHead {
     glm::ivec3 key; // From the origin of the world.
-    std::uint32_t nodes, leaves, several, pieces, unused;
+    std::uint32_t nodes, leaves, several, pieces, rooms; // `rooms`: a sum of what they are there. It fits only where that is the same.
     std::uint64_t sum;
 };
 static_assert(sizeof(FileHead) == 20 && sizeof(CubeHead) == 40);
@@ -822,12 +846,22 @@ Report read(Air& air, std::span<const std::byte> bytes, std::vector<std::pair<st
             inside_ = inside_ && off >= 0 && off < air.count[k];
             key[k] = int(inside_ ? off : 0);
         }
-        if (!cells || !inside_)
-            report.refused.push_back({one.key.x, one.key.z, !cells ? "It is damaged" : "It is outside of all rooms of this volume"});
+        const bool same = cells && inside_ && one.rooms == air.fences[air.placeOf(key)];
+        if (!same)
+            report.refused.push_back({one.key.x, one.key.z, !cells ? "It is damaged" : !inside_ ? "It is outside of all rooms of this volume" : "The rooms were others there when it was baked. Bake it again"});
         else
             out.emplace_back(air.placeOf(key), std::move(cells)), ++report.tiles;
     }
     return report;
+}
+// What waits for these places is older.
+void leave(Air& air, std::span<const std::pair<std::uint32_t, std::shared_ptr<const Cells>>> all) {
+    if (air.coming.empty())
+        return;
+    std::vector<bool> newer(air.grid.size());
+    for (const auto& one : all)
+        newer[one.first] = true;
+    std::erase_if(air.coming, [&](const auto& one) { return newer[one.place]; });
 }
 } // namespace
 void Air::stream(std::size_t most, bool atOnce) {
@@ -835,18 +869,19 @@ void Air::stream(std::size_t most, bool atOnce) {
     for (; most && !coming.empty(); --most) {
         auto [place, cells] = std::move(coming.front());
         coming.pop_front();
-        std::erase_if(now, [&](const auto& one) { return one.first == place; });
-        if (making.contains(place))
+        if (const auto made = making.find(place); made != making.end()) {
+            made->second.base = cells; // What comes next is made from this one.
             for (auto& dig : digs)
                 for (auto& job : dig.jobs)
                     job->late |= placeOf(job->key) == place;
+        }
         const auto source = sources.find(place);
         if (source != sources.end())
             source->second.loaded = nullptr;
         if (!cells || source == sources.end() || source->second.marks.empty())
             now.push_back({place, {cells, cells}});
         else if (!atOnce)
-            source->second.loaded = std::move(cells), soil(place, false);
+            source->second.loaded = std::move(cells), soil(place, false), opens = true;
         else {
             Digger digger(skin, keyOf(place) + first, rooms, {}, stamps(source->second), std::move(cells));
             while (!digger.step()) {}
@@ -874,7 +909,7 @@ std::vector<std::byte> Volume::bake(const Area& area) const {
             continue;
         const auto& cube = air->cubes[at];
         const auto& c = *cube.base;
-        CubeHead one{cube.key + air->first, std::uint32_t(c.nodes.size()), std::uint32_t(c.leaves.size()), std::uint32_t(c.several.size()), c.pieces, 0, 0};
+        CubeHead one{cube.key + air->first, std::uint32_t(c.nodes.size()), std::uint32_t(c.leaves.size()), std::uint32_t(c.several.size()), c.pieces, air->fences[air->placeOf(cube.key)], 0};
         std::vector<Kept> several;
         for (const auto& [cell, piece] : c.several)
             several.push_back({cell, piece});
@@ -891,6 +926,7 @@ Report Volume::load(std::span<const std::byte> bytes) {
     auto report = read(*air, bytes, all);
     if (!report.why.empty())
         return report.tiles = 0, report;
+    leave(*air, all);
     const auto waiting = std::exchange(air->coming, {});
     for (auto& [place, cells] : all)
         air->coming.push_back({place, std::move(cells)});
@@ -903,16 +939,15 @@ Report Volume::stream(std::vector<std::byte> bytes) {
     auto report = read(*air, bytes, all);
     if (!report.why.empty())
         return report.tiles = 0, report;
-    for (auto& [place, cells] : all) {
-        std::erase_if(air->coming, [&](const auto& one) { return one.place == place; });
+    leave(*air, all);
+    for (auto& [place, cells] : all)
         air->coming.push_back({place, std::move(cells)});
-    }
     return report;
 }
 void Volume::unload(const Area& area) {
     std::erase_if(air->coming, [&](const auto& one) { return in(*air, area, air->keyOf(one.place)); });
     for (std::uint32_t place = 0; place < air->grid.size(); ++place)
-        if (air->grid[place] != nobody && in(*air, area, air->keyOf(place)))
+        if (const auto source = air->sources.find(place); (air->grid[place] != nobody || air->making.contains(place) || (source != air->sources.end() && source->second.loaded)) && in(*air, area, air->keyOf(place)))
             air->coming.push_back({place, nullptr});
 }
 const VolumeSettings& Volume::settings() const { return air->settings; }
@@ -922,7 +957,7 @@ VolumeStats Volume::stats() const {
     out.searched = air->searched, out.waiting = unsigned(air->dirty.size() + air->coming.size());
     for (const auto& dig : air->digs)
         out.waiting += unsigned(dig.jobs.size());
-    out.bytes = air->grid.capacity() * 4 + air->cubes.capacity() * sizeof(Cube) + air->islands.capacity() * 4;
+    out.bytes = air->grid.capacity() * 4 + air->fences.capacity() * 4 + air->cubes.capacity() * sizeof(Cube) + air->islands.capacity() * 4;
     for (const auto& cube : air->cubes)
         if (cube.cells) {
             ++out.cubes;

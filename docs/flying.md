@@ -84,11 +84,12 @@ A map without a volume pays nothing for this. [Measurements](progress.md#fly-and
 - **A body is a ball.** A plane with wide wings needs a large radius, and does not tilt to fit through a gap.
 - **Everybody can hover.** Curves follow from `acceleration`. A jet that cannot fly slowly needs its own steering along `route.corners`.
 - **One size for each volume.** Smaller flyers can use it too, but take only the gaps of the large one. Give a fly and a dragon a volume each.
-- **Gaps have to be a little wider** than the body: two radii and two cells always fit. A cell is half the radius unless you set `cell`.
+- **Gaps have to be wider** than the body. Two radii and four cells always do, and two cells are enough where a gap lies along x, y or z. A cell is half the radius unless you set `cell`.
 - **Ways are about 0.2% longer** than the shortest one on average, and up to 4% in places.
 - **Platforms are not in the way.** A flyer goes through a ship that moves, unless you `block` it where it lies.
 - **Kinds of ground, prices, keys and links** are for those who walk.
 - **People and flyers** do not make way for each other.
+- **Hundreds that set out at once** get the first stretch of their way within a second, and the rest while they fly. That makes a way about 1% longer.
 - **A tunnel for one** can stay blocked for half a minute when two crowds meet in it. Make it wider, or send one side later.
 - **Call it from one thread.** Questions alone are safe from several at once.
 
@@ -98,7 +99,8 @@ Wrong settings throw where you give them, with the name of the setting. Nothing 
 
 - **`is` is `none`, or a flyer has `noGround`**: the place is in a wall, too near to one or outside of all rooms. Draw the volume. `air.nearest` has the next free place. A flyer that something is put on finds the way out by itself.
 - **`unreachable`**: a door may be shut, or the gap is too narrow. Choose a smaller radius or a smaller `cell`.
-- **`notLoaded`**: load the part of the volume that is missing.
+- **`notLoaded`**: load the part of the volume that is missing. Whoever is in a part that you unload waits there.
+- **`load` refuses cubes**: `Report::refused` says why. Bake again after you change the rooms, the radius or the `cell`.
 - **The rooms take too many cubes**: they are very large for such small cells. Leave out the sky where nobody flies, or set a larger `cell`.
 - **Somebody hovers and does not arrive**: others rest in a narrow place. After three seconds it pushes them aside, unless they weigh four times as much. `held` has the seconds.
 

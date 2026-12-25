@@ -348,8 +348,8 @@ export interface VolumeSettings {
   get rooms(): readonly Room[];
   set rooms(value: readonly Input<Room>[]);
   /**
-   * Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and two cells
-   * are always found.
+   * Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells
+   * are always found, and of two cells if they lie along x, y and z.
    * @defaultValue 0
    */
   cell: number;

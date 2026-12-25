@@ -214,6 +214,28 @@ Nobody was in a wall in any step.
 - A group took up to 40 s to settle around one place. With places further apart, which two can swap, 60 are there after 12 s.
 - Changes that came faster than cubes were built could lose an obstacle. The newest one counts now, whatever is still being built.
 
+**An independent review** checked 30,000 ways against the triangles and found none that came nearer than the radius. It found 17 faults elsewhere, each with a program that shows it. Sixteen are fixed and have a test. The last was a promise about narrow gaps that holds only along the axes, and the guide says so now.
+
+| Fault | Now |
+|---|---|
+| A bird without a way did not go when a wall was removed or a door opened | It goes as soon as the new air is there |
+| Birds left through walls when their part of the world was unloaded, or a crate fell on them beside a wall | They wait, or leave on their side |
+| 200 birds sent to one place one by one never came to rest | All rest |
+| Of 400 birds with a new goal in every step, 61 never left | All leave |
+| `load`, `stream` and `unload` in some orders brought back old cubes | The last call counts |
+| A place in a closed room behind a thin wall counted as reached | `ends`, as on the ground |
+| 4,189 rooms stopped the game for 3.1 s | 35 ms |
+| A file for other rooms was taken without a word | Refused, with the reason |
+| Slow flyers never left far from the origin at 144 steps a second. People on the ground neither | Both leave |
+
+**When many set out at once** in the town, each across all of it, the last one stood for long. Everybody gets a first stretch now. Across the town both parts together are 0.3% longer than the whole way, and 1.2% between any two places. One frame with searches costs as much as before.
+
+| Birds | The last one left after | Now |
+|---:|---:|---:|
+| 50 | 2.4 s | 0.5 s |
+| 200 | 8.1 s | 0.9 s |
+| 1,000 | 37.7 s | 2.7 s |
+
 **Left.** In about one of 200 crowded random worlds two flows meet in a passage for one and block each other for 25 to 50 s. A rule by which the lower number goes first did not help. A cube that is built again in the browser can take 6 ms of one frame.
 
 **Not tried.** Windows, Linux, Safari and a phone.

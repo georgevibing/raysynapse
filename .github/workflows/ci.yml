@@ -50,7 +50,7 @@ jobs:
         run: |
           cmake -S . -B out/debug -DBUILD_TESTING=OFF -DENGINE_BUILD_SHAPING=ON -DENGINE_BUILD_SOUND=ON -DENGINE_BUILD_INPUT=ON -DENGINE_BUILD_SAVE=ON -DENGINE_BUILD_NAVIGATION=ON -DENGINE_BUILD_PHYSICS=ON
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build out/debug --config Debug --parallel
+          cmake --build out/debug --config Debug --parallel 4
 
       - name: Install, move and consume the C++ SDK without a renderer checkout
         run: cmake -P packaging/test.cmake

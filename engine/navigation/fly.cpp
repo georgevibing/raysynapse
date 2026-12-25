@@ -22,7 +22,7 @@ glm::ivec3 cellIn(std::uint64_t bits) { // The lowest one.
 }
 } // namespace
 
-Trace Air::trace(glm::dvec3 a, glm::dvec3 b) const {
+Trace Air::trace(glm::dvec3 a, glm::dvec3 b, bool bare) const {
     const auto d = b - a;
     std::array<double, 3> per; // Of the line, for each cell along an axis.
     for (int k = 0; k < 3; ++k)
@@ -30,7 +30,7 @@ Trace Air::trace(glm::dvec3 a, glm::dvec3 b) const {
     auto v = cellOf(a);
     double t = 0;
     int side = 0;
-    Look look_{*this};
+    Look look_{*this, bare};
     for (int steps = 0; steps < 1000000; ++steps) {
         const auto seen = look_.see(v);
         auto low = seen.low;
@@ -68,7 +68,7 @@ Trace Air::trace(glm::dvec3 a, glm::dvec3 b) const {
     return {true, t, side};
 }
 
-std::optional<glm::vec3> Air::nearest(glm::vec3 point, float within, std::uint32_t island) const {
+std::optional<glm::vec3> Air::nearest(glm::vec3 point, float within, std::uint32_t island, bool inSight) const {
     const auto p = local(point);
     const double cells = double(within) / double(skin.cell);
     for (int k = 0; k < 3; ++k)
@@ -78,13 +78,14 @@ std::optional<glm::vec3> Air::nearest(glm::vec3 point, float within, std::uint32
         return point;
     double best = cells * cells;
     std::optional<glm::dvec3> out;
+    unsigned looks = 4096; // For `inSight`.
     const auto away = [&](glm::ivec3 low, int size) {
         const auto off = glm::max(glm::max(glm::dvec3(low) - p, p - glm::dvec3(low + size)), glm::dvec3(0));
         return dot3(off, off);
     };
     const auto take = [&](glm::ivec3 low, int size) {
         const auto at = glm::clamp(p, glm::dvec3(low) + beside, glm::dvec3(low + size) - beside);
-        if (const double far = dot3(at - p, at - p); far <= best)
+        if (const double far = dot3(at - p, at - p); far <= best && (!inSight || (looks && looks-- && !trace(p, at, true).wall)))
             best = far, out = at;
     };
     std::vector<std::pair<double, std::uint32_t>> near;
@@ -99,7 +100,7 @@ std::optional<glm::vec3> Air::nearest(glm::vec3 point, float within, std::uint32
     glm::ivec3 from, to;
     double box = 1;
     for (int k = 0; k < 3; ++k)
-        from[k] = std::max(int(std::floor((p[k] - cells) / cubeSide)), 0), to[k] = std::min(int(std::floor((p[k] + cells) / cubeSide)), count[k] - 1), box *= to[k] - from[k] + 1;
+        from[k] = int(std::clamp(std::floor((p[k] - cells) / cubeSide), 0., double(count[k]))), to[k] = int(std::clamp(std::floor((p[k] + cells) / cubeSide), -1., count[k] - 1.)), box *= to[k] - from[k] + 1;
     if (box > double(cubes.size()))
         for (std::uint32_t i = 0; i < cubes.size(); ++i)
             look_(i);
@@ -150,25 +151,35 @@ std::optional<glm::vec3> Air::nearest(glm::vec3 point, float within, std::uint32
     return out ? std::optional(global(*out)) : std::nullopt;
 }
 
-glm::vec3 Air::slide(glm::vec3 from, glm::vec3 to) const {
+std::pair<glm::vec3, bool> Air::wayOut(glm::vec3 at) const {
+    const auto any = nearest(at, 1000);
+    if (!any || !free(cellOf(local(at)), true))
+        return {any.value_or(at), false};
+    if (!trace(local(at), local(*any), true).wall)
+        return {*any, true};
+    const auto seen = nearest(at, length(*any - at) * 4 + 2, 0, true); // It is further, and on this side of the wall.
+    return {seen.value_or(*any), seen.has_value()};
+}
+
+glm::vec3 Air::slide(glm::vec3 from, glm::vec3 to, bool bare) const {
     auto a = local(from), b = local(to);
-    if (!free(cellOf(a)))
+    if (!free(cellOf(a), bare))
         return from;
     const auto end = [&](glm::dvec3 p) { // What it says is free, also when it is asked again.
         for (const double back : {0., .01, .1})
-            if (const auto out = global(p + (a - p) * back); free(cellOf(local(out))))
+            if (const auto out = global(p + (a - p) * back); free(cellOf(local(out)), bare))
                 return out;
         return from;
     };
     for (int turns = 0; turns < 4; ++turns) {
-        const auto hit = trace(a, b);
+        const auto hit = trace(a, b, bare);
         if (!hit.wall)
             return end(b);
         const int axis = hit.side >> 1;
         const double in = hit.side & 1 ? 1 : -1;
         auto at = a + (b - a) * hit.t;
         at[axis] = std::round(at[axis]) + in * beside; // Walls are borders of cells.
-        if (trace(a, at).wall) // In a corner.
+        if (trace(a, at, bare).wall) // In a corner.
             break;
         a = at, b[axis] = at[axis];
     }
@@ -213,7 +224,7 @@ void Air::begin(Flight& flight) const {
         return;
     const auto island = islandAt(cellOf(local(*start)));
     auto goal = nearest(flight.wish, flight.within, island);
-    flight.whole = goal.has_value();
+    flight.whole = goal && !apart(flight.wish, *goal);
     if (!goal)
         goal = nearest(flight.wish, 1e9f, island);
     out.is = flight.whole ? Is::complete : Is::ends;
@@ -576,37 +587,74 @@ Route Air::path(glm::vec3 from, glm::vec3 to, float within) const {
     done(flight);
     return std::move(flight.out);
 }
-std::uint32_t Air::ask(glm::vec3 from, glm::vec3 to, float within) {
-    asked.push_back({++tickets, from, to, within});
+std::uint32_t Air::ask(glm::vec3 from, glm::vec3 to, float within, Asked::Quick quick) {
+    asked.push_back({++tickets, from, to, within, quick});
     return tickets;
 }
+Air::Asked* Air::waits(std::uint32_t number_) { // Their numbers go up.
+    const auto at = std::ranges::lower_bound(asked, number_, {}, &Asked::number);
+    return at != asked.end() && at->number == number_ ? &*at : nullptr;
+}
 void Air::forget(std::uint32_t number_) {
-    answers.erase(number_);
+    answers.erase(number_), stretches.erase(number_);
     std::erase_if(asked, [&](const auto& one) { return one.number == number_; });
     std::erase_if(running, [&](const auto& one) { return one->number == number_ && (done(*one), true); });
 }
+// A search that ends early, and the way to where it would have gone on. Such a stretch takes a twentieth of the work of a
+// whole way across a town, and the rest from its end makes both of them 0.3% longer than that way.
+void Air::hurry(Asked& one) {
+    Flight flight;
+    flight.from = one.from, flight.wish = one.to, flight.within = one.within;
+    one.quick = Asked::no;
+    const bool there = search(flight, 32);
+    searched += 20; // As much work as that, since the first places of a search are the quick ones.
+    if (there) {
+        done(flight), answers[one.number] = std::move(flight.out);
+        std::erase_if(asked, [number_ = one.number](const auto& other) { return other.number == number_; });
+        return;
+    }
+    if (const auto& heap = flight.scratch->heaps[0]; !heap.empty()) {
+        std::vector<glm::vec3> line;
+        lay(*flight.scratch, ~heap.front().second, flight.out.corners[0], line);
+        if (line.size() > 1)
+            pull(line), one.from = line.back(), stretches[one.number] = std::move(line);
+    }
+    done(flight);
+}
 void Air::serve() {
     searched = 0;
+    const auto begin_ = [&](std::deque<Asked>::iterator one) {
+        auto& flight = *running.emplace_back(std::make_unique<Flight>());
+        flight.number = one->number, flight.from = one->from, flight.wish = one->to, flight.within = one->within;
+        asked.erase(one);
+    };
     const auto run = [&](std::size_t at, unsigned most) {
         auto& flight = *running[at];
         if (flight.begun && flight.changes != changes) // Something is different now.
             flight.begun = false, ++flight.again;
         const auto before = flight.out.searched;
         const bool there = search(flight, most << std::min(flight.again, 10u));
-        searched += flight.out.searched - before + (there && flight.out.corners.size() > 2 ? 60 : 10); // Corners cost something too.
+        searched += flight.out.searched - before + (there && flight.out.corners.size() > 2 ? 60 : 10); // Corners cost something too,
+        if (there && !flight.whole && !flight.out.corners.empty()) // and so does a look at all cubes for the nearest place.
+            searched += unsigned(cubes.size() / 100);
         if (there)
             done(flight), answers[flight.number] = std::move(flight.out), running.erase(running.begin() + std::ptrdiff_t(at));
     };
     // Half of it is for the oldest, and the rest for whoever had least so far. So short ones do not wait for long ones.
+    if (running.empty() && !asked.empty()) {
+        const auto patient = std::ranges::find(asked, Asked::no, &Asked::quick);
+        begin_(patient == asked.end() ? asked.begin() : patient);
+    }
     if (!running.empty())
         run(0, std::max(settings.searched / 2, 1u));
     while (searched < settings.searched && (!running.empty() || !asked.empty())) {
-        if (!asked.empty() && running.size() < 8) {
-            const auto next = asked.front();
-            asked.pop_front();
-            auto& flight = *running.emplace_back(std::make_unique<Flight>());
-            flight.number = next.number, flight.from = next.from, flight.wish = next.to, flight.within = next.within;
-        }
+        if (asked.size() > 4) // If many wait, all of them get a first stretch before anybody gets the whole way.
+            if (const auto quick = std::ranges::max_element(asked, {}, &Asked::quick); quick->quick != Asked::no) {
+                hurry(*quick);
+                continue;
+            }
+        if (!asked.empty() && running.size() < 8)
+            begin_(asked.begin());
         const auto least = std::ranges::min_element(running, {}, [](const auto& one) { return one->out.searched; });
         run(std::size_t(least - running.begin()), std::max(settings.searched / 4, 1u));
     }
@@ -637,7 +685,8 @@ bool Volume::fresh(const Route& route) const {
 }
 bool Volume::reaches(glm::vec3 from, glm::vec3 to, float within) const {
     const auto start = air->nearest(from, within);
-    return start && air->nearest(to, within, air->islandAt(Air::cellOf(air->local(*start))));
+    const auto end = start ? air->nearest(to, within, air->islandAt(Air::cellOf(air->local(*start)))) : std::nullopt;
+    return end && !air->apart(to, *end);
 }
 std::optional<glm::vec3> Volume::nearest(glm::vec3 point, float within) const { return air->nearest(point, within); }
 namespace {

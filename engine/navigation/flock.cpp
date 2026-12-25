@@ -52,6 +52,9 @@ struct Wing { // One of them.
     std::uint32_t next = 0;
     glm::vec3 aimed{0}, asks{0}; // The goal that its way is for, and the one that it has asked for.
     std::uint32_t ticket = 0;
+    std::uint64_t since = 0; // The step in which it has asked.
+    bool part = false;       // Its line is only a first stretch. The rest comes from there on, and it has a ticket for that.
+    unsigned parts = 0;      // How often that was so in a row.
     std::uint32_t follows = 0;
     std::uint32_t party = 0; // Those that were sent together have one number.
     float distance = 0, asked = 0;
@@ -59,7 +62,8 @@ struct Wing { // One of them.
     float soon = 0; // Seconds until it turns anyway. Whoever is further away on this line does not matter.
     bool stale = false, better = false; // Its way may be blocked, or there may be a better one.
     bool within = false, exits = false; // Something has been put where it is, and it knows the way out,
-    glm::vec3 exit{0};                  // which goes there.
+    glm::vec3 exit{0};                  // which goes there,
+    bool inSight = false;               // and through no wall of the level.
     bool beside = false;                // It does not see its next corner.
     std::array<std::pair<float, std::uint32_t>, around> near{};
     std::uint32_t nears = 0;
@@ -96,12 +100,30 @@ struct Flyers {
 
     // ---- Goals and ways ----
     void forget(Wing& w) {
+        w.part = false;
         if (const auto number = std::exchange(w.ticket, 0))
             air->forget(number);
     }
-    void ask(Wing& w, glm::vec3 goal) {
-        forget(w);
-        w.asks = goal, w.better = false, w.asked = 0, w.ticket = air->ask(w.at, goal, std::max(2.f, w.how.stop));
+    // An answer that is there already is taken, and a question that still waits keeps its turn. A long search goes on, at
+    // least for a second. So a game can give a new goal in every step. `quick`: a first stretch of the way is welcome.
+    void ask(Wing& w, glm::vec3 goal, bool hurry = true) {
+        hear(w);
+        const auto quick = !hurry ? Air::Asked::no : w.line.empty() || w.next + 1 == w.line.size() ? Air::Asked::now : Air::Asked::soon;
+        w.doing = Doing::going, w.better = false, w.asked = 0;
+        const float within = std::max(2.f, w.how.stop);
+        if (w.ticket) {
+            if (auto* waits = air->waits(w.ticket)) {
+                w.part = w.part && length(goal - w.asks) < .3f * length(goal - w.line.back()); // It goes on from its end for that goal too.
+                if (!w.part)
+                    waits->from = w.at, waits->quick = quick, w.parts = 0;
+                waits->to = w.asks = goal, waits->within = within;
+                return;
+            }
+            if (tick < w.since + 30 || length(goal - w.asks) < .1f * length(goal - w.at))
+                return;
+            forget(w);
+        }
+        w.asks = goal, w.since = tick, w.parts = 0, w.ticket = air->ask(w.at, goal, within, quick);
     }
     bool straight(Wing& w, glm::vec3 goal) {
         if (!air->clear(w.at, goal) || !air->free(Air::cellOf(air->local(goal))))
@@ -110,10 +132,10 @@ struct Flyers {
         return true;
     }
     void take(Wing& w, std::vector<glm::vec3> line, glm::vec3 goal) {
-        w.line = std::move(line), w.next = std::min<std::uint32_t>(1, std::uint32_t(w.line.size()) - 1), w.aimed = goal, w.stale = w.better = false, w.why = Why::nothing, w.left = leftOf_(w), w.last = w.left;
+        w.line = std::move(line), w.next = std::min<std::uint32_t>(1, std::uint32_t(w.line.size()) - 1), w.aimed = goal, w.part = w.stale = w.better = false, w.why = Why::nothing, w.left = leftOf_(w), w.last = w.left;
     }
     static float leftOf_(const Wing& w) {
-        float sum = length(w.line[w.next] - w.at);
+        float sum = length(w.line[w.next] - w.at) + (w.part ? length(w.asks - w.line.back()) : 0);
         for (std::size_t i = w.next; i + 1 < w.line.size(); ++i)
             sum += length(w.line[i + 1] - w.line[i]);
         return sum;
@@ -146,24 +168,41 @@ struct Flyers {
     void hear(Wing& w) {
         if (!w.ticket)
             return;
+        std::vector<glm::vec3> line;
+        auto is = Is::none;
         const auto at = air->answers.find(w.ticket);
-        if (at == air->answers.end())
+        const bool all = at != air->answers.end();
+        if (all) {
+            line = std::move(at->second.corners), is = at->second.is;
+            air->answers.erase(at), w.ticket = 0;
+        } else if (const auto first = air->stretches.find(w.ticket); first != air->stretches.end()) {
+            line = std::move(first->second), ++w.parts;
+            air->stretches.erase(first);
+        } else {
+            if (w.part && w.parts < 4 && w.left - length(w.asks - w.line.back()) < w.set.speed) // Soon at its end.
+                if (auto* waits = air->waits(w.ticket))
+                    waits->quick = Air::Asked::soon;
             return;
-        auto route = std::move(at->second);
-        air->answers.erase(at), w.ticket = 0;
-        if (route.is == Is::none || route.corners.empty()) {
-            w.why = Why::noGround, w.line.clear();
+        }
+        if (all && (is == Is::none || line.empty())) {
+            w.why = Why::noGround, w.part = false, w.line.clear();
             return rest(w, Doing::stopped);
         }
-        auto line = std::move(route.corners);
-        if (line.size() > 1 && air->clear(w.at, line[1]))
-            line[0] = w.at;
-        else if (!air->clear(w.at, line[0])) // It has moved on.
-            return ask(w, w.asks);
-        else
-            line.insert(line.begin(), w.at);
-        take(w, std::move(line), w.asks);
-        w.why = route.is == Is::complete ? Why::nothing : route.is == Is::notLoaded ? Why::notLoaded : Why::unreachable;
+        if (w.part) { // On from the end of the stretch.
+            if (!(line[0] == w.line.back()) && !air->clear(w.line.back(), line[0]))
+                return w.part = false, ask(w, w.asks);
+            w.line.insert(w.line.end(), line.begin() + (line[0] == w.line.back()), line.end());
+            w.aimed = w.asks, w.part = !all, w.left = w.last = leftOf_(w);
+        } else {
+            if (line.size() > 1 && air->clear(w.at, line[1]))
+                line[0] = w.at;
+            else if (!air->clear(w.at, line[0])) // It has moved on.
+                return ask(w, w.asks);
+            else
+                line.insert(line.begin(), w.at);
+            take(w, std::move(line), w.asks), w.part = !all, w.left = w.last = leftOf_(w);
+        }
+        w.why = !all || is == Is::complete ? Why::nothing : is == Is::notLoaded ? Why::notLoaded : Why::unreachable;
     }
     void lead(Wing& w, float dt) { // Everything about its goal that may have changed.
         w.asked += dt;
@@ -208,14 +247,14 @@ struct Flyers {
         if (std::exchange(opened, air->opened) != air->opened)
             for (auto& w : wings)
                 w.better = w.aims && (w.doing == Doing::stopped || (w.doing == Doing::going && (w.line.size() > 2 || w.why != Why::nothing)));
-        unsigned checks = 64;
-        for (std::size_t i = 0; i < wings.size() && checks; ++i) {
+        int checks = 64;
+        for (std::size_t i = 0; i < wings.size() && checks > 0; ++i) {
             auto& w = wings[(turn + i) % wings.size()];
             if (w.stale && w.doing == Doing::going && !w.line.empty()) {
                 --checks;
-                for (std::size_t k = w.next; k + 1 < w.line.size(); ++k)
-                    if (!air->clear(w.line[k], w.line[k + 1])) {
-                        if (const auto goal = goalOf(w); goal && !w.ticket)
+                for (std::size_t k = w.next; k < w.line.size(); ++k) // From where it is.
+                    if (!air->clear(k == w.next ? w.at : w.line[k - 1], w.line[k])) {
+                        if (const auto goal = goalOf(w); goal && (!w.ticket || std::exchange(w.part, false)))
                             ask(w, *goal);
                         break;
                     }
@@ -225,9 +264,9 @@ struct Flyers {
                 --checks, w.better = false;
                 const auto goal = goalOf(w);
                 if (goal && !w.ticket)
-                    w.doing = Doing::going, ask(w, *goal);
+                    ask(w, *goal, w.line.empty());
             }
-            if (checks == 0)
+            if (checks <= 0)
                 turn = std::uint32_t((turn + i + 1) % wings.size());
         }
     }
@@ -279,19 +318,27 @@ struct Flyers {
             const float size = length(way);
             w.desired = size > 1e-6f ? way * (std::min(speed, size / dt) / size) : none;
         };
-        if (w.within) { // Out of what stands there now.
+        if (w.within) { // Out of what stands there now. Where nothing is loaded it waits.
+            if (air->gone(Air::cellOf(air->local(w.at)))) {
+                if (!w.set.driven)
+                    w.velocity = none;
+                return;
+            }
             if (!w.exits || (tick + w.number) % 16 == 0)
-                w.exit = air->nearest(w.at, 1000).value_or(w.at), w.exits = true;
+                std::tie(w.exit, w.inSight) = air->wayOut(w.at), w.exits = true;
             return to(w.exit, w.set.speed);
         }
         const float brake = w.set.acceleration * .7f;
         if (w.doing != Doing::going || w.line.empty()) {
             if (const float away = length(w.post - w.at); w.doing != Doing::going && away > w.set.radius * .2f) { // It was pushed away.
-                if (!w.on && (tick + w.number) % 32 == 0 && !air->clear(w.at, w.post))
-                    w.post = w.at;
+                // Does it get nearer? Others can be there now, who want the same.
+                w.touching = dot(w.velocity, w.post - w.at) > .1f * w.set.speed * away ? std::max(0.f, w.touching - dt * .5f) : w.touching + dt;
+                if (!w.on && (w.touching > 1.5f || ((tick + w.number) % 32 == 0 && !air->clear(w.at, w.post))))
+                    w.post = w.at, w.touching = 0;
                 else
                     to(w.post, std::min(w.set.speed * (w.on ? 1 : .5f), std::sqrt(2 * brake * away)));
-            }
+            } else if (w.doing != Doing::going)
+                w.touching = 0;
             return;
         }
         const float top = w.set.speed * w.how.pace, near_ = std::max(length(w.velocity), top * .3f) * .5f + w.set.radius;
@@ -336,7 +383,7 @@ struct Flyers {
             const bool ends = i + 1 == w.line.size();
             const auto then = ends ? none : unit(w.line[i + 1] - w.line[i]);
             const float turn_ = length(then - from), slow = ends ? 0 : std::sqrt(3 * w.set.acceleration * std::max(w.set.radius, .3f)) / std::max(turn_, .01f);
-            speed = std::min(speed, std::sqrt(slow * slow + 2 * brake * (ends ? std::max(along - w.how.stop * .5f, 0.f) : along)));
+            speed = std::min(speed, std::sqrt(slow * slow + 2 * brake * (!ends || w.part ? along : std::max(along - w.how.stop * .5f, 0.f))));
             if (!ends)
                 along += length(w.line[i + 1] - w.line[i]), from = then;
         }
@@ -458,7 +505,7 @@ struct Flyers {
                 change *= limit / size;
             w.velocity += change;
             const auto to = w.at + w.velocity * dt;
-            w.at = w.within ? to : air->slide(w.at, to);
+            w.at = !w.within ? air->slide(w.at, to) : w.exits && w.inSight ? air->slide(w.at, to, true) : to;
         }
         for (int pass = 0; pass < 4; ++pass) { // Bodies that touch.
             for (auto& w : wings) {
@@ -486,8 +533,12 @@ struct Flyers {
     void finish(Wing& w, float dt) {
         if (w.within)
             w.within = !air->free(Air::cellOf(air->local(w.at)));
-        if (!w.set.driven)
-            w.velocity = (w.at - w.before) / dt; // What it really did.
+        if (!w.set.driven) { // What it really did. But far out, what is added in a small step is lost in the numbers of its place.
+            const auto did = (w.at - w.before) / dt;
+            const float finest = 2.5e-7f * std::max({std::abs(w.at.x), std::abs(w.at.y), std::abs(w.at.z)}) / dt;
+            if (w.set.acceleration * dt > finest * 4 || !(length(did - w.velocity) < finest))
+                w.velocity = did;
+        }
         const float speed = length(w.velocity);
         if (speed > .1f) { // Turns to where it goes, by no more than it can.
             const auto to = w.velocity / speed, gap = to - w.facing;
@@ -513,7 +564,7 @@ struct Flyers {
             if (own)
                 w.post = end;
         };
-        if (w.held > 6 && (w.why != Why::nothing || away < w.how.stop + w.set.radius * 4)) // No further because of a wall, or of others. The rest it goes later.
+        if (w.held > 6 && !w.part && (w.why != Why::nothing || away < w.how.stop + w.set.radius * 4)) // No further because of a wall, or of others. The rest it goes later.
             return there(true);
         if (w.next + 1 != w.line.size() || w.ticket)
             return;
@@ -711,8 +762,12 @@ void Flock::go(std::span<const Member> members, glm::vec3 goal, const Go& how) {
 }
 void Flock::follow(Member member, Member whom, float distance) {
     auto* w = all->need(member, "follow");
-    if (w && all->need(whom, "follow") && member.number != whom.number)
-        w->follows = whom.number, w->party = 0, w->distance = std::max(distance, w->set.radius * 2), w->asked = 1;
+    if (!w || !all->need(whom, "follow") || member.number == whom.number)
+        return;
+    distance = std::max(distance, w->set.radius * 2);
+    if (w->doing != Doing::going && (w->follows != whom.number || w->distance != distance)) // It may have to come nearer.
+        all->rest(*w, Doing::standing);
+    w->follows = whom.number, w->party = 0, w->distance = distance, w->asked = 1;
 }
 void Flock::stop(Member member) {
     if (auto* w = all->need(member, "stop"))
@@ -783,7 +838,8 @@ bool Flock::restore(std::span<const std::byte> bytes) {
         note(n, w);
         const auto& s = w.set;
         if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.why > Why::notLoaded || !real(w.at) || !real(w.velocity) || !real(w.wanted) || !real(w.facing) || !real(w.post) || !real(w.goal) ||
-            !(s.radius > 0) || s.radius > f.air->settings.radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0))
+            !(s.radius > 0) || s.radius > f.air->settings.radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) ||
+            !std::isfinite(s.speed) || !std::isfinite(s.acceleration) || !std::isfinite(s.weight) || !std::isfinite(w.how.stop) || !std::isfinite(w.how.pace) || !std::isfinite(w.distance))
             return false;
         last = w.number;
     }

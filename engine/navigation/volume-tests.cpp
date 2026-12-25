@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -742,11 +743,260 @@ void drawing() {
     CHECK(other.lines().empty());
 }
 
+void play(Map& map, Flock& flock, int steps, const std::function<void()>& before = {}) {
+    while (steps--) {
+        if (before)
+            before();
+        map.update(), flock.update(tick);
+    }
+}
+void waiting() { // Whoever has no way goes when there is one, and nobody stands for long.
+    const glm::vec3 from(-20, 5, 0), goal(20, 5, 0);
+    const std::vector<Room> space{{{-40, 0, -40}, {40, 40, 40}}};
+    for (const int what : {0, 1, 2}) { // A wall is removed, a door opens, and one opens while other things are being built.
+        Map map({.threads = 0});
+        test::Level wall, plug;
+        test::box(wall, {}, {-1, 0, -40}, {1, 40, -4}), test::box(wall, {}, {-1, 0, 4}, {1, 40, 40}), test::box(wall, {}, {-1, 8, -4}, {1, 40, 4}), test::box(plug, {}, {-1, 0, -4}, {1, 8, 4});
+        map.add({wall.points, wall.indices});
+        Ground ground;
+        Door door;
+        if (what)
+            door = map.door(box({2, 8, 8}), {{0, 4, 0}});
+        else
+            ground = map.add({plug.points, plug.indices});
+        Volume air(map, {.radius = .5f, .rooms = space});
+        map.finish();
+        Flock flock(air);
+        const auto bird = flock.add({.at = from});
+        flock.go(bird, goal);
+        Obstacle lift;
+        float height = 30;
+        play(map, flock, 200, [&] {
+            if (what == 2)
+                map.remove(lift), height = height > 34 ? 30 : height + .1f, lift = map.block(box({70, 1, 70}), {{0, height, 0}});
+        });
+        CHECK(flock.state(bird).why == Why::unreachable);
+        what ? map.open(door, true) : map.remove(ground);
+        play(map, flock, 600);
+        CHECK(flock.state(bird).doing == Doing::arrived && length(flock.state(bird).at - goal) < .2f);
+    }
+    { // The world is built while the game plays.
+        Map map({.threads = 0});
+        test::Level level;
+        test::box(level, {}, {-1, 0, -30}, {1, 30, 30}), map.add({level.points, level.indices});
+        Volume air(map, {.radius = .5f, .rooms = space});
+        Flock flock(air);
+        const auto bird = flock.add({.at = from});
+        flock.go(bird, goal), play(map, flock, 900);
+        CHECK(flock.state(bird).doing == Doing::arrived);
+    }
+    // Two hundred at once in a town, and all of them hunt somebody who runs: each gets a new goal in every step.
+    const auto level = test::town(3, 1);
+    Map map({.threads = 0});
+    map.add({level.points, level.indices});
+    Volume air(map, {.radius = .4f, .rooms = {{{0, 0, 0}, {66, 40, 66}}}});
+    map.finish();
+    for (const bool hunt : {false, true}) {
+        Flock flock(air);
+        Dice dice;
+        std::vector<Member> who;
+        std::vector<glm::vec3> homes;
+        for (int i = 0; i < 200; ++i) {
+            const auto at = air.random([&] { return dice(); }, {2, 3, 2}, 90).value();
+            who.push_back(flock.add({.at = at})), homes.push_back(flock.state(who.back()).at);
+        }
+        const auto runner = [&](int step) { return glm::vec3(62, 25 + 5 * test::sine(float(step) * .05f), 33 + 25 * test::cosine(float(step) * .05f)); };
+        if (!hunt)
+            flock.go(who, runner(0));
+        int step = 0;
+        play(map, flock, hunt ? 90 : 40, [&] {
+            if (++step; hunt)
+                for (const auto one : who)
+                    flock.go(one, runner(step));
+        });
+        const auto late = std::ranges::count_if(flock.flyers(), [&](const Flyer& f) { const auto i = std::size_t(&f - flock.flyers().data()); return length(f.at - homes[i]) < .3f && length(f.at - runner(step)) > 8; });
+        CHECK(late <= 2);
+    }
+}
+void unloading() { // Parts of the air come and go, in any order.
+    const VolumeSettings settings{.radius = .5f, .rooms = {{{0, 0, 0}, {128, 16, 16}}}, .built = false};
+    const auto baked = [&](bool wall) { // With a wall in the second cube, or without.
+        Map map({.threads = 0});
+        test::Level level;
+        if (wall)
+            test::box(level, {}, {23, 0, 0}, {25, 16, 16}), map.add({level.points, level.indices});
+        auto built = settings;
+        built.built = true;
+        Volume air(map, built);
+        map.finish();
+        return air.bake();
+    };
+    const auto open = baked(false), walled = baked(true);
+    const glm::vec3 a(20, 8, 8), b(28, 8, 8);
+    for (int kind = 0; kind < 6; ++kind) {
+        Map map({.threads = 0});
+        Volume air(map, settings);
+        const auto run = [&](int steps) { while (steps--) map.update(); };
+        const auto beam = [&] { return map.block(box({120, 1, 1}), {{64, 15, 8}}); }; // In eight cubes, which takes some steps.
+        const auto crate = [&](glm::vec3 at) { map.block(box({1, 1, 1}), {at}); };
+        if (kind == 0) { // What is loaded after an unload() stays.
+            CHECK(air.load(open));
+            air.unload({});
+            CHECK(air.load(walled));
+            const auto cubes = air.stats().cubes;
+            run(300);
+            CHECK(cubes && air.stats().cubes == cubes);
+        } else if (kind == 1) { // An older stream() does not replace it.
+            CHECK(air.stream(open));
+            CHECK(air.load(walled));
+            run(300);
+            CHECK(air.line(a, b).wall);
+        } else if (kind == 2) { // What is on its way leaves too.
+            crate({24, 8, 8});
+            CHECK(air.stream(open));
+            run(1), air.unload({}), run(300);
+            CHECK(!air.stats().cubes);
+        } else if (kind == 3) { // What is unloaded stays away when something is put there.
+            CHECK(air.load(open));
+            beam(), run(1), air.unload({}), run(3), crate({24, 8, 8}), run(300);
+            CHECK(!air.stats().cubes);
+        } else if (kind == 4) { // And what is new does not become the old one again.
+            CHECK(air.load(open));
+            const auto one = beam();
+            run(1), map.remove(one), run(2);
+            CHECK(air.stream(walled));
+            run(4), crate({30, 2, 8}), run(300);
+            CHECK(air.line(a, b).wall);
+        } else { // A file for other rooms.
+            auto lower = settings;
+            lower.rooms[0].high.y = 12;
+            Volume other(map, lower);
+            const auto report = other.load(open);
+            CHECK(!report && report.tiles == 0 && report.refused[0].why.find("rooms") != std::string::npos);
+            lower.rooms = {{{40, 0, 0}, {128, 16, 16}}, {{0, 0, 0}, {40, 16, 16}}}; // The same air in two parts is another one only where they meet.
+            Volume parts_(map, lower);
+            CHECK(parts_.load(open).refused.size() == 1);
+        }
+    }
+    // Who sits there waits, and flies through no wall.
+    Map map({.threads = 0});
+    Volume air(map, settings);
+    CHECK(air.load(walled));
+    Flock flock(air);
+    const auto sits = flock.add({.at = {5, 8, 8}}), flies = flock.add({.at = {3, 4, 8}});
+    flock.go(flies, {20, 4, 8}), play(map, flock, 20), air.unload({{0, 0}, {32, 16}}), play(map, flock, 200);
+    CHECK(length(flock.state(sits).at - glm::vec3(5, 8, 8)) < .01f && flock.state(flies).at.x < 20);
+    CHECK(air.stream(walled));
+    play(map, flock, 300);
+    CHECK(length(flock.state(sits).at - glm::vec3(5, 8, 8)) < .01f && flock.state(flies).doing == Doing::arrived);
+    Map other({.threads = 0}); // A ticket is good for the one that gave it.
+    Volume above(other, settings);
+    const auto ticket = above.find({1, 1, 1}, {9, 9, 9});
+    other.find({1, 1, 1}, {9, 9, 9}), other.update();
+    CHECK(!other.take(ticket) && above.take(ticket));
+}
+void resting() { // Everybody comes to rest, wherever in the world.
+    Map map({.threads = 0});
+    Volume air(map, {.radius = .4f, .rooms = {{{0, 0, 0}, {30, 20, 30}}}});
+    map.finish();
+    for (const bool together_ : {false, true}) {
+        Flock flock(air);
+        Dice dice;
+        std::vector<Member> who;
+        for (int i = 0; i < 40; ++i)
+            who.push_back(flock.add({.at = dice.in({1, 1, 1}, {29, 19, 29})}));
+        if (together_)
+            flock.go(who, {.5f, .5f, .5f}); // Into a corner.
+        else
+            for (const auto one : who) // One by one to the same place.
+                flock.go(one, {15, 10, 15});
+        play(map, flock, 1500);
+        std::vector<glm::vec3> at;
+        for (const auto& f : flock.flyers()) {
+            CHECK(f.doing == Doing::arrived);
+            at.push_back(f.at);
+        }
+        play(map, flock, 300);
+        for (std::size_t i = 0; i < at.size(); ++i)
+            CHECK(length(flock.flyers()[i].at - at[i]) < .1f);
+    }
+    { // Slow ones, in small steps and far out, where a step is less than the last digit of a place.
+        Map far({.threads = 0});
+        Volume sky(far, {.radius = .5f, .rooms = {{{3000, 0, 3000}, {3040, 20, 3040}}}});
+        far.finish();
+        Flock flock(sky);
+        const auto one = flock.add({.at = {3002, 10, 3002}, .speed = 5, .acceleration = 1});
+        flock.go(one, {3030, 10, 3030});
+        for (int i = 0; i < 240 * 20; ++i)
+            far.update(), flock.update(1.f / 240);
+        CHECK(flock.state(one).doing == Doing::arrived);
+    }
+    Flock flock(air); // Nearer to the same one.
+    const auto first = flock.add({.at = {25, 10, 25}}), second = flock.add({.at = {2, 10, 2}});
+    flock.follow(second, first, 12), play(map, flock, 200);
+    CHECK(length(flock.state(second).at - flock.state(first).at) > 11);
+    flock.follow(second, first, 2), play(map, flock, 200);
+    CHECK(length(flock.state(second).at - flock.state(first).at) < 3);
+}
+void walls() { // What is behind one is not there, and nobody gets through.
+    test::Level level;
+    test::box(level, {}, {19.9f, 0, 0}, {20.1f, 20, 40}); // From side to side, and thin.
+    Map map({.threads = 0});
+    map.add({level.points, level.indices});
+    Volume air(map, {.radius = .4f, .rooms = {{{0, 0, 0}, {40, 20, 40}}}});
+    map.finish();
+    const glm::vec3 from(5, 5, 20), behind(20.8f, 5, 20);
+    CHECK(air.path(from, behind).is == Is::ends && !air.reaches(from, behind) && air.reaches(from, {19, 5, 20}));
+    CHECK(air.path(from, {20, 5, 20}).is == Is::complete); // In the wall itself, so beside it is as good.
+    Flock flock(air);
+    const auto bird = flock.add({.at = {19.2f, 10, 20}});
+    for (const float speed : {0.f, 8.f}) { // Something falls on it while it sits there, and while it flies along the wall.
+        flock.place(bird, {19.2f, 10, 20});
+        if (speed > 0)
+            flock.go(bird, {19.2f, 10, 38}), play(map, flock, 25);
+        const auto crate = map.block(box({4, 4, 4}), {{17.8f, 10, flock.state(bird).at.z}});
+        play(map, flock, 100, [&] { CHECK(flock.state(bird).at.x < 19.9f); });
+        CHECK(air.line(flock.state(bird).at, flock.state(bird).at).at.x < 19.9f && air.nearest(flock.state(bird).at, .001f));
+        map.remove(crate), play(map, flock, 30);
+    }
+    Map open({.threads = 0}); // Across the stretch that somebody flies, who sees no corner before it.
+    Volume sky(open, {.radius = .5f, .rooms = {{{0, 0, 0}, {80, 20, 40}}}});
+    open.finish();
+    Flock one(sky);
+    const auto flyer = one.add({.at = {3, 10, 20}});
+    one.go(flyer, {75, 10, 20}), play(open, one, 60);
+    open.block(box({1, 20, 24}), {{45, 10, 20}});
+    float still = 0;
+    while (one.state(flyer).doing == Doing::going && still < 5)
+        play(open, one, 1), still += length(one.state(flyer).velocity) < .5f ? tick : 0;
+    CHECK(one.state(flyer).doing == Doing::arrived && still < .5f);
+}
+void extremes() { // Sizes and numbers that nobody should give.
+    Map map({.threads = 0});
+    CHECK(refused([&] { Volume(map, {.radius = 1, .rooms = {{{0, 0, 0}, {9, 9, 9}}}, .cell = std::numeric_limits<float>::infinity()}); }).find("cell") != std::string::npos);
+    CHECK(refused([&] { Volume(map, {.radius = 1e-8f, .rooms = {{{0, 0, 0}, {9, 9, 9}}}, .cell = 1e-9f}); }).find("cubes") != std::string::npos);
+    test::Level level;
+    test::box(level, {}, {4.99f, 0, 0}, {5.01f, 10, 10}), map.add({level.points, level.indices});
+    Volume dust(map, {.radius = 2e-4f, .rooms = {{{0, 0, 0}, {10, 10, 10}}}, .cell = .25f});
+    map.finish();
+    CHECK(!dust.reaches({1, 5, 5}, {9, 5, 5})); // Almost a point, and it gets through no wall either.
+    CHECK(dust.nearest({1, 5, 5}, 1e30f) && dust.path({1, 5, 5}, {9, 5, 5}).length > 3);
+    // Water of a world of blocks, with thousands of rooms: only those that are near cost something.
+    std::vector<Room> blocks;
+    for (int x = 0; x < 40; ++x)
+        for (int z = 0; z < 40; ++z)
+            blocks.push_back({glm::vec3(x, (x + z) % 2, z), glm::vec3(x + 1, 6, z + 1)});
+    Map lake({.threads = 0});
+    Volume water(lake, {.radius = .4f, .rooms = blocks});
+    lake.finish();
+    CHECK(water.path({1.5f, 3, 1.5f}, {38, 3, 38}).corners.size() == 2 && !water.nearest({5.5f, .5f, 6.5f}, .01f));
+}
+
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"cells", cells}, {"ways", ways}, {"lengths", lengths}, {"gaps", gaps}, {"changes", changes}, {"edits", edits}, {"files", files}, {"rooms", rooms}, {"wrong-use", wrongUse}, {"meeting", meeting}, {"tunnel", tunnel}, {"together", together}, {"orders", orders}, {"surprises", surprises}, {"saves", saves}, {"drawing", drawing}};
+constexpr Part parts[]{{"cells", cells}, {"ways", ways}, {"lengths", lengths}, {"gaps", gaps}, {"changes", changes}, {"edits", edits}, {"files", files}, {"rooms", rooms}, {"wrong-use", wrongUse}, {"meeting", meeting}, {"tunnel", tunnel}, {"together", together}, {"orders", orders}, {"surprises", surprises}, {"saves", saves}, {"drawing", drawing}, {"waiting", waiting}, {"unloading", unloading}, {"resting", resting}, {"walls", walls}, {"extremes", extremes}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

@@ -19,7 +19,7 @@ struct Room { // A box of air or water. Rooms that touch are one.
 struct VolumeSettings {
     float radius = .5f;       // Of a ball around the whole body. It nowhere touches the level, nor leaves the rooms.
     std::vector<Room> rooms{};
-    float cell = 0;           // Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and two cells are always found.
+    float cell = 0;           // Metres. How finely the level is measured. 0 is half the radius. Gaps of two radii and four cells are always found, and of two cells if they lie along x, y and z.
     bool built = true;        // From the triangles of the map. Without it, the volume has only what load() and stream() bring.
     unsigned searched = 500;  // Places that one Map::update() goes through for find() and for flocks.
 };
