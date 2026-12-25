@@ -30,7 +30,8 @@ struct Side {
     glm::vec2 at{0};           // World, x and z.
     float y = 0, length = 0;   // `length`: to the next one.
     std::uint32_t to = nobody; // The polygon there.
-    std::uint32_t vertex : 30 = 0; // From 1, the same for the same corner of all polygons and tiles.
+    std::uint32_t vertex : 29 = 0; // From 1, the same for the same corner of all polygons and tiles.
+    std::uint32_t split : 1 = 0;   // Not everybody gets from each polygon at this corner to all others around it.
     std::uint32_t corner : 2 = 0;  // Whether one can walk around it: 1 is the end of a wall, 2 of ground of another kind.
 };
 struct Poly {
@@ -290,7 +291,7 @@ struct World {
     std::vector<std::string> problems;
     struct Vertex {
         std::uint64_t key = 0;
-        std::uint32_t uses = 0;
+        std::uint32_t uses = 0, walls = 0; // `walls` begin here. With two of them ground only touches in this point.
     };
     std::vector<Vertex> corners{1}; // By number, from 1.
     std::vector<std::uint32_t> freeCorners;

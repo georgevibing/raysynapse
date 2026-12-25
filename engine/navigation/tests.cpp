@@ -431,6 +431,57 @@ void bothWays() { // The way back is as long as the way there. Many walls end in
     std::printf("  %d ways and back, at most %.4f m apart\n", count, most);
     CHECK(count > 1000 && most < .005f);
 }
+void hairlines() { // Ground that only touches in a point, and starts a few millimetres beside the line of a wall.
+    Dice dice{9};
+    int count = 0;
+    float most = 0;
+    const auto compare = [&](const Map& map, glm::vec3 a, glm::vec3 b, const Who& who) {
+        if (!map.nearest(a, {}, who) || !map.nearest(b, {}, who))
+            return;
+        const auto there = map.path(a, b, who), back = map.path(b, a, who);
+        CHECK(bool(there) == map.reaches(a, b, who) && bool(back) == bool(there));
+        if (there)
+            ++count, most = std::max(most, std::abs(flatLength(there) - flatLength(back)));
+    };
+    test::Level level;
+    floor(level, -3, -3, 22, 22);
+    Who guest;
+    guest.price[1] = never;
+    for (int round = 0; round < 60; ++round) { // Fields of a chessboard are not for everybody. The others touch at the corners, and nobody gets through there.
+        Map map({.threads = 0});
+        map.add(view(level));
+        for (int i = 0; i < 36; ++i)
+            if (dice() < .42f)
+                (void)map.mark(box({3.2f, 2, 3.2f}), {.at = {(float(i % 6) + .5f) * 3.2f, 1, (float(i / 6) + .5f) * 3.2f}}, 1);
+        for (int i = 0; i < 14; ++i) {
+            const float x = dice() * 18, z = dice() * 18, wide = .2f + dice() * .8f, deep = .2f + dice() * .8f;
+            (void)map.block(box({wide, 2, deep}), {.at = {x, 1, z}});
+        }
+        map.finish();
+        for (int i = 0; i < 120; ++i) {
+            const float x = dice() * 19, z = dice() * 19, toX = dice() * 19, toZ = dice() * 19;
+            compare(map, {x, 0, z}, {toX, 0, toZ}, guest);
+        }
+    }
+    floor(level, -3, 22, 22, 28);
+    for (int round = 0; round < 60; ++round) { // Behind the far end of the wall one has to turn. Until there it hides a strip that is thinner than a hair.
+        Map map({.threads = 0});
+        map.add(view(level));
+        const float begin = 9.5f + float(int(dice() * 28)) * .1f, end = 14.5f + float(int(dice() * 50)) * .1f;
+        (void)map.block(box({9.5f, 2, end - begin}), {.at = {1.75f, 1, (begin + end) * .5f}}); // Ground ends at 6.8 beside it.
+        for (int i = 0; i < 5; ++i) {
+            const float x = 7.2f + dice() * 5, z = 10 + dice() * 8, wide = .2f + dice(), deep = .2f + dice();
+            (void)map.block(box({wide, 2, deep}), {.at = {x + wide * .5f, 1, z + deep * .5f}});
+        }
+        map.finish();
+        for (int i = 0; i < 120; ++i) {
+            const float x = 6.8f - dice() * .012f, z = .5f + dice() * (begin - 1.5f), toX = .5f + dice() * 5.5f, toZ = end + .6f + dice() * 6;
+            compare(map, {x, 0, z}, {toX, 0, toZ}, {});
+        }
+    }
+    std::printf("  %d ways and back, at most %.4f m apart\n", count, most);
+    CHECK(count > 8000 && most < .005f);
+}
 void seams() { // Parts that were made at different times: ground ends in the middle of a side that was open before.
     for (int turned = 0; turned < 4; ++turned) {
         const auto at = [&](float x, float z) {
@@ -1799,7 +1850,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"hairlines", hairlines}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

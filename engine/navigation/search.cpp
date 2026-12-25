@@ -48,11 +48,13 @@ struct Scratch {
 };
 
 namespace {
-constexpr std::uint32_t turns = 1u << 31;
+constexpr std::uint32_t turns = 1u << 31, split = 1u << 30; // `split`: what is known about it does not hold on all sides of it.
 constexpr std::uint32_t jumped = 1u << 31;
 constexpr std::uint32_t perLeap = 7; // Places on a jump that are tried: the best for a straight way, and others at fixed distances.
 constexpr float same = 1e-3f; // Metres. Ends this near to a corner are the corner.
 bool near(glm::vec2 a, glm::vec2 b) { return dot(a - b, a - b) < same * same; }
+// What is left of a view that is dropped. Much less than `same`, so that whoever sees the other part surely has the corner.
+bool thin(glm::vec2 a, glm::vec2 b) { return dot(a - b, a - b) < same * same / 16; }
 
 // The shortest way from a root through an edge to a point behind it. `bend` is the end of the edge that it goes around.
 float through(const Node& n, glm::vec2 goal, const glm::vec2** bend = nullptr) {
@@ -198,7 +200,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
             if (const auto room = 1024 + ends.size() + (slotOf(s.nodes[index].polygon).outs.size() + slotOf(s.nodes[index].polygon).ins.size()) * perLeap + poly(s.nodes[index].polygon).count * std::size_t(3 * (perSide + 1)); s.nodes.capacity() - s.nodes.size() < room)
                 s.nodes.reserve(s.nodes.capacity() * 2 + room);
             const auto& n = s.nodes[index];
-            if (n.g > s.best(n.key) + slack(n.g))
+            if (!(n.key & split) && n.g > s.best(n.key) + slack(n.g))
                 break;
             const auto& row = rows[n.polygon >> 12];
             const auto& p = row.polys[n.polygon & 0xfff];
@@ -223,11 +225,11 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 s.nodes.push_back(m);
             }
             const std::span all(row.sides + p.first, p.count);
-            const auto keyOf = [&](const Side& side) { return side.vertex | (side.corner == 1 || (side.corner && !plain) ? turns : 0); };
+            const auto keyOf = [&](const Side& side) { return side.vertex | (side.split ? split : 0) | (side.corner == 1 || (side.corner && !plain) ? turns : 0); };
             // Into the polygon behind a side, seeing it from `right` to `left` from a root.
             const auto enter = [&](std::size_t side, glm::vec2 right, std::uint32_t rightKey, glm::vec2 left, std::uint32_t leftKey, glm::vec2 root, std::uint32_t key, float g, float turn) {
                 const auto target = all[side].to;
-                if (target == nobody || near(left, right))
+                if (target == nobody || thin(left, right))
                     return;
                 const auto& q = rows[target >> 12].polys[target & 0xfff];
                 if (!allows(q, who))
@@ -242,7 +244,7 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                     return;
                 // Another way that is known to be shorter, to the corner or along this side from one of its ends.
                 const auto margin = slack(g);
-                if (key != n.key) {
+                if (key != n.key && !(key & split)) {
                     auto& best = s.best(key);
                     if (g > best + margin)
                         return;
@@ -253,9 +255,9 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                 auto &bestRight = s.best(a.vertex), &bestLeft = s.best(b.vertex);
                 if (toLeft > bestRight + (leftKey ? a.length : length(left - a.at)) * price + margin || toRight > bestLeft + (rightKey ? a.length : length(right - b.at)) * price + margin)
                     return;
-                if (rightKey)
+                if (rightKey && !a.split)
                     bestRight = std::min(bestRight, toRight);
-                if (leftKey)
+                if (leftKey && !b.split)
                     bestLeft = std::min(bestLeft, toLeft);
                 if (near(left, root) || near(right, root)) // Around the root, but never in a circle.
                     for (auto i = index; i != nobody && s.nodes[i].key == key; i = s.nodes[i].parent)
@@ -327,7 +329,9 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                     const auto b = (a + 1) % count;
                     const float bRight = cross(right, all[b].at - n.root), bLeft = cross(left, all[b].at - n.root);
                     const auto pa = all[a].at, pb = all[b].at;
-                    const auto ka = keyOf(all[a]), kb = keyOf(all[b]);
+                    // Where one could turn at an end of the edge, one still can in here.
+                    const auto same_ = [&](std::uint32_t key, std::uint32_t end) { return key == (end & ~turns) ? end : key; };
+                    const auto ka = same_(keyOf(all[a]), n.rightKey), kb = same_(keyOf(all[b]), n.leftKey);
                     if (all[a].to != nobody && all[a].to != n.from) {
                         // What is seen: to the left of the right ray and to the right of the left one.
                         auto start = pa, end = pb;
@@ -337,15 +341,15 @@ template <bool many> bool World::spread(Search& one, Crowded* all_, unsigned mos
                         if (partRight) {
                             start = pa + (pb - pa) * (aRight / (aRight - bRight)), startKey = 0;
                             if (near(start, pa))
-                                start = pa, startKey = ka | (n.rightKey & turns), partRight = false; // What is lost here is wide further on, so one can turn here instead.
-                            else if (near(start, pb))
+                                start = pa, startKey = ka | turns, partRight = false; // What is lost here can be wide further on, so one can turn here instead.
+                            else if (thin(start, pb))
                                 seen = false;
                         }
                         if (partLeft) {
                             end = pa + (pb - pa) * (aLeft / (aLeft - bLeft)), endKey = 0;
                             if (near(end, pb))
-                                end = pb, endKey = kb | (n.leftKey & turns), partLeft = false;
-                            else if (near(end, pa))
+                                end = pb, endKey = kb | turns, partLeft = false;
+                            else if (thin(end, pa))
                                 seen = false;
                         }
                         if (n.rightKey & turns && (hiddenRight || partRight))

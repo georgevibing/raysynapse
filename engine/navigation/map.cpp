@@ -345,7 +345,7 @@ void World::clear(std::uint32_t index) {
 }
 void World::leave(std::span<const Side> sides) {
     for (const auto& side : sides)
-        if (auto& corner = corners[side.vertex]; !--corner.uses)
+        if (auto& corner = corners[side.vertex]; corner.walls -= side.to == nobody, !--corner.uses)
             vertices.erase(corner.key), freeCorners.push_back(side.vertex);
 }
 
@@ -420,7 +420,8 @@ void World::ring(std::uint32_t index) {
             corners.emplace_back();
         else if (first)
             freeCorners.pop_back();
-        corners[at->second].key = key, ++corners[at->second].uses, s.vertex = at->second & 0x3fffffff;
+        auto& corner = corners[at->second];
+        corner.key = key, ++corner.uses, corner.walls += to == nobody, s.vertex = at->second & 0x1fffffff;
         slot.sides.push_back(s);
     };
     struct Cut {
@@ -511,7 +512,8 @@ void World::ring(std::uint32_t index) {
     }
 }
 
-// Finds the corners that a way can bend around: more than half of the circle around them is ground.
+// Finds the corners that a way can bend around: more than half of the circle around them is ground. And those where it can
+// be shut between two polygons, by walls or by ground that is not for everybody, so that they are two places and not one.
 void World::turn(std::uint32_t index) {
     auto& slot = slots[index];
     for (std::uint32_t i = 0; i < slot.polys.size(); ++i) {
@@ -519,7 +521,9 @@ void World::turn(std::uint32_t index) {
         const auto mine = sides(own);
         for (std::size_t k = 0; k < mine.size(); ++k) {
             const auto here = mine[k].at;
-            bool other = false, round = false;
+            const auto differ = [&](std::uint32_t a, std::uint32_t b) { return poly(a).kind != poly(b).kind || poly(a).door != poly(b).door; };
+            bool round = false;
+            int others = 0;
             // To the right around the corner until a wall.
             auto polygon = own;
             std::size_t side = k;
@@ -536,26 +540,24 @@ void World::turn(std::uint32_t index) {
                     steps = 64;
                     break;
                 }
-                const auto &p = poly(polygon), &q = poly(to);
-                other |= p.kind != q.kind || p.door != q.door;
-                polygon = to, side = (j + 1) % theirs.size();
+                others += differ(polygon, to), polygon = to, side = (j + 1) % theirs.size();
                 if (polygon == own && side == k) {
                     round = true;
                     break;
                 }
             }
-            std::uint32_t corner = steps >= 64;
-            if (!round && !corner) { // From that wall to the left, until the other one.
+            const bool apart = steps >= 64;
+            bool corner = apart;
+            const bool other = others;
+            if (!round && !apart) { // From that wall to the left, until the other one.
                 const auto first = sides(polygon)[(side + 1) % sides(polygon).size()].at - here;
+                others = 2;
                 for (steps = 0; steps < 64; ++steps) {
                     const auto all = sides(polygon);
                     const auto before = (side + all.size() - 1) % all.size();
                     const auto edge = all[before].at - here;
                     const float turned = cross(first, edge);
-                    if (turned < 0 || (turned == 0 && dot(first, edge) > 0)) {
-                        corner = 1;
-                        break;
-                    }
+                    corner |= turned < 0 || (turned == 0 && dot(first, edge) > 0);
                     const auto to = all[before].to;
                     if (to == nobody)
                         break;
@@ -565,10 +567,11 @@ void World::turn(std::uint32_t index) {
                         ++j;
                     if (j == theirs.size())
                         break;
-                    polygon = to, side = j;
+                    others += differ(polygon, to), polygon = to, side = j;
                 }
             }
-            slot.sides[slot.polys[i].first + k].corner = corner ? 1u : other ? 2u : 0u;
+            auto& mark = slot.sides[slot.polys[i].first + k];
+            mark.corner = corner ? 1u : other ? 2u : 0u, mark.split = apart || others > 3 || corners[mark.vertex].walls > 1;
         }
     }
 }
