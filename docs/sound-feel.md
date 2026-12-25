@@ -57,7 +57,6 @@ A folder for each ground keeps the names short. `event.weight` makes the steps g
 ## Limits
 
 - **Names.** Only a number at the end counts, as in `step3`, `step_03` or `step 3`. If there is a file `step.wav`, `play("step")` plays that one.
-- **Files from memory** have no numbers. Give them a name with `vary(name, {.files = {...}})`.
 - **The same each run.** Choices follow `Config::seed`. Set it from the clock for a different order in each game.
 - **Music.** `vary` changes no pitch or volume in [music](music.md), because layers have to stay in step.
 - **Loops of `drive`** repeat for ever and do not start in step with each other.

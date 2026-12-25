@@ -56,6 +56,8 @@
 
 **Calls.** Microseconds in Chromium and in WebKit, the slower of the two: `play` with a place 16, `volume` 5, `move` 0.6, `listen` 1 and `state` 7. A frame that moves 512 sounds and calls `update` takes 0.12 ms.
 
+**A C++ game in the browser.** The starter built with and without sound: 681 against 555 kB with Brotli, so sound is 126 kB.
+
 **Found on the way.** Emscripten's `--closure 1` renamed fields of the messages to the audio thread, so a browser game built with it had no sound. The names are fixed now. The file reader of the mixer brought 40 kB of text and locale code, compressed, and is replaced.
 
 **Left to check.** Safari itself, phones and a person who listens.

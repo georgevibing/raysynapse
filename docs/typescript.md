@@ -91,8 +91,10 @@ for (const name of ['jump', 'talk', 'calm']) await sounds.load(name, `/sounds/${
 sounds.duck(groups.music, groups.speech); // Music goes down while somebody speaks.
 sounds.music('calm');
 
+addEventListener('keydown', ({ code }) => {
+  if (code === 'Space') sounds.play('jump', { at: hero.position }); // From a place in the world.
+});
 renderer.start((seconds) => {
-  if (hero.position.y === 0) sounds.play('jump', { at: hero.position }); // From a place in the world.
   sounds.listen(renderer.camera, hero.position);
   sounds.update(seconds);
 });
