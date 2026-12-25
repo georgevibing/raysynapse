@@ -14,6 +14,12 @@
 namespace engine::navigation {
 namespace detail {
 namespace {
+float cubeRoot(float of) { // Above 1. std::cbrt is not the same everywhere.
+    double root = of;
+    for (int i = 0; i < 40; ++i)
+        root = (2 * root + double(of) / (root * root)) / 3;
+    return float(root);
+}
 constexpr float ahead = 2.5f, aheadWall = .5f; // Seconds that they look ahead for others, and for walls.
 constexpr std::size_t around = 8;              // Neighbours that one minds.
 constexpr glm::vec3 none{0};
@@ -458,7 +464,7 @@ struct Flyers {
             for (auto& w : wings) {
                 w.push = none;
                 float count = 0;
-                for (std::uint32_t k = 0; k < w.nears && !w.set.driven; ++k) {
+                for (std::uint32_t k = 0; k < w.nears && !w.set.driven && !w.within; ++k) { // Whoever comes out of a wall is not held back.
                     const auto& o = wings[w.near[k].second];
                     auto apart = w.at - o.at;
                     const float size = length(apart), deep = w.set.radius + o.set.radius - size;
@@ -535,7 +541,7 @@ struct Flyers {
             float count = 1;
             for (const auto& o : wings)
                 count += o.doing != Doing::going && o.aims && length(o.goal - w.goal) < w.set.radius;
-            if (away < w.how.stop + w.set.radius * (1.5f + 1.3f * std::cbrt(count / .5f)))
+            if (away < w.how.stop + w.set.radius * (1.5f + 1.3f * cubeRoot(count / .5f)))
                 there(false);
         }
     }

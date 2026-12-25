@@ -669,6 +669,17 @@ void surprises() { // Doors close in front of them, and things are put on them.
     for (int i = 0; i < 120; ++i)
         map.update(), flock.update(tick);
     CHECK(flock.state(one).doing == Doing::arrived);
+    // Somebody heavy rests where it wants to come out.
+    for (std::size_t i = 1; i < all.size(); ++i)
+        flock.remove(all[i]);
+    const auto place = flock.state(one).at;
+    map.block(box({3, 3, 3}), {place}), map.finish();
+    const auto out = air.nearest(place, 10);
+    CHECK(out);
+    flock.add({.at = *out, .weight = 1000});
+    for (int i = 0; i < 90; ++i)
+        map.update(), flock.update(tick);
+    CHECK(cells_.free(detail::Air::cellOf(cells_.local(flock.state(one).at))));
 }
 void saves() {
     const auto level = boxes(6);
