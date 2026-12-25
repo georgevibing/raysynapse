@@ -515,6 +515,12 @@ void Air::look() {
         if (stands(mark) && marks.emplace(number_, mark.mark).second)
             touch(mark.mark, [&](auto& all) { all.insert(std::ranges::upper_bound(all, number_), number_); });
 }
+std::vector<Mark> Air::stamps(const Source& source) const {
+    std::vector<Mark> out;
+    for (const auto mark : source.marks)
+        out.push_back(marks.at(mark));
+    return out;
+}
 void Air::start(bool all) {
     if (dirty.empty() || (!all && digs.size() > 1)) // What changes meanwhile is made together.
         return;
@@ -538,13 +544,10 @@ void Air::start(bool all) {
                 for (const auto& [ground, index] : source.triangles)
                     triangles.push_back(world->grounds.at(ground).triangles[index]);
             }
-            std::vector<Mark> stamps;
-            for (const auto mark : source.marks)
-                stamps.push_back(marks.at(mark));
-            const bool nothing = triangles.empty() && stamps.empty();
+            const bool nothing = triangles.empty() && source.marks.empty();
             auto& now = making[place];
             ++now.count, now.base = base;
-            job->key = key, job->digger = std::make_unique<Digger>(skin, key + first, rooms, std::move(triangles), std::move(stamps), std::move(base));
+            job->key = key, job->digger = std::make_unique<Digger>(skin, key + first, rooms, std::move(triangles), stamps(source), std::move(base));
             cost += nothing ? .02 : double(job->digger->cost());
             dig.jobs.push_back(job);
             if (world->crew.size())
@@ -827,7 +830,7 @@ Report read(Air& air, std::span<const std::byte> bytes, std::vector<std::pair<st
     return report;
 }
 } // namespace
-void Air::stream(std::size_t most) {
+void Air::stream(std::size_t most, bool atOnce) {
     std::vector<std::pair<std::uint32_t, std::array<std::shared_ptr<const Cells>, 2>>> now;
     for (; most && !coming.empty(); --most) {
         auto [place, cells] = std::move(coming.front());
@@ -838,10 +841,17 @@ void Air::stream(std::size_t most) {
                 for (auto& job : dig.jobs)
                     job->late |= placeOf(job->key) == place;
         const auto source = sources.find(place);
-        if (cells && source != sources.end() && !source->second.marks.empty())
-            source->second.loaded = std::move(cells), soil(place, false);
-        else
+        if (source != sources.end())
+            source->second.loaded = nullptr;
+        if (!cells || source == sources.end() || source->second.marks.empty())
             now.push_back({place, {cells, cells}});
+        else if (!atOnce)
+            source->second.loaded = std::move(cells), soil(place, false);
+        else {
+            Digger digger(skin, keyOf(place) + first, rooms, {}, stamps(source->second), std::move(cells));
+            while (!digger.step()) {}
+            now.push_back({place, {digger.base, digger.cells}});
+        }
         ++opened;
     }
     put(now);
@@ -884,7 +894,7 @@ Report Volume::load(std::span<const std::byte> bytes) {
     const auto waiting = std::exchange(air->coming, {});
     for (auto& [place, cells] : all)
         air->coming.push_back({place, std::move(cells)});
-    air->look(), air->stream(~std::size_t(0));
+    air->look(), air->stream(~std::size_t(0), true);
     air->coming = waiting;
     return report;
 }

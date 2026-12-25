@@ -366,6 +366,7 @@ void files() {
     CHECK(loaded.path({2, 9, 2}, {14, 9, 14}).is == Is::none);
     const auto report = loaded.load(bytes);
     CHECK(report && report.tiles == built.stats().cubes);
+    CHECK(same(VolumeAccess::of(built), VolumeAccess::of(loaded)) && loaded.bake() == bytes); // At once, also around the block.
     empty.finish();
     CHECK(same(VolumeAccess::of(built), VolumeAccess::of(loaded)) && loaded.bake() == bytes);
     empty.remove(block), empty.finish();

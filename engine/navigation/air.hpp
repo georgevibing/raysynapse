@@ -232,7 +232,8 @@ struct Air final : Follower {
     void look();      // What is new in the world.
     void start(bool all);
     void advance(bool all);
-    void stream(std::size_t most);
+    void stream(std::size_t most, bool atOnce = false); // `atOnce`: also those with something in them come now, and not by and by.
+    std::vector<Mark> stamps(const Source& source) const;
     void put(std::span<const std::pair<std::uint32_t, std::array<std::shared_ptr<const Cells>, 2>>> all); // The base and the cells of cubes, or none.
     void join(std::uint32_t cube);
     void label();
