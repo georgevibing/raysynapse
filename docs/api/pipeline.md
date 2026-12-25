@@ -253,9 +253,10 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::uint64_t targets = 0`
 - `std::uint64_t total() const noexcept`
 
-### `engine::gpu::DeviceLimits` — The largest buffers a device takes, in bytes. See Pipeline::limits.
+### `engine::gpu::DeviceLimits` — The largest buffers, in bytes, and images that a device takes. See Pipeline::limits.
 - `std::uint64_t buffer = 0` — Any one buffer. All vertices of a scene share one, at 64 bytes each.
 - `std::uint64_t storage = 0` — One that a shader reads: the instances of a scene, or the pose of GPU skinning.
+- `std::uint32_t texture = 0` — Texels along a side of an image.
 
 ### `engine::gpu::GeometryState` — What Quality::virtualGeometry does.
 - `GeometryTechnique technique = GeometryTechnique::off`
@@ -264,6 +265,9 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::uint64_t used = 0`
 - `std::uint64_t working = 0` — Bytes of its other buffers.
 - `unsigned missing = 0` — Meshes that found no room. Their draws keep the ordinary triangles.
+- `unsigned waiting = 0` — Pieces that the picture looked for and that are not there yet. Coarser ones draw.
+- `unsigned failed = 0` — Those of them that a .pages file did not give. They are tried again.
+- `std::string error` — Why the last one failed, or empty.
 - `unsigned draws = 0` — Draws of the last view that it stood for, the camera's alone.
 - `unsigned clusters = 0` — From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
 - `unsigned triangles = 0`
@@ -284,6 +288,7 @@ Headers: `engine/device/pipeline.hpp`, `engine/device/output.hpp`
 - `std::string adapter() const` — Active GPU adapter description string.
 - `TextureStats textureStats() const` — Uploaded texture counts, memory bytes and selected compression formats.
 - `render::CompressionSupport compressionSupport() const` — Hardware block-compression support detected on this adapter.
+- `render::Texture prepareTexture(const render::Texture& image) const` — The image in the format this device draws.
 - `DeviceLimits limits() const noexcept` — The largest buffers of this device, so a game can load less on a small one. A browser grants what its page asked for, or 256 MiB and 128 MiB. A larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
 - `std::optional<std::uint64_t> localMemoryHeadroom() const noexcept` — Local budget minus current usage, in bytes, on the selected adapter.
 - `unsigned compiling() const noexcept` — Render pipelines the browser is still compiling in the background. Zero on Windows, where they are ready when the constructor returns. Drawing while this is not zero is correct, and compiles what the frame needs at that moment, which can hold the page for a second. To avoid that, skip drawing until it is zero. A material that needs one sooner holds the page, so give the scene one draw of each kind that will come: your shader, blended or not, one-sided or not.

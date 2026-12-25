@@ -435,6 +435,8 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
+    /** The images of packs made with `--stream`. */
+    readonly images: Structs['ImageState'] | null;
     /** What `occlusionCulling` leaves out. */
     readonly culling: Structs['CullingState'] | null;
     readonly output: Structs['OutputState'] | null;
@@ -538,6 +540,11 @@ export interface LoadOptions {
      * list. A model with an address finds the files next to it by itself.
      */
     readonly files?: Iterable<File>;
+    /**
+     * The address of the `.pages` file of a pack that was imported with `--stream`. A pack with an
+     * address finds the file next to it by itself.
+     */
+    readonly pages?: string | URL;
     readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -578,7 +585,7 @@ export declare class Renderer {
      * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
-    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, signal }?: LoadOptions): Promise<Model>;
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, pages, signal }?: LoadOptions): Promise<Model>;
     /** Make a model from your own vertices. */
     createMesh(input: MeshInput): Model;
     /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */

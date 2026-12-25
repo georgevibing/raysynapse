@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -25,7 +27,7 @@ using render::clusters::NONE;
 enum Counter : unsigned {
     QUEUE_FROM, QUEUE_COUNT, QUEUE_NEXT, QUEUE_TAIL, GROUP_FROM, GROUP_COUNT, GROUP_NEXT, GROUP_TAIL,
     LATER_RECORDS, LATER_CLUSTERS, DRAWN_FROM, DRAWN_COUNT, DRAWN_TAIL, TRIANGLES, ROUND, FULL,
-    COARSER, QUEUE_BASE, GROUP_BASE, TRIES, SERIAL, SEEDS, SHOWN, BINS
+    COARSER, QUEUE_BASE, GROUP_BASE, TRIES, SERIAL, SEEDS, SHOWN, LACKED, BINS
 };
 enum Argument : unsigned { RECORD_ARGS = 0, GROUP_ARGS = 4, LATER_ARGS = 8, INDEX_ARGS = 12, DRAW_ARGS = 24 };
 constexpr unsigned VIEWS = 512, MOST_BINS = 4096;
@@ -37,6 +39,7 @@ constexpr unsigned AIM = 6u << 20; // Triangles for the shadow pages of one turn
 // picture. So neither the picture nor another page ever costs a page its detail.
 constexpr unsigned PICTURE = 0, SHADOWS = 1, TURNS = SHADOWS + 6;
 using Counts = std::array<std::array<unsigned, BINS>, TURNS>; // What the graphics card reports of a frame.
+constexpr std::uint64_t PACE = 8ull << 20; // Bytes of pages that a picture may bring to the graphics card.
 constexpr unsigned ENTRIES = 1u << 16; // Objects with clusters. The others draw their detail levels.
 
 // How long the lists on the graphics card are, for this many triangles. A frame that needs more is drawn with
@@ -130,13 +133,13 @@ struct View {
 static_assert(sizeof(View) == 96);
 
 struct Constants {
-    glm::uvec4 sizes{0}, lists{0}, tree{0};
+    glm::uvec4 sizes{0}, lists{0}, tree{0}, asks{0};
     glm::vec4 screen{0}; // Pixels or texels, 1 with reversed depth, and 1 when the depth of the last frame is of use.
     std::array<glm::uvec4, MIPS> mips{};
     glm::mat4 before{1};
     std::array<View, VIEWS> views{};
 };
-static_assert(sizeof(Constants) == 49536);
+static_assert(sizeof(Constants) == 49552);
 
 // Free places in a list, in order.
 class Places {
@@ -178,17 +181,26 @@ class Places {
 // What is on the graphics card. `tree` holds the entries of the frame, the meshes, their records and where
 // each page lies in `pool`. Both grow with the meshes. When treeBytes() rises everything in the tree copies
 // again. When poolBytes() rises the device keeps what the pool held.
+//
+// A mesh is there with the pages of its simplest version. The others come at once while all of them fit the pool.
+// Otherwise the graphics card says each frame which pages it looked for, and the most useful ones stay.
 class Store {
   public:
     struct Copy {
         bool pool;             // Else into the tree.
         std::uint64_t to;      // Bytes.
-        std::vector<std::byte> own;
+        std::vector<unsigned> own;
         std::span<const std::byte> bytes; // In `own`, or in a mesh that stays while the copy waits.
         std::shared_ptr<const render::clusters::Data> keeps;
-        unsigned mesh = NONE;
+        unsigned mesh = NONE, page = NONE; // The page in the table.
     };
     Store() = default;
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+    ~Store() {
+        for (const auto i : reads)
+            (void)unread(i);
+    }
     // The pool never takes more than `poolBytes`.
     Store(std::uint64_t poolBytes, unsigned entries) : entryCount(entries) {
         most.words = unsigned((std::min)(poolBytes / 4, std::uint64_t(NONE - 1)));
@@ -206,8 +218,19 @@ class Store {
     [[nodiscard]] std::uint64_t used() const { return 4ull * usedWords; }
     [[nodiscard]] unsigned entries() const { return entryCount; }
     [[nodiscard]] unsigned missing() const { return absent; } // Meshes that did not fit.
+    // Whether pages come and go, how long their table is, and how many that the last picture looked for are not there.
+    [[nodiscard]] bool streams() const { return scarce; }
+    [[nodiscard]] unsigned pageCount() const { return size.pages; }
+    [[nodiscard]] std::uint64_t askBytes() const { return scarce ? 4ull * size.pages : 0; }
+    [[nodiscard]] unsigned waiting() const { return lacking; }
+    // Pages that a file did not give although the last picture looked for them, and why.
+    [[nodiscard]] unsigned failed() const { return broken; }
+    [[nodiscard]] const std::string& error() const { return trouble; }
+    // Rises whenever a page comes in after its mesh, and whether none has for a few pictures.
+    [[nodiscard]] std::uint64_t arrivals() const { return arrived; }
+    [[nodiscard]] bool quiet() const { return lastArrival + 4 < clock && reads.empty(); }
 
-    // Follow the meshes of the scene. What is new waits in `copies` for the next frame.
+    // Follow the meshes of the scene.
     void follow(const render::clusters::Set& set) {
         const auto count = (std::min)(set.meshes.size(), std::size_t(most.meshes));
         if (slots.size() < count)
@@ -226,35 +249,116 @@ class Store {
         followed = set.meshes.size();
         absent = unsigned(set.meshes.size() - count);
         Size wanted{usedWords, unsigned(count), 0, 0};
+        std::uint64_t all = 0;
+        bool away = false;
         for (std::size_t i = 0; i < count; ++i)
             if (slots[i].data) {
-                wanted.words = unsigned((std::min)(std::uint64_t(NONE - 1), std::uint64_t(wanted.words) + (slots[i].there ? 0 : slots[i].data->words.size())));
+                all += slots[i].data->words.size();
+                away |= !slots[i].data->away.empty();
                 wanted.records += unsigned(slots[i].data->records.size());
                 wanted.pages += slots[i].data->head.pages;
             }
+        scarce = away || all > most.words;
+        if (!scarce)
+            wanted.words = (std::max)(usedWords, unsigned(all));
         (void)grow(wanted);
         for (std::size_t i = 0; i < count; ++i)
             if (slots[i].data && !slots[i].there && !place(unsigned(i)))
                 ++absent;
+        if (!scarce) // Also what stayed away while there was too little room.
+            for (unsigned i = 0; i < pages.size(); ++i)
+                if (pages[i].mesh != NONE && pages[i].at == NONE && !bring(i))
+                    scarce = true;
+    }
+    // What a view looked for in a frame that has finished: a number for each page of the table, 0 for none, which
+    // rises with the error that shows without the page. See `ask` in shaders/clusters.slang.
+    void asked(std::span<const unsigned> wants) {
+        ++clock;
+        for (unsigned i = 0; i < wants.size() && i < pages.size(); ++i)
+            if (auto& page = pages[i]; wants[i] && page.mesh != NONE) {
+                page.want = page.seen == clock ? (std::max)(page.want, wants[i]) : wants[i];
+                page.seen = clock;
+                if (page.at == NONE)
+                    asks.push_back(i);
+            }
+    }
+    // Once a frame: bring in what was asked for, at most `bytes` and what the last page has more. Then write what
+    // changed in the table into `copies`.
+    void turn(std::uint64_t bytes) {
+        lacking = broken = 0;
+        forget();
+        if (!asks.empty()) {
+            const auto before = [&](unsigned a, unsigned b) { return pages[a].want != pages[b].want ? pages[a].want > pages[b].want : a < b; };
+            std::ranges::sort(asks, before);
+            asks.erase(std::ranges::unique(asks).begin(), asks.end());
+            leaving.clear();
+            for (unsigned i = 0; i < pages.size(); ++i)
+                if (pages[i].at != NONE && !pages[i].pinned)
+                    leaving.push_back(i);
+            std::ranges::sort(leaving, [&](unsigned a, unsigned b) {
+                const bool idle = this->idle(a), other = this->idle(b);
+                return idle != other ? idle : idle && pages[a].seen != pages[b].seen ? pages[a].seen < pages[b].seen : before(b, a);
+            });
+            next = 0;
+            std::uint64_t taken = 0;
+            bool room = true;
+            for (const auto i : asks) {
+                if (pages[i].mesh == NONE || pages[i].at != NONE)
+                    continue;
+                if (room && taken < bytes)
+                    room = chain(i, taken) != Got::full;
+                if (!room && !refused)
+                    refused = pages[i].want;
+                if (pages[i].at == NONE)
+                    ++lacking, broken += pages[i].fails > 0;
+                else
+                    ++arrived, lastArrival = clock;
+            }
+            asks.clear();
+            leaving.clear();
+            next = 0;
+            if (refused) // The rest would only keep what shows more from being read.
+                std::erase_if(reads, [&](unsigned i) { return pages[i].want < refused && unread(i); });
+        }
+        writeTable();
     }
     [[nodiscard]] bool has(std::uint32_t mesh) const { return mesh < slots.size() && slots[mesh].there; }
     [[nodiscard]] const render::clusters::Data& data(std::uint32_t mesh) const { return *slots[mesh].data; }
     [[nodiscard]] unsigned firstRecord(std::uint32_t mesh) const { return slots[mesh].record; }
     // About how many triangles the mesh has, from the usual size of one with all its simpler versions.
-    [[nodiscard]] std::uint64_t triangles(std::uint32_t mesh) const { return slots[mesh].data->words.size() / 7; }
+    [[nodiscard]] std::uint64_t triangles(std::uint32_t mesh) const { return slots[mesh].words / 7; }
     std::vector<Copy> copies;
 
   private:
     struct Slot {
         std::shared_ptr<const render::clusters::Data> data;
+        render::clusters::Coarser coarser;
         bool there = false;
         unsigned record = 0, page = 0;
-        std::vector<unsigned> at; // Of each page in the pool.
+        std::uint64_t words = 0; // Of all its pages.
     };
+    struct Page { // Of the table.
+        unsigned mesh = NONE, number = 0;
+        unsigned at = NONE;     // Its place in the pool.
+        unsigned finer = 0;     // Pages that need it and are there.
+        unsigned want = 0;
+        bool pinned = false, changed = false;
+        std::uint64_t seen = 0; // When a view last looked for it.
+        // For one that its mesh keeps in a file. `read` holds it until it has room.
+        bool reading = false;
+        unsigned fails = 0;
+        std::uint64_t again = 0; // When to try once more.
+        std::vector<unsigned> read;
+    };
+    enum class Got { yes, later, full };
     struct Size {
         unsigned words = 0, meshes = 0, records = 0, pages = 0;
         bool operator==(const Size&) const = default;
     };
+    static constexpr std::uint64_t IDLE = 60; // Pictures without a look, after which a page may go for any other.
+    static constexpr unsigned READS = 64;     // Pages on their way or waiting for room, 8 MiB at most.
+    [[nodiscard]] bool idle(unsigned i) const { return pages[i].seen + IDLE < clock; }
+
     // Room for this much, as far as it may. Grows by half at least, so that a world that loads piece by piece does
     // not move everything each time. Returns whether anything did.
     bool grow(const Size& wanted) {
@@ -275,6 +379,7 @@ class Store {
             freeRecords.give(old.records, size.records - old.records);
         if (size.pages > old.pages)
             freePages.give(old.pages, size.pages - old.pages);
+        pages.resize(size.pages);
         if (size.meshes != old.meshes || size.records != old.records || size.pages != old.pages) {
             std::erase_if(copies, [](const Copy& c) { return !c.pool; });
             for (unsigned i = 0; i < slots.size(); ++i)
@@ -288,83 +393,232 @@ class Store {
         if (slot.there) {
             // What still waits would only keep it in memory until a frame draws clusters.
             std::erase_if(copies, [&](const Copy& c) { return c.mesh == mesh; });
+            for (unsigned p = 0; p < slot.data->head.pages; ++p) {
+                const auto i = slot.page + p;
+                if (pages[i].at != NONE)
+                    release(i);
+                if (pages[i].reading)
+                    slot.data->source->drop(slot.data->away[p].at);
+                pages[i] = {};
+            }
+            std::erase_if(reads, [&](unsigned i) { return pages[i].mesh == NONE; });
             freeRecords.give(slot.record, unsigned(slot.data->records.size()));
             freePages.give(slot.page, slot.data->head.pages);
-            for (unsigned p = 0; p < slot.at.size(); ++p) {
-                const auto count = unsigned(slot.data->page(p).size());
-                freeWords.give(slot.at[p], count);
-                usedWords -= count;
-            }
         }
         slot = {};
     }
+    // Give a mesh its part of the tree and the pages that it always needs.
     bool place(unsigned mesh) {
-        // There may be enough in all and no gap that is long enough.
-        Size wanted = size;
-        return settle(mesh, wanted) || (grow(wanted) && settle(mesh, wanted));
-    }
-    // Without room it leaves in `wanted` what would be enough.
-    bool settle(unsigned mesh, Size& wanted) {
         auto& slot = slots[mesh];
-        const auto& data = *slot.data;
-        const auto records = unsigned(data.records.size()), pages = data.head.pages;
-        const auto record = freeRecords.take(records), page = freePages.take(pages);
-        std::vector<unsigned> at;
-        while (record && page && at.size() < pages) {
-            const auto first = freeWords.take(unsigned(data.page(unsigned(at.size())).size()));
-            if (!first)
-                break;
-            at.push_back(*first);
-        }
-        if (at.size() < pages) {
-            for (unsigned p = 0; p < at.size(); ++p)
-                freeWords.give(at[p], unsigned(data.page(p).size()));
-            if (record)
-                freeRecords.give(*record, records);
-            if (page)
-                freePages.give(*page, pages);
-            if (!record)
-                wanted.records += records;
-            else if (!page)
-                wanted.pages += pages;
-            else
-                wanted.words = unsigned((std::min)(std::uint64_t(size.words) + data.words.size(), std::uint64_t(most.words)));
+        const auto records = unsigned(slot.data->records.size()), count = slot.data->head.pages;
+        const auto take = [&](Places& from, unsigned many, unsigned Size::*what) {
+            auto first = from.take(many);
+            if (auto wanted = size; !first) { // There may be enough in all and no gap that is long enough.
+                wanted.*what = unsigned((std::min)(std::uint64_t(size.*what) + many, std::uint64_t(most.*what)));
+                if (grow(wanted))
+                    first = from.take(many);
+            }
+            return first;
+        };
+        const auto record = take(freeRecords, records, &Size::records);
+        if (!record)
+            return false;
+        const auto first = take(freePages, count, &Size::pages);
+        if (!first) {
+            freeRecords.give(*record, records);
             return false;
         }
-        for (unsigned p = 0; p < pages; ++p) {
-            borrow(mesh, true, 4ull * at[p], std::as_bytes(data.page(p)));
-            usedWords += unsigned(data.page(p).size());
-        }
         slot.record = *record;
-        slot.page = *page;
-        slot.at = std::move(at);
+        slot.page = *first;
+        slot.coarser = render::clusters::coarser(*slot.data);
+        slot.words = 0;
+        for (unsigned p = 0; p < count; ++p) {
+            pages[*first + p] = {.mesh = mesh, .number = p, .pinned = slot.coarser.of(p).empty(), .seen = clock};
+            slot.words += slot.data->size(p);
+        }
+        slot.there = true;
+        for (unsigned p = 0; p < count; ++p)
+            if (pages[*first + p].pinned && !bring(*first + p)) {
+                const auto data = slot.data;
+                remove(mesh);
+                slot.data = data;
+                return false;
+            }
         describe(mesh);
-        return slot.there = true;
+        return true;
     }
-    // Its part of the tree.
+    [[nodiscard]] unsigned words(unsigned i) const { return slots[pages[i].mesh].data->size(pages[i].number); }
+    // A page and the coarser ones it needs, those first. Reads of all of them start together.
+    Got chain(unsigned i, std::uint64_t& taken) {
+        bool ready = fetch(i);
+        for (const auto above : slots[pages[i].mesh].coarser.of(pages[i].number)) {
+            const auto up = slots[pages[i].mesh].page + above;
+            pages[up].want = (std::max)(pages[up].want, pages[i].want);
+            pages[up].seen = clock;
+            if (pages[up].at != NONE)
+                continue;
+            const auto got = chain(up, taken);
+            if (got == Got::full)
+                return got;
+            ready &= got == Got::yes;
+        }
+        if (!ready)
+            return Got::later;
+        taken += 4ull * words(i);
+        return bring(i) ? Got::yes : Got::full;
+    }
+    // Whether the words of a page are in memory. Else it reads them, unless what shows more had no room last time.
+    bool fetch(unsigned i) {
+        auto& page = pages[i];
+        const auto& data = *slots[page.mesh].data;
+        if (data.here(page.number) || !page.read.empty())
+            return true;
+        const auto& away = data.away[page.number];
+        if (!page.reading) {
+            if (reads.size() >= READS || clock < page.again || page.want <= ceiling)
+                return false;
+            data.source->ask(away.at, away.words);
+            page.reading = true;
+            reads.push_back(i);
+        }
+        std::string why;
+        switch (data.source->take(away.at, page.read)) {
+        case render::clusters::Source::State::reading: return false;
+        case render::clusters::Source::State::ready:
+            try {
+                render::clusters::check(data, page.number, page.read);
+                page.reading = false;
+                page.fails = 0;
+                return true;
+            } catch (const std::runtime_error& error) {
+                why = error.what();
+            }
+            break;
+        case render::clusters::Source::State::failed: why = data.source->error(); break;
+        case render::clusters::Source::State::none: break; // Another device took it.
+        }
+        page.read = {};
+        page.reading = false;
+        std::erase(reads, i);
+        if (!why.empty()) {
+            trouble = why;
+            page.again = clock + (IDLE << (std::min)(page.fails++, 5u));
+        }
+        return false;
+    }
+    // Let go of what was read for a view that has moved on.
+    void forget() {
+        std::erase_if(reads, [&](unsigned i) { return (idle(i) || !(pages[i].reading || !pages[i].read.empty())) && unread(i); });
+        ceiling = std::exchange(refused, 0);
+    }
+    bool unread(unsigned i) {
+        auto& page = pages[i];
+        if (std::exchange(page.reading, false))
+            slots[page.mesh].data->source->drop(slots[page.mesh].data->away[page.number].at);
+        page.read = {};
+        return true;
+    }
+    bool bring(unsigned i) {
+        const auto count = words(i);
+        auto at = freeWords.take(count);
+        if (auto wanted = size; !at) {
+            wanted.words = unsigned((std::min)(std::uint64_t(size.words) + count, std::uint64_t(most.words)));
+            if (grow(wanted))
+                at = freeWords.take(count);
+        }
+        while (!at && leave(pages[i].want))
+            at = freeWords.take(count);
+        if (!at)
+            return false;
+        auto& page = pages[i];
+        page.at = *at;
+        usedWords += count;
+        const auto& slot = slots[page.mesh];
+        for (const auto above : slot.coarser.of(page.number))
+            ++pages[slot.page + above].finer;
+        if (page.read.empty())
+            borrow(page.mesh, true, 4ull * *at, std::as_bytes(slot.data->page(page.number)), i);
+        else {
+            auto& c = copies.emplace_back(Copy{true, 4ull * *at, std::exchange(page.read, {}), {}, nullptr, page.mesh, i});
+            c.bytes = std::as_bytes(std::span(c.own));
+        }
+        page.changed = true;
+        return true;
+    }
+    // Send away the page that shows least, for one that shows clearly more. Two pages would otherwise take turns.
+    bool leave(unsigned want) {
+        while (next < leaving.size()) {
+            const auto i = leaving[next];
+            auto& page = pages[i];
+            if (!idle(i) && std::uint64_t(page.want) * 3 / 2 >= want)
+                return false;
+            ++next;
+            if (page.finer || page.at == NONE)
+                continue;
+            const auto& slot = slots[page.mesh];
+            for (const auto above : slot.coarser.of(page.number))
+                --pages[slot.page + above].finer;
+            std::erase_if(copies, [&](const Copy& c) { return c.page == i; });
+            release(i);
+            page.changed = true;
+            return true;
+        }
+        return false;
+    }
+    void release(unsigned i) {
+        freeWords.give(std::exchange(pages[i].at, NONE), words(i));
+        usedWords -= words(i);
+    }
+    // Its part of the tree, without the table.
     void describe(unsigned mesh) {
         const auto& slot = slots[mesh];
         auto head = slot.data->head;
         head.record = slot.record;
         head.page = slot.page;
-        copy(mesh, false, 16ull * (meshBase() + 3 * mesh), std::span<const render::clusters::Mesh>(&head, 1));
+        copy(mesh, 16ull * (meshBase() + 3 * mesh), std::span<const render::clusters::Mesh>(&head, 1));
         // A record names those below it from the start of its mesh, so it copies as it is.
         borrow(mesh, false, 16ull * (recordBase() + 3ull * slot.record), std::as_bytes(std::span(slot.data->records)));
-        copy(mesh, false, 16ull * pageBase() + 4ull * slot.page, std::span<const unsigned>(slot.at));
+        for (unsigned p = 0; p < head.pages; ++p)
+            pages[slot.page + p].changed = true;
     }
-    template <class T> void copy(unsigned mesh, bool pool, std::uint64_t to, std::span<const T> values) {
-        const auto bytes = std::as_bytes(values);
-        auto& c = copies.emplace_back(Copy{pool, to, {bytes.begin(), bytes.end()}, {}, nullptr, mesh});
-        c.bytes = c.own;
+    void writeTable() {
+        for (unsigned i = 0; i < pages.size();) {
+            const auto mesh = pages[i].mesh;
+            std::vector<unsigned> at;
+            const auto first = i;
+            for (; i < pages.size() && pages[i].changed && pages[i].mesh == mesh; ++i) {
+                at.push_back(pages[i].at);
+                pages[i].changed = false;
+            }
+            if (at.empty())
+                ++i;
+            else
+                copy(mesh, 16ull * pageBase() + 4ull * first, std::span<const unsigned>(at));
+        }
     }
-    void borrow(unsigned mesh, bool pool, std::uint64_t to, std::span<const std::byte> bytes) {
-        copies.push_back({pool, to, {}, bytes, slots[mesh].data, mesh});
+    template <class T> void copy(unsigned mesh, std::uint64_t to, std::span<const T> values) {
+        static_assert(sizeof(T) % 4 == 0);
+        std::vector<unsigned> own(values.size_bytes() / 4);
+        std::memcpy(own.data(), values.data(), values.size_bytes());
+        auto& c = copies.emplace_back(Copy{false, to, std::move(own), {}, nullptr, mesh});
+        c.bytes = std::as_bytes(std::span(c.own));
+    }
+    void borrow(unsigned mesh, bool pool, std::uint64_t to, std::span<const std::byte> bytes, unsigned page = NONE) {
+        copies.push_back({pool, to, {}, bytes, slots[mesh].data, mesh, page});
     }
     Size size, most;
-    unsigned entryCount = 0, absent = 0, usedWords = 0;
+    unsigned entryCount = 0, absent = 0, usedWords = 0, lacking = 0, broken = 0;
+    unsigned refused = 0, ceiling = 0; // What the first page without room would have shown, in this turn and the last.
+    std::string trouble;
+    bool scarce = false;
     std::size_t followed = 0;
+    std::uint64_t clock = 0, arrived = 0, lastArrival = 0; // Pictures that said what they looked for.
     Places freeWords, freeRecords, freePages;
     std::vector<Slot> slots;
+    std::vector<Page> pages;
+    std::vector<unsigned> asks, leaving; // Of the table. The first ones of `leaving` go first.
+    std::vector<unsigned> reads;         // Of the table: on their way, or waiting for room.
+    std::size_t next = 0;                // In `leaving`.
 };
 
 // An outline shows an error later than light on a surface does, so a shadow may have twice as much.
@@ -527,6 +781,7 @@ class Lists {
         out.sizes = {unsigned(part.bins.size()), room.triangles, room.drawn, turn == PICTURE ? samples : 1};
         out.lists = {room.queue, room.queue + room.groups, room.queue + room.groups + room.laterRecords, room.items()};
         out.tree = {store.meshBase(), store.recordBase(), store.pageBase(), aim(turn, room)};
+        out.asks = {store.streams() ? Room::counters() : 0, 0, 0, 0};
         out.screen = turn == PICTURE ? screen : glm::vec4(side, side, 1, -1); // Shadows have one round.
     }
 
@@ -571,13 +826,15 @@ void Current::enter(const Lists& lists, unsigned view, std::size_t draws, Rounds
 }
 
 // A shadow page stays for many frames. One that was drawn with more error than asked, because its turn was too
-// short, draws again when there is time for it. What a page took says how many share a turn the next time.
+// short, draws again when there is time for it. So does one that drew something coarser for want of clusters, when
+// more have come. What a page took says how many share a turn the next time.
 class PageWatch {
   public:
     // Triangles that a page takes with all its detail, or `guess` for one that never drew.
     [[nodiscard]] float expects(unsigned slot, float guess) const { return slot < pages.size() && pages[slot].seen ? pages[slot].full : guess; }
-    // The next frame draws these pages. Returns its number, which comes back in SERIAL.
-    unsigned drew(const Lists& lists) {
+    // The next frame draws these pages, with the clusters of Store::arrivals(). Returns its number, which comes back
+    // in SERIAL.
+    unsigned drew(const Lists& lists, std::uint64_t arrivals = 0) {
         if (frames.size() == KEPT) { // Its answer never came. Without it nobody knows how its pages look.
             const auto old = std::move(frames.front());
             frames.erase(frames.begin());
@@ -586,7 +843,7 @@ class PageWatch {
                     if (!pending(slot))
                         pages[slot].error = SPARED, lost = true;
         }
-        auto& frame = frames.emplace_back(Frame{++serial, {}});
+        auto& frame = frames.emplace_back(Frame{++serial, arrivals, {}});
         for (unsigned turn = SHADOWS; turn < lists.turns(); ++turn) {
             auto& slots = frame.turns.emplace_back();
             for (const auto& change : lists.changed(turn)) {
@@ -602,8 +859,8 @@ class PageWatch {
         return serial;
     }
     // Give the counters of every frame that has finished since, and what a turn aims for. Returns the pages to
-    // draw again now.
-    std::span<const unsigned> again(std::span<const Counts> finished, unsigned aim) {
+    // draw again now. `quiet` when no more clusters are coming.
+    std::span<const unsigned> again(std::span<const Counts> finished, unsigned aim, std::uint64_t arrivals = 0, bool quiet = true) {
         out.clear();
         const float all = FILLED * float(aim);
         float left = all;
@@ -617,13 +874,15 @@ class PageWatch {
             auto& page = pages[slot];
             // Worth it when it gets clearly better.
             const float need = (std::min)(page.full, float(aim)), next = (std::max)(1.f, page.full / float(aim));
-            if (page.error <= (next > 1 ? 1.3f * next : 1) || page.asked || page.tries >= TRIES_EACH || pending(slot))
+            const bool better = page.error > (next > 1 ? 1.3f * next : 1) && page.tries < TRIES_EACH;
+            const bool finer = page.lacked && arrivals != page.arrivals && (quiet || serial - page.drawn >= PATIENCE);
+            if (!(better || finer) || page.asked || pending(slot))
                 continue;
             if (need > left && !(calm && out.empty())) // A large one goes alone.
                 continue;
             left -= need;
             page.asked = true;
-            ++page.tries;
+            page.tries += better;
             out.push_back(slot);
         }
         return out;
@@ -633,14 +892,18 @@ class PageWatch {
 
   private:
     static constexpr unsigned MOST = 16, TRIES_EACH = 8, KEPT = 16;
+    static constexpr unsigned PATIENCE = 30; // Frames that a page waits while clusters keep coming.
     struct Frame {
         unsigned serial;
+        std::uint64_t arrivals;
         std::vector<std::vector<unsigned>> turns;
     };
     struct Page {
         float error = 1, full = 0;
         unsigned tries = 0;
-        bool seen = false, asked = false;
+        bool seen = false, asked = false, lacked = false;
+        unsigned drawn = 0; // The number of that frame.
+        std::uint64_t arrivals = 0;
     };
     bool learn(const Counts& last, float& left) {
         const auto frame = std::ranges::find(frames, last[PICTURE][SERIAL], &Frame::serial);
@@ -651,7 +914,8 @@ class PageWatch {
             const auto& slots = frame->turns[turn];
             const float error = counts[FULL] ? 1e6f : (std::max)(1.f, std::bit_cast<float>(counts[COARSER])), drawn = float(counts[TRIANGLES]);
             for (const auto slot : slots)
-                pages[slot] = {error, drawn * (std::min)(error, 8.f) / float(slots.size()), pages[slot].tries, true, pages[slot].asked};
+                pages[slot] = {error, drawn * (std::min)(error, 8.f) / float(slots.size()), pages[slot].tries, true, pages[slot].asked,
+                               counts[LACKED] != 0, frame->serial, frame->arrivals};
             left -= drawn;
         }
         frames.erase(frame);

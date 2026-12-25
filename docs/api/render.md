@@ -145,6 +145,15 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::uint32_t indexCount`
 - `float error`
 
+### `engine::render::FinerLevels` — The first mip levels of an image that a .pages file keeps. A Stage reads them when a view needs them.
+- `std::uint32_t width = 0` — Of the whole image.
+- `std::uint32_t height = 0`
+- `std::uint32_t levels = 0`
+- `Format format = Format::rgba8`
+- `std::shared_ptr<clusters::Source> source`
+- `std::vector<clusters::Away> away` — Level 0 first.
+- `std::vector<clusters::Away> bc7` — The same levels in BC7 blocks. Only for universal blocks, and not always.
+
 ### `engine::render::Texture`
 - `std::string name`
 - `std::uint32_t width`
@@ -152,6 +161,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::uint32_t levels`
 - `Format format`
 - `std::vector<std::uint8_t> bytes` — tightly packed mip chain
+- `std::shared_ptr<const FinerLevels> finer{}` — Of an image that streams. The texture has only the levels behind those.
 
 ### `engine::render::Scene` — The host supplies validated, parent-first storage. Node, draw and material indices remain stable for the lifetime of a scene.
 - `std::vector<Node> nodes`
@@ -193,6 +203,7 @@ Note: Low-level pass encoding (`Renderer`, `DrawQueue`, `Visibility`, `Lod`, `We
 - `std::span<const Range> indices`
 - `std::span<const std::uint32_t> textures` — Appended or replaced images. Each index once.
 - `std::span<const Range> draws` — Draws that now show another mesh, or a new one.
+- `bool levelsOnly = false` — Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then keeps everything that does not depend on them.
 
 ### `engine::render::CompressionSupport` — Device compressed texture capability set reported by D3D12 or WebGPU. Both D3D12 (BC7_UNORM_SRGB) and WebGPU (texture-compression-{bc,astc,etc2}) guarantee sRGB format variants whenever the corresponding base feature is enabled.
 - `bool bc = false`

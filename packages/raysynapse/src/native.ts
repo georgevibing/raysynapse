@@ -24,7 +24,7 @@ export interface NativeRenderer {
   setSkyFile(data: number, bytes: number, name: string, turn: number, visible: boolean): void;
   clearSky(): void;
   drawsSky(): boolean;
-  load(data: number, bytes: number, name: string): number;
+  load(data: number, bytes: number, name: string, pages: string): number;
   createMesh(name: string, vertices: number, positions: number, normals: number, uvs: number, colours: number, indices: number, index: number): number;
   createShape(shape: string, name: string, a: number, b: number, c: number, segments: number): number;
   unload(model: number): boolean;

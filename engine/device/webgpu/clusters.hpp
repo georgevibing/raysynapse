@@ -82,7 +82,9 @@ class ClusterPass {
         namespace clusters = gpu::clusters;
         auto& eye = eyes.at(slot);
         told.clear();
-        for (auto& [tag, counts] : results.take()) {
+        for (auto& [tag, counts, asks] : results.take()) {
+            if (!asks.empty())
+                store.asked(asks);
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn) {
                 if (!tag.ran[turn])
                     counts[turn] = {};
@@ -90,6 +92,8 @@ class ClusterPass {
             }
             eyes.at(tag.slot).last = told.emplace_back(counts);
         }
+        store.turn(clusters::PACE);
+        askBytes = store.askBytes();
         const bool moved = fit(queue, store, lists, pixels);
         if (!eye.walk[0] || eye.instances.Get() != instances.Get() || eye.pyramid.Get() != pyramid.Get()) {
             eye.instances = instances;
@@ -137,6 +141,10 @@ class ClusterPass {
             send(c.pool ? pool : tree, c.to, c.bytes.data(), c.bytes.size());
         store.copies.clear();
         send(tree, 0, lists.entries.data(), lists.entries.size() * sizeof(clusters::Entry));
+        if (askBytes) { // Nobody has looked for a page yet.
+            zeros.resize(std::size_t(askBytes / 4));
+            send(counters, 4ull * clusters::Room::counters(), zeros.data(), std::size_t(askBytes));
+        }
         return moved;
     }
     // Pick what a turn draws. The draws of the turn before must be recorded already. The picture is the last one.
@@ -161,7 +169,7 @@ class ClusterPass {
         pass.End();
         if (turn == clusters::PICTURE)
             return;
-        if (const auto to = results.room())
+        if (const auto to = results.room(askBytes))
             encoder.CopyBufferToBuffer(counters, 0, to, 4 * clusters::BINS * turn, 4 * clusters::BINS);
     }
 
@@ -187,11 +195,14 @@ class ClusterPass {
         now.slot = slot;
         for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
             now.ran[turn] = turn == clusters::PICTURE || turns[turn].seedBytes;
-        if (const auto to = results.room())
+        if (const auto to = results.room(askBytes)) {
             encoder.CopyBufferToBuffer(counters, 0, to, 4 * clusters::BINS * clusters::PICTURE, 4 * clusters::BINS);
+            if (askBytes)
+                encoder.CopyBufferToBuffer(counters, 4ull * clusters::Room::counters(), to, sizeof(Counts), askBytes);
+        }
     }
     // Call after the submission that holds the last pickAgain. Starts its readback.
-    void submitted() { results.submitted(now); }
+    void submitted() { results.submitted(now, askBytes); }
 
     // For ScenePass::bindCollected.
     [[nodiscard]] const wgpu::Buffer& triangles() const { return indices; }
@@ -227,8 +238,9 @@ class ClusterPass {
             at = gpu.CreateBuffer(&desc);
             moved = true;
         };
-        if (!counters) {
-            own(counters, 4ull * clusters::Room::counters(), BufferUsage::CopySrc);
+        if (!counters || counters.GetSize() < 4ull * clusters::Room::counters() + askBytes)
+            own(counters, 4ull * clusters::Room::counters() + askBytes, BufferUsage::CopySrc);
+        if (!args) {
             own(args, 4ull * clusters::Room::arguments(), BufferUsage::Indirect);
         }
         std::size_t seeds = 0;
@@ -297,6 +309,8 @@ class ClusterPass {
     std::vector<Eye> eyes;
     std::vector<gpu::clusters::Counts> told; // Of all frames whose counters the last begin() found.
     std::array<std::vector<unsigned>, gpu::clusters::TURNS> start;
+    std::vector<unsigned> zeros;
+    std::uint64_t askBytes = 0; // Of the pages that the views of this frame look for, behind the counters.
     Readback<Counts, Ran> results;
     Ran now;
     std::uint64_t largest = 0;

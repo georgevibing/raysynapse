@@ -5,6 +5,11 @@
 //  - no more blocks differ than with detail levels;
 // Changed after the first run: the shots had one sample for each pixel, where leaves flip whole pixels whatever
 // draws them (1.18% with clusters, 1.06% with detail levels). They are temporal now, as in the comparison scenes.
+//  - with room for a quarter of the models, and with a file that cannot be read, nothing is left out: the models
+//    cover at least 90% of the pixels that they cover whole. The first limit, 5% of the blocks and 40 codes,
+//    measured how coarse the leaves are (9.04%, up to 43.2, without a hole).
+//  - a board whose images stream looks as it does with the images in its pack: at most .1% of the pixels differ by more
+//    than 2 codes. Without its file it is there and blurred. Blocks do not show that, for their average stays.
 //  - what stands in the way is named, and what the browser still compiles draws from detail levels meanwhile.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -72,6 +77,63 @@ export function checkClusters(dir, web) {
     const same = compare(name, 'still');
     if (same.share > .1) failures.push(`${name} is not the picture of the same scene in one piece: ${line(same)}`);
   }
+  // With less memory than the models take. After a jump to another place it holds what shows there, shadows too, and
+  // where even that is too much it draws all of the scene with less detail.
+  for (const name of ['stream', 'tight']) {
+    const { used, waiting, missing } = states[name];
+    expect(name, 'clusters', '');
+    if (missing || used > (name === 'stream' ? 3 : 1) * 2 ** 20 || (name === 'stream') !== !waiting) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+  }
+  const there = compare('stream', 'far'), tight = compare('tight', 'still-full');
+  console.log(`stream   ${line(there)} beside the whole model, tight ${line(tight)}`);
+  if (there.share > .1) failures.push(`stream is not the picture with the whole model: ${line(there)}`);
+  const covers = (name) => { // Brown and green pixels. The sky and the ground have more blue.
+    const { data } = image(name);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) count += Math.max(data[i], data[i + 1]) > data[i + 2] + 12 ? 1 : 0;
+    return count;
+  };
+  for (const name of ['tight', 'lost', 'light']) {
+    const share = covers(name) / covers('still-full');
+    console.log(`${name.padEnd(8)} covers ${(100 * share).toFixed(1)}% of what the whole models do`);
+    if (!(share > .9)) failures.push(`${name} leaves something out: it covers ${(100 * share).toFixed(1)}%`);
+  }
+  // The same from files, and one that cannot be read. The pack then holds hardly more than the simplest version.
+  // `host` reads from a server that only sends whole files.
+  for (const name of ['disk', 'host']) {
+    expect(name, 'clusters', '');
+    const { waiting, failed, used } = states[name], apart = compare(name, 'far');
+    if (waiting || failed || used > 3 * 2 ** 20) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    console.log(`${name.padEnd(8)} ${line(apart)} beside the whole model`);
+    if (apart.share > .1) failures.push(`${name} is not the picture with the whole model: ${line(apart)}`);
+  }
+  if (!states.lost.failed || !states.lost.error.includes('No such file')) failures.push(`lost: ${JSON.stringify(states.lost)}`);
+  expect('light', 'off', '');
+  const lost = compare('lost', 'still-full'), light = compare('light', 'still-full');
+  console.log(`lost     ${line(lost)} from every triangle, light ${line(light)}`);
+  const pixels = (a, b) => {
+    const x = image(a).data, y = image(b).data;
+    let over = 0, most = 0;
+    for (let i = 0; i < x.length; i += 4) {
+      const apart = Math.max(...[0, 1, 2].map((k) => Math.abs(x[i + k] - y[i + k])));
+      most = Math.max(most, apart);
+      over += apart > 2 ? 1 : 0;
+    }
+    return { share: (400 * over) / x.length, most };
+  };
+  for (const name of ['board-disk', 'board-host', 'board-lost']) {
+    const { images } = states[name], apart = pixels(name, 'board');
+    console.log(`${name.padEnd(10)} ${line(apart)} of the pixels beside images in the pack, ${(images.used / 2 ** 20).toFixed(1)} MiB`);
+    if (name === 'board-lost') {
+      if (images.images !== 3 || images.waiting !== 3 || !images.failed || !images.error.includes('No such file')) failures.push(`${name}: ${JSON.stringify(images)}`);
+      const share = covers(name) / covers('board');
+      if (!(share > .95) || apart.share < 1) failures.push(`${name} covers ${(100 * share).toFixed(1)}% and differs by ${line(apart)}`);
+    } else {
+      if (images.images !== 3 || images.waiting || images.failed || images.error || images.used < 1.3 * 2 ** 20) failures.push(`${name}: ${JSON.stringify(images)}`);
+      if (apart.share > .1) failures.push(`${name} is not the picture with the images in the pack: ${line(apart)}`);
+    }
+  }
+  if (states.board.images.images) failures.push(`board: ${JSON.stringify(states.board.images)}`);
   // Shadow pages that detail levels filled meanwhile must not stay.
   const late = compare('late-2', 'still');
   if (late.share > .1) failures.push(`late-2 is not the picture of a scene that starts with clusters: ${line(late)}`);

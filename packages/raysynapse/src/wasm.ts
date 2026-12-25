@@ -8,6 +8,8 @@ export interface Runtime extends Memory {
   _free(address: number): void;
   getExceptionMessage(error: unknown): [type: string, message: string];
   decrementExceptionRefcount(error: unknown): void;
+  stackSave(): number;
+  stackRestore(address: number): void;
 }
 
 /** Where a file of the package is: next to this script, or under `assetBase`. */
@@ -85,9 +87,12 @@ export function lend<T>(module: Runtime, arrays: readonly (ArrayBufferView | nul
 
 /** Run a call into a module. `what` names it in the error for a fault inside. */
 export function guard<T>(module: Runtime, what: string, run: () => T, code?: ErrorCode): T {
+  const stack = module.stackSave();
   try {
     return run();
   } catch (error) {
+    // An exception that leaves the module leaves its stack behind. A frame that fails again and again would fill it.
+    module.stackRestore(stack);
     if (error instanceof RaySynapseError) throw error;
     if (error instanceof Error) return fail('internal', `${what} stopped: ${error.message}`, error);
     const [type, message] = module.getExceptionMessage(error);

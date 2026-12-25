@@ -2,12 +2,14 @@
 # Asset Packs and Background Streaming
 
 Target: `engine::assets + engine::assets-stream` · `#include <engine/assets/stream.hpp>`
-Headers: `engine/assets/pack.hpp`, `engine/assets/stream.hpp`
+Headers: `engine/assets/pack.hpp`, `engine/assets/stream.hpp`, `engine/assets/pages.hpp`
 Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 
 ## Free Functions, Enums and Constants
 - `inline constexpr uint32_t engine::assets::kMinSceneVersion = 1`
 - `inline constexpr uint32_t engine::assets::kMaxSceneVersion = 2`
+- `inline constexpr std::string_view engine::assets::PAGES_MAGIC = "PAGES001"` — A .pages file starts with these eight bytes and its length in words of four bytes, a whole number of 64 bits.
+- `inline constexpr size_t engine::assets::PAGES_HEADER = 16`
 - `inline constexpr uint32_t engine::assets::SceneFeature::none = 0`
 - `inline constexpr uint32_t engine::assets::SceneFeature::uastcTextures = 1u << 0` — Universal UASTC 4x4 textures (Format::uastc = 9, Format::uastcsrgb = 10).
 - `inline constexpr uint32_t engine::assets::SceneFeature::mobileBlockTextures = 1u << 1` — Native ASTC 4x4 or ETC2 block textures (Format::astc4x4* = 5..6, Format::etc2* = 7..8).
@@ -21,6 +23,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `enum class engine::assets::Schedule : uint8_t { automatic, worker, cooperative }`
 - `enum class engine::assets::LoadStatus : uint8_t { idle, loading, ready, failed, cancelled }`
 - `inline auto engine::assets::sceneDecoder(ReadOptions options = {})` — Decode a scene pack from either a path or bytes. The decoder copies the magic text before this call returns, so the caller may change or free it.
+- `std::shared_ptr<render::clusters::Source> engine::assets::openPages(const std::filesystem::path& where)` — Natively a file, read on a thread of its own where the build has threads. Throws std::runtime_error when there is none or when it is something else.
 
 ### `engine::assets::PackInfo`
 - `std::string magic`
@@ -46,6 +49,7 @@ Note: Low-level binary `Reader` stays in `engine/assets/pack.hpp`.
 - `bool validateSurface = false` — Validate calibrated metallic-roughness geometry and map semantics.
 - `PackInfo* info = nullptr` — Optional output filled with decoded pack header metadata on success.
 - `bool deriveThinFeatures = false` — Derive local widths for rigid rods, strips and rectangular emitters after decoding.
+- `std::shared_ptr<render::clusters::Source> pages = {}` — The .pages file of a pack that was imported with --stream, from openPages() in pages.hpp. Such a pack does not load without it, and any other ignores it.
 
 ### `engine::assets::Cancelled` — Thrown by a reader whose load was cancelled through CancelScope. Plain loads never throw it.
 - `Cancelled()`

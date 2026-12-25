@@ -59,15 +59,52 @@ struct Cluster {
 };
 static_assert(sizeof(Cluster) == 64);
 
+// Reads pages that are not in memory. A device asks for what a view needs and looks for the answer in a later
+// frame, so nothing waits for a disk. Several devices may share one. assets::openPages reads a file or an address.
+class Source {
+  public:
+    enum class State { none, reading, ready, failed };
+    virtual ~Source() = default;
+    // Start to read so many words, from this one of the file. Asking twice is one read.
+    virtual void ask(std::uint64_t at, std::uint32_t words) = 0;
+    // What became of it. `ready` moves the words into `out`. That and `failed` forget the read.
+    virtual State take(std::uint64_t at, std::vector<std::uint32_t>& out) = 0;
+    // Nobody wants it any more.
+    virtual void drop(std::uint64_t at) = 0;
+    // Why a read failed, for people.
+    [[nodiscard]] virtual std::string error() const = 0;
+};
+// For every page, the other pages with the coarser versions of what it holds. A device that has a page needs
+// those as well. Without them it would draw something coarser still, and that covers the page too.
+struct Coarser {
+    std::vector<std::uint32_t> first{0}, pages;
+    [[nodiscard]] std::span<const std::uint32_t> of(std::uint32_t page) const {
+        return std::span(pages).subspan(first.at(page), first.at(page + 1) - first[page]);
+    }
+};
+// A page that its Source has.
+struct Away {
+    std::uint64_t at = 0; // Words from the start of the file.
+    std::uint32_t words = 0, sum = 0; // How many, and their checksum().
+    std::uint32_t clusters = 0;
+};
+
 // One mesh by itself: `head.record` and `head.page` are zero.
 struct Data {
     Mesh head;
     std::vector<Record> records;
     std::vector<std::uint32_t> pages{0}; // Where each page starts in `words`, and where the last one ends.
     std::vector<std::uint32_t> words;
+    // For a mesh that keeps some of its pages in a file. They take no words here. Both lists are empty when all are
+    // here, and coarser() then finds the second.
+    std::shared_ptr<Source> source;
+    std::vector<Away> away; // By page.
+    Coarser above;
     [[nodiscard]] std::span<const std::uint32_t> page(std::uint32_t i) const {
         return std::span(words).subspan(pages.at(i), pages.at(i + 1) - pages[i]);
     }
+    [[nodiscard]] bool here(std::uint32_t i) const { return pages.at(i) != pages.at(i + 1); }
+    [[nodiscard]] std::uint32_t size(std::uint32_t i) const { return here(i) || away.empty() ? pages.at(i + 1) - pages[i] : away.at(i).words; }
     [[nodiscard]] std::uint64_t bytes() const noexcept {
         return records.size() * sizeof(Record) + words.size() * sizeof(std::uint32_t);
     }
@@ -84,6 +121,26 @@ struct Set {
 inline Cluster cluster(std::span<const std::uint32_t> page, std::uint32_t slot) {
     Cluster out;
     std::memcpy(static_cast<void*>(&out), page.data() + std::size_t(slot) * (sizeof(Cluster) / 4), sizeof(Cluster));
+    return out;
+}
+
+inline Coarser coarser(const Data& mesh) {
+    if (!mesh.away.empty())
+        return mesh.above;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+    for (const auto& r : mesh.records)
+        for (std::uint32_t k = 0; r.group() && k < (r.count & ~GROUP); ++k)
+            if (const auto finer = cluster(mesh.page(r.to), r.at + k).finer; finer != NONE && finer != r.to)
+                pairs.emplace_back(finer, r.to);
+    std::ranges::sort(pairs);
+    const auto twice = std::ranges::unique(pairs);
+    pairs.erase(twice.begin(), twice.end());
+    Coarser out;
+    for (std::uint32_t page = 0, i = 0; page < mesh.head.pages; ++page) {
+        for (; i < pairs.size() && pairs[i].first == page; ++i)
+            out.pages.push_back(pairs[i].second);
+        out.first.push_back(std::uint32_t(out.pages.size()));
+    }
     return out;
 }
 
@@ -112,16 +169,51 @@ inline Corner corner(const Mesh& mesh, std::span<const std::uint32_t> page, cons
             glm::vec4(w[6] & 255, w[6] >> 8 & 255, w[6] >> 16 & 255, w[6] >> 24) / 255.f};
 }
 
+namespace detail {
+inline void need(bool ok, const char* what) {
+    if (!ok)
+        throw std::runtime_error(std::string("Invalid clusters: ") + what);
+}
+inline bool sound(const glm::vec4& s) {
+    return std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) && std::isfinite(s.w) && s.w >= 0;
+}
+// A cluster in page `number` of a mesh with `pages`, whose head lies inside the page.
+inline Cluster check(std::span<const std::uint32_t> page, std::uint32_t slot, std::uint32_t number, std::uint32_t pages) {
+    const auto c = cluster(page, slot);
+    need(sound(c.bounds) && sound(c.sphere) && std::isfinite(c.error) && c.error >= 0, "a cluster without a size");
+    need(c.triangles() >= 1 && c.triangles() <= TRIANGLES && c.corners() >= 3 && c.corners() <= CORNERS &&
+             c.corner <= page.size() && std::uint64_t(c.corners()) * CORNER_WORDS <= page.size() - c.corner &&
+             c.triangle <= page.size() && c.triangles() <= page.size() - c.triangle,
+         "a cluster outside its page");
+    // Coarse pages come first, so a device that looks for the coarser ones of a page comes to an end.
+    need(c.finer == NONE || (c.finer >= number && c.finer < pages), "a finer version in a missing page");
+    for (std::uint32_t t = 0; t < c.triangles(); ++t) {
+        const auto w = page[c.triangle + t];
+        need((w & 255) < c.corners() && (w >> 8 & 255) < c.corners() && (w >> 16) < c.corners(),
+             "a triangle with a missing corner");
+    }
+    return c;
+}
+} // namespace detail
+
+inline std::uint32_t checksum(std::span<const std::uint32_t> words) noexcept {
+    std::uint32_t sum = 2166136261u;
+    for (const auto w : words)
+        sum = (sum ^ w) * 16777619u;
+    return sum;
+}
+// What a Source read for a page. Throws std::runtime_error as check() does.
+inline void check(const Data& mesh, std::uint32_t page, std::span<const std::uint32_t> words) {
+    const auto& away = mesh.away.at(page);
+    detail::need(words.size() == away.words && checksum(words) == away.sum, "a page that belongs to another import");
+    for (std::uint32_t slot = 0; slot < away.clusters; ++slot)
+        (void)detail::check(words, slot, page, mesh.head.pages);
+}
+
 // Everything a graphics card follows without looking: numbers of records, pages, clusters and words. Throws
 // std::runtime_error. Data from a file or built by hand passes here before a device sees it.
 inline void check(const Data& mesh) {
-    const auto need = [](bool ok, const char* what) {
-        if (!ok)
-            throw std::runtime_error(std::string("Invalid clusters: ") + what);
-    };
-    const auto sound = [](const glm::vec4& s) {
-        return std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) && std::isfinite(s.w) && s.w >= 0;
-    };
+    using detail::need, detail::sound;
     const auto& head = mesh.head;
     const auto& records = mesh.records;
     need(sound({head.origin, 0}) && std::isfinite(head.step) && head.step > 0, "a grid without a step");
@@ -131,8 +223,19 @@ inline void check(const Data& mesh) {
     need(head.pages >= 1 && mesh.pages.size() == std::size_t(head.pages) + 1 && mesh.pages.front() == 0 &&
              mesh.pages.back() == mesh.words.size(),
          "the pages do not fill the data");
-    for (std::uint32_t p = 0; p < head.pages; ++p)
-        need(mesh.pages[p] < mesh.pages[p + 1] && mesh.pages[p + 1] - mesh.pages[p] <= PAGE_WORDS, "a page of the wrong size");
+    const bool whole = mesh.away.empty();
+    need(whole || (mesh.source && mesh.away.size() == head.pages && mesh.above.first.size() == std::size_t(head.pages) + 1 &&
+                   mesh.above.first.front() == 0 && mesh.above.first.back() == mesh.above.pages.size()),
+         "pages in a file that nothing reads");
+    for (std::uint32_t p = 0; p < head.pages; ++p) {
+        need(mesh.pages[p] <= mesh.pages[p + 1] && mesh.size(p) >= 1 && mesh.size(p) <= PAGE_WORDS, "a page of the wrong size");
+        if (whole)
+            continue;
+        const auto from = mesh.above.first[p], to = mesh.above.first[p + 1];
+        need(from <= to && to <= mesh.above.pages.size() && (from < to || mesh.here(p)), "no coarser version of a page");
+        for (auto i = from; i < to; ++i)
+            need(mesh.above.pages[i] < p, "a coarser version in a missing page");
+    }
     // Records only point down, so one pass in order visits every parent first.
     std::vector<std::uint8_t> steps(records.size());
     std::fill_n(steps.begin(), head.roots, std::uint8_t(1));
@@ -154,28 +257,22 @@ inline void check(const Data& mesh) {
             continue;
         }
         need(r.to < head.pages, "a group in a missing page");
-        last |= r.error == (std::numeric_limits<float>::max)(); // Nothing coarser replaces it.
-        const auto page = mesh.page(r.to);
-        need(std::uint64_t(r.at + count) * (sizeof(Cluster) / 4) <= page.size(), "a group outside its page");
-        for (std::uint32_t k = 0; k < count; ++k, ++clusters) {
-            const auto c = cluster(page, r.at + k);
-            need(sound(c.bounds) && sound(c.sphere) && std::isfinite(c.error) && c.error >= 0 && c.error <= r.error,
-                 "a cluster without a size");
-            need(c.triangles() >= 1 && c.triangles() <= TRIANGLES && c.corners() >= 3 && c.corners() <= CORNERS &&
-                     c.corner <= page.size() && std::uint64_t(c.corners()) * CORNER_WORDS <= page.size() - c.corner &&
-                     c.triangle <= page.size() && c.triangles() <= page.size() - c.triangle,
-                 "a cluster outside its page");
-            need(c.finer == NONE || c.finer < head.pages, "a finer version in a missing page");
+        const bool simplest = r.error == (std::numeric_limits<float>::max)(); // Nothing coarser replaces it.
+        last |= simplest;
+        need(std::uint64_t(r.at) + count <= mesh.size(r.to) / (sizeof(Cluster) / 4), "a group outside its page");
+        clusters += count;
+        if (!mesh.here(r.to)) {
+            need(!simplest && std::uint64_t(r.at) + count <= mesh.away[r.to].clusters, "a coarsest version that is not here");
+            continue;
+        }
+        for (std::uint32_t k = 0; k < count; ++k) {
+            const auto c = detail::check(mesh.page(r.to), r.at + k, r.to, head.pages);
+            need(c.error <= r.error, "a cluster without a size");
             triangles += c.finer == NONE ? c.triangles() : 0;
-            for (std::uint32_t t = 0; t < c.triangles(); ++t) {
-                const auto w = page[c.triangle + t];
-                need((w & 255) < c.corners() && (w >> 8 & 255) < c.corners() && (w >> 16) < c.corners(),
-                     "a triangle with a missing corner");
-            }
         }
     }
     need(last, "no coarsest version");
-    need(clusters == head.clusters && triangles == head.triangles, "the number of clusters is wrong");
+    need(clusters == head.clusters && (!whole || triangles == head.triangles), "the number of clusters is wrong");
 }
 inline void check(const Set& set, std::size_t draws) {
     if (set.draws.empty() && set.empty())

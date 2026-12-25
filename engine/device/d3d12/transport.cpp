@@ -1540,10 +1540,12 @@ struct Pipeline::Impl {
         const auto vertices = geometry.vbv.SizeInBytes / sizeof(render::Vertex);
         const auto indices = geometry.ibv.SizeInBytes / sizeof(std::uint32_t);
         const auto result = geometry.edit(context, heap, scene, change);
-        diffuse.edited(change, vertices, indices, scene);
         const auto serial = context.latest();
-        skin.rebind();
-        skins.edited();
+        if (!change.levelsOnly) {
+            diffuse.edited(change, vertices, indices, scene);
+            skin.rebind();
+            skins.edited();
+        }
         bound = geometry.maps;
         if (result.heapReplaced) {
             reservedViews(heap);
@@ -1577,7 +1579,7 @@ struct Pipeline::Impl {
         if (overlay)
             overlay->pass.refresh(context, geometry.textures, change.textures);
         context.diagnostics();
-        UINT64 retiring = 0;
+        UINT64 retiring = geometry.spareImages.held();
         for (const auto& item : geometry.retired)
             retiring += item.bytes;
         return {result.uploaded, geometry.vertexCapacity + geometry.indexCapacity + geometry.bakedCapacity, retiring,
@@ -3268,7 +3270,7 @@ bool Pipeline::coatMapsLimited() const noexcept {
     return false; // The material table holds every map.
 }
 DeviceLimits Pipeline::limits() const noexcept {
-    return {UINT32_MAX, UINT32_MAX}; // A vertex buffer view counts its bytes in 32 bits.
+    return {UINT32_MAX, UINT32_MAX, D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION}; // A vertex buffer view counts its bytes in 32 bits.
 }
 std::optional<std::uint64_t> Pipeline::localMemoryHeadroom() const noexcept {
     return impl_->localHeadroom();

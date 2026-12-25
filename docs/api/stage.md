@@ -19,7 +19,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `inline void engine::stage::level_detail::readShots(Reader& in, LevelFile& out)` — The film shots of a level, version 1. The chunk is optional, but a damaged one is refused.
 - `inline bool engine::stage::level_detail::finite(float x)`
 - `inline bool engine::stage::level_detail::affine(const glm::mat4& m)`
-- `inline LevelFile engine::stage::readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {})` — Decode a level file. Refuses a newer version, an unknown feature bit or required chunk, a truncated or damaged file and references that point nowhere, with an exception that names the file, what is wrong and the command that rebuilds it.
+- `inline LevelFile engine::stage::readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {}, std::shared_ptr<render::clusters::Source> pages = {})` — Decode a level file. Refuses a newer version, an unknown feature bit or required chunk, a truncated or damaged file and references that point nowhere, with an exception that names the file, what is wrong and the command that rebuilds it. A level that was imported with --stream also needs its .pages file, from assets::openPages().
 - `inline render::lights::Light engine::stage::localLight(const LevelLight& light, const glm::mat4& world)` — KHR_lights_punctual to the renderer. A light shines along the -Z axis of its node, and the node's scale does not change it. Point and spot lights keep their candela: intensity is colour times candela, range and cone angles are unchanged. Throws std::invalid_argument that names the light for a directional light or a light the renderer cannot take.
 - `inline LevelSun engine::stage::levelSun(const LevelLight& light, const glm::mat4& world)`
 - `inline render::Perspective engine::stage::levelView(const LevelCamera& camera, const glm::mat4& world, float aspect, float farWithout = 10000)` — A glTF camera looks along the -Z axis of its node, with +Y up. A camera without a far plane draws to farWithout metres.
@@ -105,7 +105,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `render::CompressionSupport textureSupport() const noexcept`
 - `void setTextureSupport(render::CompressionSupport support) noexcept`
 - `void reserve(std::uint64_t vertexBytes, std::uint32_t draws = 0)` — Make room now for models without a skeleton that are loaded later. While animated copies are on the stage, a model that needs more room than is spare has every one of their vertices moved up first, and with a crowd that is a long frame. Call this before the crowd comes, with the most vertex bytes and parts such models hold at one time. Past a budget it throws Full and changes nothing.
-- `Model load(std::span<const std::byte> pack, std::string name = {})` — Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and clips. The bytes are not kept. A file that cannot be read or does not fit a budget throws and leaves the stage as it was.
+- `Model load(std::span<const std::byte> pack, std::string name = {}, std::shared_ptr<render::clusters::Source> pages = {})` — Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and clips. The bytes are not kept. A file that cannot be read or does not fit a budget throws and leaves the stage as it was. A model that was imported with --stream also needs its other file, from assets::openPages().
 - `Model load(render::Scene&& mesh, std::string name = {})` — Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
 - `bool unload(Model model)` — Remove a model, every copy of it and what they stored. Returns false for a model that is already gone.
 - `Object spawn(Model model, const glm::mat4& at = glm::mat4(1))` — Add a copy of a model.
@@ -152,6 +152,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `UpdateReport update(float seconds)` — Advance every animated copy and pose its vertices. Call once a frame before sync. Invalid time rejects the whole step.
 - `std::uint64_t pendingEditBytes()` — Bulk bytes in the next sync, including each GPU spawn's rest and influence data. Excludes GPU alignment, buffer growth and per-frame posing (including shape edits).
 - `template <class Device> auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))>` — Tell the device that draws this scene what changed since the last sync. Call it before drawing. If the device refuses the edit it throws, and the same edit is offered again next time.
+- `const ImageState& images() const noexcept` — The images of models that were imported with --stream, as the last sync left them.
 - `Stats stats() const noexcept`
 
 ### `engine::stage::LevelLimits` — What a level may hold.
@@ -236,6 +237,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::vector<LevelNode> nodes`
 - `std::vector<LevelShot> shots` — In the order they begin on the timeline.
 - `LevelInfo info`
+- `std::shared_ptr<render::clusters::Source> pages` — What readLevel was given, for models that stream.
 - `render::Scene scene(std::size_t model) const` — One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
 - `const LevelNode* node(std::string_view nodeName) const noexcept` — The first node with this name, or null.
 

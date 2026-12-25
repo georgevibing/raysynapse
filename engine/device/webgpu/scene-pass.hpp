@@ -397,6 +397,14 @@ class ScenePass {
     render::CompressionSupport compression{};
     std::vector<TextureSlot> textureInfo;
     std::vector<render::Format> sourceFormatList;
+    std::vector<wgpu::Texture> sceneTextures; // One for each image, or empty for the later layers of an array.
+    // Images that others replaced. The next one of the same shape goes in there, because new memory can take a browser 100 ms.
+    static constexpr std::uint64_t SPARE_IMAGES = 64ull << 20;
+    struct SpareImage {
+        wgpu::Texture texture;
+        std::uint64_t bytes = 0;
+    };
+    std::vector<SpareImage> spareImages;
 
     void upload(const wgpu::Texture& dest, const render::Texture& src, unsigned layer) const;
 };

@@ -76,6 +76,8 @@ Context::Context(bool validate, DXGI_GPU_PREFERENCE preference) {
         raytracing =
             SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options))) &&
             options.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 newer{}; // Windows that knows them knows the flag.
+        notZeroed = SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &newer, sizeof(newer)));
         adapter = std::move(candidate);
         name = utf8;
         break;

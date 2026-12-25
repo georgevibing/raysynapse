@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CLUSTER_TRIANGLES, clusterMesh, clustersReady, pickClusters } from '../engine/assets/clusters.mjs';
-import { CLUSTER_WORDS, GROUP, NONE, PAGE_WORDS, RECORD_WORDS, clusterSection, packClusters } from '../engine/assets/cluster-pack.mjs';
+import { CLUSTER_TRIANGLES, clusterMesh, clustersReady, cutClusters, pickClusters } from '../engine/assets/clusters.mjs';
+import { AWAY, CLUSTER_WORDS, GROUP, MESH_WORDS, NONE, PAGE_WORDS, PAGES_MAGIC, RECORD_WORDS, checksum, clusterSection, packClusters, pagesHead } from '../engine/assets/cluster-pack.mjs';
 
 await clustersReady;
 
@@ -266,4 +266,54 @@ test('the chunk holds shared meshes once', () => {
   assert.equal(two.bytes.length, one.bytes.length + 8);
   assert.deepEqual([...new Uint32Array(two.bytes.buffer, 0, 5)], [3, 0, NONE, 0, 1]);
   assert.equal(clusterSection([{}, {}]), null);
+});
+
+test('a mesh that streams keeps its simplest pages in the pack and the others in a file', () => {
+  const packs = [ring(256, 128), sheet(150)].map((source) => packClusters(clusterMesh(source.vertex, source.index))), draws = [{ clusters: packs[1] }, {}, { clusters: packs[0] }];
+  const whole = clusterSection(draws), split = clusterSection(draws, { apart: true, first: 3 * 2 ** 32 + 5 });
+  assert.equal(whole.version, 1);
+  assert(!whole.apart && split.version === 2 && split.bytes.length < whole.bytes.length / 4);
+  const all = [packs[1], packs[0]], pages = all.flatMap((m) => m.pages), words = new Uint32Array(split.bytes.buffer);
+  let o = 1 + draws.length + 1 + 2 * MESH_WORDS;
+  o += 1 + words[o] * RECORD_WORDS;
+  assert.equal(words[o++], pages.length);
+  const sizes = words.subarray(o, o += pages.length);
+  assert.deepEqual([...words.subarray(o, o += 2)], [5, 3], 'Where they start in the file');
+  const sums = words.subarray(o, o += pages.length), counts = words.subarray(o, o += pages.length);
+  const file = Buffer.concat(split.apart.map((part) => Buffer.from(part.buffer, part.byteOffset, part.byteLength)));
+  const head = pagesHead(file.length / 4);
+  assert.equal(head.toString('ascii', 0, 8), PAGES_MAGIC);
+  assert.equal(Number(head.readBigUInt64LE(8)) * 4, head.length + file.length);
+  let at = 0, link = o, inside = o + counts.reduce((n, x) => n + x, 0), page = 0;
+  for (const mesh of all)
+    for (const [i, own] of mesh.pages.entries()) {
+      const above = words.subarray(link, link += counts[page]), away = !!(sizes[page] & AWAY);
+      assert.equal(away, above.length > 0, 'What has no coarser version stays in the pack');
+      assert.equal((sizes[page] & ~AWAY) >>> 0, own.length);
+      assert.equal(sums[page], checksum(own));
+      // The pages with a cluster whose finer version is in this one.
+      const coarser = mesh.pages.flatMap((p, k) => (k === i || !Array.from({ length: p[10] / CLUSTER_WORDS }, (_, c) => p[c * CLUSTER_WORDS + 12]).includes(i) ? [] : [k]));
+      assert.deepEqual([...above], coarser);
+      assert(coarser.every((k) => k < i), 'Coarse pages come first');
+      const read = away ? new Uint32Array(file.buffer.slice(file.byteOffset + at, file.byteOffset + (at += 4 * own.length))) : words.subarray(inside, inside += own.length);
+      assert.deepEqual(read, own);
+      ++page;
+    }
+  assert(at === file.length && inside === words.length);
+  // One that fits a page has nothing to stream.
+  const small = ring(24, 12), one = [{ clusters: packClusters(clusterMesh(small.vertex, small.index)) }];
+  assert.equal(clusterSection(one, { apart: true }).version, 1);
+});
+
+test('one error everywhere gives a closed mesh with fewer triangles', () => {
+  const source = ring(160, 80), mesh = clusterMesh(source.vertex, source.index), at = place(mesh);
+  assert.deepEqual(triangles(cutClusters(mesh, 0)), triangles(source.index));
+  let last = Infinity;
+  for (const error of [...new Set(mesh.groups.map((g) => g.error))].filter(Number.isFinite).sort((a, b) => a - b)) {
+    const cut = cutClusters(mesh, error);
+    assert(cut.length < last);
+    assert.deepEqual(open(cut, at), [], `Gaps with an error of ${error}`);
+    last = cut.length;
+  }
+  assert(last < source.index.length / 20);
 });

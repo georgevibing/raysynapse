@@ -578,10 +578,11 @@ struct RasterStorage {
     [[nodiscard]] std::uint64_t total() const noexcept { return window + histories + sun + pages + targets; }
 };
 
-// The largest buffers a device takes, in bytes. See Pipeline::limits.
+// The largest buffers, in bytes, and images that a device takes. See Pipeline::limits.
 struct DeviceLimits {
     std::uint64_t buffer = 0;  // Any one buffer. All vertices of a scene share one, at 64 bytes each.
     std::uint64_t storage = 0; // One that a shader reads: the instances of a scene, or the pose of GPU skinning.
+    std::uint32_t texture = 0; // Texels along a side of an image.
     bool operator==(const DeviceLimits&) const = default;
 };
 
@@ -598,6 +599,9 @@ struct GeometryState {
     std::uint64_t capacity = 0, used = 0; // Bytes for clusters on the graphics card.
     std::uint64_t working = 0;      // Bytes of its other buffers.
     unsigned missing = 0;           // Meshes that found no room. Their draws keep the ordinary triangles.
+    unsigned waiting = 0;           // Pieces that the picture looked for and that are not there yet. Coarser ones draw.
+    unsigned failed = 0;            // Those of them that a .pages file did not give. They are tried again.
+    std::string error;              // Why the last one failed, or empty.
     unsigned draws = 0;             // Draws of the last view that it stood for, the camera's alone.
     // From a frame the graphics card has finished, a few back: the camera and the shadow pages together.
     unsigned clusters = 0, triangles = 0;
@@ -636,6 +640,10 @@ class Pipeline final {
     [[nodiscard]] TextureStats textureStats() const;
     // Hardware block-compression support detected on this adapter.
     [[nodiscard]] render::CompressionSupport compressionSupport() const { return textureStats().support; }
+    // The image in the format this device draws. A Stage converts the levels of images that stream with it.
+    [[nodiscard]] render::Texture prepareTexture(const render::Texture& image) const {
+        return gpu::prepareTexture(image, compressionSupport(), "Pipeline::prepareTexture");
+    }
     // The largest buffers of this device, so a game can load less on a small one. A browser
     // grants what its page asked for, or 256 MiB and 128 MiB. Direct3D 12 always has 4 GiB. A
     // larger scene throws std::length_error naming both sizes. See docs/stage.md#limits.
@@ -1121,6 +1129,7 @@ class Pipeline final {
     std::shared_ptr<const std::vector<unsigned>> cachedAlbedo;
     std::vector<uint64_t> drawRevision; // Bumped when an edit gives a draw another mesh.
     SceneStorage store(const render::SceneEdit& change);
+    SceneStorage editLevels(const render::SceneEdit& change);
     int terrainShader = -1;              // Quality::shaders index of terrainLayersShader, or -1.
     std::vector<int> terrainSlots;       // By material: its terrain layer slot, or -1.
     std::uint64_t layTerrain(unsigned material, unsigned slot, const detail::TerrainPack& pack);

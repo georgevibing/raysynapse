@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Turn the built players of a starter project into folders and archives to share.
 // ./dev package and ./dev serve in a project call this.
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -316,6 +316,10 @@ export function packageWeb(project, title) {
   let unlisted;
   replace(join(dist, 'web'), file, '', (folder) => { // index.html at the top of the archive, as itch.io expects.
     for (const file of files) cpSync(join(player, file), join(folder, file));
+    // The detail that streams. Everything else in content/ is in game.data.
+    const models = join(player, 'content/models');
+    for (const file of existsSync(models) ? readdirSync(models).filter((name) => name.endsWith('.pages')) : [])
+      cpSync(join(models, file), join(folder, 'content/models', file));
     unlisted = writeNotices(folder, { project, title, web: true });
   });
   return { folder: join(dist, 'web'), archive: file, bytes: sizeOf(join(dist, 'web')), unlisted };
@@ -323,6 +327,16 @@ export function packageWeb(project, title) {
 
 export const describe = (result) => `${megabytes(result.bytes)} in ${result.folder}\n  Archive ${result.archive}` +
   (result.unlisted?.length ? `\n  No licence text on this computer for ${result.unlisted.join(', ')}. licenses/NOTICES.txt says where to copy each from.` : '');
+
+// Answer a request for a file or for one part of it. A game reads the detail of a model that streams in parts.
+export function sendPart(file, request, reply, headers) {
+  const { size } = statSync(file), [, first, end] = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '') ?? [];
+  const start = Number(first ?? 0), last = Math.min(size - 1, end ? Number(end) : size - 1), part = first !== undefined && start <= last;
+  reply.writeHead(part ? 206 : 200, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Length': part ? last - start + 1 : size,
+    ...(part ? { 'Content-Range': `bytes ${start}-${last}/${size}` } : {}) });
+  if (request.method === 'HEAD') return reply.end();
+  createReadStream(file, part ? { start, end: last } : {}).on('error', () => reply.destroy()).pipe(reply);
+}
 
 // Serve a folder under /<prefix>/ the way a plain static host does. Only the three types a
 // browser insists on are named. Everything else is sent as bytes.
@@ -340,9 +354,7 @@ export function serveFolder(folder, prefix, port) {
     if (!path.startsWith(base)) return reply.writeHead(404).end('Not found');
     const file = resolve(root, '.' + sep + (path.slice(base.length) || 'index.html'));
     if (!(file + sep).startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return reply.writeHead(404).end('Not found');
-    const data = readFileSync(file);
-    reply.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
-    reply.end(request.method === 'HEAD' ? undefined : data);
+    sendPart(file, request, reply, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
   });
   return new Promise((done, fail) => server.once('error', fail).listen(port, '127.0.0.1', () => done(server)));
 }

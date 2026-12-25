@@ -1169,10 +1169,14 @@ roomcheck::Images& roomImages() {
     return images;
 }
 std::unique_ptr<densecheck::Browser> dense;
-extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters, int culling) try {
-    if (!dense)
-        dense = std::make_unique<densecheck::Browser>();
-    dense->open(clusters != 0, culling != 0);
+extern "C" EMSCRIPTEN_KEEPALIVE int denseOpen(int clusters, int culling, int most, int images) try {
+    static int room = 0;
+    if (!dense || room != images) {
+        dense.reset();
+        dense = std::make_unique<densecheck::Browser>(std::uint64_t(images) << 20);
+        room = images;
+    }
+    dense->open(clusters != 0, culling != 0, unsigned(most));
     return 1;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
@@ -1184,6 +1188,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE int denseDraw(unsigned shot, unsigned pose, int 
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 0;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE const char* denseState() {
+    static std::string text;
+    return (text = dense->state()).c_str();
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void denseReport() { densecheck::report(*dense->pipeline); }
 extern "C" EMSCRIPTEN_KEEPALIVE const char* roomNames() {
@@ -1391,7 +1399,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* focusLog() {
 std::unique_ptr<clustercheck::Check> clustered;
 clustercheck::Check& clusterShots() {
     if (!clustered)
-        clustered = std::make_unique<clustercheck::Check>("/shaders", "/clusters", false);
+        clustered = std::make_unique<clustercheck::Check>("/shaders", "/clusters", "cluster-pages", false);
     return *clustered;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int drawClusters(int shot) try {
@@ -1776,6 +1784,10 @@ int main(int argc, char** argv) try {
         densecheck::draw(fs::absolute(argv[0]).parent_path(), fs::path(argv[1]), false, true);
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[2]) == "--dense-travel") {
+        densecheck::travel(fs::absolute(argv[0]).parent_path() / "shaders", fs::path(argv[1]));
+        return 0;
+    }
 #ifdef ENGINE_STUDIO_BENCHMARK
     if (argc == 2 && std::string_view(argv[1]) == "--cost") {
         vertex::cost(fs::absolute(argv[0]).parent_path() / "shaders");
@@ -2024,7 +2036,7 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (clusters) {
-        clustercheck::Check check(root / "shaders", root / "clusters", debug);
+        clustercheck::Check check(root / "shaders", root / "clusters", root / "cluster-pages", debug);
         for (std::size_t i = 0; i < check.shots.size(); ++i) {
             while (check.draw(i)) {
             }

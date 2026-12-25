@@ -304,7 +304,8 @@ static MeshRange appendFromImpl(Scene& scene, Reader& file, Rig& rig, ReadOption
                .formatVersion = options.formatVersion,
                .coordinateLimit = options.coordinateLimit,
                .expectedVertices = static_cast<uint32_t>(rig.influences.size()),
-               .info = &packInfo.mesh});
+               .info = &packInfo.mesh,
+               .pages = options.pages});
     checkMesh(mesh);
     rig.vertices = std::move(mesh.vertices);
     std::string error;

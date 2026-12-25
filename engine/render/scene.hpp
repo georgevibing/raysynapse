@@ -47,11 +47,20 @@ struct MeshLevel {
     std::uint32_t firstIndex, indexCount;
     float error;
 };
+// The first mip levels of an image that a .pages file keeps. A Stage reads them when a view needs them.
+struct FinerLevels {
+    std::uint32_t width = 0, height = 0, levels = 0; // Of the whole image.
+    Format format = Format::rgba8;
+    std::shared_ptr<clusters::Source> source;
+    std::vector<clusters::Away> away; // Level 0 first.
+    std::vector<clusters::Away> bc7;  // The same levels in BC7 blocks. Only for universal blocks, and not always.
+};
 struct Texture {
     std::string name;
     std::uint32_t width, height, levels;
     Format format;
     std::vector<std::uint8_t> bytes; // tightly packed mip chain
+    std::shared_ptr<const FinerLevels> finer{}; // Of an image that streams. The texture has only the levels behind those.
 };
 
 // The host supplies validated, parent-first storage. Node, draw and material
@@ -182,6 +191,9 @@ struct SceneEdit {
     // Draws that now show another mesh, or a new one. Their motion history restarts and
     // cached shadows of them are drawn again. Appended draws are included automatically.
     std::span<const Range> draws;
+    // Nothing changed but `textures`, and those show the same as before with more or fewer mip levels. A device then
+    // keeps everything that does not depend on them.
+    bool levelsOnly = false;
 };
 // Throws std::invalid_argument when the animated part of the scene is posed by a GPU
 // skinning setup and `setup` is not that one. Devices call it with Quality::skinning.

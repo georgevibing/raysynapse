@@ -229,7 +229,23 @@ export async function fetchAllBasis({ cacheDir, offline } = {}) {
 // Encode one RGBA8 mip level into raw UASTC 4x4 LDR blocks (16 bytes per 4x4 block).
 // Uses level 3 (cPackUASTCLevelSlower, no RDO) for linear normal/ORM maps and level 2 for sRGB colour.
 // Deterministic for identical inputs and options.
-export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, flags } = {}) {
+export const encodeUastcMip = (encoder, rgba, width, height, options) => encodeMip(encoder, rgba, width, height, options).blocks;
+
+// The same universal blocks, and the BC7 blocks that they become on a desktop graphics card.
+export function encodeMipTwice(encoder, rgba, width, height, options) {
+  const { blocks, file } = encodeMip(encoder, rgba, width, height, options), ktx = new encoder.KTX2File(file);
+  try {
+    assert(ktx.isValid() && ktx.startTranscoding(), 'Invalid Basis stream');
+    const target = encoder.transcoder_texture_format.cTFBC7_RGBA.value, bc7 = new Uint8Array(ktx.getImageTranscodedSizeInBytes(0, 0, 0, target));
+    assert(bc7.length === blocks.length && ktx.transcodeImage(bc7, 0, 0, 0, target, 0, -1, -1), 'Cannot transcode BC7 mip');
+    return { blocks, bc7 };
+  } finally {
+    ktx.close();
+    ktx.delete();
+  }
+}
+
+function encodeMip(encoder, rgba, width, height, { srgb = false, flags } = {}) {
   const level = flags ?? (srgb ? 2 : 3);
   assert(rgba.byteLength === width * height * 4, 'Expected tightly packed RGBA8 mip pixels');
   const raw = rgba instanceof Uint8Array && rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength
@@ -257,7 +273,7 @@ export function encodeUastcMip(encoder, rgba, width, height, { srgb = false, fla
     const offset = Number(view.getBigUint64(80, true));
     const byteLength = Number(view.getBigUint64(88, true));
     assert.equal(byteLength, blockBytes, 'Unexpected UASTC block byte length');
-    return new Uint8Array(out.slice(offset, offset + byteLength));
+    return { blocks: new Uint8Array(out.slice(offset, offset + byteLength)), file: out.slice(0, written) };
   } finally {
     enc.delete();
   }

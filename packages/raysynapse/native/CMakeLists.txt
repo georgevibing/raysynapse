@@ -26,12 +26,12 @@ add_executable(raysynapse bridge.cpp cameras.cpp)
 set_source_files_properties(cameras.cpp PROPERTIES COMPILE_OPTIONS -Os) # They run once a frame.
 target_compile_features(raysynapse PRIVATE cxx_std_23)
 target_compile_options(raysynapse PRIVATE -Wall -Wextra)
-target_link_libraries(raysynapse PRIVATE engine::device engine::stage embind)
+target_link_libraries(raysynapse PRIVATE engine::assets-stream engine::device engine::stage embind)
 set_target_properties(raysynapse PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
 # No dynamic execution, so the package works under a content security policy without unsafe-eval.
 target_link_options(raysynapse PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576
     -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
-    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=specialHTMLTargets,HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
+    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=specialHTMLTargets,HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount,stackSave,stackRestore
     --no-entry)
 
 # A page without sound downloads nothing of this one, and a page with sound alone nothing of the other.
@@ -43,7 +43,7 @@ target_link_libraries(raysynapse-sound PRIVATE engine::sound embind)
 set_target_properties(raysynapse-sound PROPERTIES SUFFIX ".js" CXX_SCAN_FOR_MODULES OFF RUNTIME_OUTPUT_DIRECTORY "${output}")
 target_link_options(raysynapse-sound PRIVATE -sMODULARIZE=1 -sEXPORT_ES6=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=262144 -sINITIAL_MEMORY=4MB
     -sENVIRONMENT=web -sNO_EXIT_RUNTIME=1 -sDYNAMIC_EXECUTION=0 --closure 1
-    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount
+    -sEXPORTED_FUNCTIONS=_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAP32,HEAPU32,HEAPF32,HEAPF64,getExceptionMessage,decrementExceptionRefcount,stackSave,stackRestore
     --no-entry)
 
 # Shader programs stay outside the module, in one file for each group of settings. The library

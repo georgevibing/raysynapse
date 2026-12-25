@@ -637,6 +637,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
 
     textureInfo.resize(scene.textures.size());
     sourceFormatList.resize(scene.textures.size());
+    sceneTextures.resize(scene.textures.size());
     auto load = [&](std::span<const unsigned> layers) {
         const auto first = layers.front();
         const auto& src = scene.textures[first];
@@ -663,6 +664,7 @@ std::vector<TextureView> ScenePass::uploadScene(const render::Scene& scene,
             sourceFormatList[id] = item.format;
         }
         views[first] = target.view;
+        sceneTextures[first] = target.texture;
     };
     for (const auto& layers : arrays)
         load(layers);
@@ -794,14 +796,27 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
     views.resize(scene.textures.size());
     textureInfo.resize(scene.textures.size());
     sourceFormatList.resize(scene.textures.size());
+    sceneTextures.resize(scene.textures.size());
+    std::vector<SpareImage> replaced;
     for (const auto id : change.textures) {
         const auto& src = scene.textures[id];
         const auto resolved = gpu::detail::resolveTexture(src, compression, "WebGPU Pipeline::edit");
         const auto& ready = resolved.texture();
-        auto target = image({ready.width, ready.height, 1}, format(ready.format),
-                            TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
+        Image target;
+        if (const auto same = std::ranges::find_if(spareImages, [&](const SpareImage& spare) {
+                return spare.texture.GetWidth() == ready.width && spare.texture.GetHeight() == ready.height &&
+                       spare.texture.GetMipLevelCount() == ready.levels && spare.texture.GetFormat() == format(ready.format);
+            }); same != spareImages.end()) {
+            target = {same->texture, same->texture.CreateView()};
+            spareImages.erase(same);
+        } else {
+            target = image({ready.width, ready.height, 1}, format(ready.format),
+                           TextureUsage::TextureBinding | TextureUsage::CopyDst, ready.levels);
+        }
         upload(target.texture, ready, 0);
         views[id] = target.view;
+        if (auto old = std::exchange(sceneTextures[id], target.texture))
+            replaced.push_back({std::move(old), textureInfo[id].gpuBytes});
         textureInfo[id] = {src.bytes.size(), ready.bytes.size(), src.format, ready.format,
                            render::isBlockFormat(ready.format), resolved.transcoded};
         sourceFormatList[id] = src.format;
@@ -815,6 +830,20 @@ ScenePass::Growth ScenePass::edit(const render::Scene& scene, const render::Scen
                 group(materialLayout, {bind(0, views[ids[0]]), bind(1, views[ids[1]]), bind(2, views[ids[2]])});
         materials[i].doubleSided = scene.materials[i].doubleSided;
     }
+    // Frames that were submitted keep what they read. Left to the browser, the memory comes back whenever it likes.
+    spareImages.insert(spareImages.end(), std::make_move_iterator(replaced.begin()), std::make_move_iterator(replaced.end()));
+    const bool streams = change.levelsOnly || std::ranges::any_of(scene.textures, [](const auto& t) { return t.finer != nullptr; });
+    uint64_t spare = 0;
+    for (const auto& item : spareImages)
+        spare += item.bytes;
+    while (!spareImages.empty() && (!streams || spare > SPARE_IMAGES)) {
+        spare -= spareImages.front().bytes;
+        spareImages.front().texture.Destroy();
+        spareImages.erase(spareImages.begin());
+    }
+    result.retiring += spare;
+    if (change.levelsOnly)
+        return result; // The triangles are the same.
     if (wanted > instanceCapacity) {
         instanceCapacity = size_t(std::min<uint64_t>(std::bit_ceil(wanted), instanceLimit));
         instances = buffer(BufferUsage::Storage, sizeof(render::Instance) * instanceCapacity, nullptr, "Scene draws");

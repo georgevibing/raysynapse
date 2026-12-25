@@ -70,6 +70,8 @@ export interface RendererStats {
     readonly outlines: Structs['OutlineState'] | null;
     /** What `virtualGeometry` does for packs imported with it. */
     readonly geometry: Structs['GeometryState'] | null;
+    /** The images of packs made with `--stream`. */
+    readonly images: Structs['ImageState'] | null;
     /** What `occlusionCulling` leaves out. */
     readonly culling: Structs['CullingState'] | null;
     readonly output: Structs['OutputState'] | null;
@@ -173,6 +175,11 @@ export interface LoadOptions {
      * list. A model with an address finds the files next to it by itself.
      */
     readonly files?: Iterable<File>;
+    /**
+     * The address of the `.pages` file of a pack that was imported with `--stream`. A pack with an
+     * address finds the file next to it by itself.
+     */
+    readonly pages?: string | URL;
     readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -211,7 +218,7 @@ export declare class Renderer {
      * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
      * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
      */
-    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, signal }?: LoadOptions): Promise<Model>;
+    load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files, pages, signal }?: LoadOptions): Promise<Model>;
     /** Make a model from your own vertices. */
     createMesh(input: MeshInput): Model;
     /** Make a model of a simple shape around the origin, such as `createShape('box', { size: [2, 1, 1] })`. */
@@ -2291,6 +2298,18 @@ export interface GeometryState {
      */
     readonly missing: number;
     /**
+     * Pieces that the picture looked for and that are not there yet. Coarser ones draw.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Those of them that a .pages file did not give. They are tried again.
+     * @defaultValue 0
+     */
+    readonly failed: number;
+    /** Why the last one failed, or empty. */
+    readonly error: string;
+    /**
      * Draws of the last view that it stood for, the camera's alone.
      * @defaultValue 0
      */
@@ -2342,6 +2361,41 @@ export interface CullingState {
      * @defaultValue 0
      */
     readonly bytes: number;
+}
+/** The images that stream. */
+export interface ImageState {
+    /**
+     * How many there are.
+     * @defaultValue 0
+     */
+    readonly images: number;
+    /**
+     * Those that draw with fewer levels than the last frames asked for.
+     * @defaultValue 0
+     */
+    readonly waiting: number;
+    /**
+     * Levels that a .pages file did not give. They are tried again.
+     * @defaultValue 0
+     */
+    readonly failed: number;
+    /**
+     * Bytes that all of them take on the graphics card.
+     * @defaultValue 0
+     */
+    readonly used: number;
+    /**
+     * Bytes that the last frames asked for.
+     * @defaultValue 0
+     */
+    readonly wanted: number;
+    /**
+     * Bytes that `Budget.textureBytes` leaves for them.
+     * @defaultValue 0
+     */
+    readonly room: number;
+    /** Why the last level failed, or empty. */
+    readonly error: string;
 }
 /**
  * What the last view read at light points. False for a term that is off or was read at every
@@ -2487,6 +2541,7 @@ export interface Structs {
     OutlineState: OutlineState;
     GeometryState: GeometryState;
     CullingState: CullingState;
+    ImageState: ImageState;
     LightPointState: LightPointState;
     OutputState: OutputState;
     ExposureReading: ExposureReading;

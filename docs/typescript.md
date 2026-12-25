@@ -32,6 +32,8 @@ Lengths are in metres, angles in radians and colours in linear light. +Y is up. 
 
 `load` takes the address or the bytes of a `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz` file. It finds pictures beside the address by itself. [What imports](import-support.md) says what each format keeps. Load a model once and `spawn` it many times.
 
+A pack from the [command line importer](virtual-geometry.md) loads faster and can have millions of triangles. One made with `--stream` reads its detail while you play. Put `town.pages` beside `town.pack`, or give its address as `{ pages }`. Leave out `--textures compressed`, which the package cannot read.
+
 ```ts
 const crate = renderer.createShape('box', { size: [1, 1, 1], material: { roughness: 0.7 } });
 const one = renderer.spawn(crate, { position: [2, 0.5, 0] });

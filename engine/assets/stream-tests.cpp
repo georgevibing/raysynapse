@@ -1,9 +1,12 @@
 // Byte loading and background streaming for scene packs. Pass one valid scene pack.
 // Without a worker thread the worker cases are skipped after checking the fallback report.
+#include "pages.hpp"
 #include "stream.hpp"
+#include "../render/mips.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -468,6 +472,186 @@ void worker(const std::filesystem::path& path, const std::vector<std::byte>& byt
     }
     check(exited, "Stream destroyed while its decode was still running");
 }
+
+// A model that keeps the finer of its two pages in a .pages file beside the pack.
+void pagesBeside(const std::filesystem::path& folder, const std::vector<std::byte>& bytes) {
+    namespace clusters = engine::render::clusters;
+    const auto real = [](float f) { return std::bit_cast<uint32_t>(f); };
+    const auto draws = uint32_t(loadScene(bytes).draws.size());
+    // One cluster with one triangle.
+    const auto page = [&](float error, uint32_t finer) {
+        std::vector<uint32_t> out{0, 0, 0, real(9.f), 0, 0, 0, real(9.f), real(error), 1u | 3u << 16, 16, 37, finer, 0, 0, 0};
+        for (uint32_t i = 0; i < 3; ++i)
+            for (const uint32_t w : {4 * (i + 1), 0u, 0u, 32767u, 0u, 0u, UINT32_MAX})
+                out.push_back(w);
+        out.push_back(0u | 1u << 8 | 2u << 16);
+        return out;
+    };
+    const auto coarse = page(1, 1), fine = page(0, clusters::NONE);
+    const auto text = [](std::string_view s, std::vector<std::byte>& to) {
+        for (const char c : s)
+            to.push_back(std::byte(c));
+    };
+    const auto append = [](std::vector<std::byte>& to, std::span<const uint32_t> words) {
+        const auto raw = std::as_bytes(words);
+        to.insert(to.end(), raw.begin(), raw.end());
+    };
+    // The chunk, with one word changed when a test asks for it.
+    constexpr uint32_t AWAY = 0x80000000u;
+    const auto pack = [&](size_t word = SIZE_MAX, uint32_t value = 0) {
+        std::vector<uint32_t> tail{1, 0, 0, 0, real(1.f), 0, 2, 1, 0, 2, 2, 1, 0, // The mesh
+                                   2, 0, 0, 0, real(9.f), 0, 0, 0, real(9.f), real(std::numeric_limits<float>::max()), 1u | clusters::GROUP, 0, 0,
+                                   0, 0, 0, real(9.f), 0, 0, 0, real(9.f), real(1.f), 1u | clusters::GROUP, 1, 0, // Its two groups
+                                   2, 38, 38 | AWAY, 4, 0, // Pages, and where they start in the other file
+                                   clusters::checksum(coarse), clusters::checksum(fine), 0, 1, 0}; // Sums, counts, the coarser page
+        if (word != SIZE_MAX)
+            tail.at(word) = value;
+        std::vector<uint32_t> words{draws, 0};
+        words.resize(1 + draws, clusters::NONE);
+        words.insert(words.end(), tail.begin(), tail.end());
+        words.insert(words.end(), coarse.begin(), coarse.end());
+        auto out = bytes;
+        out.resize(out.size() - 4); // An empty list of extensions.
+        const uint32_t one[]{1}, about[]{2, 0, uint32_t(words.size() * 4)};
+        append(out, one);
+        text("CLUS", out);
+        append(out, about);
+        append(out, words);
+        return out;
+    };
+    const auto file = [&](std::span<const uint32_t> words) {
+        std::vector<std::byte> out;
+        text(PAGES_MAGIC, out);
+        const uint32_t length[]{uint32_t(4 + words.size()), 0};
+        append(out, length);
+        append(out, words);
+        return out;
+    };
+    const auto path = folder / "raysynapse-stream-test.pages";
+    writeFile(path, file(fine));
+    const auto good = pack();
+    check(failure([&] { return loadScene(good, {.sourceName = "town.pack"}); }).find("openPages()") != std::string::npos,
+          "A pack without its other file does not say what is missing");
+    const auto read = [](clusters::Source& from, const clusters::Away& away) {
+        std::vector<uint32_t> out;
+        from.ask(away.at, away.words);
+        for (int i = 0; i < 5000; ++i) {
+            const auto state = from.take(away.at, out);
+            if (state != clusters::Source::State::reading)
+                return std::pair{state, out};
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return std::pair{clusters::Source::State::reading, out};
+    };
+    {
+        const auto pages = openPages(path);
+        const auto scene = loadScene(good, {.pages = pages});
+        const auto& mesh = *scene.clusters.meshes.at(0);
+        check(mesh.here(0) && !mesh.here(1) && mesh.size(1) == 38 && mesh.away[1].clusters == 1 && clusters::coarser(mesh).of(1)[0] == 0,
+              "A mesh with a page in a file");
+        const auto [state, words] = read(*pages, mesh.away[1]);
+        check(state == clusters::Source::State::ready && words == fine, "The page came back as it was written");
+        clusters::check(mesh, 1, words);
+        check(read(*pages, {1000, 38, 0, 1}).first == clusters::Source::State::failed && pages->error().find("raysynapse-stream-test") != std::string::npos,
+              "A read past the end fails and names the file");
+        std::vector<uint32_t> none;
+        check(pages->take(4, none) == clusters::Source::State::none, "What was taken is forgotten");
+        pages->ask(4, 38);
+        pages->drop(4);
+        check(pages->take(4, none) == clusters::Source::State::none, "What was dropped is forgotten");
+        for (std::uint64_t i = 0; i < 38; ++i) // Closing does not wait for these.
+            pages->ask(4 + i, 1);
+        // The words of another import, and words that would lead a graphics card outside the page.
+        auto other = fine;
+        ++other[20];
+        check(failure([&] { clusters::check(mesh, 1, other); return 0; }).find("another import") != std::string::npos, "A page of another import");
+        auto away = mesh;
+        auto wild = fine;
+        wild[11] = 38;
+        away.away[1].sum = clusters::checksum(wild);
+        check(failure([&] { clusters::check(away, 1, wild); return 0; }).find("outside its page") != std::string::npos, "A page that points outside");
+    }
+    const auto refused = [&](size_t word, uint32_t value, std::string_view reason) {
+        const auto pages = openPages(path);
+        const auto error = failure([&] { return loadScene(pack(word, value), {.pages = pages}); });
+        if (error.find(reason) == std::string::npos)
+            throw std::runtime_error("Expected '" + std::string(reason) + "' and got '" + error + "'");
+    };
+    refused(39, 38 | AWAY, "the chunk length does not match its counts"); // The coarse one, which must be here.
+    refused(40, 0 | AWAY, "invalid page size");
+    refused(41, 3, "invalid start of the pages");
+    refused(45, 1, "the chunk length does not match its counts");
+    refused(47, 1, "a coarser version in a missing page");
+    refused(37, 7, "a group outside its page");
+    { // A level has one file for all its models. This is its second one.
+        auto both = coarse;
+        both.insert(both.end(), fine.begin(), fine.end());
+        writeFile(path, file(both));
+        const auto pages = openPages(path);
+        const auto scene = loadScene(pack(41, 42), {.pages = pages});
+        // An editor replaces the file while the game draws it.
+        std::filesystem::remove(path);
+        writeFile(path, file(fine));
+        const auto [state, words] = read(*pages, scene.clusters.meshes.at(0)->away[1]);
+        check(state == clusters::Source::State::ready && words == fine, "The page of the second model, from the file that was opened");
+    }
+    // Files that are something else.
+    check(failure([&] { return openPages(folder / "raysynapse-no-such.pages"); }).find("raysynapse-no-such.pages") != std::string::npos, "A missing file is named");
+    auto cut = file(fine);
+    cut.pop_back();
+    writeFile(path, cut);
+    check(failure([&] { return openPages(path); }).find("whole .pages file") != std::string::npos, "A shortened file is refused");
+    writeFile(path, bytes);
+    check(failure([&] { return openPages(path); }).find("whole .pages file") != std::string::npos, "A pack is no .pages file");
+    std::filesystem::remove(path);
+}
+// The chunk about images that leave their first levels in that file. engine/stage/images-tests.cpp reads the levels.
+void imagesBeside() {
+    using engine::render::Format;
+    struct Nothing final : engine::render::clusters::Source {
+        void ask(uint64_t, uint32_t) override {}
+        State take(uint64_t, std::vector<uint32_t>&) override { return State::failed; }
+        void drop(uint64_t) override {}
+        std::string error() const override { return {}; }
+    };
+    const auto source = std::make_shared<Nothing>();
+    const auto read = [&](std::vector<uint32_t> words, Format format = Format::rgba8, bool file = true) {
+        std::vector<engine::render::Texture> images{{"small", 1, 1, 1, Format::rgba8, {0, 0, 0, 0}}, {"wall", 128, 64, 8, format, {}}};
+        engine::render::readMips(std::as_bytes(std::span(words)), images, file ? source : nullptr);
+        return images;
+    };
+    // One image of 512 by 256 whose first two levels are away.
+    const std::vector<uint32_t> good{1, 1, 512, 256, 10, 2, 1, 4, 0, 512 * 256, 7, 4 + 512 * 256, 0, 256 * 128, 8};
+    const auto images = read(good);
+    const auto& finer = *images[1].finer;
+    check(!images[0].finer && finer.width == 512 && finer.height == 256 && finer.levels == 10 && finer.source == source && finer.away.size() == 2 && finer.bc7.empty() &&
+              finer.away[1].at == 4 + 512 * 256 && finer.away[1].words == 256 * 128 && finer.away[1].sum == 8,
+          "An image whose first levels are in a file");
+    // In universal blocks, with the same levels a second time.
+    const std::vector<uint32_t> twice{1, 1, 512, 256, 10, 2, 2, 4, 0, 32768, 1, 5, 0, 8192, 2, 6, 1, 32768, 3, 7, 0, 8192, 4};
+    const auto blocks = read(twice, Format::uastcsrgb);
+    check(blocks[1].finer->away.size() == 2 && blocks[1].finer->bc7.size() == 2 && blocks[1].finer->bc7[0].at == (1ull << 32 | 6) && blocks[1].finer->bc7[1].sum == 4,
+          "The same levels in two kinds of blocks");
+    check(failure([&] { return read(good, Format::rgba8, false); }).find("openPages()") != std::string::npos, "Without its other file it says what is missing");
+    const auto refused = [&](std::vector<uint32_t> words, size_t word, uint32_t value, std::string_view reason, Format format = Format::rgba8) {
+        words.at(word) = value;
+        const auto error = failure([&] { return read(words, format); });
+        if (error.find(reason) == std::string::npos)
+            throw std::runtime_error("Expected '" + std::string(reason) + "' and got '" + error + "'");
+    };
+    refused(good, 0, 2, "shorter than its counts");
+    refused(good, 0, 0, "does not match its counts");
+    refused(good, 1, 2, "an image that the file does not have");
+    refused(good, 2, 1024, "an image of another size");
+    refused(good, 4, 11, "an image of another size");
+    refused(good, 5, 0, "an image of another size");
+    refused(good, 5, 40, "an image of another size");
+    refused(good, 6, 0, "levels of an unknown kind");
+    refused(good, 6, 2, "levels of an unknown kind"); // Only universal blocks have two.
+    refused(good, 9, 1, "a level of another size");
+    refused(good, 8, 1u << 30, "a level of another size");
+    refused(twice, 6, 3, "levels of an unknown kind", Format::uastcsrgb);
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -483,6 +667,8 @@ int main(int argc, char** argv) try {
     decoderOwnsMagic(bytes, expected);
     cooperative(path, bytes, expected);
     worker(path, bytes, expected);
+    pagesBeside(path.parent_path(), bytes);
+    imagesBeside();
     return 0;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

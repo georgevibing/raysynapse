@@ -91,10 +91,13 @@ A stone town of 6,303 objects made of eight meshes, in two sizes. `town` has 81 
 node dense-scene.mjs out/town                                            # meshes, scene.json and scene.txt
 node dense-scene.mjs out/scan scan                                       # the same places, finer meshes
 node dense-scene.mjs out/grove grove                                     # plants in the wind
+node dense-scene.mjs out/painted painted --stream                        # the town in four stones, with 96 images of 2048 texels
 kit-check out/town --dense-scene                                         # ours-*.png, and full-*.png with every triangle
 kit-check out/town --dense-film                                          # the first 60 frames of each path instead
 kit-check out/town --dense-cost                                          # times. Needs -DKIT_CHECK_COST=ON
 node dense-web.mjs out/web/player out/town out/town-web                  # the same pictures in a browser, or --time
+kit-check out/stream --dense-travel                                      # each path at 60 frames a second, with packs that stream
+node dense-web.mjs out/web/player out/stream out/stream-web --travel     # the same in a browser
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town      # Nanite, unreal-*.png and its times
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-lods
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-every
@@ -103,5 +106,9 @@ node dense-compare.mjs out/town unreal unreal-every
 ```
 
 `ours-*.png` come from detail levels, `clusters-*.png` from [virtual geometry](../../../docs/virtual-geometry.md) and `full-*.png` from every triangle. The browser needs a player built with Emscripten and `PLAYWRIGHT_PATH`.
+
+For the travel, copy `scene.txt` of the scan to `out/stream` and import each of its models there with `node engine/animation/model.mjs out/scan/wall.glb out/stream/wall.pack --stream`. The room is a quarter of all pieces. The players print the longest frame, the memory in use, how many pieces were waiting and how many failed. They write `travel-*.png` after each cut.
+
+`painted` makes its packs itself, which takes about ten minutes. Its images have room for a quarter of their 512 MiB. `images-*.png` show that room with every piece in memory, and `fits-*.png` have room for all that the paths ask for. Build both players with `-DENGINE_BASIS_TRANSCODER=ON`.
 
 `unreal` has the settings of a new project, with Nanite and virtual shadow maps. `unreal-lods` has neither and uses detail levels that Unreal makes, with sun cascades. Its importer needs more than twelve minutes to make them for one mesh of the scan, so that pair is not part of the results. `unreal-every` draws every triangle without Nanite and is what the pictures are compared with. `unreal-full` is Nanite at its finest, which is not every triangle of the scan. A run takes four to six minutes. Nothing else may use the graphics card while times are taken. Nothing of Unreal is stored here.

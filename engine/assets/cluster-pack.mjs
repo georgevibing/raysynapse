@@ -24,8 +24,14 @@ import assert from 'node:assert/strict';
 //   A corner takes CORNER_WORDS: three whole numbers of 21 bits and the sign of the bitangent, the normal and the
 //   tangent on an octahedron with 16 bits each, two float32 of UV and a colour of four bytes.
 //   A triangle takes one word with three corners of the cluster, 8 bits each.
+// Version 2 is for a model that streams. Most of its pages are in a file beside the pack, one after the other behind
+// PAGES_MAGIC and a uint64 with the length of that file in words. In `pages x uint32 words` those have AWAY set, and
+// after it follow
+//   uint32[2] first                      the word of that file where the first of them starts. A level has one for all
+//   pages x uint32 checksum, pages x uint32 count, all counts x uint32 page
+//     the pages with the coarser versions of what is in each one, from those of the mesh
 // A reader that skips the chunk loses nothing but detail far away. Writing it needs no installed packages.
-export const CLUSTER_TAG = 'CLUS', CLUSTER_VERSION = 1;
+export const CLUSTER_TAG = 'CLUS', CLUSTER_VERSION = 1, PAGES_MAGIC = 'PAGES001', PAGES_WORDS = 4, AWAY = 0x80000000;
 export const MESH_WORDS = 12, RECORD_WORDS = 12, CLUSTER_WORDS = 16, CORNER_WORDS = 7, PAGE_WORDS = 32768;
 export const GROUP = 0x80000000, NONE = 0xffffffff, FANOUT = 32, FARTHEST = 3.4028234663852886e38;
 const CORNER_BITS = 21, MOST_BYTES = 0x7fffffff;
@@ -110,6 +116,8 @@ export function packClusters({ vertex, index, clusters, groups, levels }) {
     assert(next <= PAGE_WORDS);
     return whole.slice(0, next);
   });
+  const above = pages.map(() => new Set());
+  pages.forEach((members, page) => { for (const m of members) if (clusters[m].from >= 0 && pageOf[clusters[m].from] !== page) above[pageOf[clusters[m].from]].add(page); });
   // The tree: join records of the longest list until one step holds the rest.
   let depth = 1;
   const total = () => lists.reduce((n, l) => n + l.length, 0);
@@ -141,19 +149,28 @@ export function packClusters({ vertex, index, clusters, groups, levels }) {
     tree[at + 9] = r.group ? (groups[r.id].members.length | GROUP) >>> 0 : r.below.length;
     tree[at + 10] = r.to; tree[at + 11] = r.at;
   });
-  return { origin, step, roots: roots.length, depth, records: tree, pages: data, clusters: clusters.length, triangles: clusters.reduce((n, c) => n + (c.from < 0 ? c.count / 3 : 0), 0) };
+  return { origin, step, roots: roots.length, depth, records: tree, pages: data, above: above.map((set) => [...set].sort((a, b) => a - b)), clusters: clusters.length, triangles: clusters.reduce((n, c) => n + (c.from < 0 ? c.count / 3 : 0), 0) };
 }
 
+export function checksum(words) {
+  let sum = 2166136261;
+  for (const w of words) sum = Math.imul(sum ^ w, 16777619);
+  return sum >>> 0;
+}
 // `draws` as in level packs: what packClusters returned, or nothing. Draws that share a mesh share its clusters.
-export function clusterSection(draws) {
+// With `apart` the section also has `apart`, the pages that a view can do without for a moment. They go into another
+// file, from its word `first` on.
+export function clusterSection(draws, { apart = false, first = PAGES_WORDS } = {}) {
   const meshes = [], number = new Map(), of = draws.map(({ clusters }) => {
     if (!clusters) return NONE;
     if (!number.has(clusters)) number.set(clusters, meshes.push(clusters) - 1);
     return number.get(clusters);
   });
   if (!meshes.length) return null;
-  const records = meshes.reduce((n, m) => n + m.records.length, 0), pages = meshes.flatMap((m) => m.pages);
-  const bytes = 4 * (4 + of.length + meshes.length * MESH_WORDS + records + pages.length) + pages.reduce((n, p) => n + p.byteLength, 0);
+  const records = meshes.reduce((n, m) => n + m.records.length, 0), pages = meshes.flatMap((m) => m.pages), above = meshes.flatMap((m) => m.above);
+  const away = above.map((list) => apart && list.length > 0), split = away.includes(true), inside = pages.filter((_, i) => !away[i]);
+  const links = split ? 2 + 2 * pages.length + above.reduce((n, list) => n + list.length, 0) : 0;
+  const bytes = 4 * (4 + of.length + meshes.length * MESH_WORDS + records + pages.length + links) + inside.reduce((n, p) => n + p.byteLength, 0);
   assert(bytes <= MOST_BYTES, 'The clusters of one file take more than 2 GB. Split the model');
   const out = new Uint32Array(bytes / 4), real = new Float32Array(out.buffer);
   let o = 0, record = 0, page = 0;
@@ -168,8 +185,25 @@ export function clusterSection(draws) {
   put(records / RECORD_WORDS);
   for (const m of meshes) { out.set(m.records, o); o += m.records.length; }
   put(pages.length);
-  for (const p of pages) out[o++] = p.length;
-  for (const p of pages) { out.set(p, o); o += p.length; }
+  pages.forEach((p, i) => { out[o++] = away[i] ? (p.length | AWAY) >>> 0 : p.length; });
+  if (split) {
+    put(first % 2 ** 32, Math.floor(first / 2 ** 32));
+    for (const p of pages) out[o++] = checksum(p);
+    for (const list of above) out[o++] = list.length;
+    for (const list of above) for (const page of list) out[o++] = page;
+  }
+  for (const p of inside) { out.set(p, o); o += p.length; }
   assert.equal(o, out.length);
-  return { tag: CLUSTER_TAG, version: CLUSTER_VERSION, flags: 0, bytes: new Uint8Array(out.buffer) };
+  const section = { tag: CLUSTER_TAG, version: CLUSTER_VERSION, flags: 0, bytes: new Uint8Array(out.buffer) };
+  if (!split) return section;
+  return { ...section, version: 2, apart: pages.filter((_, i) => away[i]) };
+}
+// town.pack keeps the detail that streams in town.pages, and town.level in town.level.pages.
+export const pagesBeside = (file) => (/\.level$/i.test(file) ? file : file.replace(/\.[^./\\]+$/, '')) + '.pages';
+// The start of a file with that many words of pages behind it.
+export function pagesHead(words) {
+  const head = Buffer.alloc(4 * PAGES_WORDS);
+  head.write(PAGES_MAGIC, 'ascii');
+  head.writeBigUInt64LE(BigInt(PAGES_WORDS + words), 8);
+  return head;
 }

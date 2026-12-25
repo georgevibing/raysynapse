@@ -148,6 +148,7 @@ Try the web folder with `./dev serve`. It serves `dist/web` from a subfolder wit
 | Any folder | Every file loads by relative address |
 | Usual types for `.html` and `.js` | With `.wasm` as `application/wasm` the program starts sooner. With any other type it still starts |
 | No extra headers | The game uses one thread and needs no cross-origin isolation |
+| Parts of files, with `GAME_STREAM_MODELS` | [Detailed models and large images](../../docs/virtual-geometry.md#read-the-detail-while-you-play) then load in pieces from `content/models/`. A host that only sends whole files works too, with one long download |
 | Compression if offered | 9.8 MB becomes 2.3 MB with gzip for the unchanged starter |
 
 This was checked in Chromium from a subfolder of a plain local server, with `.wasm` sent as `application/octet-stream`, and on GitHub Pages, where [the starter above](https://raysynapse.com/starter/) is hosted. Other hosts and game portals follow the same rules but were not tried.

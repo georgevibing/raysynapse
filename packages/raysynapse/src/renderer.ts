@@ -77,6 +77,8 @@ export interface RendererStats {
   readonly outlines: Structs['OutlineState'] | null;
   /** What `virtualGeometry` does for packs imported with it. */
   readonly geometry: Structs['GeometryState'] | null;
+  /** The images of packs made with `--stream`. */
+  readonly images: Structs['ImageState'] | null;
   /** What `occlusionCulling` leaves out. */
   readonly culling: Structs['CullingState'] | null;
   readonly output: Structs['OutputState'] | null;
@@ -137,6 +139,11 @@ export interface LoadOptions {
    * list. A model with an address finds the files next to it by itself.
    */
   readonly files?: Iterable<File>;
+  /**
+   * The address of the `.pages` file of a pack that was imported with `--stream`. A pack with an
+   * address finds the file next to it by itself.
+   */
+  readonly pages?: string | URL;
   readonly signal?: AbortSignal;
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
@@ -344,7 +351,7 @@ export class Renderer {
    * Load a model from its address or bytes: `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.stl`, `.ply` or `.usdz`,
    * or a pack made by the command line tools. Load it once and {@link spawn} it many times.
    */
-  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], signal }: LoadOptions = {}): Promise<Model> {
+  async load(source: string | URL | ArrayBuffer | Uint8Array | Blob, { name, files = [], pages, signal }: LoadOptions = {}): Promise<Model> {
     this.#alive();
     signal?.throwIfAborted();
     const address = typeof source === 'string' || source instanceof URL ? String(source) : null;
@@ -360,7 +367,7 @@ export class Renderer {
     }
     signal?.throwIfAborted();
     this.#alive();
-    const id = this.#native.lend([bytes], (at) => this.#native.attempt('asset', 'load', at!, bytes.length, title));
+    const id = this.#native.lend([bytes], (at) => this.#native.attempt('asset', 'load', at!, bytes.length, title, String(pages ?? address?.replace(/\.pack(?=[?#]|$)/, '.pages') ?? '')));
     this.#touched = true;
     return new Model(this, id, title, notes);
   }
@@ -574,7 +581,7 @@ export class Renderer {
       quality: this.#level, width: this.#width, height: this.#height, memory: native.memory.HEAPU8.byteLength,
       scene: state('StageStats', 'stage')!, lights: state('LightStats', 'lights'), shadows: state('ShadowStats', 'shadows'), bodyShade: state('BodyShadeStats', 'bodyShade'),
       temporal: state('TemporalState', 'temporal'), reflections: state('ReflectionState', 'reflections'), lightPoints: state('LightPointState', 'lightPoints'),
-      outlines: state('OutlineState', 'outlines'), geometry: state('GeometryState', 'geometry'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
+      outlines: state('OutlineState', 'outlines'), geometry: state('GeometryState', 'geometry'), images: state('ImageState', 'images'), culling: state('CullingState', 'culling'), output: state('OutputState', 'output'), exposure: state('ExposureReading', 'exposure'), storage: state('RasterStorage', 'storage'), textures: state('TextureStats', 'textures'),
       indirectLight: Object.freeze({ technique: native.run('diffuseTechnique'), limited: native.run('diffuseLimited'), bytes: native.run('diffuseBytes') }),
       scatter: native.run('scatterMode') as RendererStats['scatter'],
       focus: native.run('focusBlur') as RendererStats['focus'],

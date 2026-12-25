@@ -5,12 +5,13 @@
 //   node --test engine/animation/level-tests.mjs
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { KHRLightsPunctual } from '@gltf-transform/extensions';
+import { AWAY, MESH_WORDS, PAGES_WORDS, RECORD_WORDS, checksum } from '../assets/cluster-pack.mjs';
 import { LevelError, decodeLevel, importLevel, levelReport, readProperties, writeLevel } from './level.mjs';
 import { shotSection } from './shots.mjs';
 
@@ -391,6 +392,65 @@ test('a level takes the texture setting of models', async (t) => {
   assert.deepEqual(small.textures.map((x) => x.format), [10, 9], 'sRGB colour and linear normals, compressed');
   assert.ok(small.textures[0].bytes < fast.textures[0].bytes / 3.5);
   await assert.rejects(importLevel(glb, out, { textures: 'tiny' }), /tiny/);
+});
+
+test('the models of a level that streams share one file', async (t) => {
+  const dir = folder(t), glb = join(dir, 'a.glb'), out = join(dir, 'a.level'), doc = new Document(), buffer = doc.createBuffer(), scene = doc.createScene();
+  // Two hills with 20,000 triangles each and a plate with two.
+  for (const [k, n] of [[1, 100], [2, 1], [3, 100]]) {
+    const at = (x, z) => [x / n, .1 * Math.sin(k * 9 * x / n) * Math.cos(7 * z / n), z / n], sheet = [];
+    for (let x = 0; x < n; ++x) for (let z = 0; z < n; ++z) sheet.push(...quad(at(x, z), at(x, z + 1), at(x + 1, z + 1), at(x + 1, z)));
+    scene.addChild(doc.createNode(`N${k}`).setMesh(mesh(doc, buffer, `M${k}`, [1, 1, 1], sheet)));
+  }
+  await new NodeIO().write(glb, doc);
+  const whole = await importLevel(glb, out), usual = readFileSync(out);
+  assert.equal(whole.pages, undefined);
+  const result = await importLevel(glb, out, { stream: true }), file = readFileSync(out + '.pages');
+  assert.deepEqual(result.pages, { file: out + '.pages', bytes: file.length });
+  assert.match(levelReport('a.glb', result).join('\n'), /MiB of its detail load while the game plays, from a\.level\.pages/);
+  assert.equal(Number(file.readBigUInt64LE(8)) * 4, file.length);
+  assert(readFileSync(out).length < usual.length / 2);
+  let next = PAGES_WORDS, streams = 0;
+  for (const { pack } of decodeLevel(readFileSync(out), 'a.level').models) {
+    const chunk = Buffer.from(pack), tag = chunk.lastIndexOf('CLUS');
+    if (tag < 0) continue;
+    assert.equal(chunk.readUInt32LE(tag + 4), 2);
+    const words = new Uint32Array(chunk.buffer.slice(chunk.byteOffset + tag + 16, chunk.byteOffset + tag + 16 + chunk.readUInt32LE(tag + 12)));
+    let o = 1 + words[0];
+    o += 1 + words[o] * MESH_WORDS;
+    o += 1 + words[o] * RECORD_WORDS;
+    const count = words[o++], sizes = words.subarray(o, o += count);
+    assert.equal(words[o] + words[o + 1] * 2 ** 32, next, 'One model after the other');
+    const sums = words.subarray(o + 2, o + 2 + count);
+    sizes.forEach((size, i) => {
+      if (!(size & AWAY)) return;
+      const length = size & ~AWAY, page = new Uint32Array(file.buffer.slice(file.byteOffset + 4 * next, file.byteOffset + 4 * (next += length)));
+      assert.equal(checksum(page), sums[i]);
+    });
+    ++streams;
+  }
+  assert(streams === 2 && next * 4 === file.length);
+  // A level that cannot be imported leaves what is there.
+  const before = readdirSync(dir).sort();
+  writeFileSync(glb, 'nothing');
+  await assert.rejects(importLevel(glb, out, { stream: true }));
+  assert.deepEqual(readdirSync(dir).sort(), before);
+  assert.deepEqual(readFileSync(out + '.pages'), file);
+});
+
+test('the images of a level that streams leave their large levels in its file once', async (t) => {
+  const dir = folder(t), glb = join(dir, 'a.glb'), out = join(dir, 'a.level');
+  await stones(glb, 3, 512);
+  const whole = await importLevel(glb, out), split = await importLevel(glb, out, { stream: true }), bytes = readFileSync(out);
+  assert.equal(split.pages.bytes, 4 * PAGES_WORDS + 2 * 4 * (512 ** 2 + 256 ** 2), 'Two images for three models');
+  assert.deepEqual(split.textures, whole.textures, 'The report names whole images');
+  const level = decodeLevel(bytes, out);
+  assert.deepEqual(level.textures.map((x) => [x.width, x.height, x.mips.length]), [[128, 128, 8], [128, 128, 8]]);
+  assert.deepEqual(level.extensions.map(({ tag, version, flags }) => [tag, version, flags]), [['MIPS', 1, 1]]);
+  assert.deepEqual(writeLevel(level, { toolRevision: level.toolRevision }), bytes);
+  if (dumper) {
+    assert.throws(() => execFileSync(dumper, ['--dump', out], { encoding: 'utf8', stdio: 'pipe' }), (e) => /openPages\(\)/.test(e.stderr), 'A reader without the file says so');
+  }
 });
 
 test('the level file refuses newer versions, unknown features and damage by name, and round trips exactly', () => {

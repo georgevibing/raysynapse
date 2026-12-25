@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { isModel } from '../../engine/assets/convert.mjs';
 import { refreshModels } from './publish.mjs';
-import { builtProgram } from './package.mjs';
+import { builtProgram, sendPart } from './package.mjs';
 
 const isSound = (path) => /^sounds\/.+\.(wav|ogg|mp3)$/i.test(path);
 
@@ -136,6 +136,7 @@ export function devServer({ player, folder, port, onShown, hello, onPage }) {
     const file = join(root, name);
     if (name.includes('..') || relative(root, file).startsWith('..') || !statSync(file, { throwIfNoEntry: false })?.isFile())
       return void response.writeHead(404, head).end('Not found');
+    if (file.endsWith('.pages')) return void sendPart(file, request, response, head);
     let bytes = readFileSync(file);
     // Only this server adds the script. A packaged game has no trace of it.
     if (!inBuild && name === 'index.html')
@@ -276,8 +277,9 @@ export async function develop({ project, folder, player, web, port, extra, make,
     if (!web) for (const name of shaders) copyFileSync(join(built, name), join(player, 'shaders', basename(name)));
     const seen = files.filter((name) => !isSound(name));
     const look = !shaders.length && seen.every((name) => name === 'models/scene.txt');
+    // A page reads .pages files from this server when it needs them.
     const fetched = [...shaders.map((name) => ({ from: 'game-materials/' + name, to: '/shaders/' + basename(name) })),
-      ...files.map((name) => ({ from: 'player/content/' + name, to: '/content/' + name }))];
+      ...files.filter((name) => !name.endsWith('.pages')).map((name) => ({ from: 'player/content/' + name, to: '/content/' + name }))];
     for (const file of fetched) sinceLink.set(file.to, file.from);
     // A game made before "models" existed takes it as "all".
     const commands = heard.length ? ['reload sounds'] : [];

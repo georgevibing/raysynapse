@@ -113,7 +113,7 @@ for (const auto node : level.having("spawn")) { /* level.nodes()[node].position(
 level.clear(stage); // Removes the level's models and copies. Everything else on the stage stays.
 ```
 
-`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
+`bytes` is the file's content, owned by you. `readLevel` copies it. `build` counts against the stage's [budgets](stage.md). To load one model yourself, pass `level.file().scene(i)` to `Stage::load`. With `--stream` detailed models and large images leave their [detail in a file](virtual-geometry.md#read-the-detail-while-you-play), `out.level.pages`. Open it with `engine::assets::openPages()` and pass that to `readLevel` after the name. The format is frozen as `LEVEL001` ([format stability](releases.md#compiled-asset-format-stability-0x)).
 
 ## Cost
 

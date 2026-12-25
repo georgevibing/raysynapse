@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { pagesBeside } from './cluster-pack.mjs';
 import { decodeJPEG, readGeometry, textureName } from './geometry.mjs';
 import { MATERIAL_MAPS } from './lobes.mjs';
-import { writePack } from './pack.mjs';
+import { lobeMaps, writePack } from './pack.mjs';
 import {
   compressMipsToUastc,
   describeTextureCost,
@@ -15,7 +16,7 @@ import {
 // Hooks operate on authored inputs. Additional images always follow material maps.
 export async function compileScene(input, output, options = {}) {
   // textureCache is a Map a caller shares between files, so an image they have in common is
-  // encoded once. storeTexture takes an encoded texture and returns the one the pack holds.
+  // encoded once. storeTexture takes an encoded texture, and whether a lobe shows it, and returns the one the pack holds.
   const { basisDirectory, extraTextures = [], prepareTextures, magic, textureCache, storeTexture = (map) => map } = options;
   const textureMode = validateTextureMode(options.textures ?? 'fast');
   const keepUncompressed = new Set(options.uncompressedTextures ?? []);
@@ -47,6 +48,7 @@ export async function compileScene(input, output, options = {}) {
       assert(!albedo.has(lobes?.[field] ?? -1),
         `Material '${name}': MaterialLobes::${field} shares an image with a colour map. Give it its own image`);
   }
+  const lobed = lobeMaps(scene.materials);
   const images = options.surfaceFiltering
     ? scene.textures.map((t, i) => () => {
         const map = t.encode();
@@ -54,7 +56,7 @@ export async function compileScene(input, output, options = {}) {
         const name = map.name ?? `Texture${i}`;
         const effectiveMode = keepUncompressed.has(name) ? 'fast' : textureMode;
         const encoded =
-          effectiveMode === 'compressed' ? compressMipsToUastc(basisEncoder, map, srgb) : map;
+          effectiveMode === 'compressed' ? compressMipsToUastc(basisEncoder, map, srgb, { stream: options.stream }) : map;
         return { ...encoded, sourceFormat: originalMimes[i] === 'image/jpeg' ? 'jpeg' : 'png' };
       })
     : scene.textures.map((source, i) => () => {
@@ -65,17 +67,18 @@ export async function compileScene(input, output, options = {}) {
           basisEncoder,
           legacyBc7,
           originalMime: originalMimes[i],
+          stream: options.stream,
         });
-        if (!textureCache) return storeTexture({ name, ...encode() });
+        if (!textureCache) return storeTexture({ name, ...encode() }, lobed.has(i));
         const key = [createHash('sha256').update(source.getImage()).digest('hex'), source.getMimeType(),
           originalMimes[i], albedo.has(i), effectiveMode, legacyBc7].join();
         if (!textureCache.has(key)) textureCache.set(key, encode());
-        return storeTexture({ name, ...textureCache.get(key) });
+        return storeTexture({ name, ...textureCache.get(key) }, lobed.has(i));
       });
   const counts = writePack(
     output,
     { ...scene, textures: [...images, ...extraTextures] },
-    { magic },
+    { magic, ...(options.stream ? { pages: options.pages ?? pagesBeside(output) } : {}) },
   );
   return {
     ...counts,

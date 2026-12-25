@@ -146,7 +146,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 | 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. [The picture](../progress.md#compare-the-scan-with-every-triangle) meets its limit. The processor time misses it |
 | 4 | Hidden objects skipped for every scene, without clusters | [Done](../progress.md#skip-objects-behind-others) on 24 December 2026, on by default. The MacBook Air run is open |
 | 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | |
-| 6 | Clusters and textures that stream from disk | |
+| 6 | Clusters and textures that stream from disk | [Done](../progress.md#read-the-detail-of-a-model-while-you-play) on 25 December 2026, for clusters and for images |
 
 ## How it is built
 

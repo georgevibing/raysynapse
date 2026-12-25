@@ -723,6 +723,7 @@ test('game.schema.json and readGame() agree on 250+ generated mutations, and dri
   const patchedImport = importSrc
     .replaceAll("'../../engine/animation/model.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/model.mjs')).href))
     .replaceAll("'../../engine/animation/level.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/animation/level.mjs')).href))
+    .replaceAll("'../../engine/assets/cluster-pack.mjs'", JSON.stringify(pathToFileURL(join(root, 'engine/assets/cluster-pack.mjs')).href))
     .replaceAll("'./errors.mjs'", JSON.stringify(pathToFileURL(join(here, 'errors.mjs')).href))
     .replaceAll("'./game-schema.mjs'", JSON.stringify(pathToFileURL(join(here, 'game-schema.mjs')).href))
     .replace('R.sceneKeys', "R.sceneKeys.concat('fog')");
@@ -957,7 +958,7 @@ test('cli-output.schema.json validates complete success shapes for every command
   const stateSchema = { $defs: cliSchema.$defs, $ref: '#/$defs/gameState' };
   const sampleState = {
     frame: 121, elapsedSeconds: 2.01666667, quality: 'high', locale: 'en-US',
-    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionPlane: null, reflectionProbe: false, roughFallback: false, movingMirror: false, glassFallback: false, scatterMode: 'none', focusBlur: 'none', bounceLight: 'probes', geometry: 'off', geometryReason: '', culling: 'occlusion', cullingReason: '', receiverHistory: false, splitCoverage: false, solidFallback: false, radialCoverage: false, recovering: false, historyFrames: 120, fog: true, textureFormats: 'srgb8', temporal: 'stock', temporalCoverage: 'none', internalSize: { width: 1280, height: 720 }, imageBytes: 224395264 },
+    rendering: { cascades: 4, autoExposure: true, ambientOcclusion: true, screenReflections: true, reflectionTechnique: 'screen', reflectionPlane: null, reflectionProbe: false, roughFallback: false, movingMirror: false, glassFallback: false, scatterMode: 'none', focusBlur: 'none', bounceLight: 'probes', geometry: 'off', geometryReason: '', culling: 'occlusion', cullingReason: '', receiverHistory: false, splitCoverage: false, solidFallback: false, radialCoverage: false, recovering: false, historyFrames: 120, fog: true, textureFormats: 'srgb8', images: { streaming: 0, waiting: 0, failed: 0, error: '' }, temporal: 'stock', temporalCoverage: 'none', internalSize: { width: 1280, height: 720 }, imageBytes: 224395264 },
     renderSize: { width: 1280, height: 720 },
     camera: { eye: [0, 2.1, -3.8], direction: [0, -0.285227, -0.95846], fovY: 0.75, aspect: 1.77777778, near: 0.05, far: 120 },
     stats: { draws: 7, triangles: 4216, opaqueCalls: 7, opaqueTriangles: 4216, transparentCalls: 0, transparentTriangles: 0, instances: 7 },

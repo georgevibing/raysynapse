@@ -11,6 +11,7 @@
 #include "../animation/import.hpp"
 #include "../animation/limbs.hpp"
 #include "../animation/skinning.hpp"
+#include "images.hpp"
 #include "../assets/pack.hpp"
 #include "../render/bindings.hpp"
 #include "../render/cornea.hpp"
@@ -152,7 +153,10 @@ class Policy {
   private:
     friend class Stage;
     explicit Policy(const Stage& owner) : stage(&owner) {}
-    mutable render::ErrorScale scale; // Of the frame being prepared.
+    // Of the frame being prepared.
+    mutable render::ErrorScale scale;
+    mutable glm::vec3 eye{0};
+    mutable render::Frustum frustum{glm::mat4(1)};
     const Stage* stage;
 };
 
@@ -215,6 +219,9 @@ class Stage {
         // Simpler versions from fine to coarse, as scene indices.
         std::vector<render::MeshLevel> simpler;
         std::uint32_t clusters = render::clusters::NONE; // Its mesh in Scene::clusters.
+        // Its images that stream, as ImageLevels numbers them, and how densely the part wears them.
+        std::vector<std::uint32_t> images;
+        float density = 0;
     };
     struct Asset {
         std::uint32_t version = 0;
@@ -305,9 +312,73 @@ class Stage {
         bool mirrored = false;
     };
     std::vector<Source> sources;
+    // The part of a model that a scene draw shows, for static and animated copies.
+    struct Shows {
+        std::uint32_t model = none, part = 0;
+    };
+    std::vector<Shows> shows;
+    mutable detail::ImageLevels images_; // The policy notes what the views need.
     mutable std::vector<std::uint8_t> drawn;
     mutable std::uint32_t simplified = 0;
     float detailError = 1;
+
+    // Note how large the images of a draw show in this view. Each draw takes its turn once in a few frames.
+    void look(std::uint32_t id, const render::ErrorScale& scale, glm::vec3 eye, const render::Frustum& view) const {
+        if (images_.empty() || (id + images_.clock()) % detail::ImageLevels::ROUND || shows[id].model == none)
+            return;
+        const auto& part = assets[shows[id].model].parts[shows[id].part];
+        if (part.images.empty())
+            return;
+        const auto& draw = scene_.draws[id];
+        const auto& world = worlds[id];
+        const auto texels = float(scale.pixels(world, draw.minimum, draw.maximum, eye) / part.density);
+        const glm::vec3 half = .5f * (draw.maximum - draw.minimum);
+        const glm::mat3 axes(world);
+        const bool inView = view.intersects({glm::vec3(world * glm::vec4(draw.minimum + half, 1)),
+                                             glm::abs(axes[0]) * half.x + glm::abs(axes[1]) * half.y + glm::abs(axes[2]) * half.z});
+        for (const auto image : part.images)
+            images_.ask(image, texels, inView);
+    }
+    // Images that stream give way to a new model or a new image, in the next sync.
+    [[nodiscard]] std::uint64_t spareImageBytes() const {
+        return images_.empty() ? 0 : images_.used(textureSupport_) - images_.least(textureSupport_);
+    }
+    template <class Device> static bool editable(const Device& device) {
+        if constexpr (requires { device.editable(); })
+            return device.editable();
+        return true;
+    }
+    // `edit` is what Budget::editBytes leaves for them in this one.
+    template <class Device> void streamImages(const Device& device, std::uint64_t edit) {
+        const auto first = editTextures.size();
+        constexpr bool converts = requires(const render::Texture& t) { device.prepareTexture(t); };
+        const auto prepare = [&](const render::Texture& image) {
+            if constexpr (converts)
+                return device.prepareTexture(image);
+            else
+                return image;
+        };
+        const auto others = usedTextures - images_.used(textureSupport_);
+        detail::ImageLimits limits{budget_.textureBytes - std::min(budget_.textureBytes, others), budget_.editBytes, edit};
+        if constexpr (requires { device.limits().texture; })
+            if (const auto side = device.limits().texture)
+                limits.side = side;
+        images_.turn(scene_.textures, limits, textureSupport_, converts, prepare, editTextures);
+        // An edit that was refused may still have some of them.
+        const auto again = std::ranges::remove_if(std::span(editTextures).subspan(first), [&](std::uint32_t id) {
+            return std::ranges::find(std::span(editTextures).first(first), id) != std::span(editTextures).first(first).end();
+        });
+        editTextures.resize(editTextures.size() - again.size());
+        countImages();
+    }
+    // The bytes of the images in the next edit, whatever levels they have now.
+    void countImages() {
+        for (std::size_t i = 0; i < editTextures.size(); ++i)
+            if (const auto image = std::ranges::find(shared_, editTextures[i], &SharedImage::texture); image != shared_.end()) {
+                usedTextures -= image->bytes;
+                usedTextures += image->bytes = gpuTextureBytes(scene_.textures[image->texture]);
+            }
+    }
 
     // The simpler version a draw can use while its error stays below detailError pixels, or null.
     const render::MeshLevel* simpler(std::uint32_t id, const render::ErrorScale& scale) const {
@@ -353,7 +424,13 @@ class Stage {
     std::vector<SharedImage> shared_;
 
     static bool sameImage(const render::Texture& a, const render::Texture& b) noexcept {
-        return a.width == b.width && a.height == b.height && a.levels == b.levels && a.format == b.format && a.bytes == b.bytes;
+        const auto finer = [&] {
+            if (!a.finer || !b.finer)
+                return !a.finer && !b.finer;
+            return a.finer->width == b.finer->width && a.finer->height == b.finer->height && a.finer->source == b.finer->source &&
+                   std::ranges::equal(a.finer->away, b.finer->away, [](const auto& x, const auto& y) { return x.at == y.at && x.words == y.words && x.sum == y.sum; });
+        };
+        return a.width == b.width && a.height == b.height && a.levels == b.levels && a.format == b.format && finer() && a.bytes == b.bytes;
     }
     static std::uint64_t imageHash(const render::Texture& t) noexcept {
         std::uint64_t h = 0xcbf29ce484222325ull ^ t.bytes.size();
@@ -374,7 +451,8 @@ class Stage {
     }
     [[nodiscard]] SharedImage* sharedImage(const render::Texture& t, std::uint64_t hash) noexcept {
         for (auto& image : shared_)
-            if (image.hash == hash && sameImage(scene_.textures[image.texture], t))
+            if (const auto* loaded = image.hash == hash ? images_.loaded(image.texture) : nullptr;
+                image.hash == hash && sameImage(loaded ? *loaded : scene_.textures[image.texture], t))
                 return &image;
         return nullptr;
     }
@@ -449,6 +527,7 @@ class Stage {
         shown.resize(count);
         stamps.resize(count);
         sources.resize(count);
+        shows.resize(count);
         drawn.resize(count);
         grown = true;
     }
@@ -456,6 +535,7 @@ class Stage {
         for (auto id = r.first; id < r.first + r.count; ++id) {
             scene_.draws[id] = scene_.draws.front();
             sources[id] = {};
+            shows[id] = {};
             shownDraws -= shown[id].on;
             shown[id] = {};
         }
@@ -495,11 +575,13 @@ class Stage {
             scene_.draws[id + by] = scene_.draws[id];
             worlds[id + by] = worlds[id];
             shown[id + by] = shown[id];
+            shows[id + by] = shows[id];
             stamps[id + by] = ++stamp;
         }
         for (auto id = old; id < old + by; ++id) {
             scene_.draws[id] = scene_.draws.front();
             shown[id] = {};
+            shows[id] = {};
         }
         for (const auto id : posed)
             things[id].pose->draws.first += by;
@@ -620,6 +702,7 @@ class Stage {
             for (auto id = chunk.first + count; id-- > chunk.first;) {
                 scene_.draws[id] = {0, part.material, firstIndex, part.indexCount, part.minimum, part.maximum};
                 sources[id] = {std::uint32_t(&asset - assets.data()), std::uint32_t(&part - asset.parts.data()), mirrored};
+                shows[id] = {sources[id].model, sources[id].part};
                 drawn[id] = 0;
                 spare.push_back(id);
             }
@@ -788,6 +871,7 @@ class Stage {
         if (textureSupport_ == support)
             return;
         textureSupport_ = support;
+        images_.reset(scene_.textures, editTextures);
         recountTextures();
     }
 
@@ -812,8 +896,10 @@ class Stage {
 
     // Take a model the build compiled: a scene pack, or a rigged pack with a skeleton and
     // clips. The bytes are not kept. A file that cannot be read or does not fit a budget
-    // throws and leaves the stage as it was.
-    [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {}) {
+    // throws and leaves the stage as it was. A model that was imported with --stream also needs its other
+    // file, from assets::openPages().
+    [[nodiscard]] Model load(std::span<const std::byte> pack, std::string name = {},
+                             std::shared_ptr<render::clusters::Source> pages = {}) {
         const auto isRigMagic = [](std::span<const std::byte> bytes) {
             if (bytes.size() < 8)
                 return false;
@@ -827,10 +913,10 @@ class Stage {
         };
         render::Scene source;
         if (isRigMagic(pack)) {
-            auto actor = animation::appendActor(source, pack, {.sourceName = name});
+            auto actor = animation::appendActor(source, pack, {.sourceName = name, .pages = std::move(pages)});
             return admit(std::move(source), std::make_unique<animation::Rig>(std::move(actor.rig)), std::move(name));
         }
-        auto scene = assets::loadScene(pack, {.sourceName = name});
+        auto scene = assets::loadScene(pack, {.sourceName = name, .pages = std::move(pages)});
         return admit(std::move(scene), nullptr, std::move(name));
     }
     // Take a mesh made in code, for example with render::MeshBuilder. It must not deform.
@@ -854,6 +940,24 @@ class Stage {
     }
 
   private:
+    // The images of a material that stream, and how densely these triangles wear them.
+    void measureImages(Part& part, const render::Material& material, std::span<const render::Vertex> vertices,
+                       std::span<const std::uint32_t> indices) const {
+        const auto add = [&](int map) {
+            const auto id = map < 0 ? detail::ImageLevels::NONE : images_.find(std::uint32_t(map));
+            if (id == detail::ImageLevels::NONE || std::ranges::find(part.images, id) != part.images.end())
+                return;
+            if (part.images.empty()) {
+                const auto& finer = *scene_.textures[std::size_t(map)].finer;
+                part.density = detail::texelDensity(vertices, indices, float(finer.width) / float(finer.height));
+            }
+            part.images.push_back(id);
+        };
+        for (const int map : {material.albedo, material.normal, material.orm})
+            add(map);
+        if (!(part.density > 0))
+            part.images.clear(); // One colour of the image everywhere.
+    }
     Model admit(render::Scene&& source, std::unique_ptr<animation::Rig> rig, std::string name) {
         const bool animated = rig != nullptr;
         Asset next;
@@ -884,7 +988,7 @@ class Stage {
             indexBytes += levelBytes;
         fits("vertexBytes", "vertex", budget_.vertexBytes, usedVertices, vertexBytes, "MiB");
         fits("indexBytes", "index", budget_.indexBytes, usedIndices, indexBytes, "MiB");
-        fits("textureBytes", "texture", budget_.textureBytes, usedTextures, images, "MiB");
+        fits("textureBytes", "texture", budget_.textureBytes, usedTextures - spareImageBytes(), images, "MiB");
         fits("materials", "material", budget_.materials, usedMaterials, source.materials.size(), "materials");
 
         // Nothing below fails except for memory.
@@ -898,6 +1002,7 @@ class Stage {
                 const auto slot = takeEnd(textureSlots, scene_.textures, 1, blank());
                 scene_.textures[slot] = std::move(source.textures[i]);
                 editTextures.push_back(slot);
+                (void)images_.add(slot, scene_.textures[slot]);
                 image = &shared_.emplace_back(SharedImage{hashes[i], bytes, slot, 0});
             }
             ++image->uses;
@@ -913,6 +1018,14 @@ class Stage {
                     *map = int(next.textures[std::size_t(*map)]);
             scene_.materials[next.materials.first + i] = std::move(material);
         }
+        next.parts.resize(source.draws.size());
+        if (!images_.empty())
+            for (std::size_t i = 0; i < source.draws.size(); ++i) {
+                const auto& draw = source.draws[i];
+                measureImages(next.parts[i], scene_.materials[next.materials.first + draw.material],
+                              animated ? std::span<const render::Vertex>(next.rig->vertices) : source.vertices,
+                              std::span(source.indices).subspan(draw.firstIndex, draw.indexCount));
+            }
         std::uint32_t firstIndex = 0;
         if (animated) {
             next.triangles = std::move(source.indices);
@@ -932,9 +1045,9 @@ class Stage {
             editVertices.push_back(next.vertices);
             editIndices.push_back(next.indices);
         }
-        next.parts.reserve(source.draws.size());
-        for (const auto& draw : source.draws) {
-            Part part;
+        for (std::size_t i = 0; i < source.draws.size(); ++i) {
+            const auto& draw = source.draws[i];
+            auto& part = next.parts[i];
             part.firstIndex = draw.firstIndex + firstIndex;
             part.indexCount = draw.indexCount;
             part.material = draw.material + next.materials.first;
@@ -944,7 +1057,6 @@ class Stage {
                 part.rest = source.nodes[draw.node].world;
                 part.placed = part.rest != glm::mat4(1);
             }
-            next.parts.push_back(std::move(part));
         }
         if (levels) {
             const auto first = firstIndex + std::uint32_t(source.indices.size() - source.levelIndices.size());
@@ -1011,6 +1123,7 @@ class Stage {
                 continue; // Another model still shows it.
             usedTextures -= image->bytes;
             shared_.erase(image);
+            images_.remove(slot);
             scene_.textures[slot] = blank(); // Devices drop the image when they see the small one.
             editTextures.push_back(slot);
             textureSlots.give({slot, 1});
@@ -1106,6 +1219,7 @@ class Stage {
                 const auto& part = asset->parts[i];
                 scene_.draws[pose->draws.first + i] = {0, part.material, part.firstIndex + pose->indices.first,
                                                        part.indexCount, part.minimum, part.maximum};
+                shows[pose->draws.first + i] = {model.slot, i};
             }
             if (gpu_) {
                 std::ranges::copy(asset->rig->vertices, scene_.vertices.begin() + pose->vertices.first);
@@ -1432,7 +1546,7 @@ class Stage {
         const auto known = std::ranges::find_if(
             asset->repaints, [&](const auto& paint) { return paint.material == index && paint.map == map; });
         const std::uint64_t before = known == asset->repaints.end() ? 0 : known->bytes, bytes = gpuTextureBytes(image);
-        fits("textureBytes", "texture", budget_.textureBytes, usedTextures - before, bytes, "MiB");
+        fits("textureBytes", "texture", budget_.textureBytes, usedTextures - before - spareImageBytes(), bytes, "MiB");
         std::uint32_t texture = 0;
         if (known == asset->repaints.end()) {
             // Its own texture, so another material that shared the old one keeps it.
@@ -1440,10 +1554,17 @@ class Stage {
             texture = takeEnd(textureSlots, scene_.textures, 1, blank());
             asset->repaints.push_back({index, texture, map, bytes});
             auto& target = scene_.materials[index];
-            (map == Map::colour    ? target.albedo
-             : map == Map::normal  ? target.normal
-             : map == Map::surface ? target.orm
-                                   : target.lobes.scatterMap) = int(texture);
+            const int old = std::exchange(map == Map::colour    ? target.albedo
+                                          : map == Map::normal  ? target.normal
+                                          : map == Map::surface ? target.orm
+                                                                : target.lobes.scatterMap,
+                                          int(texture));
+            // No view needs the detail of the old one here any more.
+            if (const auto id = old < 0 ? detail::ImageLevels::NONE : images_.find(std::uint32_t(old));
+                id != detail::ImageLevels::NONE && target.albedo != old && target.normal != old && target.orm != old)
+                for (auto& part : asset->parts)
+                    if (part.material == index)
+                        std::erase(part.images, id);
         } else {
             texture = known->texture;
             known->bytes = bytes;
@@ -1864,7 +1985,22 @@ class Stage {
     auto sync(Device& device) -> std::optional<decltype(device.edit(render::SceneEdit{}))> {
         if constexpr (requires { device.compressionSupport(); })
             setTextureSupport(device.compressionSupport());
-        if (!grown && editVertices.empty() && editIndices.empty() && editDraws.empty() && editTextures.empty())
+        const bool still = !grown && editVertices.empty() && editIndices.empty() && editDraws.empty() && editTextures.empty();
+        bool levelsOnly = false;
+        std::size_t before = editTextures.size();
+        if (!images_.empty()) {
+            auto room = budget_.editBytes;
+            if (room != UINT64_MAX) {
+                room -= std::min(room, pendingEditBytes());
+                before = editTextures.size(); // Each once now.
+            }
+            if (editable(device))
+                streamImages(device, room);
+            else
+                images_.refuse("This pipeline does not take scene edits, so images that stream stay blurred. Import the model without --stream");
+            levelsOnly = still && editTextures.size() > before;
+        }
+        if (still && !levelsOnly)
             return std::nullopt;
         if (budget_.editBytes != UINT64_MAX) {
             const auto requested = pendingEditBytes();
@@ -1876,7 +2012,19 @@ class Stage {
         } else {
             uniqueTextures();
         }
-        auto result = device.edit(render::SceneEdit{editVertices, editIndices, editTextures, editDraws});
+        std::optional<decltype(device.edit(render::SceneEdit{}))> result;
+        try {
+            result = device.edit(render::SceneEdit{editVertices, editIndices, editTextures, editDraws, levelsOnly});
+        } catch (const std::exception& error) {
+            // The images that stream need not be this sharp. What the host asked for is offered again as it is.
+            if (images_.empty())
+                throw;
+            images_.refused(scene_.textures, editTextures, error.what());
+            countImages();
+            if (!levelsOnly)
+                throw;
+            return std::nullopt; // The last picture stays, and images() tells why.
+        }
         editVertices.clear();
         editIndices.clear();
         editDraws.clear();
@@ -1886,6 +2034,8 @@ class Stage {
         return result;
     }
 
+    // The images of models that were imported with --stream, as the last sync left them.
+    [[nodiscard]] const ImageState& images() const noexcept { return images_.report(); }
     [[nodiscard]] Stats stats() const noexcept {
         return {liveModels,
                 liveObjects,
@@ -1919,6 +2069,7 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         style.blend = true;
         style.castsShadow = false;
     }
+    stage->look(id, scale, eye, frustum);
     const auto& source = stage->sources[id];
     if (source.model == Stage::none || stage->detailError <= 0)
         return;
@@ -1938,8 +2089,10 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
         ++stage->simplified;
     }
 }
-inline void Policy::begin(const render::FrameView& frame, const render::Frustum&) const {
+inline void Policy::begin(const render::FrameView& frame, const render::Frustum& view) const {
     scale = render::ErrorScale(frame.viewProjection, glm::vec2(frame.screen));
+    eye = glm::vec3(frame.eyeTime);
+    frustum = view;
     stage->simplified = 0;
 }
 inline std::uint64_t Policy::history(const render::Scene& scene, unsigned id) const {

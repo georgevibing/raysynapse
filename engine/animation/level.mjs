@@ -3,8 +3,9 @@
 // share a mesh become placements of one model, which the game loads once and draws as copies.
 // Lights, cameras and the custom properties of every node are kept. The file is read by
 // engine/stage/level.hpp. Games and tools import through this file and print the same report.
-//   node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed]
+//   node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed] [--stream]
 //
+// With --stream the detail that streams goes into out/level.level.pages, one file for all models.
 // The level file, little-endian. Strings are a uint32 byte length and UTF-8 bytes.
 //   char[8] "LEVEL001", uint32 version 1, uint32 requiredFeatures, uint32 headerFlags 0,
 //   string toolRevision, string name
@@ -32,8 +33,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { FORMAT, formatByteSize } from '../assets/formats.mjs';
+import { pagesBeside } from '../assets/cluster-pack.mjs';
+import { MIPS_TAG, MIPS_VERSION, mipSection, streamImage } from '../assets/mips.mjs';
+import { PagesFile } from '../assets/pack.mjs';
 import { TOOL_REVISION } from '../assets/tool-revision.mjs';
-import { ImportError, NOTES, advise, foresee } from './model-report.mjs';
+import { ImportError, NOTES, advise, foresee, pagesLine } from './model-report.mjs';
 import { SHOT_TAG, SHOT_VERSION, cameraShots, readShots, shotSection } from './shots.mjs';
 
 export const LEVEL_MAGIC = 'LEVEL001';
@@ -324,6 +328,10 @@ export function decodeLevel(input, sourceName = 'level') {
     if (!v) fail(`extension '${tag}' has invalid chunk version 0`);
     if (flags & ~LEVEL_EXTENSION_FLAG.knownMask) fail(`extension '${tag}' has unsupported extension flags 0x${flags.toString(16).padStart(8, '0')}`);
     need(length);
+    if (tag === MIPS_TAG && v === MIPS_VERSION) { // Images that stream. Here they have their last levels.
+      (level.extensions ??= []).push({ tag, version: v, flags, payload: buf.subarray(p, p += length) });
+      continue;
+    }
     const film = tag === SHOT_TAG && v === SHOT_VERSION;
     if (!film && flags & LEVEL_EXTENSION_FLAG.required)
       throw new LevelError('damaged', `${sourceName}: level file v1 requires unsupported extension '${tag}' v${v} (reader supports v1..v1). ${rebuild}`);
@@ -422,9 +430,21 @@ export function checkLevelJson(json, name) {
 }
 
 // Import a level. Writes output and returns what it holds and what was left out.
-// options are those of importModel (textures, basisDirectory, uncompressedTextures, virtualGeometry) and name,
-// the file name refusals and the report show.
+// options are those of importModel (textures, basisDirectory, uncompressedTextures, virtualGeometry, stream,
+// fallback) and name, the file name refusals and the report show.
 export async function importLevel(input, output, options = {}) {
+  mkdirSync(dirname(output), { recursive: true });
+  const pages = options.stream ? new PagesFile(pagesBeside(output)) : null;
+  try {
+    const result = await convertLevel(input, output, pages ? { ...options, pages } : options);
+    return pages?.bytes ? { ...result, pages: { file: pagesBeside(output), bytes: pages.bytes } } : result;
+  } catch (error) {
+    pages?.abandon();
+    throw error;
+  }
+}
+
+async function convertLevel(input, output, options) {
   const { Logger, NodeIO } = await import('@gltf-transform/core');
   const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
   const { cloneDocument, prune } = await import('@gltf-transform/functions');
@@ -489,6 +509,7 @@ export async function importLevel(input, output, options = {}) {
   const models = [];
   // Every different texture once, whatever number of meshes use it. The packs keep one texel for each.
   const textures = [], known = new Map(), textureCache = new Map();
+  const lobed = new Set(); // Those that a lobe shows. They do not stream (engine/assets/pack.mjs).
   const share = (texture) => {
     const hash = createHash('sha256').update([texture.width, texture.height, texture.format].join());
     for (const mip of texture.mips) hash.update(mip);
@@ -520,8 +541,9 @@ export async function importLevel(input, output, options = {}) {
       writeFileSync(file, await io.writeBinary(copy));
       let result;
       const used = [];
-      const storeTexture = (texture) => {
+      const storeTexture = (texture, lobe) => {
         used.push(share(texture));
+        if (lobe) lobed.add(used.at(-1));
         return { ...texture, width: 1, height: 1, format: FORMAT.rgba8, mips: [new Uint8Array(4)] };
       };
       try {
@@ -588,9 +610,19 @@ export async function importLevel(input, output, options = {}) {
   const shots = film.shots.filter((shot) => placeOf.has(shot.node)).map((shot) => ({ ...shot, node: placeOf.get(shot.node) }));
   notes.push(...film.notes);
 
-  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack, textures: used }) => ({ name, pack, textures: used })), textures, lights, cameras, nodes, extensions: shotSection(shots) };
+  const level = { name: scene?.getName() || basename(input).replace(/\.glb$/i, ''), models: models.map(({ name, pack, textures: used }) => ({ name, pack, textures: used })), textures: [...textures], lights, cameras, nodes, extensions: shotSection(shots) };
+  const streamed = [];
+  if (options.pages)
+    for (const [image, whole] of textures.entries()) {
+      const cut = lobed.has(image) ? null : streamImage(whole, options.pages);
+      if (!cut) continue;
+      level.textures[image] = cut.tail;
+      streamed.push({ image, ...cut.record });
+    }
+  const mips = mipSection(streamed);
+  if (mips) level.extensions.push({ tag: mips.tag, version: mips.version, flags: mips.flags, payload: mips.bytes });
   const bytes = writeLevel(level);
-  mkdirSync(dirname(output), { recursive: true });
+  options.pages?.finish();
   writeFileSync(output + '.part', bytes);
   renameSync(output + '.part', output);
   return {
@@ -622,6 +654,7 @@ export function levelReport(name, result) {
     const size = result.textures.reduce((sum, t) => sum + t.bytes, 0) / 2 ** 20;
     lines.push(`${name}: ${result.textures.length} ${result.textures.length === 1 ? 'texture' : 'textures'}, ${size < 10 ? size.toFixed(1) : Math.round(size)} MiB`);
   }
+  if (result.pages) lines.push(`${name}: ${pagesLine(result.pages)}`);
   for (const l of result.lights) {
     const unit = l.type === 'directional' ? 'lux' : 'cd';
     const shape = l.type === 'spot' ? `, cone ${degrees(l.inner)} to ${degrees(l.outer)}` : '';
@@ -644,15 +677,16 @@ export function levelReport(name, result) {
 // The files and the settings of a command line, for this tool and the starter's.
 export function levelArguments(args) {
   const files = [];
-  let textures = 'fast', virtualGeometry = 'auto';
+  let textures = 'fast', virtualGeometry = 'auto', stream = false;
   for (let i = 0; i < args.length; ++i) {
     if (args[i] === '--textures') textures = args[++i];
     else if (args[i].startsWith('--textures=')) textures = args[i].slice('--textures='.length);
     else if (args[i] === '--virtual-geometry') virtualGeometry = true;
     else if (args[i] === '--no-virtual-geometry') virtualGeometry = false;
+    else if (args[i] === '--stream') stream = true;
     else files.push(args[i]);
   }
-  return { files, textures, virtualGeometry };
+  return { files, textures, virtualGeometry, stream };
 }
 
 export function levelFailure(name, error) {
@@ -664,7 +698,7 @@ export function levelFailure(name, error) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { files: [input, output, ...extra], ...settings } = levelArguments(process.argv.slice(2));
   if (!input || !output || extra.length) {
-    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry]');
+    console.error('Usage: node engine/animation/level.mjs level.glb out/level.level [--textures fast|compressed] [--virtual-geometry|--no-virtual-geometry] [--stream]');
     process.exit(2);
   }
   try {

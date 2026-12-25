@@ -62,6 +62,44 @@ struct Retired {
     Descriptors heap;
     UINT table = UINT32_MAX;
     UINT64 bytes = 0;
+    ComPtr<ID3D12Heap> place; // The memory of an image that streams.
+    Resource staging;         // What an image that streams was copied from.
+};
+
+// Memory for images that change their mip levels while the game runs. Asking Windows for it or giving it back can take
+// 40 ms, so what a finished frame leaves behind serves the next image.
+struct ImageMemory {
+    static constexpr UINT64 LIMIT = 64ull << 20; // Bytes of each kind that wait for use at most.
+    template <class T> struct Spare {
+        ComPtr<T> memory;
+        UINT64 bytes = 0;
+    };
+    std::vector<Spare<ID3D12Heap>> places;
+    std::vector<Spare<ID3D12Resource>> staging;
+
+    template <class T> static ComPtr<T> take(std::vector<Spare<T>>& from, UINT64 bytes, UINT64 most) {
+        auto best = from.end();
+        for (auto it = from.begin(); it != from.end(); ++it)
+            if (it->bytes >= bytes && it->bytes <= most && (best == from.end() || it->bytes < best->bytes))
+                best = it;
+        if (best == from.end())
+            return {};
+        auto memory = std::move(best->memory);
+        from.erase(best);
+        return memory;
+    }
+    template <class T> static void keep(std::vector<Spare<T>>& in, ComPtr<T> memory, UINT64 bytes) {
+        in.push_back({std::move(memory), bytes});
+        while (held(in) > LIMIT)
+            in.erase(in.begin());
+    }
+    template <class T> static UINT64 held(const std::vector<Spare<T>>& in) {
+        UINT64 all = 0;
+        for (const auto& item : in)
+            all += item.bytes;
+        return all;
+    }
+    [[nodiscard]] UINT64 held() const { return held(places) + held(staging); }
 };
 
 struct SceneChange {
@@ -91,6 +129,8 @@ struct Geometry {
     D3D12_INDEX_BUFFER_VIEW ibv{};
     std::vector<render::Draw> draws;
     std::vector<Resource> textures;
+    std::vector<ComPtr<ID3D12Heap>> places; // The memory of textures that stream. Null for the others.
+    ImageMemory spareImages;
     struct TextureSlot {
         std::uint64_t sourceBytes = 0;
         std::uint64_t gpuBytes = 0;

@@ -2,6 +2,58 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Read the detail of a model while you play
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md#read-the-detail-while-you-play) · 1920 × 1080 · RTX 4090 · D3D12 and Chromium WebGPU
+
+**Outcome.** A model imported with `--stream` keeps its fine pieces and the large versions of its images in a `.pages` file, and the renderer reads what the camera needs. The limit of [the plan](engineering/dense-scenes.md#3-it-is-at-least-as-good-as-what-ships) holds on both backends: travel through four times the budget stays inside it, without a hole and without a wait above 33 ms.
+
+**The journey.** The three paths of the scan, 120 frames each, with a cut between them. The pieces take 89.5 MiB and have room for 22.
+
+| | Longest frame: street, roofs, close | Most memory | Reads that failed | Pictures with a hole |
+|---|---:|---:|---:|---:|
+| D3D12 at 60 Hz | 5.8, 10.0, 4.7 ms | 21.9 MiB | 0 | 0 of 15 |
+| Browser at 144 Hz | 7.1, 7.1, 7.1 ms | 21.9 MiB | 0 | 0 of 15 |
+
+The browser made about 1,700 requests for 171 MiB in that time. A hole is a pixel of sky where the whole model has stone.
+
+**How fast it gets sharp.** Changed blocks beside the whole model, at the worst of the three paths:
+
+| Frames after a cut | 5 | 15 | 30 | 60 | 119 |
+|---|---:|---:|---:|---:|---:|
+| D3D12 | 4.0% | 2.3% | 0.9% | 0.7% | 0.7% |
+| Browser | 3.2% | 2.6% | 1.2% | 0.2% | 0.9% |
+
+**The size.** The eight packs of the scan shrink from 197 MB to 9 MB, with 89 MB beside them. A trial game with a wall and a column of the scan downloads 10.6 MB before it starts, and 30 MB stay on the server.
+
+**Images.** The town in four stones, `painted`, has 96 images of 2,048 texels, 512 MiB as BC7. They have room for 128. The stone has hard pores of one to three texels, because a first version without them looked the same when it was blurred and proved nothing. The pieces have a quarter of their room at the same time.
+
+| | Longest frame: street, roofs, close | Most memory of images | Asked for | Reads that failed |
+|---|---:|---:|---:|---:|
+| D3D12 at 60 Hz | 13.0, 9.0, 8.0 ms | 127.9 MiB | 260, 172, 249 MiB | 0 |
+| Browser at 144 Hz, worst of 150 paths | 21.3 ms | 127.9 MiB | 260, 172, 249 MiB | 0 |
+
+The paths look along four districts at once and ask for more than there is. Beside the picture with all images in memory, at the worst of 15 places on both players:
+
+| Room for images | Pixels that differ by more than 2 of 255 | By more than 8 |
+|---|---:|---:|
+| 128 MiB, half of what the street asks for | 15.5% | 4.0% |
+| 320 MiB, enough | 0.007% | 0 |
+
+**Three things made frames wait.**
+
+- *Converting.* Universal blocks take 10 ms for each MiB. The file now has BC7 blocks beside them, and a device without BC7 converts 128 KiB a frame.
+- *Shrinking.* A cut took levels from 27 images at once, 124 ms. Levels now go only where another image needs the room.
+- *Memory.* About one path in seven had a frame above 20 ms, up to 65, while Windows found memory for a new image, and one browser path in 120 waited 97 ms. Both players now use the memory of replaced images again, up to 64 MiB. Afterwards the longest frames fell from between 13 and 21 ms to between 6 and 10 in 47 of 48 paths. The other one also had slow frames that sent nothing. On the merged version one path of the scan in 57 took 10.8 ms a frame with one of 162, right after the computer had compiled for minutes. The other 56 stayed under 18 ms and it did not come back, so its cause is open.
+
+**Review.** A second reader found eight faults in the first version, now fixed and tested. An image larger than the device takes stopped every later edit. So did a small `Budget::editBytes`. `retexture` failed while streamed images filled the budget. A level that never came could hold up the others. A device that refuses an image now gets a smaller one, and `stage.images()` says why.
+
+**Nothing streams, nothing costs.** The scan with whole packs took the same time before and after, within 0.02 ms on the graphics card in two alternating runs.
+
+**Checks.** [clusters.mjs](../examples/kit-check/clusters.mjs) draws one scene from a file, from a server that only sends whole files and with every read failing, and compares it with the whole model. Tests cover pages from another import, a damaged page, a file replaced while it is open and a budget too small for the view. The TypeScript package loads the same packs. A missing file is named in the state and tried again.
+
+**Limits.** Maps of coats, cloth and skin load with the model, because a browser joins several of them into one image. No run on a slow disk, a real network or a phone yet.
+
 ## Compare the scan with every triangle
 
 25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090

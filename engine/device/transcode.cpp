@@ -49,6 +49,7 @@ Texture transcodeUastc(const Texture& source, Format target, std::string_view pa
     out.height = source.height;
     out.levels = source.levels;
     out.format = target;
+    out.finer = source.finer;
     const auto totalBytes = render::textureByteSize(target, source.width, source.height, source.levels);
     out.bytes.resize(static_cast<std::size_t>(totalBytes));
 

@@ -77,7 +77,7 @@ if(KIT_CHECK_FSR2)
     target_compile_definitions(kit-check PRIVATE KIT_CHECK_FSR2=1)
 endif()
 set_target_properties(kit-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
-target_link_libraries(kit-check PRIVATE engine::device engine::text engine::stage)
+target_link_libraries(kit-check PRIVATE engine::device engine::text engine::stage engine::assets-stream)
 engine_stage_forward(kit-check)
 engine_stage_pipeline(kit-check)
 engine_stage_photometric(kit-check DIRECTIONAL_REFINEMENT)
@@ -132,11 +132,15 @@ add_custom_target(kit-check-robot DEPENDS "${robot}")
 add_dependencies(kit-check kit-check-robot)
 set_property(TARGET kit-check APPEND PROPERTY LINK_DEPENDS "${robot}") # Either player takes it along when it links.
 set(clusters "${CMAKE_CURRENT_BINARY_DIR}/clusters") # The models of kit-check --clusters.
+set(cluster_pages "${CMAKE_CURRENT_BINARY_DIR}/cluster-pages") # What three of them read while they draw.
 add_custom_command(OUTPUT "${clusters}/ring.pack" "${clusters}/crown.pack" "${clusters}/plate.pack"
-    COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${clusters}"
+        "${clusters}/board.pack" "${clusters}/ring-s.pack" "${clusters}/crown-s.pack" "${clusters}/board-s.pack"
+        "${cluster_pages}/ring.pages" "${cluster_pages}/crown.pages" "${cluster_pages}/board.pages"
+    COMMAND "${KIT_CHECK_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${clusters}" "${cluster_pages}"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cluster-models.mjs" "${CMAKE_CURRENT_SOURCE_DIR}/reference/mesh.mjs"
             "${RAYSYNAPSE_ROOT}/engine/animation/model.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/geometry.mjs"
             "${RAYSYNAPSE_ROOT}/engine/assets/clusters.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/cluster-pack.mjs"
+            "${RAYSYNAPSE_ROOT}/engine/assets/mips.mjs" "${RAYSYNAPSE_ROOT}/engine/assets/pack.mjs"
     COMMENT "Making the models of kit-check --clusters"
     VERBATIM)
 add_custom_target(kit-check-clusters DEPENDS "${clusters}/ring.pack")
@@ -156,3 +160,5 @@ else()
     add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
         "${clusters}" "${folder}/clusters" VERBATIM)
 endif()
+add_custom_command(TARGET kit-check POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+    "${cluster_pages}" "${folder}/cluster-pages" VERBATIM)

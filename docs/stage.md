@@ -148,7 +148,7 @@ A stage has upper bounds, so a bug that spawns for ever stops with a clear messa
 |---|---|---|
 | `vertexBytes` | 256 MiB | 64 bytes a vertex. Every animated copy has its own |
 | `indexBytes` | 128 MiB | 4 bytes an index, with the simpler versions of each static model where they fit |
-| `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included. An image that several models bring counts once |
+| `textureBytes` | 512 MiB | Texture data as stored in the models, mip levels included. An image that several models bring counts once. Images that [stream](virtual-geometry.md#read-the-detail-while-you-play) use what the others leave |
 | `draws` | 65,536 | One for each material of each copy |
 | `materials` | 4,096 | Across loaded models |
 | `gpuVertices` | `Skinning::MAX_VERTICES` | Growth of the GPU animation range including holes |

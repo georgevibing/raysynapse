@@ -12,6 +12,7 @@
 #include "../render/camera-shots.hpp"
 #include "../render/camera.hpp"
 #include "../render/lights.hpp"
+#include "../render/mips.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -138,11 +139,12 @@ struct LevelFile {
     std::vector<LevelNode> nodes;
     std::vector<LevelShot> shots; // In the order they begin on the timeline.
     LevelInfo info;
+    std::shared_ptr<render::clusters::Source> pages; // What readLevel was given, for models that stream.
 
     // One model as a mesh for Stage::load, with its textures. Throws std::runtime_error for a damaged pack.
     [[nodiscard]] render::Scene scene(std::size_t model) const {
         const auto& source = models.at(model);
-        auto out = assets::loadScene(source.pack, {.sourceName = source.name});
+        auto out = assets::loadScene(source.pack, {.sourceName = source.name, .pages = pages});
         if (source.textures.empty())
             return out;
         if (out.textures.size() != source.textures.size())
@@ -275,12 +277,15 @@ inline bool affine(const glm::mat4& m) {
 
 // Decode a level file. Refuses a newer version, an unknown feature bit or required chunk,
 // a truncated or damaged file and references that point nowhere, with an exception that names
-// the file, what is wrong and the command that rebuilds it. Copies what it keeps.
-inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {}) {
+// the file, what is wrong and the command that rebuilds it. Copies what it keeps. A level that was imported with
+// --stream also needs its .pages file, from assets::openPages(). Building it fails without.
+inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view sourceName = {},
+                           std::shared_ptr<render::clusters::Source> pages = {}) {
     using level_detail::Reader;
     const LevelLimits L;
     Reader in(bytes, sourceName);
     LevelFile out;
+    out.pages = std::move(pages);
     in.need(8);
     std::string magic(8, ' ');
     for (auto& c : magic)
@@ -490,6 +495,14 @@ inline LevelFile readLevel(std::span<const std::byte> bytes, std::string_view so
             level_detail::readShots(in, out);
             if (in.place() != end)
                 in.fail("its film shots do not fill their part of the file");
+            continue;
+        }
+        if (tag == "MIPS" && chunkVersion == 1) {
+            try {
+                render::readMips(in.blob(length), out.textures, out.pages);
+            } catch (const std::runtime_error& error) {
+                in.fail(error.what());
+            }
             continue;
         }
         if (flags & LevelExtensionFlag::required)

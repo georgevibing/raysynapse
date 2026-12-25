@@ -66,14 +66,19 @@ class ClusterPass {
         auto& eye = eyes[slot];
         auto& now = eye.flights[flight];
         if (now.results) {
-            const Mapping mapped(*now.results.Get(), {0, sizeof(eye.last)});
+            const Mapping mapped(*now.results.Get(), {0, sizeof(eye.last) + now.askBytes});
             std::memcpy(eye.last.data(), mapped.data(), sizeof(eye.last));
+            if (now.askBytes && now.asked)
+                store.asked({reinterpret_cast<const unsigned*>(mapped.data() + sizeof(eye.last)), std::size_t(now.askBytes / 4)});
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
                 if (turn != clusters::PICTURE && !now.turns[turn].seedBytes) // It did not run.
                     eye.last[turn] = {};
         }
         now.retired.clear();
         now.turns = {};
+        store.turn(clusters::PACE);
+        now.askBytes = store.askBytes();
+        now.asked = false;
         const bool moved = fit(context, list, now, eye, store, lists, pixels);
         eye.farthest = farthest;
         constants.mips = seen.mips;
@@ -89,6 +94,7 @@ class ClusterPass {
         }
         for (const auto& c : store.copies)
             bytes += aligned(c.bytes.size());
+        bytes += aligned(now.askBytes);
         if (!now.upload || now.upload->GetDesc().Width < bytes)
             now.upload = context.buffer((std::max)(bytes, UINT64(1) << 20), D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_HEAP_TYPE_UPLOAD,
                                         L"Cluster lists");
@@ -121,11 +127,16 @@ class ClusterPass {
             }
             store.copies.clear();
             send(*tree.Get(), 0, lists.entries.data(), entryBytes);
+            if (now.askBytes) { // Nobody has looked for a page yet.
+                std::memset(mapped.data() + at, 0, std::size_t(now.askBytes));
+                list.CopyBufferRegion(counters.Get(), 4ull * clusters::Room::counters(), now.upload.Get(), at, now.askBytes);
+                at += aligned(now.askBytes);
+            }
         }
         transition(list, *tree.Get(), entryBytes ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON, READABLE);
         transition(list, *pool.Get(), pooled ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON, READABLE);
-        if (!now.results)
-            now.results = context.buffer(sizeof(eye.last), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Cluster counts");
+        if (!now.results || now.results->GetDesc().Width < sizeof(eye.last) + now.askBytes)
+            now.results = context.buffer(sizeof(eye.last) + now.askBytes, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_HEAP_TYPE_READBACK, L"Cluster counts");
         opened = false;
     }
     // Pick what a turn draws. The draws of the turn before must be in the list already. The picture is the last one.
@@ -180,6 +191,7 @@ class ClusterPass {
             indirect(list, groups, clusters::GROUP_ARGS);
         }
         finish(list, now, clusters::PICTURE, true);
+        now.asked = true;
     }
 
     // Draw one bin with the program that is set.
@@ -209,6 +221,8 @@ class ClusterPass {
     struct Flight {
         Resource upload, results;
         std::array<Source, clusters::TURNS> turns;
+        UINT64 askBytes = 0; // Of the pages that its views looked for, behind the counters.
+        bool asked = false;
         std::vector<Resource> retired; // Read by frames up to this one.
     };
     struct Eye {
@@ -225,8 +239,9 @@ class ClusterPass {
             at = context.buffer(bytes, D3D12_RESOURCE_STATE_COMMON, D3D12_HEAP_TYPE_DEFAULT, name,
                                 written ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
         };
-        if (!counters) {
-            own(counters, 4ull * clusters::Room::counters(), L"Cluster counters");
+        if (!counters || counters->GetDesc().Width < 4ull * clusters::Room::counters() + now.askBytes)
+            own(counters, 4ull * clusters::Room::counters() + now.askBytes, L"Cluster counters");
+        if (!args) {
             own(args, 4ull * clusters::Room::arguments(), L"Cluster draws");
         }
         std::size_t seeds = 0;
@@ -260,6 +275,8 @@ class ClusterPass {
     void report(List& list, const Flight& now, unsigned turn) const {
         transition(list, *counters.Get(), READABLE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         list.CopyBufferRegion(now.results.Get(), 4ull * clusters::BINS * turn, counters.Get(), 0, 4 * clusters::BINS);
+        if (now.askBytes && turn == clusters::PICTURE)
+            list.CopyBufferRegion(now.results.Get(), sizeof(clusters::Counts), counters.Get(), 4ull * clusters::Room::counters(), now.askBytes);
         transition(list, *counters.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, READABLE);
     }
     void bind(List& list, const Eye& eye, const Flight& now, unsigned turn, GpuAddress instances) const {

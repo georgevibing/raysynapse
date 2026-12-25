@@ -16,9 +16,9 @@ import { bakeSurfaceUVs, checkSurfaceSource, surfaceImages } from './surface-map
 import { basename } from 'node:path';
 import { gltfLobes, MATERIAL_MAPS } from './lobes.mjs';
 import { packClusters } from './cluster-pack.mjs';
-import { clusterMesh, clustersReady, dense } from './clusters.mjs';
-import { simplerLevels, simplifierReady } from './simpler.mjs';
-import { orderMeshes } from './triangle-order.mjs';
+import { clusterMesh, clustersReady, cutClusters, dense } from './clusters.mjs';
+import { LEVEL_LIMIT, simplerLevels, simplifierReady } from './simpler.mjs';
+import { orderMeshes, reorder } from './triangle-order.mjs';
 
 const surfaceExtensions = ALL_EXTENSIONS.map((e) =>
   e === EXTMeshoptCompression ? SurfaceMeshopt : e,
@@ -294,6 +294,30 @@ export async function readWithImageFallbacks(io, file, basisSource) {
   return doc;
 }
 
+// What draws of a mesh that streams where its clusters cannot: a version from the same tree, so it is as closed and
+// as full, with detail levels of its own. It keeps `share` of the triangles, or 10,000 if that is more.
+const FALLBACK_TRIANGLES = 10000;
+function lighter(made, triangles, base, share) {
+  const change = new Map([[0, 0]]), add = (error, n) => change.set(error, (change.get(error) ?? 0) + n);
+  for (const { count, error, group } of made.clusters) {
+    add(error, count / 3);
+    if (made.groups[group].error < Infinity) add(made.groups[group].error, -count / 3);
+  }
+  // How many triangles are left with each error. Then the first one with few enough, with half of those, and so on.
+  let left = 0, most = Math.max(FALLBACK_TRIANGLES, share * triangles);
+  const steps = [...change].sort((a, b) => a[0] - b[0]).map(([error, n]) => ({ error, left: left += n })), errors = [];
+  for (const step of steps)
+    if (step.left <= most && errors.length <= LEVEL_LIMIT) { errors.push(step.error); most = step.left / 2; }
+  if (!errors.length) errors.push(steps.at(-1).error);
+  const versions = errors.map((error) => ({ index: cutClusters(made, error), error }));
+  const places = new Map(), rename = (list) => Uint32Array.from(list, (v) => {
+    if (!places.has(v)) places.set(v, base + places.size);
+    return places.get(v);
+  });
+  const levels = versions.map(({ index, error }) => ({ index: rename(reorder(index)), error })), vertex = new Float32Array(places.size * 16);
+  for (const [v, to] of places) vertex.set(made.vertex.subarray(16 * v, 16 * v + 16), 16 * (to - base));
+  return { vertex, index: levels[0].index, levels: levels.slice(1) };
+}
 export async function readGeometry(
   file,
   {
@@ -305,10 +329,13 @@ export async function readGeometry(
     basisDirectory,
     basisSource = basisDirectory ? 'ktx2' : 'png',
     virtualGeometry = 'auto', // Also make the clusters of clusters.mjs: for all parts, for none, or for detailed ones.
+    stream = false, // They stream. Then the ordinary triangles are only what draws without them.
+    fallback = 0.05, // The share of the triangles that those keep, about, and never less than 10,000.
   } = {},
 ) {
   assert.equal(typeof surfaceFiltering, 'boolean', 'Expected a surfaceFiltering boolean');
   assert(['auto', true, false].includes(virtualGeometry), "Expected virtualGeometry to be 'auto', true or false");
+  assert(fallback > 0 && fallback <= 1, 'Expected a fallback above 0 and up to 1');
   await MeshoptDecoder.ready;
   const io = new NodeIO()
     .registerExtensions(surfaceFiltering ? surfaceExtensions : ALL_EXTENSIONS)
@@ -379,22 +406,26 @@ export async function readGeometry(
       materials.push(defaultMaterial);
     }
     const material = materials.indexOf(primitive.getMaterial() ?? defaultMaterial);
-    const vertex = interleave(primitive, uvTransform);
-    const index = Uint32Array.from(primitive.getIndices().getArray(), (i) => {
+    let vertex = interleave(primitive, uvTransform);
+    let index = Uint32Array.from(primitive.getIndices().getArray(), (i) => {
       assert(i < position.getCount(), 'Vertex index outside primitive');
       return vertexCount + i;
     });
     const blends = primitive.getMaterial()?.getAlphaMode() === 'BLEND';
     const clusters = !blends && (virtualGeometry === 'auto' ? dense(vertex, index, vertexCount) : virtualGeometry);
+    // A blended surface draws its triangles over each other in the order of its file.
+    const made = clusters && clusterMesh(vertex, index, vertexCount, meets(primitive)), pieces = made ? packClusters(made) : null;
+    let levels = [];
+    if (stream && pieces?.above.some((list) => list.length)) ({ vertex, index, levels } = lighter(made, index.length / 3, vertexCount, fallback));
+    else if (!blends) levels = simplerLevels(vertex, index, vertexCount);
     const draw = {
       material,
       first: indexCount,
       count: index.length,
       min: position.getMin([]),
       max: position.getMax([]),
-      // A blended surface draws its triangles over each other in the order of its file.
-      levels: blends ? [] : simplerLevels(vertex, index, vertexCount),
-      clusters: !clusters ? null : packClusters(clusterMesh(vertex, index, vertexCount, meets(primitive))),
+      levels,
+      clusters: pieces,
     };
     vertices.push(vertex);
     indices.push(index);

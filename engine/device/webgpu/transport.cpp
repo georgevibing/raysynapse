@@ -1238,8 +1238,10 @@ fn gone(p: vec3<f32>) -> f32 {
         if (lobeLayout)
             (void)render::boundLobeMaps(scene); // Refuse a wrong map before anything changes.
         const auto result = ScenePass::edit(scene, change, bound, maps, sceneViews);
-        skin.rebind();
-        skins.edited();
+        if (!change.levelsOnly) {
+            skin.rebind();
+            skins.edited();
+        }
         bound = maps;
         modes.resize(scene.textures.size());
         formats.resize(scene.textures.size());
@@ -1402,7 +1404,7 @@ fn gone(p: vec3<f32>) -> f32 {
     }
 
     DeviceLimits largest() const noexcept {
-        return {limits.maxBufferSize, std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize)};
+        return {limits.maxBufferSize, std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize), limits.maxTextureDimension2D};
     }
 
     // 128 MiB, as on Direct3D 12, also where the page asked for larger buffers.
