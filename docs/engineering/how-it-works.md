@@ -2162,7 +2162,9 @@ Guide: [See what fills the memory](../memory.md).
 
 **Windows.** Almost every resource comes from one function, which knows its label and asks the device for the size with its padding. To hear when it ends, the resource gets a small COM object as private data. The device releases that object together with the resource, on whatever thread, also after the pipeline is gone. Images that stream count by the heap they lie in, because that heap is used again.
 
-**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. The renderer mostly just lets go of what it does not need, and then a `FinalizationRegistry` hears it when the page collects its garbage.
+**Browser.** The two functions of the device that make buffers and images are wrapped for this device only. The size of an image is worked out from its format, its levels and its samples. `destroy` takes an entry out at once. What the page itself just lets go of is heard by a `FinalizationRegistry` when the browser collects its garbage.
+
+**A browser waits with that.** It counts its own small objects and not the memory behind them, so gigabytes of closed pipelines can stay on the card. So a pipeline keeps a [weak list](../../engine/device/webgpu/own.hpp) of all buffers and images that it made and destroys them when it closes. What it replaces while it lives, for a larger window or a scene that grew, goes when the running call has returned. The new one is made first, so a call that fails leaves the old one in use. A buffer that still brings results back waits until they have arrived. [Test](../../examples/kit-check/memory.mjs).
 
 ## The console and the log
 

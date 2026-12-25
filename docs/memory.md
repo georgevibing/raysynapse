@@ -62,7 +62,7 @@ Each buffer and image that is made or freed takes about a microsecond more. A fr
 ## Limits
 
 - **A browser does not tell its memory.** The sizes are worked out from what the renderer asked for. The browser and the driver need some more.
-- **In a browser, what nobody uses leaves late**, when the page collects its garbage.
+- **In a browser, your own images and buffers that nobody uses leave late**, when the page collects its garbage. What a pipeline made leaves at once when you close the pipeline.
 - **`Program memory` in a browser never shrinks.** WebAssembly keeps what it has taken.
 - **Only the renderer is in the list.** On Windows, `used` counts all of the program, with what your own Direct3D code made.
 - **The window's own images are missing.** They belong to the system.
