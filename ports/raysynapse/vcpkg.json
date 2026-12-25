@@ -1,6 +1,6 @@
 {
   "name": "raysynapse",
-  "version-semver": "0.1.0-alpha.8",
+  "version-semver": "0.1.0-alpha.9",
   "description": "C++23 frame preparation with optional static game and rendering modules",
   "homepage": "https://github.com/georgevibing/raysynapse",
   "license": "MIT",
@@ -52,6 +52,9 @@
     },
     "materials": {
       "description": "Material definitions and instances"
+    },
+    "sound": {
+      "description": "Sound mixer, music and sounds in the world"
     },
     "stage": {
       "description": "Scene management with assets and animation",

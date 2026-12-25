@@ -41,7 +41,7 @@ jobs:
       - name: Install it from npm in a new project
         if: steps.publish.outputs.done == 'true'
         run: |
-          # npm accepts a version first and serves it later. 0.1.0-alpha.8 took over four minutes.
+          # npm accepts a version first and serves it later, sometimes after more than four minutes.
           for wait in 0 30 60 60 60 60 120 120 120; do
             sleep "$wait"
             npm view "raysynapse@${TAG#v}" version && break

@@ -2,7 +2,19 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.8...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.9...HEAD)
+
+### Added
+
+- [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level. `style.bounces = false` in the draw policy leaves out what is small and many. It still receives the light.
+
+### Changed
+
+- [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. A version strays at most 9 cm. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
+- Bounce light sees what is large and near the camera first. Before, it took the 128 nearest draws, and a crowd or small props pushed walls out. A lamp whose walls do not fit gives no bounce light, where it used to shine through.
+- [Salt Flats](https://raysynapse.com/?world=flats) lies under water that mirrors the car and the evening, with haze before the mountains. Its [film](https://raysynapse.com/?world=flats&variant=film) has six shots, with a dolly zoom, a focus pull and a crane. [How it is cut](examples/worlds/flats.md#watch-the-film).
+
+## [0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · 2026-12-25
 
 ### Added
 
@@ -22,12 +34,11 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - A follow camera [keeps several in the picture](docs/game-cameras.md#keep-several-in-the-picture), so a fight shows the player and the enemies. It can wait before it follows small steps, and turn behind a player who walks.
 - [The same cameras in TypeScript](docs/typescript.md#follow-blend-and-film), as `renderer.cameras`: follow, blend, cut, stay out of walls, shake, lenses and film shots.
 - A game camera has a [real lens](docs/game-optics.md). `Lens::stop` and `Lens::shutter` give focus and motion blur that look alike at every resolution and frame rate, through `Finish::blur`. `Finish::shutter` now goes up to 8 frames.
-- [A film in Salt Flats](https://raysynapse.com/?world=flats&variant=film), with six shots, a dolly zoom, a focus pull and a crane, drawn live. [How it is cut](examples/worlds/flats.md#watch-the-film).
+- [A film in Salt Flats](https://raysynapse.com/?world=flats&variant=film), with five shots, a focus pull and cuts, drawn live. [How it is cut](examples/worlds/flats.md#watch-the-film).
 - [Focus blur in layers](docs/game-optics.md#reserve-the-layers-in-your-own-pipeline). `Quality::focusBlur` gives a wide, clean blur with sharp edges on what is in focus, in less time than the filter before it. New games reserve it. `Finish::defocus` and `Finish::maxBlurPixels` go up to 128 pixels, and `Pipeline::focusBlur()` says which filter drew.
 - `Director::shake` [shakes the picture](docs/game-cameras.md#shake-the-picture-and-let-players-turn-it-off) without moving the aim, and `Director::comfort` lets players turn shaking and blur down.
 - `ViewInput::shot` numbers the shots of a game. A new number is a [cut](docs/cameras.md#history-and-jitter), and while it stays the same the renderer guesses none.
 - `stage.pick(ray, among)` tests only the copies that `among(object)` accepts.
-- [Bounce light over larger places](docs/indirect-light.md#light-a-place-full-of-detailed-models). `Quality::diffuseDraws` sets how many draws live light sees at once, up to 2048. Use it for halls full of props and for cameras high above a level. `style.bounces = false` in the draw policy leaves out what is small and many. It still receives the light.
 - [Virtual geometry](docs/virtual-geometry.md) for scanned models and dense foliage, on by default. The graphics card picks the detail of each small piece of a model and skips what is hidden, for the camera and the shadows. Leaves that a shader moves in the wind take part. The importer makes the pieces for static models with 10,000 triangles or more, so import your models again to use it. It draws on D3D12 and WebGPU. Elsewhere the detail levels of the same file draw, and `Pipeline::virtualGeometry()` says why. `Quality::virtualGeometry = 0` turns it off.
 - [Detail that loads while you play](docs/virtual-geometry.md#read-the-detail-while-you-play). A model keeps its small pieces and the large versions of its images in a file on the disk or the server, and the renderer reads what the camera needs. Images stay within `Budget::textureBytes`, and `stage.images()` tells how many wait. `GAME_STREAM_MODELS` turns it on in a game, and `--stream` in the importers.
 - [Hidden objects](docs/culling.md#turn-it-on) no longer cost their triangles. The graphics card tests the box of each object against what stands in front of it, on D3D12 and WebGPU, at Medium and High in the starter. The picture is the same in every pixel. Boxes come from the `Draw` bounds, so a body that you move outside its box may vanish. `Pipeline::occlusionCulling()` says what was left out, and `Quality::occlusionCulling = false` turns it off.
@@ -39,12 +50,10 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Hair and fur](docs/hair.md). `MaterialLobes::hair` gives hair cards and closed shapes a white and a coloured highlight across the strands, and lets light through to their edges.
 - `Quality::movingShadows` keeps the [shadows of a place](docs/sun-shadows.md#let-bodies-move-without-drawing-the-place-again) while bodies move in it. A page of the sun or of a lamp then takes only the triangles of what moves. Skinned characters count by themselves and `style.moves = true` marks the rest. Off by default. It needs as much memory again as the shadow pages. [Times](docs/progress.md#keep-the-shadows-of-a-place-while-bodies-move).
 - A ram stands beside the path in [Hills](examples/hills/README.md), with wool, skin, eyes and horn. Start it with `HILLS=ram` or `?hills=ram`.
-- [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light on flooded salt. Skin, hair, eyes, cloth, paint, glass, brushed metal, water and haze draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
+- [Salt Flats](https://raysynapse.com/?world=flats), a face and a car in changing light. Skin, hair, eyes, cloth, paint, glass and brushed metal draw together in it, all with stock materials. [How it is made](examples/worlds/flats.md).
 
 ### Changed
 
-- [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. A version strays at most 9 cm. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
-- Bounce light sees what is large and near the camera first. Before, it took the 128 nearest draws, and a crowd or small props pushed walls out. A lamp whose walls do not fit gives no bounce light, where it used to shine through.
 - [The Last Coal](examples/last-coal/audio/README.md) plays through the [sound module](docs/sound.md) on Windows and in the browser, with 3 MB of tracks in memory. It no longer needs Media Foundation.
 - New games [bounce light](docs/indirect-light.md) at Medium and High, from probes around the camera. `bounceLight` in `raster.hpp` turns it off. Games made earlier stay as they are. The state that tools read says which technique drew, as `rendering.bounceLight`.
 - Probe light is right on walls and ground under an open sky, and a gap too narrow for the probes is dark instead of black.

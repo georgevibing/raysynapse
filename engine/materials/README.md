@@ -92,7 +92,7 @@ Enable `ENGINE_MATERIAL_JSON` and link `engine::material-io` for a runtime that 
   "format": "engine.materials.v2",
   "version": 2,
   "requiredFeatures": [],
-  "toolRevision": "raysynapse 0.1.0-alpha.8",
+  "toolRevision": "raysynapse 0.1.0-alpha.9",
   "project": "studio",
   "scene": "cards",
   "materials": {
