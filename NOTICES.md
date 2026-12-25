@@ -105,6 +105,8 @@ The prebuilt browser archive (`raysynapse-0.1.0-alpha.8-web.zip`) includes a `li
 
 ## Optional CMake modules (default off)
 
+Files from GitHub that are pinned by SHA-256 may come from its mirror at `cdn.jsdelivr.net` when GitHub does not answer. The hash decides, so they are the same files.
+
 - **stb_truetype** (`ENGINE_BUILD_TEXT=ON` in `engine/text/CMakeLists.txt`) is fetched from [nothings/stb](https://github.com/nothings/stb) at commit `31c1ad37456438565541f4919958214b6e762fb4` (`SHA256=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab`). It is available under the MIT license or the public domain. The license text is at the end of the header.
 - **stb_vorbis** and **dr_mp3** (`ENGINE_BUILD_SOUND=ON` in `engine/sound/CMakeLists.txt`) read Ogg Vorbis and MP3 files. Both are included unchanged in `engine/sound/third-party`, so that every platform and package reads a file the same way. Both are available under the MIT license (stb_vorbis) or MIT No Attribution (dr_mp3), or in the public domain, and end with their license text.
   - `stb_vorbis.c` comes from [nothings/stb](https://github.com/nothings/stb) at commit `31c733c08cb51b534fc613599fb861c7c8db23f3` (`SHA256=e2de39615080a5b3bbfe7e0457c28b3f8d577a8251d4e8cfb91474284c5446c2`).
