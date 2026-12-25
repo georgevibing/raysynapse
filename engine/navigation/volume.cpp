@@ -70,12 +70,13 @@ template <class From, class Least> bool touching(glm::vec3 middle, glm::vec3 awa
     return true;
 }
 // Calls for every block of 4 cells that something reaches, and then for its cells.
-template <class Touches> void carve(Dense& dense, glm::vec3 low, glm::vec3 high, const Touches& touches) {
+template <class Touches> void carve(Dense& dense, std::size_t& work, glm::vec3 low, glm::vec3 high, const Touches& touches) {
     const auto from = [](float v) { return std::clamp(int(std::floor(v)) >> 2, 0, 16); };
     const auto to = [](float v) { return std::clamp((int(std::floor(v)) >> 2) + 1, 0, 16); };
     for (int z0 = from(low.z) & ~3; z0 < to(high.z); z0 += 4)
         for (int y0 = from(low.y) & ~3; y0 < to(high.y); y0 += 4)
             for (int x0 = from(low.x) & ~3; x0 < to(high.x); x0 += 4) {
+                ++work;
                 if (!touches(glm::vec3(x0, y0, z0) * 4.f + 8.f, 8.f))
                     continue;
                 for (int z = std::max(z0, from(low.z)); z < std::min(z0 + 4, to(high.z)); ++z)
@@ -83,8 +84,10 @@ template <class Touches> void carve(Dense& dense, glm::vec3 low, glm::vec3 high,
                         for (int x = std::max(x0, from(low.x)); x < std::min(x0 + 4, to(high.x)); ++x) {
                             auto& block = dense.blocks[std::size_t(blockOf({x, y, z}))];
                             const auto corner = glm::vec3(x, y, z) * 4.f;
+                            ++work;
                             if (!block || !touches(corner + 2.f, 2.f))
                                 continue;
+                            work += std::size_t(std::popcount(block));
                             for (auto rest = block; rest; rest &= rest - 1) {
                                 const int i = std::countr_zero(rest);
                                 if (touches(corner + glm::vec3(i & 3, i >> 2 & 3, i >> 4) + .5f, .5f))
@@ -253,32 +256,54 @@ std::shared_ptr<const Cells> pack(const Dense& given) {
 
 Digger::Digger(const Skin& skin_, glm::ivec3 key_, std::shared_ptr<const std::vector<Room>> rooms_, std::vector<Triangle> triangles_, std::vector<Mark> marks_, std::shared_ptr<const Cells> base_)
     : base(std::move(base_)), skin(skin_), origin(glm::dvec3(key_) * (cubeSide * double(skin_.cell))), rooms(std::move(rooms_)), triangles(std::move(triangles_)), marks(std::move(marks_)) {}
+float Digger::cost() const { // In milliseconds of a slow computer. Only from the triangles, so that it is the same everywhere.
+    const float radius = skin.radius / skin.cell;
+    float tests_ = 0;
+    for (const auto& t : triangles) {
+        std::array<glm::vec3, 3> p;
+        for (std::size_t i = 0; i < 3; ++i)
+            p[i] = glm::vec3((glm::dvec3(t.points[i]) - origin) / double(skin.cell));
+        const auto size = glm::max(glm::min(glm::max(p[0], glm::max(p[1], p[2])), glm::vec3(cubeSide)) - glm::max(glm::min(p[0], glm::min(p[1], p[2])), glm::vec3(0)), glm::vec3(0)) + radius;
+        const auto a = p[1] - p[0], b = p[2] - p[0];
+        const glm::vec3 normal(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+        const float area = std::sqrt(dot3(normal, normal)) / 2 + radius * std::sqrt(std::max({dot3(a, a), dot3(b, b), dot3(b - a, b - a)}));
+        tests_ += std::min(area, std::max({size.x * size.y, size.y * size.z, size.z * size.x})) * (2 * radius + 5) + 60;
+    }
+    return base ? .6f + float(marks.size()) * .1f : .8f + tests_ * 2e-5f + float(marks.size()) * .1f;
+}
 bool Digger::step() {
-    if (cells)
-        return true;
-    if (!dense) {
+    const auto enough = work + 15000; // Tests of cells.
+    switch (stage) {
+    case 0:
         dense = std::make_unique<Dense>();
         if (base)
-            unpack(*base, *dense);
-        else
-            dense->blocks.fill(whole), fence();
+            return unpack(*base, *dense), stage = 4, false;
+        dense->blocks.fill(whole), fence();
+        return stage = 1, false;
+    case 1:
+        while (at < triangles.size() && work < enough)
+            dig(triangles[at++]);
+        if (at == triangles.size())
+            crumbs.assign(small.begin(), small.end()), small = {}, at = 0, stage = 2;
+        return false;
+    case 2:
+        while (at < crumbs.size() && work < enough)
+            crumble(crumbs[at].second.first, crumbs[at].second.second), ++at;
+        if (at == crumbs.size())
+            stage = 3;
+        return false;
+    case 3:
+        base = pack(*dense), stage = 4;
+        return !marks.empty() ? false : (finish(base), true);
+    case 4:
+        for (const auto& mark : marks)
+            stamp(mark);
+        finish(marks.empty() ? base : pack(*dense));
+        return true;
+    default: return true;
     }
-    if (!base) {
-        for (const auto end = std::min(at + 200, triangles.size()); at < end; ++at)
-            dig(triangles[at]);
-        if (at < triangles.size())
-            return false;
-        crumbs();
-        base = pack(*dense);
-        if (!marks.empty())
-            return at = 0, false;
-    }
-    for (const auto& mark : marks)
-        stamp(mark);
-    cells = marks.empty() ? base : pack(*dense);
-    dense.reset(), triangles = {}, marks = {}, small = {};
-    return true;
 }
+void Digger::finish(std::shared_ptr<const Cells> made) { cells = std::move(made), dense.reset(), triangles = {}, marks = {}, crumbs = {}, stage = 5; }
 void Digger::dig(const Triangle& t) {
     std::array<glm::vec3, 3> p;
     for (std::size_t i = 0; i < 3; ++i)
@@ -299,7 +324,7 @@ void Digger::dig(const Triangle& t) {
     const float area = std::sqrt(dot3(normal, normal));
     normal = area > 0 ? normal / area : glm::vec3(0);
     const float broad = sum(normal);
-    carve(*dense, low - radius, high + radius, [&](glm::vec3 middle, float half) {
+    carve(*dense, work, low - radius, high + radius, [&](glm::vec3 middle, float half) {
         if (std::abs(dot3(normal, middle - facet.a)) >= radius + half * broad + slack)
             return false;
         const auto away = facet.from(middle);
@@ -307,13 +332,12 @@ void Digger::dig(const Triangle& t) {
         return near(away, half, radius) && (half > .5f || touching(middle, away, radius, [&](glm::vec3 at_) { return facet.from(at_); }, least));
     });
 }
-void Digger::crumbs() {
+void Digger::crumble(glm::vec3 low, glm::vec3 high) {
     const float radius = skin.radius / skin.cell - slack;
-    for (const auto& [cell, box] : small)
-        carve(*dense, box.first - radius, box.second + radius, [&](glm::vec3 middle, float half) {
-            const auto off = glm::max(glm::max(box.first - middle, middle - box.second) - half, glm::vec3(0));
-            return dot3(off, off) < radius * radius;
-        });
+    carve(*dense, work, low - radius, high + radius, [&](glm::vec3 middle, float half) {
+        const auto off = glm::max(glm::max(low - middle, middle - high) - half, glm::vec3(0));
+        return dot3(off, off) < radius * radius;
+    });
 }
 // Takes out what is not in the rooms.
 void Digger::fence() {
@@ -381,7 +405,7 @@ void Digger::stamp(const Mark& mark) {
             side = std::min(side, dot(way, corner_ - flat_));
         return up + side;
     };
-    carve(*dense, glm::vec3(low.x, bottom, low.y) - radius, glm::vec3(high.x, top, high.y) + radius, [&](glm::vec3 middle, float half) {
+    carve(*dense, work, glm::vec3(low.x, bottom, low.y) - radius, glm::vec3(high.x, top, high.y) + radius, [&](glm::vec3 middle, float half) {
         const auto away = from(middle);
         return near(away, half, radius) && (half > .5f || touching(middle, away, radius, from, least));
     });
@@ -445,20 +469,19 @@ void Air::look() {
     if (std::exchange(edits, world->edits) == world->edits)
         return;
     if (settings.built) {
-        std::vector<std::uint32_t> now;
-        for (const auto& [number_, ground] : world->grounds)
-            if (!ground.space)
-                now.push_back(number_);
-        for (const auto old : grounds)
-            if (!std::ranges::binary_search(now, old))
-                for (auto& [place, source] : sources)
-                    if (std::erase_if(source.triangles, [&](const auto& one) { return one.first == old; }))
-                        soil(place, true), ++opened;
+        std::erase_if(grounds, [&](const auto& old) {
+            if (world->grounds.contains(old.first))
+                return false;
+            for (const auto place : old.second)
+                std::erase_if(sources[place].triangles, [&](const auto& one) { return one.first == old.first; }), soil(place, true);
+            return ++opened, true;
+        });
         const float half = float(cubeSize() / 2);
-        for (const auto one : now) {
-            if (std::ranges::binary_search(grounds, one))
+        for (const auto& [one, ground] : world->grounds) {
+            if (ground.space || grounds.contains(one))
                 continue;
-            const auto& triangles = world->grounds.at(one).triangles;
+            auto& places = grounds[one];
+            const auto& triangles = ground.triangles;
             for (std::uint32_t i = 0; i < triangles.size(); ++i) {
                 const auto& p = triangles[i].points;
                 const auto low = glm::min(p[0], glm::min(p[1], p[2])), high = glm::max(p[0], glm::max(p[1], p[2])), size = high - low;
@@ -467,11 +490,12 @@ void Air::look() {
                 around(low, high, [&](glm::ivec3 key) {
                     if (large && !near(facet.from(glm::vec3(origin + (glm::dvec3(key) + .5) * cubeSize())), half, skin.radius))
                         return;
-                    sources[placeOf(key)].triangles.emplace_back(one, i), soil(placeOf(key), true);
+                    sources[placeOf(key)].triangles.emplace_back(one, i), soil(placeOf(key), true), places.push_back(placeOf(key));
                 });
             }
+            detail::sort(places);
+            places.erase(std::unique(places.begin(), places.end()), places.end()), places.shrink_to_fit();
         }
-        grounds = std::move(now);
     }
     const auto stands = [&](const MarkData& mark) { return !mark.space && (mark.what == 'o' || (mark.what == 'd' && !world->locks[mark.number].open)); };
     const auto touch = [&](const Mark& mark, const auto& change) {
@@ -491,8 +515,8 @@ void Air::look() {
         if (stands(mark) && marks.emplace(number_, mark.mark).second)
             touch(mark.mark, [&](auto& all) { all.insert(std::ranges::upper_bound(all, number_), number_); });
 }
-void Air::start(bool) {
-    if (dirty.empty())
+void Air::start(bool all) {
+    if (dirty.empty() || (!all && digs.size() > 1)) // What changes meanwhile is made together.
         return;
     detail::sort(dirty);
     Dig dig;
@@ -502,7 +526,8 @@ void Air::start(bool) {
         source.dirty = false;
         const auto key = keyOf(place);
         const auto at = grid[place];
-        auto base = std::exchange(source.again, false) ? nullptr : at != nobody ? cubes[at].base : nullptr;
+        const auto made = making.find(place); // What is on its way counts, and not what is there.
+        auto base = std::exchange(source.again, false) ? nullptr : made != making.end() ? made->second.base : at != nobody ? cubes[at].base : nullptr;
         if (source.loaded)
             base = std::exchange(source.loaded, nullptr);
         if (base || settings.built) {
@@ -516,8 +541,11 @@ void Air::start(bool) {
             std::vector<Mark> stamps;
             for (const auto mark : source.marks)
                 stamps.push_back(marks.at(mark));
-            cost += triangles.empty() && stamps.empty() ? .02 : .3 + double(triangles.size()) * .003 + double(stamps.size()) * .01;
+            const bool nothing = triangles.empty() && stamps.empty();
+            auto& now = making[place];
+            ++now.count, now.base = base;
             job->key = key, job->digger = std::make_unique<Digger>(skin, key + first, rooms, std::move(triangles), std::move(stamps), std::move(base));
+            cost += nothing ? .02 : double(job->digger->cost());
             dig.jobs.push_back(job);
             if (world->crew.size())
                 world->crew.add([job] {
@@ -546,7 +574,11 @@ void Air::advance(bool all) {
             while (!job->done)
                 if (!world->crew.help())
                     std::this_thread::yield();
-            made.push_back({placeOf(job->key), {job->digger->base, job->digger->cells}});
+            const auto place = placeOf(job->key);
+            if (!job->late)
+                made.push_back({place, {job->digger->base, job->digger->cells}});
+            if (const auto at = making.find(place); !--at->second.count)
+                making.erase(at);
         }
         digs.pop_front();
         put(made);
@@ -801,6 +833,10 @@ void Air::stream(std::size_t most) {
         auto [place, cells] = std::move(coming.front());
         coming.pop_front();
         std::erase_if(now, [&](const auto& one) { return one.first == place; });
+        if (making.contains(place))
+            for (auto& dig : digs)
+                for (auto& job : dig.jobs)
+                    job->late |= placeOf(job->key) == place;
         const auto source = sources.find(place);
         if (cells && source != sources.end() && !source->second.marks.empty())
             source->second.loaded = std::move(cells), soil(place, false);

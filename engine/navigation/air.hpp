@@ -79,16 +79,19 @@ struct Skin { // How a volume is measured.
     bool operator==(const Skin&) const = default;
 };
 
-// Makes one cube. It is cut into steps of less than a millisecond.
+// Makes one cube, in steps of about a millisecond or less.
 class Digger {
   public:
     Digger(const Skin& skin, glm::ivec3 key, std::shared_ptr<const std::vector<Room>> rooms, std::vector<Triangle> triangles, std::vector<Mark> marks, std::shared_ptr<const Cells> base);
+    [[nodiscard]] float cost() const;
     bool step(); // True when it is done.
+    [[nodiscard]] std::size_t tests() const { return work; } // So far.
     std::shared_ptr<const Cells> base, cells; // Without and with the marks.
 
   private:
     void dig(const Triangle& t);
-    void crumbs();
+    void crumble(glm::vec3 low, glm::vec3 high);
+    void finish(std::shared_ptr<const Cells> made);
     void fence();
     void stamp(const Mark& mark);
     Skin skin;
@@ -97,8 +100,10 @@ class Digger {
     std::vector<Triangle> triangles;
     std::vector<Mark> marks;
     std::unique_ptr<Dense> dense;
-    std::size_t at = 0;
+    std::size_t at = 0, work = 0;
+    int stage = 0;
     std::unordered_map<std::uint32_t, std::pair<glm::vec3, glm::vec3>> small; // Boxes around triangles that are smaller than a cell, by cell.
+    std::vector<std::pair<std::uint32_t, std::pair<glm::vec3, glm::vec3>>> crumbs; // The same, when all are there.
 };
 [[nodiscard]] std::shared_ptr<const Cells> pack(const Dense& dense);
 void unpack(const Cells& cells, Dense& dense);
@@ -126,6 +131,7 @@ struct Dig { // Cubes that appear together. See World::start.
         glm::ivec3 key{0};
         std::unique_ptr<Digger> digger;
         std::atomic<bool> done = false;
+        bool late = false; // Something newer is there already.
     };
     std::vector<std::shared_ptr<Job>> jobs;
 };
@@ -158,7 +164,7 @@ struct Flight { // A route that is looked for, maybe over several steps.
     std::uint32_t number = 0;
     glm::vec3 from{0}, to{0}, wish{0};
     float within = 2;
-    bool begun = false, whole = false;
+    bool begun = false, whole = false, open = false; // `open`: it takes a search.
     std::uint64_t changes = 0; // Of the volume when it began.
     unsigned again = 0;
     Route out;
@@ -190,9 +196,14 @@ struct Air final : Follower {
     std::map<std::uint32_t, Source> sources; // By place in the grid.
     std::vector<std::uint32_t> dirty;
     std::uint64_t edits = ~0ull; // Of the world, when it was looked at last.
-    std::vector<std::uint32_t> grounds; // That it knows.
+    std::map<std::uint32_t, std::vector<std::uint32_t>> grounds; // That it knows, and the places where they are.
     std::map<std::uint32_t, Mark> marks;
     std::deque<Dig> digs;
+    struct Making {
+        unsigned count = 0;
+        std::shared_ptr<const Cells> base; // None if it comes from triangles.
+    };
+    std::unordered_map<std::uint32_t, Making> making; // Places that are in `digs`.
     struct Coming {
         std::uint32_t place = 0;
         std::shared_ptr<const Cells> cells; // None leaves.
@@ -205,7 +216,7 @@ struct Air final : Follower {
         float within = 2;
     };
     std::deque<Asked> asked;
-    std::unique_ptr<Flight> running; // The first that did not get done in one step.
+    std::vector<std::unique_ptr<Flight>> running; // Those that did not get done in one step, the oldest first.
     std::unordered_map<std::uint32_t, Route> answers;
     std::uint32_t tickets = 0;
     unsigned searched = 0;

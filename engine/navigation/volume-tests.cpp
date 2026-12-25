@@ -346,7 +346,7 @@ void edits() { // Many changes while the game runs end in what a new volume has.
 #endif
     }
     std::printf("  sum %016llx\n", static_cast<unsigned long long>(sums[0]));
-    CHECK(sums[0] == sums[1] && sums[0] == 0x1d91e8f3c1715e16);
+    CHECK(sums[0] == sums[1] && sums[0] == 0x0056e0dbaeaeb4da);
 }
 void files() {
     const auto level = boxes(4);

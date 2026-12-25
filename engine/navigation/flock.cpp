@@ -50,8 +50,10 @@ struct Wing { // One of them.
     std::uint32_t party = 0; // Those that were sent together have one number.
     float distance = 0, asked = 0;
     float left = 0, held = 0, progress = 1, last = 0, touching = 0, hurry = 0;
+    float soon = 0; // Seconds until it turns anyway. Whoever is further away on this line does not matter.
     bool stale = false, better = false; // Its way may be blocked, or there may be a better one.
-    bool within = false;                // Something has been put where it is.
+    bool within = false, exits = false; // Something has been put where it is, and it knows the way out,
+    glm::vec3 exit{0};                  // which goes there.
     bool beside = false;                // It does not see its next corner.
     std::array<std::pair<float, std::uint32_t>, around> near{};
     std::uint32_t nears = 0;
@@ -165,7 +167,8 @@ struct Flyers {
                 return halt(w);
             const auto& whom = wings[at->second];
             const float apart = length(whom.at - w.at) - w.distance;
-            if (w.doing != Doing::going ? apart > .5f : length(whom.at - w.goal) > std::max(.3f, apart * .1f))
+            const float moved = length(whom.at - w.goal);
+            if (w.doing == Doing::standing ? apart > .5f : w.doing == Doing::going ? moved > std::max(.3f, apart * .1f) : apart > .5f && moved > .3f)
                 depart(w, whom.at, 0, {.stop = w.distance, .pace = 1});
         }
         const bool rides = w.on && w.doing == Doing::arrived; // It stays with its platform.
@@ -175,7 +178,9 @@ struct Flyers {
         if (!goal)
             return halt(w);
         if (rides) {
-            w.post = *goal;
+            if (length(*goal - w.aimed) < 1e-3f)
+                return;
+            w.post = w.aimed = *goal;
             if ((tick + w.number) % 32 || air->clear(w.at, w.post))
                 return;
             w.doing = Doing::going;
@@ -262,16 +267,16 @@ struct Flyers {
     }
     // Where it would go if it were alone.
     void steer(Wing& w, float dt) {
-        w.desired = none;
+        w.desired = none, w.soon = ahead, w.exits = w.exits && w.within;
         const auto to = [&](glm::vec3 there, float speed) {
             const auto way = there - w.at;
             const float size = length(way);
             w.desired = size > 1e-6f ? way * (std::min(speed, size / dt) / size) : none;
         };
         if (w.within) { // Out of what stands there now.
-            if (const auto there = air->nearest(w.at, w.set.radius * 10))
-                to(*there, w.set.speed);
-            return;
+            if (!w.exits || (tick + w.number) % 16 == 0)
+                w.exit = air->nearest(w.at, 1000).value_or(w.at), w.exits = true;
+            return to(w.exit, w.set.speed);
         }
         const float brake = w.set.acceleration * .7f;
         if (w.doing != Doing::going || w.line.empty()) {
@@ -329,7 +334,7 @@ struct Flyers {
             if (!ends)
                 along += length(w.line[i + 1] - w.line[i]), from = then;
         }
-        w.hurry = speed;
+        w.hurry = speed, w.soon = std::clamp(away / std::max(speed, .05f * top) + .3f, .7f, ahead);
         to(aim, std::max(speed, .05f * top));
     }
     // The best velocity among some around the last choice: near to what it wants, and without running into anybody.
@@ -346,12 +351,14 @@ struct Flyers {
             const float share = o.set.weight / (w.set.weight + o.set.weight);
             if (share < .02f || (stands && dot(o.velocity, o.velocity) < .01f))
                 continue;
+            if (w.held > 3 && o.doing != Doing::going && o.set.weight < w.set.weight * 4) // Somebody rests where there is no way around. It is pushed, and comes back later.
+                continue;
             const auto at = o.at - w.at;
             const float size = (w.set.radius + o.set.radius) * 1.05f, mine = std::max(share, .5f); // Whoever has the right of way cares later, and not less exactly.
             others[count++] = {at, w.velocity * (1 / mine - 1) + o.velocity, 1 / mine, dot(at, at) - size * size, size, std::max(1.f, .5f / share)};
         }
         w.wanted = w.desired;
-        if (!count)
+        if (!count || w.within) // Whoever comes out of a wall is let through.
             return;
         const float top = std::max(w.set.speed * std::max(1.f, w.how.pace), .1f);
         const float hurry = stands ? 0 : std::min(2.5f, std::max(0.f, w.held - .5f)); // Rather aside than still, after a while.
@@ -370,13 +377,13 @@ struct Flyers {
                     first = std::min(first, .02f * std::min(o.later, 4.f));
                     continue;
                 }
-                const float disc = b * b - a * o.c, soon = 1 - b / (a * ahead);
+                const float disc = b * b - a * o.c, soon = 1 - b / (a * w.soon);
                 if (soon > 0) { // Others are to pass on the left: a near miss on the other side costs most.
                     const auto miss = o.at - to * (b / a) - leftOf(to) * (-.5f * o.size);
                     side += soon * std::max(0.f, 1 - length(miss) / (1.5f * o.size));
                 }
-                if (disc > 0)
-                    first = std::min(first, (b - std::sqrt(disc)) / a * o.later);
+                if (const float t = disc > 0 ? (b - std::sqrt(disc)) / a : ahead; t < w.soon)
+                    first = std::min(first, t * o.later);
             }
             cost += settings.sideways * side / float(count);
             for (std::size_t k = 0; walls && k < 6; ++k)
@@ -493,8 +500,6 @@ struct Flyers {
             if (const auto goal = goalOf(w))
                 ask(w, *goal);
         const auto end = w.line.back();
-        if (w.next + 1 != w.line.size() || w.ticket)
-            return;
         const float away = length(end - w.at);
         const auto there = [&](bool own) { // `own`: it goes on as soon as the others have left.
             const auto why = w.why;
@@ -502,13 +507,18 @@ struct Flyers {
             if (own)
                 w.post = end;
         };
+        if (w.held > 6 && (w.why != Why::nothing || away < w.how.stop + w.set.radius * 4)) // No further because of a wall, or of others. The rest it goes later.
+            return there(true);
+        if (w.next + 1 != w.line.size() || w.ticket)
+            return;
         if (away <= w.how.stop + .02f)
             return there(false);
-        if ((w.held > 1 && away < w.how.stop + w.set.radius * 1.5f) || (w.held > 6 && away < w.how.stop + w.set.radius * 4)) // No further because of a wall, or of others. The rest it goes later.
+        if (w.held > 1 && away < w.how.stop + w.set.radius * 1.5f)
             return there(true);
+        const auto far = [](glm::vec3 a, glm::vec3 b) { return dot(a - b, a - b); }; // Squared, so that it comes to an end.
         if (w.party && w.held > .7f) // One of its own is in its way: that one goes on to its place, and it takes the other one.
             for (std::uint32_t k = 0; k < w.nears; ++k)
-                if (auto& o = wings[w.near[k].second]; o.party == w.party && o.doing == Doing::arrived && length(o.at - end) < away * .95f && length(o.at - w.at) < (w.set.radius + o.set.radius) * 2) {
+                if (auto& o = wings[w.near[k].second]; o.party == w.party && o.doing == Doing::arrived && length(o.at - w.at) < (w.set.radius + o.set.radius) * 2 && far(o.at, end) + far(w.at, o.post) < .95f * (far(w.at, end) + far(o.at, o.post))) {
                     const auto mine = w.goal, theirs = o.goal;
                     depart(o, mine, o.on, o.how), depart(w, theirs, w.on, w.how);
                     w.held = 0, w.progress = 1;

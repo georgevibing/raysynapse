@@ -154,19 +154,25 @@ glm::vec3 Air::slide(glm::vec3 from, glm::vec3 to) const {
     auto a = local(from), b = local(to);
     if (!free(cellOf(a)))
         return from;
+    const auto end = [&](glm::dvec3 p) { // What it says is free, also when it is asked again.
+        for (const double back : {0., .01, .1})
+            if (const auto out = global(p + (a - p) * back); free(cellOf(local(out))))
+                return out;
+        return from;
+    };
     for (int turns = 0; turns < 4; ++turns) {
         const auto hit = trace(a, b);
         if (!hit.wall)
-            return global(b);
+            return end(b);
         const int axis = hit.side >> 1;
         const double in = hit.side & 1 ? 1 : -1;
         auto at = a + (b - a) * hit.t;
         at[axis] = std::round(at[axis]) + in * beside; // Walls are borders of cells.
         if (trace(a, at).wall) // In a corner.
-            return global(a);
+            break;
         a = at, b[axis] = at[axis];
     }
-    return global(a);
+    return end(a);
 }
 
 // ---- The search ----
@@ -199,7 +205,7 @@ void stand(const Air& air, Stop& stop, glm::ivec3 v) { // In what is around a fr
 }
 } // namespace
 void Air::begin(Flight& flight) const {
-    flight.begun = true, flight.changes = changes;
+    flight.begun = true, flight.open = false, flight.changes = changes;
     auto& out = flight.out;
     out.corners.clear(), out.length = 0, out.is = Is::none;
     const auto start = nearest(flight.from, flight.within);
@@ -224,6 +230,7 @@ void Air::begin(Flight& flight) const {
         else
             flight.scratch = std::move(scratches.back()), scratches.pop_back();
     }
+    flight.open = true;
     auto& s = *flight.scratch;
     s.clear();
     for (std::uint8_t end = 0; end < 2; ++end) {
@@ -236,7 +243,7 @@ void Air::begin(Flight& flight) const {
 bool Air::search(Flight& flight, unsigned most) const {
     if (!flight.begun)
         begin(flight);
-    if (!flight.scratch || flight.out.corners.size() != 2)
+    if (!flight.open)
         return true;
     auto& s = *flight.scratch;
     Look look_{*this};
@@ -576,36 +583,32 @@ std::uint32_t Air::ask(glm::vec3 from, glm::vec3 to, float within) {
 void Air::forget(std::uint32_t number_) {
     answers.erase(number_);
     std::erase_if(asked, [&](const auto& one) { return one.number == number_; });
-    if (running && running->number == number_)
-        done(*running), running.reset();
+    std::erase_if(running, [&](const auto& one) { return one->number == number_ && (done(*one), true); });
 }
 void Air::serve() {
     searched = 0;
-    const auto run = [&](Flight& flight, unsigned most) {
+    const auto run = [&](std::size_t at, unsigned most) {
+        auto& flight = *running[at];
         if (flight.begun && flight.changes != changes) // Something is different now.
             flight.begun = false, ++flight.again;
         const auto before = flight.out.searched;
         const bool there = search(flight, most << std::min(flight.again, 10u));
         searched += flight.out.searched - before + (there && flight.out.corners.size() > 2 ? 60 : 10); // Corners cost something too.
         if (there)
-            done(flight), answers[flight.number] = std::move(flight.out);
-        return there;
+            done(flight), answers[flight.number] = std::move(flight.out), running.erase(running.begin() + std::ptrdiff_t(at));
     };
-    if (running && run(*running, settings.searched / 2))
-        running.reset();
-    while (!asked.empty() && searched < settings.searched) {
-        auto one = std::make_unique<Flight>();
-        const auto next = asked.front();
-        asked.pop_front();
-        one->number = next.number, one->from = next.from, one->wish = next.to, one->within = next.within;
-        if (run(*one, running ? settings.searched / 4 : settings.searched - searched))
-            continue;
-        if (!running)
-            running = std::move(one);
-        else { // It takes its turn when the other long one is done.
-            asked.push_front(next);
-            break;
+    // Half of it is for the oldest, and the rest for whoever had least so far. So short ones do not wait for long ones.
+    if (!running.empty())
+        run(0, std::max(settings.searched / 2, 1u));
+    while (searched < settings.searched && (!running.empty() || !asked.empty())) {
+        if (!asked.empty() && running.size() < 8) {
+            const auto next = asked.front();
+            asked.pop_front();
+            auto& flight = *running.emplace_back(std::make_unique<Flight>());
+            flight.number = next.number, flight.from = next.from, flight.wish = next.to, flight.within = next.within;
         }
+        const auto least = std::ranges::min_element(running, {}, [](const auto& one) { return one->out.searched; });
+        run(std::size_t(least - running.begin()), std::max(settings.searched / 4, 1u));
     }
 }
 } // namespace detail
