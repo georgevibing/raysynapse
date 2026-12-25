@@ -322,10 +322,6 @@ struct Quality {
     float sunDistance = 0; // Metres. A zero shadowPages count reserves one page per cascade.
     // Stage engine_stage_diffuse_grid after camera and material programs.
     bool diffuseGrid = false;
-    // Metres that a mesh may stray in live light. It traces the simplest version within them, from
-    // DrawStyle::levels, Scene::levels or Scene::clusters. The default is an eighth of the distance
-    // between two probes. Zero traces every mesh in full. See docs/indirect-light.md.
-    float diffuseError = .09375f;
     // The most draws that live light sees at once, 1 to 2048. Those that are large and near the camera come
     // first, and a lamp keeps the walls around it. Above 512 the light also takes room for more triangles,
     // 12 MiB for each 512 draws. A browser whose buffers are too small stays at 128.
@@ -1041,7 +1037,6 @@ class Pipeline final {
     std::vector<uint32_t> diffuseWords, lastDiffuse, diffuseGeometry;
     std::vector<DiffuseRoot> diffuseRoots;
     std::vector<DiffuseTriangles> diffuseSources;
-    float diffuseError = 0;
     unsigned diffuseMost = 0;
     unsigned diffusePass = 0;
     // All views share one store of bounce light. This is who wrote it last, and the technique of the

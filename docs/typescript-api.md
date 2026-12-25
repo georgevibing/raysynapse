@@ -823,13 +823,6 @@ export interface Quality {
      */
     diffuseGrid: boolean;
     /**
-     * Metres that a mesh may stray in live light. It traces the simplest version within them, from
-     * `DrawStyle.levels`, `Scene.levels` or `Scene.clusters`. The default is an eighth of the distance
-     * between two probes. Zero traces every mesh in full.
-     * @defaultValue 0.09375
-     */
-    diffuseError: number;
-    /**
      * The most draws that live light sees at once, 1 to 2048. Above 512 the light also takes room for
      * more triangles, 12 MiB for each 512 draws.
      * @defaultValue 128

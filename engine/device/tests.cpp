@@ -484,12 +484,13 @@ void diffuseMeshes() {
     draw.maximum = {4, 3, .1f};
     const glm::mat4 one(1), two = glm::scale(one, glm::vec3(2));
     const auto near = [](float a, float b) { return std::abs(a - b) < 1e-6f; };
-    require(near(diffuseTolerance(draw, one, .09375f, false), .05f) && near(diffuseTolerance(draw, one, .02f, false), .02f) &&
-                near(diffuseTolerance(draw, two, .09375f, false), .046875f) && near(diffuseTolerance(draw, one, .09375f, true), .0125f) &&
+    static_assert(DIFFUSE_ERROR == .09375f);
+    require(near(diffuseTolerance(draw, one, DIFFUSE_ERROR, false), .05f) && near(diffuseTolerance(draw, one, .02f, false), .02f) &&
+                near(diffuseTolerance(draw, two, DIFFUSE_ERROR, false), .046875f) && near(diffuseTolerance(draw, one, DIFFUSE_ERROR, true), .0125f) &&
                 diffuseTolerance(draw, one, 0, false) == 0,
             "How far a version may stray");
     draw.maximum.z = 0;
-    require(near(diffuseTolerance(draw, one, .09375f, false), .09375f), "A card has no other side");
+    require(near(diffuseTolerance(draw, one, DIFFUSE_ERROR, false), DIFFUSE_ERROR), "A card has no other side");
 }
 
 // A scene with more draws than live light sees keeps the large ones near the camera, and every light its walls.
@@ -834,8 +835,6 @@ void transport() {
         gpu::detail::validateQuality({.sceneSamples = 4, .photometric = true, .outputPass = true,
                                       .diffuseGrid = true, .temporalScale = Scale::percent50});
     }
-    gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = 0});
-    rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseError = -.1f}); });
     gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 2048});
     rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 0}); });
     rejects([] { gpu::detail::validateQuality({.photometric = true, .diffuseGrid = true, .diffuseDraws = 4096}); });

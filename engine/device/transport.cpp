@@ -282,7 +282,6 @@ void Pipeline::initShadows(const render::Scene& scene, const Quality& quality) {
     activeViews = {quality.temporalScale, quality.temporalHistory, quality.screenReflections};
     skinningSetup = quality.skinning;
     bakedLight = quality.bakedLight;
-    diffuseError = quality.diffuseError;
     diffuseMost = quality.diffuseDraws;
     thinVertices = scene.thin.size();
     if (thinVertices) {
@@ -1248,8 +1247,6 @@ void validateQuality(const Quality& quality) {
         throw std::invalid_argument("Quality::outputPass cannot be combined with Tracing::automatic or Tracing::required");
     if (quality.outlineSamples != 0 && quality.outlineSamples != 1 && quality.outlineSamples != 4)
         throw std::invalid_argument("Quality::outlineSamples must be 0, 1 or 4");
-    if (!(quality.diffuseError >= 0 && std::isfinite(quality.diffuseError)))
-        throw std::invalid_argument("Quality::diffuseError must be zero or more metres");
     if (!quality.diffuseDraws || quality.diffuseDraws > 2048)
         throw std::invalid_argument("Quality::diffuseDraws must be 1 to 2048");
     detail::validateFogGrid(quality.fogTile, quality.fogSlices);

@@ -26,6 +26,9 @@ struct DiffuseSource {
     bool valid = true;
 };
 
+// Metres between two probes of the finest level, and how far a simpler version may stray from its mesh.
+inline constexpr float DIFFUSE_SPACING = .75f, DIFFUSE_ERROR = DIFFUSE_SPACING / 8;
+
 // How far a simpler version may stray from the mesh, in units of the mesh. A thin wall keeps both of its sides, and
 // a lamp keeps the area that gives its light.
 inline float diffuseTolerance(const render::Draw& draw, const glm::mat4& world, float metres, bool glows) {

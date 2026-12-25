@@ -4,7 +4,7 @@
 
 ## Light a place full of detailed models
 
-24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseError`, `Quality::diffuseDraws`, `DrawStyle::bounces` · D3D12 and Chromium WebGPU on an RTX 4090
+24 December 2026 · [Indirect light](indirect-light.md#light-a-place-full-of-detailed-models), `Quality::diffuseDraws`, `DrawStyle::bounces` · D3D12 and Chromium WebGPU on an RTX 4090
 
 **Outcome.** A room of detailed models stops the light of a lamp behind its wall. A camera 18 m above a level sees bounce light on the floor. With 128 draws a street with a crowd looks as it does with 1,024.
 

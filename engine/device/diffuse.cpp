@@ -258,7 +258,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const auto id = chosen(i).draw;
         const auto& draw = scene.draws[id];
         const auto& world = packet.instances[id].world;
-        const float tolerance = id < scene.deform.firstDraw ? detail::diffuseTolerance(draw, world, diffuseError, chosen(i).detail.glows) : 0.f;
+        const float tolerance = id < scene.deform.firstDraw ? detail::diffuseTolerance(draw, world, detail::DIFFUSE_ERROR, chosen(i).detail.glows) : 0.f;
         auto& s = meshSources[i];
         s.mesh = detail::diffuseSource(scene, id, chosen(i).detail, tolerance);
         s.mirrored = glm::determinant(glm::mat3(world)) < 0;
@@ -485,7 +485,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
         const auto info = unsigned(words.size());
         constexpr unsigned movers = 4;
         words.resize(info + 32 + 8 * movers);
-        put(words, info, fieldEye, std::bit_cast<Word>(.75f));
+        put(words, info, fieldEye, std::bit_cast<Word>(detail::DIFFUSE_SPACING));
         for (unsigned k = 0; k < 4; ++k)
             put(words, info + 4 + 4 * k, distantLight[k], 0);
         // For OcclusionQuality::traced. Animated meshes start at the last word.
@@ -565,7 +565,7 @@ void Pipeline::prepareDiffuse(Packet& packet, const Lighting& lighting, const Ef
             const auto mix = [&hash](Word w) { hash = (hash ^ w) * 1099511628211ull; };
             // The camera brings new probes when it crosses a step of the lattice.
             for (const auto k : {lighting.radiance, lighting.ambient, lighting.pointIntensity, lighting.pointPosition,
-                                 lighting.direction, vec3(effects.environmentScale), glm::floor(fieldEye / .75f + .5f)})
+                                 lighting.direction, vec3(effects.environmentScale), glm::floor(fieldEye / detail::DIFFUSE_SPACING + .5f)})
                 for (unsigned axis = 0; axis < 3; ++axis)
                     mix(std::bit_cast<Word>(k[axis]));
             for (unsigned i = 0; i < words[start + 7]; ++i)

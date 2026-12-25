@@ -69,7 +69,7 @@ The renderer reads the probes at a few **light points** of the picture and sprea
 
 ### Light a place full of detailed models
 
-Import scans and props as they are. The light traces the simplest version of each model that strays at most 9 cm from it. The [importer](lod.md) makes these versions and a [Stage](stage.md) hands them over. In your own loop they come from `DrawStyle::levels`, `Scene::levels` or `Scene::clusters`. Set `q.diffuseError = .03f;` for finer shapes. A mesh without simpler versions counts in full, and there is room for about 185,000 triangles.
+Import scans and props as they are. The light traces the simplest version of each model that strays at most 9 cm from it. The [importer](lod.md) makes these versions and a [Stage](stage.md) hands them over. In your own loop they come from `DrawStyle::levels`, `Scene::levels` or `Scene::clusters`. A mesh without simpler versions counts in full, and there is room for about 185,000 triangles.
 
 Live light sees 128 draws at once, large ones near the camera first. A lamp whose walls do not fit gives no bounce light. For a hall of props or a camera high above a level set `q.diffuseDraws = 1024;`, up to 2048. `diffuseLimited()` stays false once everything fits.
 
