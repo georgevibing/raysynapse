@@ -78,6 +78,7 @@ const rows = [
   ['Place sounds in the world','sound-space','All','','Pass a place and the camera. Distance, direction, air, cones and Doppler. 64 moving sounds take 0.15 ms of every 21 ms with headphones. Browsers do not tell headphones from speakers.','Headphones, stereo, 5.1 or 7.1','Headphones, stereo or 5.1'],
   ['Mix music, speech and effects','sound-mix','All','','duck() turns music down under speech. Saved mixes blend. level() brings files to one loudness. A limiter and a loudness meter always run and take 0.01 ms of every 21 ms.'],
   ['Play many sounds at once','sound-voices','All','','512 at once, of which the 64 most important are mixed. The rest go on in silence and come back in time. Priorities, and limits for a sound or a group.'],
+  ['Echo and walls','sound-rooms','All','','Name boxes that echo. Zones blend as the listener moves. The game answers what stands between a sound and the player. 0.04 ms of every 21 ms and 0.6 MB.'],
   ['Draw text','text','All','','Pack your fonts and provide glyph coverage. Glyph atlases cost texture memory.'],
   ['Draw a HUD that turns, sweeps and glows','display#turn-sweep-and-light-up-the-hud','All','','Give a rectangle, sprite or view a HudStyle. 96 bytes for each quad on screen. Supply the smaller levels of a picture that is drawn small.'],
   ['Show a live view in the HUD','display#show-a-live-view-in-the-hud','All','','A character in an inventory, a portrait or a mirror over a window that draws as before. One more view of its scene. Opaque background. Uses the bounce light of the window, or none.'],

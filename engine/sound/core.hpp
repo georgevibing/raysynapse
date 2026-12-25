@@ -32,7 +32,7 @@ struct Limits {
 
 // Commands are plain words, so that a browser can send a frame's worth as one buffer. Each starts with
 // a word that holds the operation and the number of words that follow.
-enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place, treble, tone, level, duck, part, blend, measure };
+enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place, treble, tone, level, duck, part, blend, measure, room };
 
 struct Beat { // The game is alive. Without one for a second the mix fades out and stands still.
     std::uint32_t patient = 0; // Not zero: keep playing without beats.
@@ -94,6 +94,12 @@ struct Blend {
     std::uint32_t mix = 0;
     float amount = 0, seconds = 0;
 };
+struct Room { // The echo of the place where the listener is.
+    float seconds = 1, volume = 0; // Until it is 60 dB quieter.
+    float treble = 5000;           // Hertz at which it dies twice as fast.
+    float size = 6;                // Metres from wall to wall.
+    float glide = 0;               // Seconds to get there.
+};
 struct Measure { // Forget the loudness so far.
     std::uint32_t reserved = 0;
 };
@@ -108,6 +114,7 @@ struct Place { // Where a voice comes from, as the listener hears it.
     // 1 for one direction to 0 for all around.
     float way[2][3]{};
     float volume = 1, treble = 24000, pitch = 1; // Tones above `treble` hertz are cut.
+    float echo = 0;                              // Volume of what goes into the echo of the room.
     float seconds = 0;                           // To glide there.
 };
 
@@ -219,6 +226,30 @@ class Meter {
     std::uint32_t filled = 0, at = 0, count = 0;
 };
 
+// The echo of a room, for all sounds together. Costs nothing while nothing echoes.
+class Echo {
+  public:
+    static constexpr unsigned LINES = 16, LONGEST = 8192, EARLIEST = 16384;
+    Echo();
+    void set(const Room& room);
+    // Adds the echo of BLOCK samples to runs of BLOCK samples for each speaker. any: there is something in them.
+    void process(const float* in, bool any, float* out, unsigned channels);
+    void reset();
+
+  private:
+    void tune();
+    std::vector<float> lines, first;
+    std::array<std::vector<float>, 4> spreaders;
+    std::array<unsigned, 4> places{};
+    std::array<unsigned, LINES> lengths{}, former{}, wanted{};
+    std::array<float, LINES> loss{}, smooth{}, low{};
+    Room now, room;
+    float level = 0, rumble = 0, walls = 0;
+    std::uint32_t left = 0, ringing = 0, fading = 0;
+    unsigned at = 0;
+    bool changed = true;
+};
+
 class Core {
   public:
     explicit Core(const Limits& limits = {});
@@ -261,12 +292,13 @@ class Core {
         std::uint32_t delay = 0, waited = 0;
         Ramp volume, pitch, fade, gate, treble{WIDE, WIDE};
         float pan = 0, trim = 1; // trim: to the loudness its group asks for.
-        std::array<float, 9> spot{}, spotTo{}; // Of Place: way, volume, treble and pitch.
+        std::array<float, 10> spot{}, spotTo{}; // Of Place: way, volume, treble, pitch and echo.
         std::uint32_t spotLeft = 0;            // Samples until it is there.
         std::array<Aim, 2> aims;               // Of each channel, at the end of the last block.
         // Worked out for the block that comes next.
         unsigned from = 0;             // Samples to wait.
         float next = 0, before = 0;    // Volume of all kinds at its end and at its start.
+        float echo = 0, echoBefore = 0;
         float rateNext = 1, octaves = WIDE;
         Ramp real{1, 1};               // Falls to zero when the voice goes on without a sound.
         std::uint32_t priority = 1;
@@ -329,6 +361,9 @@ class Core {
     std::uint32_t pendingCount = 0;
     std::array<std::array<float, PAST + BLOCK>, 2> source{}; // The voice being mixed, after its past.
     std::array<float, SPEAKERS * BLOCK> out{};
+    std::array<float, BLOCK> echoes{}; // What goes into the echo.
+    bool echoing = false;
+    Echo echo;
     unsigned channels_ = 2;
     bool headphones = false;
     Aim everywhere;                                       // The mean of all directions, for the left ear.

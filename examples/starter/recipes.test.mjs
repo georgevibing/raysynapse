@@ -560,6 +560,7 @@ class RecipeHarness final : public host::Game {
     CarSound carSound;
     std::unique_ptr<GameMix> gameMix;
     std::unique_ptr<BattleSounds> battle;
+    stage::Object wall{};
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -603,7 +604,7 @@ class RecipeHarness final : public host::Game {
             zonePackPath = content / "models/slow_zone.pack";
             writeLargeZonePack(zonePackPath);
         }
-        if (mode == "play-a-sound" || mode == "place-a-sound" || mode == "duck-the-music" || mode == "many-shots") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
+        if (mode == "play-a-sound" || mode == "place-a-sound" || mode == "duck-the-music" || mode == "many-shots" || mode == "echo-and-walls") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -644,6 +645,15 @@ class RecipeHarness final : public host::Game {
             } else if (mode == "many-shots") {
                 if (!battle) battle = std::make_unique<BattleSounds>(*sounds);
                 battle->shoot(*sounds, {float(tick), 0, 0}), battle->shoot(*sounds, {float(tick), 0, 1});
+            } else if (mode == "echo-and-walls") {
+                if (tick == 1) {
+                    const auto& robot = world->models.front();
+                    wall = world->stage.spawn(robot.model, world->placed(robot, {0, 0, -20}, 0));
+                    setupRooms(*sounds, world->stage, [this](stage::Object o) { return o == wall; });
+                    sounds->listen(sound::Listener{.position = {0, .5f, -17}});
+                    sounds->play("engine", {.loop = true, .at = glm::vec3(0, .5f, -23)});
+                    sounds->play("engine", {.loop = true, .at = glm::vec3(5, .5f, -17)});
+                }
             } else carSound.update(*sounds, render::Perspective{.eye = {0, 1, 5}, .forward = {0, 0, -1}}, 1, {time * 9 - 5, 0, 0});
             sounds->update(seconds);
         }
@@ -928,6 +938,9 @@ export function assertRecipeFrame(state, r, native) {
     const { files, problems, playing, skipped } = state.game.sound;
     assert.deepEqual({ files, problems }, { files: 2, problems: [] });
     assert(playing >= 2 && playing <= 8 && skipped >= 5, JSON.stringify(state.game.sound));
+  } else if (r.id === 'echo-and-walls') {
+    const { playing, echo, muffled, problems } = state.game.sound;
+    assert.deepEqual({ playing, echo, muffled, problems }, { playing: 2, echo: 3, muffled: 1, problems: [] });
   } else if (r.id === 'save-screenshot') {
     assert.equal(state.game.score, 7);
     assert.equal(state.game.savedPng, native);
