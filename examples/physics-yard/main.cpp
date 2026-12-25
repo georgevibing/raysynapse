@@ -19,6 +19,7 @@
 #include <engine/render/camera-director.hpp>
 #include <engine/text/hud.hpp>
 
+#include <engine/input/console-keys.hpp>
 #include <engine/render/profile-panel.hpp>
 #include <deque>
 #include <optional>
@@ -134,6 +135,10 @@ class PhysicsYard final : public host::Game {
     render::DebugDraw draws; // What is solid, and names. Key 4.
     render::Profiler profiler; // Key 5.
     render::ProfilePanel panel;
+    render::Log log;
+    render::Console console; // F1.
+    render::ConsolePanel lines{console};
+    float speed = 1, pull = 9.81f, exposure = 1;
 
     // What is solid. The world comes first, because all others use it.
     physics::World world{rules()};
@@ -364,6 +369,8 @@ class PhysicsYard final : public host::Game {
     void write(const camera::Frame& shot, unsigned width, unsigned height) {
         hud.clear();
         (void)fonts.beginFrame();
+        if (lines.open)
+            return;
         const float unit = std::min(float(height) / 720, float(width) / 760);
         const auto line = [&](std::string_view words, vec2 at, float size, vec4 colour = vec4(1)) {
             const text::Style style{.size = size * unit, .width = float(width) - at.x * unit};
@@ -420,6 +427,26 @@ class PhysicsYard final : public host::Game {
         raster::shadows(*pipeline);
     }
 
+    // What a line in the console can change. F1 opens it, and game.console('help') in the browser's own.
+    void commands() {
+        console.add("time.speed", speed, "Of the whole yard. 0.2 is slow motion", {0, 3});
+        console.add("gravity", pull, "Metres a second, each second", {0, 40}, [&] { world.gravity({0, -pull, 0}); });
+        console.add("exposure", exposure, "A factor on the light of the picture", {.05, 20});
+        console.add("shapes", shapes, "What the physics sees, as key 4", [&] { world.watch(shapes, shapes); });
+        std::vector<std::pair<std::string, gpu::PictureLayer>> layers;
+        for (const auto& layer : gpu::pictureLayers())
+            layers.emplace_back(layer.name, layer.layer);
+        console.add("layer", picture, std::move(layers), "One part of the picture, as key 6");
+        console.command("throw", "Throws balls: throw 5", [&](render::Console::Words words) {
+            const int count = words.empty() ? 1 : std::clamp(std::atoi(words[0].c_str()), 1, 40);
+            for (int i = 0; i < count; ++i)
+                throwBall();
+            return "Threw " + std::to_string(count);
+        });
+        log.start(), console.start();
+        render::writeLog(render::LogLevel::info, "yard", "Type help and press Enter. Tab completes a word.");
+    }
+
   public:
     PhysicsYard(const gpu::Config& c, const std::filesystem::path& content) : config(c), font(fonts.add(host::readFile(content / "fonts/NotoSans.ttf"))) {
         build(content);
@@ -431,6 +458,7 @@ class PhysicsYard final : public host::Game {
         };
         follow.yaw = 0;
         subject.move(hero.where() + vec3(0, 1.1f, 0));
+        commands();
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void choose() override { restart(); }
@@ -462,7 +490,9 @@ class PhysicsYard final : public host::Game {
         return input;
     }
 
-    void update(const host::Input& input, float seconds) override {
+    void update(const host::Input& asked, float seconds) override {
+        const auto input = input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
+        seconds *= speed;
         if (input.pressed(host::Key::backtick))
             flying = !flying, fly.begin(cameras.shown());
         if (input.pressed(host::Key::digit4))
@@ -605,7 +635,7 @@ class PhysicsYard final : public host::Game {
         light.clear = vec4(.42f, .58f, .82f, 1);
         light.direction = sunward();
         light.radiance = vec3(3.3f, 2.85f, 2.3f);
-        light.exposure *= 1.5f; // For Low. The other levels meter the picture.
+        light.exposure *= 1.5f * exposure; // For Low. The other levels meter the picture.
         const vec3 ahead = shot.camera.forward;
         auto effects = raster::frame(subject.position + vec3(ahead.x, 0, ahead.z) * 5.f, false, output, *pipeline);
         effects.extent = 13; // Metres that the one sun map of Low covers to each side.
@@ -616,6 +646,7 @@ class PhysicsYard final : public host::Game {
             showShapes(shot.camera);
         if (profiler.running())
             panel.corner = {float(width) - 510, 40}, panel.draw(draws, profiler);
+        lines.draw(draws, {width, height});
         effects.debugDraw = &draws;
         effects.finish.layer = picture;
         write(shot, width, height);

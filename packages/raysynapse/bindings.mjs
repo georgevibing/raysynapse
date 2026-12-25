@@ -300,6 +300,7 @@ const inputs = {
         keyboard: 'Devices.keyboard', mouse: 'Devices.mouse', touch: 'Devices.touch', connect: 'Devices.connect', disconnect: 'Devices.disconnect', post: { to: 'Devices.post', overloads: 2 },
         focusLost: 'Devices.focusLost', capture: 'Devices.capture', captured: 'Devices.captured', pointer: 'Devices.pointer', contacts: 'Devices.contacts', rumble: 'Devices.rumble', stopRumble: 'Devices.stopRumble',
         pressed: 'Devices.pressed', record: 'Devices.record', recording: 'Devices.recording', play: 'Devices.play', stop: 'Devices.stop', playing: 'Devices.playing', interrupted: 'Devices.interrupted', label: 'Devices.label',
+        write: skipped('a page has text fields'), writing: skipped('a page has text fields'), typed: skipped('a page has text fields'), use: skipped('a page prevents the default itself'),
       },
     },
     {

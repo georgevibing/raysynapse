@@ -293,6 +293,21 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'z' })));
     assert.match((await state()).forward, /^[ZW]$/, 'learned from the key, or told by the browser');
   });
+  test('text as the keyboard makes it', async () => {
+    const typed = async () => { await frames(); return page.evaluate(() => Module.ccall('typed', 'string', [], [])); };
+    await page.keyboard.type('no');
+    assert.equal(await typed(), '', 'only while the game wants it');
+    await page.evaluate(() => Module._write(1));
+    await page.keyboard.type('fog 2');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Shift+A');
+    await page.keyboard.press('Control+KeyC');
+    await page.keyboard.press('ArrowUp');
+    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: '\u{1F600}' })));
+    await page.keyboard.press('Enter');
+    assert.equal(await typed(), 'fog 2\bA\u{1F600}\n');
+    await page.evaluate(() => Module._write(0));
+  });
   test('it leaves nothing behind', async () => {
     await page.evaluate(() => { Module._leavePage(); window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' })); });
     await page.mouse.click(200, 200);

@@ -270,6 +270,14 @@ async function boot() {
   if (status.state === 'failed') return;
   // ./dev --web adds a script that puts saved files into the running game. It finds the game here.
   Object.defineProperty(status, 'runtime', { value: runtime });
+  // For the developer console of the browser and for scripts: game.console('help'), game.log(), game.profile().
+  // Each is null until the game starts its engine::render::Console, Log or Profiler.
+  const told = (call) => JSON.parse(runtime.UTF8ToString(call()));
+  Object.defineProperties(status, {
+    console: { value: (line = 'help') => { runtime.FS.writeFile('/console.txt', String(line)); return told(runtime._consoleGame); } },
+    log: { value: () => told(runtime._logGame) },
+    profile: { value: () => told(runtime._profileGame) },
+  });
   // Complete state snapshot on demand (zero cost during ordinary frames until called).
   // In live play, observes the next rendered frame so camera and frame stats are always complete.
   Object.defineProperty(status, 'snapshot', { value: () => {

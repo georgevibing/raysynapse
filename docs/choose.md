@@ -38,6 +38,10 @@ In your game, edit `raster.hpp` and CMakeLists.txt. Save, rebuild with `./dev ch
 
 **The profiler is off by default** because a finished game does not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the panel is drawn with them. In `main.cpp`, include `<engine/render/profile-panel.hpp>` and add the members `engine::render::Profiler profiler;` and `engine::render::ProfilePanel panel;` to the game. At the end of the constructor add `profiler.start();`. At the start of `update` add `profiler.frame();`. In `draw`, before `effects.debugDraw = &draws;`, add `panel.draw(draws, profiler);`.
 
+### [The console](console.md)
+
+**The console is off by default** because players do not need it. Turn on [debug shapes](debug-draw.md#turn-it-on) in `raster.hpp` and CMakeLists.txt first, because the console is drawn with them. Then `main.cpp` needs a `Console`, its panel and a `Log`, as [this guide](console.md#turn-it-on) shows.
+
 ### [Roofs that open](cutaways.md)
 
 **Holes are off by default** because only you know what may open. In `raster.hpp`, after the line that starts with `fx.finish =` in `frame`, add `fx.cutaways[0] = {.position = player + glm::vec3(0, 1, 0), .radius = 2};`. In `main.cpp`, at the end of the constructor and of `reload`, add `for (const auto i : world->level->having("pushable")) (void)world->stage.cutaway(world->level->object(i), true);`. Walk past a crate until it stands between the player and the camera: it opens. In a level of your own, give each roof and wall a custom property such as `opens` in Blender and use that name.

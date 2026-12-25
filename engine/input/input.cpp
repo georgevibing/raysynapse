@@ -46,8 +46,17 @@ void Devices::advance(double by) {
     zero = seconds() - time;
     move();
 }
+void Devices::write(bool on) {
+    if (listens == on)
+        return;
+    listens = on;
+    arriving.clear();
+    if (backend)
+        backend->write(on);
+}
 void Devices::move() {
     ++polls;
+    written = std::exchange(arriving, {});
     // Devices report on their own threads, so their events can arrive a little out of order.
     std::ranges::stable_sort(incoming, {}, &Event::time);
     const auto later = std::ranges::upper_bound(incoming, time, {}, &Event::time);

@@ -105,6 +105,7 @@ const rows = [
   ['Draw shapes and words in the world','debug-draw','Opt-in','Q.debugDraw E.debugDraw','Lines, solid shapes and names for whoever makes the game, dimmed behind walls. One draw for all of them, 48 bytes for each line or triangle. Up to 65,536 a view. Nothing without shapes.'],
   ['See the layers of a picture','picture-layers','Developer tools','','Show colour, roughness, light, shadow maps, texture levels, overdraw or broken numbers alone, by name or with a key. Nothing while off. Ray tracing has the layers of the light only.'],
   ['Find what makes a frame slow','profiler','Opt-in','','Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms.'],
+  ['Change the game while it runs','console','Opt-in','','A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen.'],
   ['Count what each camera draws','frame-stats','Opt-in','','Draws, triangles and target memory on the processor. A cap for the frame rate.'],
   ['Run particles','fx','Opt-in','','Use an explicit particle budget. Simulation and draw costs scale with live count.'],
 ];

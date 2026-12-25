@@ -68,6 +68,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [film-from-blender](film-from-blender.md) — Play the cameras that move in the Blender level.
 - [change-quality-slow-device](change-quality-slow-device.md) — Select prepared settings when `host::preset` changes.
 - [loading-state](loading-state.md) — Stream packs with `assets::Stream` and wait for WebGPU shader compilation.
+- [tune-while-playing](tune-while-playing.md) — Change values in the running game and keep them in a file.
 - [find-slow-frames](find-slow-frames.md) — Record the game and save a timeline of every frame.
 - [report-error-to-player](report-error-to-player.md) — Catch stage/reload errors into `Game::problem` without crashing.
 - [save-screenshot](save-screenshot.md) — Capture PNGs on Windows or via `./dev shot` on both players.

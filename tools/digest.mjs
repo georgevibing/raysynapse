@@ -222,9 +222,9 @@ export const MODULES = Object.freeze([
     id: 'debug',
     title: 'Debugging Tools',
     target: 'engine::render',
-    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, debug-draw.hpp, ../device/picture-layers.hpp',
-    summary: 'A profiler for the game and the graphics card, its panel, shapes and words in the world, and the layers of a picture.',
-    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp'],
+    include: '#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, debug-draw.hpp, ../device/picture-layers.hpp',
+    summary: 'A profiler for the game and the graphics card, a console and a log, shapes and words in the world, and the layers of a picture.',
+    headers: ['engine/render/profile.hpp', 'engine/render/profile-panel.hpp', 'engine/render/console.hpp', 'engine/render/console-panel.hpp', 'engine/render/debug-draw.hpp', 'engine/device/picture-layers.hpp'],
     skipSymbols: new Set(),
   },
 ]);

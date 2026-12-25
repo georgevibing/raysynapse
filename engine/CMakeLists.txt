@@ -210,7 +210,7 @@ if(BUILD_TESTING)
         add_test(NAME ${test} COMMAND ${test})
     endforeach()
     foreach(component IN ITEMS photometry lights shadow-pages atmosphere volumes fx emission fx-runtime trail medium
-                               mesh primitives paths instancing camera camera-director camera-shots weather lod gameplay draw-tools debug-draw profile roughness terrain
+                               mesh primitives paths instancing camera camera-director camera-shots weather lod gameplay draw-tools debug-draw profile console roughness terrain
                                lobes body-shade)
         set(test engine-${component}-tests)
         add_executable(${test} render/${component}-tests.cpp)

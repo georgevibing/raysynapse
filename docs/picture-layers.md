@@ -60,7 +60,7 @@ Nothing while the finished picture shows. The programs of a layer are made when 
 
 - **Layers of the surfaces have no sky, fog or smoke.** Behind the surfaces the picture is black. The HUD and [debug shapes](debug-draw.md) are drawn on top.
 - **One frame at a time.** Edges shimmer in these layers, because averages over several frames would mix values.
-- **Your own shaders count.** The layers show what a [surface shader](material-shaders.md) returns. What its `color` part adds afterwards shows in `faults` only.
+- **Your own shaders count.** The layers show what a [surface shader](shaders.md) returns. What its `color` part adds afterwards shows in `faults` only.
 - **Effects on top of the picture are left out**: bloom, sharpening, focus and motion blur.
 - **`sunMaps` is grey** where a level of quality has one shadow map, or none.
 - **With ray tracing only the layers of the light work.** `shows(layer)` tells which ones a pipeline has, and `layerAfter` skips the others.

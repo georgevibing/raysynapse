@@ -18,7 +18,7 @@ EM_JS_DEPS(engine_input, "$UTF8ToString,$stringToUTF8,$findEventTarget");
 EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   const canvas = findEventTarget(selector); // Also one that the page named in specialHTMLTargets.
   if (!canvas) return -1;
-  const CONTROL = 0, FOCUS = 1, PAD = 2, LOST = 3, CAPTURED = 4, POINTER = 5, CONTACT = 6, LABEL = 7;
+  const CONTROL = 0, FOCUS = 1, PAD = 2, LOST = 3, CAPTURED = 4, POINTER = 5, CONTACT = 6, LABEL = 7, TEXT = 8;
   const KEY = 1 << 8, MOUSE = 2 << 8, PADS = 3 << 8, TOUCH = 4 << 8, JOYSTICK = 5 << 8; // Kind of controls.hpp.
   const all = Module['engineInput'] ||= [], stop = new AbortController(), mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
   const s = { rows: [], keys: new Map(), used: new Set(), held: new Map(), buttons: 0, pads: [], stop, canvas };
@@ -50,6 +50,11 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   };
   listen(window, 'keydown', (event) => {
     const key = s.keys.get(event.code);
+    if (s.writing && !event.isComposing && !editing(from(event)) && (event.getModifierState('AltGraph') || !(event.ctrlKey || event.metaKey))) {
+      const letters = event.key === 'Enter' ? '\n' : event.key === 'Backspace' ? '\b' : [...event.key].length === 1 ? event.key : null;
+      if (letters) put(TEXT, letters.codePointAt(0), 0, 0, 0, 0);
+      event.preventDefault();
+    }
     if (key === undefined || event.isComposing || editing(from(event)) || !ours(event)) return;
     if (s.used.has(KEY | key)) event.preventDefault();
     if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key !== ' ' && !s.labels)
@@ -357,6 +362,7 @@ EM_JS(void, engine_input_capture, (int id, int on), {
   if (!on && s.locked()) document.exitPointerLock();
 });
 EM_JS(void, engine_input_use, (int id, int control), { Module['engineInput'][id].used.add(control); });
+EM_JS(void, engine_input_write, (int id, int on), { Module['engineInput'][id].writing = !!on; });
 // clang-format on
 
 namespace engine::input::detail {
@@ -372,12 +378,7 @@ static_assert(int(Family::xbox) == 1 && int(Family::playstation) == 2 && int(Fam
 
 std::string utf8(char32_t c) {
     std::string out;
-    if (c < 0x80)
-        out = {char(c)};
-    else if (c < 0x800)
-        out = {char(0xC0 | c >> 6), char(0x80 | (c & 63))};
-    else if (c < 0x10000)
-        out = {char(0xE0 | c >> 12), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63))};
+    appendUtf8(out, c);
     return out;
 }
 // "Vendor: 054c Product: 0ce6" in some browsers, "054c-0ce6-" in others and nothing in the rest.
@@ -425,6 +426,7 @@ class Page final : public Backend {
         if (control)
             engine_input_use(id, int(control.kind) << 8 | control.code);
     }
+    void write(bool on) override { engine_input_write(id, on); }
     void rumble(Device device, const Rumble& r) override {
         if (const auto found = std::ranges::find(pads, device); found != pads.end())
             engine_input_rumble(id, int(found - pads.begin()), r.low, r.high, r.leftTrigger, r.rightTrigger, r.seconds);
@@ -450,6 +452,7 @@ class Page final : public Backend {
             case 5: pointer(a ? std::optional(v) : std::nullopt); break;
             case 6: touch(std::uint32_t(a), b, v, float(row[5])); break;
             case 7: label(Key(a), utf8(char32_t(b))); break;
+            case 8: typed(char32_t(a)); break;
             }
         }
     }

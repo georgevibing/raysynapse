@@ -5,6 +5,16 @@
 #include <array>
 
 namespace engine::input::detail {
+inline void appendUtf8(std::string& out, char32_t c) {
+    if (c < 0x80)
+        out += char(c);
+    else if (c < 0x800)
+        out += char(0xC0 | c >> 6), out += char(0x80 | (c & 63));
+    else if (c < 0x10000)
+        out += char(0xE0 | c >> 12), out += char(0x80 | (c >> 6 & 63)), out += char(0x80 | (c & 63));
+    else
+        out += char(0xF0 | c >> 18), out += char(0x80 | (c >> 12 & 63)), out += char(0x80 | (c >> 6 & 63)), out += char(0x80 | (c & 63));
+}
 struct Backend {
     Devices& devices;
     explicit Backend(Devices& devices) : devices(devices) {}
@@ -13,6 +23,7 @@ struct Backend {
     virtual void capture(bool) {}
     virtual void rumble(Device, const Rumble&) {} // Zero seconds stops it.
     virtual void use(Control) {}
+    virtual void write(bool) {}
 
   protected:
     [[nodiscard]] double clock() const { return devices.clock(); }
@@ -24,6 +35,10 @@ struct Backend {
                 info.battery = left;
     }
     void pointer(std::optional<glm::vec2> at) { devices.pointerAt = at; }
+    void typed(char32_t letter) {
+        if (devices.listens && devices.arriving.size() < 4096)
+            appendUtf8(devices.arriving, letter);
+    }
     void label(Key key, std::string text) {
         std::erase_if(devices.labels, [&](const auto& label) { return label.first == key; });
         devices.labels.emplace_back(key, std::move(text));

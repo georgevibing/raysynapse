@@ -4,6 +4,8 @@
 #include "keep.hpp"
 #include "live.hpp"
 #include "state.hpp"
+#include <engine/render/console.hpp>
+#include <engine/render/profile.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -13,6 +15,7 @@
 #include <emscripten/emscripten.h>
 #include <exception>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 
@@ -186,6 +189,31 @@ EMSCRIPTEN_KEEPALIVE const char* stateGame() {
         return "{}";
     stateJson = host::serializeStateJson(*game, frameCount, elapsedSeconds, lastWidth, lastHeight);
     return stateJson.c_str();
+}
+// Runs the line in /console.txt in the console that the game has started. The answer is JSON.
+EMSCRIPTEN_KEEPALIVE const char* consoleGame() {
+    static std::string answer;
+    auto* const console = engine::render::Console::active();
+    if (!console)
+        return "null";
+    std::ifstream file("/console.txt");
+    const std::string line(std::istreambuf_iterator<char>(file), {});
+    answer.clear();
+    host::appendJsonString(answer, console->run(line));
+    return answer.c_str();
+}
+// The lines of the game's log, and all that its profiler knows, as JSON.
+EMSCRIPTEN_KEEPALIVE const char* logGame() {
+    static std::string lines;
+    const auto* const log = engine::render::Log::active();
+    lines = log ? log->json() : "null";
+    return lines.c_str();
+}
+EMSCRIPTEN_KEEPALIVE const char* profileGame() {
+    static std::string text;
+    const auto* const profiler = engine::render::Profiler::active();
+    text = profiler ? profiler->json() : "null";
+    return text.c_str();
 }
 EMSCRIPTEN_KEEPALIVE const char* gameFailure() {
     return message.c_str();

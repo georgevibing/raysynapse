@@ -2062,6 +2062,20 @@ Guide: [See the layers of a picture](../picture-layers.md).
 
 **Programs in a browser.** The largest camera program is close to what Apple's compiler accepts: with the layers in it, one with a surface shader made that compiler stop. So no usual program has them. Every program remembers how it was made. When a view shows a layer, the draw loop asks for the same program with other parts: only the surface and the layer, or the light as well. The view shows the finished picture until every program it drew with has its other version. On D3D12 the code is in all programs behind a branch.
 
+## The console and the log
+
+Guide: [Change the game while it runs](../console.md).
+
+**Sources.** [Log and console](../../engine/render/console.hpp) · [Panel](../../engine/render/console-panel.hpp) · [Keyboard](../../engine/input/console-keys.hpp) · [Tests](../../engine/render/console-tests.cpp)
+
+**Entries.** Each setting is two functions that close over your variable: one reads it as text, one takes words. The text of the first moment is kept, so `reset`, `changes` and the mark in `json()` need no more than a comparison. Numbers go through the shortest text that reads back as the same value, so `changes()` loses nothing.
+
+**Lines.** One parser splits by spaces, quotes, `;`, `#` and new lines. The panel, a file and a script all end in `run`, so what works in one works in the others. Mistakes are answers and never exceptions. A wrong name is compared with all names by the letters that would have to change.
+
+**The log.** Any thread writes under one lock. A line equal to the one before raises its count and is not passed on, so a warning in each frame does not fill a file. The panel remembers the number of the last line it has shown.
+
+**Typing.** Keys are places on the keyboard and say nothing about letters. So `Devices::typed` takes text from the system: `WM_CHAR` on Windows, where two messages make one letter outside the first plane, and `KeyboardEvent.key` in a browser. It is heard only between `write(true)` and `write(false)`.
+
 ## The profiler
 
 Guide: [Find what makes a frame slow](../profiler.md).

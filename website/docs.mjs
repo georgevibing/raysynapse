@@ -112,6 +112,7 @@ const sources = [
   ["Features", "Game kit", "loading", "Loading", "docs/loading.md", "Load without freezing the frame."],
   ["Features", "Game kit", "picture-layers", "See the layers of a picture", "docs/picture-layers.md", "Colour, roughness, light or shadow maps alone, to find what looks wrong."],
   ["Features", "Game kit", "profiler", "Find what makes a frame slow", "docs/profiler.md", "Times of the game and the graphics card, and why it stuttered."],
+  ["Features", "Game kit", "console", "Change the game while it runs", "docs/console.md", "Settings, commands and a log on a line over the picture."],
   ["Features", "Game kit", "frame-stats", "Frame statistics", "docs/frame-stats.md", "Count draws and triangles, and cap the frame rate."],
   ["Features", "Game kit", "debug-draw", "Shapes and words in the world", "docs/debug-draw.md", "See what your game thinks: colliders, ways, ranges and names."],
   ["Features", "Game kit", "draw-tools", "Debug lines and transparency", "docs/draw-tools.md", "Draw helpers and see-through surfaces."],
