@@ -6,7 +6,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
-| [host](host.md) | `starter template` | 212 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
+| [host](host.md) | `starter template` | 214 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
 | [stage](stage.md) | `engine::stage` | 286 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
 | [pipeline](pipeline.md) | `engine::device` | 398 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [volumes](volumes.md) | `engine::device` | 106 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
@@ -15,7 +15,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [cameras](cameras.md) | `engine::render` | 170 | Follow, orbit and free-flight cameras, lenses, and a `Director` that blends, cuts, shakes and keeps out of walls, and film shots. |
 | [lights](lights.md) | `engine::render + engine::materials` | 110 | Point/spot lights, camera-fitted sun shadow cascades, shadow page options and baked IBL Environment. |
 | [animation](animation.md) | `engine::animation` | 199 | Rig, clip Player, blend-space animation Graph and Animator (IK, look-at, events, root motion), and joint attachment(). |
-| [text](text.md) | `engine::text` | 38 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. |
+| [text](text.md) | `engine::text` | 49 | TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions. |
 | [input](input.md) | `engine::input` | 242 | Actions of a player from keyboard, mouse, gamepads and touch: presses, holds, sticks, camera turns, sets, prompts, rumble and the devices behind them. |
 | [characters](characters.md) | `engine::physics` | 179 | Characters that walk, ragdolls that flinch, fall and get up, and cars, bikes and tanks. Part of the physics module. |
 | [physics](physics.md) | `engine::physics` | 345 | Bodies, shapes, layers, triggers, contacts, joints, rays and sweeps, and levels that are solid. |

@@ -12,7 +12,8 @@
 #include <vector>
 
 namespace engine::text {
-enum class Align { left, center, right };
+enum class Align { left, center, right, start, end }; // start is the right side for a line that runs from right to left.
+enum class Direction { automatic, leftToRight, rightToLeft }; // Of a paragraph. Its first letter decides when automatic.
 
 struct Style {
     float size = 24;      // Em height in pixels, from 4 to 512.
@@ -21,18 +22,25 @@ struct Style {
     float spacing = 0;    // Extra pixels after every character.
     // Inside width, or around the origin when width is zero.
     Align align = Align::left;
+    // These need a shaper.
+    Direction direction = Direction::automatic;
+    std::string_view language{}; // Such as "ar" or "sr". Some fonts draw a letter in the way of the language.
+    std::string_view features{}; // OpenType features, such as "tnum,-liga".
 };
 
 struct Layout {
     std::vector<render::GlyphQuad> quads;
+    std::vector<unsigned> at; // For each quad the first byte of its character, to show or colour a part of the text.
     glm::vec2 size{0};     // Widest line without trailing spaces, and the full height.
     unsigned lines = 0;
     unsigned missing = 0;  // Characters no font in the chain has. Drawn as a box or U+FFFD.
     // Glyphs that did not fit the sheet. beginFrame makes room over the next frames, until one
     // frame needs more than a sheet of GlyphSheet::maxSize can hold.
     unsigned deferred = 0;
-    unsigned unshaped = 0; // Characters from scripts that need shaping or right-to-left order.
+    unsigned unshaped = 0; // Characters from scripts that need a shaper, when there is none.
+    bool rightToLeft = false; // The first paragraph runs from right to left.
 };
+class Shaper; // See shaping.hpp.
 
 class Fonts {
   public:
@@ -50,13 +58,15 @@ class Fonts {
     Id add(std::span<const std::byte> file, unsigned index = 0);
     // Look in next when font lacks a character. Chains in call order.
     void fallback(Id font, Id next);
+    // Join, stack and order letters as each script needs, with text::shaper() of engine::shaping. Applies to every font.
+    void shape(std::unique_ptr<Shaper> with);
     [[nodiscard]] bool has(Id font, char32_t character) const; // Includes fallbacks.
 
     // Call once per frame before building any HUD. Returns true after starting an empty
     // sheet, which happens when the current one is nearly full. Rebuild cached Layouts then.
     bool beginFrame();
 
-    // UTF-8. A malformed sequence becomes U+FFFD. Uses precomposed characters (NFC).
+    // UTF-8. A malformed sequence becomes U+FFFD. Without a shaper it uses precomposed characters (NFC).
     Layout layout(Id font, std::string_view utf8, const Style& style = {});
     Layout layout(Id font, std::u8string_view utf8, const Style& style = {}) {
         return layout(font, std::string_view(reinterpret_cast<const char*>(utf8.data()), utf8.size()), style);

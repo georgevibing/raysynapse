@@ -41,6 +41,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 
 ## HUD, input, cameras and quality
 - [text-and-counter](text-and-counter.md) — Draw Unicode text and a live score counter on the HUD.
+- [write-in-any-script](write-in-any-script.md) — Add Arabic, Hebrew, Hindi or Thai to the HUD.
 - [picture-on-screen](picture-on-screen.md) — Upload a texture and draw a sprite quad on the HUD.
 - [play-a-sound](play-a-sound.md) — Play an effect, and a loop that follows the speed.
 - [place-a-sound](place-a-sound.md) — Let a car be heard from where it is.

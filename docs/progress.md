@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Text in every script
+
+25 December 2026 · `engine::shaping` · MacBook Air M5, native and WebAssembly, Chromium
+
+**Outcome.** `fonts.shape(text::shaper())` makes the HUD write Arabic, Hebrew, the scripts of India, Thai, Lao, Khmer, Burmese, Tibetan and others, with ligatures and separate accents. Lines wrap, align and mix directions. A game that does not link the module changes in nothing: the old tests pass as they were.
+
+**Beside Chromium.** 20 samples in 14 scripts with the same Noto fonts at 28 to 40 pixels, five of them with vowel signs or stacked letters. Where both draw the same weight, the widths agree within 0.03 pixels and the lines break at the same words, Thai included in WebAssembly. The Hebrew file differs: it is a variable font that starts at its thinnest weight, and only the default instance is supported.
+
+**Directions.** The levels are right in all 91,707 cases of Unicode's BidiCharacterTest, except that cases with a paragraph separator are left out, since a text is cut into lines before.
+
+**Cost.** 103 kB with Brotli in a starter game for the browser. A new sentence of 80 characters that wraps takes 9 µs in Latin and 18 µs in Arabic, and 27 and 43 µs in WebAssembly. Drawn again it takes 2 and 3 µs, less than half of what the text without a shaper takes, because the result is kept.
+
+**In a game.** Arabic, Hindi and Thai lines on the HUD of a starter game in Chromium, looked at in a picture, without a console message.
+
+**Not tried.** Windows beyond the tests in CI, Firefox, Safari, and a reader of each script. Two samples round a few glyphs to another quarter pixel natively than in WebAssembly.
+
 ## Add ragdolls and vehicles
 
 25 December 2026 · [Ragdolls](ragdolls.md), [vehicles](vehicles.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#ragdolls)

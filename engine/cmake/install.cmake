@@ -22,12 +22,16 @@ foreach(module IN ITEMS assets animation stage materials editor text sound input
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
         FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|input/web$" EXCLUDE
-        REGEX "input/(backend|table|hid|hid-windows).hpp$" EXCLUDE REGEX "physics/internal.hpp$" EXCLUDE)
+        REGEX "input/(backend|table|hid|hid-windows).hpp$|physics/internal.hpp$|text/test-font.hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
 endif()
 if(TARGET engine-physics) # The library contains Jolt Physics.
     install(FILES "${jolt_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME physics.txt)
+endif()
+if(TARGET engine-shaping) # The library contains these two.
+    install(FILES "${harfbuzz_SOURCE_DIR}/COPYING" DESTINATION "${_rs_data}/licenses" RENAME harfbuzz.txt)
+    install(FILES "${sheenbidi_SOURCE_DIR}/LICENSE" DESTINATION "${_rs_data}/licenses" RENAME sheenbidi.txt)
 endif()
 if(TARGET engine-text AND NOT TARGET engine-device)
     install(FILES device/hud.hpp DESTINATION "${_rs_headers}/device")
@@ -64,7 +68,7 @@ if(TARGET engine-assets-stream)
 endif()
 set(_rs_modules)
 foreach(module IN ITEMS render assets assets-stream animation stage materials material-io
-                        material-editor editor text sound input physics device upscale)
+                        material-editor editor text shaping sound input physics device upscale)
     if(TARGET engine-${module})
         set_property(TARGET engine-${module} PROPERTY EXPORT_NAME "${module}")
         install(TARGETS engine-${module} EXPORT RaySynapseTargets

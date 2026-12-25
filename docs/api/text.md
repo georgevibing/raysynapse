@@ -2,13 +2,15 @@
 # Unicode HUD Text
 
 Target: `engine::text` · `#include <engine/text/hud.hpp>`
-Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`
+Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`, `engine/text/shaping.hpp`
 
 ## Free Functions, Enums and Constants
-- `enum class engine::text::Align { left, center, right }`
+- `enum class engine::text::Align { left, center, right, start, end }` — start is the right side for a line that runs from right to left.
+- `enum class engine::text::Direction { automatic, leftToRight, rightToLeft }` — Of a paragraph. Its first letter decides when automatic.
 - `char32_t engine::text::decode(std::string_view& utf8) noexcept` — Decode the sequence at the front and remove it. Returns U+FFFD for a malformed one, consuming the longest valid prefix or one byte. The view must not be empty.
 - `inline Layout engine::text::draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))` — Lay out text and add it to a HUD.
 - `inline Layout engine::text::draw(gpu::Hud& hud, Fonts& fonts, Fonts::Id font, std::u8string_view utf8, glm::vec2 origin, const Style& style = {}, glm::vec4 color = glm::vec4(1))`
+- `std::unique_ptr<Shaper> engine::text::shaper(Shaping options = {})` — Give it to Fonts::shape once. Each Fonts needs its own.
 
 ### `engine::text::Style`
 - `float size = 24` — Em height in pixels, from 4 to 512.
@@ -16,23 +18,32 @@ Headers: `engine/text/fonts.hpp`, `engine/text/hud.hpp`
 - `float lineHeight = 1` — Scales the font's own line advance.
 - `float spacing = 0` — Extra pixels after every character.
 - `Align align = Align::left` — Inside width, or around the origin when width is zero.
+- `Direction direction = Direction::automatic` — These need a shaper.
+- `std::string_view language{}` — Such as "ar" or "sr". Some fonts draw a letter in the way of the language.
+- `std::string_view features{}` — OpenType features, such as "tnum,-liga".
 
 ### `engine::text::Layout`
 - `std::vector<render::GlyphQuad> quads`
+- `std::vector<unsigned> at` — For each quad the first byte of its character, to show or colour a part of the text.
 - `glm::vec2 size{0}` — Widest line without trailing spaces, and the full height.
 - `unsigned lines = 0`
 - `unsigned missing = 0` — Characters no font in the chain has. Drawn as a box or U+FFFD.
 - `unsigned deferred = 0` — Glyphs that did not fit the sheet. beginFrame makes room over the next frames, until one frame needs more than a sheet of GlyphSheet::maxSize can hold.
-- `unsigned unshaped = 0` — Characters from scripts that need shaping or right-to-left order.
+- `unsigned unshaped = 0` — Characters from scripts that need a shaper, when there is none.
+- `bool rightToLeft = false` — The first paragraph runs from right to left.
 
 ### `engine::text::Fonts`
 - `using Id = unsigned`
 - `explicit Fonts(unsigned sheetSize = 1024)` — Size of the first sheet. It grows up to GlyphSheet::maxSize when one frame needs more.
 - `Id add(std::span<const std::byte> file, unsigned index = 0)` — Copies a .ttf, .otf or .ttc file. index selects a face in a collection. A variable font uses its default instance. Throws std::invalid_argument for a damaged file.
 - `void fallback(Id font, Id next)` — Look in next when font lacks a character.
+- `void shape(std::unique_ptr<Shaper> with)` — Join, stack and order letters as each script needs, with text::shaper() of engine::shaping.
 - `bool has(Id font, char32_t character) const` — Includes fallbacks.
 - `bool beginFrame()` — Call once per frame before building any HUD. Returns true after starting an empty sheet, which happens when the current one is nearly full.
 - `Layout layout(Id font, std::string_view utf8, const Style& style = {})` — UTF-8.
 - `Layout layout(Id font, std::u8string_view utf8, const Style& style = {})`
 - `glm::vec2 measure(Id font, std::string_view utf8, const Style& style = {})` — Same result as layout().size without rasterizing.
 - `const std::shared_ptr<const render::GlyphSheet>& sheet() const noexcept`
+
+### `engine::text::Shaping`
+- `std::function<void(std::u32string_view text, std::vector<unsigned>& starts)> words` — Thai, Lao, Khmer and Burmese put no spaces between words, so wrapping needs a dictionary.

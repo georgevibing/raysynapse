@@ -137,8 +137,8 @@ export const MODULES = Object.freeze([
     title: 'Unicode HUD Text',
     target: 'engine::text',
     include: '#include <engine/text/hud.hpp>',
-    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing.',
-    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp'],
+    summary: 'TrueType/OpenType font loading, fallback chains, wrapping layout and HUD text drawing. engine::shaping adds joined letters and both directions.',
+    headers: ['engine/text/fonts.hpp', 'engine/text/hud.hpp', 'engine/text/shaping.hpp'],
     skipSymbols: new Set(),
   },
   {
