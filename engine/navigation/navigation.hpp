@@ -83,6 +83,7 @@ using Zone = Handle<struct ZoneTag>;
 using Door = Handle<struct DoorTag>;
 using Link = Handle<struct LinkTag>;
 using Ticket = Handle<struct TicketTag>;
+using Platform = Handle<struct PlatformTag>;
 
 // What different walkers may do and like.
 struct Who {
@@ -96,8 +97,9 @@ struct Who {
 // A place on the ground.
 struct Spot {
     glm::vec3 at{0};
-    std::uint32_t polygon = 0; // For the calls that take a Spot. Only until the ground there changes.
+    std::uint32_t polygon = 0; // For the calls that take a Spot. Only until the ground there changes or moves.
     std::uint8_t kind = 0;
+    Platform on{};             // None on ground that stays.
 };
 // How far from a point its ground may be.
 struct Reach {
@@ -113,8 +115,10 @@ enum class Is : std::uint8_t {
 };
 [[nodiscard]] const char* name(Is is);
 struct Corner {
-    glm::vec3 at{0};
-    Link link; // Goes from here to the next corner over this link.
+    glm::vec3 at{0}; // In the world, when the path was given out.
+    Link link{};     // Goes from here to the next corner over this link.
+    Platform on{};   // The platform that it is on.
+    glm::vec3 local{0}; // Its place on that, which stays the same while it moves. See Map::now().
 };
 struct Path {
     Is is = Is::none;
@@ -163,6 +167,11 @@ struct LinkSettings {
     bool both = true;     // Also from `to` to `from`.
     unsigned room = 1;    // How many of a crowd can be on it at once, all in one direction.
     float reach = .5f;    // How far its ends may be from the ground, in metres.
+    // Ends that are on a platform, in its own space. Ways lead over such a link at any time, but one crosses it only while
+    // its ends are no further apart than `gap`, and waits for that. So people wait for a lift, and step off where it stops.
+    Platform fromOn{}, toOn{};
+    float gap = 2;  // Metres.
+    float wait = 0; // Seconds that one usually stands there first, for a lift or a ship. Only the search counts them.
 };
 
 // What Map::draw() shows.
@@ -183,12 +192,21 @@ class Map {
     Map& operator=(Map&&) noexcept;
 
     // ---- The ground ----
-    Ground add(const Triangles& triangles, const Pose& pose = {}, float scale = 1);
+    Ground add(const Triangles& triangles, const Pose& pose = {}, float scale = 1, Platform on = {});
     void remove(Ground ground);
     void update(); // Once in every step of the game.
     void finish(); // Everything that waits, now. For loading.
-    [[nodiscard]] std::vector<std::byte> bake(const Area& area = {}) const; // Its tiles, to load them next time.
-    Report load(std::span<const std::byte> bytes); // At once, and beside what is there.
+    [[nodiscard]] std::vector<std::byte> bake(const Area& area = {}, Platform on = {}) const; // Its tiles, to load them next time.
+    Report load(std::span<const std::byte> bytes, Platform on = {}); // At once, and beside what is there.
+
+    // ---- Ground that moves ----
+    // A ship, a train or a lift: ground with its own space, whose origin is at the pose. What is put `on` it is given in
+    // that space. Questions are in the world, and find it where it is now. Moving costs nothing.
+    Platform platform(const Pose& pose = {});
+    void drive(Platform platform, const Pose& pose); // In every step in which it moves, before update().
+    [[nodiscard]] Pose pose(Platform platform) const;
+    void remove(Platform platform); // With all that is on it.
+    [[nodiscard]] glm::vec3 now(const Corner& corner) const; // Where the corner of a path is now.
 
     // ---- A world that is loaded in parts ----
     // Bake each part by itself, and an overview of all of them while the whole world is there. The game loads the
@@ -204,11 +222,11 @@ class Map {
     // remove() with an empty handle does nothing.
     // Nobody walks there, and in the room of a body around it. With `saved` false it is left out of save(), for what the
     // game puts there again by itself after a load.
-    Obstacle block(const Shape& shape, const Pose& pose, bool saved = true);
+    Obstacle block(const Shape& shape, const Pose& pose, bool saved = true, Platform on = {});
     void remove(Obstacle obstacle);
-    Zone mark(const Shape& shape, const Pose& pose, std::uint8_t kind); // Ground of another kind, such as mud.
+    Zone mark(const Shape& shape, const Pose& pose, std::uint8_t kind, Platform on = {}); // Ground of another kind, such as mud.
     void remove(Zone zone);
-    Door door(const Shape& shape, const Pose& pose, std::uint32_t keys = 0); // Its ground opens and closes at once.
+    Door door(const Shape& shape, const Pose& pose, std::uint32_t keys = 0, Platform on = {}); // Its ground opens and closes at once.
     void open(Door door, bool open);
     [[nodiscard]] bool isOpen(Door door) const;
     void remove(Door door);

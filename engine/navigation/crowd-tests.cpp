@@ -6,8 +6,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
+#include <vector>
 
 using namespace engine::navigation;
 
@@ -580,11 +584,236 @@ void loading() { // A world of three parts, one behind the other.
     };
     walk(false), walk(true);
 }
+glm::quat turned(float yaw) { return {test::cosine(yaw / 2), 0, test::sine(yaw / 2), 0}; }
+// A crowd on the deck of a ship that sails, turns and rolls does the same as on one that lies still, to the last bit.
+void ship() {
+    Scene s;
+    s.floor(-14, -7, 14, 7), s.wall(-5, -2, 5, 2), s.wall(8, -7, 8.4f, 1);
+    struct Voyage {
+        Map map{{.threads = 0}};
+        Platform on;
+        std::unique_ptr<Crowd> crowd;
+        std::vector<Member> all;
+        Voyage(const Scene& scene, bool ground) {
+            on = ground ? Platform{} : map.platform();
+            map.add({.points = scene.level.points, .indices = scene.level.indices}, {}, 1, on);
+            map.finish();
+            crowd = std::make_unique<Crowd>(map);
+            for (int i = 0; i < 20; ++i)
+                all.push_back(crowd->add({.at = {-12 + float(i % 4) * 1.2f, 0, -5 + float(i / 4) * 2.2f}, .on = on}));
+        }
+        void step(int i, const Pose& pose) {
+            if (on)
+                map.drive(on, pose);
+            if (i % 600 == 0)
+                for (std::size_t k = 0; k < all.size(); ++k)
+                    crowd->go(all[k], {(i % 1200 ? -1.f : 1.f) * (11 - float(k % 3)), 0, 5 - float(k / 3) * 1.5f}, {.on = on});
+            map.update(), crowd->update(tick);
+        }
+    };
+    Voyage land(s, true), lies(s, false), sails(s, false);
+    for (int i = 0; i < 1200; ++i) {
+        const float t = float(i) * tick;
+        const Pose pose{{t * 9, test::sine(t) * .5f, 100 - t * t * .1f}, glm::normalize(turned(t * .4f) * glm::quat(1, test::sine(t * 1.3f) * .05f, 0, test::sine(t) * .08f))};
+        land.step(i, {}), lies.step(i, {}), sails.step(i, pose);
+        CHECK(lies.crowd->save() == sails.crowd->save());
+        for (std::size_t k = 0; k < land.all.size(); ++k) {
+            const auto &a = land.crowd->agents()[k], &b = lies.crowd->agents()[k], &c = sails.crowd->agents()[k];
+            CHECK(a.at == b.at && a.velocity == b.velocity && a.doing == b.doing && b.on == lies.on && c.on == sails.on);
+            CHECK(length(c.at - (pose.at + pose.turn * a.at)) < 1e-3f && length(c.facing - pose.turn * a.facing) < 1e-3f);
+        }
+    }
+    for (const auto& a : sails.crowd->agents())
+        CHECK(a.doing == Doing::arrived);
+}
+// A lift of three metres between two floors. Nobody steps into the shaft, and all get where they want.
+void lift() {
+    Scene s;
+    s.floor(0, 0, 10, 10), s.floor(0, 13.2f, 10, 23, 6);
+    test::Level cabin;
+    test::box(cabin, {}, {-1.5f, -.2f, -1.5f}, {1.5f, 0, 1.5f});
+    Map map({.threads = 0});
+    s.load(map);
+    const auto lift = map.platform({{5, 0, 11.6f}});
+    map.add({.points = cabin.points, .indices = cabin.indices}, {}, 1, lift);
+    const auto below = map.link({.from = {5, 0, 9.5f}, .to = {0, 0, -.6f}, .seconds = .6f, .toOn = lift});
+    const auto above = map.link({.from = {5, 6, 13.7f}, .to = {0, 0, .6f}, .seconds = .6f, .toOn = lift});
+    map.finish();
+    Crowd crowd(map);
+    std::vector<Member> up, down;
+    for (int i = 0; i < 5; ++i)
+        up.push_back(crowd.add({.at = {1 + float(i) * 2, 0, 3}})), down.push_back(crowd.add({.at = {1 + float(i) * 2, 6, 20}}));
+    for (std::size_t i = 0; i < 5; ++i)
+        crowd.go(up[i], {1 + float(i) * 2, 6, 19}), crowd.go(down[i], {1 + float(i) * 2, 0, 4});
+    float height = 0, stands = 0, target = 0;
+    unsigned waited = 0;
+    std::vector<std::byte> middle;
+    const auto step = [&](Map& m, Crowd& c, Platform on) {
+        // It comes to who waits, and goes when nobody has got on or off for two seconds.
+        for (const auto& one : c.crossings()) {
+            CHECK(length(one.from - one.to) < 2.1f);
+            stands = 0;
+        }
+        if (stands += tick; height == target && stands > 2)
+            target = 6 - target;
+        height = std::clamp(target, height - 2 * tick, height + 2 * tick);
+        if (height != target)
+            stands = 0;
+        m.drive(on, {{5, height, 11.6f}});
+        m.update(), c.update(tick);
+        waited = std::max({waited, c.waiting({below.number, m.id()}), c.waiting({above.number, m.id()})});
+        for (const auto& a : c.agents()) {
+            CHECK(a.doing != Doing::stopped);
+            if (a.on)
+                CHECK(std::abs(a.at.y - height) < .1f || a.doing == Doing::crossing);
+            else if (a.doing != Doing::crossing)
+                CHECK(std::abs(a.at.y) < .1f || std::abs(a.at.y - 6) < .1f);
+        }
+    };
+    int seconds = 0;
+    for (int i = 0; i < 240 * 30 && std::ranges::count(crowd.agents(), Doing::arrived, &Agent::doing) < 10; ++i, seconds = i / 30) {
+        step(map, crowd, lift);
+        if (middle.empty() && height > 2 && height < 4 && std::ranges::any_of(crowd.agents(), [](const Agent& a) { return bool(a.on); }))
+        {
+            const auto before = std::vector(crowd.agents().begin(), crowd.agents().end());
+            middle = crowd.save();
+            CHECK(crowd.restore(middle)); // On the way.
+            for (std::size_t k = 0; k < before.size(); ++k)
+                CHECK(crowd.agents()[k].at == before[k].at && crowd.agents()[k].on == before[k].on && crowd.agents()[k].doing == before[k].doing);
+        }
+    }
+    std::printf("  lift: %d s, %u waited at once\n", seconds, waited);
+    CHECK(!middle.empty() && waited > 1 && std::ranges::count(crowd.agents(), Doing::arrived, &Agent::doing) == 10 && map.problems().empty());
+    for (std::size_t i = 0; i < 5; ++i)
+        CHECK(crowd.state(up[i]).at.y > 5.9f && crowd.state(down[i]).at.y < .1f && !crowd.state(up[i]).on);
+}
+// By ship to the other shore: on board over a gangway, off on the other side, and what happens when it is gone.
+void ferry() {
+    Scene s;
+    s.floor(-10, 0, 10, 10), s.floor(-10, 60, 10, 70);
+    test::Level deck;
+    test::box(deck, {}, {-8, -.5f, -4}, {8, 0, 4});
+    Map map({.threads = 0});
+    s.load(map);
+    const Pose here{{0, 0, 14.5f}}, there{{0, 0, 55.5f}, turned(3.14159265f)}; // It turns on the way, so the same side is at the quay.
+    const auto ferry = map.platform(here);
+    map.add({.points = deck.points, .indices = deck.indices}, {}, 1, ferry);
+    map.link({.from = {0, 0, 9.5f}, .to = {0, 0, -3.5f}, .seconds = 1, .toOn = ferry});
+    map.link({.from = {0, 0, 60.5f}, .to = {0, 0, -3.5f}, .seconds = 1, .toOn = ferry});
+    map.finish();
+    Crowd crowd(map);
+    std::vector<Member> all;
+    for (int i = 0; i < 6; ++i)
+        all.push_back(crowd.add({.at = {-5 + float(i) * 2, 0, 3}}));
+    const auto guest = crowd.add({.at = {5, 0, 2}, .driven = true}), sailor = crowd.add({.at = {6, 0, 14}}), late = crowd.add({.at = {-8, 0, 2}});
+    CHECK(crowd.state(sailor).on == ferry && !crowd.state(late).on);
+    const auto run = [&](float time, const std::function<void(int)>& more = {}) {
+        for (int i = 0; float(i) * tick < time; ++i) {
+            if (more)
+                more(i);
+            map.update(), crowd.update(tick);
+        }
+    };
+    crowd.go(all, {0, 0, 65});
+    run(20);
+    for (const auto one : all) // They stand on board and wait for the other shore.
+        CHECK(crowd.state(one).on == ferry && crowd.state(one).doing == Doing::waiting);
+    // The body of the game steps on by itself, and its place is in the world.
+    crowd.moved(guest, {6, 0, 14.5f}, {0, 0, 1});
+    run(tick);
+    CHECK(crowd.state(guest).on == ferry);
+    const auto sail = [&](float time, const Pose& a, const Pose& b) {
+        run(time, [&](int i) {
+            const float t = std::min(1.f, float(i + 1) * tick / time);
+            map.drive(ferry, {a.at + (b.at - a.at) * t, glm::normalize(a.turn * (1 - t) + b.turn * t)});
+        });
+    };
+    const auto stood = crowd.state(sailor).at;
+    sail(10, here, there);
+    CHECK(length(crowd.state(sailor).at - (there.at + there.turn * (stood - here.at))) < .5f && crowd.state(sailor).on == ferry);
+    const auto keep = crowd.save();
+    const auto lands = [&](Crowd& c, Map& m) {
+        for (int i = 0; i < 25 * 30; ++i)
+            m.update(), c.update(tick);
+        for (const auto one : all) {
+            const auto a = c.state({one.number, c.id()});
+            CHECK(a.doing == Doing::arrived && !a.on && a.at.z > 60);
+        }
+    };
+    { // The same from a saved game, with a ship that the game makes again.
+        Map again({.threads = 0});
+        Crowd other(again);
+        CHECK(!other.restore(keep)); // Its ship is not there.
+        CHECK(again.restore(map.save()));
+        s.load(again);
+        again.add({.points = deck.points, .indices = deck.indices}, {}, 1, {ferry.number, again.id()});
+        again.finish();
+        CHECK(other.restore(keep) && crowd.restore(keep));
+        lands(other, again);
+        lands(crowd, map);
+        CHECK(other.save() == crowd.save());
+    }
+    // Whoever is on board or wants to be there when the ship is gone.
+    crowd.go(late, {0, 0, 0}, {.on = ferry}), crowd.go(all[0], {3, 0, 0}, {.on = ferry});
+    crowd.go(sailor, {-3, 0, 1}, {.on = ferry});
+    run(1);
+    const auto was = crowd.state(sailor).at;
+    map.remove(ferry);
+    run(1);
+    CHECK(!crowd.state(sailor).on && length(crowd.state(sailor).at - was) < .5f && crowd.state(sailor).doing == Doing::stopped);
+    CHECK(crowd.state(late).doing == Doing::stopped && crowd.state(late).why == Why::unreachable && crowd.state(late).at.y > -.1f);
+    crowd.place(sailor, {0, 0, 5}), crowd.go(late, {2, 0, 5});
+    run(8);
+    CHECK(crowd.state(late).doing == Doing::arrived && map.problems().empty() && crowd.restore(crowd.save()));
+}
+// The ship goes at every possible moment: while somebody waits for it, steps on, rides, steps off or asks for a way.
+void sinking() {
+    test::Level land, deck;
+    test::box(land, {}, {-6, -.5f, -10}, {6, 0, 0}), test::box(land, {}, {-6, -.5f, 6}, {6, 0, 16});
+    test::box(deck, {}, {-3, -.5f, -2.5f}, {3, 0, 2.5f});
+    for (int when = 0; when < 200; when += 3)
+        for (const bool between : {false, true}) {
+            Map map({.threads = 0});
+            Crowd crowd(map);
+            map.add({.points = land.points, .indices = land.indices});
+            const auto spare = map.platform({{50, 0, 0}}), raft = map.platform({{0, 0, 3}});
+            map.add({.points = deck.points, .indices = deck.indices}, {}, 1, raft);
+            map.link({.from = {0, 0, -.5f}, .to = {0, 0, -2}, .seconds = .5f, .toOn = raft}), map.link({.from = {0, 0, 2}, .to = {0, 0, 6.5f}, .seconds = .5f, .fromOn = raft});
+            map.finish();
+            std::vector<Member> all;
+            for (int i = 0; i < 4; ++i)
+                all.push_back(crowd.add({.at = {-3 + float(i) * 2, 0, -3}}));
+            const auto rider = crowd.add({.at = {1, 0, 3}}), friendly = crowd.add({.at = {0, 0, -6}});
+            crowd.follow(friendly, rider);
+            for (int i = 0; i < when + 400; ++i) {
+                if (i % 25 == 0 && i <= when)
+                    for (const auto one : all)
+                        crowd.go(one, {2 - float(i % 3), 0, 12});
+                if (i == when && !between)
+                    map.remove(raft);
+                map.update();
+                if (i == when && between)
+                    map.remove(raft);
+                crowd.update(tick);
+                for (const auto& a : crowd.agents()) {
+                    CHECK(flat(a.at) < 20 && std::abs(a.at.y) < .2f);
+                    CHECK(i < when || !a.on);
+                    CHECK(i < when + 20 || a.doing != Doing::crossing);
+                }
+            }
+            for (const auto one : all) { // Who is not over yet stops at the water. Who was on the raft may have no ground.
+                const auto a = crowd.state(one);
+                CHECK(a.doing == Doing::stopped || (a.doing == Doing::arrived && a.at.z > 5.5f));
+            }
+            CHECK(crowd.restore(crowd.save()) && map.problems().empty());
+            map.remove(spare);
+        }
+}
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}, {"ship", ship}, {"lift", lift}, {"ferry", ferry}, {"sinking", sinking}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

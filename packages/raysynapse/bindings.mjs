@@ -365,10 +365,10 @@ const ground = {
     { name: 'Settings', cpp: 'engine::navigation::Settings', file: navigation, skip: { threads: 'a browser has none, and update() builds the ground' } },
     { name: 'Who', cpp: 'engine::navigation::Who', file: navigation, skip: { price: 'a list of any length in src/navigation.ts' } },
     { name: 'Reach', cpp: 'engine::navigation::Reach', file: navigation },
-    { name: 'LinkSettings', cpp: 'engine::navigation::LinkSettings', file: navigation },
+    { name: 'LinkSettings', cpp: 'engine::navigation::LinkSettings', file: navigation, skip: { fromOn: 'LinkOptions in src/navigation.ts has it', toOn: 'LinkOptions in src/navigation.ts has it' } },
     { name: 'Stats', cpp: 'engine::navigation::Stats', file: navigation, state: true },
-    { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it' } },
-    { name: 'Go', cpp: 'engine::navigation::Go', file: crowd },
+    { name: 'AgentSettings', cpp: 'engine::navigation::AgentSettings', file: crowd, skip: { who: 'AgentOptions in src/navigation.ts has it', on: 'AgentOptions in src/navigation.ts has it' } },
+    { name: 'Go', cpp: 'engine::navigation::Go', file: crowd, skip: { on: 'GoOptions in src/navigation.ts has it' } },
     { name: 'CrowdSettings', cpp: 'engine::navigation::CrowdSettings', file: crowd },
   ],
   otherStructs: {
@@ -382,8 +382,9 @@ const ground = {
     {
       cpp: 'engine::navigation::Map', file: navigation,
       methods: {
-        Map: { to: 'createMap', overloads: 2 }, add: 'NavigationMap.add', remove: { to: 'NavigationMap.remove', overloads: 5 }, update: 'NavigationMap.update', finish: 'NavigationMap.finish', bake: 'NavigationMap.bake', load: 'NavigationMap.load',
+        Map: { to: 'createMap', overloads: 2 }, add: 'NavigationMap.add', remove: { to: 'NavigationMap.remove', overloads: 6 }, update: 'NavigationMap.update', finish: 'NavigationMap.finish', bake: 'NavigationMap.bake', load: 'NavigationMap.load',
         stream: 'NavigationMap.stream', unload: 'NavigationMap.unload', loaded: 'NavigationMap.loaded', bakeOverview: 'NavigationMap.bakeOverview', loadOverview: 'NavigationMap.loadOverview',
+        platform: 'NavigationMap.platform', drive: 'NavigationMap.drive', pose: 'NavigationMap.pose', now: 'NavigationMap.now',
         block: 'NavigationMap.block', mark: 'NavigationMap.mark', door: 'NavigationMap.door', open: { to: 'NavigationMap.open', overloads: 2 }, isOpen: 'NavigationMap.isOpen', link: 'NavigationMap.link',
         save: 'NavigationMap.save', restore: 'NavigationMap.restore', nearest: 'NavigationMap.nearest', path: 'NavigationMap.path', find: 'NavigationMap.find', take: 'NavigationMap.find', forget: skipped('an answer that nobody waits for costs one search'),
         fresh: 'NavigationMap.fresh', reaches: 'NavigationMap.reaches', line: 'NavigationMap.line', wall: 'NavigationMap.wall', slide: 'NavigationMap.slide', random: { to: 'NavigationMap.random and NavigationMap.randomNear', overloads: 2 },
@@ -394,7 +395,7 @@ const ground = {
       cpp: 'engine::navigation::Crowd', file: crowd,
       methods: {
         Crowd: { to: 'NavigationMap.crowd', overloads: 2 }, add: 'Crowd.add', remove: 'Agent.remove', change: 'Agent.change', go: { to: 'Agent.go and Crowd.go', overloads: 2 }, follow: 'Agent.follow', stop: 'Agent.stop', place: 'Agent.place',
-        update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', finish: 'Agent.finish', abort: 'Agent.abort',
+        update: 'Crowd.update', moved: 'Agent.moved', look: 'Crowd.look', agents: 'Crowd.agents', state: 'the fields of Agent', crossings: 'Crowd.crossings', waiting: 'Crowd.waiting', finish: 'Agent.finish', abort: 'Agent.abort',
         draw: noLines, save: 'Crowd.save', restore: 'Crowd.restore', id: skipped('Crowd.agent takes the number alone'),
       },
     },

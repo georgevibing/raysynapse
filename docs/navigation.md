@@ -52,11 +52,28 @@ Without a way, `path.is` is `ends` and the corners lead to the nearest place tha
 | Something in the way | `map.block(box({1, 1, 1}), pose)`, and `map.remove` to take it away |
 | A door | `map.door(box({1, 2, .3f}), pose)`, then `map.open(door, true)`. With `keys` it opens for whoever has one |
 | Mud, a road, a lawn | `map.mark(box(size), pose, 1)` gives that ground the kind 1, and `who.price[1] = 3` makes three metres of one |
-| A jump, a ladder, a lift | `map.link({.from = a, .to = b, .seconds = 2})`. `room` says how many are on it at once |
+| A jump, a ladder | `map.link({.from = a, .to = b, .seconds = 2})`. `room` says how many are on it at once |
 | A new piece of level | `map.add` and `map.remove`, at any time |
 | Crates that fall | `Bodies` in `bodies.hpp` blocks the ground under [bodies](physics.md) that lie still |
 
 People look for a new way when theirs is shut, and also when a better one opens. A queue in front of a ladder counts, so some take the stairs.
+
+### Walk on a ship, a train or a lift
+
+A platform is ground with a space of its own. Whatever is `on` it is given in that space and moves with it.
+
+```cpp
+const auto ship = map.platform({.at = {0, 0, 40}});
+map.add(deck, {}, 1, ship);
+map.link({.from = quay, .to = {0, 0, -3.5f}, .toOn = ship}); // The gangway.
+map.finish();
+
+map.drive(ship, {.at = place, .turn = heading});             // While it moves, before update().
+```
+
+People walk on deck as if it lay still, also when it turns and rolls. Questions and goals are in the world and find the deck where it is now, and `spot.on` and `agent.on` name the platform. A goal on deck moves along.
+
+Ways lead over a link wherever the ship is. People cross only while both ends are within `gap`, which is 2 metres, and wait until then. So two links make a lift: people wait, ride and step off. Its `.wait` is how long that usually takes, so that they compare it with the stairs. `crowd.waiting(link)` tells the lift where to go. [A lift that comes when somebody waits](recipes/lift-between-floors.md). Shut the link with `map.open(link, false)` when the ship does not come back. After `map.remove(ship)` its passengers are in the world, where they were last.
 
 ### Read a level from Blender
 
@@ -117,13 +134,14 @@ A way over ground that is not there says `notLoaded`. It leads to the last place
 
 ## Cost
 
-A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. To stream a town past a player with 200 people takes 0.1 ms a frame and 0.8 ms at most. An overview has about 1.6 MB for a square kilometre, and a third of that when the server compresses it. [Measurements](progress.md#find-the-way).
+A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. To stream a town past a player with 200 people takes 0.1 ms a frame and 0.8 ms at most. An overview has about 1.6 MB for a square kilometre, and a third of that when the server compresses it. To drive a platform costs nothing, however large it is. [Measurements](progress.md#find-the-way).
 
 ## Limits
 
 - **One size for each map.** Everybody in it fits where a body of `Settings::body` fits. Make a second map for a cart or a giant.
 - **People walk.** Nobody flies or dives freely. Links are placed by you.
-- **Ground that moves**, such as a ship, needs a map of its own.
+- **Two platforms are two places.** Whoever is on one does not make way for somebody beside it. Put a link between two carriages.
+- **An overview leaves platforms out.** Load all of a ship, with `map.load(bytes, ship)`.
 - **A closed house is hollow.** The floor inside is ground that nobody reaches. Put a `block` in it, add it with `walkable` set to false, or ask with `reaches`.
 - **With several prices** the way is about 0.2% longer than the best one on average. On ground of one price it is the shortest.
 - **In a dense crowd** people squeeze past each other and may overlap by a few centimetres.
@@ -139,6 +157,7 @@ Wrong settings throw where you give them. Nothing throws while you play. `map.pr
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
 - **Somebody stands and does not arrive**: others may block a narrow place. `held` has the seconds. Send them elsewhere after a few.
 - **Nobody uses a link**: an end is further than `reach` from the ground. It is drawn in red.
+- **Somebody waits in front of a ship or a lift**: the ends of the link are further apart than `gap`. It is drawn in grey until they are near.
 - **The ground is upside down**: the corners of a triangle must turn to the left, seen from above.
 - **A tile could not be built**: the message has its place. What was there before stays.
 

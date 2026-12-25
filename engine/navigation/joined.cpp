@@ -6,10 +6,10 @@ namespace engine::navigation::detail {
 void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& again, std::vector<std::uint32_t>& tied) {
     if (links.empty() && ends.empty() && joints.empty())
         return;
-    const auto changed = [&](glm::vec3 at, float side) {
+    const auto changed = [&](glm::vec3 at, float side, std::uint32_t in) {
         for (int z = tileAt(double(at.z) - double(side)); z <= tileAt(double(at.z) + double(side)); ++z)
             for (int x = tileAt(double(at.x) - double(side)); x <= tileAt(double(at.x) + double(side)); ++x)
-                if (std::ranges::binary_search(placed, Key(z, x)))
+                if (std::ranges::binary_search(placed, Key(z, x + int(in) * spaceApart)))
                     return true;
         return false;
     };
@@ -26,7 +26,8 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
     bool any = newLinks;
     for (auto& [number_, link] : links) {
         // Its ground can be on another tile than its end, but no further away than its reach.
-        if (!std::exchange(link.fresh, false) && !changed(link.set.from, link.set.reach) && !changed(link.set.to, link.set.reach))
+        const auto fromIn = indexOf(link.set.fromOn.number), toIn = indexOf(link.set.toOn.number);
+        if (!std::exchange(link.fresh, false) && !changed(link.set.from, link.set.reach, fromIn) && !changed(link.set.to, link.set.reach, toIn))
             continue;
         any = true;
         const auto touch = [&] {
@@ -38,12 +39,12 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
         std::erase_if(ends, [&](const End& end) { return end.link == number_; });
         const Who anybody;
         const Reach reach{.side = link.set.reach, .up = settings.body.step + link.set.reach, .down = settings.body.step + link.set.reach};
-        const auto a = nearest(link.set.from, reach, anybody), b = nearest(link.set.to, reach, anybody);
-        link.from = a.polygon, link.to = b.polygon, link.start = a.at, link.end = b.at;
+        const auto a = nearest(link.set.from, reach, anybody, fromIn), b = nearest(link.set.to, reach, anybody, toIn);
+        link.from = a.polygon, link.to = b.polygon, link.start = a.at, link.end = b.at, link.startIn = fromIn, link.endIn = toIn;
         if (a.polygon == nobody || b.polygon == nobody) {
             link.from = link.to = nobody;
             const auto p = a.polygon == nobody ? link.set.from : link.set.to;
-            if (missing(link.set.from, link.set.reach) || missing(link.set.to, link.set.reach))
+            if ((!fromIn && missing(link.set.from, link.set.reach)) || (!toIn && missing(link.set.to, link.set.reach)))
                 continue; // It comes back with its ground.
             problem("Link " + std::to_string(number_) + (a.polygon == nobody ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
             continue;

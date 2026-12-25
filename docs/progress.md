@@ -161,6 +161,17 @@ The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile 
 
 In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
 
+**Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| On land, median and 99% of a frame | 0.21, 0.31 ms | 0.23, 0.38 ms |
+| On the ship | 0.15, 0.23 ms | 0.21, 0.35 ms |
+| To drive the ship | 6 ns | 15 ns |
+| `nearest` in a map with 0, 10 and 100 platforms | 0.15, 0.36, 1.8 µs | 0.26, 1.0, 6.9 µs |
+
+A crowd of 20 on a ship that sails, turns and rolls has the same places on deck in all of 1,200 steps as on one at rest, to the last bit. Ten people change floors with one lift, and the lift of the recipe takes 18 people between three floors in 83 s. In Toy Town a raft carries people over the river, and the player rides along.
+
 **A world in parts.** Parts of 64 m around a player who crosses the town of 500 m in 40 s, with 200 people on errands. 1,500 of 6,241 tiles are there at once.
 
 | | Native | WebAssembly |

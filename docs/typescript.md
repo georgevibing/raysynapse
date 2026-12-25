@@ -179,7 +179,7 @@ renderer.start((seconds) => {
 });
 ```
 
-The names are those of C++: [doors, links, prices, groups and what can go wrong](navigation.md). `map.find` answers with a promise, and `map.randomNear` gives a place that somebody can reach. Its `bake` and `load` also work in a worker, so a large level never holds up the page.
+The names are those of C++: [doors, links, prices, groups and what can go wrong](navigation.md). `map.find` answers with a promise, and `map.randomNear` gives a place that somebody can reach. `map.platform()` makes ground that moves, and `{ on: ship }` puts something on it. `bake` and `load` also work in a worker, so a large level never holds up the page.
 
 ### Help players without WebGPU
 

@@ -1002,8 +1002,13 @@ export function renderDigest(rootDir) {
 
     if (freeItems.length) {
       lines.push('## Free Functions, Enums and Constants');
+      // Handles that differ only in their tag share a line, where the first of them stands.
+      const handle = /^using (\S+) = Handle<struct \w+Tag>$/;
+      const handles = freeItems.map((item) => (item.comment || item.winOnly ? null : handle.exec(qualifyFreeSignature(item))?.[1])).filter(Boolean);
       for (const item of freeItems) {
-        lines.push(formatLine(qualifyFreeSignature(item), item.comment, item.winOnly));
+        const signature = qualifyFreeSignature(item), name = item.comment || item.winOnly ? null : handle.exec(signature)?.[1];
+        if (!name || handles.length < 2) lines.push(formatLine(signature, item.comment, item.winOnly));
+        else if (name === handles[0]) lines.push(formatLine(`using ${handles.join(', ')} = Handle<…>`, 'Each is a type of its own.', false));
       }
       lines.push('');
     }

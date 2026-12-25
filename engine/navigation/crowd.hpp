@@ -19,6 +19,7 @@ using Member = Handle<struct MemberTag>;
 
 struct AgentSettings {
     glm::vec3 at{0};
+    Platform on{};           // `at` is in its space. Without it, `at` is in the world, and the agent is on whatever is there.
     float radius = 0;        // 0 is that of the map. It cannot be more: make a second map for larger bodies.
     float speed = 3.5f;      // Metres in a second.
     float acceleration = 8;  // Metres in a second, for each second. Also how it stops.
@@ -57,10 +58,12 @@ struct Agent {
     Why why = Why::nothing;
     float left = 0; // Metres to the goal.
     float held = 0; // Seconds without getting on, for example in a queue.
+    Platform on{};  // It moves with this one. `velocity` is as seen from there.
 };
 struct Go {
     float stop = .1f; // How near is there, in metres.
     float pace = 1;   // Of the speed: .4 to stroll.
+    Platform on{};    // The goal is in its space, and moves with it. So does a goal in the world that is on a platform.
 };
 // Somebody has begun to cross a link in this update.
 struct Crossing {
@@ -106,6 +109,7 @@ class Crowd {
     [[nodiscard]] std::span<const Agent> agents() const; // In the order of add().
     [[nodiscard]] Agent state(Member member) const;
     [[nodiscard]] std::span<const Crossing> crossings() const;
+    [[nodiscard]] unsigned waiting(Link link) const; // How many stand in front of it, on both sides. Then a lift can come.
     void finish(Member member);              // It is at the other end of its link.
     void abort(Member member, glm::vec3 at); // It fell off, or turned back.
 

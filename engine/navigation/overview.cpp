@@ -162,9 +162,10 @@ bool World::missing(glm::vec3 point, float around) const {
 }
 
 bool World::beyond(Search& one) const {
-    const auto& [number_, from, to, who, reach] = one.request;
-    if (!overview && unloaded.empty())
-        return false;
+    const auto& [number_, from_, to_, who, reach] = one.request;
+    const auto to = to_.at;
+    if ((!overview && unloaded.empty()) || space(one.from.polygon) || (one.to.polygon != nobody && space(one.to.polygon)) || (to_.space && to_.space != nobody))
+        return false; // Platforms are there or not, and not in parts.
     std::vector<bool> can;
     (void)way(one.from.polygon, one.from.polygon, who, &can);
     glm::vec3 last = one.from.at, next = to;
@@ -181,7 +182,7 @@ bool World::beyond(Search& one) const {
                 for (const auto& leg : legs) {
                     const auto& g = overview->gates[leg.gate];
                     next = g.at[leg.side], rest = leg.rest;
-                    const auto place = nearest(next, {.side = .5f, .up = 1, .down = 1}, who);
+                    const auto place = nearest(next, {.side = .5f, .up = 1, .down = 1}, who, 0);
                     if (place.polygon == nobody || !can[poly(place.polygon).piece])
                         break;
                     gate = place, last = place.at, room = g.rooms[1 - leg.side], next = to, rest = 0;
@@ -200,7 +201,7 @@ bool World::beyond(Search& one) const {
     edge.cost = never;
     for (std::uint32_t index = 0; index < slots.size(); ++index) {
         const auto& slot = slots[index];
-        for (int side = 0; slot.tile && slot.alone >> side; ++side) {
+        for (int side = 0; slot.tile && !slot.space && slot.alone >> side; ++side) {
             const Key other(slot.z + (side == 3 ? -1 : side == 1), slot.x + (side == 0 ? -1 : side == 2));
             if (!(slot.alone >> side & 1) || slot.borders[std::size_t(side)].empty() || !missing(other))
                 continue;
@@ -240,7 +241,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     };
     std::vector<std::pair<Key, std::uint32_t>> tiles; // In an order that is the same everywhere.
     for (std::uint32_t slot = 0; slot < w.slots.size(); ++slot)
-        if (w.slots[slot].tile)
+        if (w.slots[slot].tile && !w.slots[slot].space)
             tiles.push_back({{w.slots[slot].z, w.slots[slot].x}, slot});
     detail::sort(tiles);
     for (const auto& [key, slot] : tiles)
@@ -339,7 +340,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         const int count = std::max(1, int(std::ceil(size / longest)));
         for (int k = 0; k < count; ++k) {
             const auto wanted = whole.from + (whole.to - whole.from) * ((float(k) + .5f) / float(count));
-            const auto found = w.nearest(wanted, {.side = .5f, .up = 2, .down = 2}, who);
+            const auto found = w.nearest(wanted, {.side = .5f, .up = 2, .down = 2}, who, 0);
             if (found.polygon != nobody)
                 gate(whole.a, whole.b, found.at, found.at, 0, true);
         }
@@ -347,7 +348,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
     for (const auto& [number, link] : w.links)
         if (link.from != nobody && who.links >> link.set.kind & 1)
             if (const auto a = room(w.poly(link.from).piece), b = room(w.poly(link.to).piece); a != nobody && b != nobody && a != b)
-                gate(a, b, link.start, link.end, link.set.seconds * who.speed, link.set.both);
+                gate(a, b, link.start, link.end, (link.set.wait + link.set.seconds) * who.speed, link.set.both);
     for (std::uint32_t number = 0; number < o.rooms.size(); ++number) {
         auto& one = o.rooms[number];
         const auto size = one.gates.size();
@@ -355,7 +356,7 @@ std::vector<std::byte> Map::bakeOverview(float side, const Who& who) const {
         const auto at = [&](std::size_t i) { return o.gates[one.gates[i]].at[o.gates[one.gates[i]].rooms[0] == number ? 0 : 1]; };
         for (std::size_t i = 0; i < size; ++i)
             for (std::size_t k = i + 1; k < size; ++k)
-                if (const auto path = w.path(at(i), at(k), who, {.side = .5f, .up = 1, .down = 1}); path.is == Is::complete)
+                if (const auto path = w.path({at(i), 0}, {at(k), 0}, who, {.side = .5f, .up = 1, .down = 1}); path.is == Is::complete)
                     one.costs[i * size + k] = one.costs[k * size + i] = path.seconds * who.speed;
     }
     Notes n;

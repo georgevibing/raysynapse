@@ -33,6 +33,10 @@ constexpr float half = 24, bank = 3;                         // Half a side of t
 constexpr vec3 bridgeAt{-7, 0, 0}, bridgeSize{3.4f, .16f, 7.2f}; // It turns up around its far end.
 constexpr float bridgeRise = .45f;                           // In the middle.
 constexpr float stonesAt = 8, hops = 4;                      // Three stones, so four hops.
+constexpr vec3 raftSize{3.2f, .2f, 2.6f};
+constexpr float raftAt = 16, raftEnd = 1.65f;                // How far its middle is from the middle of the river at a bank.
+constexpr float raftSpeed = 1.1f, raftStays = 2.5f;          // Metres in a second, and seconds.
+constexpr int raftHolds = 7;                                 // People.
 constexpr vec3 fountain{-7, 0, -12};
 constexpr vec3 terraceLow{8, 0, -21}, terraceHigh{21, 1.6f, -11};
 constexpr float rise = .2f, tread = .36f;
@@ -203,6 +207,9 @@ inline render::Scene ground() {
 inline render::Scene things() {
     Kit kit;
     kit.put({-half, -1.7f, -bank}, {half, -1.4f, bank}, Look::slate);
+    for (const float side : {-1.f, 1.f}) // The posts and the rope of the raft.
+        kit.round({raftAt + raftSize.x / 2 + .35f, 0, side * (bank + .3f)}, .09f, .07f, 1.05f, Look::plank);
+    kit.add(render::cylinder(.025f, .025f, 2 * bank + .6f, 10), Look::cream, glm::rotate(glm::translate(mat4(1), vec3(raftAt + raftSize.x / 2 + .35f, .92f, 0)), glm::half_pi<float>(), vec3(1, 0, 0)));
     for (const float z : {-1.5f, 0.f, 1.5f})
         kit.round({stonesAt, -1.4f, z}, .62f, .5f, 1.4f, Look::stone);
     for (const auto& h : houses) {
@@ -286,6 +293,19 @@ inline render::Scene bridge() {
                 kit.round({x * (bridgeSize.x / 2 - .08f), y, bridgeSize.z * part}, .06f, .06f, .8f, Look::red);
     }
     return kit.finish();
+}
+inline render::Scene raft() { // People stand on y = 0.
+    Kit kit;
+    const vec3 e = raftSize / 2.f;
+    for (int i = 0; i < 8; ++i)
+        kit.put({-e.x + .4f * float(i) + .01f, -raftSize.y, -e.z}, {-e.x + .4f * float(i + 1) - .01f, 0, e.z}, i % 2 ? Look::wood : Look::plank, .03f);
+    for (const float z : {-.7f, .7f}) // Two barrels keep it up.
+        kit.add(render::cylinder(.24f, .24f, raftSize.x - .3f, 24), Look::red, glm::rotate(glm::translate(mat4(1), vec3(0, -raftSize.y - .2f, z * e.z)), glm::half_pi<float>(), vec3(0, 0, 1)));
+    return kit.finish();
+}
+inline render::Scene raftHand() { // It holds the rope.
+    Kit kit;
+    return kit.round({}, .04f, .04f, .95f, Look::dark).put({-.05f, .88f, -.12f}, {.4f, .96f, .12f}, Look::dark, .03f).finish();
 }
 inline render::Scene gate() { // Its origin is the hinge.
     Kit kit;

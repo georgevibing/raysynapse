@@ -122,6 +122,16 @@ export interface LinkSettings {
    * @defaultValue 0.5
    */
   reach: number;
+  /**
+   * Metres.
+   * @defaultValue 2
+   */
+  gap: number;
+  /**
+   * Seconds that one usually stands there first, for a lift or a ship. Only the search counts them.
+   * @defaultValue 0
+   */
+  wait: number;
 }
 
 export interface Stats {
@@ -300,6 +310,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['both', 'bool'],
     ['room', 'u32'],
     ['reach', 'f32'],
+    ['gap', 'f32'],
+    ['wait', 'f32'],
   ]],
   ['Stats', [
     ['tiles', 'u32'],

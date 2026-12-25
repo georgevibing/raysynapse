@@ -1057,11 +1057,150 @@ void parts() {
     map.finish();
     CHECK(map.problems().size() == before + 1);
 }
+// Ground that moves: the same ground, somewhere else.
+void platforms() {
+    constexpr float quarter = 1.57079633f;
+    const auto turned = [](float yaw) { return glm::quat(test::cosine(yaw / 2), 0, test::sine(yaw / 2), 0); };
+    const auto same = [](glm::vec3 a, glm::vec3 b) { return length(a - b) < 1e-3f; };
+    const auto about = [](glm::vec3 a, glm::vec3 b) { return length(a - b) < .1f; };
+    test::Level deck, quay; // A deck of 24 by 10 metres with a cabin in its middle, and land beside it.
+    floor(deck, -12, -5, 12, 5), test::box(deck, {}, {-4, 0, -2}, {4, 3, 2});
+    floor(quay, -30, 6, 30, 20);
+    Map still, map;
+    still.add(view(deck)), still.finish();
+    const Pose far{{100, 3, -40}, turned(2)};
+    const auto ship = map.platform(far);
+    map.add(view(quay)), map.add(view(deck), {}, 1, ship);
+    map.finish();
+    CHECK(map.pose(ship).at == far.at && map.problems().empty() && map.stats().islands == 4); // The cabin has a roof and a floor.
+    CHECK(!map.nearest({-10, 0, 0}, {.side = .5f}));
+    const auto on = [&](glm::vec3 p) { return map.pose(ship).at + map.pose(ship).turn * p; };
+    // Questions are in the world. Ways on it are those of the deck at rest, to the last bit.
+    const glm::vec3 from(-10, 0, .5f), to(10, 0, -.3f);
+    const auto rest = still.path(from, to);
+    for (const Pose& pose : {far, Pose{{-7, 0, 300}, turned(-1)}, Pose{{4, 9, 2}, glm::normalize(turned(.5f) * glm::quat(1, .1f, 0, -.05f))}}) {
+        map.drive(ship, pose);
+        const auto spot = map.nearest(on(from));
+        CHECK(spot && spot->on == ship && same(spot->at, on(still.nearest(from)->at)));
+        const auto path = map.path(on(from), on(to));
+        CHECK(path && path.corners.size() == rest.corners.size() && path.corners.size() > 2 && std::abs(path.length - rest.length) < 1e-3f);
+        for (std::size_t i = 0; i < path.corners.size(); ++i) {
+            const auto& c = path.corners[i];
+            CHECK(c.on == ship && same(c.local, rest.corners[i].at) && same(c.at, on(c.local)) && same(map.now(c), c.at));
+        }
+        const auto hit = map.line(*spot, on(to));
+        CHECK(hit.wall && same(hit.at, on(still.line(*still.nearest(from), to).at)) && same(hit.normal, map.pose(ship).turn * glm::vec3(-1, 0, 0)));
+        CHECK(same(map.slide(*spot, on({-10, 0, 9})).at, on(still.slide(*still.nearest(from), {-10, 0, 9}).at)) && map.slide(*spot, on(to)).on == ship);
+        const auto wall = map.wall(*spot, 9);
+        CHECK(wall.wall && std::abs(wall.distance - still.wall(*still.nearest(from), 9).distance) < 1e-3f);
+        CHECK(map.reaches(on(from), on(to)) && !map.reaches(on(from), {0, 0, 12}));
+        Dice dice{7};
+        for (int i = 0; i < 50; ++i) {
+            const auto any = map.random(std::ref(dice), on(from), 8);
+            CHECK(any && any->on == ship && length(any->at - on(from)) < 8.1f);
+        }
+    }
+    // A corner that was given out before it moved.
+    const auto path = map.path(on(from), on(to));
+    const auto before = path.corners[1].at;
+    map.drive(ship, {{0, 0, 0}, {1, 0, 0, 0}});
+    CHECK(!same(before, map.now(path.corners[1])) && same(map.now(path.corners[1]), path.corners[1].local) && map.fresh(path));
+
+    // A gangway. Ways lead over it wherever the ship is, and end where they should.
+    const auto gangway = map.link({.from = {0, 0, 7}, .to = {0, 0, 4}, .seconds = 2, .toOn = ship, .gap = 4});
+    map.finish();
+    for (const Pose& pose : {Pose{}, far}) {
+        map.drive(ship, pose);
+        const auto aboard = map.path({-20, 0, 15}, on({10, 0, 0}));
+        CHECK(aboard && map.reaches({-20, 0, 15}, on({10, 0, 0})));
+        const auto at = std::ranges::find(aboard.corners, gangway, &Corner::link);
+        CHECK(at != aboard.corners.end() && !at->on && about(at->at, {0, 0, 7}) && (at + 1)->on == ship && about((at + 1)->local, {0, 0, 4}) && same((at + 1)->at, on((at + 1)->local)));
+        const auto ashore = map.path(on({10, 0, 0}), {-20, 0, 15});
+        CHECK(ashore && std::abs(ashore.length - aboard.length) < 1e-3f && ashore.corners.front().on == ship && !ashore.corners.back().on);
+    }
+    map.open(gangway, false), map.update();
+    CHECK(map.path({-20, 0, 15}, on({10, 0, 0})).is == Is::ends);
+    map.open(gangway, true), map.update();
+
+    // Seconds in front of it count for the choice of a way.
+    map.drive(ship, {});
+    const auto quick = map.path({-20, 0, 8}, {20, 0, 8});
+    const auto shuttle = map.link({.from = {-15, 0, 8}, .to = {15, 0, 8}, .seconds = 1, .wait = 3});
+    map.finish();
+    CHECK(quick && map.path({-20, 0, 8}, {20, 0, 8}).seconds < quick.seconds - 4);
+    map.remove(shuttle);
+    const auto rare = map.link({.from = {-15, 0, 8}, .to = {15, 0, 8}, .seconds = 1, .wait = 30});
+    map.finish();
+    CHECK(map.path({-20, 0, 8}, {20, 0, 8}).seconds == quick.seconds);
+    map.remove(rare);
+
+    // Obstacles, zones and doors go with it.
+    map.drive(ship, {{0, 0, -50}, turned(quarter)});
+    (void)map.block(box({1, 1, 1}), {.at = {-10, .5f, .5f}}, true, ship);
+    (void)map.mark(box({2, 2, 2}), {.at = {10, 0, 0}}, 3, ship);
+    const auto hatch = map.door(box({1, 2, 3.2f}), {.at = {0, 1, 3.5f}}, 0, ship), bulkhead = map.door(box({1, 2, 3.2f}), {.at = {0, 1, -3.5f}}, 0, ship);
+    map.finish();
+    CHECK(!map.nearest(on({-10, 0, .5f}), {.side = .3f}) && map.nearest(on({10, 0, 0}))->kind == 3 && map.path(on({-11, 0, -4}), on(to)).is == Is::ends);
+    map.open(hatch, true), map.open(bulkhead, true), map.update();
+    CHECK(map.path(on({-11, 0, -4}), on(to)));
+
+    // Saved with its place. The ground of a platform comes from the game, before or after.
+    const auto saved = map.save();
+    for (const bool first : {true, false}) {
+        Map other;
+        const auto build = [&] {
+            const auto again = first ? other.platform() : Platform{ship.number, other.id()};
+            other.add(view(quay)), other.add(view(deck), {}, 1, again);
+        };
+        if (first)
+            build();
+        CHECK(other.restore(saved));
+        if (!first)
+            build();
+        other.finish();
+        CHECK(other.problems().empty() && groundHash(other) == groundHash(map) && (!first || other.save() == saved)); // Its ground has later numbers otherwise.
+        CHECK(other.pose({ship.number, other.id()}).at == glm::vec3(0, 0, -50) && other.path({-20, 0, 15}, on({10, 0, 0})));
+    }
+    for (std::size_t i = 0; i < saved.size(); i += 3) {
+        auto damaged = saved;
+        damaged[i] ^= std::byte(4);
+        CHECK(!map.restore(damaged));
+    }
+
+    // Two of one kind from one file, and what they leave behind.
+    const auto baked = map.bake({}, ship);
+    CHECK(map.bake({}).size() != baked.size());
+    Map fleet;
+    const auto one = fleet.platform({{0, 0, 0}}), two = fleet.platform({{0, 0, 60}, turned(1)});
+    CHECK(fleet.load(baked, one) && fleet.load(baked, two));
+    fleet.finish();
+    const auto full = fleet.stats();
+    CHECK(fleet.nearest({-10, 0, 3})->on == one && fleet.nearest({0, 0, 60 + 4})->on == two && full.islands == 6);
+    fleet.link({.from = {11, 0, 4}, .to = {-11, 0, 4}, .fromOn = one, .toOn = two});
+    fleet.finish();
+    CHECK(fleet.path({-10, 0, 3}, fleet.pose(two).at + fleet.pose(two).turn * glm::vec3(10, 0, 3)));
+    fleet.remove(two), fleet.finish();
+    CHECK(!fleet.nearest({0, 0, 60 + 4}) && fleet.stats().polygons * 2 == full.polygons && fleet.problems().empty());
+    fleet.drive(two, {});
+    CHECK(fleet.problems().size() == 1 && fleet.problems()[0].contains("platform"));
+    const auto three = fleet.platform({{0, 0, 60}});
+    CHECK(three.number == 3 && !fleet.nearest({0, 0, 60 + 4}) && fleet.load(baked, three) && fleet.nearest({0, 0, 60 + 4})->on == three && !fleet.load(baked, two));
+    for (int i = 0; i < 30; ++i) { // Nothing is left over.
+        const auto next = fleet.platform({{0, 0, 200}});
+        CHECK(fleet.load(baked, next));
+        fleet.update(), fleet.remove(next), fleet.update();
+    }
+    const auto& w = Access::of(fleet);
+    CHECK(w.spaces.size() == 4 && fleet.stats().polygons == full.polygons && w.sources.size() == Access::of(fleet).places.size());
+
+    CHECK(refusal([&] { (void)map.platform({{0, 0, 0}, {2, 0, 0, 0}}); }).contains("length 1") && refusal([&] { map.drive(ship, {{never, 0, 0}}); }).contains("place"));
+    CHECK(refusal([&] { (void)map.link({.from = {0, 0, 7}, .to = {0, 0, 4}, .toOn = ship, .gap = -1}); }).contains("gap"));
+}
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

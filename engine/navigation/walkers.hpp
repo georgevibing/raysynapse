@@ -27,13 +27,17 @@ struct Near {
 struct Walker {
     AgentSettings set;
     std::uint32_t number = 0;
+    // Everything here is in the space that it is in, but for what is a Place.
+    std::uint32_t space = 0, on = 0; // Its index, and the number of the platform.
     glm::vec3 at{0};
     std::uint32_t polygon = nobody;
     glm::vec2 velocity{0}, wanted{0}, desired{0}, facing{0, 1}, push{0}, before{0};
     Doing doing = Doing::standing;
     Why why = Why::nothing;
-    glm::vec3 goal{0}, post{0}; // Where it goes, and where it stands when it does not.
-    glm::vec3 aim{0}, asks{0};  // What its path and its ticket are for.
+    Place goal;        // Where it goes, and
+    std::uint32_t goalOn = 0; // the number of the platform there, and
+    glm::vec3 post{0}; // where it stands when it does not.
+    Place aim, asks;   // What its path and its ticket are for.
     Go how;
     Path path;
     std::size_t next = 0;     // The corner that it walks to.
@@ -99,6 +103,7 @@ struct Walkers {
     }
     World& world() const { return Access::of(*map); }
     Walker* find(Member member) {
+        keepUp();
         const auto at = where.find(member.number);
         return member.map != id || at == where.end() ? nullptr : &all[at->second];
     }
@@ -117,7 +122,40 @@ struct Walkers {
     }
 
     // ---- Paths ----
-    glm::vec3 target(const Walker& w) const { return w.returning ? w.post : w.goal; }
+    Place placeOf(const Walker& w) const { return {w.at, w.space}; }
+    Place target(const Walker& w) const { return w.returning ? Place{w.post, w.space} : w.goal; }
+    // A path of the map has its corners in their own spaces.
+    Place cornerOf(const Path& path, std::size_t i) const {
+        const auto space = world().indexOf(path.corners[i].on.number);
+        return {path.corners[i].local, space == nobody ? 0 : space};
+    }
+    bool sunk(const Path& path, std::size_t from = 0) const { // It leads over a platform that is gone.
+        return std::ranges::any_of(std::span(path.corners).subspan(std::min(from, path.corners.size())), [&](const Corner& c) { return world().indexOf(c.on.number) == nobody; });
+    }
+    float between(const Place& a, const Place& b) const { return world().between(a, b); }
+    glm::vec3 seenBy(const Walker& w, const Place& place) const { return world().seenFrom(w.space, place); }
+    // Where a place in the world is: on the ground, or on a platform that is there now.
+    Place whereIs(glm::vec3 at, const Who& who) const {
+        const auto& m = world();
+        if (m.spaces.size() < 2)
+            return {at, 0};
+        const auto found = m.nearest(Place{at, nobody}, reach(), who);
+        const auto space = found.polygon == nobody ? 0 : m.space(found.polygon);
+        return {m.seenFrom(space, {at, 0}), space};
+    }
+    void aimFor(Walker& w, const Place& goal) { w.goal = goal, w.goalOn = world().spaces[goal.space].number; }
+    void enter(Walker& w, std::uint32_t space) { // Another space. Its place there comes from the caller.
+        const auto& m = world();
+        if (space == w.space)
+            return;
+        const auto turn = [&](glm::vec2 a) {
+            const auto out = w.space ? m.spaces[w.space].turn * lift(a) : lift(a);
+            return flat(space ? glm::conjugate(m.spaces[space].turn) * out : out);
+        };
+        const auto facing = unit(turn(w.facing));
+        w.velocity = turn(w.velocity), w.wanted = turn(w.wanted), w.facing = facing == glm::vec2(0) ? glm::vec2(0, 1) : facing;
+        w.space = space, w.on = m.spaces[space].number, w.nears = 0, w.walled = glm::vec2(1e9f);
+    }
     // An answer that is there already is taken, and a question that still waits keeps its turn. A long search goes on, at
     // least for a second, and update() asks again after it. So a game can give a new goal in every step.
     void ask(Walker& w) {
@@ -128,19 +166,19 @@ struct Walkers {
         if (w.ticket) {
             const auto waits = std::ranges::lower_bound(m.requests, w.ticket, {}, &Request::number);
             if (waits != m.requests.end() && waits->number == w.ticket) {
-                waits->from = w.at, waits->to = w.asks = to, waits->who = w.set.who;
+                waits->from = placeOf(w), waits->to = w.asks = to, waits->who = w.set.who;
                 return;
             }
-            if (tick < w.since + 30 || length(to - w.asks) < .1f * length(to - w.at))
+            if (tick < w.since + 30 || between(to, w.asks) < .1f * between(to, placeOf(w)))
                 return;
             forget(w);
         }
-        w.asks = to, w.since = tick, w.ticket = map->find(w.at, w.asks, w.set.who, reach()).number;
+        w.asks = to, w.since = tick, w.ticket = m.ask(placeOf(w), w.asks, w.set.who, reach());
     }
     void hear(Walker& w) {
         if (!w.ticket)
             return;
-        auto path = map->take({w.ticket, world().id});
+        auto path = world().take(w.ticket);
         if (!path)
             return;
         w.ticket = 0;
@@ -149,7 +187,11 @@ struct Walkers {
         release(w);
         if (w.doing == Doing::waiting)
             w.doing = Doing::going;
-        if (w.doing == Doing::going)
+        if (w.doing != Doing::going)
+            return;
+        if (sunk(*path) || !world().fresh(*path, w.set.who)) // The ground has changed since the map has answered.
+            ask(w);
+        else
             accept(w, std::move(*path), w.asks);
     }
     void current(Walker& w) { // The ground can have changed since the last step.
@@ -167,7 +209,7 @@ struct Walkers {
     // Straight to the goal if nothing is in between and no other ground is better.
     bool straight(Walker& w) {
         auto& m = world();
-        if (w.polygon == nobody)
+        if (w.polygon == nobody || w.goal.space != w.space)
             return false;
         float least = never;
         for (std::size_t kind = 0; kind < kinds; ++kind)
@@ -175,28 +217,32 @@ struct Walkers {
                 least = std::min(least, w.set.who.price[kind]);
         auto polygon = w.polygon;
         std::vector<std::uint32_t> through{polygon};
-        const auto hit = m.walk(polygon, flat(w.at), flat(w.goal), w.set.who, &through);
+        const auto hit = m.walk(polygon, flat(w.at), flat(w.goal.at), w.set.who, &through);
         const bool cheap = std::ranges::all_of(through, [&](std::uint32_t p) { return w.set.who.price[m.poly(p).kind] <= least; });
-        if (!hit.wall && cheap && std::abs(hit.at.y - w.goal.y) < m.settings.body.height * .5f) {
+        if (!hit.wall && cheap && std::abs(hit.at.y - w.goal.at.y) < m.settings.body.height * .5f) {
             Path path;
             path.is = Is::complete, path.version = m.changes, path.polygons = std::move(through);
-            path.corners = {{w.at, {}}, {hit.at, {}}};
+            path.corners = straightTo(w, hit.at);
             forget(w), accept(w, std::move(path), w.goal);
             return true;
         }
         if (hit.distance > 1 && !w.next) { // Sets out while the search waits its turn.
             Path path;
-            path.is = Is::complete, path.version = m.changes, path.corners = {{w.at, {}}, {hit.at, {}}};
+            path.is = Is::complete, path.version = m.changes, path.corners = straightTo(w, hit.at);
             accept(w, std::move(path), w.goal), w.direct = true;
         }
         return false;
     }
-    void accept(Walker& w, Path&& path, glm::vec3 aim) {
+    std::vector<Corner> straightTo(const Walker& w, glm::vec3 to) const {
+        const auto on = world().handle(w.space);
+        return {{w.at, {}, on, w.at}, {to, {}, on, to}};
+    }
+    void accept(Walker& w, Path&& path, const Place& aim) {
         leave(w);
         w.path = std::move(path), w.next = 1, w.direct = false, w.aim = aim;
         w.after.assign(w.path.corners.size(), 0);
         for (std::size_t i = w.path.corners.size(); i-- > 1;)
-            w.after[i - 1] = w.after[i] + length(w.path.corners[i].at - w.path.corners[i - 1].at);
+            w.after[i - 1] = w.after[i] + between(cornerOf(w.path, i), cornerOf(w.path, i - 1));
         w.why = w.path.is == Is::ends ? Why::unreachable : w.path.is == Is::notLoaded ? Why::notLoaded : w.path.is == Is::none ? Why::noGround : Why::nothing;
         if (w.path.is == Is::none || w.path.corners.size() < 2)
             rest(w, w.path.is == Is::complete ? Doing::arrived : Doing::stopped);
@@ -216,13 +262,13 @@ struct Walkers {
         if (++w.tries >= 3)
             w.post = w.at, w.tries = 0;
     }
-    void depart(Walker& w, glm::vec3 goal, const Go& how) {
+    void depart(Walker& w, const Place& goal, const Go& how) {
         const bool goes = w.doing == Doing::going || w.doing == Doing::waiting, same = goes && w.next && !w.direct;
         w.how = how;
-        if (goes && !w.returning && length(goal - w.goal) < 1e-4f && (w.ticket ? length(goal - w.asks) < 1e-4f : same))
+        if (goes && !w.returning && between(goal, w.goal) < 1e-4f && (w.ticket ? between(goal, w.asks) < 1e-4f : same))
             return; // It is on its way there.
-        w.goal = goal, w.why = Why::nothing, w.touching = 0, w.returning = false, w.free = false;
-        w.left = length(goal - w.at); // Until its way is there.
+        aimFor(w, goal), w.why = Why::nothing, w.touching = 0, w.returning = false, w.free = false;
+        w.left = between(goal, placeOf(w)); // Until its way is there.
         if (w.doing == Doing::crossing)
             return; // The new way begins at the other end.
         if (!same)
@@ -232,14 +278,14 @@ struct Walkers {
             ask(w);
     }
     void home(Walker& w) { // Back to its post, from which it was pushed away. Then it is what it was before.
-        const auto keep = std::tuple(w.goal, w.how, w.why);
-        depart(w, w.post, {});
-        std::tie(w.goal, w.how, w.why) = keep, w.returning = true;
+        const auto keep = std::tuple(w.goal, w.goalOn, w.how, w.why);
+        depart(w, {w.post, w.space}, {});
+        std::tie(w.goal, w.goalOn, w.how, w.why) = keep, w.returning = true;
     }
     void halt(Walker& w) { // On a link it goes on to the other end, and stays there.
         w.follows = 0, w.party = 0, w.why = Why::nothing;
         if (w.doing == Doing::crossing)
-            forget(w), w.returning = false, w.how = {}, w.goal = w.path.corners[w.next + 1].at;
+            forget(w), w.returning = false, w.how = {}, aimFor(w, cornerOf(w.path, w.next + 1));
         else
             release(w), rest(w, Doing::standing);
     }
@@ -248,7 +294,7 @@ struct Walkers {
     void settle(Walker& w) { // On the ground as it is now.
         auto& m = world();
         const auto& body = m.settings.body;
-        const auto found = m.nearest(w.at, {.side = body.radius * 1.5f, .up = body.step * 1.5f, .down = body.step * 2}, w.set.who);
+        const auto found = m.nearest(w.at, {.side = body.radius * 1.5f, .up = body.step * 1.5f, .down = body.step * 2}, w.set.who, w.space);
         w.polygon = found.polygon;
         if (found.polygon != nobody && length(found.at - w.at) < .02f)
             w.at = found.at;
@@ -257,7 +303,7 @@ struct Walkers {
         w.walled = glm::vec2(1e9f);
     }
     // Its ground is not loaded. It stays where it is, until the ground is back.
-    bool parked(const Walker& w) const { return w.polygon == nobody && w.doing != Doing::crossing && world().missing(w.at, 0); }
+    bool parked(const Walker& w) const { return w.polygon == nobody && w.doing != Doing::crossing && !w.space && world().missing(w.at, 0); }
     void grids() {
         cell = 0;
         for (const auto& w : all)
@@ -265,13 +311,14 @@ struct Walkers {
         cell = std::clamp(cell, .5f, 64.f);
         grid.clear();
         for (std::uint32_t i = 0; i < all.size(); ++i)
-            grid.emplace_back(place(int(std::floor(all[i].at.x / cell)), int(std::floor(all[i].at.z / cell))), i);
+            grid.emplace_back(place(cellX(all[i]), int(std::floor(all[i].at.z / cell))), i);
         detail::sort(grid);
     }
+    int cellX(const Walker& w) const { return int(std::floor(w.at.x / cell)) + int(w.space) * spaceApart; } // Every space has its own cells.
     static std::uint64_t place(int x, int z) { return std::uint64_t(std::uint32_t(x) ^ 0x80000000u) << 32 | (std::uint32_t(z) ^ 0x80000000u); }
     void neighbours(Walker& w, std::uint32_t self) {
         w.nears = 0;
-        const int cx = int(std::floor(w.at.x / cell)), cz = int(std::floor(w.at.z / cell));
+        const int cx = cellX(w), cz = int(std::floor(w.at.z / cell));
         const float tall = world().settings.body.height;
         for (int x = cx - 1; x <= cx + 1; ++x) {
             auto at = std::ranges::lower_bound(grid, std::pair(place(x, cz - 1), 0u));
@@ -323,13 +370,13 @@ struct Walkers {
                     std::tie(w.why, w.last, w.direct) = keep;
                 };
                 if (to(w.next) > .05f && !sees(w.next)) { // It was pushed aside.
-                    const auto detour = m.path(w.at, way[w.next].at, w.set.who, reach());
+                    const auto detour = m.path(placeOf(w), {way[w.next].at, w.space}, w.set.who, reach());
                     if (detour && detour.corners.size() > 2)
                         through(detour, w.next);
                     else if (!detour && !w.ticket)
                         ask(w);
                 } else if (w.next + 1 < way.size() && !way[w.next].link && dot(here - flat(way[w.next].at), flat(way[w.next].at - way[w.next - 1].at)) > 0) { // Too fast for the corner, and past it.
-                    const auto detour = m.path(w.at, way[w.next + 1].at, w.set.who, reach());
+                    const auto detour = m.path(placeOf(w), {way[w.next + 1].at, w.space}, w.set.who, reach());
                     if (detour && !std::ranges::any_of(detour.corners, [](const Corner& corner) { return bool(corner.link); }) && detour.length < to(w.next) + length(way[w.next + 1].at - way[w.next].at) - .05f)
                         through(detour, w.next + 1);
                 }
@@ -371,7 +418,7 @@ struct Walkers {
             }
             else if ((tick + w.number) % 8 == 0) // Whoever finds it taken by one who belongs there waits.
                 w.free = std::ranges::none_of(all, [&](const Walker& o) {
-                    return &o != &w && o.doing != Doing::going && o.doing != Doing::waiting && length(flat(o.at) - flat(w.post)) < (o.set.radius + w.set.radius) * .9f && length(flat(o.at) - flat(o.post)) < o.set.radius && std::abs(o.at.y - w.post.y) < m.settings.body.height;
+                    return &o != &w && o.space == w.space && o.doing != Doing::going && o.doing != Doing::waiting && length(flat(o.at) - flat(w.post)) < (o.set.radius + w.set.radius) * .9f && length(flat(o.at) - flat(o.post)) < o.set.radius && std::abs(o.at.y - w.post.y) < m.settings.body.height;
                 });
             if (w.free && size > std::max(1.f, w.set.radius * 3) && w.idle > 1) {
                 w.was = w.doing;
@@ -382,7 +429,7 @@ struct Walkers {
         if (parked(w))
             w.desired = glm::vec2(0);
         else if (w.polygon == nobody && w.doing != Doing::crossing) { // Out of what was put on it.
-            const auto found = m.nearest(w.at, {.side = 4, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);
+            const auto found = m.nearest(w.at, {.side = 4, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who, w.space);
             if (found.polygon != nobody)
                 w.desired = unit(flat(found.at) - here) * std::min(w.set.speed, length(flat(found.at) - here) / dt);
         }
@@ -529,6 +576,8 @@ struct Walkers {
     void slide(Walker& w, glm::vec2 to) {
         auto& m = world();
         for (const auto* mark : fresh) {
+            if (mark->space != w.space)
+                continue;
             const auto inside = [&](glm::vec2 p) {
                 const auto& shape = mark->mark;
                 if (w.at.y > shape.high || w.at.y + m.settings.body.height < shape.low)
@@ -549,13 +598,15 @@ struct Walkers {
             return;
         if (w.polygon == nobody) { // Nothing holds it. It walks out over what was put on it.
             w.at.x = to.x, w.at.z = to.y;
-            const auto found = m.nearest(w.at, {.side = .03f, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);
+            const auto found = m.nearest(w.at, {.side = .03f, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who, w.space);
             if (found.polygon != nobody)
                 w.polygon = found.polygon, w.at = found.at;
             return;
         }
-        const auto spot = map->slide({w.at, w.polygon, 0}, lift(to, w.at.y), w.set.who);
-        w.at = spot.at, w.polygon = spot.polygon;
+        if (!m.there(w.polygon))
+            return;
+        const auto found = m.slide(w.polygon, flat(w.at), to, w.set.who);
+        w.at = found.at, w.polygon = found.polygon;
     }
 
     // ---- Links ----
@@ -610,7 +661,8 @@ struct Walkers {
         if (w.doing == Doing::crossing) {
             if (!w.set.crosses)
                 return;
-            const auto from = w.path.corners[w.next].at, to = w.path.corners[w.next + 1].at;
+            const auto end = cornerOf(w.path, w.next + 1);
+            const auto from = w.path.corners[w.next].at, to = seenBy(w, end); // It may move meanwhile.
             const float seconds = found == m.links.end() ? 0 : found->second.set.seconds;
             w.crossed += dt;
             const float t = seconds > 0 ? std::min(1.f, w.crossed / seconds) : 1;
@@ -618,7 +670,7 @@ struct Walkers {
             w.at = from + (to - from) * t;
             w.velocity = dt > 0 ? (flat(w.at) - flat(old)) / dt : glm::vec2(0);
             if (t >= 1)
-                land(w, to);
+                land(w, end);
             return;
         }
         const float away = length(flat(w.path.corners[w.next].at) - flat(w.at));
@@ -630,7 +682,7 @@ struct Walkers {
         if (away > 2)
             return;
         const auto& data = found->second;
-        const bool back = length(w.path.corners[w.next].at - data.end) < length(w.path.corners[w.next].at - data.start);
+        const bool back = data.startIn != data.endIn ? w.space == data.endIn : length(w.path.corners[w.next].at - data.end) < length(w.path.corners[w.next].at - data.start);
         auto& use = uses[link.number];
         if (std::ranges::find(use.queue, w.number, &std::pair<std::uint32_t, bool>::first) == use.queue.end())
             use.queue.emplace_back(w.number, back);
@@ -642,10 +694,10 @@ struct Walkers {
             });
             if (!taken)
                 return;
-            w.path.corners[w.next].at = w.at; // Beside it, then.
+            w.path.corners[w.next].at = w.path.corners[w.next].local = w.at; // Beside it, then.
         }
         // Whoever has waited longest says in which direction. The first of a side that has reached the link goes.
-        const bool turn = use.count ? use.back == back && use.count < data.set.room && use.queue.front().second == back : use.queue.front().second == back || !present(use, !back, link.number);
+        const bool turn = m.together(data) && (use.count ? use.back == back && use.count < data.set.room && use.queue.front().second == back : use.queue.front().second == back || !present(use, !back, link.number));
         if (!turn) {
             w.doing = Doing::waiting;
             if (!w.ticket && use.queue.back().first == w.number && (tick + w.number) % std::uint64_t(1 / dt + .5f) == 0)
@@ -655,7 +707,7 @@ struct Walkers {
         std::erase_if(use.queue, [&](const auto& one) { return one.first == w.number; });
         ++use.count, use.back = back;
         w.doing = Doing::crossing, w.crossed = 0, w.back = back, w.held = 0, w.velocity = w.wanted = glm::vec2(0);
-        crossings.push_back({{w.number, id}, w.set.tag, link, data.set.kind, w.path.corners[w.next].at, w.path.corners[w.next + 1].at, data.set.seconds});
+        crossings.push_back({{w.number, id}, w.set.tag, link, data.set.kind, m.seenFrom(0, cornerOf(w.path, w.next)), m.seenFrom(0, cornerOf(w.path, w.next + 1)), data.set.seconds});
     }
     bool present(const Use& use, bool back, std::uint32_t link) { // Whether somebody of that side is really there.
         return std::ranges::any_of(use.queue, [&](const auto& one) {
@@ -682,11 +734,12 @@ struct Walkers {
             at = !at->second.count && at->second.queue.empty() ? uses.erase(at) : std::next(at);
         }
     }
-    void land(Walker& w, glm::vec3 at) {
+    void land(Walker& w, const Place& at) {
         release(w);
-        w.at = at, w.doing = Doing::going, w.walled = glm::vec2(1e9f);
+        enter(w, at.space);
+        w.at = at.at, w.doing = Doing::going, w.walled = glm::vec2(1e9f);
         settle(w);
-        const float off = length(w.aim - target(w)); // It may have got another goal on the way.
+        const float off = between(w.aim, target(w)); // It may have got another goal on the way.
         const bool goes = w.next + 2 < w.path.corners.size() && off < .5f + w.how.stop && world().fresh(w.path, w.set.who);
         if (goes) {
             w.next += 2, w.last = left(w);
@@ -698,6 +751,30 @@ struct Walkers {
             depart(w, w.goal, w.how);
     }
 
+    // Whoever was on a platform that is gone is in the world, where it was last. A goal that was on one cannot be reached.
+    std::pair<std::uint32_t, std::uint32_t> kept{0, 0}; // The map, and how many platforms it had lost.
+    void keepUp() {
+        const auto& spaces = world().spaces;
+        if (const std::pair now(world().id, world().lost); std::exchange(kept, now) == now)
+            return;
+        const auto gone = [&](std::uint32_t space, std::uint32_t on) { return on != nobody && (space >= spaces.size() || spaces[space].number != on); };
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            auto& w = all[i];
+            const bool falls = gone(w.space, w.on), lost = gone(w.goal.space, w.goalOn), misses = w.doing == Doing::crossing && sunk(w.path, w.next);
+            if (!falls && !lost && !misses)
+                continue;
+            release(w), forget(w), w.returning = false;
+            if (falls)
+                w.space = w.on = 0, w.at = agents[i].at, w.nears = 0, w.velocity = w.wanted = glm::vec2(0);
+            const bool goes = w.doing == Doing::going || w.doing == Doing::waiting || w.doing == Doing::crossing;
+            settle(w), rest(w, goes ? Doing::stopped : Doing::standing), w.why = goes ? Why::unreachable : Why::nothing;
+            if (lost)
+                w.goal = placeOf(w), w.goalOn = nobody;
+            if (!lost && goes)
+                depart(w, w.goal, w.how);
+        }
+    }
+
     std::map<std::uint32_t, Party> marching;
     void update(float dt) {
         auto& m = world();
@@ -706,6 +783,7 @@ struct Walkers {
         if (!(dt > 0) || !std::isfinite(dt))
             return;
         dt = std::min(dt, .1f);
+        keepUp();
         round = std::uint32_t(tick / std::uint64_t(2 / dt + .5f));
         fresh.clear();
         for (const auto& [number_, mark] : m.marks)
@@ -718,24 +796,24 @@ struct Walkers {
                 settle(w);
                 if ((w.doing == Doing::going || w.doing == Doing::waiting) && !w.ticket && (w.why != Why::nothing || !m.fresh(w.path, w.set.who)))
                     ask(w);
-                else if (w.doing == Doing::stopped)
+                else if (w.doing == Doing::stopped && w.goalOn != nobody)
                     w.doing = Doing::going, ask(w);
             }
         reconsider();
         marching.clear();
         for (auto& w : all) {
             hear(w);
-            if (!w.ticket && w.next && (w.doing == Doing::going || w.doing == Doing::waiting) && length(w.aim - target(w)) > 1e-4f)
+            if (!w.ticket && w.next && (w.doing == Doing::going || w.doing == Doing::waiting) && between(w.aim, target(w)) > 1e-4f)
                 ask(w); // It has got another goal meanwhile.
             if (w.follows) {
                 const auto at = where.find(w.follows);
                 if (at == where.end())
                     halt(w);
                 else if (const auto& whom = all[at->second]; w.doing != Doing::crossing) {
-                    const float apart = length(flat(whom.at) - flat(w.at)) - w.distance;
+                    const float apart = length(flat(seenBy(w, placeOf(whom))) - flat(w.at)) - w.distance;
                     w.asked += dt;
-                    if (w.doing != Doing::going && w.doing != Doing::waiting ? apart > .5f : length(whom.at - w.goal) > std::max(.3f, apart * .1f) && w.asked > .25f)
-                        depart(w, whom.at, {.stop = w.distance, .pace = 1}), w.asked = 0;
+                    if (w.doing != Doing::going && w.doing != Doing::waiting ? apart > .5f : between(placeOf(whom), w.goal) > std::max(.3f, apart * .1f) && w.asked > .25f)
+                        depart(w, placeOf(whom), {.stop = w.distance, .pace = 1}), w.asked = 0;
                 }
             }
             if (w.party) {
@@ -749,7 +827,8 @@ struct Walkers {
         if (eye && all.size() > set.near) {
             std::vector<std::pair<float, std::uint32_t>> order;
             for (std::uint32_t i = 0; i < all.size(); ++i)
-                order.emplace_back(dot(flat(all[i].at - *eye), flat(all[i].at - *eye)), i);
+                if (const auto away = flat(m.seenFrom(0, placeOf(all[i])) - *eye); true)
+                    order.emplace_back(dot(away, away), i);
             detail::sort(order);
             for (std::uint32_t i = 0; i < order.size(); ++i)
                 all[order[i].second].care = i < set.near ? 0 : i < set.near + set.middle ? 1 : 2;
@@ -837,7 +916,7 @@ struct Walkers {
         // Every four seconds it asks whether to go around. Without a link ahead there is nothing new to hear.
         if (!w.ticket && w.doing == Doing::going && std::floor(w.held / 4) > std::floor(was / 4) && (was < 4 || std::ranges::any_of(w.path.corners, [](const Corner& corner) { return bool(corner.link); })))
             ask(w);
-        if (w.next + 1 != w.path.corners.size() || w.direct || length(w.aim - target(w)) > .01f)
+        if (w.next + 1 != w.path.corners.size() || w.direct || between(w.aim, target(w)) > .01f)
             return;
         const float away = length(flat(w.path.corners.back().at) - flat(w.at));
         const auto there = [&] {
@@ -858,7 +937,7 @@ struct Walkers {
             for (std::uint32_t k = 0; k < w.nears; ++k) // Somebody stands on that very place: beside it is there.
                 if (const auto& o = all[w.near[k].index]; o.doing != Doing::going && o.doing != Doing::waiting && length(flat(o.at) - flat(w.path.corners.back().at)) < w.set.radius + o.set.radius) {
                     const auto place = w.path.corners.back().at;
-                    const bool own = !w.returning && !w.follows && w.why == Why::nothing && length(o.goal - w.goal) > w.set.radius;
+                    const bool own = !w.returning && !w.follows && w.why == Why::nothing && between(o.goal, w.goal) > w.set.radius;
                     there();
                     if (own)
                         w.post = place; // As soon as the other one has left.
@@ -881,13 +960,13 @@ struct Walkers {
         bool touches = false;
         for (std::uint32_t k = 0; k < w.nears && !touches; ++k) {
             const auto& o = all[w.near[k].index];
-            touches = (o.doing == Doing::arrived || o.doing == Doing::stopped) && length(o.goal - w.goal) < w.set.radius && length(flat(o.at) - flat(w.at)) < (w.set.radius + o.set.radius) * (length(w.velocity) < w.set.speed * .1f ? 1.8f : 1.25f);
+            touches = (o.doing == Doing::arrived || o.doing == Doing::stopped) && between(o.goal, w.goal) < w.set.radius && length(flat(o.at) - flat(w.at)) < (w.set.radius + o.set.radius) * (length(w.velocity) < w.set.speed * .1f ? 1.8f : 1.25f);
         }
         w.touching = touches ? w.touching + dt : 0;
         if (w.touching > .3f) {
             float count = 1;
             for (const auto& o : all)
-                count += (o.doing == Doing::arrived || o.doing == Doing::stopped) && length(o.goal - w.goal) < w.set.radius;
+                count += (o.doing == Doing::arrived || o.doing == Doing::stopped) && between(o.goal, w.goal) < w.set.radius;
             if (away < w.how.stop + w.set.radius * (1.5f + 1.6f * std::sqrt(count / .7f)))
                 there();
         }
@@ -896,7 +975,11 @@ struct Walkers {
     void show(std::uint32_t i) {
         const auto& w = all[i];
         auto& out = agents[i];
-        out = {{w.number, id}, w.set.tag, w.at, lift(w.velocity), lift(w.wanted), lift(w.facing), w.returning ? w.was : w.doing, w.why, w.returning ? 0 : w.left, w.held};
+        out = {{w.number, id}, w.set.tag, w.at, lift(w.velocity), lift(w.wanted), lift(w.facing), w.returning ? w.was : w.doing, w.why, w.returning ? 0 : w.left, w.held, {}};
+        if (w.space) {
+            const auto& s = world().spaces[w.space];
+            out.at = World::outOf(s, w.at), out.velocity = s.turn * out.velocity, out.wanted = s.turn * out.wanted, out.facing = s.turn * out.facing, out.on = world().handle(w.space);
+        }
         if (w.doing == Doing::crossing)
             out.wanted = glm::vec3(0);
     }
