@@ -1641,6 +1641,13 @@ export interface GeometryState {
    */
   readonly draws: number;
   /**
+   * Draws of that view that have clusters and drew their ordinary triangles.
+   * @defaultValue 0
+   */
+  readonly kept: number;
+  /** Why the first of those did, or empty. */
+  readonly keeps: string;
+  /**
    * From a frame the graphics card has finished, a few back: the camera and the shadow pages
    * together.
    * @defaultValue 0
@@ -2322,6 +2329,8 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['failed', 'u32'],
     ['error', 'string'],
     ['draws', 'u32'],
+    ['kept', 'u32'],
+    ['keeps', 'string'],
     ['clusters', 'u32'],
     ['triangles', 'u32'],
     ['coarser', 'f32'],
