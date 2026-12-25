@@ -163,6 +163,61 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 **Not tried.** A laptop, a phone and another make of card. The reviewer saw stills and strips, not the film at full speed.
 
+## Fly and swim
+
+25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium · [How it works](engineering/how-it-works.md#fly-and-swim)
+
+**Outcome.** Rooms of a level become air or water, any two places in it have a short way, and hundreds fly at once around each other. Obstacles, doors and new pieces of level count in the air too. TypeScript has the same volume and flock.
+
+| Check | Result |
+|---|---|
+| Volumes, ways, changes and a flock, native and WebAssembly | The same, to the last bit |
+| 60 random worlds with 1 to 40 flyers and more that join, doors, blocks and saves | Everybody at the same place at the end in both builds |
+| Ways against a search over every edge of the obstacles, 184 with a bend | 0.21% longer on average, 0.85% at the 95th percentile, 3.7% at most |
+| 2,708 ways through a town | None touches a wall |
+| A volume from a file | The same bytes and ways as the one that was built |
+| Damaged files, with changed bytes | Refused, and the volume stays as it was |
+| 681 random worlds with memory and undefined behaviour checks | Clean |
+| Thread checks | Clean |
+
+**Speed.** One processor thread, while other work was running on the computer. The town has 8 by 8 blocks, 176 m on a side and 40 m high, with 37,528 triangles. The body has a radius of 0.4 m and the cells have 0.2 m.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| To build all of it | 0.30 s | 0.59 s |
+| From a file of 3.8 MB | 3.8 ms | 4.8 ms |
+| Memory | 4.0 MB | 3.9 MB |
+| A way, median, 99% and the longest | 0.26, 2.1, 3.9 ms | 0.30, 2.4, 4.5 ms |
+| 500 flyers for one frame with their searches, mean and 99% | 0.32, 1.3 ms | 0.41, 1.4 ms |
+| `update` when nothing changes | under 0.01 ms | under 0.01 ms |
+| A door every ten steps, mean and the longest | 0.01, 0.23 ms | 0.02, 0.35 ms |
+| An obstacle that moves in every step, with its ground | 0.86 ms | 1.1 ms |
+| The ground alone | 0.50 ms | 0.60 ms |
+| A house that comes and goes, mean and the longest | 0.90, 3.1 ms | 1.2, 6.2 ms |
+
+With cells of 0.1 m the same town takes 18 MB.
+
+**Flocks.** The step is 1/30 s, the radius 0.4 m and the speed 5 m/s. Overlap is the deepest of any two, as a part of one radius.
+
+| Flock | There | The last one after | Overlap |
+|---|---:|---:|---:|
+| 100 from all sides of a ball of 16 m through its middle | 100 | 9.6 s | 4% |
+| 48 through a hole of 3 m, half of them against the others | 48 | 14.4 s | 0% |
+
+Nobody was in a wall in any step.
+
+**What went wrong on the way.**
+
+- Cubes with an obstacle in them came some steps after `load`, so there was no way until then, and a volume that was baked in between lacked them. They come at once now.
+- A flyer that a block was put on stayed in it when somebody heavy rested where it wanted to come out. It passes through others now.
+- A flyer that lost sight of its corner went back and forth between two of them. It goes back along its way now.
+- A group took up to 40 s to settle around one place. With places further apart, which two can swap, 60 are there after 12 s.
+- Changes that came faster than cubes were built could lose an obstacle. The newest one counts now, whatever is still being built.
+
+**Left.** In about one of 200 crowded random worlds two flows meet in a passage for one and block each other for 25 to 50 s. A rule by which the lower number goes first did not help. A cube that is built again in the browser can take 6 ms of one frame.
+
+**Not tried.** Windows, Linux, Safari and a phone.
+
 ## Find the way
 
 25 December 2026 · `engine::navigation` · `raysynapse/navigation` · MacBook Air M5, native and WebAssembly, Chromium; Linux, Windows and WebAssembly in CI · [How it works](engineering/how-it-works.md#find-the-way)
@@ -310,7 +365,8 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - Microsoft's compiler, version 19.52, gave other heights for the curve of a jump where it merged the formula into a loop of a test. The formula is a function of its own now, and the tests compare people in the air with the law of falling bodies on every platform.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
-**Not tried.** Safari, a phone, and levels of more than two kilometres. Ways through air and water come later.
+**Not tried.** Safari, a phone, and levels of more than two kilometres. Air and water have [a section of their own](#fly-and-swim).
+
 ## Sun shadows into the distance
 
 25 December 2026 · [Sun shadows](sun-shadows.md#shade-the-distance), `Quality::sunReach` · RTX 4090, Direct3D 12 and Chromium · [Plan and limits](engineering/shadows.md#shadows-into-the-distance)

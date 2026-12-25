@@ -1856,6 +1856,28 @@ Guide: [Find the way](../navigation.md).
 
 **Files and saved games.** `bake` writes the tiles as they lie in memory, with a sum of the settings and the version. `load` checks sizes, numbers and neighbours before it takes any. A saved game holds only what changed since: obstacles, doors, zones and links, and for a crowd every agent with its way.
 
+## Fly and swim
+
+Guide: [Fly and swim](../flying.md).
+
+**Cells in a tree.** The rooms are cut into cubes of 64 cells on a side. [A cube](../../engine/navigation/volume.cpp) has 64 blocks of 16 cells, each of those has 64 blocks of 4, and a block of 4 is one number with a bit for each cell. What is free or solid as a whole has no children, so open air costs a few bytes and only the skin of the level has cells. A cell is free if a ball with the radius of the body touches nothing from anywhere in it. So whoever stays in free cells never has to look at a triangle again. Where that would shut a gap of two radii and two cells, single cells are tested against the triangles once more. Hollow places smaller than 64 cells are filled.
+
+**What changes.** A cube keeps its cells without obstacles. A block or a shut door is cut out of those, and only new triangles make it read the level again. The work is done in slices of up to a millisecond or on the threads of the map, and it counts in a step that follows from its size, as with the ground. If something newer comes while a cube is made, the newer one wins.
+
+**What hangs together** is known for each cube and across its sides. Every connected part has a number, so a goal without a way costs nothing.
+
+**The way.** [The search](../../engine/navigation/fly.cpp) goes from free cube to free cube, the largest there are, and from both ends at the same time. Each step remembers the last corner from which one sees the place where it enters, in the manner of Lazy Theta*, so ways do not follow the grid. What is left of a way counts 1.1 times as much as what is behind. That looks at a fifth of the places and makes ways 0.15% longer. Then the way is pulled tight: each corner moves along the edges beside it as long as that makes it shorter, and goes if both of its neighbours see each other. Every leg is tested in the direction in which it is flown.
+
+**Long searches in short steps.** Up to eight are under way. Half of the work of a step goes to the oldest, and the rest to whoever had least. A search starts again when the air changes.
+
+**A flock in one step.** [Each flyer](../../engine/navigation/flock.cpp) looks at the next corner, eight neighbours and the walls beside it. It tries 14 directions around its wish, then smaller steps around the best one, and takes the speed with the least cost, as people in a crowd do on the ground. Others count only until it turns anyway. Both sides of a meeting take half of the way around, on the same side. Bodies that touch are pushed apart, and the cells have the last word. If it loses sight of its corner it goes back to the line that it left, which is free.
+
+**A group at a goal** gets places like balls in a heap, three radii apart. Two that would both be nearer with each other's place swap them. Who is held up for three seconds pushes aside those that rest, and they come back.
+
+**Out of a wall.** Whoever something is put on flies to the nearest free place, through walls and others.
+
+**Files** hold the cells without obstacles, a sum for each cube, and the radius and the size of a cell. `load` checks every number before it takes any.
+
 ## Save games and settings
 
 Guide: [Save games and settings](../saving.md).

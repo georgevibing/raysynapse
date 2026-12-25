@@ -181,6 +181,20 @@ renderer.start((seconds) => {
 
 The names are those of C++: [doors, links, prices, groups and what can go wrong](navigation.md). `map.find` answers with a promise. `bake` and `load` also work in a worker, so a large level never holds up the page.
 
+Birds and fish use the air or the water of the same map. [Fly and swim](flying.md) has the rest.
+
+```ts
+const air = map.volume({ radius: 0.4, rooms: [{ low: [-10, 0, -10], high: [10, 8, 10] }] });
+map.finish();
+const flock = air.flock(), bird = flock.add({ at: [-8, 3, 0], speed: 6 });
+bird.go([8, 2, 5]);
+
+renderer.start((seconds) => {
+  map.update();
+  flock.update(seconds);
+});
+```
+
 ### Let things fall, collide and break
 
 ```ts
