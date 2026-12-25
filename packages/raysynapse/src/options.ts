@@ -1,7 +1,7 @@
 // Option structs of the engine as objects. A property reads and writes the field where C++ keeps
 // it, so defaults, types and names always come from the headers. See options.gen.ts and sound.gen.ts.
 import { fail } from './errors.js';
-import { components } from './math.js';
+import { components, unit } from './math.js';
 import type { Structs } from './options.gen.js';
 import type { Box, Input } from './types.js';
 import type { Memory } from './wasm.js';
@@ -22,10 +22,14 @@ export interface Source {
   readonly memory: Memory;
   readonly layout: Layout;
   readString(at: number): string;
+  /** The same for a string_view. */
+  readView(at: number): string;
   writeString(at: number, value: string): void;
   defaultsOf(index: number): number;
+  /** For a table where C++ has a number and the page a name, such as that of a material. */
+  names?: { numberOf(of: string, name: unknown, path: string): number; nameOf(of: string, number: number): string };
   /** For a table with lists of any length. `resize` fills a list with defaults and returns its first entry. */
-  readonly lists?: { readView(at: number): string; clear(index: number, at: number): void; resize(index: number, at: number, count: number): number };
+  readonly lists?: { clear(index: number, at: number): void; resize(index: number, at: number, count: number): number };
 }
 
 interface View { readonly native: Source; readonly struct: Struct; readonly address: () => number; readonly changed: () => void; readonly path: string; readonly children: Map<string, object> }
@@ -51,7 +55,7 @@ export function readLayout(words: Uint32Array, table: readonly (readonly [name: 
   return Object.assign(layout, { enums });
 }
 
-const sizes: Record<string, number> = { vec2: 2, vec3: 3, vec4: 4 };
+const sizes: Record<string, number> = { vec2: 2, vec3: 3, vec4: 4, quat: 4 };
 
 function read(view: View, field: Field): unknown {
   const { native } = view, at = view.address() + field.at, { memory } = native;
@@ -64,10 +68,17 @@ function read(view: View, field: Field): unknown {
     case 'u64': return memory.HEAPU32[at >> 2]! + memory.HEAPU32[(at >> 2) + 1]! * 2 ** 32;
     case 'f32': return round(memory.HEAPF32[at >> 2]!);
     case 'f64': return memory.HEAPF64[at >> 3];
-    case 'vec2': case 'vec3': case 'vec4': return Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + sizes[field.kind]!), round));
+    case 'vec2': case 'vec3': case 'vec4': case 'quat': return Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + sizes[field.kind]!), round));
     case 'point': return memory.HEAPU8[at + 12] ? Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + 3), round)) : null;
+    case 'bvec3': return Object.freeze([0, 1, 2].map((i) => memory.HEAPU8[at + i] !== 0));
+    case 'id': return native.names!.nameOf(field.of, memory.HEAPU8[at]! + memory.HEAPU8[at + 1]! * 256);
+    case 'maybe': return memory.HEAPU8[at + 2] ? native.names!.nameOf(field.of, memory.HEAPU8[at]! + memory.HEAPU8[at + 1]! * 256) : null;
+    case 'layers': {
+      const bits = memory.HEAPU32[at >> 2]!;
+      return bits === 0xffffffff ? null : Object.freeze(Array.from({ length: 32 }, (_, i) => i).filter((i) => (bits >>> i) & 1).map((i) => native.names!.nameOf(field.of, i)));
+    }
     case 'string': return native.readString(at);
-    case 'view': return native.lists!.readView(at);
+    case 'view': return native.readView(at);
     case 'enum': case 'enum8': {
       const value = field.kind === 'enum' ? memory.HEAPU32[at >> 2] : memory.HEAPU8[at];
       return native.layout.enums[field.of]!.find((entry) => entry[1] === value)?.[0] ?? fail('internal', `${view.path}.${field.name} holds the unknown value ${value}`);
@@ -116,6 +127,20 @@ function write(view: View, field: Field, value: unknown): void {
     case 'f32': memory.HEAPF32[at >> 2] = number(); break;
     case 'f64': memory.HEAPF64[at >> 3] = number(); break;
     case 'vec2': case 'vec3': case 'vec4': memory.HEAPF32.set(components(value, sizes[field.kind]!, name), at >> 2); break;
+    case 'quat': memory.HEAPF32.set(unit(value, name), at >> 2); break;
+    case 'bvec3':
+      if (!Array.isArray(value) || value.length !== 3 || !value.every((one) => typeof one === 'boolean')) fail('option', `${name} takes three times true or false, for x, y and z`);
+      memory.HEAPU8.set((value as boolean[]).map(Number), at);
+      break;
+    case 'id': case 'maybe': { // 16 bits, and std::optional<> has its mark behind them.
+      const id = value === null && field.kind === 'maybe' ? null : native.names!.numberOf(field.of, value, name);
+      memory.HEAPU8.set([(id ?? 0) & 255, (id ?? 0) >> 8, ...(field.kind === 'maybe' ? [id === null ? 0 : 1] : [])], at);
+      break;
+    }
+    case 'layers': // One bit each.
+      if (value !== null && !Array.isArray(value)) fail('option', `${name} takes a list of names, or null for all`);
+      memory.HEAPU32[at >> 2] = value === null ? 0xffffffff : (value as unknown[]).reduce<number>((bits, one) => bits | (1 << native.names!.numberOf(field.of, one, name)), 0);
+      break;
     case 'point': // std::optional<glm::vec3>. bridge.cpp proves where its mark is.
       if (value !== null) memory.HEAPF32.set(components(value, 3, name), at >> 2);
       memory.HEAPU8[at + 12] = value === null ? 0 : 1;
@@ -124,10 +149,8 @@ function write(view: View, field: Field, value: unknown): void {
       if (typeof value !== 'string') fail('option', `${name} takes text, not ${show(value)}`);
       native.writeString(at, value as string);
       break;
-    case 'enum': {
-      memory.HEAPU32[at >> 2] = numberOf(native, field.of, value, name);
-      break;
-    }
+    case 'enum': memory.HEAPU32[at >> 2] = numberOf(native, field.of, value, name); break;
+    case 'enum8': memory.HEAPU8[at] = numberOf(native, field.of, value, name); break;
     case 'struct': replace(child(view, field.name, field.of, field.at), value); break;
     case 'vector': fill(native, field.of, at, value, name); break;
     default: {
@@ -152,11 +175,12 @@ export function numberOf(native: Source, of: string, value: unknown, name: strin
 export function fill(native: Source, of: string, at: number, value: unknown, name: string): void {
   if (!Array.isArray(value)) fail('option', `${name} takes a list, not ${show(value)}`);
   const items = value as unknown[], struct = native.layout.get(of);
-  const first = native.lists!.resize(struct?.index ?? (of === 'string' ? -1 : -2), at, items.length);
+  const first = native.lists!.resize(struct?.index ?? { string: -1, vec2: -2, f32: -3 }[of]!, at, items.length);
   items.forEach((item, i) => {
     const path = `${name}[${i}]`;
     if (struct) replace(viewOf(native, of, () => first + i * struct.size, path), item);
     else if (of === 'vec2') native.memory.HEAPF32.set(components(item, 2, path), (first >> 2) + i * 2);
+    else if (of === 'f32') native.memory.HEAPF32[(first >> 2) + i] = typeof item === 'number' && Number.isFinite(item) ? item : fail('option', `${path} takes a number, not ${show(item)}`);
     else native.writeString(first + i * 12, typeof item === 'string' ? item : fail('option', `${path} takes text, not ${show(item)}`)); // sound.cpp proves that a string has 12 bytes.
   });
 }

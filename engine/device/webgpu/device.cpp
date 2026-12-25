@@ -92,9 +92,13 @@ struct Device::Impl : MapScene {
         detail::validateTargets(list, materials.size(), limits.maxTextureDimension2D);
         if (outputs && outputs->recorded > 0)
             throw std::logic_error("Present the recorded views before changing targets");
+        const auto retire = [&](const std::vector<Feed>& old) {
+            for (const auto& feed : old)
+                gpu.retire(feed.texture), gpu.retire(feed.depth.texture);
+        };
         if (list.empty()) {
             if (outputs) {
-                outputs->feeds.clear();
+                retire(std::exchange(outputs->feeds, {}));
                 outputs->rendered.clear();
                 outputs->monitor.clear();
                 outputs->monitors = false;
@@ -105,7 +109,7 @@ struct Device::Impl : MapScene {
         auto& v = ensureOutputs();
         if (std::ranges::equal(list, v.feeds, {}, {}, &Feed::shape))
             return;
-        // Build the replacement first. WebGPU keeps old textures alive for queued work.
+        // Build the replacement first.
         const wgpu::TextureFormat decoded = wgpu::TextureFormat::BGRA8UnormSrgb;
         std::vector<Feed> next(list.size());
         auto encoder = gpu.CreateCommandEncoder();
@@ -151,7 +155,7 @@ struct Device::Impl : MapScene {
         for (const auto& feed : next)
             unorm.push_back(feed.view);
         v.hud.setFeeds(unorm);
-        v.feeds = std::move(next);
+        retire(std::exchange(v.feeds, std::move(next)));
         v.monitor = std::move(monitor);
         v.monitors = monitors;
         v.rendered.assign(list.size(), 0);

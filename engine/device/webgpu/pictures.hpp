@@ -13,7 +13,7 @@ class PictureSet {
     wgpu::BindGroupLayout layout;
     wgpu::BindGroup group;
 
-    void create(const wgpu::Device& device, const wgpu::Queue& queue, std::span<const gpu::HostPicture> pictures) {
+    void create(const Device& device, const wgpu::Queue& queue, std::span<const gpu::HostPicture> pictures) {
         writer = queue;
         const std::array slots{sampled(FIRST), sampled(FIRST + 1)};
         const wgpu::BindGroupLayoutDescriptor d{.label = "Host pictures", .entryCount = slots.size(), .entries = slots.data()};

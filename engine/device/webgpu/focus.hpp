@@ -17,7 +17,7 @@ namespace engine::webgpu {
 class FocusPass {
   public:
     // load finds a program by name. The last draw takes the vertex program of the output pass.
-    void create(const wgpu::Device& device, const std::function<wgpu::ShaderModule(const char*)>& load, unsigned slots) {
+    void create(const Device& device, const std::function<wgpu::ShaderModule(const char*)>& load, unsigned slots) {
         using namespace wgpu;
         gpu = device;
         half = program(load("focus-half"), "focusHalf", 2, 2, wgpu::TextureFormat::RGBA16Uint);
@@ -112,6 +112,9 @@ class FocusPass {
         for (auto* image : {&v.levels[0], &v.levels[1], &v.levels[2], &v.levels[3], &v.tiles, &v.spread, &v.behind, &v.front, &v.shares})
             if (image->texture)
                 image->texture.Destroy();
+        for (const auto& own : v.constants)
+            if (own)
+                own.Destroy();
         v = {};
     }
 
@@ -207,7 +210,7 @@ class FocusPass {
         v.width = width;
         v.height = height;
     }
-    wgpu::Device gpu;
+    Device gpu;
     Program half, level, tiles, spread, gather;
     wgpu::BindGroupLayout drawLayout;
     wgpu::RenderPipeline draw;

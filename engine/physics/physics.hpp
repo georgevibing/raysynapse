@@ -218,7 +218,10 @@ struct Picture {
     float distance = 30;  // From the eye. Meshes have many lines.
     bool shapes = true, contacts = true, joints = true; // Contacts need watch().
     // The rest is for render::DebugDraw.
-    enum class Paint : std::uint8_t { state, layer, material } paint = Paint::state; // What the colour of a body says.
+
+    // What the colour of a body says.
+    enum class Paint : std::uint8_t { state, layer, material };
+    Paint paint = Paint::state;
     bool questions = true; // What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
     bool centres = false;  // Of the mass, with the three axes.
     bool speeds = false;   // An arrow as far as a body goes in a quarter of a second.

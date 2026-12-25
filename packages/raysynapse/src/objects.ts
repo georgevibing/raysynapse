@@ -4,6 +4,7 @@ import { nearest, makeView, readBox, round } from './options.js';
 import type { LightSettings, Material } from './options.gen.js';
 import type { Renderer } from './renderer.js';
 import { readImage, type ImageSource } from './images.js';
+import { poseOf, rotationOf, times, within, type Pose } from './pose.js';
 import type { Box, Quat, Vec3, Vector3Tuple } from './types.js';
 
 /** One animation of a model. */
@@ -28,6 +29,7 @@ export interface SpawnOptions {
   readonly cutaway?: boolean;
   readonly opacity?: number;
   readonly visible?: boolean;
+  readonly pickable?: boolean;
   /** Clip to start with. */
   readonly play?: string | number;
 }
@@ -44,6 +46,8 @@ export class Model {
   readonly materials: readonly string[];
   /** True when copies of the model can move their joints. */
   readonly animated: boolean;
+  /** Names of the joints of an animated model, for {@link SceneObject.joint}. */
+  readonly joints: readonly string[];
   /** What the importer left out or changed, one line each. */
   readonly notes: readonly string[];
   readonly #owner: Renderer;
@@ -59,6 +63,7 @@ export class Model {
     this.materials = Object.freeze(native.run('materialNames', id));
     this.clips = Object.freeze(native.run('clipNames', id).map((clip, i) => Object.freeze({ name: clip, seconds: round(native.run('duration', id, i)) })));
     this.animated = native.run('animated', id);
+    this.joints = Object.freeze(native.run('jointNames', id));
   }
   /** False after {@link unload}. */
   get loaded(): boolean { return !this.#owner.disposed && this.#owner._inside.native.run('loaded', this.#id); }
@@ -116,13 +121,16 @@ export class Model {
   }
   /** Prepare the soft shade that `renderer.bodyShadeDistance` draws around characters. False when the model has no limbs. */
   fitBodyShade(most = 16): boolean { return this.#owner._inside.native.run('fitBodyShade', this._id, most); }
-  /** Every triangle of a model that is not animated, nine numbers each, in its own space. For pathfinding, or your physics engine. */
+  /** Every triangle of a model that is not animated, nine numbers each, in its own space. For `map.add` of `raysynapse/navigation` and for `raysynapse/physics`. */
   triangles(): Float32Array { return this.#owner._inside.native.run('triangles', this._id) ?? fail('option', `${this.name} is animated. Its triangles have no fixed place`); }
-  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. */
-  reshape(positions: Float32Array, { normals, first = 0 }: { normals?: Float32Array; first?: number } = {}): void {
-    if (positions.length % 3 || (normals && normals.length !== positions.length)) fail('option', 'reshape takes three numbers for each vertex, and as many for the normals');
+  /** The joints, clips and limbs of an animated model as bytes, for a ragdoll of `raysynapse/physics` or an animator of `raysynapse/animation`. Those ask for it by themselves. */
+  skeleton(): Uint8Array { return this.#owner._inside.native.run('skeleton', this._id) ?? fail('option', `${this.name} has no joints`); }
+  /** Move vertices of a model made with `createMesh` or `createShape`. Three numbers each, from vertex `first`. What is left out stays as it was made. */
+  reshape(positions: Float32Array, { normals, uvs, colours, first = 0 }: { normals?: Float32Array; uvs?: Float32Array; colours?: Float32Array; first?: number } = {}): void {
+    const count = positions.length / 3;
+    if (!Number.isInteger(count) || (normals && normals.length !== count * 3) || (uvs && uvs.length !== count * 2) || (colours && colours.length !== count * 4)) fail('option', 'reshape takes three numbers for each vertex, and for as many vertices three a normal, two a texture coordinate and four a colour');
     const { native } = this.#owner._inside;
-    native.lend([positions, normals], (at, normal) => native.run('reshape', this._id, first, positions.length / 3, at!, normal!));
+    native.lend([positions, normals, uvs, colours], (...at) => native.run('reshape', this._id, first, count, ...(at as [number, number, number, number])));
   }
   /** Free the model and remove every copy of it. */
   unload(): void { this.#owner._inside.unload(this, this._id); }
@@ -157,10 +165,11 @@ export class SceneObject {
   #cutaway = false;
   #opacity = 1;
   #visible = true;
+  #pickable = true;
   #jump = true;
   #waiting = false;
   /** @internal */
-  constructor(owner: Renderer, model: Model, id: number) {
+  constructor(owner: Renderer, model: Model, id: number, place?: readonly number[]) {
     const moved = (): void => {
       if (this.#waiting) return;
       void this._id;
@@ -173,6 +182,12 @@ export class SceneObject {
     this.#position = new Vector3('position', 0, 0, 0, moved);
     this.#rotation = new Quaternion('rotation', moved);
     this.#scale = new Vector3('scale', 1, 1, 1, moved);
+    if (!place) return;
+    this.#waiting = true; // It is there already.
+    this.#position.set(place.slice(0, 3) as unknown as Vec3);
+    this.#rotation.set(place.slice(3, 7) as unknown as Quat);
+    this.#scale.set(place.slice(7) as unknown as Vec3);
+    this.#waiting = this.#jump = false;
   }
   /** False after {@link remove}, or when its model was unloaded. */
   get alive(): boolean { return !this.#owner.disposed && this.#owner._inside.native.run('alive', this.#id); }
@@ -214,6 +229,9 @@ export class SceneObject {
     this.#owner._inside.native.run('layers', this._id, value);
     this.#layers = value;
   }
+  /** Whether `renderer.pick` and `renderer.raycast` can find it. Set it to false for the player, to ask what stands behind them. */
+  get pickable(): boolean { return this.#pickable; }
+  set pickable(value: boolean) { this.#owner._inside.native.run('pickable', this._id, value); this.#pickable = value; }
   /** Which entry of `renderer.effects.outlines` it shows, counted from 1. 0 is none. */
   get outline(): number { return this.#outline; }
   set outline(value: number) {
@@ -264,6 +282,25 @@ export class SceneObject {
   /** True when a clip without a loop has reached its end. */
   get finished(): boolean { return this.#owner._inside.native.run('clipFinished', this._id); }
 
+  /**
+   * Show joints that something else worked out, until the next `play` or `seek`: ten numbers a joint, for its place, its
+   * rotation as x, y, z and w, and its scale, each in the space of the joint above it. `weights` has one for each morph target.
+   */
+  pose(joints: Float32Array, weights?: Float32Array): this {
+    const { native } = this.#owner._inside, id = this._id;
+    if (!native.lend([joints, weights], (at, more) => native.run('pose', id, at!, joints.length / 10, more!, weights?.length ?? 0))) fail('option', this.model.animated ? `pose takes ten finite numbers for each of the ${this.model.joints.length} joints of ${this.model.name}, with rotations of length 1, not ${joints.length}` : `${this.model.name} has no joints`);
+    return this;
+  }
+  /** Where a joint is in the scene, as the last picture shows it. For a sword in a hand or a light on a helmet. `offset` is a place in the space of the joint. */
+  joint(name: string, offset?: { readonly position?: Vec3; readonly rotation?: Quat }): Pose {
+    const { native } = this.#owner._inside, index = this.model.joints.indexOf(name);
+    if (index < 0) return fail('option', this.model.joints.length ? `${this.model.name} has no joint ${name}.${nearest(name, this.model.joints)}` : `${this.model.name} has no joints`);
+    const at = native.run('joint', this._id, index) >> 2, m = native.memory.HEAPF32.subarray(at, at + 16), own = poseOf(offset, 'offset');
+    const [sx, sy, sz] = this.#scale.toArray(), [x, y, z] = own.position, point = [0, 1, 2].map((row) => m[row]! * x + m[row + 4]! * y + m[row + 8]! * z + m[row + 12]!) as [number, number, number];
+    const place = { position: this.#position.toArray(), rotation: this.#rotation.toArray() };
+    return within(place, { position: [point[0] * sx, point[1] * sy, point[2] * sz], rotation: times(rotationOf(m), own.rotation) });
+  }
+
   /** Take it out of the scene. Using it afterwards throws an error with the code `removed`. */
   remove(): void { this.#owner._inside.remove(this._id); }
 
@@ -298,6 +335,8 @@ export class Lights {
   #base = 0;
   constructor(owner: Renderer) { this.#owner = owner; }
   get count(): number { return this.#all.length; }
+  /** Its place in the list, or -1. */
+  index(light: object): number { return this.#all.indexOf(light); }
   add(set: (light: LightSettings) => void): Light {
     const { native } = this.#owner._inside, size = native.layout.get('LightSettings')!.size;
     this.#base = native.run('lightsAt', this.#all.length + 1);

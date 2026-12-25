@@ -35,7 +35,7 @@ class ClusterPass {
     [[nodiscard]] unsigned queue() const { return gpu::clusters::Room(growth.most).queue; }
 
     // With `later` the browser compiles in the background. Draw nothing before arrived().
-    void create(const wgpu::Device& device, const ComputePrograms::Load& load, bool later) {
+    void create(const Device& device, const ComputePrograms::Load& load, bool later) {
         using namespace wgpu;
         gpu = device;
         programs.begin(device, later);
@@ -132,7 +132,7 @@ class ClusterPass {
         if (!waiting || waiting.GetSize() < bytes) {
             const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = wgpu::BufferUsage::CopySrc | wgpu::BufferUsage::CopyDst,
                                               .size = std::max<std::uint64_t>(bytes + bytes / 2, 1u << 16) & ~std::uint64_t(3)};
-            waiting = gpu.CreateBuffer(&desc);
+            gpu.replace(waiting, gpu.CreateBuffer(&desc));
         }
         for (unsigned turn = 0; turn < lists.turns(); ++turn) {
             lists.describe(constants, turn, store, room, {glm::vec2(pixels), reversed ? 1.f : 0.f, seen.fresh ? 1.f : 0.f}, samples);
@@ -241,7 +241,7 @@ class ClusterPass {
         bool moved = false;
         const auto own = [&](wgpu::Buffer& at, std::uint64_t bytes, BufferUsage more = BufferUsage::None) {
             const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = BufferUsage::Storage | BufferUsage::CopyDst | more, .size = bytes};
-            at = gpu.CreateBuffer(&desc);
+            gpu.replace(at, gpu.CreateBuffer(&desc));
             moved = true;
         };
         if (!counters || counters.GetSize() < 4ull * clusters::Room::counters() + askBytes)
@@ -304,7 +304,7 @@ class ClusterPass {
         pass.DispatchWorkgroupsIndirect(args, 4ull * gpu::clusters::INDEX_ARGS);
         run(pass, draws, turn);
     }
-    wgpu::Device gpu;
+    Device gpu;
     ComputePrograms programs;
     ComputeKind walks, plans, writes;
     wgpu::ComputePipeline records, groups, hidden, step, plan, next, retry, bins, write, draws;

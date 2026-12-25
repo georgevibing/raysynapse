@@ -3,13 +3,15 @@
 import { Desk, type DeskModule } from './desk.js';
 import { fail } from './errors.js';
 import { components } from './math.js';
-import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
+import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Picture, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
 import { copyOf } from './options.js';
+import { show, type DebugTarget } from './sheet.js';
 import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
 import { compile, guard, lend, locate, once, start } from './wasm.js';
 
 export { RaySynapseError, type ErrorCode } from './errors.js';
-export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { AgentSettings, Body, CrowdSettings, Doing, Go, Is, LinkSettings, Picture, Reach, Settings, Stats, Who, Why } from './navigation.gen.js';
+export type { DebugTarget, DebugWords } from './sheet.js';
 export type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
 
 /** What {@link createMap} takes. */
@@ -62,6 +64,8 @@ export interface Spot {
   /** For the calls that take a spot. Only until the ground there changes or moves. */
   readonly polygon: number;
   readonly kind: number;
+  /** One has to crouch there. */
+  readonly low: boolean;
   /** Null on ground that stays. */
   readonly on: Platform | null;
 }
@@ -70,6 +74,9 @@ export interface Corner {
   readonly at: Vector3Tuple;
   /** From here to the next corner it goes over this link. */
   readonly link: Link | null;
+  /** From here to the next corner it jumps. The curve is `top` metres above the higher end. */
+  readonly jumps: boolean;
+  readonly top: number;
   /** The platform that it is on, and its place there, which stays the same while that moves. {@link NavigationMap.now} says where it is now. */
   readonly on: Platform | null;
   readonly local: Vector3Tuple;
@@ -84,9 +91,9 @@ export interface Path {
   readonly is: Is;
   /** From the start to the end. */
   readonly corners: readonly Corner[];
-  /** Metres on the ground, without links. */
+  /** Metres on the ground, without links and jumps. */
   readonly length: number;
-  /** At `speed` of the walker, with links. */
+  /** At `speed` of the walker, with links and jumps. */
   readonly seconds: number;
   /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
   readonly missing: Vector3Tuple | null;
@@ -110,6 +117,11 @@ export interface Area {
   /** x and z. */
   readonly low: Vec2;
   readonly high: Vec2;
+}
+/** What {@link NavigationMap.draw} shows, and how. */
+export interface PictureOptions extends Input<Picture> {
+  /** The group of `renderer.debug` that it is in. @defaultValue 'navigation' */
+  readonly channel?: string;
 }
 /** How reading baked ground went. */
 export interface Report {
@@ -135,14 +147,19 @@ export interface LinkOptions extends Input<LinkSettings> {
   readonly fromOn?: Platform | null;
   readonly toOn?: Platform | null;
 }
-/** An agent has begun to cross a link in this update. */
+/** An agent has begun to cross a link or to jump in this update. */
 export interface Crossing {
   readonly agent: Agent;
-  readonly link: Link;
+  /** Null for a jump that the map has found. */
+  readonly link: Link | null;
   readonly kind: number;
   readonly from: Vector3Tuple;
   readonly to: Vector3Tuple;
   readonly seconds: number;
+  /** The highest point of a jump, in metres above its higher end. */
+  readonly top: number;
+  /** Its place from 0 at the start to 1: on the curve of a jump, or on the line of a link. */
+  along(t: number): Vector3Tuple;
 }
 
 /** @internal The methods in native/navigation.cpp. bindings.test.mjs compares the names. */
@@ -173,13 +190,14 @@ export interface NativeWays {
   path(...places: Six): number;
   find(...places: Six): number;
   take(ticket: number): number;
-  fresh(polygons: number, count: number, links: number, crossed: number, version: number): boolean;
+  fresh(polygons: number, count: number, links: number, crossed: number, jumps: number, jumped: number, version: number): boolean;
   reaches(...places: Six): boolean;
   line(x: number, y: number, z: number, polygon: number, ...to: Three): number;
   wall(x: number, y: number, z: number, polygon: number, within: number): number;
   slide(x: number, y: number, z: number, polygon: number, ...to: Three): number;
   random(roll: () => number, near: boolean, x: number, y: number, z: number, within: number): number;
   id(): number;
+  draw(): number;
   stats(): number;
   problems(): number;
   problem(index: number): string;
@@ -203,6 +221,7 @@ export interface NativeCrowd {
   agents(): number;
   state(agent: number): number;
   crossings(): number;
+  draw(x: number, y: number, z: number, distance: number): number;
   save(): Uint8Array;
   restore(at: number, size: number): boolean;
 }
@@ -215,6 +234,7 @@ interface Module extends DeskModule {
   Ways: new () => NativeWays & Owned;
   Crowd: new (ways: NativeWays) => NativeCrowd & Owned;
   prices(at: number, count: number): void;
+  sheetWords(index: number): string;
 }
 
 const what = 'Pathfinding';
@@ -357,7 +377,8 @@ export class NavigationMap {
   /** False when something on the way of a path has changed since. */
   fresh(path: Path, who?: Walker): boolean {
     const links = Uint32Array.from(path.corners.flatMap(({ link }) => (link ? [link.number] : [])));
-    return this.#ask(who, undefined, () => this.#lend([path.polygons, links], (ways, polygons, crossed) => ways.fresh(polygons!, path.polygons.length, crossed!, links.length, path.version)));
+    const jumps = Float32Array.from(path.corners.flatMap(({ jumps, local, on }, i) => (jumps ? [...local, ...path.corners[i + 1]!.local, on?.number ?? 0] : [])));
+    return this.#ask(who, undefined, () => this.#lend([path.polygons, links, jumps], (ways, polygons, crossed, over) => ways.fresh(polygons!, path.polygons.length, crossed!, links.length, over!, jumps.length / 7, path.version)));
   }
   /** Whether there is a way. Much cheaper than the path. */
   reaches(from: Vec3, to: Vec3, who?: Walker, reach?: Input<Reach>): boolean { return this.#ask(who, reach, (ways) => ways.reaches(...three(from, 'reaches: from'), ...three(to, 'reaches: to'))); }
@@ -382,6 +403,12 @@ export class NavigationMap {
     });
   }
 
+  /** The ground and its edges, doors, links and obstacles as lines, for `renderer.debug`. What waits to be built is red. Call it once a frame. */
+  draw(to: DebugTarget, options: PictureOptions = {}): void {
+    const { channel = 'navigation', ...picture } = options;
+    this.#desk.give('Picture', { eye: to.eye, ...picture }, 'draw');
+    show(to, this.#desk.module, this.#run((ways) => ways.draw()), channel);
+  }
   get stats(): Stats { return copyOf(this.#desk, 'Stats', this.#run((ways) => ways.stats())) as Stats; }
   /** What went wrong while the game played, each once, in words. The console has them too. */
   get problems(): readonly string[] { return this.#run((ways) => Array.from({ length: ways.problems() }, (_, i) => ways.problem(i))); }
@@ -431,8 +458,8 @@ export class NavigationMap {
   }
   #spot(at: number): Spot | null {
     if (!at) return null;
-    const [x, y, z, polygon, kind, platform] = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 6) as unknown as [...Three, number, number, number];
-    return { at: [x, y, z], polygon, kind, on: this.#on(platform) };
+    const [x, y, z, polygon, kind, platform, low] = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 7) as unknown as [...Three, number, number, number, number];
+    return { at: [x, y, z], polygon, kind, low: low !== 0, on: this.#on(platform) };
   }
   #hit(at: number): Hit {
     const n = this.#desk.memory.HEAPF64.subarray(at >> 3, (at >> 3) + 8);
@@ -444,15 +471,15 @@ export class NavigationMap {
       is, length: n[i + 1]!, seconds: n[i + 2]!, searched: n[i + 3]!, version: n[i + 4]!,
       rest: n[i + 7]!, missing: is === 'notLoaded' ? [n[i + 8]!, n[i + 9]!, n[i + 10]!] : null,
       corners: Array.from({ length: corners }, (_, c): Corner => {
-        const [x, y, z, link, platform, a, b, d] = n.subarray(first + c * 8, first + c * 8 + 8) as unknown as [...Three, number, number, ...Three];
-        return { at: [x, y, z], link: link ? this.#handle('link', link) : null, on: this.#on(platform), local: [a, b, d] };
+        const [x, y, z, link, platform, a, b, d, jumps, top] = n.subarray(first + c * 10, first + c * 10 + 10) as unknown as [...Three, number, number, ...Three, number, number];
+        return { at: [x, y, z], link: link ? this.#handle('link', link) : null, on: this.#on(platform), local: [a, b, d], jumps: jumps !== 0, top };
       }),
-      polygons: Uint32Array.from(n.subarray(first + corners * 8, first + corners * 8 + n[i + 6]!)),
+      polygons: Uint32Array.from(n.subarray(first + corners * 10, first + corners * 10 + n[i + 6]!)),
     };
   }
 }
 
-const columns = 19; // Of an agent, as native/navigation.cpp writes them.
+const columns = 20; // Of an agent, as native/navigation.cpp writes them.
 interface Owner {
   readonly run: <T>(run: (own: NativeCrowd) => T, changed?: Agent | 'all') => T;
   readonly give: (options: AgentOptions, name: string) => void;
@@ -489,7 +516,7 @@ export class Agent {
    * - `standing`: it has no goal
    * - `going`
    * - `waiting`: for room on a link
-   * - `crossing`: on a link
+   * - `crossing`: on a link, or in the air
    * - `arrived`: when it is pushed away afterwards it walks back by itself, and has still arrived
    * - `stopped`: it cannot get any nearer, and `why` says why
    */
@@ -509,6 +536,9 @@ export class Agent {
     const number = this.#one(18);
     return number ? { type: 'platform', number, map: this.#owner.map } : null;
   }
+
+  /** It is under a low ceiling, or will be in a moment. For the crouch of a body or an animation. */
+  get crouched(): boolean { return this.#one(19) !== 0; }
 
   /** Give it everything anew but its place. */
   change(options: AgentOptions): void { this.#run((own) => (this.#owner.give(options, 'change'), own.change(this.number))); }
@@ -569,7 +599,7 @@ export class Crowd {
     };
   }
 
-  /** Add somebody. The radius cannot be more than that of the map: make a second map for larger bodies. */
+  /** Add somebody. `who.body` says which body of the map it has, and its radius cannot be more than that one's. */
   add(options: AgentOptions): Agent {
     const number = this.#owner.run((own) => (this.#owner.give(options, 'add'), own.add(...on(options.on))), 'all'), agent = new Agent(this.#owner, number);
     this.#known.set(number, agent);
@@ -585,13 +615,21 @@ export class Crowd {
   get agents(): readonly Agent[] { return this.#owner.rows() && this.#list; }
   /** By the number that a save kept. */
   agent(number: number): Agent | null { return this.agents.find((agent) => agent.number === number) ?? null; }
-  /** Who has begun to cross a link in the last update. */
+  /** Bodies, their ways and where they go as lines, for `renderer.debug`. Call it once a frame. `distance` is in metres from the eye. */
+  draw(to: DebugTarget, { distance = 40, channel = 'crowd' }: { readonly distance?: number; readonly channel?: string } = {}): void {
+    show(to, this.#desk.module, this.#owner.run((own) => own.draw(...to.eye, distance)), channel);
+  }
+  /** Who has begun to cross a link or to jump in the last update. */
   get crossings(): readonly Crossing[] {
-    const at = this.#owner.run((own) => own.crossings()) >> 3, n = this.#desk.memory.HEAPF64.slice(at, at + 1 + this.#desk.memory.HEAPF64[at]! * 10);
+    const at = this.#owner.run((own) => own.crossings()) >> 3, n = this.#desk.memory.HEAPF64.slice(at, at + 1 + this.#desk.memory.HEAPF64[at]! * 12);
     const agents = new Map(this.agents.map((agent) => [agent.number, agent]));
     return Array.from({ length: n[0]! }, (_, i) => {
-      const [agent, link, kind, seconds, x, y, z, a, b, c] = n.subarray(1 + i * 10, 11 + i * 10) as unknown as [number, number, number, number, ...Six];
-      return { agent: agents.get(agent)!, link: { type: 'link', number: link, map: this.#map }, kind, seconds, from: [x, y, z], to: [a, b, c] } satisfies Crossing;
+      const [agent, link, kind, seconds, x, y, z, a, b, c, jumps, top] = n.subarray(1 + i * 12, 13 + i * 12) as unknown as [number, number, number, number, ...Six, number, number];
+      const along = (t: number): Vector3Tuple => {
+        const up = Math.max(y, b) + top - y, rise = 2 * (up + Math.sqrt(Math.max(up * (up - b + y), 0)));
+        return [x + (a - x) * t, y + (jumps ? (rise - (rise - b + y) * t) * t : (b - y) * t), z + (c - z) * t];
+      };
+      return { agent: agents.get(agent)!, link: link ? { type: 'link', number: link, map: this.#map } : null, kind, seconds, from: [x, y, z], to: [a, b, c], top, along } satisfies Crossing;
     });
   }
   /** How many stand in front of a link, on both sides. Then a lift can come. */

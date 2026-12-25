@@ -111,13 +111,13 @@ for (const name of skip ? ['no browser'] : ENGINE_SOUND_BROWSERS.split(',')) des
     sounds.limit('hum', { copies: 2, stop: 'none' });
     const some = [1, 2, 3].map(() => sounds.play('hum', { loop: true, group: engines })), counted = some.map((v) => v !== null);
     const volume = (sounds.volume(engines, 0.5), sounds.volume(engines));
-    const made = [sounds.duck(groups.music, groups.speech, { volume: 0.2 }), sounds.save('quiet', [{ group: groups.effects, volume: 0.1, treble: 900 }]), sounds.blend('quiet'), sounds.blend('quiet', 0), sounds.vary('step', { pitch: 0.1 }), sounds.vary('either', { files: ['step1', 'step2'] })];
+    const made = [sounds.duck(groups.music, groups.speech, { volume: 0.2, from: 2000 }), sounds.hold(engines, 0.5), sounds.save('quiet', [{ group: groups.effects, volume: 0.1, treble: 900 }]), sounds.blend('quiet'), sounds.blend('quiet', 0), sounds.vary('step', { pitch: 0.1 }), sounds.vary('either', { files: ['step1', 'step2'] })];
     sounds.priority(engines, 'high'), sounds.level(groups.speech, -20), sounds.measure(), sounds.pause(engines), sounds.resume(engines);
     const step = sounds.play('step'), either = sounds.play('either');
     sounds.stop(groups.all, 0);
     await until(() => sounds.state.playing === 0);
     return { group: engines.index === same.index && engines.index > 4, counted, volume, made, step: !!step, either: !!either, playing: sounds.state.playing, half: Math.round(decibels(-6.0206) * 1000) };
-  }), { group: true, counted: [true, true, false], volume: 0.5, made: [true, true, true, true, true, true], step: true, either: true, playing: 0, half: 500 }));
+  }), { group: true, counted: [true, true, false], volume: 0.5, made: [true, true, true, true, true, true, true], step: true, either: true, playing: 0, half: 500 }));
   test('music with layers, and a sound that follows a value', async () => {
     const got = await run(async () => {
       await sounds.load('calm/pad', tone(200, 2)), await sounds.load('calm/drums', tone(400, 2)), await sounds.load('fight', tone(500, 2));

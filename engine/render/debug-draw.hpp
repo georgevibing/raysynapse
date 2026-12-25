@@ -537,6 +537,44 @@ class DebugDraw {
         return *this;
     }
 
+    // For a part of the program with a memory of its own, such as a second WebAssembly module: what the shown
+    // groups hold for the world, as plain lists. put() of another one draws them, with the group and the time of
+    // its style.
+    void take(std::vector<DebugRecord>& records, std::vector<DebugLabel>& labels) const {
+        records.clear(), labels.clear();
+        for (const auto kind : {FRAME, STEP, TIMED}) {
+            for (const auto& item : streams[kind].items)
+                if (shown(item.channel))
+                    records.push_back(item.record);
+            for (const auto& item : streams[kind].labels)
+                if (shown(item.channel))
+                    labels.push_back(item.label);
+        }
+    }
+    DebugDraw& put(std::span<const DebugRecord> records, std::span<const DebugLabel> labels, const DebugStyle& style = {}) {
+        if (!takes(style, false))
+            return *this;
+        if (!valid(style) || style.channel >= groups.size()) {
+            ++turned.refused;
+            return *this;
+        }
+        auto& stream = streams[style.seconds > 0 ? TIMED : into];
+        const auto until = now + double(style.seconds);
+        auto left = room(false);
+        for (const auto& record : records) {
+            if (!fine(record.a) || !fine(record.b) || !fine(record.c) || !(record.width >= 0 && record.width <= maxWidth) ||
+                record.flags >> DebugRecord::depthShift > std::uint32_t(DebugDepth::always))
+                ++turned.refused;
+            else if (!left)
+                ++turned.dropped;
+            else
+                stream.items.push_back({record, until, style.channel}), --left;
+        }
+        for (const auto& label : labels)
+            write(label.position, label.text, {.color = label.color, .depth = label.depth, .seconds = style.seconds, .channel = style.channel}, label.size, false);
+        return *this;
+    }
+
     [[nodiscard]] std::size_t size() const noexcept {
         return streams[0].items.size() + streams[1].items.size() + streams[2].items.size() + streams[3].items.size();
     }

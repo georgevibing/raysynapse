@@ -2,7 +2,7 @@
 import { PNG } from './png.js';
 
 // Name what the engine calls. Everything else stays out of the bundle, and bundle.mjs checks the list.
-export { dequantize, normals, tangents, unweld, weld } from '@gltf-transform/functions';
+export { cloneDocument, dequantize, normals, prune, tangents, unweld, weld } from '@gltf-transform/functions';
 export async function compressTexture(texture, { targetFormat }) {
   if (targetFormat !== 'png') throw Error('Only PNG is written here');
   let picture;

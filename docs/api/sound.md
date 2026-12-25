@@ -87,6 +87,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float hold = .4f`
 - `float release = .8f`
 - `float above = .003f` — Level at which the other counts as heard: -50 dB. Far away speech changes nothing.
+- `float from = 0` — Hertz. Only tones above it go down, so engines keep their growl under a radio: 2500. 0 is all tones.
 
 ### `engine::sound::Part` — What a saved mix does to a group and everything below it.
 - `Group group`
@@ -195,6 +196,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float peak = 0` — Largest sample of the last frame, 1 is full scale.
 - `float limited = 0` — Decibels the limiter took off in the last frame, 0 or less.
 - `float ducked = 0` — Decibels that duck() takes off now, 0 or less.
+- `float held = 0` — Decibels that hold() took off a group in the last frame, 0 or less.
 - `float loudness = -70` — LUFS of all that was heard since the start or measure(). Silence does not count.
 - `float loudnessNow = -70` — LUFS of the last 3 seconds.
 - `double time = 0` — Seconds mixed.
@@ -259,6 +261,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `float volume(Group group) const`
 - `Group group(std::string_view name, Group parent = groups::effects)` — A group of your own, for example group("engines").
 - `bool duck(Group group, Group under, const Duck& how = {})` — Turn `group` down while `under` is heard: duck(groups::music, groups::speech).
+- `bool hold(Group group, float level)` — Keep the peaks of a group below a level, however much plays in it: hold(guns, decibels(-6)).
 - `bool save(std::string_view mix, std::span<const Part> parts)` — Save a mix, then blend it in and out: save("under water", {{groups::effects, .6f, 700}}) and blend("under water").
 - `bool save(std::string_view mix, std::initializer_list<Part> parts)`
 - `bool blend(std::string_view mix, float amount = 1, float seconds = .5f)` — 0 takes it out again.

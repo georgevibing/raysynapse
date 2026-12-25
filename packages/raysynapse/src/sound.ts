@@ -43,6 +43,7 @@ export interface NativeSounds {
   volumeOf(group: Group): number;
   trebleGroup(group: Group, hertz: number, seconds: number): void;
   duck(group: Group, under: Group): boolean;
+  hold(group: Group, level: number): boolean;
   save(mix: string): boolean;
   blend(mix: string, amount: number, seconds: number): boolean;
   level(group: Group, lufs: number): void;
@@ -224,6 +225,8 @@ export class Sounds {
     this.#desk.give('Duck', how, 'duck');
     return this.#run('duck', group, under);
   }
+  /** Keep the peaks of a group below a level, however much plays in it: `hold(guns, decibels(-6))`. A crowd of its sounds then no longer presses music and speech down. 1 ends it. */
+  hold(group: Group, level: number): boolean { return this.#run('hold', group, this.#number(level, 'hold')); }
   /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
   save(mix: string, parts: readonly Input<Part>[]): boolean {
     this.#desk.giveList('Part', parts, 'save');

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "own.hpp"
 #include "../clusters.hpp"
 #include "../device.hpp"
 #include "../frame-stats.hpp"
@@ -240,10 +241,11 @@ class ScenePass {
   protected:
     ScenePass(const render::Scene& scene, std::string_view canvas, size_t frameBytes,
               size_t extraInstances = 0, bool forceUncompressed = false);
+    ~ScenePass() { gpu.close(); }
     ScenePass(const ScenePass&) = delete;
     ScenePass& operator=(const ScenePass&) = delete;
 
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::Queue queue;
     wgpu::Instance instance;
     wgpu::Surface surface;

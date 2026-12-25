@@ -298,6 +298,19 @@ void levels(const std::vector<std::byte>& pack) {
         refuses([&] { LevelBodies made(copy, world); }, part, "The node " + copy.nodes.back().name);
     };
     wrong(node("Round", 0, {}, {text("collider", "sphere")}), "Round has the collider \"sphere\"");
+    {
+        auto posts = file;
+        posts.nodes = {node("Post", 0, {0, 0, 0}, {text("collider", "cylinder")}), node("Oval", 0, {100, 0, 0}, {text("collider", "cylinder")})};
+        posts.nodes[1].world[0] *= 2;
+        World place(settings);
+        LevelBodies made(posts, place);
+        check(made.make() && made.add(place), "Posts are cylinders");
+        const auto whole = hull(posts.scene(0)), post = place.shape(made.body(0));
+        near(post.maximum().y - post.minimum().y, whole.maximum().y - whole.minimum().y, .05, "A cylinder is as high as its model");
+        near(post.maximum().x - post.minimum().x, post.maximum().z - post.minimum().z, 1e-3, "And round");
+        const auto oval = place.shape(made.body(1));
+        near(oval.maximum().x - oval.minimum().x, 2 * (whole.maximum().x - whole.minimum().x), .05, "One that is wider one way is a hull");
+    }
     wrong(node("Mud", 0, {}, {text("material", "mud")}), "Settings::materials");
     wrong(node("Sky", 0, {}, {text("layer", "sky")}), "Settings::layers");
     wrong(node("Heavy", 0, {}, {number("mass", -1)}), "mass");

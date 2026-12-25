@@ -25,7 +25,7 @@ class OutputPass {
     static constexpr unsigned SPARE = 8;    // Readback buffers that may be in flight.
     static constexpr unsigned STRIDE = 256; // Bytes of state per view slot, as output.slang lays them out.
 
-    void create(const wgpu::Device& device, const wgpu::ShaderModule& meterModule,
+    void create(const Device& device, const wgpu::ShaderModule& meterModule,
                 const wgpu::ShaderModule& adaptModule, const wgpu::ShaderModule& vs, const wgpu::ShaderModule& ps) {
         using namespace wgpu;
         gpu = device;
@@ -269,7 +269,7 @@ class OutputPass {
         unsigned slot = 0;
         std::uint32_t generation = 0;
     };
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::ComputePipeline meter, adapt;
     wgpu::RenderPipeline sdr, hdr;
     wgpu::BindGroupLayout meterLayout, adaptLayout, showLayout, stateLayout;

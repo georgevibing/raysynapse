@@ -134,6 +134,7 @@ Note: Ragdolls also need `engine::animation`.
 
 ### `engine::physics::VehicleSettings`
 - `enum class Type : std::uint8_t { car, bike, tracks }`
+- `Type type = Type::car`
 - `std::vector<Wheel> wheels{}`
 - `VehicleSettings& axle(const Wheel& left)` — Adds this wheel and its mirror image on the other side.
 - `float torque = 0` — Newton metres at best. 0 fits the weight: 100 km/h in about eight seconds.

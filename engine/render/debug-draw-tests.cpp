@@ -281,11 +281,38 @@ void screen() {
         require(d.empty(), "for one frame");
     }
 }
+// What one drawing holds goes to another as plain lists, as between two WebAssembly modules.
+void handOver() {
+    DebugDraw from, to;
+    std::vector<DebugRecord> records, out, own;
+    std::vector<DebugLabel> labels;
+    from.frame(0), to.frame(0);
+    const auto hidden = from.channel("hidden");
+    from.show(hidden, false);
+    from.line({0, 0, 0}, {1, 0, 0}).box({0, 0, 0}, {1, 1, 1}, glm::mat4(1), {.width = 0, .fill = .5f}).text({0, 1, 0}, "Boss").line({0, 0, 0}, {0, 1, 0}, {.channel = hidden});
+    from.take(records, labels);
+    require(records.size() == 13 && labels.size() == 1, "what is shown is taken, and nothing of a hidden group");
+    const auto group = to.channel("other");
+    to.put(records, labels, {.channel = group});
+    const auto drawn = list(to, out), wanted = list(from, own);
+    require(drawn.labels == wanted.labels && out.size() == own.size(), "it draws the same there");
+    to.show(group, false);
+    require(list(to, out).labels == 0 && out.empty(), "in the group of its new place");
+    to.show(group, true), to.frame(0);
+    require(to.empty(), "for one frame");
+    records[0].a.x = nan;
+    to.put(records, labels, {.seconds = 1});
+    require(list(to, out).refused == 1 && to.size() == 12, "a broken line is left out");
+    to.frame(.5f);
+    require(to.size() == 12, "it stays as long as its style says");
+    to.frame(.6f);
+    require(to.empty(), "and then goes");
+}
 } // namespace
 
 int main() {
     try {
-        letters(), time(), groups(), shapes(), mistakes(), sight(), screen();
+        letters(), time(), groups(), shapes(), mistakes(), sight(), screen(), handOver();
         std::cout << "Debug draw checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "Failed: " << e.what() << '\n';

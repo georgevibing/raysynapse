@@ -19,7 +19,7 @@ class DebugPass {
     } programs;
     wgpu::BindGroupLayout layout;
 
-    void create(const wgpu::Device& device) {
+    void create(const Device& device) {
         using namespace wgpu;
         gpu = device;
         const std::array entries{uniform(0, ShaderStage::Vertex | ShaderStage::Fragment), storage(1, ShaderStage::Vertex),
@@ -51,7 +51,7 @@ class DebugPass {
             turn.capacity = std::bit_ceil((std::max)(bytes, std::uint64_t(4096)));
             const wgpu::BufferDescriptor desc{.label = "Debug shapes",
                                               .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst, .size = turn.capacity};
-            turn.records = gpu.CreateBuffer(&desc);
+            gpu.replace(turn.records, gpu.CreateBuffer(&desc));
         }
         queue.WriteBuffer(turn.frame, 0, &work.frame, sizeof(work.frame));
         queue.WriteBuffer(turn.records, 0, work.records.data(), std::size_t(bytes));
@@ -73,7 +73,7 @@ class DebugPass {
     };
     std::array<Turn, 4> turns;
     unsigned now = 0;
-    wgpu::Device gpu;
+    Device gpu;
 };
 
 } // namespace engine::webgpu

@@ -185,6 +185,49 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.ok(Math.abs(got.x - 4) < 0.2 && Math.abs(got.apart - 2) < 0.5, JSON.stringify(got));
   });
 
+  test('a dog, a giant, and somebody who crouches', async () => {
+    const got = await run(async () => {
+      const map = await yard({ body: { crouched: 1.1 }, others: [{ radius: 0.15, height: 0.7 }, { radius: 1.2, height: 3 }] });
+      const across = (who) => map.path([0, 0, -5], [0, 0, 5], who).is, sizes = [across(), across({ body: 1 }), across({ body: 2 })];
+      const bar = map.block({ box: [3, 1, 0.4] }, { position: [0, 1.9, 0] }); // Its lower side is at 1.4 m.
+      map.finish();
+      const low = [across(), across({ crouching: Infinity }), map.nearest([0, 0, 0]).low, map.nearest([0, 0, -5]).low];
+      const crowd = map.crowd(), one = crowd.add({ at: [0, 0, -5] }), dog = crowd.add({ at: [0.5, 0, -5], who: { body: 1 } }), seen = new Set();
+      one.go([0, 0, 5]), dog.go([0.5, 0, 5]);
+      for (let step = 0; step < 600; ++step) map.update(), crowd.update(1 / 60), one.crouched && seen.add(Math.sign(one.at[2])), dog.crouched && seen.add('dog');
+      return { sizes, low, seen: [...seen], there: [one.doing, dog.doing, one.crouched], wrong: await refusal(() => across({ body: 3 })), bar: bar.number };
+    });
+    assert.deepEqual(got.sizes, ['complete', 'complete', 'ends']);
+    assert.deepEqual(got.low, ['complete', 'ends', true, false]);
+    assert.deepEqual(got.there, ['arrived', 'arrived', false]);
+    assert.deepEqual(got.seen, [-1, 1]);
+    assert.match(got.wrong, /^option: .*Who::body is 3/);
+  });
+
+  test('jumps down from a crate, and up again if it can', async () => {
+    const got = await run(async () => {
+      const crate = { positions: Float32Array.from([-2, 1, -8, -2, 1, -5, 2, 1, -5, -2, 1, -8, 2, 1, -5, 2, 1, -8]) }, from = [0, 1, -6.5], to = [0, 0, -2];
+      const made = async (body) => { const map = await yard({ body }); map.add(crate), map.finish(); return map; };
+      const none = await made({}), down = await made({ jumpDown: 1.5 }), both = await made({ jumpDown: 1.5, jumpUp: 1.2 });
+      const path = down.path(from, to), jump = path.corners.find(({ jumps }) => jumps), next = path.corners[path.corners.indexOf(jump) + 1];
+      const ways = [none, down, both].map((map) => [map.path(from, to).is, map.path(to, from).is, map.stats.jumps > 0]);
+      const never = down.path(from, to, { jumping: Infinity }).is, fresh = [down.fresh(path), down.fresh(path, { jumping: Infinity })];
+      const crowd = down.crowd(), one = crowd.add({ at: from }), seen = [];
+      one.go(to);
+      for (let step = 0; step < 300; ++step) {
+        down.update(), crowd.update(1 / 60);
+        for (const { agent, link, top, seconds, along, from, to } of crowd.crossings) seen.push([agent === one, link, top > 0, seconds < 1, along(0).join() === from.join(), along(1).every((x, i) => Math.abs(x - to[i]) < 1e-3), along(0.2)[1] > to[1]]);
+      }
+      down.block({ box: [8, 1, 3] }, { position: [0, 0.5, -3.5] }), down.finish();
+      return { ways, never, fresh, height: [jump.at[1], next.at[1], jump.top > 0, jump.link], seen, end: [one.doing, one.at[1]], later: down.fresh(path) };
+    });
+    assert.deepEqual(got.ways, [['ends', 'ends', false], ['complete', 'ends', true], ['complete', 'complete', true]]);
+    assert.deepEqual([got.never, got.fresh, got.later], ['ends', [true, false], false]);
+    assert.ok(Math.abs(got.height[0] - 1) < 0.06 && Math.abs(got.height[1]) < 0.06 && got.height[2] && got.height[3] === null, `${got.height}`);
+    assert.deepEqual(got.seen, [[true, null, true, true, true, true, true]]);
+    assert.ok(got.end[0] === 'arrived' && Math.abs(got.end[1]) < 0.06, `${got.end}`);
+  });
+
   test('a save goes on in the next page', async () => {
     const saved = await run(async () => {
       const map = await yard(), crowd = map.crowd(), door = map.door({ box: [2.6, 3, 0.4] }, { position: [0, 1.5, 0] }), guard = crowd.add({ at: [0, 0, -8], tag: 7 });
@@ -281,7 +324,7 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
       other.dispose(), map.dispose();
       return { all, problems, waiting: await waiting, gone: [await refusal(() => map.update()), await refusal(() => crowd.update(1))] };
     });
-    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*second map/, /^option: .*kind/];
+    const expected = [/^option: .*radius/, /^option: createMap has no setting radius/, /^option: add: positions takes three numbers/, /^option: .*uses point 1/, /^option: path: from takes 3 finite numbers/, /^option: who.price takes/, /^option: .*Settings::others/, /^option: .*kind/];
     expected.forEach((pattern, i) => assert.match(got.all[i], pattern));
     assert.equal(got.problems.length, 1);
     assert.ok(logs.some((line) => line.startsWith('raysynapse/navigation:') && line.includes(got.problems[0])), logs.join('\n'));
@@ -313,5 +356,21 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.deepEqual([said.beside, said.there, said.gone], [[true, false], ['arrived', 'nothing'], 'notLoaded']);
     assert.deepEqual(said.near.slice(0, 3), ['complete', null, 0]), assert.ok(Math.abs(said.near[3] - 87) < 0.1);
     assert.match(said.none, /cut off or empty/);
+  });
+
+  test('a drawing shows the ground, and the crowd with where it goes', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), sheets = [], to = { eye: [0, 5, 0], put: (records, words, channel) => sheets.push([channel, records.length, words.length]) };
+      crowd.add({ at: [-8, 0, -5] }).go([-8, 0, 5]);
+      for (let i = 0; i < 30; ++i) map.update(), crowd.update(1 / 60);
+      map.draw(to), map.draw(to, { channel: 'near', eye: [-9, 0, -9], distance: 2 }), crowd.draw(to), map.crowd().draw(to, { channel: 'nobody' });
+      return { sheets, wrong: await refusal(() => map.draw(to, { distanse: 1 })) };
+    });
+    const [all, near, people, nobody] = got.sheets;
+    assert.ok(all[0] === 'navigation' && all[1] > 48 * 20 && all[1] % 48 === 0, String(all));
+    assert.ok(near[0] === 'near' && near[1] < all[1], String(near));
+    assert.ok(people[0] === 'crowd' && people[1] >= 48, String(people));
+    assert.ok(!nobody || nobody[1] === 0);
+    assert.match(got.wrong, /distanse.*distance/);
   });
 });

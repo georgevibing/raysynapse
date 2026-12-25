@@ -118,7 +118,7 @@ struct Pipeline::Impl final : MapScene {
         const auto encoder = gpu.CreateCommandEncoder();
         encoder.CopyBufferToBuffer(localData, 0, grown, 0, localData.GetSize()); // The probes stay.
         ScenePass::submit(encoder);
-        localData = grown;
+        gpu.replace(localData, grown);
         bindScene();
         if (diffuseKernels[0].program)
             bindDiffuse();
@@ -1539,8 +1539,9 @@ fn gone(p: vec3<f32>) -> f32 {
             return;
         camera.window.temporal.destroy();
         camera.window.reflect.destroy();
-        camera.window = {};
+        const auto old = std::exchange(camera.window, {});
         camera.window = viewImages(camera, size, depth, {});
+        old.retire(gpu);
         const auto& images = camera.window;
         for (unsigned i = 0; i < 2; ++i) {
             if (field.program.enabled()) {
@@ -1562,10 +1563,12 @@ fn gone(p: vec3<f32>) -> f32 {
         }
         if (spareCamera) {
             // Only one profile records at a time. Switching profiles always cuts history.
-            spareCamera->window = {};
+            const auto spare = std::exchange(spareCamera->window, {});
             spareCamera->window = viewImages(*spareCamera, size,
                                              image(size, DEPTH, ATTACH, "Camera depth", 1, spareCamera->samples),
                                              camera.window.temporal);
+            spare.retire(gpu);
+            gpu.retire(spare.depth.texture);
         }
     }
 

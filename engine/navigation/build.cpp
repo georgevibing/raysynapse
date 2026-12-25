@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace engine::navigation::detail {
@@ -295,6 +296,8 @@ struct Builder::Work {
         }
         return true;
     }
+    // Where a body that stands does not fit, but one that crouches does. By span, and empty if nobody crouches.
+    std::vector<bool> tight;
     std::string stamp(bool blocks) {
         auto& chf = *open.it;
         for (const auto& mark : marks) {
@@ -314,6 +317,8 @@ struct Builder::Work {
             const auto voxelOf = [&](float at) { return std::clamp(double(at) / double(recipe.rise) - base, -1e6, 1e6); };
             // Under a block nobody fits who is taller than the gap. A zone is taken by those who stand in it.
             const int y0 = int(std::floor(voxelOf(mark.low))) - (blocks ? recipe.height : recipe.step), y1 = int(std::ceil(voxelOf(mark.high)));
+            const int crawls = blocks && recipe.low ? int(std::floor(voxelOf(mark.low))) - recipe.low : y1; // Up to here one can crouch under it.
+            const bool solid = recipe.farthest && (blocks || mark.door);
             int value = RC_NULL_AREA;
             for (int cz = z0; cz <= z1; ++cz)
                 for (int cx = x0; cx <= x1; ++cx) {
@@ -328,16 +333,27 @@ struct Builder::Work {
                                 if (value = mark.door ? number(was.first, mark.door) : number(mark.area, was.second); !value)
                                     return "it has more than 63 kinds of ground and doors";
                             }
-                            chf.areas[i] = std::uint8_t(value);
+                            if (blocks && recipe.low && int(chf.spans[i].y) <= crawls)
+                                tight[i] = true;
+                            else
+                                chf.areas[i] = std::uint8_t(value);
                         }
+                    if (solid && !fill(cx + cz * width, voxelOf(mark.low), voxelOf(mark.high)))
+                        return "there is not enough memory";
                 }
         }
         return {};
     }
+    // Nobody jumps through an obstacle, or through a door.
+    bool fill(int column, double low, double high) {
+        const int from = int(std::clamp(std::floor(low), 0., double(RC_SPAN_MAX_HEIGHT - 1))), to = int(std::clamp(std::ceil(high), double(from + 1), double(RC_SPAN_MAX_HEIGHT)));
+        return high <= 0 || low >= RC_SPAN_MAX_HEIGHT || rcAddSpan(&log, *field.it, column % width, column / width, std::uint16_t(from), std::uint16_t(to), RC_NULL_AREA, 0);
+    }
     std::string openGround() {
         rcFilterLowHangingWalkableObstacles(&log, recipe.step, *field.it);
-        rcFilterLedgeSpans(&log, recipe.height, recipe.step, *field.it);
-        rcFilterWalkableLowHeightSpans(&log, recipe.height, *field.it);
+        const int least = recipe.low ? recipe.low : recipe.height;
+        rcFilterLedgeSpans(&log, least, recipe.step, *field.it);
+        rcFilterWalkableLowHeightSpans(&log, least, *field.it);
         for (int i = 0; i < width * width; ++i) {
             unsigned floors = 0;
             for (const auto* span = field.it->spans[i]; span; span = span->next)
@@ -346,16 +362,65 @@ struct Builder::Work {
                 return "it has more than 255 floors above each other";
         }
         open.it = rcAllocCompactHeightfield();
-        if (!open.it || !rcBuildCompactHeightfield(&log, recipe.height, recipe.step, *field.it, *open.it))
+        if (!open.it || !rcBuildCompactHeightfield(&log, least, recipe.step, *field.it, *open.it))
             return "there is not enough memory";
-        field.clear();
+        if (!recipe.farthest)
+            field.clear();
+        if (recipe.low)
+            ceilings();
         if (auto why = stamp(true); !why.empty())
             return why;
-        if (!rcErodeWalkableArea(&log, recipe.radius, *open.it))
+        auto& chf = *open.it;
+        const auto count = std::size_t(chf.spanCount);
+        std::vector<std::uint8_t> before;
+        if (recipe.low)
+            before.assign(chf.areas, chf.areas + count);
+        if (!rcErodeWalkableArea(&log, recipe.radius, chf))
             return "there is not enough memory";
-        return stamp(false);
+        if (!recipe.low)
+            return stamp(false);
+        // Whoever stands keeps the distance from low ceilings that all keep from walls. What is left is where one crouches.
+        const std::vector<std::uint8_t> can(chf.areas, chf.areas + count);
+        for (std::size_t i = 0; i < count; ++i)
+            chf.areas[i] = tight[i] ? std::uint8_t(RC_NULL_AREA) : before[i];
+        if (!rcErodeWalkableArea(&log, recipe.radius, chf))
+            return "there is not enough memory";
+        for (std::size_t i = 0; i < count; ++i)
+            tight[i] = can[i] != RC_NULL_AREA && chf.areas[i] == RC_NULL_AREA, chf.areas[i] = can[i];
+        if (auto why = stamp(false); !why.empty())
+            return why;
+        for (std::size_t i = 0; i < count; ++i)
+            if (tight[i]) {
+                const auto was = areas[std::size_t(chf.areas[i] - 1)];
+                const int value = number(std::uint8_t(was.first + crouch), was.second);
+                if (!value)
+                    return "it has more than 63 kinds of ground and doors";
+                chf.areas[i] = std::uint8_t(value);
+            }
+        return {};
     }
-    std::shared_ptr<const Tile> finish(std::string& why) const {
+    // Spans with too little room to stand, and those between which there is too little to walk upright.
+    void ceilings() {
+        const auto& chf = *open.it;
+        tight.assign(std::size_t(chf.spanCount), false);
+        for (int cz = 0; cz < width; ++cz)
+            for (int cx = 0; cx < width; ++cx) {
+                const auto& cell = chf.cells[cx + cz * width];
+                for (unsigned i = cell.index; i < cell.index + unsigned(cell.count); ++i) {
+                    const auto& s = chf.spans[i];
+                    if (int(s.h) < recipe.height)
+                        tight[i] = true;
+                    for (int side = 0; side < 4; ++side)
+                        if (rcGetCon(s, side) != RC_NOT_CONNECTED) {
+                            const auto next = chf.cells[cx + rcGetDirOffsetX(side) + (cz + rcGetDirOffsetY(side)) * width].index + unsigned(rcGetCon(s, side));
+                            const auto& other = chf.spans[next];
+                            if (std::min(int(s.y) + int(s.h), int(other.y) + int(other.h)) - std::max(int(s.y), int(other.y)) < recipe.height)
+                                tight[i] = tight[next] = true;
+                        }
+                }
+            }
+    }
+    std::shared_ptr<Tile> finish(std::string& why) const {
         const auto& pm = *mesh.it;
         const auto& dm = *heights.it;
         if (pm.npolys > int(tilePolygons)) {
@@ -412,6 +477,285 @@ struct Builder::Work {
         }
         return out;
     }
+    // ---- Jumps ----
+    // A sample of an edge can be the start of a jump that goes `back` cells to the inside and from there `far` cells out,
+    // with its highest point `top` voxels above the higher end.
+    struct Try {
+        float back = 0, far = 0;
+        int top = 0;
+    };
+    struct Landing {
+        int at = 0, to = 0; // The heights of both ends.
+    };
+    std::shared_ptr<Tile> draft;
+    std::size_t edge = 0; // The next one to look at: a polygon and its side.
+    std::vector<std::array<float, 3>> disc; // The cells under the body, and how much higher its round end is there.
+    std::size_t looked = 0; // Cells, to stop in time.
+    bool blocked = false, above = false; // The last curve has met something: with its feet while it was going up, or with its head.
+
+    // Calls `each` with the ground in a column where one can stand upright.
+    template <class T> void grounds(glm::vec2 at, T&& each) const {
+        const int cx = int(std::floor(at.x)), cz = int(std::floor(at.y));
+        if (cx < 0 || cz < 0 || cx >= width || cz >= width)
+            return;
+        const auto& cell = open.it->cells[cx + cz * width];
+        for (unsigned i = cell.index; i < cell.index + unsigned(cell.count); ++i)
+            if (open.it->areas[i] != RC_NULL_AREA && (tight.empty() || !tight[i]))
+                each(int(open.it->spans[i].y));
+    }
+    [[nodiscard]] int groundNear(glm::vec2 at, int y, int within) const { // Or a very low number.
+        int best = none;
+        grounds(at, [&](int here) {
+            if (std::abs(here - y) <= within && std::abs(here - y) < std::abs(best - y))
+                best = here;
+        });
+        return best;
+    }
+    static constexpr int none = -1 << 20;
+    // Whether the body gets along the curve. Close to both ends the ground may rise by a step.
+    bool clears(glm::vec2 from, glm::vec2 way, float far, int low, int high, int top) {
+        const float up = float(std::max(low, high) + top - low), by = float(high - low);
+        const float b = 2 * (up + std::sqrt(up * (up - by))), c = b - by;
+        const int steps = std::max(int(far), int((up + up - by) / float(recipe.height) * 2)) + 1;
+        for (int i = 0; i <= steps; ++i) {
+            const float t = float(i) / float(steps), gone = far * t;
+            const auto at = from + way * gone;
+            const float foot = float(low) + (b - c * t) * t;
+            const float slack = gone < float(recipe.radius) || far - gone < float(recipe.radius) ? float(recipe.step) : 1;
+            const int cx = int(std::floor(at.x)), cz = int(std::floor(at.y));
+            for (const auto& [offX, offZ, round] : disc) {
+                const int px = cx + int(offX), pz = cz + int(offZ);
+                if (px < 0 || pz < 0 || px >= width || pz >= width)
+                    return false;
+                ++looked;
+                for (const auto* span = field.it->spans[px + pz * width]; span && float(span->smin) < foot + float(recipe.height); span = span->next)
+                    if (float(span->smax) > foot + round + slack)
+                        return above = float(span->smin) > foot + float(recipe.height) * .5f, blocked = !above && 2 * c * t < b, false;
+            }
+        }
+        return true;
+    }
+    // Whether one gets from one place to the other on foot in so many cells, or less.
+    std::vector<std::pair<float, unsigned>> open_; // A heap: the cost with what is left at least, and a span.
+    std::unordered_map<unsigned, std::pair<float, glm::ivec2>> walked;
+    bool walks(glm::vec2 from, int yFrom, glm::vec2 to, int yTo, float most) {
+        const auto& chf = *open.it;
+        const auto spanAt = [&](glm::ivec2 c, int y) {
+            unsigned best = ~0u;
+            if (c.x >= 0 && c.y >= 0 && c.x < width && c.y < width)
+                for (unsigned i = chf.cells[c.x + c.y * width].index, end = i + unsigned(chf.cells[c.x + c.y * width].count); i < end; ++i)
+                    if (chf.areas[i] != RC_NULL_AREA && std::abs(int(chf.spans[i].y) - y) <= recipe.step)
+                        best = i;
+            return best;
+        };
+        const glm::ivec2 a(int(std::floor(from.x)), int(std::floor(from.y))), b(int(std::floor(to.x)), int(std::floor(to.y)));
+        const auto first = spanAt(a, yFrom), last = spanAt(b, yTo);
+        if (first == ~0u || last == ~0u)
+            return false;
+        const auto left = [&](glm::ivec2 c) { // With steps to eight sides.
+            const float dx = float(std::abs(c.x - b.x)), dz = float(std::abs(c.y - b.y));
+            return std::max(dx, dz) + .414f * std::min(dx, dz);
+        };
+        open_.clear(), walked.clear();
+        const auto reach_ = [&](unsigned span, glm::ivec2 c, float cost) {
+            const float whole = cost + left(c);
+            if (whole > most)
+                return;
+            const auto [at, fresh] = walked.try_emplace(span, cost, c);
+            if (!fresh && at->second.first <= cost)
+                return;
+            at->second.first = cost;
+            open_.emplace_back(-whole, span), std::ranges::push_heap(open_);
+        };
+        reach_(first, a, 0);
+        while (!open_.empty()) {
+            const auto [whole, span] = open_.front();
+            std::ranges::pop_heap(open_), open_.pop_back();
+            if (span == last)
+                return true;
+            const auto [cost, c] = walked.at(span);
+            if (-whole > cost + left(c) + 1e-3f)
+                continue;
+            ++looked;
+            const auto next = [&](unsigned at, glm::ivec2 where, int side) -> unsigned { // The span beside it, or none.
+                const auto& s = chf.spans[at];
+                if (rcGetCon(s, side) == RC_NOT_CONNECTED)
+                    return ~0u;
+                const auto to_ = chf.cells[where.x + rcGetDirOffsetX(side) + (where.y + rcGetDirOffsetY(side)) * width].index + unsigned(rcGetCon(s, side));
+                return chf.areas[to_] == RC_NULL_AREA ? ~0u : to_;
+            };
+            for (int side = 0; side < 4; ++side)
+                if (const auto one = next(span, c, side); one != ~0u) {
+                    const glm::ivec2 here(c.x + rcGetDirOffsetX(side), c.y + rcGetDirOffsetY(side));
+                    reach_(one, here, cost + 1);
+                    if (const auto two = next(one, here, (side + 1) & 3); two != ~0u)
+                        reach_(two, {here.x + rcGetDirOffsetX((side + 1) & 3), here.y + rcGetDirOffsetY((side + 1) & 3)}, cost + 1.414f);
+                }
+        }
+        return false;
+    }
+    // Jumps from all of an edge. They go straight away from it.
+    void leave(glm::vec2 a, glm::vec2 b, float yA, float yB) {
+        const auto along = b - a;
+        const float size = std::sqrt(along.x * along.x + along.y * along.y);
+        if (!(size > 0))
+            return;
+        const glm::vec2 out(along.y / size, -along.x / size);
+        const float spacing = std::max(1.f, float(recipe.radius) * .5f);
+        const int count = std::max(1, int(size / spacing)), reachDown = std::max(int(1 / recipe.cell), 1);
+        const int most = std::max(recipe.up, int(float(recipe.across) * recipe.cell / recipe.rise / 4)) + recipe.step;
+        const auto place = [&](int i) { return a + along * ((float(i) + .5f) / float(count)); };
+        std::vector<int> start(std::size_t(count), none);
+        for (int i = 0; i < count; ++i) {
+            const auto at = place(i);
+            const int y = groundNear(at - out * .5f, int(yA + (yB - yA) * ((float(i) + .5f) / float(count))), recipe.step + 4);
+            if (y == none || groundNear(at + out * 1.5f, y, recipe.step) != none)
+                continue; // It goes on there, and only the outline ends.
+            const auto front = at + out * float(recipe.radius + 1);
+            const int cx = int(std::floor(front.x)), cz = int(std::floor(front.y));
+            bool high = cx < 0 || cz < 0 || cx >= width || cz >= width;
+            if (!high)
+                for (const auto* span = field.it->spans[cx + cz * width]; span; span = span->next)
+                    high |= int(span->smin) < y + recipe.height && int(span->smax) > y + most + int(float(recipe.radius) * recipe.cell / recipe.rise);
+            if (!high)
+                start[std::size_t(i)] = y;
+        }
+        // The two heights of a jump from a sample, if it is one.
+        const auto test = [&](int i, const Try& t, int like, Landing& on) {
+            on.at = groundNear(place(i) - out * (t.back + .5f), start[std::size_t(i)], recipe.step);
+            on.to = groundNear(place(i) + out * (t.far - t.back), like, recipe.step);
+            return on.at != none && on.to != none && clears(place(i) - out * t.back, out, t.far, on.at, on.to, t.top);
+        };
+        const auto look = [&](int i, bool falls, Try& best, Landing& on) {
+            const int y = start[std::size_t(i)];
+            struct Goal {
+                float cost, far;
+                int to;
+            };
+            std::vector<Goal> goals;
+            struct Begins { // Ground that is met on the way out: where it began, and how far and how high it is by now.
+                int first, last, to;
+            };
+            std::vector<Begins> begun;
+            for (int far = 2 * recipe.radius - 1; far <= recipe.farthest; ++far)
+                grounds(place(i) + out * float(far), [&](int to) {
+                    const int by = to - y;
+                    if ((by < -recipe.step) != falls || (falls ? -by > recipe.down : by > std::max(recipe.up, recipe.step)))
+                        return;
+                    auto same = std::ranges::find_if(begun, [&](const Begins& g) { return far - g.last <= 1 && std::abs(g.to - to) <= recipe.step; });
+                    if (same == begun.end())
+                        same = begun.insert(same, {far, far, to});
+                    same->last = far, same->to = to;
+                    const int over = falls ? std::max(recipe.across, std::min(reachDown, int(float(-by) * recipe.rise / recipe.cell / 2))) : recipe.across;
+                    if (same->first > 2 * recipe.radius + over + 1 || far > 2 * recipe.radius + over + 3) // The gap, and some cells to land on.
+                        return;
+                    // Not on the edge of what is there, if there is more of it.
+                    const bool narrow = groundNear(place(i) + out * float(far + 2), to, recipe.step) == none || groundNear(place(i) + out * float(far - 2), to, recipe.step) == none;
+                    // How high it has to go to get over the ledge with its feet, about.
+                    const float hop = falls ? float(recipe.radius * recipe.radius) * float(-by) * recipe.rise / recipe.cell / (float(far) * std::max(float(far - 2 * recipe.radius), .5f)) : 0;
+                    goals.push_back({float(far) + 2 * hop + (narrow ? 3.f : 0.f), float(far), to});
+                });
+            detail::sort(goals, [](const Goal& p, const Goal& q) { return p.cost != q.cost ? p.cost < q.cost : p.to > q.to; });
+            if (goals.size() > 12)
+                goals.resize(12);
+            float shut = 1e9f; // From here on every curve would meet the same thing, since a wider one goes up more slowly.
+            for (const auto& goal : goals)
+                for (int back = 0; back <= (falls ? 0 : 2) && goal.far < shut; ++back) {
+                    Try t{float(back * recipe.radius), goal.far + float(back * recipe.radius), 0};
+                    // Nobody runs faster than about 5 m/s for it, so a wide one goes higher. In voxels.
+                    const float by = float(goal.to - y), q = t.far * recipe.cell / 5 / std::sqrt(2 * recipe.rise / 9.81f), root = (q + by / q) * .5f;
+                    const float least = root > 0 && (by <= 0 || q * q > by) ? root * root : std::max(by, 0.f);
+                    const int first = std::min(int(std::ceil(least - std::max(by, 0.f))), most), rest = std::max(most - std::max(goal.to - y, 0), first);
+                    const auto with = [&](int top) { return t.top = top, blocked = above = false, test(i, t, goal.to, on); };
+                    if (with(first))
+                        return best = t, true;
+                    const bool can = rest > first && with(rest);
+                    if (!can && !above) { // Not even with the highest one.
+                        if (blocked && back == (falls ? 0 : 2))
+                            shut = goal.far;
+                        continue;
+                    }
+                    const auto high = on;
+                    for (int more = 2; first + more < rest; more *= 2) // As low as it can be.
+                        if (with(first + more))
+                            return best = t, true;
+                    if (can)
+                        return t.top = rest, on = high, best = t, true;
+                }
+            return false;
+        };
+        for (const bool falls : {false, true}) {
+            if (falls ? !recipe.down : !recipe.across && !recipe.up)
+                continue;
+            std::vector<std::pair<int, int>> todo{{0, count}};
+            while (!todo.empty()) {
+                const auto [first, end] = todo.back();
+                todo.pop_back();
+                if (first >= end)
+                    continue;
+                const int middle = (first + end) / 2;
+                Try t;
+                Landing on;
+                if (start[std::size_t(middle)] == none || !look(middle, falls, t, on)) {
+                    todo.emplace_back(first, middle), todo.emplace_back(middle + 1, end);
+                    continue;
+                }
+                std::array<int, 2> last{middle, middle};
+                std::array<Landing, 2> at{on, on};
+                for (const int side : {0, 1})
+                    for (int i = middle + (side ? 1 : -1); i >= first && i < end && start[std::size_t(i)] != none; i += side ? 1 : -1) {
+                        Landing next;
+                        if (!test(i, t, at[std::size_t(side)].to, next))
+                            break;
+                        last[std::size_t(side)] = i, at[std::size_t(side)] = next;
+                    }
+                Jump jump;
+                for (std::size_t side = 0; side < 2; ++side) {
+                    const auto metres = [&](glm::vec2 p, int y) { return glm::vec3((p.x - float(recipe.edge)) * recipe.cell, (float(y) - .5f) * recipe.rise, (p.y - float(recipe.edge)) * recipe.cell); };
+                    jump.from[side] = metres(place(last[side]) - out * t.back, at[side].at), jump.to[side] = metres(place(last[side]) + out * (t.far - t.back), at[side].to);
+                }
+                jump.top = float(t.top) * recipe.rise;
+                // Not if walking from one end to the other takes no longer.
+                if (const auto seconds = secondsOf(jump.from[0], jump.to[0], jump.top); !walks(place(middle) - out * (t.back + .5f), on.at, place(middle) + out * (t.far - t.back), on.to, seconds * 3.5f / recipe.cell))
+                    draft->jumps.push_back(jump);
+                todo.emplace_back(first, last[0]), todo.emplace_back(last[1] + 1, end);
+            }
+        }
+    }
+    // Some of the edges. True when all are done.
+    bool leap() {
+        if (disc.empty())
+            for (int cz = -recipe.radius; cz <= recipe.radius; ++cz)
+                for (int cx = -recipe.radius; cx <= recipe.radius; ++cx)
+                    if (const int off = cx * cx + cz * cz, all = recipe.radius * recipe.radius; off <= all)
+                        disc.push_back({float(cx), float(cz), (float(recipe.radius) - std::sqrt(float(all - off))) * recipe.cell / recipe.rise});
+        looked = 0;
+        for (; edge < draft->polygons.size() * corners && looked < 60000; ++edge) {
+            const auto& polygon = draft->polygons[edge / corners];
+            const auto side = edge % corners;
+            if (side >= polygon.count || polygon.area >= crouch || (polygon.beside[side] != wall && polygon.beside[side] < border))
+                continue;
+            const auto a = draft->points[polygon.points[side]], b = draft->points[polygon.points[(side + 1) % polygon.count]];
+            const auto cells = [&](Point p) { return glm::vec2(float(p.x + recipe.edge), float(p.z + recipe.edge)); };
+            leave(cells(a), cells(b), float(a.y), float(b.y));
+        }
+        return edge >= draft->polygons.size() * corners;
+    }
+    // A line of sight could run around in a polygon that is not.
+    bool convex() const {
+        const auto& pm = *mesh.it;
+        for (int i = 0; i < pm.npolys; ++i) {
+            const auto* polygon = pm.polys + i * pm.nvp * 2;
+            int count = 0;
+            while (count < pm.nvp && polygon[count] != RC_MESH_NULL_IDX)
+                ++count;
+            const auto at = [&](int k) { return pm.verts + polygon[k % count] * 3; };
+            for (int k = 0; k < count; ++k)
+                if (const auto *a = at(k), *b = at(k + 1), *c = at(k + 2); (b[0] - a[0]) * (c[2] - b[2]) > (b[2] - a[2]) * (c[0] - b[0]))
+                    return false;
+        }
+        return true;
+    }
     // Empty, or why it cannot be. Goes on to the next stage.
     std::string next(std::shared_ptr<const Tile>& tile) {
         const auto said = [&](bool worked) { return worked && log.first.empty() ? std::string() : log.first.empty() ? std::string("there is not enough memory") : log.first; };
@@ -430,21 +774,31 @@ struct Builder::Work {
         case 3: return said(rcBuildLayerRegions(&log, *open.it, recipe.edge, recipe.smallest));
         case 4: {
             outlines.it = rcAllocContourSet();
-            // An outline that crosses itself or loses a hole is drawn again with every cell in it.
+            // An outline that crosses itself, loses a hole or gives a polygon that bends inwards is drawn again with every cell in it.
             const bool fine = outlines.it && rcBuildContours(&log, *open.it, tries ? 0.f : recipe.outline, recipe.longest, *outlines.it, RC_CONTOUR_TESS_WALL_EDGES | RC_CONTOUR_TESS_HEIGHT_ERROR, recipe.outlineHeight);
             return said(fine);
         }
         case 5:
             mesh.it = rcAllocPolyMesh();
-            return !outlines.it->nconts ? std::string() : said(mesh.it && rcBuildPolyMesh(&log, *outlines.it, corners, *mesh.it));
+            if (!outlines.it->nconts)
+                return {};
+            if (auto why = said(mesh.it && rcBuildPolyMesh(&log, *outlines.it, corners, *mesh.it)); !why.empty())
+                return why;
+            return tries || convex() ? std::string() : std::string("a polygon bends inwards");
         case 6:
             heights.it = rcAllocPolyMeshDetail();
             return !mesh.it->npolys ? std::string() : said(heights.it && rcBuildPolyMeshDetail(&log, *mesh.it, *open.it, recipe.samples * recipe.cell, recipe.sampleError * recipe.rise, *heights.it));
-        default: {
+        case 7: {
             std::string why;
-            tile = finish(why);
+            draft = finish(why);
+            if (!recipe.farthest || !draft || draft->polygons.empty())
+                tile = std::move(draft);
             return why;
         }
+        default:
+            if (leap())
+                tile = std::move(draft);
+            return {};
         }
     }
 };

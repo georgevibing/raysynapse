@@ -20,14 +20,15 @@ using Member = Handle<struct MemberTag>;
 struct AgentSettings {
     glm::vec3 at{0};
     Platform on{};           // `at` is in its space. Without it, `at` is in the world, and the agent is on whatever is there.
-    float radius = 0;        // 0 is that of the map. It cannot be more: make a second map for larger bodies.
+    float radius = 0;        // 0 is that of its body, which is Who::body. It cannot be more.
     float speed = 3.5f;      // Metres in a second.
+    float creep = .5f;       // Of the speed, where it has to crouch.
     float acceleration = 8;  // Metres in a second, for each second. Also how it stops.
     float turning = 12;      // Radians in a second, for `facing`.
     float weight = 1;        // Lighter ones make way for heavier ones. 1000 makes way for nobody, such as the player.
     Who who{};               // Who::speed is set to `speed`.
     bool driven = false;     // The game moves it, for example with a physics character: use `wanted` and call moved().
-    bool crosses = true;     // The crowd carries it over links in a straight line. Without it call finish().
+    bool crosses = true;     // The crowd carries it over links in a straight line, and through jumps on their curve. Without it call finish().
     std::uint64_t tag = 0;   // Your number for it. The crowd only hands it back.
 };
 enum class Doing : std::uint8_t {
@@ -59,6 +60,7 @@ struct Agent {
     float left = 0; // Metres to the goal.
     float held = 0; // Seconds without getting on, for example in a queue.
     Platform on{};  // It moves with this one. `velocity` is as seen from there.
+    bool crouched = false; // It is under a low ceiling, or will be in a moment. For engine::physics::Character::crouch().
 };
 struct Go {
     float stop = .1f; // How near is there, in metres.
@@ -73,6 +75,9 @@ struct Crossing {
     std::uint8_t kind = 0;
     glm::vec3 from{0}, to{0};
     float seconds = 0;
+    bool jumps = false; // A jump that the map has found, without a link. Its curve is that of something thrown, with its
+    float top = 0;      // highest point so many metres above the higher end.
+    [[nodiscard]] glm::vec3 along(float t) const; // Its place from 0 at the start to 1: on the curve, or on the line of a link.
 };
 struct CrowdSettings {
     unsigned most = 4096;    // How many members it takes.

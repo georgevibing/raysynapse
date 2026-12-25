@@ -35,7 +35,7 @@ class SkinPass {
         return setup && setup->vertices() ? setup->profile(packedMotion, firstPackedDraw) : render::SkinProfile{};
     }
 
-    void create(const wgpu::Device& device, const wgpu::Queue&, const wgpu::ShaderModule& module,
+    void create(const Device& device, const wgpu::Queue&, const wgpu::ShaderModule& module,
                 const render::Skinning& skinning, const render::Scene& scene, bool retainPositions) {
         using namespace wgpu;
         skinning.associate(scene);
@@ -116,7 +116,7 @@ class SkinPass {
     void committed() { history.committed(); }
 
   private:
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::Limits limits;
     size_t capacity{}, paletteBytes{}; // Vertices the buffers hold.
     uint64_t seen{};
@@ -150,12 +150,12 @@ class SkinPass {
         bool rebind = groups.empty();
         if (runs * profileStride > profiles.size()) {
             profiles.resize(std::bit_ceil(runs) * profileStride);
-            profileBuffer = allocate(BufferUsage::Uniform | BufferUsage::CopyDst, profiles.size());
+            gpu.replace(profileBuffer, allocate(BufferUsage::Uniform | BufferUsage::CopyDst, profiles.size()));
             rebind = true;
         }
         if (rows > paletteBytes) {
             paletteBytes = std::bit_ceil(rows);
-            palette = allocate(BufferUsage::Storage | BufferUsage::CopyDst, paletteBytes);
+            gpu.replace(palette, allocate(BufferUsage::Storage | BufferUsage::CopyDst, paletteBytes));
             rebind = true;
         }
         if (!synced || seen != setup->layout() || count > capacity) {
@@ -168,9 +168,9 @@ class SkinPass {
                 // Written whole from the CPU copy. A copy between buffers would run after the
                 // queue writes below and put old rows over new ones.
                 const auto data = BufferUsage::Storage | BufferUsage::CopyDst;
-                source = allocate(data, uint64_t(size) * sizeof(render::Vertex));
-                influences = allocate(data, uint64_t(size) * sizeof(render::SkinInfluence));
-                output = allocate(BufferUsage::Storage | BufferUsage::CopySrc, uint64_t(size) * sizeof(render::Vertex));
+                gpu.replace(source, allocate(data, uint64_t(size) * sizeof(render::Vertex)));
+                gpu.replace(influences, allocate(data, uint64_t(size) * sizeof(render::SkinInfluence)));
+                gpu.replace(output, allocate(BufferUsage::Storage | BufferUsage::CopySrc, uint64_t(size) * sizeof(render::Vertex)));
                 capacity = size;
                 rebind = whole = true;
             }

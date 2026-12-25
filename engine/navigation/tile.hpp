@@ -2,8 +2,10 @@
 // Inside the module: one square of ground, how it is made from triangles, and its bytes.
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -25,8 +27,12 @@ struct Recipe {
     int longest = 0;                       // Cells of an edge at a wall, or 0 for no limit.
     int smallest = 64;                     // Cells of an island that is kept.
     float samples = 6, sampleError = 1;    // Of the heights inside a polygon. Cells and voxels.
+    int low = 0;                           // Voxels of the body when it crouches, or 0.
+    int across = 0, down = 0, up = 0;      // How far it jumps. Cells, and voxels.
+    int farthest = 0;                      // Cells from an edge to where a jump can end, or 0 if it never jumps.
     bool operator==(const Recipe&) const = default;
 };
+inline constexpr std::uint8_t crouch = 32; // Added to the kind of ground where a body has to crouch. There are twice as many inside.
 struct Triangle {
     std::array<glm::vec3, 3> points; // World.
     std::uint8_t area = 1;           // From 1. 0 is ground that nobody walks on.
@@ -53,12 +59,22 @@ struct Point {
     bool operator==(const Point&) const = default;
 };
 // Never changes after it was made, so threads can share it.
+// A stretch of an edge from which the body can jump, and the line where it lands. Metres, as in Tile::extras. The curve
+// is that of something thrown, with its highest point `top` metres above the higher end.
+struct Jump {
+    std::array<glm::vec3, 2> from{}, to{};
+    float top = 0;
+};
+// The place on the curve of a jump, from 0 to 1. Not inline: MSVC 19.52 mixes it with loops around it and gives other heights.
+glm::vec3 thrown(glm::vec3 from, glm::vec3 to, float top, float t);
+float secondsOf(glm::vec3 from, glm::vec3 to, float top); // Until it has fallen from there, for the usual gravity.
 struct Tile {
     int x = 0, z = 0, base = 0; // In tiles, and in voxels above 0.
     std::vector<Point> points;
     std::vector<Polygon> polygons;
     std::vector<glm::vec3> extras; // Metres from the corner of the tile and from its base.
     std::vector<std::array<std::uint8_t, 4>> triangles; // Corners of the polygon first, then its extras.
+    std::vector<Jump> jumps;
     std::uint16_t pieces = 0;
 };
 [[nodiscard]] std::vector<std::byte> bytesOf(const Tile& tile);

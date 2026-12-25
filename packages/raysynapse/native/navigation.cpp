@@ -5,6 +5,9 @@
 
 #include "navigation.gen.hpp"
 #include "desk.hpp"
+#include "sheet.hpp"
+
+#include <engine/render/debug.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -17,29 +20,9 @@
 namespace {
 using namespace emscripten;
 using namespace engine::navigation;
-using package::address, package::given, package::keep, package::Address;
+using package::address, package::given, package::keep, package::Address, package::view, package::bytes, package::array;
 
-template <class T> std::span<const T> view(Address at, std::size_t count) { return {reinterpret_cast<const T*>(at), count}; }
-std::span<const std::byte> bytes(Address at, std::size_t size) { return view<std::byte>(at, size); }
-val array(std::span<const std::byte> from) { // A copy, which outlives the memory here.
-    return val::global("Uint8Array").new_(typed_memory_view(from.size(), reinterpret_cast<const unsigned char*>(from.data())));
-}
-
-class Row { // Of numbers, until the next call that answers with one.
-    std::vector<double> all;
-
-  public:
-    Row& start() {
-        all.clear();
-        return *this;
-    }
-    template <class... T> Row& add(T... numbers) {
-        (all.push_back(double(numbers)), ...);
-        return *this;
-    }
-    Row& add(glm::vec3 at) { return add(at.x, at.y, at.z); }
-    Address at() const { return reinterpret_cast<Address>(all.data()); }
-} row;
+package::Row row; // Until the next call that answers with one.
 
 struct Place {
     Pose pose;
@@ -57,13 +40,13 @@ void prices(Address from, unsigned count) { std::ranges::copy(view<float>(from, 
 Address shown(const Path& path) {
     row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size(), path.rest).add(path.missing);
     for (const auto& corner : path.corners)
-        row.add(corner.at).add(corner.link.number, corner.on.number).add(corner.local);
+        row.add(corner.at).add(corner.link.number, corner.on.number).add(corner.local).add(corner.jumps, corner.top);
     for (const auto polygon : path.polygons)
         row.add(polygon);
     return row.at();
 }
 Address shown(const Hit& hit) { return row.start().add(hit.wall, hit.distance).add(hit.at).add(hit.normal).at(); }
-Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number).at() : 0; }
+Address shown(const std::optional<Spot>& spot) { return spot ? row.start().add(spot->at).add(spot->polygon, spot->kind, spot->on.number, spot->low).at() : 0; }
 Spot spot(float x, float y, float z, unsigned polygon) { return {.at = {x, y, z}, .polygon = polygon}; }
 
 class Ways {
@@ -152,11 +135,17 @@ class Ways {
         const auto path = map.take(Ticket{ticket, own()});
         return path ? shown(*path) : 0;
     }
-    bool fresh(Address polygons, unsigned count, Address links, unsigned crossed, double version) const {
+    bool fresh(Address polygons, unsigned count, Address links, unsigned crossed, Address jumps, unsigned jumped, double version) const {
         const auto all = view<std::uint32_t>(polygons, count);
         Path path{.is = Is::complete, .corners = {}, .polygons = {all.begin(), all.end()}, .version = std::uint64_t(version)};
         for (const auto link : view<std::uint32_t>(links, crossed))
             path.corners.push_back({.at = {}, .link = {link, own()}, .on = {}, .local = {}});
+        const auto over = view<float>(jumps, jumped * 7); // Both ends of each, and its platform.
+        for (std::size_t i = 0; i < over.size(); i += 7) {
+            const Platform on{std::uint32_t(over[i + 6]), over[i + 6] > 0 ? own() : 0};
+            path.corners.push_back({.at = {}, .link = {}, .on = on, .local = {over[i], over[i + 1], over[i + 2]}, .jumps = true});
+            path.corners.push_back({.at = {}, .link = {}, .on = on, .local = {over[i + 3], over[i + 4], over[i + 5]}});
+        }
         return map.fresh(path, given<Who>());
     }
     bool reaches(float x, float y, float z, float a, float b, float c) const { return map.reaches({x, y, z}, {a, b, c}, given<Who>(), given<Reach>()); }
@@ -171,6 +160,7 @@ class Ways {
 
     unsigned id() const { return own(); }
     Address stats() const { return keep(map.stats()); }
+    Address draw() const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; map.draw(lines, given<Picture>()); draws.add(lines); }); }
     unsigned problems() const { return unsigned(map.problems().size()); }
     std::string problem(unsigned index) const { return index < map.problems().size() ? map.problems()[index] : std::string(); }
 };
@@ -184,7 +174,7 @@ class People {
         return out;
     }
     static void list(const Agent& a) { // In the order of `columns` in the script.
-        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held, a.on.number);
+        row.add(a.member.number, a.tag).add(a.at).add(a.velocity).add(a.wanted).add(a.facing).add(a.doing, a.why, a.left, a.held, a.on.number, a.crouched);
     }
 
   public:
@@ -222,11 +212,12 @@ class People {
         row.start(), list(crowd.state(member(number)));
         return row.at();
     }
+    Address draw(float x, float y, float z, float distance) const { return package::sheet.draw([&](auto& draws) { engine::render::DebugLines lines; crowd.draw(lines, {x, y, z}, distance); draws.add(lines); }); }
     Address crossings() const {
         const auto all = crowd.crossings();
         row.start().add(all.size());
         for (const auto& c : all)
-            row.add(c.member.number, c.link.number, c.kind, c.seconds).add(c.from).add(c.to);
+            row.add(c.member.number, c.link.number, c.kind, c.seconds).add(c.from).add(c.to).add(c.jumps, c.top);
         return row.at();
     }
     val save() const { return array(crowd.save()); }
@@ -237,16 +228,17 @@ class People {
 EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
     package::bindDesk();
     function("prices", &prices);
+    function("sheetWords", +[](unsigned index) { return package::sheet.words(index); });
 #define METHOD(name) .function(#name, &Ways::name)
     class_<Ways>("Ways").constructor<>()
         METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(platform) METHOD(drive) METHOD(pose) METHOD(remove) METHOD(open) METHOD(isOpen)
         METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(stream) METHOD(unload) METHOD(loaded) METHOD(bakeOverview) METHOD(loadOverview) METHOD(save) METHOD(restore)
         METHOD(nearest) METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(line) METHOD(wall) METHOD(slide) METHOD(random)
-        METHOD(id) METHOD(stats) METHOD(problems) METHOD(problem);
+        METHOD(id) METHOD(draw) METHOD(stats) METHOD(problems) METHOD(problem);
 #undef METHOD
 #define METHOD(name) .function(#name, &People::name)
     class_<People>("Crowd").constructor<Ways&>()
         METHOD(change) METHOD(go) METHOD(follow) METHOD(stop) METHOD(place) METHOD(moved) METHOD(finish) METHOD(abort) METHOD(look) METHOD(update) METHOD(waiting)
-        METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
+        METHOD(count) METHOD(agents) METHOD(state) METHOD(crossings) METHOD(draw) METHOD(save) METHOD(restore) METHOD(remove) METHOD(add);
 #undef METHOD
 }
