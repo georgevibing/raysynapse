@@ -213,6 +213,12 @@ export interface Quality {
    */
   sunDistance: number;
   /**
+   * Metres around the camera with sun shadows beyond the cascades, from two coarser maps of what
+   * stands still. Zero ends the shadows at sunDistance.
+   * @defaultValue 0
+   */
+  sunReach: number;
+  /**
    * Stage engine_stage_diffuse_grid after camera and material programs.
    * @defaultValue false
    */
@@ -1943,6 +1949,7 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['indirectSurfaces', 'bool'],
     ['sunCascades', 'u32'],
     ['sunDistance', 'f32'],
+    ['sunReach', 'f32'],
     ['diffuseGrid', 'bool'],
     ['diffuseDraws', 'u32'],
     ['temporalScale', 'enum', 'TemporalScale'],

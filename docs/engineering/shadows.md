@@ -40,7 +40,7 @@ A published answer to light on bumps that a surface has turned away from was als
 5. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 4 draw everywhere else.
 6. **Lamp cost** on a laptop, with a default that fits.
 
-Steps 1 and 2 are done. Step 3 was added on 25 December 2026, after the first review. No limit below changed.
+Steps 1 to 3 are done. Step 3 was added on 25 December 2026, after the first review. It [missed two of its limits](../progress.md#sun-shadows-into-the-distance), and none was changed.
 
 The filter stays at 36 samples. The owner decided that on 23 December 2026.
 
@@ -60,9 +60,26 @@ Frozen on 25 December 2026, after the first picture with the published settings 
 
 A line is read where Unreal drew a surface. Its sky is black in these films. The median difference of a frame is taken off first, because the two light the shade a little differently.
 
+### Shadows into the distance
+
+Frozen on 25 December 2026, before the first picture of this step. The plan is one more sun map of the same size, wide and coarse, centred on the camera. It holds only what stands still. Turning never draws it again and walking seldom does.
+
+| | Limit |
+|---|---|
+| Beside Unreal, `scan`, `roofs` | Pixels lighter than Unreal by more than 12 codes: at most 0.50%, from 1.004%. Darker ones at most 0.1 points more, mean difference no larger |
+| `close` and `street` | No worse in any of the three numbers |
+| Time at 1920 × 1080 on an RTX 4090 | At most 0.1 ms a frame in each path, on both backends. A frame that draws the wide map again: at most 1 ms more |
+| How often it is drawn again | Never while the camera turns or a body moves. At most once every 5 s at 5 m/s |
+| Memory | One page, 4 MiB at 1024 |
+| Off | The same pictures, byte for byte |
+| In motion | No line where the wide map takes over and no jump when it is drawn again |
+
+Two limits were missed. The 0.50% was out of reach: 0.60% lies on the skyline and in the relief of the bricks, where a sun map changes nothing. And one map was not enough, so there are two.
+
 ## Tried and left out
 
 - **A shadowing term for bumps**, after [Chiang, Li and Burley](https://doi.org/10.1145/3306307.3328172) (2019). It removed the stripes in one close-up, and made every frame darker than Unreal. With that term and five simpler ones, pixels too dark rose from 0.54% to between 0.73 and 0.89% over eight frames.
 - **Less room for faces almost along the light.** The filter lets a tap follow the plane of its surface toward the light. Ending that below 3 degrees brought specks back on curved ground, 11 to 76 with the hard filter. It now ends only for faces that have turned away.
 - **A soft edge at contact everywhere, with contact shadows to hold small things.** It hid the teeth on a body. But a 5 cm cube on flat ground lost its shadow in a sun 11 degrees high, 6.75 cm from the cube on, because contact shadows end after 60 pixels. In the film beside Unreal the gain in `close` fell from 31% to 5%. So the soft edge now belongs to bodies alone.
+- **One wide map for the distance.** Out to 320 m its texels are 0.8 m wide, and light came through the foot of the houses right behind the last cascade. Out to 160 m it was clean and ended too early. Two maps have both.
 - **Contact shadows from pixels at an edge.** The published code lets them cast unless a game asks otherwise. On hills their crests drew 669 dots. They cast nothing now, and the film beside Unreal kept its gain.

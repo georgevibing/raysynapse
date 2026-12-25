@@ -32,7 +32,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline bool raster::bounces()`
 - `using raster::Scale = engine::gpu::TemporalScale`
 - `using raster::History = engine::gpu::TemporalHistory`
-- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true}}` — Low, medium and high.
+- `inline constexpr Level raster::levels[]{ {512, 0, false, 0, 128}, {1024, .15f, true, 3, 1024, 40, 0, .01f, false, {}, Scale::native, History::output, true, 320}, {2048, .15f, true, 4, 1024, 80, 0, .01f, true, {}, Scale::native, History::automatic, true, 320}}` — Low, medium and high. The last two values are contact shadows and the metres that sun shadows reach.
 - `inline const Level& raster::level()`
 - `inline bool raster::cascades()`
 - `inline unsigned raster::sunMap()` — The one sun map serves the levels without cascades.
@@ -202,6 +202,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `engine::gpu::TemporalScale detail = engine::gpu::TemporalScale::off` — How frames build up detail. native draws every pixel and keeps thin lines steady. percent67 and percent50 draw a smaller scene and rebuild the full image. off is the plain resolve. The history is what a view keeps for it: output takes 16 bytes a pixel, automatic 80 where that fits.
 - `engine::gpu::TemporalHistory history = engine::gpu::TemporalHistory::automatic`
 - `bool contactShadows = false` — Fine shadows of the sun where things touch: feet, stones, folds.
+- `float sunReach = 0` — Metres around the camera with sun shadows of what stands still, from two coarse maps beyond the cascades. Zero ends them at `sunDistance`.
 
 ### `raster::Controls`
 - `host::OutputSwitch output`

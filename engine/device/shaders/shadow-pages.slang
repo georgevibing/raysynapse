@@ -295,6 +295,9 @@ float pageFilter(uint face,Transform transform,float4 clip,float3 geometricNorma
     return fine;
 }
 
+// The last wide map of shadows::Options::sunReach ends softly at its border. shadows::WIDE_FADE.
+float wideEnd(float value,float beyond,float edge) { return lerp(value,beyond,smoothstep(.9,1.,edge)); }
+
 float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
                      bool localOnly=false,bool relativeSpot=false,float3 relativePoint=float3(0)) {
     if(frame.reserved[2].x<=0 || frame.filterData.w<0) return 1.;
@@ -316,7 +319,9 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
     float3 w=0.;
     // Cascades fitted to the view: pick by containment in depth as well, fade
     // to lit toward sunDistance and leave anything beyond every cascade lit.
-    bool fitted=false;
+    // With wide maps (shadows::Options::sunReach) after them, fade to the first of those instead.
+    bool fitted=false,wide=false;
+    uint near=0u; // How many maps come before the wide ones.
     float texelBias=0.,fade=0.;
     if(kind==2u) {
         float3 axis=abs(ray);
@@ -328,17 +333,19 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
     } else if(kind==3u) {
         if(localOnly) return 1.;
         fitted=shadowTable[source+4u]!=0u;
+        wide=shadowTable[source+4u]>1u;
+        near=shadowTable[source+1u]+1u-shadowTable[source+4u];
         if(fitted) {
             float4 plane=pageColumn(source+8u);
             float viewDepth=dot(plane.xyz,p)+plane.w;
             fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),viewDepth);
-            if(fade>=1.) return 1.;
+            if(fade>=1. && !wide) return 1.;
             texelBias=asfloat(shadowTable[source+7u]);
         }
     }
     uint count=kind==1u?1u:(kind==2u?3u:shadowTable[source+1]);
     float previous=0.,blend=0.,total=0.,result=fitted?1.:0.;
-    [loop] for(uint i=0u;i<count;++i) {
+    [loop] for(uint i=wide&&fade>=1.?near:0u;i<count;++i) {
         uint index=i;
         if(kind==2u) {
             if(w[i]<=0.) continue;
@@ -366,22 +373,24 @@ float pageVisibility(uint id,float3 p,float3 geometricNormal,float3 toLight,
         if(kind==1u) return value;
         if(kind==2u) total+=w[i]*value;
         else {
-            if(blend>0.) {
-                result=lerp(previous,value,blend);
-                break;
+            bool last=i+1u==count;
+            if(wide&&last) value=wideEnd(value,1.,edge);
+            if(blend<=0. && edge>.85 && !last) {
+                previous=value;
+                blend=smoothstep(.85,1.,edge);
+                continue;
             }
-            if(edge<=.85 || i+1u==count) {
-                result=value;
-                break;
-            }
-            previous=value;
-            blend=smoothstep(.85,1.,edge);
+            result=blend>0. ? lerp(previous,value,blend) : value;
+            if(!wide || i>=near || fade<=0.) break;
+            previous=result;
+            blend=fade;
+            i=near-1u;
         }
     }
     if(kind==2u) return total/(w.x+w.y+w.z);
     // A receiver beyond the conservative root violates the host's bounds.
     // Beyond fitted cascades it is simply out of shadow range.
-    return lerp(result,1.,fade);
+    return wide ? result : lerp(result,1.,fade);
 }
 
 #if defined(LOBES) && !defined(PAGE_TEST)
@@ -444,15 +453,17 @@ float hairPages(uint id,float3 p,float3 n,float3 toLight,float none) {
         return hairFace(face,m,clip,n,toLight,0.);
     }
     float fade=0,texelBias=0;
+    bool wide=shadowTable[source+4u]>1u;
+    uint near=shadowTable[source+1u]+1u-shadowTable[source+4u];
     if(shadowTable[source+4u]!=0u) {
         float4 plane=pageColumn(source+8u);
         fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),dot(plane.xyz,p)+plane.w);
         texelBias=asfloat(shadowTable[source+7u]);
     }
-    if(fade>=1.) return none;
+    if(fade>=1. && !wide) return none;
     uint count=shadowTable[source+1u];
     float result=none,previous=0,blend=0;
-    [loop] for(uint i=0u;i<count;++i) {
+    [loop] for(uint i=wide&&fade>=1.?near:0u;i<count;++i) {
         uint face=first+stride*i;
         Transform m=pageMatrix(face);
         float4 clip=m.apply(float4(p,1));
@@ -463,16 +474,20 @@ float hairPages(uint id,float3 p,float3 n,float3 toLight,float none) {
             break;
         }
         float value=hairFace(face,m,clip,n,toLight,texelBias);
-        if(blend>0.) {
-            result=lerp(previous,value,blend);
-            break;
+        bool last=i+1u==count;
+        if(wide&&last) value=wideEnd(value,none,edge);
+        result=blend>0. ? lerp(previous,value,blend) : value;
+        if(blend<=0. && edge>.85 && !last) {
+            previous=value;
+            blend=smoothstep(.85,1.,edge);
+            continue;
         }
-        result=value;
-        if(edge<=.85 || i+1u==count) break;
-        previous=value;
-        blend=smoothstep(.85,1.,edge);
+        if(!wide || i>=near || fade<=0.) break;
+        previous=result;
+        blend=fade;
+        i=near-1u;
     }
-    return lerp(result,none,fade);
+    return wide ? result : lerp(result,none,fade);
 }
 #endif
 
@@ -484,13 +499,14 @@ float fittedSun(float3 p,float3 geometricNormal,float3 toLight) {
     if(frame.reserved[2].x<=0 || frame.filterData.w<0 || source==0u) return 1.;
     float4 plane=pageColumn(source+8u);
     float fade=smoothstep(asfloat(shadowTable[source+5u]),asfloat(shadowTable[source+6u]),dot(plane.xyz,p)+plane.w);
-    if(fade>=1.) return 1.;
+    bool wide=shadowTable[source+4u]>1u; // The last maps reach far around the camera.
+    if(fade>=1. && !wide) return 1.;
     float texelBias=asfloat(shadowTable[source+7u]), size=float(shadowTable[3]);
-    uint count=shadowTable[source+1u], stride=shadowTable[7];
+    uint count=shadowTable[source+1u], stride=shadowTable[7], near=count+1u-shadowTable[source+4u];
     float cosine=dot(geometricNormal,toLight);
     float divisor=abs(cosine)<1.e-6?(cosine<0?-1.e-6:1.e-6):cosine;
     float result=1.,previous=0.,blend=0.;
-    [loop] for(uint i=0u;i<4u;++i) { // shadows::MAX_FITTED
+    [loop] for(uint i=wide&&fade>=1.?near:0u;i<6u;++i) { // shadows::MAX_FITTED + WIDE_MAPS
         if(i>=count) break;
         uint face=source+12u+stride*i;
         Transform m=pageMatrix(face);
@@ -516,18 +532,20 @@ float fittedSun(float3 p,float3 geometricNormal,float3 toLight) {
 #endif
         float value=pageRead(shadowTable[face+16u],clip.xy*float2(.5,-.5)+.5,min(1.,clip.z+tolerance),slope,
                              PAGE_RISE*derivative*width/size,tolerance*.25,spread,texels);
-        if(blend>0.) {
-            result=lerp(previous,value,blend);
-            break;
+        bool last=i+1u==count;
+        if(wide&&last) value=wideEnd(value,1.,edge);
+        if(blend<=0. && edge>.85 && !last) {
+            previous=value;
+            blend=smoothstep(.85,1.,edge);
+            continue;
         }
-        if(edge<=.85 || i+1u==count) {
-            result=value;
-            break;
-        }
-        previous=value;
-        blend=smoothstep(.85,1.,edge);
+        result=blend>0. ? lerp(previous,value,blend) : value;
+        if(!wide || i>=near || fade<=0.) break;
+        previous=result;
+        blend=fade;
+        i=near-1u; // On to the first wide map.
     }
-    return lerp(result,1.,fade);
+    return wide ? result : lerp(result,1.,fade);
 }
 #undef PAGE_PRECISE
 #endif

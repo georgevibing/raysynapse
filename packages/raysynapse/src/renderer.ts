@@ -7,7 +7,7 @@ import { Native, preload } from './native.js';
 import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, snapshot } from './options.js';
-import { daylight, effectsOf, levels, look, reserved } from './presets.js';
+import { daylight, effectsOf, levels, look, reserved, wideMaps } from './presets.js';
 import { groupsFor } from './shaders.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
@@ -150,8 +150,10 @@ export interface LoadOptions {
 }
 /** Settings of the sun shadows that follow the camera. The quality level decides the rest. */
 export interface SunShadows {
-  /** Metres from the camera to the last shadow. */
+  /** Metres from the camera to the last detailed shadow, and the last of anything that moves. */
   readonly distance?: number;
+  /** Metres around the camera with coarse shadows of what stands still. 0 ends them at `distance`. */
+  readonly reach?: number;
   /** One to four steps of detail. */
   readonly cascades?: number;
 }
@@ -463,9 +465,10 @@ export class Renderer {
   }
   /** Change how far sun shadows reach. A field that is left out follows the quality level. */
   setSunShadows(settings: SunShadows): void {
-    const { distance, cascades } = settings;
+    const { distance, cascades, reach } = settings;
     if (distance !== undefined && !(distance > 0 && Number.isFinite(distance))) fail('option', 'The distance of sun shadows takes metres above 0');
     if (cascades !== undefined && !(Number.isInteger(cascades) && cascades >= 1 && cascades <= 4)) fail('option', 'cascades takes a whole number from 1 to 4');
+    if (reach !== undefined && !(reach >= 0 && Number.isFinite(reach))) fail('option', 'The reach of sun shadows takes metres from 0');
     this.#sun = { ...settings };
     if (this.#started) this.#select();
   }
@@ -678,8 +681,11 @@ export class Renderer {
   }
   #select(): void {
     const preset = levels[this.#level], index = (name: string, value: string): number => enums[name]!.find((entry) => entry[0] === value)![1];
-    const cascades = preset.cascades ? Math.min(this.#sun.cascades ?? preset.cascades, Math.max(1, this.#quality.shadowPages)) : 0;
-    this.#native.run('select', cascades, cascades ? (this.#sun.distance ?? preset.sunDistance) : 0, preset.pageSize, index('TemporalScale', preset.scale), index('TemporalHistory', preset.history), preset.reflections);
+    const pages = this.#quality.shadowPages, cascades = preset.cascades ? Math.min(this.#sun.cascades ?? preset.cascades, Math.max(1, pages)) : 0;
+    const distance = cascades ? (this.#sun.distance ?? preset.sunDistance) : 0, wanted = this.#sun.reach ?? preset.sunReach;
+    // The wide maps need pages of their own and something to add to the cascades.
+    const reach = cascades && wanted > distance && cascades + wideMaps <= pages ? wanted : 0;
+    this.#native.run('select', cascades, distance, reach, preset.pageSize, index('TemporalScale', preset.scale), index('TemporalHistory', preset.history), preset.reflections);
     this.#touched = true;
   }
 

@@ -198,7 +198,7 @@ class Renderer : public package::Cameras {
         sentOutput = {};
         shaded = false;
     }
-    void select(unsigned cascades, float distance, unsigned page, unsigned scale, unsigned history, bool reflections) {
+    void select(unsigned cascades, float distance, float reach, unsigned page, unsigned scale, unsigned history, bool reflections) {
         // A level takes what the pipeline reserved. Without Quality::temporalScale every level draws without it.
         gpu::ViewProfile views{.screenReflections = reflections && active->hasScreenReflections()};
         if (options[Option::Quality_temporalScale]) {
@@ -206,7 +206,7 @@ class Renderer : public package::Cameras {
             views.temporalHistory = gpu::TemporalHistory(history);
         }
         active->selectViews(views);
-        active->selectRaster(active->rasterProfile(), cascades, distance, page);
+        active->selectRaster(active->rasterProfile(), cascades, distance, page, reach);
     }
     void setSunCascades(unsigned cascades, float distance) { active->setSunCascades(cascades, distance); }
     void resetHistory() { active->reset(); }

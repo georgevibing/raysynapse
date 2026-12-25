@@ -99,7 +99,10 @@ kit-check out/town --dense-cost                                          # times
 kit-check out/scan --dense-cost 0.5                                      # with half a pixel of error, also for --dense-film
 kit-check out/scan --dense-contact                                       # that film again with contact shadows
 kit-check out/scan --dense-contact-cost                                  # each path off, on, off and on. Needs -DKIT_CHECK_COST=ON
+kit-check out/scan --dense-wide                                          # near-*.png and wide-*.png, without and with shadows beyond 80 m
+kit-check out/scan --dense-wide-cost                                     # the same four turns, and a camera that draws both far maps every frame
 node dense-web.mjs out/web/player out/scan out/contact-web --contact --clusters # the same times in a browser
+node dense-web.mjs out/web/player out/scan out/wide-web --wide --clusters    # the far maps in a browser: times, and both pictures of each path's first view
 node dense-web.mjs out/web/player out/town out/town-web                  # the same pictures in a browser, or --time [--medium] [--reverse]
 kit-check out/stream --dense-travel                                      # each path at 60 frames a second, with packs that stream
 node dense-web.mjs out/web/player out/stream out/stream-web --travel     # the same in a browser

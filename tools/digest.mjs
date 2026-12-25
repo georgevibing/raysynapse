@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 3600, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3900, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([

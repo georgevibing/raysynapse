@@ -89,13 +89,14 @@ struct Town {
     // reflections, bloom, tone curve and metering.
     // `clusters` takes Quality::virtualGeometry, for packs that were imported with it, and `most` MiB for them.
     // `medium` is that level of the starter.
-    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true, unsigned most = 1024, bool medium = false, bool contact = false) const {
+    [[nodiscard]] gpu::Quality quality(bool clusters = false, bool culling = true, unsigned most = 1024, bool medium = false, bool contact = false, bool wide = false) const {
         gpu::Quality q{.shadowResolution = 128, .photometric = true, .environment = &light};
         q.temporalScale = gpu::TemporalScale::native;
         q.temporalHistory = medium ? gpu::TemporalHistory::output : gpu::TemporalHistory::automatic;
         q.sunCascades = medium ? 3 : 4;
         q.pageSize = 1024;
         q.sunDistance = medium ? 40.f : 80.f;
+        q.sunReach = wide ? reach : 0;
         q.virtualGeometry = clusters ? most : 0;
         q.occlusionCulling = culling;
         q.contactShadows = contact;
@@ -103,6 +104,8 @@ struct Town {
             q.shaders = {"sway"};
         return q;
     }
+    // Metres of Quality::sunReach where a step asks for the wide sun maps.
+    static constexpr float reach = 320;
     [[nodiscard]] static gpu::Effects effects(bool contact = false) {
         gpu::Effects e;
         e.contactShadows.enabled = contact;
@@ -159,21 +162,25 @@ inline void report(const gpu::Pipeline& pipeline) {
 // Writes ours-<shot>-<frame>.png of the first, the middle and the last pose of each shot, held until it settles,
 // and full-<shot>-<frame>.png of the same pose with every triangle. The two differ by what the detail levels change.
 // With packs that have clusters it also writes clusters-<shot>-<frame>.png. With `film` it writes the first 60
-// frames of each shot as they play, to compare what changes from one to the next. With `contact` it writes only
-// plain-*.png and contact-*.png, every triangle without and with contact shadows.
-inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film, float detail, bool contact = false) {
+// frames of each shot as they play, to compare what changes from one to the next. With `pair` it writes only two
+// kinds, every triangle: plain-*.png and contact-*.png without and with contact shadows, or near-*.png and wide-*.png
+// without and with the wide sun maps, both with contact shadows.
+enum class Pair { none, contact, wide };
+inline void draw(const fs::path& root, const fs::path& folder, bool debug, bool film, float detail, Pair pair = Pair::none) {
     Town town(folder, folder);
     town.stage.detail(detail);
     gpu::Config config{.width = town.wide, .height = town.high, .shaderDirectory = root / "shaders", .canvas = "#view", .repeatable = true};
     config.debug = debug;
     const float usual = town.stage.detail();
-    const auto kinds = contact ? std::vector<std::string>{"plain", "contact"} : std::vector<std::string>{"ours", "full", "clusters"};
+    const auto kinds = pair == Pair::contact ? std::vector<std::string>{"plain", "contact"}
+                       : pair == Pair::wide  ? std::vector<std::string>{"near", "wide"}
+                                             : std::vector<std::string>{"ours", "full", "clusters"};
     for (const auto& kind : kinds) {
-        const bool full = kind == "full" || contact, clusters = kind == "clusters", fine = kind == "contact";
+        const bool full = kind == "full" || pair != Pair::none, clusters = kind == "clusters", fine = kind == "contact" || pair == Pair::wide;
         if (clusters && town.stage.scene().clusters.empty())
             break;
         town.stage.detail(full ? 0 : usual);
-        gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters, true, 1024, false, fine));
+        gpu::Pipeline pipeline(town.stage.scene(), config, town.quality(clusters, true, 1024, false, fine, kind == "wide"));
         if (kind == kinds.front())
             std::cout << pipeline.adapter() << ", millions of triangles before the camera\n" << std::fixed << std::setprecision(2);
         float time = 0;
@@ -275,33 +282,54 @@ inline void travel(const fs::path& shaders, const fs::path& folder) {
 namespace densecheck {
 // What the town costs: kit-check <folder> --dense-cost in a build with -DKIT_CHECK_COST=ON. Each shot plays
 // twice, forwards and backwards, after it has settled on its first pose. With and without the test for hidden objects.
-// What contact shadows cost: each path without, with, without and with them again, in one renderer. Switching from
-// one frame to the next would also time what the search for hidden objects does after a switch.
-inline void contactCost(const fs::path& shaders, const fs::path& folder) {
+// What contact shadows or the wide sun maps cost: each path without, with, without and with them again, in one renderer.
+// Switching from one frame to the next would also time what the search for hidden objects does after a switch.
+inline void pairCost(const fs::path& shaders, const fs::path& folder, Pair pair) {
     Town town(folder, folder);
     costcheck::Busy busy;
-    auto quality = town.quality(!town.stage.scene().clusters.empty(), true, 1024, false, true);
+    const bool wide = pair == Pair::wide;
+    auto quality = town.quality(!town.stage.scene().clusters.empty(), true, 1024, false, true, wide);
     quality.benchmark = true;
     gpu::Pipeline pipeline(town.stage.scene(), {.width = town.wide, .height = town.high, .shaderDirectory = shaders, .repeatable = true}, quality);
     std::cout << pipeline.adapter() << ' ' << town.wide << " x " << town.high
-              << ", median ms of the graphics card without, with, without and with contact shadows\n" << std::fixed << std::setprecision(3);
+              << ", median and longest ms of the graphics card without, with, without and with " << (wide ? "the wide sun maps, with the median for shadow maps and how many were drawn" : "contact shadows") << '\n' << std::fixed << std::setprecision(3);
     float time = 0;
-    for (const auto& [name, list] : town.shots) {
+    auto shots = town.shots;
+    if (wide) {
+        // Every frame jumps far enough to draw both wide maps again.
+        auto there = shots.back().second.front();
+        const auto step = 60.f * glm::normalize(glm::cross(town.sun, glm::vec3(0, 1, 0)));
+        auto& [name, list] = shots.emplace_back("jumps", std::vector<Town::Pose>{});
+        for (int i = 0; i < 60; ++i)
+            list.push_back(i & 1 ? Town::Pose{there.eye + step, there.look + step} : there);
+    }
+    for (const auto& [name, list] : shots) {
         std::cout << "  " << std::setw(7) << std::left << name;
-        for (const bool contact : {false, true, false, true}) {
+        for (const bool on : {false, true, false, true}) {
             std::vector<double> times;
+            std::vector<double> shadows;
+            uint32_t drawn = 0;
+            if (wide)
+                pipeline.setSunCascades(quality.sunCascades, quality.sunDistance, on ? quality.sunReach : 0);
             for (int i = -20; i < int(list.size()); ++i) {
                 town.stage.update(1.f / float(town.rate));
                 (void)town.stage.sync(pipeline);
-                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(contact), town.stage.policy());
+                pipeline.draw(town.view(list[std::size_t(std::max(i, 0))], time), town.lighting(), Town::effects(wide || on), town.stage.policy());
                 time += 1.f / float(town.rate);
                 pipeline.benchmarkWait();
-                if (i >= 0)
-                    times.push_back(pipeline.benchmarkSample().gpuMs);
+                if (i >= 0) {
+                    const auto sample = pipeline.benchmarkSample();
+                    times.push_back(sample.gpuMs);
+                    shadows.push_back(sample.lightMs);
+                    drawn += pipeline.shadowStats().updates;
+                }
                 busy();
             }
             std::ranges::sort(times);
-            std::cout << "  " << times[times.size() / 2];
+            std::ranges::sort(shadows);
+            std::cout << "  " << times[times.size() / 2] << ' ' << times.back();
+            if (wide)
+                std::cout << " (" << shadows[shadows.size() / 2] << " for " << drawn << " maps)";
         }
         std::cout << std::endl;
     }
@@ -358,12 +386,18 @@ struct Browser {
     std::optional<gpu::Pipeline> pipeline;
     float time = 0;
     bool contact = false; // Reserves contact shadows when the renderer opens, and draws them.
+    bool wide = false;    // The same for the wide sun maps.
     void open(bool clusters, bool culling, unsigned most, bool medium) {
         pipeline.reset();
         time = 0; // The same wind for both.
         pipeline.emplace(town.stage.scene(),
                          gpu::Config{.width = town.wide, .height = town.high, .shaderDirectory = "/shaders", .canvas = "#view", .repeatable = true},
-                         town.quality(clusters, culling, most, medium, contact));
+                         town.quality(clusters, culling, most, medium, contact, wide));
+    }
+    void shadows(bool contacts, bool far) {
+        if (pipeline && far != wide)
+            pipeline->setSunCascades(4, 80, far ? Town::reach : 0); // As Town::quality has them at High.
+        contact = contacts, wide = far;
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();

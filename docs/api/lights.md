@@ -18,11 +18,14 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `constexpr float engine::render::shadows::FADE = .1f`
 - `constexpr float engine::render::shadows::TEXEL_BIAS = .5f`
 - `constexpr float engine::render::shadows::OWN = .85f` — A point is shaded by the first cascade that holds it.
+- `constexpr uint32_t engine::render::shadows::WIDE_MAPS = 2` — Options::sunReach takes this many maps. Each follows the camera in steps of a sixteenth of its width and stays while the camera is within three quarters of a step.
+- `constexpr float engine::render::shadows::WIDE_FADE = .9f`
+- `constexpr float engine::render::shadows::WIDE = 1.25f`
 - `constexpr uint64_t engine::render::shadows::residentBytes(uint32_t count, uint32_t size, uint32_t inFlight = 3)` — One array, one live table, a staging table per frame and one 256-byte draw constant per layer per frame.
 - `inline std::array<float, MAX_FITTED> engine::render::shadows::sunSplits(uint32_t count, float nearClip, float distance, float blend)` — View depths in metres where fitted cascades 0..count-1 end.
 - `inline Slice engine::render::shadows::sunSlice(const Perspective& camera, float from, float to)`
 - `inline bool engine::render::shadows::needsCube(const lights::Light& light)` — A light whose spot is wider than 60 degrees, or a point light, needs a cube of six pages.
-- `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
+- `inline uint32_t engine::render::shadows::requirePages(uint32_t slots, const Options& options, std::span<const lights::Light> sources)` — Every selected source needs its whole root in the pool: one page per sun cascade, two for the wide sun maps, six for the legacy point light, six for a cube light and one for a spot. Throws naming Quality::shadowPages.
 - `enum class engine::render::shadows::Readers { anywhere, view, surfaces }` — Who reads the fitted sun cascades of one view.
 - `enum class engine::render::shadows::Still { none, draw, save, load }` — What a page does with the second layer that holds the depth of what stands still.
 - `inline constexpr std::string_view engine::materials::kEnvironmentToolRevision = assets::kToolRevision` — RSE1 / RSE2. One linear RGBA16F texture with 4 x 3 square tiles, no hardware mips. Each square includes a one-texel seam margin on every side.
@@ -78,7 +81,8 @@ Note: Internal shadow scheduler types (`Set`, `State`, `Update`) remain in `engi
 - `bool refineDirectional = false` — Experimental pressure relief. Receiver bounds must enclose shading positions, including any extrapolation beyond triangle edges.
 - `float sunDistance = 0` — Sun shadows out to this view depth in metres, in `cascades` (1 to 4) maps fitted to each view's frustum every frame. Zero keeps the original cascades nested around Effects::center.
 - `float sunSplit = .75f` — Where fitted cascades split: 0 uniform, 1 logarithmic, between them a blend.
-- `static Options sun(uint32_t count, float distance)` — Sun shadows out to `distance` metres in `count` cascades fitted to each view, and nothing else.
+- `float sunReach = 0` — Two more maps beyond the cascades, for shadows out to this many metres around the camera. The first reaches as many times farther than sunDistance as the second reaches farther than the first. Zero is none.
+- `static Options sun(uint32_t count, float distance, float reach = 0)` — Sun shadows out to `distance` metres in `count` cascades fitted to each view, with wide maps out to `reach` metres unless it is zero, and nothing else.
 
 ### `engine::render::shadows::Slice` — Smallest sphere around the part of the view between two view depths.
 - `glm::vec3 center`

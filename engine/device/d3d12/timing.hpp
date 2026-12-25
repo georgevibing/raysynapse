@@ -34,9 +34,9 @@ class PassTimer {
         // As the last command of the list.
         void close(List& list) {
             current = nullptr;
-            if (auto* const slot = timer.slot; slot && !slot->names.empty())
-                list.ResolveQueryData(timer.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot->first, 2 * UINT(slot->names.size()),
-                                      timer.readback.Get(), UINT64(slot->first) * sizeof(UINT64));
+            if (const auto* const own = timer.slot; own && !own->names.empty())
+                list.ResolveQueryData(timer.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, own->first, 2 * UINT(own->names.size()),
+                                      timer.readback.Get(), UINT64(own->first) * sizeof(UINT64));
         }
         // After the queue has the list.
         void sent(UINT64 serial) {
