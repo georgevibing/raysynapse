@@ -272,7 +272,7 @@ Each stage leaves every player working, with the feature off until stage 7.
 | Stage | Delivers | Ends when |
 |---|---|---|
 | 1 | Clusters that keep their joints, and their form in a file | **Done, on this branch.** [What was built](#what-was-built) |
-| 2 | The rig importer writes them on request, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | **Done, on this branch, on the processor alone.** Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level. [How](#the-option-the-reader-and-the-detail-levels) |
+| 2 | The rig importer writes them on request, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | **Done, on this branch, on the processor alone.** Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level. [How](#the-importer-the-reader-and-the-detail-levels) |
 | 3 | The camera draws posed clusters on both backends, without the hidden-object test | **Drawn on both backends. One limit is missed:** up to 40 single pixels of 518,400 stray more than 3 of 255. [Results](#bodies-in-the-camera) |
 | 4 | Last frame's box and both rounds. Motion in the first frame of a body that comes into view. Motion of the others came with stage 3 | No trail behind a hand and nothing missing for a frame |
 | 5 | Shadows of the sun and the lamps | The shadow rows hold |
@@ -292,7 +292,7 @@ Later work: blend shapes on clusters. Unreal has none, so this would go past the
 | Loose boxes hide little | Clusters drawn beside those truly seen, in stage 4 | A sphere for each joint |
 | Weights in 11 bits show on a large hero | Not on the driver, up to 0.7 m. Still open for a hero of 500,000 triangles | Two words for a corner more |
 | Hair and lashes hardly simplify. 75,000 triangles of the driver's hair stay whole up to 20 m | Five hundred | They stay on today's path with levels of their own |
-| Import takes about five times as long with the option | [Measured](#the-option-the-reader-and-the-detail-levels) | It is off by default. Before stage 7, make the parts of a model at the same time |
+| Import takes about five times as long with the option | [Measured](#the-importer-the-reader-and-the-detail-levels) | It is off by default. Before stage 7, make the parts of a model at the same time |
 
 ## What was built
 
@@ -328,7 +328,7 @@ The [test](../../tools/skinned-clusters.test.mjs) has a body with a head and fou
 - cables one and two pixels wide stay in one piece from end to end, between 0.85 and 1.1 of their thickness
 - loose lashes cover as much from far away, held corners keep their joints and the stored form gives everything back
 
-### The option, the reader and the detail levels
+### The importer, the reader and the detail levels
 
 ```sh
 node engine/animation/model.mjs hero.glb out/hero --virtual-characters
@@ -396,6 +396,32 @@ The [player](../../examples/kit-check/bodies.cpp) draws a trunk of 8 joints with
 - **What falls back** draws its triangles, and `virtualGeometry().keeps` says why: shape keys, a see-through or outlined draw, a wireframe, a shader that moves vertices, no matrices, too many joints for the lists, no room for the simplest pieces. A device with too few bindings names that in `reason`.
 
 Not done in this stage: any time, the cables of the plan in a picture, a graphics card with few bindings, and a person who watches it.
+
+### Clusters or simpler versions
+
+The owner decided on 25 December 2026 that animated models get clusters by default, like static ones. The first times below show that they do not pay for a few bodies. So the renderer chooses, once a frame for each view, and there is no setting.
+
+**The rule.** Bodies come from clusters
+
+- where a still model in view comes from clusters too. The passes that pick them then run anyway
+- where a body streams its pieces. They come when a view asks for them, so a later change would show coarse ones first
+- from N triangles of bodies in view, counted as their simpler versions would draw them.
+
+Else the simpler versions draw, and `keeps` says so. Clusters end after 60 frames below seven tenths of N, or at once with a cut. In the first frame with clusters the simpler versions draw once more and the matrices of that frame are kept, or the motion of the next one would be wrong.
+
+**How N is found.** Written down before the times were taken, so that it does not follow the tables that judge it.
+
+1. Take groups of 1 to 24 stars, the test body of `kit-check-bodies`, with 82,000 and 328,000 triangles each, 3 m from the camera, without a world. The driver, whose tables judge the rule, takes no part.
+2. For each group measure what clusters take more than simpler versions, and the triangles of the simpler versions.
+3. Draw the straight line of least squares through these points. It crosses zero at the number of triangles from which clusters pay.
+4. N is that number and a quarter more, rounded up to the next 50,000, on each backend for itself. If the line does not cross zero within the groups, N is out of reach, and bodies come from clusters only for the first two reasons.
+
+**Limits**, proposals of 25 December 2026, written down before the times as well. The owner has the last word.
+
+| Limit | |
+|---|---|
+| No row of the driver alone or of the town is more than 3% slower with the rule than with simpler versions | |
+| 24 drivers near the camera in the town are at least 25% faster than with every triangle, on both backends | |
 
 ## Changes that wait
 

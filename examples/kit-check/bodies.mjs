@@ -2,7 +2,7 @@
 // Posed bodies drawn from clusters by kit-check-bodies (bodies.cpp), against the same frame with every triangle.
 //   node bodies.mjs <folder from kit-check-bodies>
 //   node bodies.mjs --web <player folder> <new folder> [<other.rig>]
-//   node bodies.mjs --cost [--web [--passes]] [--world <folder>] <player> <bodies>:<metres>[,...] [<file.rig> ...]
+//   node bodies.mjs --cost [--web [--passes]] [--world <folder>] [--ways <name>,...] <player> <bodies>:<metres>[,...] [<file.rig> ...]
 //     times bodies with every triangle, from simpler versions, from clusters and as the renderer chooses. Windows needs
 //     -DKIT_CHECK_COST=ON. --world takes a folder of reference/dense-scene.mjs and draws each file as it is
 //   node bodies.mjs --beside <folder> <new picture> [<shot> ...]   puts clusters, detail levels and triangles side by side
@@ -69,8 +69,9 @@ async function capture(player, out, rig) {
 // `player` is a program that was built with -DKIT_CHECK_COST=ON, or with --web the folder of a web player. With `world`, a
 // folder of reference/dense-scene.mjs, they stand between still objects from clusters, and each file is a way of its own.
 // `passes` also prints the time of each pass of a browser frame.
-async function cost(player, { web, world, passes }, scenes, rigs) {
-  const ways = world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0], [3, 'rule', 0]];
+async function cost(player, { web, world, passes, some }, scenes, rigs) {
+  const ways = (world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0], [3, 'rule', 0]])
+    .filter(([, name]) => !some || some.split(',').includes(name));
   const say = (label) => { // What else runs on the card. This player does not draw yet.
     const seen = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,power.draw,clocks.gr,memory.used', '--format=csv,noheader'], { encoding: 'utf8' });
     console.log(`CARD ${label} ${seen.stdout?.trim() || 'unknown'}`);
@@ -80,7 +81,7 @@ async function cost(player, { web, world, passes }, scenes, rigs) {
     for (const [count, distance] of scenes) {
       await pause(1000);
       say(`${count} at ${distance} m`);
-      const done = spawnSync(player, ['--cost', String(count), String(distance), ...rigs.flatMap((rig) => ['--rig', rig]), ...(world ? ['--world', world] : [])], { stdio: 'inherit' });
+      const done = spawnSync(player, ['--cost', String(count), String(distance), ...rigs.flatMap((rig) => ['--rig', rig]), ...(world ? ['--world', world] : []), ...(some ? ['--ways', some] : [])], { stdio: 'inherit' });
       if (done.status) throw Error(`The player stopped with ${done.status}`);
     }
     return;
@@ -203,10 +204,10 @@ export function check(dir) {
 
 const args = process.argv.slice(2);
 if (args[0] === '--cost') {
-  const at = args.indexOf('--world'), [, world] = at < 0 ? [] : args.splice(at, 2), web = args.includes('--web'), passes = args.includes('--passes');
+  const take = (name) => { const at = args.indexOf(name); return at < 0 ? undefined : args.splice(at, 2)[1]; }, world = take('--world'), some = take('--ways'), web = args.includes('--web'), passes = args.includes('--passes');
   const [player, scenes, ...rigs] = args.slice(1).filter((a) => a !== '--web' && a !== '--passes');
-  if (!scenes || (world && !rigs.length)) throw Error('Usage: node bodies.mjs --cost [--web [--passes]] [--world <folder>] <player> <bodies>:<metres>[,...] [<file.rig> ...]');
-  await cost(player, { web, world, passes }, scenes.split(',').map((scene) => scene.split(':').map(Number)), rigs);
+  if (!scenes || (world && !rigs.length)) throw Error('Usage: node bodies.mjs --cost [--web [--passes]] [--world <folder>] [--ways <name>,...] <player> <bodies>:<metres>[,...] [<file.rig> ...]');
+  await cost(player, { web, world, passes, some }, scenes.split(',').map((scene) => scene.split(':').map(Number)), rigs);
 } else
 if (args[0] === '--beside' && args.length >= 3) beside(args[1], args[2], args.length > 3 ? args.slice(3) : ['near', 'far', 'edge']);
 else if (args[0] === '--web' && (args.length === 3 || args.length === 4)) {

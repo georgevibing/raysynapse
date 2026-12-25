@@ -250,6 +250,7 @@ struct Cost {
     std::unique_ptr<gpu::Pipeline> pipeline;
     fs::path plate, world;
     int count = 1, drawn = 0;
+    std::uint64_t seen = 0; // Triangles that the simpler versions of the bodies have, or the bodies. The renderer chooses by that.
     float distance = 3;
     static constexpr float STREET = 60; // Where the first row stands in the world.
 
@@ -326,12 +327,20 @@ struct Cost {
         render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), distance > 10 ? .5f : 1.1f, float(WIDE) / HIGH, .05f, 200},
                                .width = WIDE, .height = HIGH, .time = float(drawn) / 60, .sampling = render::Sampling::temporal};
         view.cut = drawn++ == 0;
-        pipeline->draw(view, l, e, place->policy());
+        const auto policy = place->policy();
+        pipeline->draw(view, l, e, policy);
+        const auto& scene = place->scene();
+        seen = 0;
+        for (unsigned id = scene.deform.firstDraw; id < scene.draws.size(); ++id) {
+            render::DrawStyle style{};
+            policy.configure(id, scene.materials[scene.draws[id].material], style);
+            seen += (style.indexCount ? style.indexCount : scene.draws[id].indexCount) / 3;
+        }
     }
     [[nodiscard]] std::string state() const {
         const auto s = pipeline->virtualGeometry();
         std::ostringstream text;
-        text << s.draws << " bodies' parts from clusters, " << s.kept << " kept " << s.keeps << ", " << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
+        text << seen << " in view, " << s.draws << " bodies' parts from clusters, " << s.kept << " kept " << s.keeps << ", " << s.triangles << " triangles with nothing left out, " << s.waiting << " waiting" << (s.full ? ", FULL" : "");
         return text.str();
     }
 };
@@ -402,7 +411,10 @@ int main(int argc, char** argv) try {
 #ifdef ENGINE_STUDIO_BENCHMARK
     // In a build with -DKIT_CHECK_COST=ON: --cost <bodies> <metres> [--rig <file>]... [--world <folder>]. Each way to
     // draw twice, in turns.
+    // --ways names some of them.
+    std::string some;
     take("--world", [&](std::string folder) { world = std::move(folder); });
+    take("--ways", [&](std::string names) { some = std::move(names); });
     if (args.size() == 3 && args[0] == "--cost") {
         const fs::path root = fs::absolute(argv[0]).parent_path();
         if (rigs.empty())
@@ -417,6 +429,8 @@ int main(int argc, char** argv) try {
         else
             for (const auto& file : rigs)
                 ways.push_back({Draws::clusters, fs::path(file).stem().string(), file});
+        if (!some.empty())
+            std::erase_if(ways, [&](const Way& way) { return !("," + some + ",").contains("," + way.name + ","); });
         Cost cost(root / "shaders", root / "bodies/plate.pack", world, std::stoi(std::string(args[1])), std::stof(std::string(args[2])));
         costcheck::Busy busy;
         std::cout << std::fixed << std::setprecision(2);

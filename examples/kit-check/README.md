@@ -405,7 +405,7 @@ The folder for the pictures must be new. `PLAYWRIGHT_PATH` names Playwright when
 
 `LIMIT NOT MET` is not a failure. It names shots in which single pixels differ by more than 3 of 255 at next to no error. [The plan](../../docs/engineering/virtual-characters.md#bodies-in-the-camera) has the numbers and the reason.
 
-To look at a model of your own, import it with `--virtual-characters` and give its `.rig` file. Its frames have no limits. The picture then has a row for each shot, with virtual geometry, simpler versions and every triangle from left to right.
+To look at a model of your own, import it and give its `.rig` file. Its frames have no limits. The picture then has a row for each shot, with virtual geometry, simpler versions and every triangle from left to right.
 
 ```sh
 out/kit-check/bodies-player/kit-check-bodies.exe out/hero-win --rig out/hero.rig
