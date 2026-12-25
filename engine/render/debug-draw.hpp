@@ -141,6 +141,8 @@ template <class F> void writeStrokes(std::string_view text, F&& line, bool left 
 class DebugDraw {
   public:
     static constexpr std::size_t capacity = 65536, maxLabels = 1024, maxText = 256, maxChannels = 32;
+    // The screen has its own room and as many texts again, so that a full world hides no panel.
+    static constexpr std::size_t screenCapacity = 16384;
     static constexpr float maxCoordinate = 1e12f, maxWidth = 64;
     static constexpr unsigned SEGMENTS = 32;
 
@@ -517,16 +519,17 @@ class DebugDraw {
             same[i] = channel(other.groups[i].name, other.groups[i].shown);
         for (std::size_t kind = 0; kind < streams.size(); ++kind) {
             const auto& from = other.streams[kind];
-            auto& stream = streams[kind == SCREEN ? SCREEN : into];
+            const bool screen = kind == SCREEN;
+            auto& stream = streams[screen ? SCREEN : into];
             for (const auto& item : from.items) {
-                if (size() >= capacity) {
+                if (!room(screen)) {
                     ++turned.dropped;
                     break;
                 }
                 stream.items.push_back({item.record, item.until, same[item.channel]});
             }
             for (const auto& item : from.labels)
-                if (labelCount() < maxLabels)
+                if (labelsIn(screen) < maxLabels)
                     stream.labels.push_back({item.label, item.until, same[item.channel]});
                 else
                     ++turned.dropped;
@@ -543,18 +546,20 @@ class DebugDraw {
     [[nodiscard]] bool empty() const noexcept { return size() == 0 && labelCount() == 0; }
 
     // The list for one camera and a picture of `height` pixels: faces, then lines, then words. Shapes that
-    // are out of sight are left out. `out` keeps its allocation. At most `capacity` records.
+    // are out of sight are left out. `out` keeps its allocation. At most `capacity` records for the world
+    // and `screenCapacity` for the screen.
     DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const {
         out.clear();
         DebugDrawStats stats = turned;
         if (!camera.valid() || !(height > 0) || !std::isfinite(height))
             return stats;
         const Sight sight(camera);
+        auto limit = capacity;
         const auto put = [&](const DebugRecord& record) {
             const bool face = record.flags & DebugRecord::triangle;
             if (!sight.sees(record.a, record.b, face ? record.c : record.a)) {
                 ++stats.culled;
-            } else if (out.size() >= capacity) {
+            } else if (out.size() >= limit) {
                 ++stats.dropped;
             } else {
                 out.push_back(record);
@@ -590,6 +595,7 @@ class DebugDraw {
                 const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : distance) / height;
                 letters(item.label, false, [&](glm::vec2 p) { return item.label.position + (sight.right * p.x + sight.up * p.y) * pixel; });
             }
+        limit = out.size() + screenCapacity;
         // The screen is a plane before the camera, far enough away for exact pixels at a large coordinate.
         const auto away = (std::min)((std::max)({2 * sight.nearClip, 1.f, glm::length(sight.eye) * .01f}), .5f * (sight.nearClip + sight.farClip));
         const auto pixel = 2 * sight.extent.y * (sight.parallel ? 1 : away) / height;
@@ -727,6 +733,15 @@ class DebugDraw {
         const auto angle = TURN * float(i % SEGMENTS) / float(SEGMENTS);
         return u * std::cos(angle) + v * std::sin(angle);
     }
+    // For more lines and faces.
+    [[nodiscard]] std::size_t room(bool screen) const {
+        const auto there = streams[SCREEN].items.size(), taken = screen ? there : size() - there, most = screen ? screenCapacity : capacity;
+        return most - (std::min)(most, taken);
+    }
+    [[nodiscard]] std::size_t labelsIn(bool screen) const {
+        const auto there = streams[SCREEN].labels.size();
+        return screen ? there : labelCount() - there;
+    }
     [[nodiscard]] bool takes(const DebugStyle& style, bool screen) const {
         return on && (!still || screen) && (style.channel >= groups.size() || shown(style.channel));
     }
@@ -739,7 +754,7 @@ class DebugDraw {
             return *this;
         }
         auto& stream = streams[screen ? SCREEN : style.seconds > 0 ? TIMED : into];
-        if (labelCount() >= maxLabels) {
+        if (labelsIn(screen) >= maxLabels) {
             ++turned.dropped;
             return *this;
         }
@@ -756,7 +771,7 @@ class DebugDraw {
         }
         auto& items = streams[screen ? SCREEN : style.seconds > 0 ? TIMED : into].items;
         const auto before = items.size();
-        Pen pen{items, capacity - (std::min)(capacity, size()), now + double(style.seconds), style.channel,
+        Pen pen{items, room(screen), now + double(style.seconds), style.channel,
                 std::uint32_t(style.depth), style.color, style.width, style.fill};
         draw(pen);
         if (pen.bad || pen.full) {

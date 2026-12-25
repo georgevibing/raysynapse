@@ -300,6 +300,7 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `static constexpr std::size_t maxLabels = 1024`
 - `static constexpr std::size_t maxText = 256`
 - `static constexpr std::size_t maxChannels = 32`
+- `static constexpr std::size_t screenCapacity = 16384` — The screen has its own room and as many texts again, so that a full world hides no panel.
 - `static constexpr float maxCoordinate = 1e12f`
 - `static constexpr float maxWidth = 64`
 - `static constexpr unsigned SEGMENTS = 32`
@@ -348,7 +349,7 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `std::size_t size() const noexcept`
 - `std::size_t labelCount() const noexcept`
 - `bool empty() const noexcept`
-- `DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const` — The list for one camera and a picture of `height` pixels: faces, then lines, then words. At most `capacity` records.
+- `DebugDrawStats build(const Perspective& camera, float height, std::vector<DebugRecord>& out) const` — The list for one camera and a picture of `height` pixels: faces, then lines, then words. At most `capacity` records for the world and `screenCapacity` for the screen.
 
 ### `engine::gpu::PictureLayerName`
 - `PictureLayer layer`

@@ -203,6 +203,12 @@ void mistakes() {
     d.box({0, 0, 0}, {1, 1, 1}); // Needs 12, and 7 are left.
     require(d.size() == DebugDraw::capacity - 7, "a shape without room leaves nothing behind");
     require(list(d, out).dropped == 1, "and is counted");
+    d.screenBox({0, 0}, {9, 9}, {.fill = 1}).screenText({0, 0}, "A panel");
+    stats = list(d, out);
+    require(stats.dropped == 1 && stats.triangles == 2 && stats.labels == 1, "a full world leaves room for the screen");
+    for (std::size_t i = 0; i < DebugDraw::screenCapacity; ++i)
+        d.screenLine({0, 0}, {1, 1});
+    require(list(d, out).dropped > 1 && out.size() <= DebugDraw::capacity + DebugDraw::screenCapacity, "the screen has its own limit");
     d.frame(0);
     require(list(d, out).dropped == 0, "the counts are of one frame");
     for (std::size_t i = 0; i < DebugDraw::maxLabels + 5; ++i)

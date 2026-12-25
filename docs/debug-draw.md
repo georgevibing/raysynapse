@@ -79,7 +79,7 @@ A group that is hidden, and all calls after `enable(false)`, return at once. To 
 
 ## Limits
 
-- **65,536 lines and triangles, 1,024 texts and 32 groups.** A shape that does not fit is left out whole and counted in `dropped`.
+- **65,536 lines and triangles, 1,024 texts and 32 groups.** A shape that does not fit is left out whole and counted in `dropped`. What you draw on the screen has room of its own.
 - **Letters are ASCII.** Every other character is a box. Use the [HUD](text.md) for real text.
 - **Glass and smoke hide nothing**, because the picture keeps the distance of solid surfaces.
 - **One thread for each `DebugDraw`.** Give each thread its own and `add` them once a frame.
