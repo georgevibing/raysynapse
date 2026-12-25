@@ -2071,19 +2071,21 @@ inline void Policy::configure(unsigned id, const render::Material&, render::Draw
     }
     stage->look(id, scale, eye, frustum);
     const auto& source = stage->sources[id];
-    if (source.model == Stage::none || stage->detailError <= 0)
+    if (source.model == Stage::none)
         return;
     const auto& asset = stage->assets[source.model];
     const auto& part = asset.parts[source.part];
-    style.clusters = part.clusters;
-    style.clusterError = style.levelError = stage->detailError;
+    // Bounce light takes a simpler version even where the camera and the shadows draw every triangle.
+    const bool simplifies = stage->detailError > 0;
+    if (simplifies)
+        style.clusters = part.clusters, style.clusterError = style.levelError = stage->detailError;
     if (part.simpler.empty())
         return;
     // A mirrored copy has the same triangles, turned round, in a place of their own.
     const std::uint32_t shift = source.mirrored ? asset.flipped.first - asset.indices.first : 0;
     style.levels = part.simpler;
     style.levelShift = shift;
-    if (const auto* level = stage->simpler(id, scale)) {
+    if (const auto* level = simplifies ? stage->simpler(id, scale) : nullptr) {
         style.firstIndex = level->firstIndex + shift;
         style.indexCount = level->indexCount;
         ++stage->simplified;

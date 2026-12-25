@@ -1584,6 +1584,11 @@ void distant() {
     check(style.levels.size() == 2 && style.levels[0].firstIndex + style.levelShift == fine &&
               style.levels[1].indexCount == 3 && style.levels[1].error == .1f && style.levelError == .5f,
           "Shadow pages get the versions and the limit");
+    stage.detail(0);
+    const auto whole0 = offered(idAt(-3));
+    check(whole0.levels.size() == 2 && whole0.levelError == 0 && !whole0.indexCount && whole0.clusters == render::clusters::NONE,
+          "With every triangle asked for, only bounce light gets the versions");
+    stage.detail(.5f);
     camera.eye.z = -2.9f;
     packet = &frame();
     check(first(-3) == whole, "Close by, a copy draws all its triangles at once");

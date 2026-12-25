@@ -677,6 +677,8 @@ The plain boxes fitted before and cost the same. The other scenes pay for walls 
 
 Other programs used the card on that day. A row counts only if none of them, apart from the desktop, drew while it was taken. One to three rows stand behind each number, and one alone behind the floor before. The processor was shared too, so read its times as a rough guide.
 
+**Every triangle.** `Stage::detail(0)` draws models in full. Bounce light still takes a simpler version there. Before, a lamp could shine through a wall again.
+
 **Models that stream.** Light takes the finest version that loads with the model. A device test leaves the finer half of a mesh in its file. Without the rule it stops with an error, because the light reads detail that is not there.
 
 **Tried.** Rays through 1,024 draws never ran out of their 1,024 steps. With eight times as many the pictures differed by at most 0.002, at a brightness of about 1.1.
