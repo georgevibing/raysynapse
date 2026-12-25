@@ -28,7 +28,7 @@
 #include <engine/save/save.hpp>
 #endif
 #ifdef CHECK_navigation
-#include <engine/navigation/map.hpp>
+#include <engine/navigation/navigation.hpp>
 #endif
 #ifdef CHECK_physics
 #include <engine/physics/physics.hpp>

@@ -2,7 +2,9 @@
 
 Notable changes to the RaySynapse developer preview are recorded here.
 
-## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.9...HEAD)
+## [Unreleased](https://github.com/georgevibing/raysynapse/compare/v0.1.0-alpha.10...HEAD)
+
+## [0.1.0-alpha.10](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) · 2026-12-26
 
 ### Added
 

@@ -103,4 +103,4 @@ Replace `my_player` with your target name. Follow [Render a scene](../engine/ren
 
 Use the [roadmap](roadmap.md) to distinguish runnable experiments from verified features.
 
-The [alpha release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](build.md#qualification-and-limitations) before choosing a target.
+The [alpha release](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.10) includes the web viewer and source. These guides track main. Expect changes to APIs, shaders and asset formats. Check [tested platforms and limits](build.md#qualification-and-limitations) before choosing a target.
