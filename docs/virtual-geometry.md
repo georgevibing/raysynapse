@@ -4,7 +4,7 @@ Use a model with millions of triangles as it comes from the scanner or the sculp
 
 ## Turn it on
 
-**Virtual geometry is on by default.** The next build gives each static model with 10,000 triangles or more the pieces it needs, and plants from 1,000. Put a detailed model in `models/` and walk around it. To compare, change `set(GAME_VIRTUAL_GEOMETRY ON)` to `OFF` in CMakeLists.txt and detail levels draw everything. In your own loop `q.virtualGeometry = 0;` does the same.
+**Virtual geometry is on by default.** The next build gives each model with 10,000 triangles or more the pieces it needs, and plants from 1,000. Put a detailed model in `models/` and walk around it. To compare, change `set(GAME_VIRTUAL_GEOMETRY ON)` to `OFF` in CMakeLists.txt and detail levels draw everything. In your own loop `q.virtualGeometry = 0;` does the same.
 
 ### In your own loop
 
@@ -16,7 +16,7 @@ q.shadowPages = 4;       // Virtual geometry needs shadow pages. The sun cascade
 q.virtualGeometry = 256; // The default: the most megabytes for the pieces of all models. 0 is off.
 ```
 
-The [importer](import-support.md) decides for each mesh. `--virtual-geometry` makes pieces of every static mesh and `--no-virtual-geometry` of none.
+The [importer](import-support.md) decides for each mesh. `--virtual-geometry` makes pieces of every mesh and `--no-virtual-geometry` of none.
 
 A [stage](stage.md) does the rest. `stage.detail(1)` allows an error of one pixel, as for detail levels. A smaller number draws more triangles.
 
@@ -38,13 +38,9 @@ Pieces share `q.virtualGeometry`. Images share what `Budget::textureBytes` of th
 
 ### Animated models
 
-**New, and off by default.** Import the model with `--virtual-characters`.
+There is nothing to turn on here either. A [stage](stage.md) draws its copies from pieces that bend with the joints wherever that is faster. That is a view in which a still model comes from pieces too, or one with 450,000 triangles of animated models or more, 1,200,000 in a browser. Both numbers were measured on one graphics card. Below them, and in shadows, the [simpler versions](lod.md#animated-models-on-a-stage) of the file draw. You cannot see the change.
 
-```sh
-node engine/animation/model.mjs hero.glb out/hero --virtual-characters
-```
-
-A [stage](stage.md) then draws its copies from pieces that bend with the joints. Shadows use the [simpler versions](lod.md#animated-models-on-a-stage) of the file. Without a stage, also set `style.joints` to the matrices that posed the draw's own triangles, and keep them until the frame is drawn.
+Without a stage, also set `style.joints` to the matrices that posed the draw's own triangles, and keep them until the frame is drawn.
 
 ### Trees and grass in the wind
 
@@ -84,7 +80,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 
 - **Time.** The cost follows the picture and hardly the model. A town of 1.6 billion triangles takes 1.4 to 1.9 ms on an RTX 4090 at 1920 × 1080. Detail levels take 1.9 to 3.8, even with [hidden objects](culling.md) skipped. [All times](engineering/dense-scenes.md#where-we-stand). An open field with little to skip takes 0.5 to 1 ms longer than with detail levels in a browser. Turn it off for such a game.
 - **Graphics memory.** It follows the scene, and a game without such models pays nothing. A million triangles take about 27 MB. The lists take about 25 MB in a small scene and up to 232 MB in a forest.
-- **Animated models.** 96 bytes a joint in each frame, and [a larger file](lod.md#cost). Shadows need only the vertices of the version that they draw.
+- **Animated models.** 96 bytes a joint in each frame, and [a larger file](lod.md#cost). Their pieces take memory while simpler versions draw, too. Shadows need only the vertices of the version that they draw.
 - **Streaming.** A pack shrinks to about a twentieth, and its detail lies beside it. A new view starts coarse and is sharp within half a second from a fast disk. Pieces and images each move at most 8 MB a frame, so no frame waits. Compressed images take twice their size on the disk, so that a desktop reads its own format.
 - **Files.** The file of a model with pieces grows by about 85%, and its import takes about twice as long. The shaders add 10 KB to a compressed browser download.
 - **Start.** A scene that has such models when the pipeline starts takes up to half a second longer in a browser. One that loads the first later does not wait. Detail levels draw until the browser is ready.
@@ -92,7 +88,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 
 ## Limits
 
-- **Only models from a file.** Meshes made in code and models changed with `Stage::reshape` draw as before, in the same picture. So do animated models without `--virtual-characters`.
+- **Only models from a file.** Meshes made in code and models changed with `Stage::reshape` draw as before, in the same picture. So do files of an older importer.
 - **Parts of an animated model that shape keys or a shader move keep their triangles.** The rest draws from pieces beside them. Nothing skips a hidden one yet.
 - **Some draws keep their detail levels.** These are see-through surfaces, wireframes, objects with an [outline](outlines.md) and moving vertices without a `displacement`.
 - **Some settings turn it off for the whole pipeline.** `reason` then names the one: no photometric raster, no shadow pages, ray tracing, `directionalRefinement`, `jointFiltering`, `differentialMotion`, `sampleCutouts`, `materialMaps`, `bakedLight`, `atmosphere`, `computeBend` or `Scene::thin`.
@@ -112,7 +108,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 - **`reason` says that the browser is still compiling, or that no frame has drawn the models yet.** Wait a moment. It changes over by itself.
 - **Leaves vanish at the edge of the picture or lose their shadow.** `displacement` is smaller than the movement. Raise it.
 - **`missing` is not 0, or `waiting` stays above 0.** The pieces need more room. Raise `virtualGeometry`, or load fewer different models at once. Copies of one model share its pieces.
-- **`kept` is not 0.** `keeps` names what is in the way. The picture is complete either way.
+- **`kept` is not 0.** `keeps` names what is in the way. That simpler versions are faster is no fault. The picture is complete either way.
 - **`failed` is not 0.** `error` names the file. Put the `.pages` file of the same import beside the pack. The coarser pieces and images stay, and the renderer tries again.
 - **An image stays blurred.** Read `stage.images()`. If `wanted` is over `room`, raise `textureBytes` or import with `--textures compressed`.
 - **Loading says that the detail is in the `.pages` file.** Pass `openPages()` as above.

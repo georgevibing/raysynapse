@@ -705,9 +705,9 @@ class Worth {
     // Triangles that the detail levels of the bodies in view have, and the frames with less than seven tenths of that
     // until clusters end. Only a check sets other numbers.
 #ifdef __EMSCRIPTEN__
-    static inline std::uint64_t from = 600'000;
+    static inline std::uint64_t from = 1'200'000;
 #else
-    static inline std::uint64_t from = 300'000;
+    static inline std::uint64_t from = 450'000;
 #endif
     static inline unsigned hold = 60;
     // The last frame of the view handed over the matrices of its bodies. The first one with clusters needs them for the

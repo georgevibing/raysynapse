@@ -4,7 +4,7 @@
 
 [Virtual geometry](../virtual-geometry.md) draws static models and plants from small clusters. Bodies that follow joints began without them. This page says how other renderers solve that, what we should build, in which order, and what "done" means. A limit here never moves to fit a result.
 
-**State.** Three of eight stages are done. With `--virtual-characters` the importer gives a skinned model simpler versions and clusters that keep their joints. The camera draws the clusters on Direct3D 12 and in the browser. Shadows come from the [simpler versions](../lod.md#animated-models-on-a-stage). The option is off by default. No time has been measured. Lines in our code are those of `ea0f3220`.
+**State.** Three of eight stages are done, and it is on by default. The importer gives every skinned model simpler versions and clusters that keep their joints. On Direct3D 12 and in the browser the renderer draws a body from clusters [where that is faster](#clusters-or-simpler-versions), and from the [simpler versions](../lod.md#animated-models-on-a-stage) elsewhere. Shadows always come from the simpler versions. Hidden bodies, shadows from clusters and the scene beside Unreal are still to come. Lines in our code are those of `ea0f3220`.
 
 **The short answer**
 
@@ -267,17 +267,17 @@ One build, one set of settings, all six parts. The shipped reference is Unreal E
 
 ## Order of work
 
-Each stage leaves every player working, with the feature off until stage 7.
+Each stage leaves every player working. The feature was to stay off until stage 7. On 25 December 2026 the owner decided to turn it on after stage 3, with a rule that takes the faster path.
 
 | Stage | Delivers | Ends when |
 |---|---|---|
 | 1 | Clusters that keep their joints, and their form in a file | **Done, on this branch.** [What was built](#what-was-built) |
-| 2 | The rig importer writes them on request, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | **Done, on this branch, on the processor alone.** Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level. [How](#the-importer-the-reader-and-the-detail-levels) |
+| 2 | The rig importer writes them, with detail levels for skinned bodies. The C++ reader checks them. A stage draws the detail levels | **Done, on this branch, on the processor alone.** Old readers skip the new chunk. A damaged file is refused. A distant body draws a simpler level. [How](#the-importer-the-reader-and-the-detail-levels) |
 | 3 | The camera draws posed clusters on both backends, without the hidden-object test | **Drawn on both backends. One limit is missed:** up to 40 single pixels of 518,400 stray more than 3 of 255. [Results](#bodies-in-the-camera) |
 | 4 | Last frame's box and both rounds. Motion in the first frame of a body that comes into view. Motion of the others came with stage 3 | No trail behind a hand and nothing missing for a frame |
 | 5 | Shadows of the sun and the lamps | The shadow rows hold |
 | 6 | A list of matrices for each draw, pieces, fallback of one body, resting shadows, the state | Apart, Rest and each forced failure hold |
-| 7 | The scene in both engines, all rows. Then the guide, the feature matrix and on by default | The table above holds, or the misses are written down for the owner |
+| 7 | The scene in both engines, all rows | The table above holds, or the misses are written down for the owner |
 | 8 | Only if a limit needs it: settled copies, a buffer of posed corners, a sphere for each joint | Its own row |
 
 Later work: blend shapes on clusters. Unreal has none, so this would go past the bar.
@@ -292,7 +292,7 @@ Later work: blend shapes on clusters. Unreal has none, so this would go past the
 | Loose boxes hide little | Clusters drawn beside those truly seen, in stage 4 | A sphere for each joint |
 | Weights in 11 bits show on a large hero | Not on the driver, up to 0.7 m. Still open for a hero of 500,000 triangles | Two words for a corner more |
 | Hair and lashes hardly simplify. 75,000 triangles of the driver's hair stay whole up to 20 m | Five hundred | They stay on today's path with levels of their own |
-| Import takes about five times as long with the option | [Measured](#the-importer-the-reader-and-the-detail-levels) | It is off by default. Before stage 7, make the parts of a model at the same time |
+| A detailed animated model takes two to three times as long to import | [Measured](#the-importer-the-reader-and-the-detail-levels) | Make the parts of a model at the same time |
 
 ## What was built
 
@@ -330,28 +330,25 @@ The [test](../../tools/skinned-clusters.test.mjs) has a body with a head and fou
 
 ### The importer, the reader and the detail levels
 
-```sh
-node engine/animation/model.mjs hero.glb out/hero --virtual-characters
-```
-
-From a script it is `virtualCharacters: true` for `importModel` and `compileRig`. [skinned.mjs](../../engine/assets/skinned.mjs) then gives each part of the model
+There is no option to turn it on. `--no-virtual-geometry` leaves the clusters out, as for static models. For a check `compileRig` takes `detail: false` and writes the triangles alone. [skinned.mjs](../../engine/assets/skinned.mjs) gives each part of a model
 
 - **clusters**, from 10,000 triangles on, or 1,000 for loose leaves and strips, as for static models. A part with blend shapes gets none.
 - **up to six simpler versions** over the vertices that are there. Every vertex that a blend shape moves stays, and so does every corner where two parts meet. A surface that is seen through keeps its triangles.
-- **rounded weights**, the same for the clusters, the versions and today's path.
+- **rounded weights**, the same for the clusters, the versions and today's path. A model too small for either keeps its exact weights
+- **a new order of its vertices**: those of the simplest version first, then what each finer one adds. The triangles keep their order. A version then reads one short run at the start of its part. Parts with blend shapes keep the old order.
 
 **The error of a version is measured in bent poses.** The simplifier sees every vertex at rest and in seven poses of the whole skeleton, where straying counts eight times as much. Then the importer measures 2,000 points in those poses and stores what 99 of 100 stay within. Other poses, with 40 degrees a joint, stray by 0.3 to 1.1 times that on the whale and at most 0.5 times on the driver. Versions that were made and judged at rest strayed by up to 9 times their error. A version that strays by more than 5% of the size of the part is left out.
 
-**The stage** judges a version by the posed box of the body and by the largest stretch of its joints. Every copy has its own indices, so it pays for its own versions. Without room for them in `Budget::indexBytes` the copy spawns without. Posing still covers every vertex. Clusters are what will change that.
+**The stage** judges a version by the posed box of the body and by the largest stretch of its joints. Every copy has its own indices, so it pays for its own versions. Without room for them in `Budget::indexBytes` the copy spawns without. [Posing](#only-the-vertices-that-a-frame-reads) covers what draws.
 
 **The reader** hands both to `animation::ReadOptions::detail`. It refuses a joint that the body does not have, weights that do not add up, a record that does not know a joint of what lies below it, and everything that it refused before. The message names the model.
 
-| Model | Without the option | With it | Simpler versions | Clusters | Import |
+| Model | Triangles alone | With detail | Simpler versions | Clusters | Import |
 |---|---:|---:|---:|---:|---|
-| [Driver](../../examples/worlds/flats.md), 210,279 triangles, 176 joints, CC0 | 78.8 MB | 93.3 MB | 2.2 MB | 12.4 MB | 2.6 s, then 11.7 s |
+| [Driver](../../examples/worlds/flats.md), 210,279 triangles, 176 joints, CC0 | 78.8 MB | 93.3 MB | 2.2 MB | 12.4 MB | 2.6 s, then 11.7 s. Later 3 s, then 6 to 9 s |
 | [Whale](../../examples/worlds/README.md), 150,860 triangles, 19 joints | 32.7 MB | 42.9 MB | 1.8 MB | 8.4 MB | 1.5 s, then 7.9 s |
 
-The times are the shortest of three on a computer that did other work too. Under load the driver once took 69 s.
+The first times are the shortest of three on a computer that did other work too. Under load the driver once took 69 s. Most of it went into looking for the nearest point on the mesh before, 5.5 of 9.7 s. That search now walks a tree of boxes. The detail of the driver takes 4.1 s, with the same file to the last byte. The parts of a model could be made at the same time. That is not done.
 
 ```sh
 node --test engine/animation/body-tests.mjs # Runs the C++ part when RAYSYNAPSE_BODY_TESTS names engine-body-tests. CTest does.
@@ -359,8 +356,8 @@ node --test engine/animation/body-tests.mjs # Runs the C++ part when RAYSYNAPSE_
 
 The [importer test](../../engine/animation/body-tests.mjs) and the [reader test](../../engine/stage/body-tests.cpp) check that
 
-- a file without the option is the same to the last byte as from the importer before this branch, for two test models and for both models above
-- an older reader opens a file with the option. The reader of `ea0f3220` was built once for this. It skipped the clusters and gave the same triangles and vertices for the driver, the whale and both test models. A test keeps a part of this: a `CLUS` chunk of an unknown version is skipped and counted
+- a file without its detail is the same to the last byte as from the importer before this branch, for two test models and for both models above
+- an older reader opens a file with detail. The reader of `ea0f3220` was built once for this. It skipped the clusters and gave the same triangles and vertices for the driver, the whale and both test models. A test keeps a part of this: a `CLUS` chunk of an unknown version is skipped and counted
 - a file that is cut off at any of 400 lengths is refused by name, and so are 20 kinds of damage. 600 files with one random wrong byte either load or are refused by name
 - a stage draws a simpler version for a distant copy and all triangles for `detail(0)`, on the paths for processor and graphics card. This looks at the list of draws, not at a picture
 - mirrored copies, joints that scale, a full index budget and draws that move to another place keep the right versions
@@ -390,12 +387,53 @@ The [player](../../examples/kit-check/bodies.cpp) draws a trunk of 8 joints with
 - **The missed limit.** The pixels are single ones on edges of leaves and holes, up to 88 of 255 without temporal antialiasing and up to 24 with it. The clusters keep positions on a grid of about a micrometre, so an edge that passes that close to the middle of a pixel falls on its other side. Today's path has the same effect: a body that the processor posed and the same one from the graphics card differ in 4 pixels, up to 20 of 255. A finer grid would not end it.
 - **The two backends** differ from each other as much as they do with every triangle.
 - **The body and its shadow.** The body comes from clusters and its shadow from the simpler versions. Close up, in a low sun and where both change their detail no stripes appeared. What differs from every triangle is the border of the shadow on the body, by up to 16 of 255, and it differs as much today, because the shadow is the same one.
-- **The driver**, from `--rig`, with cut-out hair and lashes. Whole and from 3 m it looks the same from clusters, from the simpler versions and from every triangle. With the face 0.7 m away and no antialiasing the clusters stray more than the simpler versions: 16 blocks of 8,040 against 11, 0.20% against 0.14%. All five are at the eyes, where one pixel of error thins the lashes. At .001 pixels none differs. With temporal antialiasing both have 8. The body of this test has no such lashes, so the check does not catch it.
-- **Rounded weights.** The same character with every triangle, imported with and without the option, differs by at most 2 of 255, and by 8 in one pixel of the close face.
-- **Scenes without such a body.** The cluster check of static models was drawn on Direct3D 12 7 times before this change and 10 times after it, in Chromium 5 and 4 times. Pictures that never change before it, 28 of 48 on Direct3D 12 and 25 of 48 in Chromium, are the same bytes after it. The others change from run to run before it as well. One run in ten after it, the first, ended the shot `disk` with four pieces still on their way from the disk, so it failed. The shot has a fixed 120 frames. No later run did that, and the cause is not known. All 20 pictures of `--vectors`, with a skinned model, are the same bytes on both backends.
+- **The driver**, from `--rig`, with cut-out hair and lashes. Whole and from 3 m it looks the same from clusters, from the simpler versions and from every triangle. With the face 0.7 m away and no antialiasing the clusters stray more than the simpler versions: 16 blocks of 8,040 against 11, 0.20% against 0.14%. All five are at the eyes, where one pixel of error thins the lashes. At .001 pixels none differs. With temporal antialiasing both have 8. The body of this test has no such lashes, so the check does not catch it. [What was decided](#eyelashes).
+- **Rounded weights.** The same character with every triangle, imported with and without detail, differs by at most 2 of 255, and by 8 in one pixel of the close face.
+- **Scenes without such a body.** The cluster check of static models was drawn on Direct3D 12 7 times before this change and 10 times after it, in Chromium 5 and 4 times. Pictures that never change before it, 28 of 48 on Direct3D 12 and 25 of 48 in Chromium, are the same bytes after it. The others change from run to run before it as well. One run in ten after it, the first, ended the shot `disk` with four pieces still on their way from the disk, so it failed. The shot had a fixed 120 frames. [The cause](#pieces-that-came-late) is known now. All 20 pictures of `--vectors`, with a skinned model, are the same bytes on both backends.
 - **What falls back** draws its triangles, and `virtualGeometry().keeps` says why: shape keys, a see-through or outlined draw, a wireframe, a shader that moves vertices, no matrices, too many joints for the lists, no room for the simplest pieces. A device with too few bindings names that in `reason`.
 
-Not done in this stage: any time, the cables of the plan in a picture, a graphics card with few bindings, and a person who watches it.
+Not done in this stage: the cables of the plan in a picture, a graphics card with few bindings, and a person who watches it.
+
+### Eyelashes
+
+The lashes of the driver are 14,280 opaque triangles. Only her hair is cut out by a picture, and that draws whole in any case. So half the error for cut-out materials, or today's path for them, changes nothing at the eyes. Face 0.7 m away, one pixel of error, still and in a turn of 20 degrees a second over 95 frames, on Direct3D 12 with temporal antialiasing:
+
+| Blocks around the eyes that differ by more than 2 of 255 from every triangle, mean and worst frame | Clusters | Simpler versions |
+|---|---|---|
+| 960 × 540, still | 0 | 0 |
+| 960 × 540, turning | 0.61, 3 | 0.02, 2 |
+| 1920 × 1080, turning | 0.40, 8 | 0.28, 8 |
+
+**The limit is missed and stays missed.** Without antialiasing 0.20% of the blocks differ and with the simpler versions 0.14%. A slack of 0.05 was allowed. Single pixels of a lash differ by up to 111 of 255 there. With antialiasing at most 3 pixels in a frame differ by more than 24. Two readers of the crops at one and three times the size, both of them programs, found nothing that a player would see. **A person should watch that turn once.** It was not drawn in the browser.
+
+### Only the vertices that a frame reads
+
+The passes below showed that posing was the largest part of a frame with many bodies: every vertex, even when the picture came from clusters and the shadow from a version with a tenth of them. `Pipeline::preparePose` in [transport.cpp](../../engine/device/transport.cpp) now lists what a frame reads, and the kernel poses that.
+
+| Reader | What it asks for |
+|---|---|
+| Draws of the view that do not come from clusters, see-through draws, mirrors, outlines | The version that they draw |
+| Shadow map, changed shadow pages | The versions of the casters |
+| Rays, live light that traces them, `Scene::thin`, `Finish::layers`, render targets, an actor whose shape changed | Every vertex of every body |
+| Contact shadows, light points, fog, body shade, the blur of skin | Nothing. They read depth or joints |
+| Picking and bounce light on the processor | Nothing. They have their own pose |
+
+A version asks for one run, from its lowest to its highest vertex. That is why the importer puts the vertices of the simplest version first. An older file draws the same and saves less. A vertex that the last frame left out gets its motion from the last joints.
+
+- **The pictures did not change.** With every triangle and with simpler versions they are the same bytes as before, on both backends, at rest, in motion and over 96 frames of a turn. With clusters they differ by a few single values, as two runs of the old program do.
+- **Nobody reads the rest.** A copy of the engine moved every vertex that was left out to one point. 17 cases on Direct3D 12 and in Chromium stayed the same but for that noise: outlines, a mirror, three kinds of bounce light, a lamp, ambient occlusion, contact shadows, reflections, four samples, a render target, a camera that looks away and back, detail that changes, bodies that appear, hide and turn see-through. One value differs by 1 of 255, where a vertex comes back into use. The control leaves out the shadow pages and fails: 28,000 values and more, up to 82 of 255.
+- **One browser run of eight stopped after 20 of 34 pictures.** Its message was lost. Three repeats went through, and Windows logged no driver error. An import and another player ran beside it, with little memory free. The cause is open.
+
+### Pieces that came late
+
+In a check of static models the shot `disk` once ended with four pieces still on their way. Two causes were found.
+
+- The check took its picture after a fixed 120 frames, however slow the disk was. It now waits until nothing is missing. With reads slowed by 4 ms it passes.
+- `virtualGeometry().waiting` said 0 too early in three cases: before the first answer of a view, in a browser frame without an answer, and when a second view had all it needed.
+
+### A hang while timing
+
+The first browser run with 24 bodies near the camera hung once and the page lost its device. Three repeats and every later run went through. Another program on the card was stopped by force at about that time, twice, which is the **likely** cause. It is not proven. A joint count that the shader reads from memory now has an upper limit, so a wrong word there cannot make an endless loop.
 
 ### Clusters or simpler versions
 
@@ -415,6 +453,30 @@ Else the simpler versions draw, and `keeps` says so. Clusters end after 60 frame
 2. For each group measure what clusters take more than simpler versions, and the triangles of the simpler versions.
 3. Draw the straight line of least squares through these points. It crosses zero at the number of triangles from which clusters pay.
 4. N is that number and a quarter more, rounded up to the next 50,000, on each backend for itself. If the line does not cross zero within the groups, N is out of reach, and bodies come from clusters only for the first two reasons.
+
+**N, fixed before the tables were measured.** RTX 4090 at 1920 × 1080, whole frame on the graphics card, median in ms, mean of two halves. Only this card was measured.
+
+| Stars | Triangles in view | Direct3D 12, simpler versions | Clusters | Browser, simpler versions | Clusters |
+|---|---|---|---|---|---|
+| 1 of 82,000 | 81,920 | 0.44 | 0.53 | 0.65 | 1.02 |
+| 2 | 163,840 | 0.49 | 0.55 | 0.71 | 1.04 |
+| 4 | 327,680 | 0.57 | 0.60 | 0.78 | 1.07 |
+| 8 | 655,360 | 0.70 | 0.66 | 0.90 | 1.16 |
+| 16 | 1,310,720 | 0.96 | 0.72 | 1.17 | 1.24 |
+| 24 | 1,966,080 | 1.14 | 0.78 | 1.66 | 1.34 |
+| 1 of 328,000 | 327,680 | 0.54 | 0.53 | 0.78 | 1.03 |
+| 2 | 655,360 | 0.70 | 0.56 | 0.93 | 1.07 |
+| 4 | 1,310,720 | 1.04 | 0.61 | 1.46 | 1.07 |
+| 8 | 2,293,758 | 1.28 | 0.67 | 1.99 | 1.16 |
+| 16 | 3,112,944 | 1.55 | 0.74 | 2.41 | 1.25 |
+
+| | Clusters cost | and save for each million triangles | Zero at | N |
+|---|---|---|---|---|
+| Direct3D 12 | 0.100 ms | 0.292 ms | 343,000 | **450,000** |
+| Browser | 0.471 ms | 0.504 ms | 935,000 | **1,200,000** |
+
+- The browser rows with 1 and 2 stars of 328,000 are from a second run, because the halves of the first were more than 5% apart. That the second would replace them was settled before it ran. The first run gave 1,150,000. The halves of the row with 1 star are 6% apart in the second run too.
+- **The points do not lie on one line.** In the browser 16 stars of 82,000 are 0.08 ms slower from clusters and 4 of 328,000 are 0.39 ms faster, with the same triangles in view. So near N the rule picks the slower path for some groups.
 
 **Limits**, proposals of 25 December 2026, written down before the times as well. The owner has the last word.
 
@@ -438,7 +500,7 @@ Files that later stages change.
 ## Not known yet
 
 - How fast or how close to every triangle Unreal is on this scene. It has not been drawn there.
-- Any time of a posed cluster on a graphics card. To compare with later: before this work 24 posed bodies near the camera took 7.7 ms a frame in the median and 9.1 at the 95th percentile, on an RTX 4090 at 1920 × 1080, High, Direct3D 12. A body had 76,500 triangles near and 17,500 and 6,000 farther away.
-- How the simpler versions of a body look when they switch. Nobody has watched them.
+- What this does to a real game. Before this work 24 posed bodies near the camera took 7.7 ms a frame in the median and 9.1 at the 95th percentile, on an RTX 4090 at 1920 × 1080, High, Direct3D 12. A body had 76,500 triangles near and 17,500 and 6,000 farther away.
+- How the simpler versions of a body look when they switch, and how a body looks when it changes between them and clusters. Nobody has watched it.
 - Whether cloth simulation reaches a Nanite mesh in some way that its source did not show.
 - Whether other shipped engines draw bodies from clusters. Ubisoft's article does not say.
