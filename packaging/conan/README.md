@@ -56,6 +56,6 @@ raysynapse/*:assets=True
 raysynapse/*:animation=True
 ```
 
-The other switches are `materials`, `material_json` (requires `materials`), `editor`, `text` and `device`. Each defaults to off. For a missing component enable its switch and rerun `conan install` with `--build=missing`. Keep the same options and compiler profile when rebuilding.
+The other switches are `materials`, `material_json` (requires `materials`), `editor`, `text`, `shaping` (requires `text`), `sound`, `input`, `save`, `navigation`, `physics` and `device`. Each defaults to off. `physics` and `shaping` download the sources of the libraries they compile in, checked by their hash, and the package holds the licences. For a missing component enable its switch and rerun `conan install` with `--build=missing`. Keep the same options and compiler profile when rebuilding.
 
 For the [first GPU draw](../../examples/installed/CMakeLists.txt) enable `device` and put the host Slang compiler `slangc` on PATH before building the package. The device requires Windows D3D12 or an Emscripten WebGPU toolchain. Link `RaySynapse::device` and call `engine_stage_forward(your_target)` to ship the forward shaders.

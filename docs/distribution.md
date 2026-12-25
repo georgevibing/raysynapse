@@ -101,7 +101,12 @@ The [module table](../engine/README.md#choose-modules) describes the APIs. Insta
 | `material-json` | `material-io`, plus materials and nlohmann/json |
 | `editor` | `editor`, plus `material-editor` and `material-io` when materials are enabled |
 | `text` | `text` using stb_truetype |
+| `shaping` | `shaping` for [Arabic, Hebrew, Indic and Thai](text.md), plus text. It compiles in HarfBuzz and SheenBidi |
 | `sound` | `sound`, which plays on Windows and in the browser. On Linux it mixes without an output |
+| `input` | `input` for [keyboard, mouse, gamepads and touch](input.md). On Linux it has no devices of its own |
+| `save` | `save` for [saved games and settings](saving.md) |
+| `navigation` | `navigation` for [walkable ground, paths and crowds](navigation.md) |
+| `physics` | `physics` for [bodies, characters and vehicles](physics.md). It compiles in Jolt Physics |
 | `device` | `device`, stock shader helpers and the SDK-free `upscale` adapter on Windows |
 
 ## Conan 2

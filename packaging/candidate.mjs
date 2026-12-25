@@ -55,17 +55,25 @@ run("vcpkg: configure the first frame", "cmake", consume("vcpkg-core", "first-fr
 run("vcpkg: build the first frame", "cmake", ["--build", at("vcpkg-core-build")], work);
 run("vcpkg: the first frame prepares a draw", "ctest", ["--test-dir", at("vcpkg-core-build"), "-C", "Release", "-V", "--no-tests=error"], work);
 if (windows) {
-  run("vcpkg installs the device and sound features", vcpkg, install("raysynapse[device,sound]", "vcpkg-device"), at("run"), "Using cached " + sdk);
+  run("vcpkg installs the device feature", vcpkg, install("raysynapse[device]", "vcpkg-device"), at("run"), "Using cached " + sdk);
   run("vcpkg: configure the first draw", "cmake", consume("vcpkg-device", "installed"), work);
   run("vcpkg: build the first draw", "cmake", ["--build", at("vcpkg-device-build")], work);
   run("vcpkg: the first draw reaches the GPU", "ctest", ["--test-dir", at("vcpkg-device-build"), "-C", "Release", "-V", "--no-tests=error"], work);
 }
+// The game modules that need no graphics device, with the libraries that two of them compile in, and one program that uses them all.
+const modules = ["sound", "input", "save", "navigation", "physics", "text", "shaping"];
+run("vcpkg installs the game modules", vcpkg, install(`raysynapse[${modules}]`, "vcpkg-modules"), at("run"), "Using cached " + sdk);
+run("vcpkg: configure a program with every module", "cmake", consume("vcpkg-modules", "../packaging/conan/test_package",
+  "-DEXPECTED_VERSION=" + version, "-DEXPECTED_COMPONENTS=" + ["render", ...modules].join(";")), work);
+run("vcpkg: build it", "cmake", ["--build", at("vcpkg-modules-build")], work);
+run("vcpkg: every module answers", at("vcpkg-modules-build", windows ? "check-sdk.exe" : "check-sdk"), [], work, "RaySynapse SDK check passed");
 
 // Conan, with an empty cache, from the extracted archive. Then the project of the Conan guide, as written there.
 const conan = ["-s", "compiler.cppstd=23", "-c", "tools.cmake.cmaketoolchain:generator=Ninja", "--build=missing"];
 run("Conan detects a profile", "conan", ["profile", "detect"], at("sdk"));
 run("Conan builds and consumes the core", "conan", ["create", "packaging/conan", ...conan], at("sdk"), "RaySynapse SDK check passed");
-if (windows) run("Conan builds and consumes the device and the sound module", "conan", ["create", "packaging/conan", ...conan, "-o", "raysynapse/*:device=True", "-o", "raysynapse/*:sound=True"], at("sdk"), "RaySynapse SDK check passed");
+const options = [...modules, ...windows ? ["device"] : []].flatMap(name => ["-o", `raysynapse/*:${name}=True`]);
+run("Conan builds and consumes the game modules" + (windows ? " and the device" : ""), "conan", ["create", "packaging/conan", ...conan, ...options], at("sdk"), "RaySynapse SDK check passed");
 const guide = readFileSync(at("sdk/packaging/conan/README.md"), "utf8"), block = kind => guide.split("```" + kind + "\n")[1].split("\n```")[0] + "\n";
 mkdirSync(at("conan-project"));
 writeFileSync(at("conan-project/conanfile.txt"), block("ini"));

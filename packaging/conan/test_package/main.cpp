@@ -18,6 +18,21 @@
 #ifdef CHECK_sound
 #include <engine/sound/sound.hpp>
 #endif
+#ifdef CHECK_shaping
+#include <engine/text/shaping.hpp>
+#endif
+#ifdef CHECK_input
+#include <engine/input/input.hpp>
+#endif
+#ifdef CHECK_save
+#include <engine/save/save.hpp>
+#endif
+#ifdef CHECK_navigation
+#include <engine/navigation/map.hpp>
+#endif
+#ifdef CHECK_physics
+#include <engine/physics/physics.hpp>
+#endif
 #ifdef CHECK_editor
 #include <engine/editor/document.hpp>
 #endif
@@ -53,6 +68,31 @@ int main() {
 #ifdef CHECK_sound
     if (engine::sound::decibels(0) != 1)
         return 6;
+#endif
+#ifdef CHECK_shaping
+    fonts.shape(engine::text::shaper());
+#endif
+#ifdef CHECK_input
+    if (engine::input::Devices{}.list().size() != 3) // A keyboard, a mouse and touch are always there.
+        return 7;
+#endif
+#ifdef CHECK_save
+    engine::save::Settings settings({.game = "check-sdk", .memory = true});
+    settings.set("volume", .5f);
+    if (settings.get("volume", 1.f) != .5f)
+        return 8;
+#endif
+#ifdef CHECK_navigation
+    if (engine::navigation::Map{}.path({0, 0, 0}, {1, 0, 0})) // Nothing to walk on.
+        return 9;
+#endif
+#ifdef CHECK_physics
+    engine::physics::World world;
+    const auto ball = world.add(engine::physics::ball(.5f), {.at = {0, 5, 0}});
+    for (int i = 0; i < 30; ++i)
+        world.update(1.f / 60);
+    if (world.where(ball).at.y >= 5)
+        return 10;
 #endif
 #ifdef CHECK_editor
     const engine::editor::Document document({.project = "test", .scene = "empty"});
