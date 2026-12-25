@@ -2,6 +2,34 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## New eyes and a shot of the headlights in Salt Flats
+
+25 December 2026 · [Salt Flats](../examples/worlds/flats.md) · Chromium WebGPU · MacBook Air M5, 32 GB, mains power
+
+**Outcome.** In the close-up that opens the film the driver wakes with lids that curve over the eye, single lashes and an iris made of strands. The headlights have a shot of their own. The download is 28.7 MB instead of 41.6 MB. The engine is unchanged.
+
+**The eyes.** The ball was 30 mm wide and sat behind a slot of 23 mm, with an iris of 15 mm. Now the ball is 27 mm wide with a cornea of its own, and the iris 11.8 mm, close to real ones. The skin around it is a new surface with a crease, a round edge, a wet rim and a tear duct. Its border runs a little below the old skin, so no gap shows. The fold above a lid turns half as far as the lid. The lower lid and the brow move a little with it.
+
+**The lamps.** The camera stops down to 0.36 of its exposure for this shot, so the lamps win against the sky. A card that faces the camera draws the flare. A cloud of `fog.volumes` before the car was tried for the beams and taken out: at this length of `fog.distance` its cells are coarse, and they showed as a mottled pattern on the car and on cloth.
+
+**Time on the graphics card**, in milliseconds at 1920 × 1080.
+
+| Level | `wide` at the start | Film at 4 s | 11.4 s | 16 s |
+|---|---:|---:|---:|---:|
+| High | 35.8 | 34.7 | 42.8 | 33.8 |
+| Medium | 19.5 | 18.7 | 23.5 | 17.1 |
+| Low | 13.9 | 16.0 | 19.8 | 16.3 |
+
+The close-up costs about 5% more than before: 21.6 and 22.3 against 20.6 and 20.8 at Low and 1663 × 936, in turns.
+
+**A steady start.** The player measured the film at a moment that is dear only in the loop. The film began one step too high. The version before showed 15 late frames in its first second, and the dearer close-up made that 34 in three seconds. It now measures at the lamps. Three runs of 26 seconds on automatic quality had no late frame in 1,561, at Low and 1358 pixels across.
+
+**The download.** Maps that hold little are smaller, and the salt far away has fewer triangles. The packer has three more ways to store steps between bytes, and the sky is stored as plain rows. At seven moments the picture differs from the one with the full maps by 0.2 to 1.3 of 255 on average.
+
+**Checks.** `check.mjs --world flats` passes. All three levels draw with 16 sampled textures and 8 storage buffers for each stage. The first start takes 1.8 s here from a local server, before and after, but this computer had drawn the scene many times. A first start of 15 seconds or more was seen on the live site with an RTX 4090. Its cause is not known.
+
+**Not run.** Direct3D 12, any other graphics card, and phones.
+
 ## Paint pictures that surfaces read
 
 25 December 2026 · [Painted pictures](painted-pictures.md) · D3D12 and Chromium WebGPU · Windows 11, RTX 4090

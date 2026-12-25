@@ -28,7 +28,7 @@ The gate and orrery include bursts of light. For a still view, enable reduced mo
 | R | Return to the start of the route. |
 | Close | Release the GPU device and return to the site. |
 
-There is no collision detection. If you fly through a wall or out of the lit area, press **R**. A download is up to 25 MB for each flight and 40 MB for Salt Flats. The player draws at up to 1920 × 1080 and lowers the resolution by itself where a device needs it. When you pause, the picture gathers fine detail for a moment. Use the reel where WebGPU is missing.
+There is no collision detection. If you fly through a wall or out of the lit area, press **R**. A download is up to 25 MB for each flight and 29 MB for Salt Flats. The player draws at up to 1920 × 1080 and lowers the resolution by itself where a device needs it. When you pause, the picture gathers fine detail for a moment. Use the reel where WebGPU is missing.
 
 ## How a world is made
 

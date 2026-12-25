@@ -4,7 +4,7 @@
 #
 #   node parts.mjs ../car.glb OUTPUT/car && node parts.mjs ../driver.glb OUTPUT/driver
 #   python set.py OUTPUT
-#   node pack.mjs OUTPUT/set.glb ../set.glb && node pack.mjs OUTPUT/trim.glb ../trim.glb
+#   node pack.mjs OUTPUT/set.glb ../set.glb, and the same for trim.glb and flare.glb
 #
 # Metres, Y up, as in scene.hpp. Pictures are arrays with the first row at the smallest z.
 import io
@@ -72,13 +72,18 @@ class Model:
         self.bin += data
         return len(self.views) - 1
 
-    def material(self, name, colour=(1, 1, 1), rough=1., metal=0., albedo=None, normal=None, orm=None, glow=None):
+    def picture(self, name, data):
+        self.images.append({"name": name, "mimeType": "image/png", "bufferView": self.view(data)})
+        return {"index": len(self.images) - 1}
+
+    def material(self, name, colour=(1, 1, 1), rough=1., metal=0., albedo=None, normal=None, orm=None, glow=None, clear=False):
         def picture(kind, data):
-            self.images.append({"name": f"{name}-{kind}", "mimeType": "image/png", "bufferView": self.view(data)})
-            return {"index": len(self.images) - 1}
+            return self.picture(f"{name}-{kind}", data)
         m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*colour, 1], "roughnessFactor": rough, "metallicFactor": metal}}
         if albedo is not None:
             m["pbrMetallicRoughness"]["baseColorTexture"] = picture("albedo", png(albedo, False))
+        if clear:
+            m["alphaMode"] = "BLEND"
         if normal is not None:
             m["normalTexture"] = picture("normal", png(normal))
         if orm is not None:
@@ -134,7 +139,7 @@ class Model:
         print(os.path.basename(path), sum(self.accessors[m["primitives"][0]["indices"]]["count"] // 3 for m in self.meshes), "triangles")
 
 
-stage, trim = Model(), Model()
+stage, trim, flare = Model(), Model(), Model()
 
 # ---- Salt ------------------------------------------------------------------------------------
 # Plates of about 1.3 m with raised ridges between them, on a tile of 8 m that repeats.
@@ -580,3 +585,22 @@ for side in (-1, 1):
             faces = faces[:, ::-1]
         trim.mesh("tyre", "tyre", place, faces, uv)
 trim.save(os.path.join(output, "trim.glb"))
+
+# ---- What a lens makes of a bright lamp --------------------------------------------------------
+# A card that faces the camera: a soft glow, a long flat streak and a few faint rays.
+S = 512
+v, u = (np.mgrid[0:S, 0:S] + .5) / S * 2 - 1
+r = np.hypot(u, v)
+edge = step(1, .72, np.abs(u)) * step(1, .72, np.abs(v)) * step(1, .8, r)
+angle = np.arctan2(v, u)
+rays = sum(size * np.exp(-np.abs(np.sin(angle - at)) * r / .0045) * np.exp(-r / far_) for at, size, far_ in ((.62, .10, .16), (1.31, .05, .10), (2.05, .07, .13), (2.72, .06, .11)))
+light = (.30 * np.exp(-r / .060) + .055 * np.exp(-r / .22)) * step(1, .05, r) + rays + \
+    .34 * np.exp(-np.abs(v) / .0055) * np.exp(-np.abs(u) / .32) + .07 * np.exp(-np.abs(v) / .03) * np.exp(-np.abs(u) / .36)
+light = np.clip(light * edge, 0, 1)
+card = io.BytesIO()  # Shared between the light and how much it covers, so that no steps show in the dark parts.
+Image.fromarray(np.dstack([np.zeros((S, S, 3)), light ** .55 * 255]).round().astype(np.uint8)).save(card, "PNG")
+flare.material("flare", glow=(11, 12.4, 15), clear=True)
+flare.materials["flare"][1]["pbrMetallicRoughness"]["baseColorTexture"] = flare.picture("flare-albedo", card.getvalue())
+flare.materials["flare"][1]["emissiveTexture"] = flare.picture("flare-glow", png(np.repeat(light[..., None] ** .45, 3, 2), False))
+flare.mesh("flare", "flare", [(-.5, -.5, 0), (.5, -.5, 0), (.5, .5, 0), (-.5, .5, 0)], [(0, 1, 2), (0, 2, 3)], [(0, 1), (1, 1), (1, 0), (0, 0)])
+flare.save(os.path.join(output, "flare.glb"))

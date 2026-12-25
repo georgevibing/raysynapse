@@ -126,13 +126,11 @@ struct Script {
       const vec3 look = sunFrom(t, aside), left = glm::normalize(vec3(look.z, 0, -look.x));
       return camera::Key{.eye = head - look * away, .target = head + left * .09f, .focal = 27.f * away, .stop = 2.8f, .focus = head};
     });
-    // 9.4 s. Dark against the evening. Then the lamps come on.
-    ignite = follow(9.4f, 12.3f, [](float t, float u) {
-      const vec3 front{-.45f, .72f, 1.75f};
-      vec3 eye = front - sunFrom(t, glm::radians(glm::mix(21.f, 14.f, u))) * glm::mix(3.8f, 3.1f, u);
-      eye.y = glm::mix(.30f, .44f, u);
-      return camera::Key{.eye = eye, .target = {-.78f, .80f, 1.55f}, .focal = 50, .stop = 2.8f, .focus = headlight};
-    });
+    // 9.4 s. Close to a dark lamp. It comes on, and the camera flies back until both beams lie on the water.
+    ignite = {{.at = 0, .eye = {.60f, .93f, 3.22f}, .target = {.075f, .785f, 1.93f}, .focal = 70, .stop = 2.8f, .focus = headlight},
+              {.at = 1.62f, .eye = {.44f, .90f, 3.02f}, .target = {.085f, .79f, 1.93f}, .focal = 70, .stop = 2.8f, .focus = headlight},
+              {.at = 2.35f, .eye = {-.12f, .52f, 5.9f}, .target = {-.42f, .74f, 1.6f}, .focal = 38, .stop = 2.8f, .focus = headlight},
+              {.at = 2.9f, .eye = {-.30f, .46f, 6.7f}, .target = {-.48f, .76f, 1.6f}, .focal = 36, .stop = 2.8f, .focus = headlight}};
     // 12.3 s. From the headlight to the driver behind it.
     pull = {{.at = 0, .eye = {-.44f, .84f, 3.36f}, .target = {.60f, 1.02f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
             {.at = .7f, .eye = {-.42f, .86f, 3.34f}, .target = {.64f, 1.06f, 1.35f}, .focal = 46, .stop = 1.8f, .focus = headlight},
@@ -172,13 +170,16 @@ class Flats final : public worlds::World {
   stage::Model driver, car, trim, set;
   stage::Object person, vehicle, details, stand;
   std::vector<animation::Transform> rest, pose;
-  std::array<int, 7> joints{}; // chest, neck, head, eyes and lids, by name.
+  std::array<int, 15> joints{}; // By name, in the order of act().
   gpu::TemporalState active;
   std::string skinBy = "none";
   Tier tier = Tier::high, made = Tier::high;
   Script script;
   mutable camera::Film film{script.shots};
   std::array<vec3, 3> glow{}; // Of the lamps, the strips and the tail lamps.
+  stage::Model flare;
+  std::array<stage::Object, 2> flares{}; // What the lens makes of the headlights in the film. Cards that face the camera.
+  vec3 glare{};
   gpu::FocusTechnique blurred{};
 
   render::Material &find(stage::Model model, std::string_view name) {
@@ -197,7 +198,12 @@ class Flats final : public worlds::World {
       return 0;
     if (t < .20f)
       return t < .05f || t > .13f ? .55f : .06f;
-    return 1 + 1.3f * std::exp(-(t - .20f) * 4.5f);
+    return 1 + 2.6f * std::exp(-(t - .20f) * 4.f);
+  }
+  // In the film the camera stops down for the dark lamp and opens again on the driver's face.
+  static float exposed(const View &view) {
+    const float t = float(view.time);
+    return !view.film || t < 9.4f ? 1.f : glm::mix(.36f, 1.f, glm::smoothstep(12.7f, 14.2f, t));
   }
 
   // What the models leave open. A game sets the same fields. See docs/skin.md, eyes.md, hair.md and surfaces.md.
@@ -206,18 +212,22 @@ class Flats final : public worlds::World {
     face.coat = .22f; // Oil on the skin.
     face.lobes = {.coatRoughness = .34f, .coatNormalMap = face.normal, .scatter = 1, .scatterDistance = {.0011f, .0004f, .0002f}};
     (void)stage.bakeThickness(driver, "face"); // For the ears.
+    auto &lids = find(driver, "lids"); // The skin round the eyes, with their wet edges.
+    lids.coat = .05f;
+    lids.lobes = {.coatRoughness = .30f, .coatNormalMap = lids.normal, .scatter = 1, .scatterDistance = {.0011f, .0004f, .0002f}};
     auto &limb = find(driver, "limb");
     limb.coat = .15f;
     limb.lobes = {.coatRoughness = .35f, .coatNormalMap = limb.normal, .scatter = 1, .scatterDistance = {.0011f, .0004f, .0002f}};
     auto &eye = find(driver, "eye");
-    eye.roughness = 1;
-    eye.lobes = {.ior = 1.336f, .iris = .236f, .pupil = .32f};
+    eye.roughness = .09f; // Wet.
+    eye.lobes = {.ior = 1.336f, .iris = .30f, .pupilPainted = .30f, .pupil = .34f, .limbus = .13f};
     (void)stage.fitCornea(driver, "eye");
     auto &hair = find(driver, "hair");
     hair.roughness = 1;
     hair.lobes = {.ior = 1.55f, .hair = .003f, .hairAcross = .3f};
     for (const char *name : {"lash", "brow"})
       find(driver, name).reflection = .2f;
+    find(driver, "shade").reflection = 0;
     find(driver, "cloth").lobes = {.sheenColour = vec3(.10f, .10f, .11f), .sheenRoughness = .5f};
 
     auto &paint = find(car, "Paint 1");
@@ -249,13 +259,18 @@ public:
     set = stage.load(content.read("set.pack"), "set");
     car = stage.load(content.read("car.pack"), "car");
     trim = stage.load(content.read("trim.pack"), "trim");
+    flare = stage.load(content.read("flare.pack"), "flare");
     driver = stage.load(content.read("driver.pack"), "driver");
     dress();
     for (std::size_t i = 0; i < glow.size(); ++i)
       glow[i] = find(trim, lamps[i]).emissive;
+    glare = find(flare, "flare").emissive;
+    find(flare, "flare").reflection = 0;
     stand = stage.spawn(set);
     vehicle = stage.spawn(car);
     details = stage.spawn(trim);
+    for (auto &card : flares)
+      card = stage.spawn(flare);
     person = stage.spawn(driver);
     // Everything takes the sun, on layer 1. Layer 2 takes the headlights and 4 the board for the driver.
     stage.layers(stand, 1 | 2), stage.layers(person, 1 | 2 | 4);
@@ -264,7 +279,7 @@ public:
       throw std::runtime_error("The driver has no joints. Build the content of Salt Flats again");
     for (const auto &bone : rig->bones)
       rest.push_back(bone.rest);
-    constexpr std::array<std::string_view, 7> names{"chest", "neck", "head", "eye.L", "eye.R", "lid.L", "lid.R"};
+    constexpr std::array<std::string_view, 15> names{"chest", "neck", "head", "eye.L", "eye.R", "lid.L", "lid.R", "lash.L", "lash.R", "under.L", "under.R", "brow.L", "brow.R", "fold.L", "fold.R"};
     for (std::size_t i = 0; i < names.size(); ++i) {
       const auto found = std::ranges::find(rig->bones, names[i], &animation::Bone::name);
       if (found == rig->bones.end())
@@ -306,6 +321,18 @@ public:
   }
 
   // Breath, a slow look towards the sun and back, small jumps of the eyes and four blinks.
+  // How far the lids are shut while the driver wakes: a tremble, half open, a heavy sink back, then open.
+  static float waking(float t) {
+    constexpr std::array<glm::vec2, 8> keys{{{0, 1}, {.55f, 1}, {.68f, .87f}, {.80f, .97f}, {1.15f, .50f}, {1.43f, .80f}, {1.95f, .13f}, {2.9f, .02f}}};
+    const auto next = std::ranges::find_if(keys, [&](glm::vec2 key) { return key.x > t; });
+    if (next == keys.begin() || next == keys.end())
+      return next == keys.end() ? 0.f : 1.f;
+    const auto last = next - 1;
+    const float u = (t - last->x) / (next->x - last->x), eased = glm::smoothstep(0.f, 1.f, next->y < last->y ? std::pow(u, .8f) : u);
+    const float shut = glm::mix(last->y, next->y, eased);
+    return shut + .05f * shut * (1 - shut) * std::sin(47 * t) * std::sin(11 * t); // Never quite still.
+  }
+
   void act(float t, bool filmed) {
     pose = rest;
     const auto bend = [&](int joint, vec3 axis, float degrees) {
@@ -325,14 +352,24 @@ public:
     const auto gaze = glm::mix(places[(now + places.size() - 1) % places.size()], places[now], glm::smoothstep(0.f, 1.f, (step - std::floor(step)) * 2.f / .05f));
     float shut = 0;
     for (const float at : {2.3f, 6.7f, 11.1f, 15.4f}) {
+      if (filmed && at < 3)
+        continue; // Still waking.
       const float d = t - at;
       shut = std::max(shut, d < 0 ? glm::smoothstep(-.09f, 0.f, d) : 1 - glm::smoothstep(.03f, .19f, d));
     }
-    if (filmed) // The film begins with the eyes closed.
-      shut = std::max(shut, 1 - glm::smoothstep(.75f, 1.15f, t));
+    // The film begins with the eyes closed. They come up with the lids and narrow in the low sun.
+    const float wake = filmed ? 1 - glm::smoothstep(.95f, 1.95f, t) : 0;
+    const float squint = filmed ? glm::smoothstep(1.4f, 1.95f, t) * (1 - glm::smoothstep(2.3f, 4.f, t)) : 0;
+    const float effort = filmed ? glm::smoothstep(.6f, 1.75f, t) * (1 - glm::smoothstep(1.9f, 2.7f, t)) : 0;
+    bend(2, x, 2.2f * wake);
     for (int side = 0; side < 2; ++side) {
-      bend(3 + side, y, gaze.x + 9), bend(3 + side, x, gaze.y);
-      bend(5 + side, x, 34 * shut + .5f * gaze.y);
+      const float lid = filmed ? std::max(shut, waking(t - .04f * float(side))) : shut;
+      const float down = gaze.y + 6 * wake * (1 - lid) - 4 * lid; // An eye rolls up a little under its lid.
+      const float closed = 38 * lid + .5f * down * (1 - lid); // The full turn of author/eyes.mjs.
+      bend(3 + side, y, gaze.x + 9), bend(3 + side, x, down);
+      bend(5 + side, x, closed), bend(13 + side, x, .5f * closed), bend(7 + side, x, closed + 14 * lid);
+      bend(9 + side, x, -2.5f * lid - 2.2f * squint);
+      bend(11 + side, x, .8f * lid + 1.2f * squint - 2.6f * effort);
     }
   }
 
@@ -347,6 +384,18 @@ public:
     const float cells = lit(view, false), strips = lit(view, true);
     for (std::size_t i = 0; i < glow.size(); ++i)
       find(trim, lamps[i]).emissive = glow[i] * (i == 0 ? cells : strips);
+    float seen = 0;
+    for (int side = 0; side < 2; ++side) {
+      const vec3 lamp(round * glm::vec4(carAt + vec3(side ? .69f : -.69f, .655f, 2.17f), 1)), ahead(round * glm::vec4(0, 0, 1, 0));
+      const vec3 way = view.camera.eye - lamp, back = glm::normalize(way), right = glm::normalize(glm::cross(view.camera.up, back));
+      const float far = glm::length(way), near = std::min(.5f * far, 1.3f), size = .66f * std::pow(far, .8f) * (far - near) / far; // Before all of the car.
+      seen = std::max(seen, glm::smoothstep(.25f, .95f, glm::dot(back, ahead)));
+      stage.move(flares[std::size_t(side)], mat4(glm::vec4(right * size, 0), glm::vec4(glm::cross(back, right) * size, 0), glm::vec4(back * size, 0), glm::vec4(lamp + back * near, 1)), stage::Motion::teleport);
+      (void)stage.show(flares[std::size_t(side)], view.film && cells > 0);
+    }
+    find(flare, "flare").emissive = glare * seen * std::min(cells, 2.4f);
+    // In the film the pupils close as the sun reaches them.
+    find(driver, "eye").lobes.pupil = view.film ? glm::mix(.56f, .31f, glm::smoothstep(1.35f, 2.45f, t)) : .34f;
     if (auto *player = stage.player(person); !player || !player->drive(pose))
       throw std::runtime_error("The driver refused a pose");
     stage.update(view.seconds);
@@ -358,7 +407,7 @@ public:
       auto &beam = beams[std::size_t(side)];
       beam.position = vec3(round * glm::vec4(carAt + vec3(side ? .66f : -.66f, .64f, 2.30f), 1));
       beam.direction = glm::normalize(vec3(round * glm::vec4(side ? .10f : -.10f, -.13f, 1, 0)));
-      beam.range = 26, beam.intensity = vec3(26, 28, 32) * cells, beam.radius = .05f, beam.layers = 2; // Not the car's own paint.
+      beam.range = 26, beam.intensity = vec3(26, 28, 32) * cells * (view.film ? 14.f : 1.f), beam.radius = .05f, beam.layers = 2; // Not the car's own paint.
       beam.inner = glm::radians(9.f), beam.outer = glm::radians(27.f);
     }
     // A white board beside the camera, as on any set. It lights the driver alone.
@@ -371,7 +420,7 @@ public:
     sun.direction = {std::cos(rise), std::sin(rise), 0};
     sun.radiance = sunlight;
     sun.ambient = vec3(0);
-    sun.exposure = 1;
+    sun.exposure = exposed(view);
     gpu::Effects fx;
     fx.indirect = 0;
     fx.samples = 1;
@@ -382,7 +431,7 @@ public:
     fx.finish.contrast = 1.16f;
     fx.finish.saturation = 1.05f;
     fx.finish.bloomFilter = gpu::BloomFilter::pyramid;
-    fx.finish.bloom = .06f + (view.film ? .05f * std::max(0.f, cells - 1) : 0.f);
+    fx.finish.bloom = .06f + (view.film ? .05f * cells : 0.f);
     fx.reflections = 1;
     fx.screenReflections = {.maxRoughness = .21f, .maxDistance = 12, .thickness = .25f, // The brine. The table is too rough to show it.
                             .quality = tier == Tier::high ? gpu::ReflectionQuality::high : gpu::ReflectionQuality::medium};

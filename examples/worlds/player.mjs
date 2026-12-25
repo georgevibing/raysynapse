@@ -17,8 +17,9 @@ const COST = [.3, .55, 1]; // About what a pixel costs in each tier.
 const SMALLEST = 640 * 360;
 const OFTEN = .04; // The share of late frames that a film may have for a few seconds.
 const KEEPS = 15, FITS = 12; // Milliseconds of the graphics card that keep a step, and that allow another one.
-const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8, flats: 6 }; // The second of each film that costs the most.
-const settled = new Map(); // The step at which each world ran last. Gone when the page is closed.
+// The second of each film that costs the most. The first seconds of 'flats film' cost more, but at the size that suits its lamps they hold too.
+const DEAREST = { choir: 12, heliopause: 12.5, meridian: 10.8, flats: 6, 'flats film': 11 };
+const settled = new Map(); // The step at which each world and variant ran last. Gone when the page is closed.
 
 // Every step the automatic quality may take from this tier down. Fewer pixels first, then a simpler picture.
 export function stepsFrom(tier, full) {
@@ -136,7 +137,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     let tier = options.quality ?? (shared ? Math.min(guess, 1) : guess), scale = options.scale ?? 1;
     let page = { width: canvas.width, height: canvas.height }, own = null, steps = [], pace = null, reason = fixed ? 'set in the address' : 'first guess for this device';
     const measure = () => page.width * page.height;
-    const known = settled.get(id);
+    const played = options.variant ? `${id} ${options.variant}` : id, known = settled.get(played);
     // A film has cheap moments right after dear ones. The measurement knows the dearest, so nothing goes above it.
     let limit = known?.limit ?? Infinity, needed = known?.needed ?? 0;
     const begin = step => { pace = pacer({ tuner, steps: steps.map(step => step.cost), step, often: OFTEN, top: at => highestStep(steps, at, limit) }); };
@@ -207,7 +208,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
     async function measured() {
       const times = [], begun = performance.now();
       for (let i = 0; i < 28 && (times.length < 4 || performance.now() - begun < 400); ++i) {
-        render(DEAREST[id], 0);
+        render(DEAREST[played] ?? DEAREST[id], 0);
         const sent = performance.now();
         await device.queue.onSubmittedWorkDone();
         alive();
@@ -248,7 +249,7 @@ export async function createWorld(canvas, id, onFailure = console.error, signal,
       }
       looping = requestAnimationFrame(settle);
     }
-    remember = () => { if (pace && frames > 300) settled.set(id, { ...steps[pace.step], limit, needed }); };
+    remember = () => { if (pace && frames > 300) settled.set(played, { ...steps[pace.step], limit, needed }); };
     return {
       camera(t, aspect = 16 / 9) {
         check(runtime._cameraWorld(t, aspect, variant, numbers));

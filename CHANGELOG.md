@@ -13,7 +13,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - [Bounce light](docs/indirect-light.md#light-a-place-full-of-detailed-models) looks at a simpler version of each detailed model. Before, a room of scans did not fit, and a lamp shone through its walls. A version strays at most 9 cm. Models need the detail levels that the importer makes. Mirrored copies of a model in a Stage now reflect light like the original.
 - Bounce light sees what is large and near the camera first. Before, it took the 128 nearest draws, and a crowd or small props pushed walls out. A lamp whose walls do not fit gives no bounce light, where it used to shine through.
-- [Salt Flats](https://raysynapse.com/?world=flats) lies under water that mirrors the car and the evening, with haze before the mountains. Its [film](https://raysynapse.com/?world=flats&variant=film) has six shots, with a dolly zoom, a focus pull and a crane. [How it is cut](examples/worlds/flats.md#watch-the-film).
+- [Salt Flats](https://raysynapse.com/?world=flats) lies under water that mirrors the car and the evening, with haze before the mountains. The driver has new eyes, with lids that curve over them and single lashes. Its [film](https://raysynapse.com/?world=flats&variant=film) has six shots, with a dolly zoom, headlights that come on before the lens, a focus pull and a crane. [How it is cut](examples/worlds/flats.md#watch-the-film).
 
 ## [0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · 2026-12-25
 
