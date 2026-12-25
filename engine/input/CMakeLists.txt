@@ -1,0 +1,20 @@
+# Input for games: actions for keyboard, mouse, gamepads and touch. See docs/input.md.
+set(warnings -Wall -Wextra -Wpedantic -Werror)
+if(MSVC)
+    set(warnings /W4 /WX /utf-8)
+endif()
+
+add_library(engine-input STATIC controls.cpp input.cpp)
+add_library(engine::input ALIAS engine-input)
+target_link_libraries(engine-input PUBLIC engine::render)
+target_compile_options(engine-input PRIVATE ${warnings})
+
+if(BUILD_TESTING)
+    add_executable(engine-input-tests tests.cpp)
+    target_link_libraries(engine-input-tests PRIVATE engine::input)
+    target_compile_options(engine-input-tests PRIVATE ${warnings})
+    if(EMSCRIPTEN)
+        target_link_options(engine-input-tests PRIVATE -sENVIRONMENT=node -sALLOW_MEMORY_GROWTH=1)
+    endif()
+    add_test(NAME engine-input-tests COMMAND engine-input-tests)
+endif()
