@@ -196,6 +196,7 @@ Core::Core(const Limits& limits)
     : limits_(limits), voices(limits.voices), sounds(limits.sounds), buses(std::max(limits.groups, 1u)),
       kernels(CUTS.size() * PHASES * TAPS * 2), pending(limits.voices + limits.sounds), head(2 * ears::FILTERS) {
     shares.resize(MIXES * buses.size()), ranks.resize(voices.size());
+    wanted.resize(2 * STREAMS * PIECES), window.resize(2 * (16 * BLOCK + 4 * TAPS));
     for (auto& b : blends)
         b = {0, 0};
     limiter.reset();
@@ -263,6 +264,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     case Op::reset:
         for (auto& v : voices)
             v.active = false;
+        streams.fill({}), wantedCount = 0, tune = {}, turning = cues = false;
         for (std::uint32_t s = 0; s < sounds.size(); ++s) {
             sounds[s].users = 0;
             drop(s);
@@ -277,7 +279,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         s.version = a.version, s.frames = a.frames, s.channels = std::clamp(a.channels, 1u, 2u);
         s.loopEnd = a.loopEnd > 0 && a.loopEnd <= a.frames ? a.loopEnd : a.frames;
         s.loopStart = a.loopStart < s.loopEnd ? a.loopStart : 0;
-        s.users = 0, s.leaving = false, s.loudness = a.loudness, s.peak = a.peak, s.weight = std::pow(10.f, std::max(a.loudness, -60.f) / 20);
+        s.users = 0, s.leaving = false, s.head = pool ? std::min(a.head, a.frames) : 0, s.loudness = a.loudness, s.peak = a.peak, s.weight = std::pow(10.f, std::max(a.loudness, -60.f) / 20);
         break;
     }
     case Op::drop: {
@@ -303,6 +305,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         v.pitch.set(s.pitch, 0), v.rate = v.pitch.step();
         v.pan = s.pan;
         v.treble = {s.treble, s.treble}, v.priority = std::min(s.priority, 3u);
+        v.tune = s.tune, v.when = s.tune ? 1 : std::min(s.when, 3u), cues |= v.when != 0;
         v.delay = std::uint32_t(double(s.delay) * RATE + .5);
         v.at = std::uint64_t(double(s.from) * RATE + .5) << 32;
         if (s.fade > 0)
@@ -391,6 +394,17 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
             blends[b.mix].set(b.amount, b.seconds);
         break;
     }
+    case Op::pool: {
+        const auto p = read(Pool{});
+        pool = reinterpret_cast<const std::int16_t*>(std::uintptr_t(std::uint64_t(p.address[1]) << 32 | p.address[0]));
+        break;
+    }
+    case Op::change:
+        coming = read(Change{}), turning = true;
+        for (std::uint32_t i = 0; i < voices.size(); ++i) // What waited for another change never plays.
+            if (auto& v = voices[i]; v.active && v.tune && v.tune != coming.tune && v.when)
+                finish(v, i, What::stopped);
+        break;
     case Op::room:
         echo.set(read(Room{}));
         break;
@@ -415,8 +429,14 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
     }
 }
 
+void Core::free(Voice& voice) {
+    if (voice.stream < STREAMS)
+        streams[voice.stream] = {};
+    voice.stream = STREAMS;
+}
 void Core::finish(Voice& voice, std::uint32_t index, What what) {
     voice.active = false;
+    free(voice);
     if (pendingCount < pending.size())
         pending[pendingCount++] = {index, voice.version, what, 0};
     if (voice.attached) {
@@ -433,13 +453,155 @@ void Core::drop(std::uint32_t sound) {
     s = Samples{};
 }
 
+// A long file has its first frames in memory. What follows is asked for piece by piece, a while before it is due.
+// The pieces count on when the file loops, so the seam is like any other place.
+bool Core::supply(Voice& v, std::uint32_t index, bool audible) {
+    const auto& samples = sounds[v.sound];
+    const auto at = v.at >> 32, end = v.loop ? std::uint64_t(UINT32_MAX) : std::uint64_t(samples.frames);
+    const auto speed = double(std::max(v.rate, v.rateNext));
+    const auto kept = (v.loop ? std::min(samples.head, samples.loopEnd) : samples.head) / PIECE;
+    const auto first = std::uint32_t((at - std::min<std::uint64_t>(at, TAPS)) / PIECE);
+    if (audible && v.stream == STREAMS && first + PIECES > kept) {
+        auto it = std::ranges::find(streams, UINT32_MAX, &Stream::voice);
+        if (it == streams.end())
+            it = std::ranges::find(streams, false, &Stream::wanted);
+        if (it == streams.end())
+            ++seen.crowded;
+        else {
+            if (it->voice != UINT32_MAX)
+                free(voices[it->voice]);
+            v.stream = std::uint32_t(it - streams.begin()), it->voice = index;
+        }
+    }
+    auto* stream = v.stream < STREAMS ? &streams[v.stream] : nullptr;
+    if (stream)
+        stream->wanted = audible;
+    if (stream && audible)
+        for (auto k = first; k < first + PIECES && std::uint64_t(k) * PIECE < end; ++k) {
+            const auto slot = k % PIECES;
+            if (k < kept || (stream->asked[slot] && stream->piece[slot] == k) || wantedCount == wanted.size())
+                continue;
+            stream->asked[slot] = true, stream->here[slot] = false, stream->piece[slot] = k, stream->ticket[slot] = ++tickets;
+            wanted[wantedCount++] = {v.sound, v.soundVersion, k * PIECE, v.loop, v.stream, slot, tickets};
+        }
+    const auto has = [&](unsigned blocks) {
+        const auto to = std::min(end, at + std::uint64_t(speed * blocks * BLOCK) + TAPS);
+        for (auto k = first; std::uint64_t(k) * PIECE < to; ++k)
+            if (k >= kept && !(stream && stream->piece[k % PIECES] == k && stream->here[k % PIECES]))
+                return false;
+        return true;
+    };
+    v.here = has(1);
+    return v.here && has(3); // A voice needs two blocks to fade out, so it has to know that early.
+}
+std::uint32_t Core::wants(std::span<Want> to) {
+    const auto count = std::min(std::uint32_t(to.size()), wantedCount);
+    std::copy_n(wanted.begin(), count, to.begin());
+    std::copy(wanted.begin() + count, wanted.begin() + wantedCount, wanted.begin());
+    wantedCount -= count;
+    return count;
+}
+void Core::have(const Want& piece) {
+    if (piece.stream < STREAMS && piece.slot < PIECES)
+        if (auto& s = streams[piece.stream]; s.asked[piece.slot] && s.ticket[piece.slot] == piece.ticket)
+            s.here[piece.slot] = true;
+}
+
+double Core::placeOf(const Voice& v) const {
+    const auto& s = sounds[v.sound];
+    const double at = double(v.at) / 4294967296.;
+    return v.loop && at >= s.loopEnd ? s.loopStart + std::fmod(at - s.loopStart, double(s.loopEnd - s.loopStart)) : at;
+}
+const Core::Voice* Core::leader() const {
+    if (tune.tune)
+        for (const auto& v : voices)
+            if (v.active && v.tune == tune.tune && !v.when && v.attached)
+                return &v;
+    return nullptr;
+}
+void Core::conduct() {
+    if (!turning && !cues)
+        return;
+    const auto* lead = leader();
+    double line = 0;
+    // The sample of this block at which it comes, or BLOCK. The end of the file, or of its loop, ends a bar too.
+    const auto due = [&](std::uint32_t kind) -> unsigned {
+        if (!kind || !lead || (kind < 3 && tune.tempo <= 0))
+            return 0;
+        const auto& s = sounds[lead->sound];
+        const double at = placeOf(*lead), end = lead->loop ? s.loopEnd : s.frames;
+        line = end;
+        if (kind < 3) {
+            const double length = 60. * RATE / double(tune.tempo) * (kind == 2 ? std::max(tune.beats, 1u) : 1), first = double(tune.first) * RATE;
+            line = std::min(end, first + std::ceil((at - first) / length - 1e-6) * length);
+        }
+        if (lead->held || buses[lead->group].still)
+            return BLOCK;
+        auto pitch = lead->pitch;
+        const double rate = double(std::max({lead->rate, pitch.step() * (lead->placed ? lead->spot[8] : 1), 1e-3f}));
+        return unsigned(std::clamp(std::ceil((line - at) / rate), 0., double(BLOCK)));
+    };
+    if (std::exchange(cues, false))
+        for (auto& v : voices)
+            if (v.active && v.when && !v.tune) {
+                if (const auto at = due(v.when); at < BLOCK)
+                    v.when = 0, v.delay += at;
+                else
+                    cues = true;
+            }
+    if (!turning)
+        return;
+    bool ready = true;
+    for (auto& v : voices)
+        ready &= !v.active || v.tune != coming.tune || !v.tune || attach(v);
+    const auto at = due(coming.when);
+    if (coming.along && lead)
+        for (auto& v : voices) // It is known where they begin, so a long file can be read ahead.
+            if (v.active && v.tune == coming.tune && v.when && v.attached) {
+                const auto& s = sounds[v.sound];
+                const auto from = std::uint64_t(coming.when ? line : placeOf(*lead)), end = std::uint64_t(v.loop ? s.loopEnd : s.frames);
+                v.at = (from < end ? from : s.loopStart + (from - s.loopStart) % (end - s.loopStart)) << 32;
+            }
+    if (!ready || at == BLOCK)
+        return;
+    for (auto& v : voices) {
+        if (!v.active || !v.tune)
+            continue;
+        if (v.tune != coming.tune)
+            v.leaving = true, v.fade.set(0, std::max(coming.fade, SETTLE));
+        else if (v.when)
+            v.when = 0, v.delay = at;
+        else if (v.leaving) // The game went back before the change was over.
+            v.leaving = false, v.fade.set(1, coming.fade);
+    }
+    tune = coming, turning = false;
+}
+
 // Fill source[0], and source[1] of a stereo file, from the voice's position on.
 void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate) {
     const unsigned channels = samples.channels;
-    const std::int64_t start = samples.loopStart, end = voice.loop ? samples.loopEnd : samples.frames, length = end - start;
+    const bool loop = voice.loop && !samples.head; // The pieces of a long file loop already.
+    const std::int64_t start = samples.head ? 0 : samples.loopStart;
+    const std::int64_t end = samples.head && voice.loop ? std::int64_t(UINT32_MAX) : voice.loop ? samples.loopEnd : samples.frames, length = end - start;
+    const std::int16_t* data = samples.data;
+    std::int64_t origin = 0; // Frame that data starts with.
+    if (samples.head) {
+        const auto at = std::int64_t(voice.at >> 32), kept = std::int64_t(voice.loop ? std::min(samples.head, samples.loopEnd) : samples.head) / PIECE;
+        origin = std::max<std::int64_t>(at - TAPS, 0);
+        const auto room = std::int64_t(window.size() / channels);
+        const auto to = std::min({end, origin + room, at + std::int64_t(double(std::max(voice.rate, rate)) * count) + 2 * TAPS});
+        for (auto f = origin; f < to;) {
+            const auto k = f / PIECE, run = std::min(to, (k + 1) * PIECE) - f;
+            const auto* in = k < kept ? samples.data + f * channels
+                                      : pool + (std::size_t(voice.stream) * PIECES + std::size_t(k % PIECES)) * PIECE * 2 + (f % PIECE) * channels;
+            std::copy_n(in, run * channels, window.data() + (f - origin) * channels);
+            f += run;
+        }
+        data = window.data();
+    }
     constexpr std::uint64_t one = 1ull << 32;
     const auto wrap = [&] {
-        if (voice.loop && std::int64_t(voice.at >> 32) >= end) {
+        if (loop && std::int64_t(voice.at >> 32) >= end) {
             const auto over = (voice.at >> 32) - std::uint64_t(end);
             voice.at = (std::uint64_t(start) + over % std::uint64_t(length)) << 32 | (voice.at & (one - 1));
             voice.looped = true;
@@ -457,7 +619,7 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
             const auto run = unsigned(std::min<std::int64_t>(last - i, std::max<std::int64_t>(end - at, 0)));
             if (!run)
                 break;
-            const auto* in = samples.data + at * channels;
+            const auto* in = data + (at - origin) * channels;
             for (unsigned c = 0; c < channels; ++c)
                 for (unsigned k = 0; k < run; ++k)
                     to[c][i + k] = float(in[k * channels + c]) * (1.f / 32768);
@@ -480,16 +642,16 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
             std::array<std::int16_t, TAPS * 2> edge;
             const std::int16_t* in;
             if (first >= (voice.looped ? start : 0) && first + std::int64_t(TAPS) <= end)
-                in = samples.data + first * channels;
+                in = data + (first - origin) * channels;
             else { // Near a seam or an end.
                 for (unsigned t = 0; t < TAPS; ++t) {
                     auto f = first + t;
-                    if (voice.loop && f >= end)
+                    if (loop && f >= end)
                         f = start + (f - end) % length;
-                    else if (voice.looped && f < start)
+                    else if (loop && voice.looped && f < start)
                         f = end - 1 - (start - 1 - f) % length;
                     for (unsigned c = 0; c < channels; ++c)
-                        edge[t * channels + c] = f < 0 || f >= end ? std::int16_t(0) : samples.data[f * channels + c];
+                        edge[t * channels + c] = f < 0 || f >= end ? std::int16_t(0) : data[(f - origin) * channels + c];
                 }
                 in = edge.data();
             }
@@ -522,38 +684,49 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     }
 }
 
+// Connects a voice with its samples. False: they are not here yet.
+bool Core::attach(Voice& v) {
+    auto& samples = sounds[v.sound];
+    if (v.attached || samples.version != v.soundVersion || !samples.data || samples.leaving)
+        return v.attached;
+    v.attached = true;
+    ++samples.users;
+    for (auto g = v.group; samples.loudness > -70; g = buses[g].parent) {
+        if (const float to = buses[g].level; to != 0) { // Turned up only as far as its peaks allow.
+            v.trim = std::min(std::pow(10.f, (to - samples.loudness) / 20), std::max(1.f, Limiter::CEILING / std::max(samples.peak, 1e-3f)));
+            break;
+        }
+        if (!g)
+            break;
+    }
+    if (const auto at = v.at >> 32; v.loop && at >= samples.frames)
+        v.at = (samples.loopStart + (at - samples.loopStart) % (samples.loopEnd - samples.loopStart)) << 32, v.looped = true;
+    return true;
+}
+
 // Moves everything about a voice to the end of the next block, except its position in the file.
 bool Core::prepare(Voice& v, std::uint32_t index) {
-    auto& samples = sounds[v.sound];
+    const auto& samples = sounds[v.sound];
     if (!v.attached) {
-        if (samples.version != v.soundVersion || !samples.data || samples.leaving) {
+        if (!attach(v)) {
             v.waited += BLOCK;
             if (v.leaving)
                 finish(v, index, What::stopped);
-            else if (!v.loop && v.waited > LATE)
+            else if (!v.loop && !v.tune && v.waited > LATE)
                 finish(v, index, What::late);
             return false;
         }
-        v.attached = true;
-        ++samples.users;
-        for (auto g = v.group; samples.loudness > -70; g = buses[g].parent) {
-            if (const float to = buses[g].level; to != 0) { // Turned up only as far as its peaks allow.
-                v.trim = std::min(std::pow(10.f, (to - samples.loudness) / 20), std::max(1.f, Limiter::CEILING / std::max(samples.peak, 1e-3f)));
-                break;
-            }
-            if (!g)
-                break;
+        if (!v.loop && (v.at >> 32) >= samples.frames) {
+            finish(v, index, What::finished);
+            return false;
         }
-        const auto at = v.at >> 32;
-        if (at >= samples.frames) {
-            if (!v.loop) {
-                finish(v, index, What::finished);
-                return false;
-            }
-            const auto length = samples.loopEnd - samples.loopStart;
-            v.at = (samples.loopStart + (at - samples.loopStart) % length) << 32;
-            v.looped = true;
-        }
+    }
+    if (v.when) { // For the music.
+        if (v.leaving)
+            finish(v, index, What::stopped);
+        else if (samples.head)
+            supply(v, index, true);
+        return false;
     }
     const auto& bus = buses[v.group];
     const bool hold = v.held || bus.still;
@@ -611,7 +784,10 @@ void Core::choose() {
         const auto& samples = sounds[v.sound];
         const bool now = v.real.target == 1;
         const float level = std::max({v.before, v.next, v.echo});
-        if (level * samples.peak >= (now ? QUIET : QUIET * 1.4f))
+        bool loud = level * samples.peak >= (now ? QUIET : QUIET * 1.4f);
+        if (samples.head && !supply(v, i, loud) && loud)
+            loud = false, seen.stalls += now && !v.fresh;
+        if (loud)
             ranks[ranked++] = {float(v.priority) * 1000 + std::min(level * samples.weight * (now ? 1.5f : 1.f), 999.f), i};
     }
     const auto count = std::min(ranked, most);
@@ -633,7 +809,7 @@ void Core::skip(Voice& v, std::uint32_t index) {
         const auto turn = std::int64_t((double(v.rateNext) - double(v.rate)) * double(one) / double(count));
         v.at += count * std::uint64_t(double(v.rate) * double(one)) + std::uint64_t(turn) * (count * (count + 1) / 2);
     }
-    if (const std::uint64_t end = samples.loopEnd; v.loop && (v.at >> 32) >= end) {
+    if (const std::uint64_t end = samples.loopEnd; v.loop && !samples.head && (v.at >> 32) >= end) {
         v.at = (samples.loopStart + ((v.at >> 32) - end) % (samples.loopEnd - samples.loopStart)) << 32 | (v.at & (one - 1));
         v.looped = true;
     }
@@ -919,8 +1095,9 @@ const float* Core::mix() {
         breath.set(resting ? 0.f : 1.f, BREATH);
     out.fill(0);
     balance();
-    seen.playing = seen.heard = 0;
+    seen.playing = seen.heard = seen.crowded = 0;
     if (breath.value > 0 || breath.target > 0) {
+        conduct();
         choose();
         for (std::uint32_t i = 0; i < voices.size(); ++i) {
             auto& v = voices[i];
@@ -932,6 +1109,8 @@ const float* Core::mix() {
                 else
                     v.real.set(v.chosen ? 1.f : 0.f, SETTLE);
             }
+            if (!v.here)
+                v.real = {0, 0};
             if (v.chosen || v.real.value > 0)
                 mixVoice(v, i), ++seen.heard;
             else
@@ -979,6 +1158,9 @@ Snapshot Core::snapshot() {
     now.clock[0] = std::uint32_t(clock);
     now.clock[1] = std::uint32_t(clock >> 32);
     now.loudness = meter.whole, now.recent = meter.recent;
+    now.tune = tune.tune;
+    if (const auto* lead = leader())
+        now.place = std::uint32_t(placeOf(*lead));
     seen.peak = 0;
     seen.reduction = 1;
     return now;

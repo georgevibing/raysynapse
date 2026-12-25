@@ -83,7 +83,7 @@ class Vorbis final : public Reader {
         }
         return done;
     }
-    bool seek(std::uint64_t frame) override { return stb_vorbis_seek(file, unsigned(frame)) != 0; }
+    bool seek(std::uint64_t frame) override { return (frame ? stb_vorbis_seek(file, unsigned(frame)) : stb_vorbis_seek_start(file)) != 0; }
 };
 
 class Mp3 final : public Reader {

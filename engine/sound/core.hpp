@@ -20,6 +20,8 @@ inline constexpr unsigned BLOCK = 128;  // Samples mixed at once, 2.7 ms.
 // effects, back left, back right, side left, side right. Nothing is placed in the low effects.
 inline constexpr unsigned SPEAKERS = 8;
 inline constexpr unsigned DUCKS = 16, MIXES = 16; // Rules of one group under another, and saved mixes.
+// Long files are read while they play. So many at once, each so many pieces ahead of so many frames.
+inline constexpr unsigned STREAMS = 16, PIECES = 4, PIECE = 8192;
 inline constexpr float WIDE = 14.5507468f;         // Octaves above 1 Hz: 24 kHz, so nothing is cut.
 inline constexpr unsigned speakerCount(unsigned channels) { return channels >= 8 ? 8 : channels >= 6 ? 6 : 2; }
 
@@ -32,7 +34,7 @@ struct Limits {
 
 // Commands are plain words, so that a browser can send a frame's worth as one buffer. Each starts with
 // a word that holds the operation and the number of words that follow.
-enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place, treble, tone, level, duck, part, blend, measure, room };
+enum class Op : std::uint16_t { beat, reset, attach, drop, start, stop, volume, pitch, hold, group, holdGroup, ears, place, treble, tone, level, duck, part, blend, measure, room, pool, change };
 
 struct Beat { // The game is alive. Without one for a second the mix fades out and stands still.
     std::uint32_t patient = 0; // Not zero: keep playing without beats.
@@ -44,7 +46,12 @@ struct Attach { // Samples are ready. They stay where they are until the Dropped
     std::uint32_t sound = 0, version = 0, frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
     std::uint32_t address[2]{}; // Of interleaved 16-bit samples. Low word first.
     float loudness = -70, peak = 0;
+    std::uint32_t head = 0; // Not zero: only so many frames are here. The rest is asked for with wants().
 };
+struct Pool { // Memory for the pieces of long files: POOL samples of 16 bits. Before the first of them is attached.
+    std::uint32_t address[2]{};
+};
+inline constexpr std::size_t POOL = std::size_t(STREAMS) * PIECES * PIECE * 2;
 struct Drop {
     std::uint32_t sound = 0, version = 0;
 };
@@ -55,6 +62,17 @@ struct Start {
     float fade = 0, delay = 0, from = 0; // Seconds.
     float treble = WIDE; // Octaves above 1 Hz. Higher tones are cut.
     std::uint32_t priority = 1; // 0 to 3. A higher one is mixed first, however quiet it is.
+    std::uint32_t tune = 0;     // Not zero: a layer of this piece of music. It waits for its Change.
+    std::uint32_t when = 0;     // What another sound waits for in the music: 0 nothing, 1 a beat, 2 a bar, 3 the end.
+};
+struct Change { // Go from the music that plays to another one, or to none.
+    std::uint32_t tune = 0; // 0: none.
+    std::uint32_t when = 0; // As in Start.
+    float fade = 0;         // Seconds in which the old one goes and the new one comes.
+    std::uint32_t along = 0; // Not zero: the new one goes on at the same place.
+    float tempo = 0;        // Of the new one: beats a minute, 0 when nobody knows.
+    std::uint32_t beats = 4; // In a bar.
+    float first = 0;        // Seconds into the file at which the first beat comes.
 };
 struct Stop {
     std::uint32_t voice = 0, version = 0;
@@ -127,6 +145,15 @@ void put(std::vector<std::uint32_t>& out, Op op, const T& payload) {
     std::memcpy(out.data() + at + 1, &payload, sizeof(T));
 }
 
+// The next piece of a long file, for one voice. It belongs into the pool at place() and is reported with have().
+// sound.js knows the order of the words.
+struct Want {
+    std::uint32_t sound = 0, version = 0;
+    std::uint32_t frame = 0, loop = 0; // Of what the voice plays on: it goes on growing when the file loops.
+    std::uint32_t stream = 0, slot = 0, ticket = 0;
+    [[nodiscard]] std::size_t place() const { return (std::size_t(stream) * PIECES + slot) * PIECE * 2; }
+};
+
 // What the audio thread tells the game.
 enum class What : std::uint16_t {
     finished, // Played to its end.
@@ -148,6 +175,9 @@ struct Snapshot {
     std::uint32_t faults = 0;             // Blocks that were not finite and were left out.
     float loudness = -70, recent = -70;   // LUFS of everything since the start or Op::measure, and of the last 3 s.
     float duck = 1;                       // Smallest gain of a duck now.
+    std::uint32_t tune = 0, place = 0;    // The music that plays, and the frame of its file.
+    std::uint32_t stalls = 0;             // Times a piece of a long file came too late.
+    std::uint32_t crowded = 0;            // Long files that stay silent now because STREAMS others play.
 };
 
 // One writer and one reader, no lock. Holds N - 1 items.
@@ -263,6 +293,9 @@ class Core {
     // Copies what happened since the last call and forgets it.
     std::uint32_t events(std::span<Event> out);
     [[nodiscard]] Snapshot snapshot();
+    // Pieces of long files to read, after each mix(). Say have() when one is in the pool.
+    std::uint32_t wants(std::span<Want> out);
+    void have(const Want& piece);
     [[nodiscard]] const Limits& limits() const { return limits_; }
 
   private:
@@ -275,7 +308,7 @@ class Core {
     struct Samples {
         const std::int16_t* data = nullptr;
         std::uint32_t version = 0, frames = 0, channels = 0, loopStart = 0, loopEnd = 0;
-        std::uint32_t users = 0;
+        std::uint32_t users = 0, head = 0;
         float loudness = -70, peak = 0, weight = 0; // weight: how loud it is as a factor.
         bool leaving = false;
     };
@@ -302,11 +335,14 @@ class Core {
         float rateNext = 1, octaves = WIDE;
         Ramp real{1, 1};               // Falls to zero when the voice goes on without a sound.
         std::uint32_t priority = 1;
+        std::uint32_t tune = 0, when = 0; // when: it waits.
+        std::uint32_t stream = STREAMS;
         std::array<std::array<float, PAST>, 2> past{};
         std::array<std::array<float, 2>, 2> cut{}; // What the treble filter of each channel remembers.
         float rate = 1;                            // Pitch at the end of the last block.
         bool active = false, loop = false, held = false, leaving = false, starting = true, looped = false, attached = false;
         bool fresh = true, ready = false, chosen = false; // fresh: it was not mixed in the last block.
+        bool here = true; // The samples of this block are.
         bool placed = false, around = false, cutting = false, drained = false; // around: the aims are of headphones.
     };
     struct Bus {
@@ -328,11 +364,24 @@ class Core {
         float volume = 1, treble = WIDE;
     };
 
+    struct Stream {
+        std::uint32_t voice = UINT32_MAX;
+        bool wanted = false; // Its voice can be heard.
+        std::array<std::uint32_t, PIECES> piece{}, ticket{};
+        std::array<bool, PIECES> asked{}, here{};
+    };
+
     void apply(Op op, const std::uint32_t* words, std::uint32_t count);
     void balance(); // Volumes and tones of all groups for this block.
+    void conduct(); // Finds the beat in this block, and starts and stops what waits for it.
+    [[nodiscard]] const Voice* leader() const; // A voice of the music that plays.
+    [[nodiscard]] double placeOf(const Voice& voice) const; // Frame of its file.
+    void free(Voice& voice); // Its stream.
+    bool supply(Voice& voice, std::uint32_t index, bool wanted); // True: the next blocks of a long file are here.
     void finish(Voice& voice, std::uint32_t index, What what);
     void drop(std::uint32_t sound);
     void read(Voice& voice, const Samples& samples, unsigned from, unsigned count, float rate);
+    bool attach(Voice& voice);
     bool prepare(Voice& voice, std::uint32_t index); // False: there is nothing to hear of it in this block.
     void choose(); // Prepares all voices and finds the ones to mix.
     void mixVoice(Voice& voice, std::uint32_t index);
@@ -353,6 +402,13 @@ class Core {
     std::uint32_t ranked = 0, most = 64;
     std::vector<Samples> sounds;
     std::vector<Bus> buses;
+    std::array<Stream, STREAMS> streams;
+    const std::int16_t* pool = nullptr;
+    std::vector<Want> wanted;
+    std::uint32_t wantedCount = 0, tickets = 0;
+    std::vector<std::int16_t> window; // The part of a long file that the voice needs now.
+    Change tune, coming;
+    bool turning = false, cues = false; // coming waits, and so do other voices.
     std::array<Ducker, DUCKS> ducks{};
     std::array<Ramp, MIXES> blends;
     std::vector<Share> shares; // Of each saved mix, for each group.

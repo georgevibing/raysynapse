@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <string>
 
 namespace {
 using namespace engine::sound;
@@ -32,6 +33,15 @@ EMSCRIPTEN_KEEPALIVE const char* json() {
     return text.c_str();
 }
 EMSCRIPTEN_KEEPALIVE void beep() { sounds->play("beep"); }
+EMSCRIPTEN_KEEPALIVE void music(int which) {
+    if (!which)
+        return sounds->stopMusic({.when = When::now, .fade = 0});
+    if (which == 2) // Many files to read while the music plays.
+        for (int i = 0; i < 12; ++i)
+            sounds->load("level " + std::to_string(i), wav(48000 * 45, 300 + i));
+    sounds->music(Music{.layers = {{which == 1 ? "long" : "longer"}}, .tempo = 120}, {.when = When::beat, .fade = 0});
+}
+EMSCRIPTEN_KEEPALIVE void hush(int on) { on ? sounds->pause(hum) : sounds->resume(hum); }
 EMSCRIPTEN_KEEPALIVE void replace() { sounds->load("beep", wav(4800, 1500)); }
 EMSCRIPTEN_KEEPALIVE void restart() { sounds->restart(); }
 EMSCRIPTEN_KEEPALIVE void place(float right, float front) { sounds->move(hum, {right, 0, -front}); }
@@ -46,6 +56,7 @@ int main() {
     sounds->load("hum", wav(48000, 220)); // 220 whole waves, so the end meets the start.
     sounds->load("beep", wav(4800, 880));
     sounds->load("long", wav(48000 * 40, 110)); // More than one piece.
+    sounds->load("longer", wav(48000 * 50, 220));
     sounds->load("bad", std::vector<std::byte>(99));
     sounds->listen(Listener{});
     hum = sounds->play("hum", {.loop = true});
