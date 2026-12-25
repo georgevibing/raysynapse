@@ -7,15 +7,17 @@ const positive = (name: string, value: number): number => (typeof value === 'num
 
 /** Where the picture is taken from. Lengths are in metres, +Y is up and the view is right-handed. */
 export class Camera {
-  readonly #position = new Vector3('camera.position', 0, 1.6, 5, () => {});
-  readonly #target = new Vector3('camera.target', 0, 1, 0, () => { this.#direction = null; });
-  readonly #up = new Vector3('camera.up', 0, 1, 0, () => {});
+  // A camera that the game sets by hand has no shot number, and the renderer looks for cuts itself.
+  readonly #position = new Vector3('camera.position', 0, 1.6, 5, () => { this.#shot = 0; });
+  readonly #target = new Vector3('camera.target', 0, 1, 0, () => { this.#direction = null; this.#shot = 0; });
+  readonly #up = new Vector3('camera.up', 0, 1, 0, () => { this.#shot = 0; });
   #direction: readonly number[] | null = null;
   #fov = 0.8;
   #near = 0.05;
   #far = 1000;
   #height = 0;
   #cut = false;
+  #shot = 0;
 
   get position(): Vector3 { return this.#position; }
   set position(value: Vec3) { this.#position.set(value); }
@@ -32,13 +34,14 @@ export class Camera {
     const way = components(value, 3, 'camera.direction');
     if (!(Math.hypot(...way) > 0)) fail('option', 'camera.direction takes a direction that is not zero');
     this.#direction = way;
+    this.#shot = 0;
   }
   /** Which way is up in the picture. [0, 1, 0] by default. */
   get up(): Vector3 { return this.#up; }
   set up(value: Vec3) { this.#up.set(value); }
   /** Vertical field of view in radians. @defaultValue 0.8 */
   get fov(): number { return this.#fov; }
-  set fov(value: number) { this.#fov = positive('fov', value) < Math.PI ? value : fail('option', 'camera.fov takes an angle in radians below 3.14. Multiply degrees by Math.PI / 180'); }
+  set fov(value: number) { this.#shot = 0; this.#fov = positive('fov', value) < Math.PI ? value : fail('option', 'camera.fov takes an angle in radians below 3.14. Multiply degrees by Math.PI / 180'); }
   /** Nothing closer than this is drawn. @defaultValue 0.05 */
   get near(): number { return this.#near; }
   set near(value: number) { this.#near = positive('near', value); }
@@ -47,7 +50,7 @@ export class Camera {
   set far(value: number) { this.#far = positive('far', value); }
   /** Height of the picture in metres for a view without perspective. 0 is a perspective view. */
   get orthographicHeight(): number { return this.#height; }
-  set orthographicHeight(value: number) { this.#height = value === 0 ? 0 : positive('orthographicHeight', value); }
+  set orthographicHeight(value: number) { this.#shot = 0; this.#height = value === 0 ? 0 : positive('orthographicHeight', value); }
 
   /** Look at a point. The same as setting `target`. */
   lookAt(point: Vec3): this { this.#target.set(point); return this; }
@@ -66,6 +69,18 @@ export class Camera {
     this.#cut = false;
     return cut;
   }
+  /** @internal The view of renderer.cameras: eye, forward, up, fov, height without perspective and metres to the subject. */
+  _show(view: Float32Array, shot: number): void {
+    const [x, y, z, dx, dy, dz, ux, uy, uz, fov, height, far] = view as unknown as [number, number, number, number, number, number, number, number, number, number, number, number];
+    this.#position.set(x, y, z);
+    this.#target.set(x + dx * far, y + dy * far, z + dz * far);
+    this.#up.set(ux, uy, uz);
+    this.#fov = fov;
+    this.#height = height;
+    this.#shot = shot;
+  }
+  /** @internal */
+  get _shot(): number { return this.#shot; }
   /** @internal */
   _focus(reach: number): [number, number, number] {
     const p = this.#position.toArray(), way = this.direction;

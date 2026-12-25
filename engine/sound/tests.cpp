@@ -9,9 +9,12 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <utility>
 
 namespace {
 using namespace engine::sound;
@@ -623,7 +626,251 @@ void loudness() {
     s.mix(28800);
     s.sounds.update(0);
     check(s.sounds.state().limited < -20, "the state says how much was taken off: " + std::to_string(s.sounds.state().limited));
-    check(s.sounds.state().playing == 200 && s.sounds.state().heard == 200, "the state counts voices");
+    check(s.sounds.state().playing == 200 && s.sounds.state().heard == 64, "the state counts voices, and 64 of them are mixed");
+}
+void treble() { // 12 dB for each octave, on a voice or on its group.
+    const auto level = [](double hertz, bool group) {
+        Stage s;
+        s.sounds.load("tone", wav(48000, sine(hertz)));
+        const auto inner = s.sounds.group("inner");
+        s.sounds.play("tone", {.treble = group ? 24000.f : 1000.f, .loop = true, .group = inner});
+        if (group)
+            s.sounds.treble(groups::effects, 1000, 0), s.sounds.treble(inner, 5000, 0);
+        s.run(.3);
+        return decibel(both(s, 4800, 14400) / (.5 / std::sqrt(2.)));
+    };
+    for (const bool group : {false, true}) {
+        const std::string who = group ? "a group" : "a voice";
+        near(level(100, group), 0, .05, who + " that is muffled keeps low tones");
+        near(level(1000, group), -3, .1, who + " is 3 dB down at the edge"), near(level(4000, group), -24.3, .5, who + " is 24 dB down two octaves higher");
+    }
+    Stage s;
+    s.sounds.load("tone", wav(48000, sine(2000)));
+    const auto voice = s.sounds.play("tone", {.loop = true});
+    s.run(.1);
+    s.sounds.treble(voice, 300, .1f), s.run(.2), s.sounds.treble(voice, 24000, .1f), s.run(.2);
+    check(s.jump(200, s.frames()) < 1.05 * slope(2000, .5), "a tone is muffled and opened without a click");
+    near(both(s, s.frames() - 4800, s.frames()), .5 / std::sqrt(2.), .001, "and is as before afterwards");
+}
+void ducking() {
+    const auto play = [](double fps, float speechVolume, const std::function<void(Stage&, double)>& each = {}) {
+        auto stage = std::make_unique<Stage>();
+        auto& s = *stage;
+        s.sounds.load("music", wav(48000, sine(440, .3)));
+        // A second of speech with a pause of 0.3 s in it.
+        s.sounds.load("speech", wav(48000, [](auto i, auto) { return i > 16800 && i < 31200 ? 0. : .3 * std::sin(TAU * 1500 * i / 48000); }));
+        check(s.sounds.duck(groups::music, groups::speech, {.volume = .25f, .attack = .1f, .hold = .4f, .release = .5f}), "a rule is taken");
+        s.sounds.play("music", {.loop = true, .group = groups::music});
+        s.sounds.play("speech", {.volume = speechVolume, .delay = 1, .group = groups::speech});
+        s.run(3.4, fps, [&](double t) { if (each) each(s, t); });
+        return stage;
+    };
+    const auto music = [](const std::unique_ptr<Stage>& stage, double at) { return tone(*stage, 440, std::size_t(at * 48000), 4800).first / (.3 / std::sqrt(2.)); };
+    const auto s = play(60, 1);
+    near(music(s, .8), 1, .001, "music plays as it is before anybody speaks"), near(music(s, 1.15), .25, .003, "it is down 0.1 s after the first word");
+    near(music(s, 1.5), .25, .003, "stays down in a pause"), near(music(s, 2.2), .25, .003, "and shortly after the last word");
+    near(music(s, 3.1), 1, .003, "then it comes back");
+    check(music(s, 2.6) > .3 && music(s, 2.6) < .95, "slowly");
+    near(music(play(60, .003f), 1.3), 1, .001, "speech that is far away changes nothing");
+    near(music(play(60, 1, [](Stage& t, double) { t.sounds.volume(groups::speech, 0, 0); }), 1.3), 1, .001, "speech that was turned off changes nothing");
+    const auto slow = play(12, 1);
+    double worst = 0;
+    for (std::size_t i = 0; i < std::min(s->heard.size(), slow->heard.size()); ++i)
+        worst = std::max(worst, std::abs(double(s->heard[i]) - slow->heard[i]));
+    check(worst == 0, "the frame rate does not matter: " + std::to_string(worst));
+    bool ended = false;
+    const auto off = play(60, 1, [&](Stage& t, double at) {
+        if (at > 1.2 && !std::exchange(ended, true)) {
+            near(t.sounds.state().ducked, decibel(.25), .1, "the state says how much music is down");
+            t.sounds.duck(groups::music, groups::speech, {.volume = 1});
+        }
+    });
+    near(music(off, 1.75), 1, .003, "a rule that ends lets go");
+    double steepest = 0; // Of the level from one millisecond to the next.
+    for (double t = 1.18; t < 1.8; t += .01)
+        steepest = std::max(steepest, std::abs(music(off, t + .01) - music(off, t)));
+    check(steepest < .04, "without a jump: " + std::to_string(steepest));
+    Mixer m(Config{.output = offline()});
+    const auto shout = m.group("shout", groups::speech);
+    check(!m.duck(groups::speech, shout) && !m.duck(groups::all, groups::speech) && !m.duck(groups::music, groups::music) && m.problems().size() == 3, "a rule that turns itself down is refused");
+    check(m.duck(groups::music, shout), "a group below another can be listened for");
+}
+void mixes() {
+    Stage s;
+    s.sounds.load("low", wav(48000, sine(200, .2))), s.sounds.load("high", wav(48000, sine(6000, .2)));
+    for (const char* name : {"low", "high"})
+        s.sounds.play(name, {.loop = true, .group = groups::effects});
+    const auto levels = [&] {
+        const auto from = s.frames();
+        s.run(.2);
+        return std::pair(tone(s, 200, from + 2400, 4800).first / (.2 / std::sqrt(2.)), tone(s, 6000, from + 2400, 4800).first / (.2 / std::sqrt(2.)));
+    };
+    s.sounds.volume(groups::effects, .8f, 0);
+    check(s.sounds.save("under water", {{groups::effects, .5f, 600}}) && s.sounds.save("menu", {{groups::all, .5f}}), "mixes are saved");
+    auto [low, high] = levels();
+    near(low, .8, .001, "a saved mix does nothing before it is used"), near(high, .8, .001, "at any tone");
+    check(s.sounds.blend("under water", 1, .1f), "it is blended in");
+    s.run(.1);
+    std::tie(low, high) = levels();
+    near(low, .4 / std::sqrt(1 + std::pow(1 / 3., 4)), .001, "a mix goes on top of the volume that was chosen"), check(high < .01, "and muffles: " + std::to_string(high));
+    near(s.sounds.volume(groups::effects), .8, 1e-6, "which stays what it was");
+    s.sounds.blend("menu", .5f, 0);
+    std::tie(low, high) = levels();
+    near(low, .3, .002, "two mixes work together, one of them by half");
+    s.sounds.blend("under water", 0, .1f), s.sounds.blend("menu", 0, .1f);
+    s.run(.1);
+    std::tie(low, high) = levels();
+    near(low, .8, .001, "and are gone again"), near(high, .8, .001, "with all high tones");
+    s.sounds.blend("menu", 1, 0), s.sounds.save("menu", {{groups::music, .5f}});
+    std::tie(low, high) = levels();
+    near(low, .8, .001, "a mix that is saved again forgets what it did");
+    check(s.jump(200, s.frames()) < 1.1 * (slope(200, .2) + slope(6000, .2)), "nothing clicks");
+    check(!s.sounds.blend("menus") && s.sounds.problems().back().message.find("under water, menu") != std::string::npos, "a wrong name lists the right ones");
+}
+void levels() {
+    // The test signals of EBU Tech 3341 for a meter: 1 kHz at some dBFS for some seconds.
+    struct Part {
+        double seconds, front, centre = -200, back = -200;
+    };
+    const auto meter = [](const std::vector<Part>& parts, unsigned channels = 2) {
+        core::Meter m;
+        std::vector<float> block(std::size_t(channels) * core::BLOCK);
+        std::uint64_t i = 0;
+        double until = 0;
+        for (const auto& p : parts)
+            for (until += p.seconds * 48000; double(i) < until; i += core::BLOCK) {
+                for (unsigned c = 0; c < channels; ++c)
+                    for (unsigned k = 0; k < core::BLOCK; ++k)
+                        block[c * core::BLOCK + k] = float(std::pow(10, (c < 2 ? p.front : c == 2 ? p.centre : c == 3 ? 0 : p.back) / 20) * std::sin(TAU * 1000 * double(i + k) / 48000));
+                m.add(block.data(), channels);
+            }
+        return m;
+    };
+    near(meter({{20, -23}}).whole, -23, .1, "EBU 1: a tone at -23"), near(meter({{20, -33}}).whole, -33, .1, "EBU 2: a tone at -33");
+    near(meter({{20, -23}}).recent, -23, .1, "EBU 1: over 3 seconds");
+    near(meter({{10, -36}, {60, -23}, {10, -36}}).whole, -23, .1, "EBU 3: quiet parts do not count");
+    near(meter({{10, -72}, {10, -36}, {60, -23}, {10, -36}, {10, -72}}).whole, -23, .1, "EBU 4: neither does silence");
+    near(meter({{20, -26}, {20.1, -20}, {20, -26}}).whole, -23, .1, "EBU 5: loud and quiet");
+    near(meter({{20, -28, -24, -30}}, 6).whole, -23, .1, "EBU 6: 5.1 without the low effects");
+    check(meter({{5, -200}}).whole == -70, "silence has no loudness");
+
+    // Files of any loudness come out alike.
+    Stage s;
+    s.sounds.load("quiet", wav(96000, sine(1000, .02))), s.sounds.load("loud", wav(96000, sine(1000, .9)));
+    s.sounds.load("spiky", wav(96000, [](auto i, auto) { return i % 4800 ? .02 * std::sin(TAU * 1000 * i / 48000) : .9; }));
+    const auto heard = [&](const char* name, float target) {
+        s.sounds.level(groups::speech, target);
+        s.sounds.play(name, {.group = groups::speech});
+        s.run(.1);
+        s.sounds.measure();
+        s.run(1.5);
+        s.sounds.update(0);
+        const auto now = s.sounds.state();
+        s.sounds.stop(groups::all, 0), s.run(.2);
+        return now;
+    };
+    near(heard("quiet", -24).loudness, -24, .1, "a quiet file is turned up"), near(heard("loud", -24).loudness, -24, .1, "a loud one down");
+    near(heard("loud", -30).loudnessNow, -30, .1, "to the loudness of its group");
+    near(heard("quiet", 0).limited, 0, .01, "never so far that it would be limited"), check(heard("spiky", -10).limited == 0, "not even with loud peaks");
+    near(heard("loud", 0).loudness, s.sounds.info(s.sounds.load("loud")).loudness, .1, "and 0 plays files as they are");
+    check(s.sounds.json().find("\"loudness\":") != std::string::npos, "tools can read it");
+}
+void many() {
+    // What nobody hears goes on without a sound and comes back at the very sample where it would be.
+    const auto noise = wav(30011, [r = std::minstd_rand(3)](auto, auto) mutable { return double(r() % 2001) / 4000 - .25; });
+    for (const float pitch : {1.f, 1.37f}) {
+        const auto play = [&](bool away) {
+            auto stage = std::make_unique<Stage>(OFF);
+            auto& s = *stage;
+            s.sounds.load("noise", noise);
+            s.sounds.listen(Listener{});
+            const auto voice = s.sounds.play("noise", {.pitch = pitch, .loop = true, .at = glm::vec3(0, 0, -1), .space = {.air = 0}});
+            s.run(3, 60, [&](double t) {
+                s.sounds.move(voice, {0, 0, away && t > .5 && t < 2.2 ? -80 : -1});
+                if (t > .8 && t < 2)
+                    check(s.sounds.state().playing == 1 && s.sounds.state().heard == unsigned(!away), "a sound out of reach plays on and is not mixed");
+                s.sounds.pitch(voice, t > 1 && t < 1.5 ? pitch * 1.2f : pitch, .1f);
+            });
+            return stage;
+        };
+        const auto here = play(false), back = play(true);
+        double worst = 0;
+        for (std::size_t i = std::size_t(2.3 * 48000) * 2; i < here->heard.size(); ++i)
+            worst = std::max(worst, std::abs(double(here->heard[i]) - back->heard[i]));
+        check(worst == 0, "it comes back to the sample at pitch " + std::to_string(pitch) + ": " + std::to_string(worst));
+        check(back->rms(48000, 96000) == 0, "and is silent in between");
+    }
+    Stage end(OFF);
+    end.sounds.load("noise", noise);
+    const auto brief = end.sounds.play("noise", {.volume = 0});
+    end.run(.6);
+    check(end.sounds.playing(brief), "a silent sound takes as long as a loud one");
+    end.run(.06);
+    check(!end.sounds.playing(brief), "and ends when it is over");
+
+    // More than can be mixed: priority first, then loudness. Nobody takes turns.
+    Stage s(Config{.heard = 8});
+    s.sounds.load("low", wav(48000, sine(150, .5))), s.sounds.load("word", wav(48000, sine(1000, .5))), s.sounds.load("other", wav(48000, sine(2500, .5)));
+    for (int i = 0; i < 40; ++i)
+        s.sounds.play("low", {.volume = .1f, .loop = true});
+    s.run(.1);
+    const auto start = s.frames();
+    s.sounds.play("word", {.volume = .02f, .loop = true, .group = groups::speech});
+    s.sounds.play("other", {.volume = .05f, .loop = true});
+    s.run(.5);
+    check(s.sounds.state().heard == 8 && s.sounds.state().playing == 42, "eight are mixed: " + std::to_string(s.sounds.state().heard));
+    near(tone(s, 1000, s.frames() - 9600, 9600).first, .02 * .5 / std::sqrt(2.), 1e-4, "quiet speech is among them");
+    near(tone(s, 2500, s.frames() - 9600, 9600).first, 0, 1e-4, "a quiet effect is not");
+    near(tone(s, 150, s.frames() - 9600, 9600).first, 7 * .05 / std::sqrt(2.), 1e-3, "the other places go to loud effects");
+    check(s.jump(start, s.frames()) < 1.3 * (slope(150, .5 * .8) + slope(1000, .01)), "and nothing clicks");
+    const auto later = s.sounds.play("other", {.volume = .4f, .loop = true, .priority = Priority::low});
+    s.run(.1);
+    near(tone(s, 2500, s.frames() - 2400, 2400).first, 0, 1e-3, "a loud sound of low priority waits");
+    s.sounds.stop(groups::effects), s.sounds.play(s.sounds.load("other"), {.volume = .4f, .loop = true, .priority = Priority::low});
+    s.run(.2);
+    check(!s.sounds.playing(later) && tone(s, 2500, s.frames() - 4800, 4800).first > .1, "until there is room");
+}
+void limits() {
+    using Stop = Limit::Stop;
+    const auto stage = [](const Limit& limit) {
+        auto s = std::make_unique<Stage>(OFF);
+        s->sounds.load("step", wav(48000, sine(300, .5))), s->sounds.load("shot", wav(48000, sine(500, .5)));
+        s->sounds.limit("step", limit);
+        return s;
+    };
+    auto s = stage({.copies = 2});
+    const auto loud = s->sounds.play("step", {.volume = .8f, .loop = true}), quiet = s->sounds.play("step", {.volume = .2f, .loop = true});
+    s->run(.05);
+    check(!s->sounds.play("step", {.volume = .1f}), "a new copy that is the quietest does not start");
+    const auto third = s->sounds.play("step", {.volume = .5f, .loop = true});
+    check(third && s->sounds.playing(loud) && !s->sounds.playing(quiet) && s->sounds.playing(third), "a louder one takes the place of the quietest");
+    check(bool(s->sounds.play("shot")), "other sounds are not limited");
+    s->run(.1);
+    const auto now = s->sounds.state();
+    check(now.skipped == 1 && now.replaced == 1 && now.playing == 3 && s->sounds.problems().empty(), "the state counts both, and neither is a problem");
+    check(s->jump(200, s->frames()) < 1.3 * (slope(300, .8) + slope(500, .5)), "making room does not click");
+    s = stage({.copies = 2, .stop = Stop::oldest});
+    const auto first = s->sounds.play("step", {.loop = true}), second = s->sounds.play("step", {.volume = .1f, .loop = true}), next = s->sounds.play("step", {.volume = .01f, .loop = true});
+    check(!s->sounds.playing(first) && s->sounds.playing(second) && s->sounds.playing(next), "or the oldest makes room");
+    s = stage({.copies = 1, .stop = Stop::none});
+    const auto only = s->sounds.play("step", {.volume = .1f});
+    check(!s->sounds.play("step") && s->sounds.playing(only), "or none does");
+    s = stage({.copies = 100, .apart = .05f});
+    int started = 0;
+    s->run(1, 100, [&](double) { started += bool(s->sounds.play("step")) + bool(s->sounds.play("step")); });
+    check(started >= 19 && started <= 21, "starts keep their distance in time: " + std::to_string(started));
+    s = stage({});
+    const auto guns = s->sounds.group("guns"), small = s->sounds.group("small", guns);
+    s->sounds.limit(guns, {.copies = 3});
+    for (int i = 0; i < 10; ++i)
+        s->sounds.play("shot", {.volume = 1 + float(i), .loop = true, .group = small});
+    s->run(.05);
+    check(s->sounds.state().playing == 3 && s->sounds.state().replaced == 7, "the limit of a group counts what is below it");
+    // Near sounds win over far ones.
+    s = stage({.copies = 1});
+    s->sounds.listen(Listener{});
+    const auto far = s->sounds.play("step", {.loop = true, .at = glm::vec3(0, 0, -20)}), near2 = s->sounds.play("step", {.loop = true, .at = glm::vec3(0, 0, -2)});
+    check(!s->sounds.playing(far) && s->sounds.playing(near2) && !s->sounds.play("step", {.at = glm::vec3(0, 0, -30)}), "the nearest copy plays");
 }
 void frames() {
     // The same calls at the same times give the same samples at any frame rate.
@@ -880,6 +1127,16 @@ void platforms() {
         const auto part = fingerprint(more);
         now.insert(now.end(), part.begin(), part.end());
     }
+    { // Tones, a duck and a mix.
+        Stage t;
+        t.sounds.load("noise", wav(24000, [r = std::minstd_rand(9)](auto, auto) mutable { return double(r() % 2001) / 4000 - .25; }));
+        t.sounds.duck(groups::music, groups::speech), t.sounds.save("far", {{groups::all, .6f, 900}}), t.sounds.level(groups::speech, -20);
+        t.sounds.play("noise", {.loop = true, .group = groups::music}), t.sounds.play("noise", {.volume = .7f, .pan = .5f, .treble = 3000, .delay = .1f, .group = groups::speech});
+        t.sounds.blend("far", .7f, .4f);
+        t.run(.7);
+        const auto part = fingerprint(t.heard);
+        now.insert(now.end(), part.begin(), part.end());
+    }
     double worst = 0;
     for (std::size_t i = 0; i < now.size(); ++i)
         worst = std::max(worst, i < std::size(expected) ? std::abs(double(now[i]) - double(expected[i])) : 1);
@@ -922,7 +1179,7 @@ void speakersOfThisComputer() { // With or without a sound card. A build server 
 } // namespace
 
 int main(int, char** argv) {
-    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), frames(), resting();
+    playback(), together(), endings(), looping(), fades(), pausing(), placement(), speed(), distances(), directions(), headphones(), motion(), doppler(), cones(), anyFrameRate(), placeMistakes(), loudness(), treble(), ducking(), mixes(), levels(), many(), limits(), frames(), resting();
     mistakes(std::filesystem::path(argv[0]).parent_path() / "engine-sound-test-files");
     replacing(), ownGroups(), files(), compressed(), damage(), platforms();
 #ifndef __EMSCRIPTEN__

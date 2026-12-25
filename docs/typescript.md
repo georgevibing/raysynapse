@@ -59,6 +59,26 @@ renderer.setQuality('medium');
 
 The options are those of C++, so [the feature guides](features.md) hold here too: `Effects::fog` there is `renderer.effects.fog` here. `low`, `medium` and `high` are the levels of the [C++ starter](../examples/starter/README.md). `'auto'`, the default, picks one for the device and goes lower when frames take too long.
 
+### Follow, blend and film
+
+`renderer.camera` is yours to set. Or offer cameras and let the one with the highest priority have the picture.
+
+```ts
+const { cameras } = renderer, follow = cameras.orbit({ distance: 4 });
+cameras.walls = 'scene'; // Every object but the player holds the camera back.
+cameras.ignore.add(hero);
+const face = cameras.look([1, 1.4, 2], [0, 1, 0], { focal: 50, stop: 2 }); // Blurs what is out of focus.
+let talking = false, turn: [number, number] = [0, 0]; // The look input of this frame, in radians to the right and up.
+
+renderer.start((seconds) => {
+  cameras.offer('follow', follow.update(hero.position, turn, seconds));
+  if (talking) cameras.offer('face', face, { priority: 1, enter: 0.6 }); // Glides there and back.
+  cameras.step(seconds);
+});
+```
+
+`cameras.film(shots)` plays shots with keys and `cameras.why` says who has the picture. [Game cameras](game-cameras.md), [film shots](film-shots.md) and [lenses](game-optics.md) work as they do in C++, under the same names.
+
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large and never throws in a browser. Show `support.title` and `support.steps`, which say what the player can do. There is no WebGL version.
@@ -89,7 +109,7 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.8-
 
 ## Cost
 
-A first visit downloads about 0.4 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
 A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more, and one with five pictures of 4096 pixels about three. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
@@ -111,7 +131,7 @@ Every error is a `RaySynapseError` with a `code` and a sentence that says what t
 | `code` | What happened | What to do |
 |---|---|---|
 | `unsupported` | No WebGPU, or no adapter for it | Call `checkSupport` first and show its steps |
-| `option` | A name, type or number that the renderer does not take | The message names the field |
+| `option` | A name, type or number that the renderer does not take, or a camera offered twice in a frame | The message names it |
 | `asset` | A model or picture that cannot be read | Export it again as the message says |
 | `budget` | The scene is full | Unload something, or raise `budget` in `createRenderer` |
 | `removed` | A copy, model or lamp that is gone | Check `alive` or `loaded` before you use it |

@@ -39,6 +39,8 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [picture-on-screen](picture-on-screen.md) — Upload a texture and draw a sprite quad on the HUD.
 - [play-a-sound](play-a-sound.md) — Play an effect, and a loop that follows the speed.
 - [place-a-sound](place-a-sound.md) — Let a car be heard from where it is.
+- [duck-the-music](duck-the-music.md) — Turn music down under speech and muffle the game in a menu.
+- [many-shots](many-shots.md) — Limit equal sounds and never lose the alarm.
 - [input-key-pad-touch](input-key-pad-touch.md) — Handle keyboard, gamepad and touch through `host::Input`.
 - [pick-under-pointer](pick-under-pointer.md) — Cast a normalized camera ray and test live `Stage` object bounds.
 - [second-camera-monitor](second-camera-monitor.md) — Show another camera, a character or a mirror live in the HUD.

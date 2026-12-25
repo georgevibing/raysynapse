@@ -36,6 +36,112 @@ export declare class Camera {
     cut(): void;
 }
 
+// cameras.d.ts
+import type { SceneObject } from './objects.js';
+import type { Body, CameraKey, CameraState, Comfort, FilmShot, Lens, Offer, Orbit } from './options.gen.js';
+import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
+/** Follows a subject and turns around it. Make one with {@link Cameras.orbit} and keep it. */
+export declare class OrbitCamera {
+    #private;
+    /** Change any of them at any time. */
+    readonly settings: Orbit;
+    /** Once a frame, after the subject has moved. `turn` is the look input of this frame in radians, to the right and up.
+     * `others` belong in the picture too: the camera makes room for them. */
+    update(subject: Vec3, turn: Vec2, seconds: number, others?: readonly Input<Body>[]): CameraState;
+    /** The subject is somewhere else at once. The next update jumps there and the picture cuts. */
+    teleport(): void;
+}
+/** One shot of a {@link Film}. */
+export interface Shot extends Input<FilmShot> {
+    readonly keys: readonly Input<CameraKey>[];
+}
+/** Plays shots one after another with a cut between them. Make one with {@link Cameras.film}. */
+export declare class Film {
+    #private;
+    /** Seconds from the first picture to the last. */
+    readonly length: number;
+    /** Seconds since its start. */
+    get time(): number;
+    /** The number of the shot on screen, from 0. */
+    get shot(): number;
+    get playing(): boolean;
+    /** Start, or go to another moment. */
+    play(seconds?: number): void;
+    /** Skip the rest. The camera of the game takes over. */
+    stop(): void;
+    /** Once a frame, also while nothing plays. */
+    update(seconds: number): void;
+    /** True in the one frame that reaches this moment. Start a line of speech or a door with it. */
+    passed(seconds: number): boolean;
+    /** The camera of this moment. Offer it while the film plays. */
+    get state(): CameraState;
+}
+/** A smooth path through points, measured in metres. Make one with {@link Cameras.rail}. */
+export declare class Rail {
+    #private;
+    readonly length: number;
+    /** The place this many metres from the start. It stops at both ends. */
+    at(metres: number): Vector3Tuple;
+    /** How far along the rail its nearest place to a point is. */
+    nearest(place: Vec3): number;
+}
+/** How far a ray gets until something blocks the view: the distance to the hit, or `reach` when the way is free. */
+export type Walls = (origin: Vector3Tuple, direction: Vector3Tuple, reach: number) => number;
+/** One owner of the view. Each frame offer the cameras that want the picture, then call `step` once. The highest priority wins. */
+export declare class Cameras {
+    #private;
+    /** How much the picture may shake and blur, from 0 to 1. Put these in the settings of your game. */
+    readonly comfort: Comfort;
+    /** What keeps a camera out: every object but those in `ignore`, or a function of your own, for example of a physics engine. */
+    walls: 'scene' | Walls | null;
+    /** Objects that `walls = 'scene'` leaves out. Add the player and what it carries. */
+    readonly ignore: Set<SceneObject>;
+    /** A camera that follows a subject and turns around it. */
+    orbit(settings?: Input<Orbit>): OrbitCamera;
+    /** Shots with keys for the camera, its lens and its focus. */
+    film(shots: readonly Shot[]): Film;
+    /** A path to slide a camera along. */
+    rail(points: readonly Vec3[]): Rail;
+    /** A camera at `eye` that looks at `target`. */
+    look(eye: Vec3, target: Vec3, lens?: Input<Lens>, roll?: number): CameraState;
+    /** The same camera beside something that stands or moves, such as a door, a ship or an object of the scene. */
+    within(place: {
+        readonly position: Vec3;
+        readonly rotation: Quat;
+    }, state: Input<CameraState>): CameraState;
+    /** Offer a camera for this frame. A camera ends when you stop offering it. `enter` and `leave` are seconds to blend, 0 cuts. */
+    offer(name: string, state: Input<CameraState>, how?: Input<Offer>): void;
+    /** Once a frame, after the last offer. It sets `renderer.camera`, and focus and motion blur when the lens has them. */
+    step(seconds: number): void;
+    /** Shake the picture. 1 is an explosion beside the camera and 0.3 a heavy step. It dies away within a second. */
+    shake(strength: number): void;
+    /** Forget the last picture. The next step cuts. */
+    cut(): void;
+    /** The camera on screen, also in the middle of a blend. It leaves shaking out, so aim with this one. */
+    get shown(): CameraState;
+    /** True while this camera has the picture. */
+    live(name: string): boolean;
+    /** From 0 at the start of a blend to 1 when the camera has the view for itself. */
+    get progress(): number;
+    /** What the last step did to the picture. */
+    get changed(): 'none' | 'first' | 'cut' | 'jump' | 'guess' | 'blend';
+    /** Metres that a wall has moved the camera towards its subject. */
+    get pulled(): number;
+    /** Metres between the camera and its subject. Fade the subject when little is left. */
+    get room(): number;
+    /** One line about who has the picture and why. */
+    get why(): string;
+    /** Metres to keep from a wall. @defaultValue 0.15 */
+    get margin(): number;
+    set margin(value: number);
+    /** Seconds to wait before the camera moves back out from a wall. @defaultValue 0.35 */
+    get hold(): number;
+    set hold(value: number);
+    /** Seconds until it is back out. @defaultValue 1.2 */
+    get back(): number;
+    set back(value: number);
+}
+
 // errors.d.ts
 /**
  * What went wrong, for code that handles an error.
@@ -66,6 +172,7 @@ export { createRenderer, Renderer, type Hit, type LoadOptions, type MeshInput, t
 export { checkSupport, type Support } from './support.js';
 export { Model, SceneObject, type Clip, type Light, type PlayOptions, type SpawnOptions, type TextureSlot } from './objects.js';
 export { Camera } from './camera.js';
+export { Cameras, Film, OrbitCamera, Rail, type Shot, type Walls } from './cameras.js';
 export { Quaternion, Vector3 } from './math.js';
 export { RaySynapseError, type ErrorCode } from './errors.js';
 export { reset } from './options.js';
@@ -258,6 +365,7 @@ export declare function reset(target: object): void;
 
 // renderer.d.ts
 import { Camera } from './camera.js';
+import { Cameras } from './cameras.js';
 import { RaySynapseError } from './errors.js';
 import { Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
@@ -441,7 +549,10 @@ export interface SunShadows {
 export declare class Renderer {
     #private;
     readonly canvas: HTMLCanvasElement;
+    /** Where the picture is taken from. Set it yourself, or let `cameras` do it. */
     readonly camera: Camera;
+    /** Cameras that follow, blend, cut and stay out of walls, and film shots. */
+    readonly cameras: Cameras;
     /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
     readonly lighting: Lighting;
     /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
@@ -614,7 +725,7 @@ export type Vec4 = Vector4Tuple | {
 export type Quat = Vec4;
 /** Some fields of an options struct. A field that is left out keeps its default. */
 export type Input<T> = {
-    -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2 : T[K] extends Vector3Tuple ? Vec3 : T[K] extends Vector4Tuple ? Vec4 : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[] : T[K] extends object ? Input<T[K]> : T[K];
+    -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2 : T[K] extends Vector3Tuple ? Vec3 : T[K] extends Vector4Tuple ? Vec4 : T[K] extends Vector3Tuple | null ? Vec3 | null : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[] : T[K] extends object ? Input<T[K]> : T[K];
 };
 /** A quality level, from the fastest to the best looking. */
 export type Level = 'low' | 'medium' | 'high';

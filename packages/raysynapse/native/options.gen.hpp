@@ -11,6 +11,9 @@
 #include <engine/device/pipeline.hpp>
 #include <engine/device/reflections.hpp>
 #include <engine/render/body-shade.hpp>
+#include <engine/render/camera-director.hpp>
+#include <engine/render/camera-rig.hpp>
+#include <engine/render/camera-shots.hpp>
 #include <engine/render/frame.hpp>
 #include <engine/render/lights.hpp>
 #include <engine/render/lobes.hpp>
@@ -21,13 +24,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <type_traits>
 
 // Fields of structs that also hold strings and lists. Every compiler we build with lays them out in order.
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
 
 namespace package {
-enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list };
+enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point };
 template <class T> consteval Kind kindOf() {
     using enum Kind;
     if constexpr (std::is_same_v<T, bool>) return bool_;
@@ -38,6 +42,7 @@ template <class T> consteval Kind kindOf() {
     else if constexpr (std::is_same_v<T, glm::vec3>) return vec3;
     else if constexpr (std::is_same_v<T, glm::vec4>) return vec4;
     else if constexpr (std::is_same_v<T, std::string>) return string;
+    else if constexpr (std::is_same_v<T, std::optional<glm::vec3>>) return point;
     else if constexpr (std::is_enum_v<T>) return sizeof(T) == 4 ? enum_ : struct_;
     else if constexpr (std::is_integral_v<T>) return sizeof(T) == 8 ? u64 : std::is_signed_v<T> ? i32 : u32;
     else if constexpr (requires { std::tuple_size<T>::value; }) return list;
@@ -411,6 +416,83 @@ static_assert(kindOf<decltype(engine::stage::Budget::materials)>() == Kind::u32)
 static_assert(kindOf<decltype(engine::stage::Budget::editBytes)>() == Kind::u64);
 static_assert(kindOf<decltype(engine::stage::Budget::gpuVertices)>() == Kind::u32);
 
+static_assert(complete<engine::camera::Lens>({PACKAGE_FIELD(engine::camera::Lens, focal), PACKAGE_FIELD(engine::camera::Lens, sensor), PACKAGE_FIELD(engine::camera::Lens, frame), PACKAGE_FIELD(engine::camera::Lens, stop), PACKAGE_FIELD(engine::camera::Lens, shutter)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Lens");
+static_assert(kindOf<decltype(engine::camera::Lens::focal)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Lens::sensor)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Lens::frame)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Lens::stop)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Lens::shutter)>() == Kind::f32);
+
+static_assert(complete<engine::camera::State>({PACKAGE_FIELD(engine::camera::State, eye), PACKAGE_FIELD(engine::camera::State, yaw), PACKAGE_FIELD(engine::camera::State, pitch), PACKAGE_FIELD(engine::camera::State, roll), PACKAGE_FIELD(engine::camera::State, lens), PACKAGE_FIELD(engine::camera::State, orthoHeight), PACKAGE_FIELD(engine::camera::State, pivot), PACKAGE_FIELD(engine::camera::State, sight), PACKAGE_FIELD(engine::camera::State, focus), PACKAGE_FIELD(engine::camera::State, handheld), PACKAGE_FIELD(engine::camera::State, walls), PACKAGE_FIELD(engine::camera::State, jumps)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::State");
+static_assert(kindOf<decltype(engine::camera::State::eye)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::camera::State::yaw)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::State::pitch)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::State::roll)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::State::lens)>() == Kind::struct_);
+static_assert(std::is_same_v<decltype(engine::camera::State::lens), engine::camera::Lens>);
+static_assert(kindOf<decltype(engine::camera::State::orthoHeight)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::State::pivot)>() == Kind::point);
+static_assert(kindOf<decltype(engine::camera::State::sight)>() == Kind::point);
+static_assert(kindOf<decltype(engine::camera::State::focus)>() == Kind::point);
+static_assert(kindOf<decltype(engine::camera::State::handheld)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::State::walls)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::camera::State::jumps)>() == Kind::u64);
+
+static_assert(complete<engine::camera::Body>({PACKAGE_FIELD(engine::camera::Body, position), PACKAGE_FIELD(engine::camera::Body, radius)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Body");
+static_assert(kindOf<decltype(engine::camera::Body::position)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::camera::Body::radius)>() == Kind::f32);
+
+static_assert(complete<engine::camera::Orbit>({PACKAGE_FIELD(engine::camera::Orbit, distance), PACKAGE_FIELD(engine::camera::Orbit, shoulder), PACKAGE_FIELD(engine::camera::Orbit, settle), PACKAGE_FIELD(engine::camera::Orbit, slack), PACKAGE_FIELD(engine::camera::Orbit, lowest), PACKAGE_FIELD(engine::camera::Orbit, highest), PACKAGE_FIELD(engine::camera::Orbit, yaw), PACKAGE_FIELD(engine::camera::Orbit, pitch), PACKAGE_FIELD(engine::camera::Orbit, lens), PACKAGE_FIELD(engine::camera::Orbit, walls), PACKAGE_FIELD(engine::camera::Orbit, roam), PACKAGE_FIELD(engine::camera::Orbit, recentre), PACKAGE_FIELD(engine::camera::Orbit, gather), PACKAGE_FIELD(engine::camera::Orbit, farthest), PACKAGE_FIELD(engine::camera::Orbit, place), PACKAGE_FIELD(engine::camera::Orbit, aside), PACKAGE_FIELD(engine::camera::Orbit, back), PACKAGE_FIELD(engine::camera::Orbit, goal), PACKAGE_FIELD(engine::camera::Orbit, was), PACKAGE_FIELD(engine::camera::Orbit, idle), PACKAGE_FIELD(engine::camera::Orbit, seen), PACKAGE_FIELD(engine::camera::Orbit, jumps)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Orbit");
+static_assert(kindOf<decltype(engine::camera::Orbit::distance)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::shoulder)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::camera::Orbit::settle)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::slack)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::lowest)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::highest)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::yaw)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::pitch)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::lens)>() == Kind::struct_);
+static_assert(std::is_same_v<decltype(engine::camera::Orbit::lens), engine::camera::Lens>);
+static_assert(kindOf<decltype(engine::camera::Orbit::walls)>() == Kind::bool_);
+static_assert(kindOf<decltype(engine::camera::Orbit::roam)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::recentre)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::gather)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Orbit::farthest)>() == Kind::f32);
+
+static_assert(complete<engine::camera::Offer>({PACKAGE_FIELD(engine::camera::Offer, priority), PACKAGE_FIELD(engine::camera::Offer, enter), PACKAGE_FIELD(engine::camera::Offer, leave), PACKAGE_FIELD(engine::camera::Offer, name)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Offer");
+static_assert(kindOf<decltype(engine::camera::Offer::priority)>() == Kind::i32);
+static_assert(kindOf<decltype(engine::camera::Offer::enter)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Offer::leave)>() == Kind::f32);
+
+static_assert(complete<engine::camera::Comfort>({PACKAGE_FIELD(engine::camera::Comfort, shake), PACKAGE_FIELD(engine::camera::Comfort, motionBlur), PACKAGE_FIELD(engine::camera::Comfort, focusBlur)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Comfort");
+static_assert(kindOf<decltype(engine::camera::Comfort::shake)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Comfort::motionBlur)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Comfort::focusBlur)>() == Kind::f32);
+
+static_assert(complete<engine::camera::Key>({PACKAGE_FIELD(engine::camera::Key, at), PACKAGE_FIELD(engine::camera::Key, eye), PACKAGE_FIELD(engine::camera::Key, target), PACKAGE_FIELD(engine::camera::Key, roll), PACKAGE_FIELD(engine::camera::Key, focal), PACKAGE_FIELD(engine::camera::Key, stop), PACKAGE_FIELD(engine::camera::Key, focus), PACKAGE_FIELD(engine::camera::Key, rest)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Key");
+static_assert(kindOf<decltype(engine::camera::Key::at)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Key::eye)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::camera::Key::target)>() == Kind::vec3);
+static_assert(kindOf<decltype(engine::camera::Key::roll)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Key::focal)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Key::stop)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Key::focus)>() == Kind::point);
+static_assert(kindOf<decltype(engine::camera::Key::rest)>() == Kind::bool_);
+
+static_assert(complete<engine::camera::Shot>({PACKAGE_FIELD(engine::camera::Shot, keys), PACKAGE_FIELD(engine::camera::Shot, seconds), PACKAGE_FIELD(engine::camera::Shot, shutter), PACKAGE_FIELD(engine::camera::Shot, handheld), PACKAGE_FIELD(engine::camera::Shot, frame)}),
+              "packages/raysynapse/generate.mjs missed a field of engine::camera::Shot");
+static_assert(kindOf<decltype(engine::camera::Shot::seconds)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Shot::shutter)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Shot::handheld)>() == Kind::f32);
+static_assert(kindOf<decltype(engine::camera::Shot::frame)>() == Kind::f32);
+
 static_assert(complete<engine::stage::Stats>({PACKAGE_FIELD(engine::stage::Stats, models), PACKAGE_FIELD(engine::stage::Stats, objects), PACKAGE_FIELD(engine::stage::Stats, draws), PACKAGE_FIELD(engine::stage::Stats, drawSlots), PACKAGE_FIELD(engine::stage::Stats, vertexBytes), PACKAGE_FIELD(engine::stage::Stats, indexBytes), PACKAGE_FIELD(engine::stage::Stats, textureBytes), PACKAGE_FIELD(engine::stage::Stats, sceneBytes), PACKAGE_FIELD(engine::stage::Stats, moves), PACKAGE_FIELD(engine::stage::Stats, simplified)}),
               "packages/raysynapse/generate.mjs missed a field of engine::stage::Stats");
 static_assert(kindOf<decltype(engine::stage::Stats::models)>() == Kind::u32);
@@ -563,6 +645,14 @@ inline constexpr std::uint32_t layout[]{
     sizeof(engine::render::Material), std::uint32_t(offsetof(engine::render::Material, name)), std::uint32_t(offsetof(engine::render::Material, base)), std::uint32_t(offsetof(engine::render::Material, emissive)), std::uint32_t(offsetof(engine::render::Material, roughness)), std::uint32_t(offsetof(engine::render::Material, metallic)), std::uint32_t(offsetof(engine::render::Material, normalScale)), std::uint32_t(offsetof(engine::render::Material, cutoff)), std::uint32_t(offsetof(engine::render::Material, blend)), std::uint32_t(offsetof(engine::render::Material, doubleSided)), std::uint32_t(offsetof(engine::render::Material, coat)), std::uint32_t(offsetof(engine::render::Material, reflection)), std::uint32_t(offsetof(engine::render::Material, unlit)), std::uint32_t(offsetof(engine::render::Material, lobes)),
     sizeof(engine::render::MaterialLobes), std::uint32_t(offsetof(engine::render::MaterialLobes, transmission)), std::uint32_t(offsetof(engine::render::MaterialLobes, ior)), std::uint32_t(offsetof(engine::render::MaterialLobes, thickness)), std::uint32_t(offsetof(engine::render::MaterialLobes, attenuationColour)), std::uint32_t(offsetof(engine::render::MaterialLobes, attenuationDistance)), std::uint32_t(offsetof(engine::render::MaterialLobes, sheenColour)), std::uint32_t(offsetof(engine::render::MaterialLobes, sheenRoughness)), std::uint32_t(offsetof(engine::render::MaterialLobes, specular)), std::uint32_t(offsetof(engine::render::MaterialLobes, specularColour)), std::uint32_t(offsetof(engine::render::MaterialLobes, anisotropy)), std::uint32_t(offsetof(engine::render::MaterialLobes, anisotropyRotation)), std::uint32_t(offsetof(engine::render::MaterialLobes, coatRoughness)), std::uint32_t(offsetof(engine::render::MaterialLobes, coatNormalScale)), std::uint32_t(offsetof(engine::render::MaterialLobes, scatter)), std::uint32_t(offsetof(engine::render::MaterialLobes, scatterDistance)), std::uint32_t(offsetof(engine::render::MaterialLobes, iris)), std::uint32_t(offsetof(engine::render::MaterialLobes, irisCentre)), std::uint32_t(offsetof(engine::render::MaterialLobes, irisDepth)), std::uint32_t(offsetof(engine::render::MaterialLobes, corneaShape)), std::uint32_t(offsetof(engine::render::MaterialLobes, pupilPainted)), std::uint32_t(offsetof(engine::render::MaterialLobes, pupil)), std::uint32_t(offsetof(engine::render::MaterialLobes, limbus)), std::uint32_t(offsetof(engine::render::MaterialLobes, hair)), std::uint32_t(offsetof(engine::render::MaterialLobes, hairAcross)), std::uint32_t(offsetof(engine::render::MaterialLobes, hairTilt)), std::uint32_t(offsetof(engine::render::MaterialLobes, hairRotation)),
     sizeof(engine::stage::Budget), std::uint32_t(offsetof(engine::stage::Budget, vertexBytes)), std::uint32_t(offsetof(engine::stage::Budget, indexBytes)), std::uint32_t(offsetof(engine::stage::Budget, textureBytes)), std::uint32_t(offsetof(engine::stage::Budget, draws)), std::uint32_t(offsetof(engine::stage::Budget, materials)), std::uint32_t(offsetof(engine::stage::Budget, editBytes)), std::uint32_t(offsetof(engine::stage::Budget, gpuVertices)),
+    sizeof(engine::camera::Lens), std::uint32_t(offsetof(engine::camera::Lens, focal)), std::uint32_t(offsetof(engine::camera::Lens, sensor)), std::uint32_t(offsetof(engine::camera::Lens, frame)), std::uint32_t(offsetof(engine::camera::Lens, stop)), std::uint32_t(offsetof(engine::camera::Lens, shutter)),
+    sizeof(engine::camera::State), std::uint32_t(offsetof(engine::camera::State, eye)), std::uint32_t(offsetof(engine::camera::State, yaw)), std::uint32_t(offsetof(engine::camera::State, pitch)), std::uint32_t(offsetof(engine::camera::State, roll)), std::uint32_t(offsetof(engine::camera::State, lens)), std::uint32_t(offsetof(engine::camera::State, orthoHeight)), std::uint32_t(offsetof(engine::camera::State, pivot)), std::uint32_t(offsetof(engine::camera::State, sight)), std::uint32_t(offsetof(engine::camera::State, focus)), std::uint32_t(offsetof(engine::camera::State, handheld)), std::uint32_t(offsetof(engine::camera::State, walls)), std::uint32_t(offsetof(engine::camera::State, jumps)),
+    sizeof(engine::camera::Body), std::uint32_t(offsetof(engine::camera::Body, position)), std::uint32_t(offsetof(engine::camera::Body, radius)),
+    sizeof(engine::camera::Orbit), std::uint32_t(offsetof(engine::camera::Orbit, distance)), std::uint32_t(offsetof(engine::camera::Orbit, shoulder)), std::uint32_t(offsetof(engine::camera::Orbit, settle)), std::uint32_t(offsetof(engine::camera::Orbit, slack)), std::uint32_t(offsetof(engine::camera::Orbit, lowest)), std::uint32_t(offsetof(engine::camera::Orbit, highest)), std::uint32_t(offsetof(engine::camera::Orbit, yaw)), std::uint32_t(offsetof(engine::camera::Orbit, pitch)), std::uint32_t(offsetof(engine::camera::Orbit, lens)), std::uint32_t(offsetof(engine::camera::Orbit, walls)), std::uint32_t(offsetof(engine::camera::Orbit, roam)), std::uint32_t(offsetof(engine::camera::Orbit, recentre)), std::uint32_t(offsetof(engine::camera::Orbit, gather)), std::uint32_t(offsetof(engine::camera::Orbit, farthest)),
+    sizeof(engine::camera::Offer), std::uint32_t(offsetof(engine::camera::Offer, priority)), std::uint32_t(offsetof(engine::camera::Offer, enter)), std::uint32_t(offsetof(engine::camera::Offer, leave)),
+    sizeof(engine::camera::Comfort), std::uint32_t(offsetof(engine::camera::Comfort, shake)), std::uint32_t(offsetof(engine::camera::Comfort, motionBlur)), std::uint32_t(offsetof(engine::camera::Comfort, focusBlur)),
+    sizeof(engine::camera::Key), std::uint32_t(offsetof(engine::camera::Key, at)), std::uint32_t(offsetof(engine::camera::Key, eye)), std::uint32_t(offsetof(engine::camera::Key, target)), std::uint32_t(offsetof(engine::camera::Key, roll)), std::uint32_t(offsetof(engine::camera::Key, focal)), std::uint32_t(offsetof(engine::camera::Key, stop)), std::uint32_t(offsetof(engine::camera::Key, focus)), std::uint32_t(offsetof(engine::camera::Key, rest)),
+    sizeof(engine::camera::Shot), std::uint32_t(offsetof(engine::camera::Shot, seconds)), std::uint32_t(offsetof(engine::camera::Shot, shutter)), std::uint32_t(offsetof(engine::camera::Shot, handheld)), std::uint32_t(offsetof(engine::camera::Shot, frame)),
     sizeof(engine::stage::Stats), std::uint32_t(offsetof(engine::stage::Stats, models)), std::uint32_t(offsetof(engine::stage::Stats, objects)), std::uint32_t(offsetof(engine::stage::Stats, draws)), std::uint32_t(offsetof(engine::stage::Stats, drawSlots)), std::uint32_t(offsetof(engine::stage::Stats, vertexBytes)), std::uint32_t(offsetof(engine::stage::Stats, indexBytes)), std::uint32_t(offsetof(engine::stage::Stats, textureBytes)), std::uint32_t(offsetof(engine::stage::Stats, sceneBytes)), std::uint32_t(offsetof(engine::stage::Stats, moves)), std::uint32_t(offsetof(engine::stage::Stats, simplified)),
     sizeof(engine::render::lights::Stats), std::uint32_t(offsetof(engine::render::lights::Stats, lights)), std::uint32_t(offsetof(engine::render::lights::Stats, tiles)), std::uint32_t(offsetof(engine::render::lights::Stats, overflow)), std::uint32_t(offsetof(engine::render::lights::Stats, maxOverlap)), std::uint32_t(offsetof(engine::render::lights::Stats, references)), std::uint32_t(offsetof(engine::render::lights::Stats, bytes)), std::uint32_t(offsetof(engine::render::lights::Stats, gridFallback)),
     sizeof(engine::render::shadows::Stats), std::uint32_t(offsetof(engine::render::shadows::Stats, pages)), std::uint32_t(offsetof(engine::render::shadows::Stats, requests)), std::uint32_t(offsetof(engine::render::shadows::Stats, hits)), std::uint32_t(offsetof(engine::render::shadows::Stats, updates)), std::uint32_t(offsetof(engine::render::shadows::Stats, evictions)), std::uint32_t(offsetof(engine::render::shadows::Stats, invalidations)), std::uint32_t(offsetof(engine::render::shadows::Stats, fallbacks)), std::uint32_t(offsetof(engine::render::shadows::Stats, draws)), std::uint32_t(offsetof(engine::render::shadows::Stats, bytes)), std::uint32_t(offsetof(engine::render::shadows::Stats, skipped)), std::uint32_t(offsetof(engine::render::shadows::Stats, kept)),
@@ -666,54 +756,86 @@ inline const void* defaults(unsigned index) {
         return &value;
     }
     case 21: {
-        static const engine::stage::Stats value{};
+        static const engine::camera::Lens value{};
         return &value;
     }
     case 22: {
-        static const engine::render::lights::Stats value{};
+        static const engine::camera::State value{};
         return &value;
     }
     case 23: {
-        static const engine::render::shadows::Stats value{};
+        static const engine::camera::Body value{};
         return &value;
     }
     case 24: {
-        static const engine::render::shade::Stats value{};
+        static const engine::camera::Orbit value{};
         return &value;
     }
     case 25: {
-        static const engine::gpu::TemporalState value{};
+        static const engine::camera::Offer value{};
         return &value;
     }
     case 26: {
-        static const engine::gpu::ReflectionState value{};
+        static const engine::camera::Comfort value{};
         return &value;
     }
     case 27: {
-        static const engine::gpu::OutlineState value{};
+        static const engine::camera::Key value{};
         return &value;
     }
     case 28: {
-        static const engine::gpu::GeometryState value{};
+        static const engine::camera::Shot value{};
         return &value;
     }
     case 29: {
-        static const engine::gpu::LightPointState value{};
+        static const engine::stage::Stats value{};
         return &value;
     }
     case 30: {
-        static const engine::gpu::OutputState value{};
+        static const engine::render::lights::Stats value{};
         return &value;
     }
     case 31: {
-        static const engine::gpu::ExposureReading value{};
+        static const engine::render::shadows::Stats value{};
         return &value;
     }
     case 32: {
-        static const engine::gpu::RasterStorage value{};
+        static const engine::render::shade::Stats value{};
         return &value;
     }
     case 33: {
+        static const engine::gpu::TemporalState value{};
+        return &value;
+    }
+    case 34: {
+        static const engine::gpu::ReflectionState value{};
+        return &value;
+    }
+    case 35: {
+        static const engine::gpu::OutlineState value{};
+        return &value;
+    }
+    case 36: {
+        static const engine::gpu::GeometryState value{};
+        return &value;
+    }
+    case 37: {
+        static const engine::gpu::LightPointState value{};
+        return &value;
+    }
+    case 38: {
+        static const engine::gpu::OutputState value{};
+        return &value;
+    }
+    case 39: {
+        static const engine::gpu::ExposureReading value{};
+        return &value;
+    }
+    case 40: {
+        static const engine::gpu::RasterStorage value{};
+        return &value;
+    }
+    case 41: {
         static const engine::gpu::TextureStats value{};
         return &value;
     }

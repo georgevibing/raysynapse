@@ -183,7 +183,10 @@ export interface SunShadows {
 /** Draws one scene into one canvas. Make it with {@link createRenderer}. */
 export declare class Renderer {
     readonly canvas: HTMLCanvasElement;
+    /** Where the picture is taken from. Set it yourself, or let `cameras` do it. */
     readonly camera: Camera;
+    /** Cameras that follow, blend, cut and stay out of walls, and film shots. */
+    readonly cameras: Cameras;
     /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
     readonly lighting: Lighting;
     /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
@@ -482,6 +485,108 @@ export declare class Camera {
 }
 ```
 
+## Follow, blend, cut and film
+
+```ts
+/** Follows a subject and turns around it. Make one with {@link Cameras.orbit} and keep it. */
+export declare class OrbitCamera {
+    /** Change any of them at any time. */
+    readonly settings: Orbit;
+    /** Once a frame, after the subject has moved. `turn` is the look input of this frame in radians, to the right and up.
+     * `others` belong in the picture too: the camera makes room for them. */
+    update(subject: Vec3, turn: Vec2, seconds: number, others?: readonly Input<Body>[]): CameraState;
+    /** The subject is somewhere else at once. The next update jumps there and the picture cuts. */
+    teleport(): void;
+}
+/** One shot of a {@link Film}. */
+export interface Shot extends Input<FilmShot> {
+    readonly keys: readonly Input<CameraKey>[];
+}
+/** Plays shots one after another with a cut between them. Make one with {@link Cameras.film}. */
+export declare class Film {
+    /** Seconds from the first picture to the last. */
+    readonly length: number;
+    /** Seconds since its start. */
+    get time(): number;
+    /** The number of the shot on screen, from 0. */
+    get shot(): number;
+    get playing(): boolean;
+    /** Start, or go to another moment. */
+    play(seconds?: number): void;
+    /** Skip the rest. The camera of the game takes over. */
+    stop(): void;
+    /** Once a frame, also while nothing plays. */
+    update(seconds: number): void;
+    /** True in the one frame that reaches this moment. Start a line of speech or a door with it. */
+    passed(seconds: number): boolean;
+    /** The camera of this moment. Offer it while the film plays. */
+    get state(): CameraState;
+}
+/** A smooth path through points, measured in metres. Make one with {@link Cameras.rail}. */
+export declare class Rail {
+    readonly length: number;
+    /** The place this many metres from the start. It stops at both ends. */
+    at(metres: number): Vector3Tuple;
+    /** How far along the rail its nearest place to a point is. */
+    nearest(place: Vec3): number;
+}
+/** How far a ray gets until something blocks the view: the distance to the hit, or `reach` when the way is free. */
+export type Walls = (origin: Vector3Tuple, direction: Vector3Tuple, reach: number) => number;
+/** One owner of the view. Each frame offer the cameras that want the picture, then call `step` once. The highest priority wins. */
+export declare class Cameras {
+    /** How much the picture may shake and blur, from 0 to 1. Put these in the settings of your game. */
+    readonly comfort: Comfort;
+    /** What keeps a camera out: every object but those in `ignore`, or a function of your own, for example of a physics engine. */
+    walls: 'scene' | Walls | null;
+    /** Objects that `walls = 'scene'` leaves out. Add the player and what it carries. */
+    readonly ignore: Set<SceneObject>;
+    /** A camera that follows a subject and turns around it. */
+    orbit(settings?: Input<Orbit>): OrbitCamera;
+    /** Shots with keys for the camera, its lens and its focus. */
+    film(shots: readonly Shot[]): Film;
+    /** A path to slide a camera along. */
+    rail(points: readonly Vec3[]): Rail;
+    /** A camera at `eye` that looks at `target`. */
+    look(eye: Vec3, target: Vec3, lens?: Input<Lens>, roll?: number): CameraState;
+    /** The same camera beside something that stands or moves, such as a door, a ship or an object of the scene. */
+    within(place: {
+        readonly position: Vec3;
+        readonly rotation: Quat;
+    }, state: Input<CameraState>): CameraState;
+    /** Offer a camera for this frame. A camera ends when you stop offering it. `enter` and `leave` are seconds to blend, 0 cuts. */
+    offer(name: string, state: Input<CameraState>, how?: Input<Offer>): void;
+    /** Once a frame, after the last offer. It sets `renderer.camera`, and focus and motion blur when the lens has them. */
+    step(seconds: number): void;
+    /** Shake the picture. 1 is an explosion beside the camera and 0.3 a heavy step. It dies away within a second. */
+    shake(strength: number): void;
+    /** Forget the last picture. The next step cuts. */
+    cut(): void;
+    /** The camera on screen, also in the middle of a blend. It leaves shaking out, so aim with this one. */
+    get shown(): CameraState;
+    /** True while this camera has the picture. */
+    live(name: string): boolean;
+    /** From 0 at the start of a blend to 1 when the camera has the view for itself. */
+    get progress(): number;
+    /** What the last step did to the picture. */
+    get changed(): 'none' | 'first' | 'cut' | 'jump' | 'guess' | 'blend';
+    /** Metres that a wall has moved the camera towards its subject. */
+    get pulled(): number;
+    /** Metres between the camera and its subject. Fade the subject when little is left. */
+    get room(): number;
+    /** One line about who has the picture and why. */
+    get why(): string;
+    /** Metres to keep from a wall. @defaultValue 0.15 */
+    get margin(): number;
+    set margin(value: number);
+    /** Seconds to wait before the camera moves back out from a wall. @defaultValue 0.35 */
+    get hold(): number;
+    set hold(value: number);
+    /** Seconds until it is back out. @defaultValue 1.2 */
+    get back(): number;
+    set back(value: number);
+}
+```
+
 ## Sky
 
 ```ts
@@ -603,7 +708,7 @@ export type Vec4 = Vector4Tuple | {
 export type Quat = Vec4;
 /** Some fields of an options struct. A field that is left out keeps its default. */
 export type Input<T> = {
-    -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2 : T[K] extends Vector3Tuple ? Vec3 : T[K] extends Vector4Tuple ? Vec4 : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[] : T[K] extends object ? Input<T[K]> : T[K];
+    -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2 : T[K] extends Vector3Tuple ? Vec3 : T[K] extends Vector4Tuple ? Vec4 : T[K] extends Vector3Tuple | null ? Vec3 | null : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[] : T[K] extends object ? Input<T[K]> : T[K];
 };
 /** A quality level, from the fastest to the best looking. */
 export type Level = 'low' | 'medium' | 'high';
@@ -1734,6 +1839,239 @@ export interface Budget {
     /** GPU deformation tail, including gaps. */
     gpuVertices: number;
 }
+/** The glass of a camera. The default sees 0.75 radians, 43 degrees, from the bottom to the top. */
+export interface Lens {
+    /**
+     * Focal length in millimetres. Longer is closer.
+     * @defaultValue 30.4857
+     */
+    focal: number;
+    /**
+     * Height of the sensor in millimetres. 24 is a full-frame photo camera.
+     * @defaultValue 24
+     */
+    sensor: number;
+    /**
+     * The narrowest picture that must fit, as width / height. In a narrower window the view opens up
+     * until its full width shows.
+     * @defaultValue 0
+     */
+    frame: number;
+    /**
+     * The f-number.
+     * @defaultValue 0
+     */
+    stop: number;
+    /**
+     * How long a picture is exposed, as the angle of a film shutter at 24 pictures a second.
+     * @defaultValue 0
+     */
+    shutter: number;
+}
+/** One camera for one frame. */
+export interface CameraState {
+    /** @defaultValue [0, 2, 6] */
+    get eye(): Vector3Tuple;
+    set eye(value: Vec3);
+    /** @defaultValue 0 */
+    yaw: number;
+    /** @defaultValue 0 */
+    pitch: number;
+    /**
+     * Leans the camera to the right.
+     * @defaultValue 0
+     */
+    roll: number;
+    get lens(): Lens;
+    set lens(value: Input<Lens>);
+    /**
+     * A positive height in metres draws without perspective.
+     * @defaultValue 0
+     */
+    orthoHeight: number;
+    /**
+     * The point the camera turns around.
+     * @defaultValue null
+     */
+    get pivot(): Vector3Tuple | null;
+    set pivot(value: Vec3 | null);
+    /**
+     * What must stay in sight when it is not in the middle, like the player in a fight. Without it the
+     * pivot must.
+     * @defaultValue null
+     */
+    get sight(): Vector3Tuple | null;
+    set sight(value: Vec3 | null);
+    /**
+     * The point in the world that is sharp when the lens has a stop.
+     * @defaultValue null
+     */
+    get focus(): Vector3Tuple | null;
+    set focus(value: Vec3 | null);
+    /**
+     * 1 moves the picture like a camera on a shoulder. 0 is a tripod.
+     * @defaultValue 0
+     */
+    handheld: number;
+    /**
+     * Keep `sight` in sight. `Director.walls` says what is in the way.
+     * @defaultValue false
+     */
+    walls: boolean;
+    /**
+     * Raise it when this camera jumps to another place. The picture then cuts.
+     * @defaultValue 0
+     */
+    jumps: number;
+}
+/** Something that belongs in the picture beside the subject: an enemy, a friend, a goal. */
+export interface Body {
+    /** @defaultValue [0, 0, 0] */
+    get position(): Vector3Tuple;
+    set position(value: Vec3);
+    /**
+     * Metres around the position that must show.
+     * @defaultValue 1
+     */
+    radius: number;
+}
+/** Follows a subject and turns around it. */
+export interface Orbit {
+    /** @defaultValue 4.6 */
+    distance: number;
+    /**
+     * Moves the eye right, up and back, in the axes of the picture.
+     * @defaultValue [0, 0, 0]
+     */
+    get shoulder(): Vector3Tuple;
+    set shoulder(value: Vec3);
+    /**
+     * How the camera trails the subject. Looking around never waits.
+     * @defaultValue 0.42
+     */
+    settle: number;
+    /**
+     * It never trails further than this, however fast the subject.
+     * @defaultValue 1.5
+     */
+    slack: number;
+    /**
+     * Limits of the pitch.
+     * @defaultValue -1.3
+     */
+    lowest: number;
+    /** @defaultValue 0.14 */
+    highest: number;
+    /** @defaultValue 0 */
+    yaw: number;
+    /** @defaultValue -0.35 */
+    pitch: number;
+    get lens(): Lens;
+    set lens(value: Input<Lens>);
+    /**
+     * Comes closer when something is in the way. See `Director.walls`.
+     * @defaultValue true
+     */
+    walls: boolean;
+    /**
+     * The subject can move this far, in metres, before the camera follows.
+     * @defaultValue 0
+     */
+    roam: number;
+    /**
+     * Seconds without look input until it turns behind a moving subject. 0 never does.
+     * @defaultValue 0
+     */
+    recentre: number;
+    /**
+     * How softly it makes room for the others in the picture, as `settle`.
+     * @defaultValue 1.2
+     */
+    gather: number;
+    /**
+     * It moves no further back than this for them. The subject stays in the picture.
+     * @defaultValue 20
+     */
+    farthest: number;
+}
+/** How a camera takes the view. */
+export interface Offer {
+    /** @defaultValue 0 */
+    priority: number;
+    /**
+     * Seconds to blend in when this camera takes over. 0 cuts.
+     * @defaultValue 0
+     */
+    enter: number;
+    /**
+     * Seconds to blend back when it ends. 0 cuts.
+     * @defaultValue 0
+     */
+    leave: number;
+}
+/** How much the picture may do for effect, from 0 for none to 1. */
+export interface Comfort {
+    /** @defaultValue 1 */
+    shake: number;
+    /** @defaultValue 1 */
+    motionBlur: number;
+    /** @defaultValue 1 */
+    focusBlur: number;
+}
+/** One moment of a shot. */
+export interface CameraKey {
+    /**
+     * Seconds since the start of the shot. Every key comes later than the one before.
+     * @defaultValue 0
+     */
+    at: number;
+    /** @defaultValue [0, 0, 0] */
+    get eye(): Vector3Tuple;
+    set eye(value: Vec3);
+    /** @defaultValue [0, 0, -1] */
+    get target(): Vector3Tuple;
+    set target(value: Vec3);
+    /** @defaultValue 0 */
+    roll: number;
+    /** @defaultValue 35 */
+    focal: number;
+    /**
+     * The f-number. 0 keeps everything sharp.
+     * @defaultValue 0
+     */
+    stop: number;
+    /**
+     * What is sharp. Without it the target is.
+     * @defaultValue null
+     */
+    get focus(): Vector3Tuple | null;
+    set focus(value: Vec3 | null);
+    /**
+     * The camera comes to rest here. Without it the first and the last key are in motion.
+     * @defaultValue false
+     */
+    rest: boolean;
+}
+/** One shot of a film. */
+export interface FilmShot {
+    /**
+     * 0 ends with the last key.
+     * @defaultValue 0
+     */
+    seconds: number;
+    /**
+     * Motion blur, as `Lens.shutter`.
+     * @defaultValue 180
+     */
+    shutter: number;
+    /**
+     * As `State.handheld`.
+     * @defaultValue 0
+     */
+    handheld: number;
+    /** The picture that always fits, as `Lens.frame`. */
+    frame: number;
+}
 export interface StageStats {
     /** @defaultValue 0 */
     readonly models: number;
@@ -2102,6 +2440,14 @@ export interface Structs {
     Material: Material;
     MaterialLobes: MaterialLobes;
     Budget: Budget;
+    Lens: Lens;
+    CameraState: CameraState;
+    Body: Body;
+    Orbit: Orbit;
+    Offer: Offer;
+    Comfort: Comfort;
+    CameraKey: CameraKey;
+    FilmShot: FilmShot;
     StageStats: StageStats;
     LightStats: LightStats;
     ShadowStats: ShadowStats;
@@ -2116,7 +2462,7 @@ export interface Structs {
     RasterStorage: RasterStorage;
     TextureStats: TextureStats;
 }
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 export declare const enums: Readonly<Record<string, readonly (readonly [name: string, value: number])[]>>;

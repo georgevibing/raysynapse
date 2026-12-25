@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Game cameras in the TypeScript package
+
+25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
+
+**Outcome.** `renderer.cameras` has the follow camera, the director, film shots, rails, walls, shake and lenses of C++. It is the same compiled code, and the options come from the headers.
+
+**Same path as C++.** One scene of 360 frames ran as a native C++ program and through the package in a browser: a follow camera with a wall, a teleport and a second character, a blend to a fixed camera and back, a shake, a film of two shots and a camera on a moving place. Eye, direction, lens, focus, blur, wall distance and rail differ by at most 0.00001. Cuts, blends and shot numbers are equal in every frame.
+
+**Cost.** A frame of that scene takes 0.06 ms in the browser, most of it copying values between JavaScript and the module.
+
+**Download, compressed with Brotli.** The module has 397 instead of 380 kB, and `cameras.js` 3 kB. Compiling the cameras for size instead of speed saved 3 kB. A first visit of the example with its robot downloads 619 kB. The module had 327 kB [a day before](#load-only-the-shaders-that-a-page-draws-with). Other new features of the renderer brought the 53 kB in between.
+
+**Found on the way.** Embind files an inherited method under the class that declares it and says nothing when that class is not registered. The test that compares the names cannot see this. The run in a browser did.
+
+**Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
+
 ## Blur what is out of focus in layers
 
 25 December 2026 · [Focus and motion blur](game-optics.md) · New games reserve it · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture
@@ -51,6 +67,54 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 | A blow of full strength | The view turns by less than 7 degrees, ends within a second and looks the same in every run |
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
+
+## Play many sounds at once
+
+25 December 2026 · [Play many sounds at once](sound-voices.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#many-sounds)
+
+**Outcome.** A game may start 512 sounds without care. The 64 that matter most are heard. Limits for a sound or a group keep crowds clear.
+
+**Tested without a sound card.**
+
+| Check | Result |
+|---|---|
+| A sound leaves its reach for 1.7 s, with a changing pitch | Silent, not mixed, and the same samples as one that stayed |
+| 8 mixed out of 42 | The quiet speech and the loudest effects. No click |
+| A loud sound of low priority | Waits until there is room |
+| Limits: quietest, oldest, none, time between starts, groups in groups | As described |
+| macOS and WebAssembly against the stored mix | −144 dB, unchanged by this step |
+
+**Cost.** One thread, 21.3 ms of sound, in cycles at 4 GHz:
+
+| Sounds | Mixed | Speakers | Headphones, changed pitch and air |
+|---|---|---:|---:|
+| 64 | 64 | 0.07 ms | 0.43 ms |
+| 512 | 64 | 0.12 ms | 0.52 ms |
+| 512 | None | 0.06 ms | |
+
+The limit set before was 0.1 ms for 512 silent sounds.
+
+## Mix music, speech and effects
+
+25 December 2026 · [Mix music, speech and effects](sound-mix.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#mixing)
+
+**Outcome.** One line turns music down under speech. Saved mixes blend and leave the volumes of the player alone. Files can be brought to one loudness. The state shows the loudness of the game in the unit that stores and broadcasters use.
+
+**Tested without a sound card.**
+
+| Check | Result |
+|---|---|
+| EBU Tech 3341, signals 1 to 6 | Within 0.1 LU, as the standard asks |
+| Music at 25% under speech, in a pause of 0.3 s and after it | Within 0.3% of the level that was asked for |
+| The same scene at 12 and 60 frames a second | The same samples |
+| Muffling at the cutoff and two octaves above | 3.0 and 24.3 dB, as the curve says |
+| Two mixes at once, one by half | The product of both, and as before when they are gone |
+| Quiet and loud files at one level | Both within 0.1 LU, and the limiter stays idle |
+| macOS and WebAssembly against the stored mix | −144 dB |
+
+**Cost.** The meter takes 28,000 cycles for 21.3 ms of sound, about 0.007 ms. 64 sounds with a place take 0.05 ms, 0.10 ms when all of them are muffled.
+
+**Not tested.** Whether the default times suit real music and speech was judged from other tools and not by listeners.
 
 ## Place sounds in the world
 

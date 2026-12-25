@@ -4,6 +4,7 @@
 // Options live here, in the structs of the engine. TypeScript reads and writes them in place with
 // the layout in options.gen.hpp. A handle crosses as one double: slot + version * 2^32.
 
+#include "cameras.hpp"
 #include "options.gen.hpp"
 
 #include <engine/device/pipeline.hpp>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -39,7 +41,7 @@ extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
 namespace {
 using namespace emscripten;
 using namespace engine;
-using Address = std::uintptr_t; // Into the module's heap.
+using package::Address;
 
 constexpr const char* shaderFolder = "/shaders";
 
@@ -130,11 +132,11 @@ render::Texture picture(std::string name, unsigned width, unsigned height, Addre
     return out;
 }
 
-class Renderer {
+class Renderer : public package::Cameras {
     using Option = gpu::detail::Option;
 
   public:
-    explicit Renderer(bool gpuAnimation) : stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
+    explicit Renderer(bool gpuAnimation) : Cameras(stage, effects), stage(stage::Budget{}, gpuAnimation ? stage::Skin::gpu : stage::Skin::cpu) {}
 
     // Where an option struct is. The address of a light or a material changes when others arrive.
     Address root(const std::string& name) {
@@ -158,6 +160,8 @@ class Renderer {
             return address(input.camera);
         if (name == "draft")
             return address(draft);
+        if (const auto at = cameraRoot(name))
+            return at;
         throw std::invalid_argument("No option struct is called " + name);
     }
     void useBudget() { stage.budget(budget); }
@@ -470,12 +474,13 @@ class Renderer {
         input.time += seconds;
         return std::string(stage.update(seconds).message());
     }
-    void draw(unsigned width, unsigned height, bool cut) {
+    void draw(unsigned width, unsigned height, bool cut, double shot) {
         auto& p = *active;
         p.resize(width, height);
         input.width = width;
         input.height = height;
         input.cut = cut;
+        input.shot = std::uint64_t(shot);
         if (lightsChanged || !(sentGrid == lightGrid)) {
             p.setLights(lights, lightGrid);
             sentGrid = lightGrid;
@@ -718,7 +723,14 @@ EMSCRIPTEN_BINDINGS(raysynapse) {
     function("layoutTable", &layoutTable);
     function("layoutSize", &layoutSize);
 #define METHOD(name) .function(#name, &Renderer::name)
-    class_<Renderer>("Renderer")
+    // Embind files a method under the class that declares it, so the base is a class too.
+    class_<package::Cameras>("Cameras")
+        METHOD(makeOrbit) METHOD(orbitAt) METHOD(bodiesAt) METHOD(updateOrbit) METHOD(makeFilm) METHOD(filmShot) METHOD(filmKeys) METHOD(finishFilm)
+        METHOD(filmTime) METHOD(filmShown) METHOD(filmPlays) METHOD(playFilm) METHOD(stopFilm) METHOD(updateFilm) METHOD(filmPassed) METHOD(filmState)
+        METHOD(makeRail) METHOD(railLength) METHOD(railAt) METHOD(railNearest) METHOD(lookAt) METHOD(withinPlace)
+        METHOD(nameCamera) METHOD(offerCamera) METHOD(ignoreWalls) METHOD(setWalls) METHOD(stepCameras) METHOD(shakeCamera) METHOD(cutCameras)
+        METHOD(shownCamera) METHOD(cameraLives) METHOD(cameraProgress) METHOD(cameraChange) METHOD(cameraPulled) METHOD(cameraDistance) METHOD(whyCamera);
+    class_<Renderer, base<package::Cameras>>("Renderer")
         .constructor<bool>()
         METHOD(root) METHOD(useBudget) METHOD(clearDraft)
         METHOD(prepare) METHOD(preparing) METHOD(compiling) METHOD(started) METHOD(cancel) METHOD(adopt) METHOD(select)

@@ -76,7 +76,7 @@ function writeLicences(folder, native, { outputs }) {
 export function apiPage(dist) {
   const text = (file) => readFileSync(join(dist, file), 'utf8').replaceAll('\r\n', '\n').replace(/^import .*;\n/gm, '').replace(/^export (?:type )?[{*][^;]*;\n/gm, '').replace(/^ +#private;\n/gm, '').replace(/^ +private constructor\(\);\n/gm, '').trim();
   const parts = [
-    ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Camera', 'camera.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'],
+    ['Renderer', 'renderer.d.ts'], ['Check for WebGPU', 'support.d.ts'], ['Models, copies and lamps', 'objects.d.ts'], ['Camera', 'camera.d.ts'], ['Follow, blend, cut and film', 'cameras.d.ts'], ['Sky', 'sky.d.ts'], ['Pictures', 'images.d.ts'],
     ['Vectors and rotations', 'math.d.ts'], ['Errors', 'errors.d.ts'], ['Shared types', 'types.d.ts'], ['Reset options', 'options.d.ts'], ['Options and state', 'options.gen.d.ts'],
   ];
   const missing = publicTypes(dist).filter((file) => file !== 'index.d.ts' && !parts.some(([, name]) => name === file));

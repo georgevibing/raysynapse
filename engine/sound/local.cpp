@@ -30,7 +30,7 @@ class Buffer final : public Offline {
             attach.clear();
             core::put(attach, core::Op::attach,
                       core::Attach{sound, version, kept.frames, kept.channels, kept.loopStart, kept.loopEnd,
-                                   {std::uint32_t(address), std::uint32_t(address >> 32)}});
+                                   {std::uint32_t(address), std::uint32_t(address >> 32)}, kept.loudness, kept.peak});
             core.take(attach);
         }
         done.push_back(std::move(l));

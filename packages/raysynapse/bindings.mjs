@@ -7,6 +7,7 @@
 // has it, or why it does not. bindings.test.mjs fails for a field or method nobody decided on.
 
 const pipeline = 'engine/device/pipeline.hpp', stage = 'engine/stage/stage.hpp', lights = 'engine/render/lights.hpp';
+const rig = 'engine/render/camera-rig.hpp', director = 'engine/render/camera-director.hpp', shots = 'engine/render/camera-shots.hpp';
 
 // Structs in the order of the generated table. `state` structs are read-only results.
 export const structs = [
@@ -86,6 +87,17 @@ export const structs = [
       .map((name) => [name, 'comes with the model file']).concat([['scatterMap', 'set with model.setTexture or model.bakeThickness']])),
   },
   { name: 'Budget', cpp: 'engine::stage::Budget', file: stage },
+  { name: 'Lens', cpp: 'engine::camera::Lens', file: rig },
+  { name: 'CameraState', cpp: 'engine::camera::State', file: rig },
+  { name: 'Body', cpp: 'engine::camera::Body', file: rig },
+  {
+    name: 'Orbit', cpp: 'engine::camera::Orbit', file: rig,
+    skip: Object.fromEntries(['place', 'aside', 'back', 'goal', 'was', 'idle', 'seen', 'jumps'].map((name) => [name, 'kept from frame to frame by the camera itself'])),
+  },
+  { name: 'Offer', cpp: 'engine::camera::Offer', file: director, skip: { name: 'the first argument of cameras.offer' } },
+  { name: 'Comfort', cpp: 'engine::camera::Comfort', file: director },
+  { name: 'CameraKey', cpp: 'engine::camera::Key', file: shots },
+  { name: 'FilmShot', cpp: 'engine::camera::Shot', file: shots, skip: { keys: 'a list beside the other fields of a shot' } },
   { name: 'StageStats', cpp: 'engine::stage::Stats', file: stage, state: true },
   { name: 'LightStats', cpp: 'engine::render::lights::Stats', file: lights, state: true },
   { name: 'ShadowStats', cpp: 'engine::render::shadows::Stats', file: 'engine/render/shadow-pages.hpp', state: true },
@@ -109,6 +121,8 @@ export const enumNames = { Method: 'LightMethod', Format: 'TextureFormat' };
 
 // Structs of the pipeline headers that are not options of the package, so that a new one is noticed.
 export const otherStructs = {
+  [rig]: { Smooth: 'inside a follow camera', Subject: 'the arguments of FollowCamera.update and teleport', Fly: 'a page flies with a camera of its own' },
+  [director]: { Frame: 'inside cameras.step' },
   [pipeline]: {
     ResolveTexture: 'custom resolve', ResolveProgram: 'custom resolve', ResolveFrame: 'custom resolve',
     FieldProgram: 'field programs', FieldRange: 'field programs', FieldNode: 'field programs', FieldCopy: 'field programs', FieldFrame: 'field programs',
@@ -164,6 +178,21 @@ export const classes = [
       pollField: slang, drawField: slang, draw: 'Renderer.render', capture: skipped('Windows only. Use canvas.toBlob after renderer.render'),
     },
   },
+  {
+    cpp: 'engine::camera::Director', file: director,
+    methods: {
+      offer: 'Cameras.offer', step: 'Cameras.step', frame: skipped('inside step'), shown: 'Cameras.shown', shake: 'Cameras.shake', live: 'Cameras.live',
+      progress: 'Cameras.progress', changed: 'Cameras.changed', pulled: 'Cameras.pulled', room: 'Cameras.room', cut: 'Cameras.cut', why: 'Cameras.why',
+    },
+  },
+  {
+    cpp: 'engine::camera::Film', file: shots,
+    methods: {
+      Film: { to: 'Cameras.film', overloads: 2 }, length: 'Film.length', time: 'Film.time', shot: 'Film.shot', playing: 'Film.playing',
+      play: 'Film.play', stop: 'Film.stop', update: 'Film.update', passed: 'Film.passed', state: 'Film.state',
+    },
+  },
+  { cpp: 'engine::camera::Rail', file: shots, methods: { Rail: 'Cameras.rail', length: 'Rail.length', at: 'Rail.at of Cameras.rail', nearest: 'Rail.nearest' } },
   {
     cpp: 'engine::animation::Player', file: 'engine/animation/animation.hpp',
     methods: {

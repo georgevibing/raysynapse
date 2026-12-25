@@ -19,6 +19,7 @@ constexpr std::uint32_t PATIENCE = RATE;     // Without a beat for this long the
 constexpr std::uint32_t LATE = RATE / 2;     // A short sound that loads longer than this is not played.
 constexpr std::uint32_t TAIL = 96;           // The end of a file that does not end in silence is rounded off.
 constexpr float SETTLE = .005f, BREATH = .04f;
+constexpr float QUIET = .001f; // Nobody hears a peak of -60 dBFS.
 constexpr float OPEN = 20000; // From here on the treble filter does nothing.
 constexpr unsigned AHEAD = 4; // Samples the delay to an ear looks ahead.
 static_assert(ears::TAPS == 64 && ears::FILTERS == 8 && BLOCK >= 64);
@@ -116,6 +117,69 @@ void Limiter::reset() {
     released = 1;
 }
 
+void Meter::reset() {
+    memory = {}, steps = {}, sum = 0, filled = at = count = 0, whole = recent = -70;
+    std::ranges::fill(blocks, Blocks{});
+}
+void Meter::add(const float* samples, unsigned channels) {
+    constexpr unsigned STEP = RATE / 10;
+    // Sounds from the sides are heard louder. The low effects do not count.
+    static constexpr float six[]{1, 1, 1, 0, 1.41f, 1.41f}, eight[]{1, 1, 1, 0, 1, 1, 1.41f, 1.41f};
+    const float* weigh = channels == 8 ? eight : six;
+    const auto lufs = [](double power) { return power > 1e-7 ? float(std::max(-70., -.691 + 10 * std::log10(power))) : -70.f; };
+    for (unsigned from = 0; from < BLOCK;) {
+        const unsigned to = std::min(BLOCK, from + STEP - filled);
+        for (unsigned c = 0; c < channels; ++c) {
+            if (weigh[c] == 0)
+                continue;
+            auto [a1, a2, b1, b2] = memory[c];
+            double power = 0;
+            for (unsigned i = from; i < to; ++i) {
+                const double x = double(samples[c * BLOCK + i]);
+                const double shelf = 1.53512485958697 * x + a1;
+                a1 = -2.69169618940638 * x + 1.69065929318241 * shelf + a2;
+                a2 = 1.19839281085285 * x - .73248077421585 * shelf;
+                const double y = shelf + b1;
+                b1 = -2 * shelf + 1.99004745483398 * y + b2;
+                b2 = shelf - .99007225036621 * y;
+                power += y * y;
+            }
+            memory[c] = {a1, a2, b1, b2};
+            for (auto& m : memory[c])
+                m = std::abs(m) < 1e-15 ? 0 : m;
+            sum += power * double(weigh[c]);
+        }
+        filled += to - from, from = to;
+        if (filled < STEP)
+            continue;
+        steps[at] = sum / STEP, at = (at + 1) % steps.size(), ++count;
+        sum = 0, filled = 0;
+        const auto last = [&](unsigned n) {
+            double total = 0;
+            for (unsigned k = 1; k <= n; ++k)
+                total += steps[(at + steps.size() - k) % steps.size()];
+            return total / n;
+        };
+        recent = lufs(last(std::min(count, unsigned(steps.size()))));
+        if (count < 4)
+            continue;
+        const double power = last(4);
+        if (const float now = lufs(power); now > -70) {
+            auto& b = blocks[std::size_t(std::clamp((now + 70) * 10, 0.f, float(blocks.size() - 1)))];
+            b.energy += power, ++b.count;
+        }
+        const auto average = [&](double gate) {
+            double total = 0;
+            std::uint64_t n = 0;
+            for (const auto& b : blocks)
+                if (b.count && b.energy > gate * b.count)
+                    total += b.energy, n += b.count;
+            return n ? total / double(n) : 0.;
+        };
+        whole = lufs(average(average(0) * .1));
+    }
+}
+
 void Core::Ramp::set(float to, float seconds) {
     target = to;
     left = std::uint32_t(std::clamp(seconds, 0.f, 3600.f) * float(RATE));
@@ -131,6 +195,9 @@ float Core::Ramp::step() {
 Core::Core(const Limits& limits)
     : limits_(limits), voices(limits.voices), sounds(limits.sounds), buses(std::max(limits.groups, 1u)),
       kernels(CUTS.size() * PHASES * TAPS * 2), pending(limits.voices + limits.sounds), head(2 * ears::FILTERS) {
+    shares.resize(MIXES * buses.size()), ranks.resize(voices.size());
+    for (auto& b : blends)
+        b = {0, 0};
     limiter.reset();
     double all = 0;
     std::array<double, ears::FILTERS + 1> mean{};
@@ -210,7 +277,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         s.version = a.version, s.frames = a.frames, s.channels = std::clamp(a.channels, 1u, 2u);
         s.loopEnd = a.loopEnd > 0 && a.loopEnd <= a.frames ? a.loopEnd : a.frames;
         s.loopStart = a.loopStart < s.loopEnd ? a.loopStart : 0;
-        s.users = 0, s.leaving = false;
+        s.users = 0, s.leaving = false, s.loudness = a.loudness, s.peak = a.peak, s.weight = std::pow(10.f, std::max(a.loudness, -60.f) / 20);
         break;
     }
     case Op::drop: {
@@ -235,6 +302,7 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
         v.volume.set(s.volume, 0), v.volume.step();
         v.pitch.set(s.pitch, 0), v.rate = v.pitch.step();
         v.pan = s.pan;
+        v.treble = {s.treble, s.treble}, v.priority = std::min(s.priority, 3u);
         v.delay = std::uint32_t(double(s.delay) * RATE + .5);
         v.at = std::uint64_t(double(s.from) * RATE + .5) << 32;
         if (s.fade > 0)
@@ -283,8 +351,51 @@ void Core::apply(Op op, const std::uint32_t* words, std::uint32_t count) {
             buses[h.group].held = h.on != 0;
         break;
     }
+    case Op::treble: {
+        const auto g = read(Glide{});
+        if (auto* v = find(g.voice, g.version))
+            v->treble.set(g.value, g.seconds);
+        break;
+    }
+    case Op::tone: {
+        const auto t = read(Tone{});
+        if (t.group < buses.size())
+            buses[t.group].treble.set(t.treble, t.seconds);
+        break;
+    }
+    case Op::level: {
+        const auto l = read(Level{});
+        if (l.group < buses.size())
+            buses[l.group].level = l.loudness;
+        break;
+    }
+    case Op::duck: {
+        const auto d = read(Duck{});
+        if (d.duck < ducks.size() && d.group < buses.size() && d.under < buses.size()) {
+            if (auto& now = ducks[d.duck]; d.volume != 1)
+                now.rule = d;
+            else // It ends by coming back as slowly as always.
+                now.rule.above = 1e9f, now.wait = 0;
+        }
+        break;
+    }
+    case Op::part: {
+        const auto p = read(Part{});
+        if (p.mix < MIXES && p.group < buses.size())
+            shares[p.mix * buses.size() + p.group] = {p.volume, p.treble};
+        break;
+    }
+    case Op::blend: {
+        const auto b = read(Blend{});
+        if (b.mix < MIXES)
+            blends[b.mix].set(b.amount, b.seconds);
+        break;
+    }
+    case Op::measure:
+        meter.reset();
+        break;
     case Op::ears:
-        headphones = read(Ears{}).headphones != 0;
+        headphones = read(Ears{}).headphones != 0, most = read(Ears{}).most;
         break;
     case Op::place: {
         const auto p = read(Place{});
@@ -408,7 +519,8 @@ void Core::read(Voice& voice, const Samples& samples, unsigned from, unsigned co
     }
 }
 
-bool Core::mixVoice(Voice& v, std::uint32_t index) {
+// Moves everything about a voice to the end of the next block, except its position in the file.
+bool Core::prepare(Voice& v, std::uint32_t index) {
     auto& samples = sounds[v.sound];
     if (!v.attached) {
         if (samples.version != v.soundVersion || !samples.data || samples.leaving) {
@@ -421,6 +533,14 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
         }
         v.attached = true;
         ++samples.users;
+        for (auto g = v.group; samples.loudness > -70; g = buses[g].parent) {
+            if (const float to = buses[g].level; to != 0) { // Turned up only as far as its peaks allow.
+                v.trim = std::min(std::pow(10.f, (to - samples.loudness) / 20), std::max(1.f, Limiter::CEILING / std::max(samples.peak, 1e-3f)));
+                break;
+            }
+            if (!g)
+                break;
+        }
         const auto at = v.at >> 32;
         if (at >= samples.frames) {
             if (!v.loop) {
@@ -441,7 +561,7 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
             finish(v, index, What::stopped);
         return false;
     }
-    unsigned from = 0;
+    v.from = 0;
     if (v.delay) {
         if (v.leaving) {
             finish(v, index, What::stopped);
@@ -451,17 +571,11 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
             v.delay -= BLOCK;
             return false;
         }
-        from = std::exchange(v.delay, 0u);
+        v.from = std::exchange(v.delay, 0u);
     }
-    const unsigned channels = samples.channels;
-    const bool around = headphones && v.placed;
-    if (v.fresh) {
-        v.around = around;
-        const float level = v.volume.value * power(v.fade.value) * v.gate.value * bus.total * (v.placed ? v.spot[6] : 1);
-        for (unsigned c = 0; c < channels; ++c)
-            v.aims[c] = aim(v, channels, c, level);
-    }
-    v.fresh = false;
+    const auto level = [&] { return v.trim * v.volume.value * power(v.fade.value) * v.gate.value * bus.total * (v.placed ? v.spot[6] : 1); };
+    if (v.starting)
+        v.before = level(), v.starting = false;
     if (v.spotLeft > BLOCK) {
         const float part = float(BLOCK) / float(v.spotLeft);
         for (std::size_t i = 0; i < v.spot.size(); ++i)
@@ -469,12 +583,82 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
         v.spotLeft -= BLOCK;
     } else if (v.spotLeft)
         v.spot = v.spotTo, v.spotLeft = 0;
-    const float rate = v.pitch.step() * (v.placed ? v.spot[8] : 1);
-    read(v, samples, from, BLOCK - from, rate);
-    v.rate = rate;
-    if (v.placed)
-        soften(v, channels, v.spot[7]);
-    const float level = v.volume.step() * power(v.fade.step()) * v.gate.step() * bus.total * (v.placed ? v.spot[6] : 1);
+    v.rateNext = v.pitch.step() * (v.placed ? v.spot[8] : 1);
+    v.octaves = std::min(v.treble.step(), bus.cut);
+    v.volume.step(), v.fade.step(), v.gate.step();
+    v.next = level();
+    return true;
+}
+
+// The most important voices are mixed, and of those that are as important the loudest.
+void Core::choose() {
+    ranked = 0;
+    for (std::uint32_t i = 0; i < voices.size(); ++i) {
+        auto& v = voices[i];
+        v.chosen = false;
+        if (!v.active)
+            continue;
+        ++seen.playing;
+        if (v.ready = prepare(v, i); !v.ready)
+            continue;
+        // One that is heard now stays unless another is clearly louder, so that two do not take turns.
+        const auto& samples = sounds[v.sound];
+        const bool now = v.real.target == 1;
+        const float level = std::max(v.before, v.next);
+        if (level * samples.peak >= (now ? QUIET : QUIET * 1.4f))
+            ranks[ranked++] = {float(v.priority) * 1000 + std::min(level * samples.weight * (now ? 1.5f : 1.f), 999.f), i};
+    }
+    const auto count = std::min(ranked, most);
+    if (count < ranked)
+        std::nth_element(ranks.begin(), ranks.begin() + count, ranks.begin() + ranked,
+                         [](const Rank& a, const Rank& b) { return a.value != b.value ? a.value > b.value : a.voice < b.voice; });
+    for (std::uint32_t i = 0; i < count; ++i)
+        voices[ranks[i].voice].chosen = true;
+}
+
+// As read() moves, to the last bit, so a sound comes back exactly where it would be.
+void Core::skip(Voice& v, std::uint32_t index) {
+    constexpr std::uint64_t one = 1ull << 32;
+    const auto& samples = sounds[v.sound];
+    const std::uint64_t count = BLOCK - v.from;
+    if (v.rate == 1 && v.rateNext == 1 && !(v.at & (one - 1)))
+        v.at += count << 32;
+    else {
+        const auto turn = std::int64_t((double(v.rateNext) - double(v.rate)) * double(one) / double(count));
+        v.at += count * std::uint64_t(double(v.rate) * double(one)) + std::uint64_t(turn) * (count * (count + 1) / 2);
+    }
+    if (const std::uint64_t end = samples.loopEnd; v.loop && (v.at >> 32) >= end) {
+        v.at = (samples.loopStart + ((v.at >> 32) - end) % (samples.loopEnd - samples.loopStart)) << 32 | (v.at & (one - 1));
+        v.looped = true;
+    }
+    v.rate = v.rateNext, v.before = v.next;
+    if (v.leaving && v.fade.value == 0)
+        finish(v, index, What::stopped);
+    else if (!v.loop && (v.at >> 32) >= samples.frames)
+        finish(v, index, What::finished);
+}
+
+void Core::mixVoice(Voice& v, std::uint32_t index) {
+    const auto& samples = sounds[v.sound];
+    auto& bus = buses[v.group];
+    const unsigned channels = samples.channels;
+    const bool around = headphones && v.placed;
+    if (v.fresh) {
+        v.around = around, v.cutting = false;
+        for (unsigned c = 0; c < channels; ++c)
+            v.past[c].fill(0), v.aims[c] = aim(v, channels, c, v.before * v.real.value);
+    }
+    v.fresh = false;
+    read(v, samples, v.from, BLOCK - v.from, v.rateNext);
+    v.rate = v.rateNext;
+    if (v.placed || v.cutting || v.octaves < WIDE)
+        soften(v, channels, std::min(v.octaves < WIDE ? std::exp2(v.octaves) : 24000.f, v.placed ? v.spot[7] : 24000.f));
+    v.before = v.next;
+    const float level = v.next * v.real.step();
+    if (bus.watched)
+        for (unsigned c = 0; c < channels; ++c)
+            for (unsigned i = PAST; i < PAST + BLOCK; ++i)
+                bus.energy += source[c][i] * source[c][i] * (level * level);
     for (unsigned c = 0; c < channels; ++c) {
         std::copy(v.past[c].begin(), v.past[c].end(), source[c].begin());
         std::copy(source[c].end() - PAST, source[c].end(), v.past[c].begin());
@@ -495,7 +679,6 @@ bool Core::mixVoice(Voice& v, std::uint32_t index) {
         finish(v, index, What::stopped);
     else if (!v.loop && (v.at >> 32) >= samples.frames && (!around || std::exchange(v.drained, true)))
         finish(v, index, What::finished); // One block later with headphones, because the last samples are on their way.
-    return true;
 }
 
 Core::Aim Core::aim(const Voice& v, unsigned channels, unsigned channel, float level) const {
@@ -570,17 +753,18 @@ void Core::soften(Voice& v, unsigned channels, float treble) {
     const bool on = treble < OPEN;
     if (!on && !v.cutting)
         return;
-    const double w = std::tan(3.141592653589793 * double(std::clamp(treble, 60.f, OPEN)) / RATE), q = 1.4142135623730951 * w;
-    const double n = 1 / (1 + q + w * w);
-    const auto b0 = float(w * w * n), b1 = 2 * b0, a1 = float(2 * (w * w - 1) * n), a2 = float((1 - q + w * w) * n);
+    // Two integrators whose memory is the sound itself and not a mix of it with the settings. So nothing ticks
+    // when the setting moves.
+    const double g = std::tan(3.141592653589793 * double(std::clamp(treble, 60.f, OPEN)) / RATE), n = 1 / (1 + g * (g + 1.4142135623730951));
+    const auto a1 = float(n), a2 = float(g * n), a3 = float(g * g * n);
     // Four samples at once: what each of them and each of the two memories adds to the next four and to the memories.
     std::array<std::array<float, 4>, 6> next{}, kept{};
     for (unsigned j = 0; j < 6; ++j) {
         float s1 = j == 4, s2 = j == 5;
         for (unsigned i = 0; i < 4; ++i) {
-            const float in = i == j, y = b0 * in + s1;
-            s1 = b1 * in - a1 * y + s2, s2 = b0 * in - a2 * y;
-            next[j][i] = y;
+            const float rest = float(i == j) - s2, band = a1 * s1 + a2 * rest, low = s2 + a2 * s1 + a3 * rest;
+            s1 = 2 * band - s1, s2 = 2 * low - s2;
+            next[j][i] = low;
         }
         kept[j] = {s1, s2, 0, 0};
     }
@@ -588,7 +772,7 @@ void Core::soften(Voice& v, unsigned channels, float treble) {
         float* x = source[c].data() + PAST;
         auto [s1, s2] = v.cut[c];
         if (!v.cutting) // As if the first sample had been there forever.
-            s1 = x[0] * (1 - b0), s2 = x[0] * (b0 - a2);
+            s1 = 0, s2 = x[0];
         std::array<float, 4> memory{s1, s2, 0, 0};
         for (unsigned i = 0; i < BLOCK; i += 4) {
             const auto sum = [&](const std::array<std::array<float, 4>, 6>& of) {
@@ -673,6 +857,47 @@ void Core::listen() {
     }
 }
 
+void Core::balance() {
+    for (std::size_t g = buses.size(); g-- > 1;) // Children come last, so one pass brings all of it up.
+        buses[buses[g].parent].energy += buses[g].energy;
+    for (auto& bus : buses)
+        bus.duck = 1, bus.watched = false;
+    seen.duck = 1;
+    for (auto& d : ducks) {
+        const auto& rule = d.rule;
+        if (rule.above > 1e8f && d.down == 0)
+            continue;
+        const auto samples = [](float seconds) { return std::max(seconds * float(RATE), float(BLOCK)); };
+        if (buses[rule.under].energy > rule.above * rule.above * float(BLOCK))
+            d.wait = std::uint32_t(samples(rule.hold));
+        else
+            d.wait -= std::min(d.wait, BLOCK);
+        d.down = std::clamp(d.down + (d.wait ? float(BLOCK) / samples(rule.attack) : -float(BLOCK) / samples(rule.release)), 0.f, 1.f);
+        // Evenly in decibels, with a soft start and end. The strongest of several rules counts.
+        const float gain = std::pow(std::max(rule.volume, 1e-3f), d.down * d.down * (3 - 2 * d.down));
+        auto& bus = buses[rule.group];
+        bus.duck = std::min(bus.duck, gain), seen.duck = std::min(seen.duck, gain);
+        buses[rule.under].watched = true;
+    }
+    for (auto& b : blends)
+        b.step();
+    for (std::size_t g = 0; g < buses.size(); ++g) { // Parents come first.
+        auto& bus = buses[g];
+        const auto& above = buses[bus.parent];
+        bus.total = bus.volume.step() * bus.duck, bus.cut = bus.treble.step();
+        for (std::size_t m = 0; m < blends.size(); ++m)
+            if (const float amount = blends[m].value; amount > 0) {
+                const auto& share = shares[m * buses.size() + g];
+                bus.total *= 1 + (share.volume - 1) * amount;
+                bus.cut = std::min(bus.cut, WIDE + (share.treble - WIDE) * amount);
+            }
+        bus.still = bus.held;
+        if (g)
+            bus.total *= above.total, bus.cut = std::min(bus.cut, above.cut), bus.still |= above.still, bus.watched |= above.watched;
+        bus.energy = 0;
+    }
+}
+
 const float* Core::mix() {
     if (beaten && !patient)
         silence += silence < PATIENCE ? BLOCK : 0;
@@ -680,19 +905,26 @@ const float* Core::mix() {
     if (resting != (breath.target == 0))
         breath.set(resting ? 0.f : 1.f, BREATH);
     out.fill(0);
-    for (std::size_t g = 0; g < buses.size(); ++g) { // Parents come first.
-        auto& bus = buses[g];
-        const auto& above = buses[bus.parent];
-        bus.total = bus.volume.step() * (g ? above.total : 1);
-        bus.still = bus.held || (g && above.still);
-    }
+    balance();
     seen.playing = seen.heard = 0;
-    if (breath.value > 0 || breath.target > 0)
-        for (std::uint32_t i = 0; i < voices.size(); ++i)
-            if (voices[i].active) {
-                ++seen.playing;
-                seen.heard += mixVoice(voices[i], i);
+    if (breath.value > 0 || breath.target > 0) {
+        choose();
+        for (std::uint32_t i = 0; i < voices.size(); ++i) {
+            auto& v = voices[i];
+            if (!v.active || !v.ready)
+                continue;
+            if (v.chosen != (v.real.target == 1)) {
+                if (v.fresh && !v.chosen) // It was never heard.
+                    v.real = {0, 0};
+                else
+                    v.real.set(v.chosen ? 1.f : 0.f, SETTLE);
             }
+            if (v.chosen || v.real.value > 0)
+                mixVoice(v, i), ++seen.heard;
+            else
+                v.fresh = true, skip(v, i);
+        }
+    }
     listen();
     const float before = breath.value, after = breath.step();
     if (before != 1 || after != 1)
@@ -712,6 +944,8 @@ const float* Core::mix() {
     seen.reduction = std::min(seen.reduction, limiter.process(out.data(), channels_));
     for (const float x : out)
         seen.peak = std::max(seen.peak, std::abs(x));
+    if (breath.value > 0) // Time that stands still does not count.
+        meter.add(out.data(), channels_);
     seen.resting = breath.value == 0;
     clock += BLOCK;
     return out.data();
@@ -728,6 +962,7 @@ Snapshot Core::snapshot() {
     auto now = seen;
     now.clock[0] = std::uint32_t(clock);
     now.clock[1] = std::uint32_t(clock >> 32);
+    now.loudness = meter.whole, now.recent = meter.recent;
     seen.peak = 0;
     seen.reduction = 1;
     return now;

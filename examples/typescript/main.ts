@@ -1,6 +1,6 @@
 // A small game in TypeScript. Change this file first.
 import { checkSupport, createRenderer, RaySynapseError, type SceneObject } from 'raysynapse';
-import { Fly, Keys } from './controls';
+import { Fly, Keys, Look } from './controls';
 
 const canvas = document.querySelector('canvas')!, message = document.querySelector<HTMLElement>('#message')!;
 const say = (title: string, steps: readonly string[] = []): void => {
@@ -10,7 +10,6 @@ const say = (title: string, steps: readonly string[] = []): void => {
 
 async function play(): Promise<void> {
   const renderer = await createRenderer({ canvas, onError: (error) => say('The picture stopped', [error.message, 'Reload the page to play on.']) });
-  renderer.camera.fov = 0.75;
 
   // The ground and some crates, made here from shapes.
   const ground = renderer.createShape('box', { size: [30, 0.2, 30], material: { base: [0.42, 0.42, 0.4, 1], roughness: 0.9 } });
@@ -23,26 +22,37 @@ async function play(): Promise<void> {
   // An animated character from a glTF file.
   const robot = await renderer.load('robot.glb');
   const hero = renderer.spawn(robot, { play: 'Idle' }), copies: SceneObject[] = [];
-  const keys = new Keys(canvas), fly = new Fly(canvas);
+  const keys = new Keys(canvas), look = new Look(canvas), fly = new Fly(canvas);
   let heading = 0.5;
+
+  // One camera follows the robot, and one shows its face while E is down. Crates hold them back.
+  const { cameras } = renderer, follow = cameras.orbit({ distance: 4.4, pitch: -0.28, recentre: 1 });
+  cameras.walls = 'scene';
+  cameras.ignore.add(hero);
 
   renderer.start((seconds) => {
     if (keys.pressed('Digit1')) renderer.setQuality('low');
     if (keys.pressed('Digit2')) renderer.setQuality('medium');
     if (keys.pressed('Digit3')) renderer.setQuality('high');
     if (keys.pressed('KeyF')) renderer.effects.fog.extinction = renderer.effects.fog.extinction ? 0 : 0.04;
-    if (keys.pressed('Backquote')) fly.toggle(renderer.camera);
+    if (keys.pressed('Backquote')) {
+      fly.toggle(renderer.camera);
+      cameras.cut();
+    }
     if (keys.pressed('Space')) {
       const { x, y, z } = hero.position;
       copies.push(renderer.spawn(robot, { position: [x - Math.sin(heading) * 1.2, y, z - Math.cos(heading) * 1.2], rotation: hero.rotation, tint: [0.5, 0.75, 1], play: 'Idle' }));
+      cameras.ignore.add(copies.at(-1)!); // Only crates hold the camera back.
       if (copies.length > 8) copies.shift()!.remove();
     }
 
-    const flying = fly.active, right = keys.axis('KeyA', 'KeyD'), forward = keys.axis('KeyS', 'KeyW');
+    const flying = fly.active, turn = look.take(), right = keys.axis('KeyA', 'KeyD'), forward = keys.axis('KeyS', 'KeyW');
     const length = Math.hypot(right, forward), walking = !flying && length > 0;
     if (walking) {
-      const x = right / length, z = -forward / length, turn = Math.atan2(x, z) - heading;
-      heading += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, 10 * seconds);
+      // Forward is where the camera looks.
+      const { yaw } = follow.settings, x = (right * Math.cos(yaw) + forward * Math.sin(yaw)) / length, z = (right * Math.sin(yaw) - forward * Math.cos(yaw)) / length;
+      const way = Math.atan2(x, z) - heading;
+      heading += Math.atan2(Math.sin(way), Math.cos(way)) * Math.min(1, 10 * seconds);
       hero.position.set(Math.max(-14, Math.min(14, hero.position.x + x * 4 * seconds)), 0, Math.max(-14, Math.min(14, hero.position.z + z * 4 * seconds)));
       hero.rotation.setAxisAngle([0, 1, 0], heading);
     }
@@ -52,15 +62,19 @@ async function play(): Promise<void> {
     if (flying) fly.move(renderer.camera, right, forward, keys.axis('KeyQ', 'KeyE'), keys.down('ShiftLeft') ? 15 * seconds : 5 * seconds);
     else {
       const { x, z } = hero.position;
-      renderer.camera.position = [x, 2.1, z + 4.2];
-      renderer.camera.target = [x, 0.85, z];
+      cameras.offer('follow', follow.update([x, 1, z], turn, seconds), { enter: 0.6 });
+      if (keys.down('KeyE')) {
+        const eye = [x + Math.sin(heading) * 2.4 + 0.5, 1.6, z + Math.cos(heading) * 2.4] as const;
+        cameras.offer('face', { ...cameras.look(eye, [x, 1.35, z], { focal: 45, stop: 2 }), walls: true }, { priority: 1, enter: 0.8 });
+      }
+      cameras.step(seconds);
     }
     keys.next();
   });
 
   // Click a robot or a crate to light it up.
   canvas.addEventListener('click', (event) => {
-    const hit = renderer.pick(event);
+    const hit = look.dragged ? null : renderer.pick(event);
     if (hit && hit.object.model !== ground) hit.object.glow = hit.object.glow[0] ? [0, 0, 0] : [0.25, 0.12, 0.02];
   });
 }

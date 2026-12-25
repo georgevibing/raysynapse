@@ -119,7 +119,7 @@ The cameras run on the CPU, without a buffer or a shader, in under a microsecond
 - Walls push a camera towards its subject and nowhere else. It does not look for a better side.
 - All cameras share `nearClip` and `farClip` of the director, so a blend cannot make shadows and fog jump.
 - A blend goes straight or around the subject. It checks walls only for a camera with `walls` set.
-- The [TypeScript package](typescript.md) has its own camera controls and does not carry the director.
+- In [TypeScript](typescript.md#follow-blend-and-film) a page brings its own flying camera, and `Fly` is C++ only.
 
 ## When it fails
 

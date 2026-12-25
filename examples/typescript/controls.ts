@@ -1,4 +1,4 @@
-// The keyboard, and a camera that flies.
+// The keyboard, the pointer that turns the camera, and a camera that flies.
 import type { Camera } from 'raysynapse';
 
 export class Keys {
@@ -20,6 +20,32 @@ export class Keys {
   axis(less: string, more: string): number { return Number(this.down(more)) - Number(this.down(less)); }
   /** Call this at the end of a frame. */
   next(): void { this.#pressed.clear(); }
+}
+
+/** Drag to look around. A press that does not move stays a click. */
+export class Look {
+  #right = 0;
+  #up = 0;
+  #moved = 0;
+  constructor(canvas: HTMLCanvasElement) {
+    canvas.addEventListener('pointerdown', (event) => {
+      this.#moved = 0;
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', ({ buttons, movementX, movementY }) => {
+      if (!buttons) return;
+      this.#right += movementX * 0.005;
+      this.#up -= movementY * 0.005;
+      this.#moved += Math.abs(movementX) + Math.abs(movementY);
+    });
+  }
+  /** Radians to the right and up since the last call. */
+  take(): [number, number] {
+    const turn: [number, number] = [this.#right, this.#up];
+    this.#right = this.#up = 0;
+    return turn;
+  }
+  get dragged(): boolean { return this.#moved > 4; }
 }
 
 /** Free flight: drag to look around, WASD to move, Q and E for down and up. */

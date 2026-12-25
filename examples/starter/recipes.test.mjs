@@ -453,7 +453,7 @@ export function writeRecipeGame(project, allRecipes = loadRecipes()) {
     writeFileSync(join(project, hdr), '#pragma once\n' + cppOf(r.id), 'utf8');
   }
   writeFileSync(join(project, 'shaders/pulse.slang'), slangOf('custom-surface-shader'), 'utf8');
-  for (const [from, to] of [['copy', 'jump'], ['motor', 'wind'], ['motor', 'engine']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
+  for (const [from, to] of [['copy', 'jump'], ['motor', 'wind'], ['motor', 'engine'], ['motor', 'theme'], ['copy', 'hello'], ['copy', 'shot'], ['motor', 'alarm']]) copyFileSync(join(project, `sounds/${from}.wav`), join(project, `sounds/${to}.wav`));
 
   // Wire pulse.slang and engine::assets-stream in CMakeLists.txt as documented in custom-surface-shader & loading-state.
   const cmakePath = join(project, 'CMakeLists.txt');
@@ -558,6 +558,8 @@ class RecipeHarness final : public host::Game {
     std::unique_ptr<sound::Mixer> sounds;
     GameSounds gameSounds;
     CarSound carSound;
+    std::unique_ptr<GameMix> gameMix;
+    std::unique_ptr<BattleSounds> battle;
     host::Input lastInput{};
     float lastDt = 1.f / 60.f;
 
@@ -601,7 +603,7 @@ class RecipeHarness final : public host::Game {
             zonePackPath = content / "models/slow_zone.pack";
             writeLargeZonePack(zonePackPath);
         }
-        if (mode == "play-a-sound" || mode == "place-a-sound") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
+        if (mode == "play-a-sound" || mode == "place-a-sound" || mode == "duck-the-music" || mode == "many-shots") sounds = std::make_unique<sound::Mixer>(c / "sounds", sound::Config{.volume = 0});
     }
     gpu::Pipeline& renderer() override { return *pipeline; }
     void inspect(host::StateSnapshot& out) const override { host::fillState(out, *world, observed, moves.stateName()); }
@@ -636,7 +638,13 @@ class RecipeHarness final : public host::Game {
         output.update(input, seconds);
         if (sounds) {
             if (mode == "play-a-sound") gameSounds.update(*sounds, tick == 3, 4.f);
-            else carSound.update(*sounds, render::Perspective{.eye = {0, 1, 5}, .forward = {0, 0, -1}}, 1, {time * 9 - 5, 0, 0});
+            else if (mode == "duck-the-music") {
+                if (!gameMix) gameMix = std::make_unique<GameMix>(*sounds);
+                if (tick == 2) gameMix->say(*sounds, "hello"), gameMix->menu(*sounds, true);
+            } else if (mode == "many-shots") {
+                if (!battle) battle = std::make_unique<BattleSounds>(*sounds);
+                battle->shoot(*sounds, {float(tick), 0, 0}), battle->shoot(*sounds, {float(tick), 0, 1});
+            } else carSound.update(*sounds, render::Perspective{.eye = {0, 1, 5}, .forward = {0, 0, -1}}, 1, {time * 9 - 5, 0, 0});
             sounds->update(seconds);
         }
         auto& player = world->models.front();
@@ -912,6 +920,14 @@ export function assertRecipeFrame(state, r, native) {
   } else if (r.id === 'place-a-sound') {
     const { playing, files, problems } = state.game.sound;
     assert.deepEqual({ playing, files, problems }, { playing: 1, files: 1, problems: [] });
+  } else if (r.id === 'duck-the-music') {
+    const { files, failed, problems, duckedDb, loudness } = state.game.sound;
+    assert.deepEqual({ files, failed, problems }, { files: 2, failed: 0, problems: [] });
+    assert(duckedDb <= 0 && loudness <= 0, JSON.stringify(state.game.sound));
+  } else if (r.id === 'many-shots') {
+    const { files, problems, playing, skipped } = state.game.sound;
+    assert.deepEqual({ files, problems }, { files: 2, problems: [] });
+    assert(playing >= 2 && playing <= 8 && skipped >= 5, JSON.stringify(state.game.sound));
   } else if (r.id === 'save-screenshot') {
     assert.equal(state.game.score, 7);
     assert.equal(state.game.savedPng, native);
