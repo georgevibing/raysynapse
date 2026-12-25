@@ -2078,6 +2078,24 @@ Guide: [Know why the graphics card failed](../graphics-failures.md).
 
 **Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
 
+## Looking back
+
+Guide: [Look back at what just happened](../look-back.md).
+
+**Source.** [History](../../engine/render/debug-history.hpp)
+
+The list of shapes is cut into pieces of about 64, and a cut falls where the content of a shape says so. One more shape at the start of the list therefore leaves the other pieces as they were. A piece that the frame before also had is shared. A new one is written in runs of the same look, and a line that goes on from the last one stores one point. Nothing is rounded.
+
+When the memory is full, the frame loses its shapes whose loss leaves the smallest gap for its age. So the last second stays complete, and the frames of ten seconds ago are farther apart. The method follows the [in-game scrubbing of Treyarch](http://www.gameaipro.com/GameAIPro3/GameAIPro3_Chapter06_Debugging_AI_with_Instant_In-Game_Scrubbing.pdf), which also keeps the primitives of a frame and not the game itself.
+
+## Frame capture
+
+Guide: [Record a frame for RenderDoc or PIX](../frame-capture.md).
+
+**Sources.** [Calls](../../engine/device/capture-tool.hpp) · [Windows](../../engine/device/d3d12/capture-tool.cpp)
+
+Nothing is linked. RenderDoc is used only if `renderdoc.dll` is already in the program, through version 1.1.2 of its [in-application interface](https://renderdoc.org/docs/in_application_api.html), which later versions keep. PIX needs its library in the program before the first call to Direct3D 12, so `prepareCapture` loads the newest installed one, as [its makers describe](https://devblogs.microsoft.com/pix/programmatic-capture/). In a browser the same calls answer that no tool is there.
+
 ## Pause and inspect
 
 Guide: [Pause the game and look at one thing](../pause-and-inspect.md).

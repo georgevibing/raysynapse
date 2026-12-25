@@ -114,6 +114,8 @@ const sources = [
   ["Features", "Game kit", "profiler", "Find what makes a frame slow", "docs/profiler.md", "Times of the game and the graphics card, and why it stuttered."],
   ["Features", "Game kit", "console", "Change the game while it runs", "docs/console.md", "Settings, commands and a log on a line over the picture."],
   ["Features", "Game kit", "graphics-failures", "When the graphics card fails", "docs/graphics-failures.md", "A report in plain words, and mistakes found while you develop."],
+  ["Features", "Game kit", "look-back", "Look back in time", "docs/look-back.md", "Replay the debug shapes and values of the last seconds."],
+  ["Features", "Game kit", "frame-capture", "Record a frame for RenderDoc", "docs/frame-capture.md", "Hand one frame to RenderDoc or PIX on Windows."],
   ["Features", "Game kit", "pause-and-inspect", "Pause, step and inspect", "docs/pause-and-inspect.md", "Freeze the game and ask what any object is."],
   ["Features", "Game kit", "measure", "Check if it became slower", "docs/measure.md", "Compare two builds of your game, played in turns."],
   ["Features", "Game kit", "memory", "See what fills the memory", "docs/memory.md", "Every buffer and image by name, and how much is left."],

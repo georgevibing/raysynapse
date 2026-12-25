@@ -142,6 +142,7 @@ class PhysicsYard final : public host::Game {
     render::Console console; // F1.
     render::ConsolePanel lines{console};
     render::TimeControl clock; // P stops it and N moves it by one frame.
+    render::DebugHistory before; // Shapes and values of the last frames. Comma and period.
     bool looking = false;      // Says what is in the middle of the picture. I.
     float pull = 9.81f, exposure = 1;
 
@@ -317,6 +318,7 @@ class PhysicsYard final : public host::Game {
         }
     }
     void explode(vec3 at) {
+        before.note("A bomb goes off");
         for (std::size_t i = 0; i < dummies.size(); ++i)
             if (glm::distance(at, i ? posts[i - 1].at : hero.exact()) < 6 && !(i == 0 && mode == Mode::drive))
                 drop(dummies[i]);
@@ -333,6 +335,7 @@ class PhysicsYard final : public host::Game {
         return render::Ray{view.eye + view.forward() * (flying ? 0.f : follow.distance + .4f), view.forward(), 80};
     }
     void throwBall() {
+        before.note("A ball is thrown");
         const vec3 forward = cameras.shown().forward(), from = subject.position + vec3(0, mode == Mode::drive ? 1.1f : .45f, 0) + glm::normalize(vec3(forward.x, 0, forward.z)) * .9f;
         const vec3 to = aim().value_or(from + forward * 40.f);
         const vec3 at = glm::normalize(to - from + vec3(0, 9.81f / (28 * 28) * glm::dot(to - from, to - from) / 2, 0));
@@ -391,8 +394,11 @@ class PhysicsYard final : public host::Game {
         const float low = float(height) / unit;
         line("Physics Yard", {32, 22}, 36);
         line(hint(), {34, 74}, 18);
-        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times   6 layers   P pause   I what is it"
-                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times   6 layers   P pause   I what is it", {34, low - 42}, 18);
+        if (!before.looking()) { // Its bar and graphs are there.
+            line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time"
+                                     : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time", {34, low - 62}, 18);
+            line("To look inside:   4 shapes   5 times   6 layers   P pause   , and . look back   I what is it   F1 console", {34, low - 34}, 15, {1, 1, 1, .8f});
+        }
         const auto s = world.stats();
         const auto shown = pipeline->debugDrawStats();
         if (shapes)
@@ -402,7 +408,7 @@ class PhysicsYard final : public host::Game {
         if (rewinding)
             line("Back in time", {34, 104}, 26, {1, .8f, .35f, 1});
         if (!problem.empty())
-            line(problem, {34, low - 72}, 18, {1, .82f, .3f, 1});
+            line(problem, {34, low - 92}, 18, {1, .82f, .3f, 1});
         if (!flying && !host::quiet) // Where a throw goes.
             for (const auto& [size, colour] : {std::pair(9 * unit, vec4(0, 0, 0, .45f)), std::pair(5 * unit, vec4(1))})
                 hud.rect({(float(width) - size) / 2, (float(height) - size) / 2, size, size}, colour);
@@ -439,6 +445,7 @@ class PhysicsYard final : public host::Game {
     // What a line in the console can change. F1 opens it, and game.console('help') in the browser's own.
     void commands() {
         render::addCommands(console, clock);
+        render::addCommands(console, before, clock);
         stage::addCommands(console, stage, [&] { return middle(); });
         console.add("gravity", pull, "Metres a second, each second", {0, 40}, [&] { world.gravity({0, -pull, 0}); });
         console.add("exposure", exposure, "A factor on the light of the picture", {.05, 20});
@@ -501,6 +508,7 @@ class PhysicsYard final : public host::Game {
     void update(const host::Input& asked, float seconds) override {
         const auto input = input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
         input::drive(clock, *host::devices);
+        input::drive(before, clock, *host::devices);
         for (const auto& event : host::devices->events())
             looking ^= !lines.open && event.type == input::Event::Type::control && event.control == input::Control(input::Key::i) && event.value.x == 1;
         const float real = seconds; // For the camera, which moves also while the yard stands still.
@@ -656,14 +664,18 @@ class PhysicsYard final : public host::Game {
         draws.frame(0);
         if (shapes)
             showShapes(shot.camera);
-        if (profiler.running())
-            panel.corner = {float(width) - 510, 40}, panel.draw(draws, profiler);
         if (looking)
             if (const auto way = middle())
                 if (const auto hit = stage.pick(*way))
                     stage::draw(draws, stage, *hit, {16, 112});
-        lines.draw(draws, {width, height});
-        effects.debugDraw = &draws;
+        before.value("speed", glm::length(mode == Mode::drive ? world.velocity(car->body()) : hero.walking()));
+        before.value("awake", world.stats().awake);
+        before.value("loose pieces", double(things.loose()));
+        auto& shown = before.show(draws, clock.seconds(), {width, height});
+        if (profiler.running())
+            panel.corner = {float(width) - 510, 40}, panel.draw(shown, profiler);
+        lines.draw(shown, {width, height});
+        effects.debugDraw = &shown;
         effects.finish.layer = picture;
         write(shot, width, height);
         pipeline->resize(width, height);

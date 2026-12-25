@@ -611,6 +611,7 @@ class DebugDraw {
     }
 
   private:
+    friend class DebugHistory; // Keeps the lists of past frames.
     static constexpr float TURN = 2 * std::numbers::pi_v<float>;
     enum Kind : std::size_t { FRAME, STEP, TIMED, SCREEN }; // The last one is in pixels.
     struct Item {

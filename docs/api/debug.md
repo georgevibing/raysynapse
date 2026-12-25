@@ -2,7 +2,7 @@
 # Debugging Tools
 
 Target: `engine::render` · `#include <engine/render/profile-panel.hpp> // + profile.hpp, console.hpp, console-panel.hpp, memory.hpp, time-control.hpp, debug-draw.hpp, ../stage/inspect.hpp, ../device/picture-layers.hpp, ../device/lost-device.hpp`
-Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine/render/console.hpp`, `engine/render/console-panel.hpp`, `engine/render/memory.hpp`, `engine/device/console-commands.hpp`, `engine/render/time-control.hpp`, `engine/input/time-keys.hpp`, `engine/stage/inspect.hpp`, `engine/render/debug-draw.hpp`, `engine/device/picture-layers.hpp`, `engine/device/lost-device.hpp`
+Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine/render/console.hpp`, `engine/render/console-panel.hpp`, `engine/render/memory.hpp`, `engine/device/console-commands.hpp`, `engine/device/capture-tool.hpp`, `engine/render/time-control.hpp`, `engine/render/debug-history.hpp`, `engine/input/time-keys.hpp`, `engine/stage/inspect.hpp`, `engine/render/debug-draw.hpp`, `engine/device/picture-layers.hpp`, `engine/device/lost-device.hpp`
 
 ## Free Functions, Enums and Constants
 - `enum class engine::render::ZoneKind : std::uint8_t { work, wait }`
@@ -16,9 +16,18 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `enum class engine::render::MemoryKind : std::uint8_t { texture, buffer, transfer }`
 - `inline const char* engine::render::memoryKindName(MemoryKind kind)`
 - `inline std::string engine::render::describeBytes(std::uint64_t bytes)`
-- `inline void engine::gpu::addCommands(render::Console& console, ConsoleParts parts)` — Adds `graphics`, `memory` and `lose-device`, and what the parts allow.
+- `inline void engine::gpu::addCommands(render::Console& console, ConsoleParts parts)` — Adds `graphics`, `memory`, `capture` and `lose-device`, and what the parts allow.
+- `enum class engine::gpu::CaptureTool { none, renderDoc, pix }` — A program that records all that the graphics card is asked to do, to look at it later step by step.
+- `constexpr const char* engine::gpu::captureToolName(CaptureTool tool) noexcept`
+- `CaptureTool engine::gpu::prepareCapture()` — Gets PIX ready if it is installed. RenderDoc needs no call: start the game from it.
+- `CaptureTool engine::gpu::captureTool() noexcept`
+- `CaptureAnswer engine::gpu::captureFrames(const std::filesystem::path& file, unsigned frames = 1)` — Records the next frames that the window shows.
+- `CaptureAnswer engine::gpu::beginCapture(const std::filesystem::path& file)` — Records all that is drawn between the two, for a program without a window.
+- `CaptureAnswer engine::gpu::endCapture()`
 - `inline void engine::render::addCommands(Console& console, TimeControl& time)` — Adds `pause`, `step` and `speed`. The time control must outlive the console.
+- `inline void engine::render::addCommands(Console& console, DebugHistory& history, TimeControl& time)` — Adds `back`, `forward` and `now`. All of them must outlive the console.
 - `inline void engine::input::drive(render::TimeControl& time, Devices& devices, Key pause = Key::p, Key step = Key::n)` — Pauses the game with one key and moves it by one frame with another.
+- `inline void engine::input::drive(render::DebugHistory& history, render::TimeControl& time, Devices& devices, Key back = Key::comma, Key forward = Key::period)` — Pauses and shows an earlier frame with one key, and a later one with another.
 - `inline std::string engine::stage::describe(const Stage& stage, const Hit& hit)` — What a ray has met, in a few lines for a person: the model, the part, its triangles, material and images.
 - `inline void engine::stage::draw(render::DebugDraw& draws, const Stage& stage, const Hit& hit, glm::vec2 corner = {16, 96}, const render::DebugStyle& style = {})` — Draws a box around the copy, an arrow where it was hit and the words in a corner of the picture, in pixels.
 - `inline void engine::stage::addCommands(render::Console& console, Stage& stage, std::function<std::optional<render::Ray>()> ray)` — Adds `what`, which describes the thing that the ray meets, such as the middle of the picture. The stage and all that the ray needs must outlive the console.
@@ -219,6 +228,12 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `PictureLayer* layer = nullptr` — Adds `layer`. Give it to Finish::layer in each frame.
 - `render::Profiler* profiler = nullptr` — Adds `profiler`.
 
+### `engine::gpu::CaptureAnswer` — What became of a request.
+- `CaptureTool tool = CaptureTool::none`
+- `std::string text` — For a person.
+- `std::filesystem::path file` — Where it goes. RenderDoc puts the number of the frame in the name.
+- `explicit operator bool() const noexcept`
+
 ### `engine::render::TimeControl` — How the time of a game runs. Give it the real seconds of each frame and move the game by what comes back. Move the free camera and the menus by the real seconds, so that they work while the game stands still.
 - `static constexpr float maxSpeed = 100`
 - `float stepSeconds = 1.f / 60` — How far one step goes.
@@ -229,6 +244,23 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `void speed(float value)` — 1 is as on a clock, 0.2 is slow motion.
 - `float speed() const noexcept`
 - `double seconds() const noexcept` — All game seconds so far.
+
+### `engine::render::DebugHistory` — Keeps the shapes, values and notes of the last frames, to look at them again while the game stands still. The game itself does not go back: see docs/look-back.md.
+- `explicit DebugHistory(std::size_t frames = 1200, std::size_t bytes = std::size_t(64) << 20)` — The oldest frames go when there are more than this. When the shapes need more memory, some of the older frames lose theirs, so that there are fewer the longer ago it was.
+- `void value(std::string_view name, double value)` — A number of this frame, for a graph over time. At most 32 names.
+- `void note(std::string_view text)` — Something that happened in this frame, such as "the guard saw the player".
+- `DebugDraw& show(DebugDraw& draws, double seconds, glm::vec2 picture)` — Once a frame, after your shapes and before the panels of other tools. `seconds` is the time of the game, as TimeControl::seconds. Returns the shapes to draw: yours, or those of the frame that is looked at with its values below, in a picture of this size in pixels.
+- `void look(int frames)` — Moves by this many frames. Below zero is earlier.
+- `void wind(int way)` — The same for as long as a key is held: -1, 1, or 0 to stop.
+- `void now() noexcept`
+- `bool looking() const noexcept`
+- `std::size_t frames() const noexcept`
+- `std::size_t bytes() const noexcept`
+- `std::size_t leftOut() const noexcept` — Values and notes over a limit.
+- `double seconds() const`
+- `void clear()`
+- `std::string text() const` — The frame that is looked at, in words.
+- `std::string csv() const` — All frames, one a line, for a spreadsheet: the time, each value and the notes.
 
 ### `engine::render::DebugStyle`
 - `glm::vec4 color{1, .8f, .2f, 1}` — Straight alpha in display units, 0 to 1.

@@ -25,6 +25,7 @@ A yard to break. Walk a crash test dummy up the stairs, swim, drive a buggy thro
 | **6** | Show the next [layer of the picture](../../docs/picture-layers.md), such as colour or shadow maps |
 | **F1** | Open the [console](../../docs/console.md). Try `speed 0.2`, `gravity 2`, `memory` or `help` |
 | **P**, **N** | [Pause](../../docs/pause-and-inspect.md), and move on by one frame |
+| **,** and **.** | [Look back](../../docs/look-back.md) at the shapes and values of the last frames |
 | **I** | Say what is in the middle of the picture |
 | **`** | Fly freely, and back |
 

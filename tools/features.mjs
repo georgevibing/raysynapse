@@ -107,6 +107,8 @@ const rows = [
   ['Find what makes a frame slow','profiler','Opt-in','','Times of the game and of every pass, what holds the frame back, and why it stuttered. On the screen, in code and as a file for a timeline viewer. Browsers round to 0.1 ms.'],
   ['Change the game while it runs','console','Opt-in','','A console with your settings and commands over the picture, and a log. The same lines work from a script. No keyboard on a touchscreen.'],
   ['Know why the graphics card failed','graphics-failures','Developer tools','','The reason in words and the steps that were running. Browsers do not tell the step, so there the last frame is named. Mistakes go to the log.'],
+  ['Look back at what just happened','look-back','Developer tools','','Pause and go back frame by frame through the debug shapes, values and notes of the last twenty seconds.'],
+  ['Record a frame for RenderDoc or PIX','frame-capture','Developer tools','','One call or console command records a frame on Windows. The steps have the names of the profiler.'],
   ['Pause the game and look at one thing','pause-and-inspect','Developer tools','','Pause, single steps and slow motion. Point at an object to read its model, part, triangles, material and images.'],
   ['Check if a change made it slower','measure','Developer tools','','`./dev measure` plays two builds in turns and names the part of the frame that grew. Chromium in the browser.'],
   ['See what fills the memory','memory','Developer tools','','Every buffer and image by name, with its size and peak. Windows also tells the budget. Browsers do not, so there the sizes are worked out.'],
