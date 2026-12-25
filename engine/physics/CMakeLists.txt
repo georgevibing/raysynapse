@@ -5,7 +5,7 @@ if(MSVC)
 endif()
 include(jolt.cmake)
 
-add_library(engine-physics STATIC shapes.cpp world.cpp queries.cpp joints.cpp draw.cpp character.cpp vehicle.cpp save.cpp breakable.cpp water.cpp $<TARGET_OBJECTS:engine-jolt>)
+add_library(engine-physics STATIC shapes.cpp world.cpp threads.cpp queries.cpp joints.cpp draw.cpp character.cpp vehicle.cpp save.cpp breakable.cpp water.cpp $<TARGET_OBJECTS:engine-jolt>)
 add_library(engine::physics ALIAS engine-physics)
 target_link_libraries(engine-physics PUBLIC engine::render)
 # What the two share: the settings that change how Jolt lays out its data and rounds its numbers.

@@ -2,6 +2,27 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Physics that keeps its time on a busy computer
+
+26 December 2026 · [Physics](physics.md#cost), `physics::Settings::urgent` · Ryzen desktop with 12 cores and Windows 11 · MSVC
+
+**Outcome.** A step waits for its threads several times. When every core has other work, Windows can put one of them aside in the middle of it, and the frame waits. With `urgent` the threads run at `THREAD_PRIORITY_HIGHEST`, and so does the caller until the step is done.
+
+`engine-physics-tests --busy` keeps every core busy with an endless loop at normal priority and moves a restless heap of 1,000 bodies, 160 steps each, two rounds in turns.
+
+| Threads | `urgent` | Half of the steps under | 95 of 100 under | Longest |
+|---|---|---:|---:|---:|
+| 1 | No | 4.4 and 5.0 ms | 50 and 24 ms | 68 and 39 ms |
+| 1 | Yes | 4.1 and 3.7 ms | 8.4 and 8.2 ms | 57 and 8.9 ms |
+| 4 | No | 1.2 and 1.4 ms | 93 and 118 ms | 112 and 145 ms |
+| 4 | Yes | 1.1 and 1.3 ms | 7.2 and 8.9 ms | 34 and 27 ms |
+
+[The tests](../engine/physics/tests.cpp) check that a heap of 400 bodies ends in the same place to the bit with and without it, that every thread is raised, and that the caller has its own priority back after a step.
+
+**What did not work.** Raising only the threads, or only the caller. Single steps still took longer than 0.1 s, because whoever was not raised held the others up.
+
+**Not tested.** Linux and macOS, where it does nothing.
+
 ## Hold a loud group, and turn down only its high tones
 
 25 December 2026 · [Mix music, speech and effects](sound-mix.md#hold-a-loud-group-in-its-place), `engine::sound` · Ryzen desktop with Windows 11 · MSVC, g++ and WebAssembly · [How it works](engineering/how-it-works.md#mixing)
