@@ -34,6 +34,8 @@
 // Focus blur, the same way: --focus. See focus.mjs.
 // Models drawn from clusters, the same way: --clusters. See clusters.mjs.
 // A walk that leaves out hidden objects, the same way: --culling. See culling.mjs.
+// Small changes during play against a new pipeline, the same way: --edits. See edits.mjs.
+//   node check.mjs --edits --cost <player folder>   times them in the browser. On Windows run kit-check --edits-cost
 // Probe light among detailed models, the same way: --dense-light. See dense-light.mjs.
 // HUD quads against a CPU drawing of the same quads, the same way: --hud instead of --baked. See hud.mjs.
 // A window beside the render targets its HUD shows, the same way: --views instead of --baked. See views.mjs.
@@ -650,6 +652,13 @@ if (args[0] === '--vectors') {
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'culling');
   else if (args.length !== 2) throw Error('Usage: node check.mjs --culling [--web <player folder>] <directory>');
   checkCulling(args.at(-1));
+} else if (args[0] === '--edits' && args[1] === '--cost' && args.length === 3) {
+  await (await import('./edits.mjs')).cost(serve, args[2]);
+} else if (args[0] === '--edits') {
+  const [{ capture }, { checkEdits }] = await Promise.all([import('./baked.mjs'), import('./edits.mjs')]);
+  if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'edits');
+  else if (args.length !== 2) throw Error('Usage: node check.mjs --edits [--web <player folder>] <directory> | --edits --cost <player folder>');
+  checkEdits(args.at(-1));
 } else if (args[0] === '--dense-light') {
   const [{ capture }, { checkDenseLight }] = await Promise.all([import('./baked.mjs'), import('./dense-light.mjs')]);
   if (args[1] === '--web' && args.length === 4) await capture(serve, args[2], args[3], 'denselight');
@@ -720,4 +729,4 @@ else if (args[0] === '--web' && args.length === 3) {
   await captureReceiver(args[1], args[2]);
   await check(args[2]);
 } else if (args.length === 1 && !args[0].startsWith('-')) await check(args[0]);
-else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory> | --baked [--web <player folder>] <directory> | --views [--web <player folder>] <directory> | --views --cost <player folder>');
+else throw Error('Usage: node check.mjs <capture directory> | --web <player folder> <new directory> | --exposure [--web <player folder>] <directory> | --agree <directory> <directory> | --fog [--web <player folder>] <directory> | --bloom [--web <player folder>] <directory> | --terrain [--web <player folder>] <directory> | --lobes <directory> | --lobes --web <player folder> <new directory> <native lobes directory> | --receiver [--web <player folder>] <directory> | --temporal [--gates] [--web <player folder>] <directory> | --vectors [--web <player folder>] <directory> | --options [--web <player folder>] <directory> | --indirect [--web <player folder>] <directory> | --indirect-cost [--web <player folder>] <directory> | --occlusion [--web <player folder>] <directory> | --reflections [--web <player folder>] <directory> | --baked [--web <player folder>] <directory> | --views [--web <player folder>] <directory> | --views --cost <player folder> | --edits [--web <player folder>] <directory> | --edits --cost <player folder>');

@@ -104,6 +104,27 @@ class Context {
 
     // Submissions own all referenced resources until their fence completes.
     [[nodiscard]] UINT64 submit(List& list);
+
+    // Copies that the next submission runs before its own list, whoever makes it. A small change of the
+    // scene then needs no submission of its own, and what has run serves the next one. Nothing is made
+    // before the first use. A buffer is in COMMON when these commands begin and has to be in COMMON when
+    // they end, because it does not fall back to that between two lists of one submission.
+    // Throws DeviceLost when the graphics card has stopped.
+    [[nodiscard]] List& ahead();
+    struct Staged {
+        ID3D12Resource* buffer = nullptr;
+        UINT64 offset = 0;
+        std::byte* data = nullptr; // Write only.
+    };
+    // Memory that those copies read. It serves again once the submission that runs them has finished.
+    [[nodiscard]] Staged stage(UINT64 bytes);
+    // After each change of `bytes`. Many changes without a frame between them do not pile up: from time to
+    // time they are sent by themselves. This does not wait.
+    void changed(UINT64 bytes);
+    // Send what waits now, without waiting for it. Returns latest().
+    UINT64 flush();
+    // Drop what waits, for a change that was refused halfway.
+    void forget() noexcept;
     void wait(UINT64 serial);
     // The latest submission, and whether one has finished on the GPU. Neither waits.
     [[nodiscard]] UINT64 latest() const { return submitted; }
@@ -136,6 +157,9 @@ class Context {
     };
     std::unique_ptr<void, CloseEvent> event;
     UINT64 submitted = 0;
+    struct Ahead;
+    std::unique_ptr<Ahead> copies;
+    UINT64 send(List* list);
     std::shared_ptr<struct FollowedMemory> followed;
     std::map<std::string, unsigned> heard; // Messages of the debug layer, and how often each came.
     // Passes the stored messages on and returns the first error.

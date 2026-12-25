@@ -385,6 +385,15 @@ A board with images of 1,024 texels is drawn from its pack, from a file, from a 
 `kit-check <new folder> --culling [--debug]` draws 128 pictures of a walk with and without [hidden objects](../../docs/culling.md) from [culling.hpp](culling.hpp). `node examples/kit-check/check.mjs --culling <folder>` compares them in pairs. In the browser use `--culling --web <player folder> <new folder>`.
 
 The camera walks through rows of walls with objects behind them, turns fast, cuts to another place and jumps without saying so. A wall vanishes, comes back, and objects leap from behind it. Every picture must be the same byte for byte in all of these: with copies in one draw and with objects sorted front to back, one and four samples, temporal reconstruction, a mirror, [baked light](../../docs/baked-light.md), beside models with virtual geometry and in a render target beside a window that looks elsewhere. On the walk at least a quarter of the tested objects must be hidden, or the pictures prove nothing.
+
+## Edits during play
+
+`kit-check <new folder> --edits [--debug]` draws 44 pictures of a town of 4,000 draws, or 40 in the browser, from [edits.hpp](edits.hpp). `node examples/kit-check/check.mjs --edits <folder>` compares them in pairs. In the browser use `--edits --web <player folder> <new folder>`.
+
+Something small changes in every frame: a place, 100 vertices, the map of a material, one crate that goes and one that comes. Other shots make 15 edits in a frame, edit before the first frame, let the buffers grow between two edits, change an image twice, make 60 large edits without a frame, make edits that must be refused, or on Windows lose the graphics card with an edit under way. Each picture must be the same byte for byte as one from a new pipeline that saw only the result. Every shot runs with little reserved and with lobes, baked light, ambient occlusion and a render target.
+
+`kit-check --edits-cost` prints what [an edit](../../engine/device/README.md#edit-a-scene-under-its-pipeline) of each kind takes on the processor: the median of 1,000, the longest, and the frame that draws after it. `node examples/kit-check/check.mjs --edits --cost <player folder>` does the same in Chromium.
+
 ## Bounce light among detailed models
 
 `kit-check <new folder> --dense-light [--debug]` draws [probe light](../../docs/indirect-light.md#light-a-place-full-of-detailed-models) from [dense-light.hpp](dense-light.hpp). `node examples/kit-check/check.mjs --dense-light <folder>` grades it with [dense-light.mjs](dense-light.mjs). In the browser use `--dense-light --web <player folder> <new folder>`.

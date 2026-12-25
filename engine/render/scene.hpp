@@ -4,6 +4,7 @@
 #include "clusters.hpp"
 #include "material.hpp"
 #include "texture-format.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <span>
@@ -168,10 +169,14 @@ struct Scene {
 
 namespace detail {
 // Scene::baked for a range of vertices, neutral past its end.
+inline void bakedRange(const Scene& scene, std::size_t first, std::span<BakedLight> out) {
+    const auto known = first < scene.baked.size() ? std::min(out.size(), scene.baked.size() - first) : 0;
+    std::ranges::copy(std::span(scene.baked).subspan(known ? first : 0, known), out.begin());
+    std::ranges::fill(out.subspan(known), BakedLight{});
+}
 inline std::vector<BakedLight> bakedRange(const Scene& scene, std::size_t first, std::size_t count) {
     std::vector<BakedLight> out(count);
-    if (first < scene.baked.size())
-        std::copy_n(scene.baked.data() + first, std::min(count, scene.baked.size() - first), out.begin());
+    bakedRange(scene, first, std::span(out));
     return out;
 }
 } // namespace detail
