@@ -330,6 +330,7 @@ void World::ring(std::uint32_t index) {
         nextIndex[std::size_t(side)] = slotAt(slot.x + (side == 0 ? -1 : side == 2), slot.z + (side == 3 ? -1 : side == 1));
         if (nextIndex[std::size_t(side)] != nobody)
             next[std::size_t(side)] = &slots[nextIndex[std::size_t(side)]];
+        slot.alone = std::uint8_t((slot.alone & ~(1 << side)) | (next[std::size_t(side)] ? 0 : 1 << side));
     }
     const auto old = std::exchange(slot.sides, {});
     slot.polys.assign(tile.polygons.size(), {}), slot.sides.reserve(old.size());
@@ -516,7 +517,7 @@ Shape hull(std::span<const glm::vec3> points) {
         refuse("A hull needs three points or more, and all of them must be numbers");
     return {{points.begin(), points.end()}, 0, 0};
 }
-const char* name(Is is) { return is == Is::complete ? "complete" : is == Is::ends ? "ends" : "none"; }
+const char* name(Is is) { return is == Is::complete ? "complete" : is == Is::ends ? "ends" : is == Is::notLoaded ? "not loaded" : "none"; }
 
 namespace {
 Mark markOf(const Shape& shape, const Pose& pose) {
@@ -571,6 +572,7 @@ std::pair<glm::vec2, glm::vec2> around(const Mark& mark) {
         low = glm::min(low, p), high = glm::max(high, p);
     return {low, high};
 }
+constexpr std::size_t streamed = 3; // Tiles in one update, and more when many wait.
 constexpr std::uint32_t passing = 0x80000000; // Numbers from here on belong to obstacles that are not saved.
 void soil(World& w, const Key& key, Source& source) {
     if (!source.waiting)
@@ -656,9 +658,12 @@ void Map::update() {
     ++world->step;
     world->start();
     world->advance(false);
+    if (!world->running || ++world->paused > 10)
+        world->paused = 0, world->stream(streamed + world->coming.size() / 64);
     world->serve();
 }
 void Map::finish() {
+    world->stream(~std::size_t(0));
     world->start();
     world->advance(true);
 }
@@ -726,7 +731,7 @@ const Settings& Map::settings() const { return world->settings; }
 std::uint32_t Map::id() const { return world->id; }
 Stats Map::stats() const {
     Stats out;
-    out.step = world->step, out.searched = world->searched, out.waiting = unsigned(world->dirty.size());
+    out.step = world->step, out.searched = world->searched, out.waiting = unsigned(world->dirty.size() + world->coming.size());
     for (const auto& batch : world->batches)
         out.waiting += unsigned(batch.jobs.size());
     const std::scoped_lock hold(world->scratchLock);
@@ -845,39 +850,17 @@ struct TileHead {
     std::uint32_t size, ground;
     std::uint64_t sum;
 };
-} // namespace
-std::vector<std::byte> Map::bake() const {
-    const auto& w = *world;
-    std::vector<std::byte> out(sizeof(FileHead));
-    FileHead head{{'R', 'S', 'N', 'V'}, 1, 0, w.recipe};
-    for (const auto& [key, source] : w.sources) {
-        std::vector<Triangle> triangles;
-        for (const auto& [ground, index] : source.triangles)
-            triangles.push_back(w.grounds.at(ground).triangles[index]);
-        Builder builder(w.recipe, key.second, key.first, std::move(triangles), {}, source.baked, true); // Without obstacles and doors: the game puts them there.
-        while (!builder.step()) {}
-        if (!builder.result() || builder.result()->polygons.empty())
-            continue;
-        const auto tile = bytesOf(*builder.result());
-        const auto& ground = builder.ground();
-        TileHead one{key.second, key.first, std::uint32_t(tile.size()), std::uint32_t(ground.size()), hash(ground, hash(tile))};
-        const auto at = out.size();
-        out.resize(at + sizeof one + tile.size() + ground.size());
-        std::memcpy(out.data() + at, &one, sizeof one);
-        std::ranges::copy(tile, out.begin() + std::ptrdiff_t(at + sizeof one));
-        std::ranges::copy(ground, out.begin() + std::ptrdiff_t(at + sizeof one + tile.size()));
-        ++head.tiles;
-    }
-    std::memcpy(out.data(), &head, sizeof head);
-    return out;
+bool within(const World& w, const Area& area, const Key& key) {
+    const double x = (key.second + .5) * w.tileSize(), z = (key.first + .5) * w.tileSize();
+    return x >= double(area.low.x) && x < double(area.high.x) && z >= double(area.low.y) && z < double(area.high.y);
 }
-Report Map::load(std::span<const std::byte> bytes) {
-    auto& w = *world;
-    Report out;
+// Checks a file, and gives its tiles with the place of their heads. A file that is cut off gives those that are whole.
+std::vector<std::pair<Key, std::size_t>> table(World& w, std::span<const std::byte> bytes, std::string& why) {
+    std::vector<std::pair<Key, std::size_t>> out;
     FileHead head;
-    const auto fail = [&](std::string why) {
-        w.problem("The baked ground cannot be used: " + why);
-        return out.why = std::move(why), out;
+    const auto fail = [&](std::string text) {
+        w.problem("The baked ground cannot be used: " + text);
+        return why = std::move(text), std::move(out);
     };
     if (bytes.size() < sizeof head)
         return fail("It is cut off or empty.");
@@ -900,54 +883,143 @@ Report Map::load(std::span<const std::byte> bytes) {
         return differs("a step", a.step * double(a.rise), b.step * double(b.rise));
     if (!(a == b))
         return fail("It was baked with another slope or other Settings. Bake it again.");
-    std::vector<std::shared_ptr<const Tile>> tiles;
     std::size_t at = sizeof head;
     TileHead one;
-    std::uint32_t whole = 0;
-    for (; whole < head.tiles && bytes.size() - at >= sizeof one; ++whole) {
-        std::memcpy(&one, bytes.data() + at, sizeof one);
-        at += std::min(bytes.size() - at, std::size_t(sizeof one) + one.size + one.ground);
-    }
-    if (whole == head.tiles && at != bytes.size())
-        return fail("It has more than the " + std::to_string(head.tiles) + " tiles that it says. It is damaged.");
-    at = sizeof head;
     for (std::uint32_t i = 0; i < head.tiles; ++i) {
         if (bytes.size() - at < sizeof one)
-            return publishLoaded(tiles), fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles.");
+            return fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles.");
         std::memcpy(&one, bytes.data() + at, sizeof one);
-        at += sizeof one;
-        if (std::uint64_t(one.size) + one.ground > bytes.size() - at)
-            return publishLoaded(tiles), fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles.");
-        const auto tile = bytes.subspan(at, one.size), ground = bytes.subspan(at + one.size, one.ground);
-        at += std::size_t(one.size) + one.ground;
-        std::string why;
-        std::shared_ptr<const Tile> made;
-        if (hash(ground, hash(tile)) != one.sum)
-            why = "its bytes are damaged";
-        else if (made = tileOf(tile, b, why); made && (made->x != one.x || made->z != one.z))
-            why = "it says two places", made = nullptr;
-        if (!made) {
-            w.problem("Tile " + std::to_string(one.x) + ", " + std::to_string(one.z) + " of the baked ground was refused: " + why);
-            out.refused.push_back({one.x, one.z, std::move(why)});
-            continue;
-        }
-        w.sources[{one.z, one.x}].baked.assign(ground.begin(), ground.end());
-        tiles.push_back(std::move(made)), ++out.tiles;
+        if (std::uint64_t(one.size) + one.ground > bytes.size() - at - sizeof one)
+            return fail("It is cut off after " + std::to_string(i) + " of " + std::to_string(head.tiles) + " tiles.");
+        out.push_back({{one.z, one.x}, at});
+        at += sizeof one + one.size + one.ground;
     }
-    publishLoaded(tiles);
+    if (at != bytes.size()) {
+        out.clear();
+        return fail("It has more than the " + std::to_string(head.tiles) + " tiles that it says. It is damaged.");
+    }
     return out;
 }
-void Map::publishLoaded(std::span<const std::shared_ptr<const Tile>> tiles) {
-    auto& w = *world;
+} // namespace
+std::vector<std::byte> Map::bake(const Area& area) const {
+    const auto& w = *world;
+    std::vector<std::byte> out(sizeof(FileHead));
+    FileHead head{{'R', 'S', 'N', 'V'}, 1, 0, w.recipe};
+    for (const auto& [key, source] : w.sources) {
+        if (!within(w, area, key))
+            continue;
+        std::vector<Triangle> triangles;
+        for (const auto& [ground, index] : source.triangles)
+            triangles.push_back(w.grounds.at(ground).triangles[index]);
+        Builder builder(w.recipe, key.second, key.first, std::move(triangles), {}, source.baked, true); // Without obstacles and doors: the game puts them there.
+        while (!builder.step()) {}
+        if (!builder.result() || builder.result()->polygons.empty())
+            continue;
+        const auto tile = bytesOf(*builder.result());
+        const auto& ground = builder.ground();
+        TileHead one{key.second, key.first, std::uint32_t(tile.size()), std::uint32_t(ground.size()), hash(ground, hash(tile))};
+        const auto at = out.size();
+        out.resize(at + sizeof one + tile.size() + ground.size());
+        std::memcpy(out.data() + at, &one, sizeof one);
+        std::ranges::copy(tile, out.begin() + std::ptrdiff_t(at + sizeof one));
+        std::ranges::copy(ground, out.begin() + std::ptrdiff_t(at + sizeof one + tile.size()));
+        ++head.tiles;
+    }
+    std::memcpy(out.data(), &head, sizeof head);
+    return out;
+}
+std::shared_ptr<const Tile> detail::World::read(std::span<const std::byte> bytes, std::size_t at, std::vector<Refused>* refused) {
+    TileHead one;
+    std::memcpy(&one, bytes.data() + at, sizeof one);
+    const auto tile = bytes.subspan(at + sizeof one, one.size), ground = bytes.subspan(at + sizeof one + one.size, one.ground);
+    std::string why;
+    std::shared_ptr<const Tile> made;
+    if (hash(ground, hash(tile)) != one.sum)
+        why = "its bytes are damaged";
+    else if (made = tileOf(tile, recipe, why); made && (made->x != one.x || made->z != one.z))
+        why = "it says two places", made = nullptr;
+    if (made)
+        sources[{one.z, one.x}].baked.assign(ground.begin(), ground.end());
+    else {
+        problem("Tile " + std::to_string(one.x) + ", " + std::to_string(one.z) + " of the baked ground was refused: " + why);
+        if (refused)
+            refused->push_back({one.x, one.z, std::move(why)});
+    }
+    return made;
+}
+void detail::World::bring(std::span<const std::shared_ptr<const Tile>> tiles) {
     std::vector<Key> keys;
     for (const auto& tile : tiles)
         keys.emplace_back(tile->z, tile->x);
     detail::sort(keys);
-    for (auto& batch : w.batches) // What is on its way does not know of this ground.
+    for (auto& batch : batches) // What is on its way does not know of this.
         std::erase_if(batch.jobs, [&](const auto& job) { return std::ranges::binary_search(keys, Key(job->z, job->x)); });
-    w.publish(tiles);
-    for (const auto& tile : tiles) // Obstacles and ground that were there before.
-        if (auto& source = w.sources[{tile->z, tile->x}]; !source.marks.empty() || !source.triangles.empty())
-            soil(w, {tile->z, tile->x}, source);
+    publish(tiles);
+    for (const auto& key : keys)
+        if (const auto at = sources.find(key); at != sources.end() && (!at->second.baked.empty() || !at->second.triangles.empty())) {
+            if (unloaded.erase(key); !at->second.marks.empty() || !at->second.triangles.empty()) // Obstacles and ground that were there before.
+                soil(*this, key, at->second);
+        } else if (at != sources.end() && at->second.marks.empty() && !at->second.waiting)
+            sources.erase(at);
 }
+void detail::World::stream(std::size_t most) {
+    std::vector<std::shared_ptr<const Tile>> tiles;
+    for (; most && !coming.empty(); --most) {
+        const auto one = std::move(coming.front());
+        coming.pop_front();
+        if (one.bytes) {
+            if (auto tile = read(*one.bytes, one.at, nullptr))
+                tiles.push_back(std::move(tile));
+            continue;
+        }
+        const auto at = sources.find(one.key);
+        if (at == sources.end() || at->second.baked.empty())
+            continue;
+        at->second.baked = {};
+        unloaded.insert(one.key);
+        auto none = std::make_shared<Tile>();
+        none->x = one.key.second, none->z = one.key.first;
+        tiles.push_back(std::move(none));
+    }
+    if (!tiles.empty())
+        bring(tiles), ++opened;
+}
+Report Map::load(std::span<const std::byte> bytes) {
+    auto& w = *world;
+    Report out;
+    const auto all = table(w, bytes, out.why);
+    std::vector<std::shared_ptr<const Tile>> tiles;
+    for (const auto& [key, at] : all) {
+        std::erase_if(w.coming, [&](const Coming& one) { return one.key == key; });
+        if (auto tile = w.read(bytes, at, &out.refused))
+            tiles.push_back(std::move(tile)), ++out.tiles;
+    }
+    if (!tiles.empty())
+        w.bring(tiles), ++w.opened;
+    return out;
+}
+Report Map::stream(std::vector<std::byte> bytes) {
+    auto& w = *world;
+    Report out;
+    const auto all = table(w, bytes, out.why);
+    const auto shared = std::make_shared<const std::vector<std::byte>>(std::move(bytes));
+    std::set<Key> keys;
+    for (const auto& [key, at] : all)
+        keys.insert(key);
+    std::erase_if(w.coming, [&](const Coming& one) { return keys.contains(one.key); });
+    for (const auto& [key, at] : all) {
+        w.coming.push_back({key, shared, at}), ++out.tiles;
+        if (const auto source = w.sources.find(key); source == w.sources.end() || source->second.baked.empty())
+            w.unloaded.insert(key);
+    }
+    return out;
+}
+void Map::unload(const Area& area) {
+    auto& w = *world;
+    std::erase_if(w.coming, [&](const Coming& one) { return within(w, area, one.key); });
+    for (const auto& [key, source] : w.sources)
+        if (!source.baked.empty() && within(w, area, key))
+            w.coming.push_back({key, nullptr, 0});
+}
+bool Map::loaded(glm::vec3 point, float side) const { return !world->missing(point, side); }
 } // namespace engine::navigation

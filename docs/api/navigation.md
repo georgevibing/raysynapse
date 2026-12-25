@@ -16,11 +16,11 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `using engine::navigation::Door = Handle<struct DoorTag>`
 - `using engine::navigation::Link = Handle<struct LinkTag>`
 - `using engine::navigation::Ticket = Handle<struct TicketTag>`
-- `enum class engine::navigation::Is : std::uint8_t { complete, ends, none }`
+- `enum class engine::navigation::Is : std::uint8_t { complete, ends, notLoaded, none }`
 - `const char* engine::navigation::name(Is is)`
 - `using engine::navigation::Member = Handle<struct MemberTag>`
 - `enum class engine::navigation::Doing : std::uint8_t { standing, going, waiting, crossing, arrived, stopped }`
-- `enum class engine::navigation::Why : std::uint8_t { nothing, unreachable, noGround }`
+- `enum class engine::navigation::Why : std::uint8_t { nothing, unreachable, noGround, notLoaded }`
 - `const char* engine::navigation::name(Doing doing)`
 - `const char* engine::navigation::name(Why why)`
 - `inline Mesh engine::navigation::meshOf(const render::Scene& model, const glm::mat4& at = glm::mat4(1))` — The triangles of a model, with every part at its place.
@@ -33,6 +33,10 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `float height = 1.8f`
 - `float step = .4f` — How high it climbs without a jump.
 - `float slope = .87f` — Radians. Ground that is steeper is no ground.
+
+### `engine::navigation::Area` — A part of the world from above, in x and z. Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
+- `glm::vec2 low{-never}`
+- `glm::vec2 high{never}`
 
 ### `engine::navigation::Settings`
 - `Body body{}`
@@ -89,6 +93,8 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `std::vector<std::uint32_t> polygons`
 - `float length = 0` — Metres on the ground, without links.
 - `float seconds = 0` — At Who::speed, with links and the queues in front of them.
+- `glm::vec3 missing{0}` — For Is::notLoaded: what has to be loaded for it to go on, and the metres from its end to the goal, roughly.
+- `float rest = 0`
 - `unsigned searched = 0` — Polygons that it took.
 - `std::uint64_t version = 0` — Of the ground. See Map::fresh().
 - `explicit operator bool() const`
@@ -114,7 +120,7 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `unsigned tiles = 0` — Squares with ground.
 - `unsigned polygons = 0` — Of all tiles.
 - `unsigned islands = 0` — Parts of the ground with no ground between them.
-- `unsigned waiting = 0` — Tiles that are not built yet.
+- `unsigned waiting = 0` — Tiles that are not built or streamed yet.
 - `unsigned searched = 0` — Polygons that the last update() went through for paths.
 - `std::uint64_t step = 0` — How often update() ran.
 - `std::size_t bytes = 0` — Memory for the ground.
@@ -143,8 +149,13 @@ Headers: `engine/navigation/navigation.hpp`, `engine/navigation/crowd.hpp`, `eng
 - `void remove(Ground ground)`
 - `void update()` — Once in every step of the game.
 - `void finish()` — Everything that waits, now. For loading.
-- `std::vector<std::byte> bake() const` — All tiles, to load them next time.
-- `Report load(std::span<const std::byte> bytes)`
+- `std::vector<std::byte> bake(const Area& area = {}) const` — Its tiles, to load them next time.
+- `Report load(std::span<const std::byte> bytes)` — At once, and beside what is there.
+- `Report stream(std::vector<std::byte> bytes)` — Bake each part by itself, and an overview of all of them while the whole world is there. A path that needs more says notLoaded.
+- `void unload(const Area& area)` — What was loaded there, a few tiles in every update(). Obstacles, doors and links there wait for its return.
+- `bool loaded(glm::vec3 point, float side = 1) const` — False if ground that the map knows of is missing around it.
+- `std::vector<std::byte> bakeOverview(float side = 100, const Who& who = {}) const` — Regions of about `side` metres and the ways between them for `who`.
+- `Report loadOverview(std::span<const std::byte> bytes)`
 - `Obstacle block(const Shape& shape, const Pose& pose, bool saved = true)` — remove() with an empty handle does nothing.
 - `void remove(Obstacle obstacle)`
 - `Zone mark(const Shape& shape, const Pose& pose, std::uint8_t kind)` — Ground of another kind, such as mud.

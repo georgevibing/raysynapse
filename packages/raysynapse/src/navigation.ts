@@ -5,7 +5,7 @@ import { fail } from './errors.js';
 import { components } from './math.js';
 import { enums, structs, type AgentSettings, type CrowdSettings, type Doing, type Go, type Is, type LinkSettings, type Reach, type Settings, type Stats, type Who, type Why } from './navigation.gen.js';
 import { copyOf } from './options.js';
-import type { Input, Quat, Vec3, Vector3Tuple } from './types.js';
+import type { Input, Quat, Vec2, Vec3, Vector3Tuple } from './types.js';
 import { compile, guard, lend, locate, once, start } from './wasm.js';
 
 export { RaySynapseError, type ErrorCode } from './errors.js';
@@ -66,6 +66,7 @@ export interface Path {
   /**
    * - `complete`: it reaches the goal
    * - `ends`: there is no way, or no ground at the goal. The path goes to the nearest place that can be reached
+   * - `notLoaded`: the way leads over ground that is not loaded, as far as the map knows. The path goes to the last place before it. Ask again later
    * - `none`: there is no ground at the start
    */
   readonly is: Is;
@@ -75,6 +76,9 @@ export interface Path {
   readonly length: number;
   /** At `speed` of the walker, with links. */
   readonly seconds: number;
+  /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
+  readonly missing: Vector3Tuple | null;
+  readonly rest: number;
   /** Polygons that it took. */
   readonly searched: number;
   /** For {@link NavigationMap.fresh}. */
@@ -88,6 +92,12 @@ export interface Hit {
   /** Of the wall, away from it. */
   readonly normal: Vector3Tuple;
   readonly distance: number;
+}
+/** A part of the world from above. A tile belongs to the part that its middle is in, so parts that touch share none. Let the outer ones reach a few metres beyond the world. */
+export interface Area {
+  /** x and z. */
+  readonly low: Vec2;
+  readonly high: Vec2;
 }
 /** How reading baked ground went. */
 export interface Report {
@@ -124,8 +134,13 @@ export interface NativeWays {
   isOpen(number: number, of: number): boolean;
   update(): void;
   finish(): void;
-  bake(): Uint8Array;
+  bake(...area: Four): Uint8Array;
   load(at: number, size: number): Report;
+  stream(at: number, size: number): Report;
+  unload(...area: Four): void;
+  loaded(x: number, y: number, z: number, side: number): boolean;
+  bakeOverview(side: number): Uint8Array;
+  loadOverview(at: number, size: number): Report;
   save(): Uint8Array;
   restore(at: number, size: number): boolean;
   nearest(...at: Three): number;
@@ -165,6 +180,7 @@ export interface NativeCrowd {
   restore(at: number, size: number): boolean;
 }
 type Three = [x: number, y: number, z: number];
+type Four = [x: number, z: number, a: number, b: number];
 type Six = [...Three, a: number, b: number, c: number];
 interface Owned { delete(): void }
 interface Module extends DeskModule {
@@ -175,6 +191,8 @@ interface Module extends DeskModule {
 
 const what = 'Pathfinding';
 const handles: readonly HandleType[] = ['ground', 'obstacle', 'zone', 'door', 'link']; // As native/navigation.cpp counts them.
+const four = (area: Area | undefined, name: string): Four => !area ? [-Infinity, -Infinity, Infinity, Infinity] : [...components(area.low, 2, `${name}.low`), ...components(area.high, 2, `${name}.high`)] as unknown as Four;
+const bytesOf = (value: Uint8Array | ArrayBuffer): Uint8Array => (value instanceof ArrayBuffer ? new Uint8Array(value) : value);
 const three = (value: Vec3, name: string): Three => components(value, 3, name) as Three;
 const floats = (value: Float32Array | readonly number[], name: string): Float32Array => {
   const out = value instanceof Float32Array ? value : Float32Array.from(value ?? []);
@@ -242,12 +260,21 @@ export class NavigationMap {
   }
   /** Build everything that waits, now. For loading. */
   finish(): void { this.#run((ways) => ways.finish()), this.#tell(); }
-  /** The finished ground as bytes for {@link load}, so that a page does not have to build it. */
-  bake(): Uint8Array { return this.#run((ways) => ways.bake()); }
-  load(baked: Uint8Array | ArrayBuffer): Report {
-    const bytes = baked instanceof ArrayBuffer ? new Uint8Array(baked) : baked;
-    return this.#lend([bytes], (ways, at) => ways.load(at!, bytes.length));
-  }
+  /** The finished ground as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. */
+  bake(area?: Area): Uint8Array { return this.#run((ways) => ways.bake(...four(area, 'bake'))); }
+  /** At once, and beside what is there. */
+  load(baked: Uint8Array | ArrayBuffer): Report { return this.#read('load', baked); }
+
+  /** The same, but a few tiles in every `update`, for a world that is loaded while the game plays. Damaged tiles are in {@link problems}. */
+  stream(baked: Uint8Array | ArrayBuffer): Report { return this.#read('stream', baked); }
+  /** Take out what was loaded there, a few tiles in every `update`. Obstacles, doors and links there wait for its return. Without an area it is everything. */
+  unload(area?: Area): void { this.#run((ways) => ways.unload(...four(area, 'unload'))); }
+  /** False if ground that the map knows of is missing around this place. */
+  loaded(point: Vec3, side = 1): boolean { return this.#run((ways) => ways.loaded(...three(point, 'loaded'), side)); }
+  /** Regions of about `side` metres and the ways between them, for {@link loadOverview}. Make it while the whole world is there. */
+  bakeOverview(side = 100, who?: Walker): Uint8Array { return this.#ask(who, undefined, (ways) => ways.bakeOverview(side)); }
+  /** With it the map knows of ground that is not loaded, and paths over it say `notLoaded`. Without it, it knows only what it had once. */
+  loadOverview(baked: Uint8Array | ArrayBuffer): Report { return this.#read('loadOverview', baked); }
 
   /** Nobody walks there, and in the room of a body around it. With `saved` false it is left out of `save`, for what the game puts there again by itself after a load. */
   block(shape: Shape, place?: Place, saved = true): Obstacle { return this.#handle('obstacle', this.#shape('block', shape, place, (ways, kind, at, count, where) => ways.block(kind, at, count, where, saved))); }
@@ -328,6 +355,10 @@ export class NavigationMap {
     const ways = this.#alive();
     return guard(this.#desk.module, what, () => run(ways));
   }
+  #read(name: 'load' | 'stream' | 'loadOverview', baked: Uint8Array | ArrayBuffer): Report {
+    const bytes = bytesOf(baked);
+    return this.#lend([bytes], (ways, at) => ways[name](at!, bytes.length));
+  }
   #lend<T>(arrays: readonly (ArrayBufferView | null)[], run: (ways: NativeWays, ...at: number[]) => T): T { return this.#run((ways) => lend(this.#desk.module, arrays, (...at) => run(ways, ...at))); }
   #ask<T>(who: Walker | undefined, reach: Input<Reach> | undefined, run: (ways: NativeWays) => T): T {
     return this.#run((ways) => {
@@ -355,9 +386,10 @@ export class NavigationMap {
     return { wall: n[0] !== 0, distance: n[1]!, at: [n[2]!, n[3]!, n[4]!], normal: [n[5]!, n[6]!, n[7]!] };
   }
   #path(at: number): Path {
-    const n = this.#desk.memory.HEAPF64, i = at >> 3, corners = n[i + 5]!, first = i + 7;
+    const n = this.#desk.memory.HEAPF64, i = at >> 3, corners = n[i + 5]!, first = i + 11, is = enums['Is']![n[i]!]![0] as Is;
     return {
-      is: enums['Is']![n[i]!]![0] as Is, length: n[i + 1]!, seconds: n[i + 2]!, searched: n[i + 3]!, version: n[i + 4]!,
+      is, length: n[i + 1]!, seconds: n[i + 2]!, searched: n[i + 3]!, version: n[i + 4]!,
+      rest: n[i + 7]!, missing: is === 'notLoaded' ? [n[i + 8]!, n[i + 9]!, n[i + 10]!] : null,
       corners: Array.from({ length: corners }, (_, c) => ({ at: [n[first + c * 4]!, n[first + c * 4 + 1]!, n[first + c * 4 + 2]!] as const, link: n[first + c * 4 + 3] ? this.#handle('link', n[first + c * 4 + 3]!) : null })),
       polygons: Uint32Array.from(n.subarray(first + corners * 4, first + corners * 4 + n[i + 6]!)),
     };
@@ -408,6 +440,7 @@ export class Agent {
   /**
    * - `unreachable`: there is no way to the goal, or no ground there. It goes to the nearest place
    * - `noGround`: under the agent
+   * - `notLoaded`: the way goes on over ground that is not loaded. It waits there, and goes on by itself when the ground has come
    */
   get why(): Why { return enums['Why']![this.#one(15)]![0] as Why; }
   /** Metres to the goal. */

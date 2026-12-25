@@ -23,6 +23,7 @@ To build and run all of them yourself, use `node --test --test-name-pattern="all
 - [break-a-wall](break-a-wall.md) — Throw a ball through a wall and blow up the rest.
 - [guards-and-chase](guards-and-chase.md) — Let guards patrol, run after the player and give up again.
 - [people-with-errands](people-with-errands.md) — Fill a street with people who walk around each other and around crates.
+- [world-in-parts](world-in-parts.md) — Load the ground around the player and find ways through the whole world.
 - [float-and-swim](float-and-swim.md) — Drop crates into a lake with waves and swim through it.
 - [rewind-time](rewind-time.md) — Hold a key and everything that fell flies back.
 - [load-unload-level](load-unload-level.md) — Load a `.pack` zone and unload it to reclaim GPU memory.

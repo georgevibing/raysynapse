@@ -43,6 +43,8 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
         if (a.polygon == nobody || b.polygon == nobody) {
             link.from = link.to = nobody;
             const auto p = a.polygon == nobody ? link.set.from : link.set.to;
+            if (missing(link.set.from, link.set.reach) || missing(link.set.to, link.set.reach))
+                continue; // It comes back with its ground.
             problem("Link " + std::to_string(number_) + (a.polygon == nobody ? " starts" : " ends") + " at " + number(double(p.x)) + ", " + number(double(p.y)) + ", " + number(double(p.z)) + ", where no ground is within " + number(double(link.set.reach)) + " m. Nobody can use it");
             continue;
         }

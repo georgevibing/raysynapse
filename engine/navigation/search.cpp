@@ -199,7 +199,7 @@ bool World::search(Search& one, unsigned mostSearched) const {
                     bestRight = std::min(bestRight, toRight);
                 if (leftKey)
                     bestLeft = std::min(bestLeft, toLeft);
-                if (left == root || right == root) // Around the root, but never in a circle.
+                if (near(left, root) || near(right, root)) // Around the root, but never in a circle.
                     for (auto i = index; i != nobody && s.nodes[i].key == key; i = s.nodes[i].parent)
                         if (s.nodes[i].polygon == target)
                             return;
@@ -253,7 +253,9 @@ bool World::search(Search& one, unsigned mostSearched) const {
                     ++entry;
                 while (steps && all[(entry + 1) % count].to == n.from)
                     entry = (entry + 1) % count, --steps; // Two edges in one line.
-                const auto right = n.right - n.root, left = n.left - n.root;
+                // From an end of the edge itself, or a rounding error beside it, that end hides nothing.
+                const bool atRight = near(n.right, n.root), atLeft = near(n.left, n.root);
+                const auto right = atRight ? glm::vec2(0) : n.right - n.root, left = atLeft ? glm::vec2(0) : n.left - n.root;
                 const float rightSize = length(right), leftSize = length(left);
                 auto a = (entry + 1) % count;
                 { // By now a shorter way may be known.
@@ -272,19 +274,19 @@ bool World::search(Search& one, unsigned mostSearched) const {
                         // What is seen: to the left of the right ray and to the right of the left one.
                         auto start = pa, end = pb;
                         auto startKey = ka, endKey = kb;
-                        const bool hiddenRight = !(n.right == n.root) && aRight <= 0 && bRight <= 0, hiddenLeft = !(n.left == n.root) && aLeft >= 0 && bLeft >= 0;
+                        const bool hiddenRight = !atRight && aRight <= 0 && bRight <= 0, hiddenLeft = !atLeft && aLeft >= 0 && bLeft >= 0;
                         bool seen = !hiddenRight && !hiddenLeft, partRight = seen && aRight < 0, partLeft = seen && bLeft > 0;
                         if (partRight) {
                             start = pa + (pb - pa) * (aRight / (aRight - bRight)), startKey = 0;
                             if (near(start, pa))
-                                start = pa, startKey = ka, partRight = false;
+                                start = pa, startKey = ka | (n.rightKey & turns), partRight = false; // What is lost here is wide further on, so one can turn here instead.
                             else if (near(start, pb))
                                 seen = false;
                         }
                         if (partLeft) {
                             end = pa + (pb - pa) * (aLeft / (aLeft - bLeft)), endKey = 0;
                             if (near(end, pb))
-                                end = pb, endKey = kb, partLeft = false;
+                                end = pb, endKey = kb | (n.leftKey & turns), partLeft = false;
                             else if (near(end, pa))
                                 seen = false;
                         }
@@ -292,6 +294,11 @@ bool World::search(Search& one, unsigned mostSearched) const {
                             enter(a, pa, ka, partRight && seen ? start : pb, partRight && seen ? startKey : kb, n.right, n.rightKey & ~turns, n.g + rightSize * price, -1);
                         if (seen)
                             enter(a, start, startKey, end, endKey, n.root, n.key, n.g, 0);
+                        // A wall in the line of sight, and the opening behind its end. It turns there, and not where the edge ends.
+                        if (hiddenRight && !(n.rightKey & turns) && ka & turns && aRight > -same * rightSize && dot(right, pa - n.right) > 0)
+                            enter(a, pa, ka, pb, kb, pa, ka & ~turns, n.g + length(pa - n.root) * price, -1);
+                        if (hiddenLeft && !(n.leftKey & turns) && kb & turns && bLeft < same * leftSize && dot(left, pb - n.left) > 0)
+                            enter(a, pa, ka, pb, kb, pb, kb & ~turns, n.g + length(pb - n.root) * price, 1);
                         if (n.leftKey & turns && (hiddenLeft || partLeft))
                             enter(a, partLeft && seen ? end : pa, partLeft && seen ? endKey : ka, pb, kb, n.left, n.leftKey & ~turns, n.g + leftSize * price, 1);
                     }
@@ -396,7 +403,7 @@ bool World::search(Search& one, unsigned mostSearched) const {
     };
     finish();
     if (out.is == Is::complete && !one.whole)
-        out.is = Is::ends;
+        out.is = one.far ? Is::notLoaded : Is::ends;
     const std::scoped_lock hold(scratchLock);
     scratches.push_back(std::move(one.scratch));
     return true;
@@ -407,15 +414,18 @@ namespace engine::navigation {
 using namespace detail;
 void World::begin(Search& one) const { // Finds the ground at both ends.
     const auto& [number_, from, to, who, reach] = one.request;
-    one.out = {}, one.out.version = changes;
+    one.out = {}, one.out.version = changes, one.far = false;
     one.from = nearest(from, reach, who), one.to = {};
     if (one.scratch)
         one.scratch->started = false;
-    if (one.from.polygon == nobody)
+    if (one.from.polygon == nobody) {
+        if (missing(from, reach.side))
+            one.out.is = Is::notLoaded, one.out.missing = from, one.out.rest = length(to - from);
         return;
+    }
     one.to = nearest(to, reach, who);
     one.whole = one.to.polygon != nobody && way(one.from.polygon, one.to.polygon, who) == Way::yes;
-    if (!one.whole) { // As near as it goes, without a search that could only fail.
+    if (!one.whole && !(one.far = beyond(one))) { // As near as it goes, without a search that could only fail.
         std::vector<bool> can;
         (void)way(one.from.polygon, one.from.polygon, who, &can);
         one.to = nearestOf(to, can);
@@ -433,6 +443,7 @@ Path World::path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reac
 void World::serve() {
     searched = 0;
     const auto all = std::max(settings.searched, 1u), least = std::max(all / 4, 1u);
+    const auto work = [&](const Search& one) { return one.whole ? 8 : 8 + unsigned(slots.size() / 16); }; // Of begin(). To find how far it gets takes a look at everything.
     const auto run = [&](Search& one, unsigned most) {
         const auto before = one.out.searched;
         const bool done = one.to.polygon == nobody || search(one, most);
@@ -444,7 +455,7 @@ void World::serve() {
     const auto go = [&](unsigned most) { // On with the long one.
         if (!running && !longer.empty()) {
             running.emplace().request = std::move(longer.front()), longer.pop_front();
-            begin(*running), searched += 8;
+            begin(*running), searched += work(*running);
         }
         if (!running)
             return;
@@ -457,7 +468,7 @@ void World::serve() {
     while (!requests.empty() && searched < all) {
         Search one;
         one.request = std::move(requests.front()), requests.pop_front();
-        begin(one), searched += 8; // Finding the ground counts too.
+        begin(one), searched += work(one);
         if (run(one, std::max(all > searched ? all - searched : 0, least)))
             continue;
         if (!running && longer.empty())

@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -51,6 +52,7 @@ struct Slot {
     std::vector<Side> sides;
     std::uint32_t firstPiece = 0, firstSide = 0, firstBeside = 0, besides = 0; // Of all in the world. See Ranges.
     std::uint32_t kinds = 0; // One bit for each kind of ground in it.
+    std::uint8_t alone = 0;  // One bit for each side that has no ground beside it, in the order of `borders`.
     struct Border { // An edge at the side of the tile: 0 is -x, 1 is +z, 2 is +x and 3 is -z.
         int from = 0, to = 0; // Cells along it.
         double yFrom = 0, yTo = 0; // Voxels above 0.
@@ -161,6 +163,7 @@ struct Search { // A way that is looked for, maybe over several steps.
     Request request;
     Found from, to;
     bool whole = false; // It can get there.
+    bool far = false;   // Not with what is loaded.
     Path out;
     std::shared_ptr<Scratch> scratch;
     unsigned again = 0; // How often the ground has changed under it.
@@ -172,6 +175,12 @@ struct Around { // Only ground near to a place, and only what can be reached fro
     std::uint32_t polygon = nobody;
 };
 
+struct Overview; // See overview.hpp.
+struct Coming { // A tile that is streamed in, or that leaves when it has no bytes.
+    Key key;
+    std::shared_ptr<const std::vector<std::byte>> bytes;
+    std::size_t at = 0; // Its head.
+};
 struct World {
     Settings settings;
     Recipe recipe;
@@ -185,6 +194,10 @@ struct World {
     std::map<Key, Source> sources; // Ordered, so that every platform goes through them the same way.
     std::vector<Key> dirty;
     std::deque<Batch> batches;
+    std::shared_ptr<const Overview> overview;
+    std::set<Key> unloaded; // Tiles that had ground and are not loaded.
+    std::deque<Coming> coming;
+    unsigned paused = 0; // Steps for which `coming` has made room for a long search.
     std::uint64_t step = 0, batchNumber = 0, reached = 0; // `reached`: the last batch that is ground now.
     Crew crew;
 
@@ -248,6 +261,10 @@ struct World {
     void start(); // A batch of everything that is dirty.
     void advance(bool all);
     void publish(std::span<const std::shared_ptr<const Tile>> tiles);
+    void bring(std::span<const std::shared_ptr<const Tile>> tiles); // From a file, or without polygons when they leave.
+    void stream(std::size_t most);
+    // Reads one tile from its head on. None if it is damaged.
+    std::shared_ptr<const Tile> read(std::span<const std::byte> bytes, std::size_t at, std::vector<Refused>* refused);
     void place(std::shared_ptr<const Tile> tile);
     void clear(std::uint32_t slot);
     void ring(std::uint32_t slot);
@@ -296,6 +313,10 @@ struct World {
     // Goes on until about `most` polygons are done. True when the way is there. It can only go on if nothing has changed.
     bool search(Search& one, unsigned most) const;
     void begin(Search& one) const;
+    // ---- overview.cpp: ground that is not loaded ----
+    [[nodiscard]] bool missing(const Key& tile) const;
+    [[nodiscard]] bool missing(glm::vec3 point, float side) const;
+    bool beyond(Search& one) const; // Whether the way goes on there. Then it ends at the last place before it.
     [[nodiscard]] Path path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reach) const;
     void serve(); // Answers requests until the work of one step is done.
     [[nodiscard]] bool fresh(const Path& path, const Who& who) const;

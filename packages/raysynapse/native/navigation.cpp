@@ -55,7 +55,7 @@ Shape shape(unsigned kind, Address numbers, unsigned count) {
 }
 void prices(Address from, unsigned count) { std::ranges::copy(view<float>(from, std::min(count, unsigned(kinds))), given<Who>().price.begin()); }
 Address shown(const Path& path) {
-    row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size());
+    row.start().add(path.is, path.length, path.seconds, path.searched, path.version, path.corners.size(), path.polygons.size(), path.rest).add(path.missing);
     for (const auto& corner : path.corners)
         row.add(corner.at).add(corner.link.number);
     for (const auto polygon : path.polygons)
@@ -110,9 +110,17 @@ class Ways {
 
     void update() { map.update(); }
     void finish() { map.finish(); }
-    val bake() const { return array(map.bake()); }
-    val load(Address at, unsigned size) {
-        const auto report = map.load(bytes(at, size));
+    val bake(float x0, float z0, float x1, float z1) const { return array(map.bake({{x0, z0}, {x1, z1}})); }
+    val load(Address at, unsigned size) { return told(map.load(bytes(at, size))); }
+    val stream(Address at, unsigned size) {
+        const auto all = bytes(at, size);
+        return told(map.stream({all.begin(), all.end()}));
+    }
+    void unload(float x0, float z0, float x1, float z1) { map.unload({{x0, z0}, {x1, z1}}); }
+    bool loaded(float x, float y, float z, float side) const { return map.loaded({x, y, z}, side); }
+    val bakeOverview(float side) const { return array(map.bakeOverview(side, given<Who>())); }
+    val loadOverview(Address at, unsigned size) { return told(map.loadOverview(bytes(at, size))); }
+    static val told(const Report& report) {
         auto out = val::object(), refused = val::array();
         for (const auto& [x, z, why] : report.refused) {
             auto one = val::object();
@@ -218,7 +226,7 @@ EMSCRIPTEN_BINDINGS(raysynapse_navigation) {
 #define METHOD(name) .function(#name, &Ways::name)
     class_<Ways>("Ways").constructor<>()
         METHOD(add) METHOD(block) METHOD(mark) METHOD(door) METHOD(link) METHOD(remove) METHOD(open) METHOD(isOpen)
-        METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(save) METHOD(restore)
+        METHOD(update) METHOD(finish) METHOD(bake) METHOD(load) METHOD(stream) METHOD(unload) METHOD(loaded) METHOD(bakeOverview) METHOD(loadOverview) METHOD(save) METHOD(restore)
         METHOD(nearest) METHOD(path) METHOD(find) METHOD(take) METHOD(fresh) METHOD(reaches) METHOD(line) METHOD(wall) METHOD(slide) METHOD(random)
         METHOD(id) METHOD(stats) METHOD(problems) METHOD(problem);
 #undef METHOD

@@ -197,7 +197,7 @@ struct Walkers {
         w.after.assign(w.path.corners.size(), 0);
         for (std::size_t i = w.path.corners.size(); i-- > 1;)
             w.after[i - 1] = w.after[i] + length(w.path.corners[i].at - w.path.corners[i - 1].at);
-        w.why = w.path.is == Is::ends ? Why::unreachable : w.path.is == Is::none ? Why::noGround : Why::nothing;
+        w.why = w.path.is == Is::ends ? Why::unreachable : w.path.is == Is::notLoaded ? Why::notLoaded : w.path.is == Is::none ? Why::noGround : Why::nothing;
         if (w.path.is == Is::none || w.path.corners.size() < 2)
             rest(w, w.path.is == Is::complete ? Doing::arrived : Doing::stopped);
         w.last = left(w);
@@ -256,6 +256,8 @@ struct Walkers {
             w.polygon = nobody; // It walks out of what stands there now, and does not jump.
         w.walled = glm::vec2(1e9f);
     }
+    // Its ground is not loaded. It stays where it is, until the ground is back.
+    bool parked(const Walker& w) const { return w.polygon == nobody && w.doing != Doing::crossing && world().missing(w.at, 0); }
     void grids() {
         cell = 0;
         for (const auto& w : all)
@@ -377,7 +379,9 @@ struct Walkers {
             } else if (w.free)
                 w.desired = away / size * std::min(w.set.speed * .3f, size * 2);
         }
-        if (w.polygon == nobody && w.doing != Doing::crossing) { // Out of what was put on it.
+        if (parked(w))
+            w.desired = glm::vec2(0);
+        else if (w.polygon == nobody && w.doing != Doing::crossing) { // Out of what was put on it.
             const auto found = m.nearest(w.at, {.side = 4, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);
             if (found.polygon != nobody)
                 w.desired = unit(flat(found.at) - here) * std::min(w.set.speed, length(flat(found.at) - here) / dt);
@@ -541,6 +545,8 @@ struct Walkers {
             if (inside(to) && !inside(flat(w.at)))
                 return;
         }
+        if (parked(w))
+            return;
         if (w.polygon == nobody) { // Nothing holds it. It walks out over what was put on it.
             w.at.x = to.x, w.at.z = to.y;
             const auto found = m.nearest(w.at, {.side = .03f, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);
@@ -858,7 +864,14 @@ struct Walkers {
                         w.post = place; // As soon as the other one has left.
                     return;
                 }
-        if (w.held > 2 && away < w.how.stop + w.set.radius && (!w.nears || w.why != Why::nothing)) // No further because of a wall.
+        const auto atWall = [&] { // One is right beside it, and nobody is close.
+            if (w.walls.empty() || std::ranges::any_of(std::span(w.near).first(w.nears), [&](const Near& one) { return length(flat(all[one.index].at) - flat(w.at)) < (w.set.radius + all[one.index].set.radius) * 1.5f; }))
+                return false;
+            const auto [a, b] = w.walls.front(); // The nearest.
+            const auto edge = b - a, from = flat(w.at) - a;
+            return length(from - edge * std::clamp(dot(from, edge) / std::max(dot(edge, edge), 1e-9f), 0.f, 1.f)) < w.set.radius;
+        };
+        if (w.held > 2 && away < w.how.stop + w.set.radius && (!w.nears || w.why != Why::nothing || atWall())) // No further because of a wall.
             return there();
         if (w.held > 8 && w.why != Why::nothing && away < w.how.stop + w.set.radius * 10) // Or of others, who may have got no further either.
             for (std::uint32_t k = 0; k < w.nears; ++k)

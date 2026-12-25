@@ -60,10 +60,12 @@ static_assert(unsigned(engine::navigation::Doing::arrived) == 4);
 static_assert(unsigned(engine::navigation::Doing::stopped) == 5);
 static_assert(unsigned(engine::navigation::Is::complete) == 0);
 static_assert(unsigned(engine::navigation::Is::ends) == 1);
-static_assert(unsigned(engine::navigation::Is::none) == 2);
+static_assert(unsigned(engine::navigation::Is::notLoaded) == 2);
+static_assert(unsigned(engine::navigation::Is::none) == 3);
 static_assert(unsigned(engine::navigation::Why::nothing) == 0);
 static_assert(unsigned(engine::navigation::Why::unreachable) == 1);
 static_assert(unsigned(engine::navigation::Why::noGround) == 2);
+static_assert(unsigned(engine::navigation::Why::notLoaded) == 3);
 
 static_assert(complete<engine::navigation::Body>({PACKAGE_FIELD(engine::navigation::Body, radius), PACKAGE_FIELD(engine::navigation::Body, height), PACKAGE_FIELD(engine::navigation::Body, step), PACKAGE_FIELD(engine::navigation::Body, slope)}),
               "packages/raysynapse/generate.mjs missed a field of engine::navigation::Body");

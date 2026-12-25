@@ -126,7 +126,7 @@ void corridor() {
         const float side = i % 2 ? 1.f : -1.f, far = float(i / 8) * .9f, z = float(i / 2 % 4) * .9f - 1.35f;
         s.actors.push_back({{side * (8 + far), 0, z}, {-side * (8 + float(4 - i / 8) * .9f), 0, z}});
     }
-    walk(s, "corridor", 60, .25f, 6, 2, 0x632708a483b72a5a);
+    walk(s, "corridor", 60, .25f, 6, 2, 0xfcd797995ff6bc87);
 }
 void crossing() {
     Scene s;
@@ -435,6 +435,22 @@ void queues() { // Two ways over a river: stones for one at a time, and a bridge
         CHECK(busy > quiet + 1 && quiet < 5);
     }
 }
+void beside() { // A goal at a wall, nearer than a body goes, and somebody who stands around: that is there as well.
+    test::Level level;
+    test::box(level, {}, {-8, -1, -8}, {8, 0, 8}), test::box(level, {}, {-8, 0, 1}, {8, 3, 1.4f});
+    Map map({.threads = 0});
+    map.add({.points = level.points, .indices = level.indices}), map.finish();
+    for (const float size : {.1f, .2f, .3f})
+        for (const float from : {-4.f, -1.f, 0.f, 3.f}) {
+            Crowd crowd(map);
+            const auto one = crowd.add({.at = {from, 0, .6f}, .radius = size});
+            (void)crowd.add({.at = {.7f, 0, -.4f}, .radius = size});
+            crowd.go(one, {0, 0, .7f}, {.stop = 0});
+            for (int step = 0; step < 60 * 12 && crowd.state(one).doing == Doing::going; ++step)
+                map.update(), crowd.update(tick);
+            CHECK(crowd.state(one).doing == Doing::arrived && flat(crowd.state(one).at - glm::vec3(0, 0, .7f)) < .3f);
+        }
+}
 void others() { // Bodies that the game moves, and those who follow.
     Scene s;
     s.floor(-10, -10, 10, 10);
@@ -512,11 +528,63 @@ void saves() {
     }
     CHECK(copy.save() == before);
 }
+void loading() { // A world of three parts, one behind the other.
+    Scene s;
+    s.floor(0, 0, 96, 32), s.wall(40, 0, 41, 24);
+    const auto part = [](int i) { return Area{{float(i) * 32 - 1, -100}, {float(i) * 32 + 31, 100}}; };
+    Map whole{Settings{.threads = 0}};
+    s.load(whole);
+    std::array<std::vector<std::byte>, 3> baked;
+    for (int i = 0; i < 3; ++i)
+        baked[std::size_t(i)] = whole.bake(part(i));
+    const auto overview = whole.bakeOverview(32);
+    const glm::vec3 west(3, 0, 5), east(90, 0, 5);
+    const auto walk = [&](bool gaps) {
+        Map map{Settings{.threads = 0}};
+        CHECK(map.loadOverview(overview));
+        CHECK(map.load(baked[0]));
+        if (!gaps) {
+            CHECK(map.load(baked[1]));
+            CHECK(map.load(baked[2]));
+        }
+        Crowd crowd{map};
+        const auto one = crowd.add({.at = west}), stands = crowd.add({.at = {20, 0, 28}});
+        const auto run = [&](float seconds) {
+            for (int i = 0; float(i) * tick < seconds; ++i)
+                map.update(), crowd.update(tick);
+        };
+        crowd.go(one, east);
+        if (gaps) {
+            run(12); // It waits at the end of what is there, and does not give up.
+            const auto waits = crowd.state(one);
+            CHECK(waits.doing == Doing::stopped && waits.why == Why::notLoaded && waits.at.x > 28 && waits.at.x < 33);
+            CHECK(map.stream(baked[1]));
+            run(4);
+            CHECK(crowd.state(one).doing == Doing::going && crowd.state(one).at.x > 34);
+            const auto still = crowd.state(stands).at;
+            map.unload({}); // Under its feet.
+            run(1);
+            const auto held = crowd.state(one);
+            run(5);
+            CHECK(crowd.state(one).at == held.at && crowd.state(one).why == Why::notLoaded && crowd.state(one).velocity == glm::vec3(0) && crowd.state(stands).at == still && crowd.state(stands).doing == Doing::standing);
+            CHECK(crowd.restore(crowd.save()));
+            run(1);
+            CHECK(crowd.state(one).at == held.at);
+            for (const int i : {2, 0, 1})
+                CHECK(map.stream(baked[std::size_t(i)]));
+            run(1);
+            CHECK(length(crowd.state(stands).at - still) < .02f);
+        }
+        run(40);
+        CHECK(crowd.state(one).doing == Doing::arrived && length(crowd.state(one).at - east) < .3f && map.problems().empty());
+    };
+    walk(false), walk(true);
+}
 struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"others", others}, {"saves", saves}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.
