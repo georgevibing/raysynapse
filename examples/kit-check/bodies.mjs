@@ -13,6 +13,7 @@
 //  - along the edge between a body and its shadow no more blocks differ than with detail levels;
 //  - with room for 1 MiB of clusters nothing is left out: the body covers at least 90% of the pixels that it covers whole;
 //  - what clusters cannot draw looks as ever, and the state says why;
+//  - a browser compiles nothing for bodies alone, and gives them no graphics memory beside a still model;
 //  - with the joints of the frame before, the first limit fails.
 // The first limit is not met: up to 40 single pixels along edges and cut-out holes differ by more. The clusters round their
 // corners to a micrometre, and triangles that the processor posed differ from those of the graphics card in 4 pixels. The
@@ -55,12 +56,12 @@ async function capture(player, out, rig) {
   mkdirSync(out);
   if (rig) copyFileSync(rig, join(player, 'other.rig'));
   await visit(player, rig ? ['rig=other.rig'] : [], [960, 540], [], async (page) => {
-    const { shots } = JSON.parse(await page.evaluate(() => window.shotLog()));
+    const { shots } = JSON.parse(await page.evaluate(() => window.shotLog())), made = {};
     for (const [i, name] of shots.entries()) {
-      await page.evaluate((shot) => window.draw(shot), i);
+      made[name] = await page.evaluate((shot) => window.draw(shot), i);
       writeFileSync(join(out, `${name}.png`), await page.locator('#view').screenshot());
     }
-    writeFileSync(join(out, 'bodies.json'), await page.evaluate(() => window.shotLog()));
+    writeFileSync(join(out, 'bodies.json'), JSON.stringify({ ...JSON.parse(await page.evaluate(() => window.shotLog())), made }));
   });
 }
 
@@ -127,7 +128,7 @@ export function beside(dir, file, names) {
 }
 
 export function check(dir) {
-  const { states, browser } = JSON.parse(readFileSync(join(dir, 'bodies.json'), 'utf8')), images = new Map(), failures = [], unmet = [];
+  const { states, browser, made } = JSON.parse(readFileSync(join(dir, 'bodies.json'), 'utf8')), images = new Map(), failures = [], unmet = [];
   if (!states.rest) throw Error(`${dir} shows another model, from --rig. It has no limits. Look at it with --beside`);
   const image = (name) => images.get(name) ?? images.set(name, read(dir, name)).get(name);
   const pixels = (a, b) => {
@@ -156,11 +157,14 @@ export function check(dir) {
     return { share: (100 * over) / (wide * high), most };
   };
   const line = ({ share, most }) => `${share.toFixed(2)}% up to ${most.toFixed(1)}`;
-  const simpler = new Set(['few', ...(browser ? ['default'] : []), 'begin-0', 'end-0', 'end-1', 'end-2']); // The frame before the first clusters gives them the last pose.
+  // The first frame that asks for clusters brings them in, and the next one gives them the last pose.
+  const few = 'simpler versions', simpler = { few, gone: few, 'few-shapes': few, 'begin-0': 'on their way', 'begin-1': few, 'end-0': few, 'end-1': few, 'end-2': few, ...(browser ? { default: few } : {}) };
   const whole = (name) => {
     const { technique, reason, draws, kept, keeps, missing, full } = states[name];
-    if (simpler.has(name)) {
-      if (technique !== 'levels' || !reason.includes('simpler versions') || keeps !== reason || draws || !kept) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    if (simpler[name]) {
+      // With several reasons `keeps` has the first one. Nothing is kept where nothing is in view.
+      const right = name === 'gone' ? !kept && !keeps : name === 'few-shapes' ? kept > 1 : kept && keeps === reason;
+      if (technique !== 'levels' || !reason.includes(simpler[name]) || !right || draws) failures.push(`${name}: ${JSON.stringify(states[name])}`);
       if (name[0] !== 'e' && pixels(name, `${name}-levels`).most) failures.push(`${name} is not the picture of the simpler versions`);
       return;
     }
@@ -174,7 +178,10 @@ export function check(dir) {
     if (wide.most > 3) failures.push(`${name} is not the picture of every triangle: a block differs by ${wide.most.toFixed(1)} codes`);
   }
   for (const name of Object.keys(states).filter((name) => states[`${name}-levels`])) {
-    if (name === 'small') { if (states.small.technique !== 'clusters' || states.small.missing) failures.push(`small: ${JSON.stringify(states.small)}`); } else whole(name);
+    if (name === 'default-beside' && browser) { // The still model comes from clusters, and the body does not.
+      const { technique, draws, kept, keeps } = states[name];
+      if (technique !== 'clusters' || !draws || !kept || !keeps.includes(few)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
+    } else if (name === 'small') { if (states.small.technique !== 'clusters' || states.small.missing) failures.push(`small: ${JSON.stringify(states.small)}`); } else whole(name);
     const ours = blocks(name, `${name}-full`), theirs = blocks(`${name}-levels`, `${name}-full`);
     console.log(`${name.padEnd(16)} clusters ${line(ours)}, detail levels ${line(theirs)}. ${states[name].triangles} triangles`);
     if (name !== 'small' && !name.startsWith('edge') && (ours.share > 1 || ours.most > 16)) failures.push(`${name} strays from every triangle: ${line(ours)}`);
@@ -194,6 +201,11 @@ export function check(dir) {
     if (!kept || !keeps.includes(why)) failures.push(`${name}: ${JSON.stringify(states[name])}`);
     // Clusters still draw the trunk beside the one with shape keys.
     if (name === 'shapes' ? wide.most > 3 : apart.most) failures.push(`${name} is not the picture without clusters: ${apart.over} pixels up to ${apart.most} codes`);
+  }
+  if (browser) { // What it does not draw costs nothing.
+    console.log(`programs         ${made.near} with clusters, ${made.default} by default, ${made['default-levels']} without. ${states.near.used} bytes of a body, ${states.beside.used} and ${states['default-beside'].used} beside a still model`);
+    if (made.default !== made['default-levels'] || !(made.near > made['near-levels'])) failures.push('Bodies alone compile the programs of clusters');
+    if (states.default.used || states.beside.used - states['default-beside'].used < states.near.used) failures.push('Clusters of bodies that never draw take graphics memory');
   }
   const late = pixels('late', 'moving-full');
   console.log(`late             ${late.over} pixels over 3 codes, up to ${late.most}`);

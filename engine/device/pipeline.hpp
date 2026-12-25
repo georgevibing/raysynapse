@@ -1059,6 +1059,7 @@ class Pipeline final {
         std::vector<clusters::Choice> choices;
         clusters::Lists picked;
         clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
+        clusters::Store* feed = nullptr;  // Pages wait there for a frame, whether or not this one draws clusters.
         render::SkinNeed pose; // Quality::skinning: the vertices that this frame reads.
         struct Body { // A draw with DrawStyle::joints.
             unsigned draw;
@@ -1276,6 +1277,7 @@ class Pipeline final {
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
     static constexpr const char* FEW = "So few triangles of animated models draw faster from simpler versions";
     static constexpr const char* BROWSER = "In a browser animated models draw from simpler versions";
+    static constexpr const char* COMING = "The clusters of animated models are on their way to the graphics card";
     const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
     unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
@@ -1288,7 +1290,7 @@ class Pipeline final {
         bool tested = false; // The last frame had objects to test.
     };
     std::vector<CullingView> cullingViews; // The window and then each target.
-    const char* cullingWaits(); // Why its programs cannot draw yet, or null.
+    const char* cullingWaits(); // Why its programs cannot draw yet, or what memory it waits for, or null.
     void prepareHidden(Packet&, const Effects&);
     void preparePose(Packet&, const Effects&);
     std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
@@ -1300,12 +1302,16 @@ class Pipeline final {
         const char* why = nullptr;
     };
     std::vector<Kept> geometryKept; // The same for the draws that kept their triangles.
+    std::vector<const char*> geometryBodies; // Why such a view drew from detail levels although clusters can draw, or null.
+    std::vector<unsigned> posedDraws;        // Those of bodies with clusters in the view that a frame prepares.
     std::vector<clusters::Worth> geometryWorth; // Whether bodies come from clusters, for the window and then each target.
     // The counters of the last finished frame of a view.
     const clusters::Counts& geometryCounts(unsigned slot) const;
     // The same of all frames that finished before the last one began. A browser can tell of several at once.
     std::span<const clusters::Counts> geometryFinished(unsigned slot) const;
-    const char* geometryWaits(); // Why its programs cannot draw yet, or null. The first call starts them.
+    // Why its programs cannot draw yet in a view of this size, or null. The first call starts them. `detail` is about
+    // how many triangles the clusters in the view have.
+    const char* geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail);
     const clusters::Room& geometryRoom() const;
     std::uint64_t geometryBytes() const; // Of its working buffers.
     void prepareShadows(Packet&, const Lighting&, const Effects&, const render::Perspective&, unsigned target);

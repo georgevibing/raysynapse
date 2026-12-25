@@ -436,7 +436,9 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
     if (!cullingRuns)
         return;
     cullingReason.clear();
-    if (effects.finish.debug == Finish::layers)
+    if (const auto* const wait = cullingWaits())
+        cullingReason = wait; // For memory, because its programs are there.
+    else if (effects.finish.debug == Finish::layers)
         cullingReason = "Finish::layers counts every surface";
     else if (scene.draws.size() > hidden::MOST)
         cullingReason = "The scene has more than " + std::to_string(hidden::MOST) + " draws";
@@ -507,31 +509,53 @@ CullingState Pipeline::occlusionCulling(unsigned target) const {
 }
 
 void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool reflecting) {
-    packet.store = nullptr;
+    using clusters::Worth;
+    packet.store = packet.feed = nullptr;
     packet.picked.begin(0, 0);
     if (!clusterStore)
         return;
     const auto& scene = renderer.source();
-    clusterStore->follow(scene.clusters);
+    const auto& meshes = scene.clusters.meshes;
+    clusterStore->follow(scene.clusters, Worth::chooses);
     if (scene.clusters.empty()) {
         geometryWait = UNDRAWN; // For models that come later. Until then virtualGeometry() says there are none.
         return;
     }
     const auto slot = packet.target == UINT32_MAX ? 0 : 1 + packet.target;
     if (geometryDraws.size() <= slot)
-        geometryDraws.resize(slot + 1), geometryKept.resize(slot + 1), geometryWorth.resize(slot + 1);
-    bool must = false;
-    std::uint64_t triangles = 0;
-    for (const auto id : packet.opaque)
-        if (const auto& choice = packet.choices[id]; clusterStore->has(choice.mesh)) {
-            const auto& data = clusterStore->data(choice.mesh);
-            must |= !data.body || !data.away.empty();
-            triangles += data.body ? (packet.ranges.empty() ? scene.draws : packet.ranges)[id].indexCount / 3 : 0;
+        geometryDraws.resize(slot + 1), geometryKept.resize(slot + 1), geometryBodies.resize(slot + 1), geometryWorth.resize(slot + 1);
+    // What the view has of them.
+    bool must = false, seen = false, ready = true;
+    std::uint64_t triangles = 0, detail = 0;
+    posedDraws.clear();
+    for (const auto id : packet.opaque) {
+        const auto mesh = packet.choices[id].mesh;
+        seen |= mesh < meshes.size() && meshes[mesh] && meshes[mesh]->body;
+        if (!clusterStore->has(mesh))
+            continue;
+        detail += clusterStore->triangles(mesh);
+        must |= !clusterStore->data(mesh).body || clusterStore->streams();
+        if (clusterStore->data(mesh).body) {
+            triangles += (packet.ranges.empty() ? scene.draws : packet.ranges)[id].indexCount / 3;
+            ready &= clusterStore->settled(mesh);
+            posedDraws.push_back(id);
         }
+    }
     auto& worth = geometryWorth[slot];
     const bool alone = clusterStore->bodiesAlone(), wants = worth.wants(must, triangles, packet.view.reset);
-    const bool idle = alone && !wants; // The programs and their buffers can wait for a view that gains from them.
-    geometryWait = idle ? nullptr : geometryWaits();
+    // The first clusters wait for the pieces of every body in view, so that they do not arrive in one frame.
+    const bool coming = wants && !must && !worth.posed && !ready, draws = wants && !coming;
+    const bool idle = alone && !draws; // The programs and their buffers can wait for a view that gains from them.
+    if (draws) {
+        std::ranges::sort(posedDraws); // Whoever finds no room then does not change with the camera.
+        std::size_t joints = 0;
+        const glm::mat4* last = nullptr;
+        for (const auto id : posedDraws)
+            if (const auto* const body = packet.body(id); body && body->joints.data() != std::exchange(last, body->joints.data()))
+                joints += body->joints.size();
+        clusterStore->hold(joints);
+    }
+    geometryWait = alone && !wants ? nullptr : geometryWaits(slot, {packet.temporal.width, packet.temporal.height}, detail);
     if (!geometryWait && effects.finish.debug == Finish::layers)
         geometryWait = "Finish::layers counts the detail levels";
     const bool levels = geometryWait;
@@ -539,47 +563,59 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
         const auto absent = std::exchange(geometryAbsent, levels ? UINT32_MAX : clusterStore->missing());
         geometryStale |= absent > geometryAbsent;
     }
-    const bool first = !std::exchange(worth.posed, wants && !levels) && !packet.view.reset;
+    // A body that streams would show coarse pieces first at a later change, so it changes at once.
+    const bool first = !std::exchange(worth.posed, draws && !levels) && !packet.view.reset && !clusterStore->streams();
+    const char* const few = Worth::chooses ? FEW : BROWSER;
+    const char* const whole = !wants ? few : coming ? COMING : first ? FEW : nullptr; // Why no body in view draws from clusters.
+    geometryBodies[slot] = alone || (seen && !must) ? whole : nullptr;
     if (levels)
         return;
+    if (wants && clusterStore->owes())
+        packet.feed = clusterStore;
     if (!idle) {
         packet.store = clusterStore;
-        packet.picked.begin(scene.draws.size(), scene.materials.size(), clusterStore->entries());
+        packet.picked.begin(scene.draws.size(), scene.materials.size(), clusterStore->joints());
     }
     Kept kept;
+    const auto keep = [&](const char* why, unsigned count = 1) {
+        if (why && count && !kept.draws)
+            kept.why = why;
+        kept.draws += why ? count : 0;
+    };
     for (const auto* list : {&packet.opaque, &packet.transparent})
         for (const auto id : *list) {
             const auto& choice = packet.choices[id];
-            const char* why = choice.refused;
-            if (choice.mesh != clusters::NONE && !clusterStore->has(choice.mesh)) {
-                why = "Its clusters found no room";
-            } else if (choice.mesh != clusters::NONE && clusterStore->data(choice.mesh).body) {
-                if (!wants) {
-                    why = clusters::Worth::chooses ? FEW : BROWSER;
-                } else if (auto* const body = choice.joints ? packet.body(id) : nullptr) {
-                    why = packet.picked.pose(*clusterStore, id, choice, body->joints, body->fresh || packet.view.reset);
-                    if (!why && first && clusterStore->data(choice.mesh).away.empty())
-                        packet.picked.leave(id), why = FEW;
-                } else {
-                    why = "DrawStyle::joints is empty";
-                }
-            }
-            if (why && !kept.draws++)
-                kept.why = why;
+            if (choice.mesh == clusters::NONE)
+                keep(choice.refused);
+            else if (!clusterStore->has(choice.mesh))
+                keep(!Worth::chooses && meshes[choice.mesh]->body ? BROWSER : "Its clusters found no room");
+            else if (!draws && clusterStore->data(choice.mesh).body)
+                keep(whole);
         }
-    geometryKept[slot] = kept;
+    if (draws)
+        for (const auto id : posedDraws) {
+            const auto& choice = packet.choices[id];
+            const auto* const body = choice.joints ? packet.body(id) : nullptr;
+            const char* why = body ? packet.picked.pose(*clusterStore, id, choice, body->joints, body->fresh || packet.view.reset) : "DrawStyle::joints is empty";
+            const bool settled = clusterStore->settled(choice.mesh);
+            if (!why && (first || !settled)) // The next frame then knows how it moved.
+                packet.picked.leave(id), why = settled ? FEW : COMING;
+            keep(why);
+        }
     geometryDraws[slot] = 0;
-    if (idle)
-        return;
-    const float limit = effects.screenReflections.maxRoughness;
-    const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
-    // Whether it cuts holes or can reflect decides which program draws it.
-    packet.picked.add(*clusterStore, clusterRoom, scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
-        const auto& instance = packet.instances[id];
-        return unsigned(holes(id)) +
-               2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
-    });
-    geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
+    if (!idle) {
+        const float limit = effects.screenReflections.maxRoughness;
+        const detail::Holes holes(packet.instances, std::ranges::any_of(effects.cutaways, &Cutaway::opens));
+        // Whether it cuts holes or can reflect decides which program draws it.
+        packet.picked.add(*clusterStore, clusterRoom, scene, packet.instances, packet.choices, packet.opaque, [&](unsigned id) {
+            const auto& instance = packet.instances[id];
+            return unsigned(holes(id)) +
+                   2u * unsigned(reflecting && detail::canReflect(scene, instance, id, limit, !mapState.empty()));
+        });
+        geometryDraws[slot] = unsigned(packet.picked.parts[clusters::PICTURE].seeds.size());
+        keep("The view has more draws with clusters than its lists hold", packet.picked.crowded);
+    }
+    geometryKept[slot] = kept;
 }
 
 GeometryState Pipeline::virtualGeometry(unsigned target) const {
@@ -603,8 +639,8 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
     if (slot < geometryKept.size() && geometryKept[slot].draws)
         out.kept = geometryKept[slot].draws, out.keeps = geometryKept[slot].why;
-    if (!out.draws && (out.keeps == FEW || out.keeps == BROWSER)) {
-        out.technique = GeometryTechnique::levels, out.reason = out.keeps;
+    if (slot < geometryBodies.size() && geometryBodies[slot]) { // The counters are those of an older frame.
+        out.technique = GeometryTechnique::levels, out.reason = geometryBodies[slot];
         return out;
     }
     const auto& all = geometryCounts(slot);

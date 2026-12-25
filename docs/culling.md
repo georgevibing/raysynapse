@@ -117,6 +117,7 @@ The browser check needs Playwright with Chromium. Set `CULL_PLAYWRIGHT` to its m
 - **`technique` is `view`.** Read `reason`. Change the setting it names, or leave it: the picture is complete either way.
 - **`reason` says that its shaders are not staged.** Add `engine_stage_photometric` or `engine_stage_occlusion_culling` to CMakeLists.txt and build again.
 - **`reason` says that the browser is still compiling.** Wait a moment. It starts by itself.
+- **`reason` says that the graphics card has too little free memory.** Every object in view draws. It tries again after 300 frames or a scene edit.
 - **An object vanishes behind a wall that it reaches past, or near the edge of the screen.** Its box is smaller than what it draws. Enlarge the `Draw` bounds, or raise `Material::displacement` for a shader that moves vertices.
 - **`Only Device::render with Config::gpuCulling accepts gpuDriven frames`.** Set `gpuCulling`, or prepare a direct packet.
 - **Missing `cull.dxil` or `cull.wgsl` at startup.** Call `engine_stage_culling` for the target.

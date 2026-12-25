@@ -55,6 +55,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 - Animated models cost less to pose. A frame poses the vertices that its view and its shadows draw, and a body that nothing draws costs only its joints. [Import a model again](docs/lod.md#cost) to get all of it. The picture stays the same.
 - `virtualGeometry().waiting` no longer says 0 while pieces are still on their way: not before the first answer of a view, not in a frame of a browser without an answer, and not when a second view has all it needs.
+- On Direct3D 12 a graphics card without free memory for [virtual geometry](docs/virtual-geometry.md#when-it-fails) or [occlusion culling](docs/culling.md#when-it-fails) draws the picture without them. `reason` says so, and they come back once there is room. A pipeline used to stop for good.
 - [Hills](examples/hills/README.md) is no longer dark at Low.
 - The npm package downloads about 0.7 MB on a first visit instead of 0.6, for all that is new in the renderer.
 - The shadow of a chin, an arm or a belt on a character's own body has a soft edge. It used to end in teeth that crawled as the body turned. Everything with a skeleton gets it, whatever its material.

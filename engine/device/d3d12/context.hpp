@@ -125,6 +125,11 @@ class Context {
     [[nodiscard]] Resource buffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
                                   std::wstring_view label,
                                   D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) const;
+    // The same, or nothing without memory for it. Anything else that goes wrong throws. For what a frame can do without.
+    [[nodiscard]] Resource tryCreate(const D3D12_RESOURCE_DESC& desc, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
+                                     std::wstring_view label, const D3D12_CLEAR_VALUE* clear = nullptr) const;
+    [[nodiscard]] Resource tryBuffer(UINT64 bytes, D3D12_RESOURCE_STATES state, D3D12_HEAP_TYPE heap,
+                                     std::wstring_view label, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE) const;
     [[nodiscard]] ComPtr<ID3D12CommandAllocator> allocator() const;
     [[nodiscard]] ComPtr<List> commandList(ID3D12CommandAllocator& owner) const;
 

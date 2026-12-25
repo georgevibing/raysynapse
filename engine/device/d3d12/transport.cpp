@@ -884,6 +884,9 @@ struct Pipeline::Impl {
     d3d12::DepthPyramid farthest;
     d3d12::HiddenPass hiding;
     std::string cullingReason;
+    // Neither asks for memory again in the frames after it found none, unless the scene changes.
+    static constexpr unsigned PAUSE = 300;
+    unsigned pickPause = 0, hidePause = 0;
     std::vector<unsigned> own, stand;
     ScatterMode lastScatter = ScatterMode::none;
     uint64_t lastPointBytes = 0;
@@ -1564,6 +1567,7 @@ struct Pipeline::Impl {
     SceneStorage edit(const render::SceneEdit& change) {
         using namespace d3d12;
         requireUsable();
+        pickPause = hidePause = 0;
         if (rays || sets || bent)
             throw std::logic_error("Scene edits need Tracing::raster, Quality::computeBend = false and "
                                    "Quality::materialMaps = false");
@@ -2323,6 +2327,31 @@ struct Pipeline::Impl {
                 return detail::fieldResolve(frame, packet.field, field->program, lights.ambient);
             return detail::customResolve(frame, effects.resolve, lights.ambient);
         };
+        // What may find no memory comes before the list, which could not close after it.
+        const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
+        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
+        const bool picking = packet.store && packet.picked.active();
+        auto* const feed = picking ? packet.store : packet.feed;
+        bool culling = packet.hidden.active();
+        pyramid::Seen seen;
+        if (feed || hiding.ready())
+            context.wait(slot.serial);
+        if (hiding.ready())
+            hiding.collect(outputSlot, flightIndex);
+        if (feed) {
+            pickPause = PAUSE; // Unless this returns.
+            picks.prepare(context, outputSlot, flightIndex, *feed, packet.picked, pixels);
+            pickPause = 0;
+        }
+        if (culling && !(farthest.reserve(context, outputSlot, pixels) && hiding.reserve(context, outputSlot, flightIndex, packet.hidden))) {
+            packet.hidden.begin(scene.draws.size()); // Every object draws.
+            culling = false;
+            hidePause = PAUSE;
+        }
+        if (picking || culling)
+            seen = farthest.begin(outputSlot, reverse, frame.vp, packet.view.reset);
+        if (culling)
+            hiding.begin(outputSlot, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot));
         auto& list = separateResolve ? slot.begin(context, std::array{frame, post()}, packet.instances)
                                      : slot.begin(context, frame, packet.instances);
         PassTimer::Submission timed(timing, context); // After the wait for this slot, so that its times are there.
@@ -2398,7 +2427,7 @@ struct Pipeline::Impl {
             }
             gas.owner = &slot;
             gas.view = outputSlot;
-            gas.flight = UINT(offscreen ? offscreen->cursor : cursor);
+            gas.flight = flightIndex;
             {
                 const TimedPass pass(list, "Fire and smoke");
                 volumes.step(context, list, smoke, *packet.volumes, gas);
@@ -2438,27 +2467,19 @@ struct Pipeline::Impl {
         }
         const auto base = slot.upload->GetGPUVirtualAddress();
         const auto resolveBase = base + (separateResolve ? sizeof(frame) : 0);
-        const UINT flightIndex = UINT(offscreen ? offscreen->cursor : cursor);
         const auto instances = resolveBase + sizeof(frame);
-        const bool picking = packet.store && packet.picked.active(), culling = packet.hidden.active();
-        const glm::uvec2 pixels{packet.temporal.width, packet.temporal.height};
-        pyramid::Seen seen;
         if (picking || culling)
-            seen = farthest.begin(context, list, outputSlot, pixels, reverse, frame.vp, packet.view.reset);
-        if (hiding.ready())
-            hiding.collect(outputSlot, flightIndex);
-        if (culling)
-            hiding.begin(context, outputSlot, flightIndex, packet.hidden, frame.vp, pixels, reverse, seen, farthest.address(outputSlot));
+            farthest.open(list, outputSlot);
         geometry.counting = culling ? &packet.hidden : nullptr;
         geometry.counted = &hiding;
-        if (picking) {
+        if (feed) {
             auto& all = *clusterFrame;
             all.views[clusters::Lists::CAMERA] = {frame.vp, glm::vec2(pixels)};
             for (std::size_t i = 0; i < packet.changes.size(); ++i)
                 for (const bool movers : {false, true})
                     if (const auto view = clusters::Lists::page(i, movers); view < clusters::VIEWS)
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
-            picks.begin(context, list, outputSlot, flightIndex, *packet.store, packet.picked, all, pixels, samples, reverse, seen, farthest.address(outputSlot));
+            picks.begin(list, outputSlot, flightIndex, *feed, packet.picked, all, pixels, samples, reverse, seen, picking ? farthest.address(outputSlot) : 0);
         }
         if (packet.diffuseOffset) {
             const TimedPass pass(list, "Bounce light");
@@ -3311,6 +3332,8 @@ struct Pipeline::Impl {
             slot.serial = context.submit(list);
             timed.sent(slot.serial);
             pictures.submitted();
+            if (feed)
+                picks.committed(outputSlot, flightIndex, *feed);
             if (field)
                 field->submitted(fieldResult, plan, slot.serial);
             diffuse.submitted(technique, slot.serial, deformed);
@@ -3482,10 +3505,19 @@ std::uint64_t Pipeline::paintTerrain(unsigned slot, std::uint32_t column, std::u
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned slot) const { return {&geometryCounts(slot), 1}; }
-const char* Pipeline::geometryWaits() { return nullptr; }
+const char* Pipeline::geometryWaits(unsigned slot, glm::uvec2 pixels, std::uint64_t detail) {
+    auto& my = *impl_;
+    if (my.pickPause)
+        --my.pickPause;
+    if (!my.pickPause && !(my.farthest.reserve(my.context, slot, pixels) && my.picks.reserve(my.context, *my.clusterStore, pixels, detail)))
+        my.pickPause = Impl::PAUSE;
+    return my.pickPause ? "The graphics card has too little free memory for clusters" : nullptr;
+}
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
-const char* Pipeline::cullingWaits() { return nullptr; }
+const char* Pipeline::cullingWaits() {
+    return impl_->hidePause && --impl_->hidePause ? "The graphics card has too little free memory for occlusion culling" : nullptr;
+}
 std::span<const unsigned> Pipeline::cullingCounts(unsigned slot) const { return impl_->hiding.last(slot); }
 std::uint64_t Pipeline::cullingBytes() const { return impl_->hiding.bytes() + impl_->farthest.bytes(); }
 SceneStorage Pipeline::store(const render::SceneEdit& change) {

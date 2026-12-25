@@ -76,6 +76,12 @@ class ClusterPass {
         return all;
     }
 
+    // Bring pages in during a frame that draws nothing from clusters.
+    void feed(const wgpu::Queue& queue, gpu::clusters::Store& store) {
+        store.turn(gpu::clusters::PACE);
+        fed |= stock(queue, store);
+        upload(queue, store);
+    }
     // Upload what changed and the lists of this frame. `constants` has its views. Returns whether the buffers for
     // ScenePass::bindCollected are others than before.
     bool begin(const wgpu::Queue& queue, unsigned slot, gpu::clusters::Store& store, const gpu::clusters::Lists& lists,
@@ -98,7 +104,7 @@ class ClusterPass {
         askBytes = store.askBytes();
         if (askBytes)
             store.looks();
-        const bool moved = fit(queue, store, lists, pixels);
+        const bool moved = fit(queue, store, lists, pixels) | std::exchange(fed, false);
         if (!eye.walk[0] || eye.instances.Get() != instances.Get() || eye.pyramid.Get() != pyramid.Get()) {
             eye.instances = instances;
             eye.pyramid = pyramid;
@@ -141,9 +147,7 @@ class ClusterPass {
             send(waiting, turns[turn].seeds, lists.parts[turn].seeds.data(), turns[turn].seedBytes);
             send(waiting, turns[turn].counters, start[turn].data(), turns[turn].counterBytes);
         }
-        for (const auto& c : store.copies)
-            send(c.pool ? pool : tree, c.to, c.bytes.data(), c.bytes.size());
-        store.copies.clear();
+        upload(queue, store);
         const auto entryBytes = lists.entries.size() * sizeof(clusters::Entry);
         send(tree, 0, lists.entries.data(), entryBytes);
         send(tree, entryBytes, lists.bodies.rows.data(), lists.bodies.rows.size() * sizeof(glm::vec4));
@@ -234,14 +238,39 @@ class ClusterPass {
         std::array<wgpu::BindGroup, gpu::clusters::TURNS> walk, write;
         Counts last{};
     };
+    void own(wgpu::Buffer& at, std::uint64_t bytes, wgpu::BufferUsage more = wgpu::BufferUsage::None) {
+        const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst | more, .size = bytes};
+        gpu.replace(at, gpu.CreateBuffer(&desc));
+    }
+    void upload(const wgpu::Queue& queue, gpu::clusters::Store& store) const {
+        for (const auto& c : store.copies)
+            queue.WriteBuffer(c.pool ? pool : tree, c.to, c.bytes.data(), c.bytes.size());
+        store.copies.clear();
+    }
+    // Make the tree and the pool as long as the store. Returns whether one of them is new.
+    bool stock(const wgpu::Queue& queue, const gpu::clusters::Store& store) {
+        const bool longer = !tree || tree.GetSize() < store.treeBytes(), deeper = !pool || pool.GetSize() < store.poolBytes();
+        if (longer) // The store sends all of it again.
+            own(tree, store.treeBytes());
+        if (deeper) {
+            const auto old = pool;
+            own(pool, store.poolBytes(), wgpu::BufferUsage::CopySrc);
+            if (old) { // Before the writes of this frame, which the queue runs in order.
+                const auto encoder = gpu.CreateCommandEncoder();
+                encoder.CopyBufferToBuffer(old, 0, pool, 0, old.GetSize());
+                const auto commands = encoder.Finish();
+                queue.Submit(1, &commands);
+            }
+        }
+        return longer || deeper;
+    }
     // Make the buffers as long as this frame needs. The queue keeps an old one until its last frame has run.
     bool fit(const wgpu::Queue& queue, const gpu::clusters::Store& store, const gpu::clusters::Lists& lists, glm::uvec2 pixels) {
         namespace clusters = gpu::clusters;
         using wgpu::BufferUsage;
         bool moved = false;
         const auto own = [&](wgpu::Buffer& at, std::uint64_t bytes, BufferUsage more = BufferUsage::None) {
-            const wgpu::BufferDescriptor desc{.label = "Virtual geometry", .usage = BufferUsage::Storage | BufferUsage::CopyDst | more, .size = bytes};
-            gpu.replace(at, gpu.CreateBuffer(&desc));
+            this->own(at, bytes, more);
             moved = true;
         };
         if (!counters || counters.GetSize() < 4ull * clusters::Room::counters() + askBytes)
@@ -260,18 +289,7 @@ class ClusterPass {
             own(indices, 12ull * room.triangles, BufferUsage::Index);
         }
         wanted = 0;
-        if (!tree || tree.GetSize() < store.treeBytes()) // The store sends all of it again.
-            own(tree, store.treeBytes());
-        if (!pool || pool.GetSize() < store.poolBytes()) {
-            const auto old = pool;
-            own(pool, store.poolBytes(), BufferUsage::CopySrc);
-            if (old) { // Before the writes of this frame, which the queue runs in order.
-                const auto encoder = gpu.CreateCommandEncoder();
-                encoder.CopyBufferToBuffer(old, 0, pool, 0, old.GetSize());
-                const auto commands = encoder.Finish();
-                queue.Submit(1, &commands);
-            }
-        }
+        moved |= stock(queue, store) || fed;
         if (moved) {
             for (unsigned turn = 0; turn < clusters::TURNS; ++turn)
                 planGroup[turn] = programs.group(plans, {bind(0, frame[turn]), bind(5, counters), bind(8, args)});
@@ -323,6 +341,7 @@ class ClusterPass {
     gpu::clusters::Room room{0};
     gpu::clusters::Growth growth;
     unsigned wanted = 0; // Triangles that the last readings ask for.
+    bool fed = false;    // The tree or the pool is new since the last begin().
 };
 
 } // namespace engine::webgpu

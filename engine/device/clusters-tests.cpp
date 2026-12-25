@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <map>
 #include <random>
+#include <utility>
 
 namespace {
 using namespace engine::gpu::clusters;
@@ -547,6 +548,9 @@ void lists() {
     f.lists.begin(8, 2);
     expect(!f.lists.active(), "a new frame begins without any");
     expect(f.add({0, 1, 2, 3}, 2) == std::vector<unsigned>{0, 1, 2, 3} && picture.seeds.size() == 2 && !shadows.active(), "a short queue leaves the rest");
+    expect(f.lists.crowded == 2, "and says how many the view has to draw from their triangles");
+    f.lists.page(0, 10, 1000);
+    expect(f.add({4, 5}, 0) == std::vector<unsigned>{4, 5} && f.lists.crowded == 2, "a shadow page does not count");
 
     Current now;
     now.enter(f.lists, 0, 8, Current::Rounds::first);
@@ -587,6 +591,61 @@ std::shared_ptr<const Data> bodyMesh(unsigned words, unsigned joints) {
     return made;
 }
 
+// A body draws its detail levels until all its pages are there, so they need not come in one frame.
+void portions() {
+    render::clusters::Set set;
+    set.meshes = {mesh(1000), bodyMesh(1000, 7), bodyMesh(500, 7)};
+    Store store(4 * 5000, 16);
+    const auto pages = [&] { return std::ranges::count_if(store.copies, &Store::Copy::pool); };
+    store.follow(set);
+    expect(store.settled(0) && !store.settled(1) && !store.settled(2) && store.owes() && pages() == 1, "a body waits for its pages, and nothing else does");
+    store.turn(0);
+    expect(!store.settled(1) && pages() == 1, "nothing comes without a turn for it");
+    store.turn(1);
+    expect(store.settled(1) && !store.settled(2) && store.owes() && pages() == 2, "a turn brings what it may and the rest of a page");
+    store.follow(set);
+    store.turn(4000);
+    expect(store.settled(2) && !store.owes() && pages() == 3 && store.used() == 4 * 2500, "the next one brings the rest");
+    store.copies.clear();
+    // One that leaves while it waits.
+    set.meshes[1] = bodyMesh(2000, 7);
+    store.follow(set);
+    expect(!store.settled(1) && store.owes(), "another one in its place waits again");
+    set.meshes[1] = nullptr;
+    store.follow(set);
+    store.turn(1 << 20);
+    expect(!store.owes() && !pages() && store.used() == 4 * 1500, "nothing waits for a body that left");
+    // With too little room for all of them a view asks for what it needs, so nothing waits here.
+    set.meshes = {bodyMesh(3000, 7), bodyMesh(2500, 7)};
+    store.follow(set);
+    expect(store.streams() && store.has(0) && store.settled(0) && !store.owes() && !store.has(1), "a pool that is too small does not wait");
+}
+
+// Where no view draws a body from clusters, as in a browser, it costs nothing.
+void left() {
+    render::clusters::Set set;
+    set.meshes = {bodyMesh(1000, 7), bodyMesh(1000, 7)};
+    Store store(4 * 5000, 16);
+    store.follow(set, false);
+    store.turn(PACE);
+    expect(!store.has(0) && store.bodiesAlone() && !store.poolBytes() && !store.owes() && store.copies.empty() && !store.missing(), "bodies alone take nothing");
+    const bool usual = std::exchange(Worth::chooses, false);
+    expect(!draws(set), "and start nothing");
+    set.meshes.push_back(mesh(1000));
+    expect(draws(set), "a mesh that stands still does");
+    store.follow(set, false);
+    store.turn(PACE);
+    expect(store.has(2) && !store.has(0) && !store.bodiesAlone() && store.used() == 4 * 1000 && !store.missing(), "beside it they still take no page");
+    Worth::chooses = true;
+    set.meshes.pop_back();
+    expect(draws(set), "where a view chooses, bodies alone do as well");
+    Worth::chooses = usual;
+    store.follow(set, true);
+    expect(store.has(0) && store.has(1) && !store.has(2) && store.owes(), "and come in later");
+    store.follow(set, false);
+    expect(!store.has(0) && !store.used() && !store.owes(), "or leave again");
+}
+
 // The joints of a mesh lie behind the page list, and leave with it.
 void names() {
     render::clusters::Set set;
@@ -608,6 +667,19 @@ void names() {
     const auto at = joints(1);
     expect(at >= 4 * store.nameBase() && at + 6 <= tree.size() && tree[at] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + at + 1),
            "a body has how many joints it has, and then those of its records");
+    // The matrices of a frame have room of their own, beside that of every entry.
+    const auto base = store.meshBase();
+    expect(base == 2 * store.entries() && !store.joints(), "without bodies in view they take none");
+    store.hold(1500);
+    expect(store.joints() >= 1500 && store.meshBase() == base + store.joints() * JOINT_ROWS, "room for the joints in view");
+    follow();
+    expect(joints(0) == 0 && tree[joints(1)] == 7 && std::equal(set.meshes[1]->joints.begin(), set.meshes[1]->joints.end(), tree.begin() + joints(1) + 1),
+           "what lies behind them moves on");
+    const auto room = store.joints();
+    store.hold(200);
+    expect(store.joints() == room, "a smaller crowd keeps the room");
+    store.hold(1u << 30);
+    expect(store.joints() == MOST_JOINTS, "which has a limit");
     for (int i = 0; i < 3000; ++i) { // More than its area holds, if any of it stayed behind.
         set.meshes[1] = i % 2 ? bodyMesh(100, 7) : nullptr;
         store.follow(set);
@@ -677,9 +749,9 @@ void posed() {
     f.choices[4].joints = false;
     f.lists.begin(8, 2, 100);
     expect(f.add({4}) == std::vector<unsigned>{4}, "no body draws unposed");
-    // Too many joints for the room beside the entries.
+    // Room for two joints.
     f.choices[4].joints = true;
-    f.lists.begin(8, 2, 14);
+    f.lists.begin(8, 2, 2);
     expect(!pose(4, palette) && pose(5, other) && f.add({0, 4, 5}) == std::vector<unsigned>{0, 5} && f.lists.entries.size() == 2,
            "a body too many draws its triangles, and the rest go on");
 }
@@ -866,6 +938,8 @@ int main() {
     growth();
     streaming();
     lists();
+    portions();
+    left();
     names();
     bodies();
     posed();

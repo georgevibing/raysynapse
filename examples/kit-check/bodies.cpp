@@ -49,6 +49,10 @@ struct Look {
     bool few = false;
     int after = -1;
     bool asked = true; // Clusters in a browser too. False is what a game gets there.
+    bool front = false; // The second model stands nearer to the camera.
+    bool gone = false;  // The camera looks the other way.
+    bool mirror = false, glass = false; // The ground reflects. A half-clear sheet stands before the body.
+    unsigned samples = 1; // Quality::sceneSamples.
 };
 struct Shot {
     std::string name;
@@ -68,7 +72,7 @@ struct Check {
     std::vector<Shot> shots;
     std::vector<std::vector<glm::mat4>> before; // The matrices of every draw a frame ago, for Trick::late.
     int drawn = 0;
-    std::uint64_t usual = 0; // Triangles from which bodies come from clusters.
+    const std::uint64_t usual = gpu::clusters::Worth::from; // Triangles from which bodies come from clusters.
     const bool chooses = gpu::clusters::Worth::chooses; // Whether a game gets them without a check.
     static constexpr int FRAMES = 24;
 
@@ -112,6 +116,10 @@ struct Check {
         // Vertices that nobody reads are not posed. They have to be there, with their motion, as soon as somebody does.
         add("back", {.error = 1, .moves = true, .away = true}, true);
         add("steps", {.error = 1, .moves = true, .steps = true}, true);
+        // Beside other techniques that draw the body, or over it.
+        add("mirror", {.error = 1, .moves = true, .mirror = true}, true);
+        add("glass", {.error = 1, .moves = true, .glass = true}, true);
+        add("samples", {.error = 1, .moves = true, .temporal = false, .samples = 4}, true);
         // The edge between a body and its shadow, which comes from the simpler versions.
         add("edge", {.distance = .7f, .error = 1, .temporal = false, .close = true, .low = true}, true);
         add("edge-moving", {.distance = .7f, .error = 1, .moves = true, .close = true, .low = true}, true);
@@ -123,10 +131,14 @@ struct Check {
         add("few", {.error = 1, .moves = true, .few = true}, true);
         add("default", {.error = 1, .moves = true, .asked = false}, true);
         add("beside", {.second = "stump", .distance = 3, .error = 1, .moves = true, .few = true}, true);
-        for (int i = 0; i < 3; ++i) {
+        add("default-beside", {.second = "stump", .distance = 3, .error = 1, .moves = true, .few = true, .asked = false}, true);
+        for (int i = 0; i < 4; ++i)
             add("begin-" + std::to_string(i), {.error = 1, .moves = true, .few = false, .after = i}, true);
+        for (int i = 0; i < 3; ++i)
             add("end-" + std::to_string(i), {.error = 1, .moves = true, .few = true, .after = i}, true);
-        }
+        // What the state says when the first model has a reason of its own, and when none is in view.
+        add("few-shapes", {.second = "stalk", .distance = 3, .error = 1, .moves = true, .few = true, .front = true}, true);
+        add("gone", {.error = 1, .moves = true, .few = true, .gone = true}, true);
         // These draw triangles and say why.
         add("shapes", {.second = "stalk", .distance = 3});
         add("unposed", {.trick = Trick::unposed});
@@ -151,7 +163,14 @@ struct Check {
         bodies.clear();
         before.clear();
         place = std::make_unique<stage::Stage>(stage::Budget{}, look.gpu ? stage::Skin::gpu : stage::Skin::cpu);
-        (void)place->spawn(load("plate.pack"));
+        const auto plate = load("plate.pack");
+        (void)place->spawn(plate);
+        if (look.mirror)
+            place->materials(plate)[0].metallic = 1, place->materials(plate)[0].roughness = .05f;
+        if (look.glass) {
+            const auto sheet = place->spawn(plate, glm::scale(glm::rotate(glm::translate(glm::mat4(1), {.3f, 1, .8f}), .5f * glm::pi<float>(), {1, 0, 0}), glm::vec3(.03f)));
+            (void)place->opacity(sheet, .5f);
+        }
         const auto body = load(std::string(look.model) + ".rig");
         for (int i = 0; i < look.bodies; ++i) {
             const float side = look.bodies == 1 ? 0.f : 1.1f * float(i % 4) - 1.6f;
@@ -160,7 +179,7 @@ struct Check {
         }
         if (look.second) {
             const bool still = std::string_view(look.second) == "stump";
-            const auto other = place->spawn(load(std::string(look.second) + (still ? ".pack" : ".rig")), glm::translate(glm::mat4(1), {1, 0, 0}));
+            const auto other = place->spawn(load(std::string(look.second) + (still ? ".pack" : ".rig")), glm::translate(glm::mat4(1), {look.front ? .7f : 1.f, 0, look.front ? 1.f : 0.f}));
             if (!still)
                 (void)place->play(other, 0, true, 0);
         }
@@ -170,9 +189,12 @@ struct Check {
             q.temporalScale = gpu::TemporalScale::native;
         q.sunCascades = 3, q.pageSize = 512, q.sunDistance = 40;
         q.virtualGeometry = shot.draws == Draws::clusters ? look.most : 0;
+        q.sceneSamples = look.samples;
+        static const gpu::ReflectionPlane ground{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {12, 12}, .5f};
+        if (look.mirror)
+            q.screenReflections = true, q.reflectionPlanes = {&ground, 1};
         q.skinning = place->skinning();
         place->detail(shot.draws == Draws::triangles && look.trick == Trick::none ? 0.f : look.error);
-        usual = usual ? usual : gpu::clusters::Worth::from;
         pipeline = std::make_unique<gpu::Pipeline>(
             place->scene(), gpu::Config{.width = width, .height = height, .shaderDirectory = shaders, .canvas = canvas.c_str(), .debug = debug, .repeatable = true}, q);
     }
@@ -188,11 +210,11 @@ struct Check {
     bool draw(std::size_t index) {
         auto& shot = shots.at(index);
         const auto& look = shot.look;
-        if (!drawn)
-            begin(shot);
         gpu::clusters::Worth::from = look.few != (drawn + look.after < FRAMES - 1 && look.after >= 0) ? usual : 0;
         gpu::clusters::Worth::hold = 0;
         gpu::clusters::Worth::chooses = chooses || look.asked;
+        if (!drawn)
+            begin(shot);
         if (look.trick == Trick::late)
             remember();
         (void)place->update(look.moves ? 1 / 60.f : 0.f);
@@ -206,14 +228,15 @@ struct Check {
         l.clear = {.42f, .48f, .58f, 1};
         gpu::Effects e;
         e.extent = 40;
-        e.indirect = e.bounceRadius = e.reflections = 0;
+        e.indirect = e.bounceRadius = 0;
+        e.reflections = look.mirror ? 1.f : 0.f;
         e.samples = 1;
         const glm::vec3 aim(0, look.close && std::string_view(look.model) == "trunk" ? 1.5f : 1.f, 0), eye = aim + glm::normalize(glm::vec3(.25f, look.close ? .1f : .22f, 1)) * look.distance;
         render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), look.close ? .7f : 1.1f, float(width) / height, .05f, 200},
                                .width = width, .height = height, .time = 2,
                                .sampling = look.temporal ? render::Sampling::temporal : render::Sampling::single};
         view.cut = drawn == 0;
-        if (look.away && drawn >= 8 && drawn < 22)
+        if (look.gone || (look.away && drawn >= 8 && drawn < 22))
             view.camera.forward = -view.camera.forward;
         if (look.trick == Trick::none)
             pipeline->draw(view, l, e, place->policy());
@@ -223,7 +246,7 @@ struct Check {
         std::ostringstream text;
         text << R"({"technique":")" << (s.technique == gpu::GeometryTechnique::clusters ? "clusters" : s.technique == gpu::GeometryTechnique::levels ? "levels" : "off")
              << R"(","reason":")" << s.reason << R"(","draws":)" << s.draws << R"(,"kept":)" << s.kept << R"(,"keeps":")" << s.keeps << R"(","triangles":)" << s.triangles
-             << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false") << '}';
+             << R"(,"used":)" << s.used << R"(,"missing":)" << s.missing << R"(,"waiting":)" << s.waiting << R"(,"coarser":)" << s.coarser << R"(,"full":)" << (s.full ? "true" : "false") << '}';
         shot.state = text.str();
         drawn = (drawn + 1) % FRAMES;
         return drawn != 0;
@@ -257,6 +280,7 @@ struct Cost {
     std::uint64_t seen = 0; // Triangles that the simpler versions of the bodies have, or the bodies. The renderer chooses by that.
     float distance = 3;
     static constexpr float STREET = 60; // Where the first row stands in the world.
+    float turned = 0; // The camera, away from the bodies, in radians.
 
     Cost(fs::path programs, fs::path floor, fs::path town, int many, float away) : shaders(std::move(programs)), plate(std::move(floor)), world(std::move(town)), count(many), distance(away) {}
     void spawn(const fs::path& body) {
@@ -329,7 +353,8 @@ struct Cost {
         e.samples = 1;
         const float street = world.empty() ? 0 : STREET;
         const glm::vec3 eye(0, 1.7f, street + distance), aim(0, .9f, street - .5f * float((count - 1) / 6));
-        render::ViewInput view{.camera = {eye, glm::normalize(aim - eye), distance > 10 ? .5f : 1.1f, float(WIDE) / HIGH, .05f, 200},
+        const glm::vec3 ahead = glm::mat3(glm::rotate(glm::mat4(1), turned, {0, 1, 0})) * glm::normalize(aim - eye);
+        render::ViewInput view{.camera = {eye, ahead, distance > 10 ? .5f : 1.1f, float(WIDE) / HIGH, .05f, 200},
                                .width = WIDE, .height = HIGH, .time = float(drawn) / 60, .sampling = render::Sampling::temporal};
         view.cut = drawn++ == 0;
         const auto policy = place->policy();
@@ -417,9 +442,47 @@ int main(int argc, char** argv) try {
     // In a build with -DKIT_CHECK_COST=ON: --cost <bodies> <metres> [--rig <file>]... [--world <folder>]. Each way to
     // draw twice, in turns.
     // --ways names some of them.
+    // --arrive <bodies> <metres> [--rig <file>]: the camera turns to the bodies. The worst frame from there on, for the
+    // processor and for the graphics card, with simpler versions and with what the renderer chooses.
     std::string some;
     take("--world", [&](std::string folder) { world = std::move(folder); });
     take("--ways", [&](std::string names) { some = std::move(names); });
+    if (args.size() == 3 && args[0] == "--arrive") {
+        const fs::path root = fs::absolute(argv[0]).parent_path();
+        Cost cost(root / "shaders", root / "bodies/plate.pack", world, std::stoi(std::string(args[1])), std::stof(std::string(args[2])));
+        costcheck::Busy busy;
+        std::cout << std::fixed << std::setprecision(2);
+        for (int half = 0; half < 6; ++half) {
+            const bool rule = half % 2;
+            cost.open(rule ? Draws::rule : Draws::levels, rigs.empty() ? (root / "bodies/star.rig").string() : rigs[0]);
+            constexpr int before = 90, turning = 12, frames = 240;
+            std::array<double, 2> worst{};
+            std::array<int, 2> when{};
+            int began = -1;
+            std::vector<double> steady;
+            for (int i = -before; i < frames; ++i) {
+                cost.turned = i < 0 ? glm::pi<float>() : glm::pi<float>() * std::max(0.f, 1 - float(i + 1) / turning);
+                const auto from = std::chrono::steady_clock::now();
+                cost.frame();
+                const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+                cost.pipeline->benchmarkWait();
+                const std::array sample{took, cost.pipeline->benchmarkSample().gpuMs};
+                if (i >= 0)
+                    for (std::size_t k = 0; k < 2; ++k)
+                        if (sample[k] > worst[k])
+                            worst[k] = sample[k], when[k] = i;
+                if (i >= frames - 60)
+                    steady.push_back(took);
+                if (began < 0 && cost.pipeline->virtualGeometry().draws)
+                    began = i;
+                busy();
+            }
+            std::ranges::sort(steady);
+            std::cout << "ARRIVE " << args[1] << ' ' << (rule ? "rule" : "levels") << " worst frame " << worst[0] << " ms on the processor at " << when[0] << ", " << worst[1]
+                      << " ms on the card at " << when[1] << ", then " << steady[steady.size() / 2] << " ms. Clusters from " << began << " | " << cost.state() << " | " << cost.pipeline->adapter() << std::endl;
+        }
+        return 0;
+    }
     if (args.size() == 3 && args[0] == "--cost") {
         const fs::path root = fs::absolute(argv[0]).parent_path();
         if (rigs.empty())

@@ -41,6 +41,8 @@ constexpr unsigned PICTURE = 0, SHADOWS = 1, TURNS = SHADOWS + 6;
 using Counts = std::array<std::array<unsigned, BINS>, TURNS>; // What the graphics card reports of a frame.
 constexpr std::uint64_t PACE = 8ull << 20; // Bytes of pages that a picture may bring to the graphics card.
 constexpr unsigned ENTRIES = 1u << 16; // Objects with clusters. The others draw their detail levels.
+constexpr unsigned JOINT_ROWS = 6;         // Of the matrices in Bodies, for each joint.
+constexpr unsigned MOST_JOINTS = 1u << 18; // Of the bodies that one view draws from clusters. 24 MB.
 
 // How long the lists on the graphics card are, for this many triangles. A frame that needs more is drawn with
 // less detail.
@@ -180,8 +182,9 @@ class Places {
 };
 
 // What is on the graphics card. `tree` holds the entries of the frame with the matrices of its bodies, the meshes, their
-// records, where each page lies in `pool`, and which joints each record follows. Both grow with the meshes. When
-// treeBytes() rises everything in the tree copies again. When poolBytes() rises the device keeps what the pool held.
+// records, where each page lies in `pool`, and which joints each record follows. Both grow with the meshes, and the tree
+// with the joints in view. When treeBytes() rises everything in the tree copies again. When poolBytes() rises the device
+// keeps what the pool held.
 //
 // A mesh is there with the pages of its simplest version. The others come at once while all of them fit the pool.
 // Otherwise the graphics card says each frame which pages it looked for, and the most useful ones stay.
@@ -211,7 +214,7 @@ class Store {
         most.names = most.records * 4;
     }
 
-    [[nodiscard]] unsigned meshBase() const { return entryCount * 2; } // In uvec4.
+    [[nodiscard]] unsigned meshBase() const { return entryCount * 2 + size.joints * JOINT_ROWS; } // In uvec4.
     [[nodiscard]] unsigned recordBase() const { return meshBase() + size.meshes * 3; }
     [[nodiscard]] unsigned pageBase() const { return recordBase() + size.records * 3; }
     [[nodiscard]] unsigned nameBase() const { return pageBase() + (size.pages + 3) / 4; }
@@ -240,15 +243,28 @@ class Store {
     [[nodiscard]] bool quiet() const { return lastArrival + 4 < clock && reads.empty(); }
     // Every mesh follows joints.
     [[nodiscard]] bool bodiesAlone() const { return bodies; }
+    // A body draws its detail levels until all its pages are there. Whether they are, and whether any still waits for a
+    // turn(). A page of another mesh, or one that a view asked for, comes at once.
+    [[nodiscard]] bool settled(std::uint32_t mesh) const { return !slots[mesh].owed; }
+    [[nodiscard]] bool owes() const { return !later.empty(); }
+    // Room for the matrices of so many joints, up to MOST_JOINTS. Before a frame begins.
+    [[nodiscard]] unsigned joints() const { return size.joints; }
+    void hold(std::size_t joints) {
+        auto wanted = size;
+        wanted.joints = unsigned((std::min)(joints, std::size_t(MOST_JOINTS)));
+        (void)grow(wanted);
+    }
 
-    // Follow the meshes of the scene.
-    void follow(const render::clusters::Set& set) {
+    // Follow the meshes of the scene, or only those that stand still, where no view draws the `others` from clusters.
+    void follow(const render::clusters::Set& set, bool others = true) {
         const auto count = (std::min)(set.meshes.size(), std::size_t(most.meshes));
         if (slots.size() < count)
             slots.resize(count);
         bool changed = false;
         for (std::size_t i = 0; i < slots.size(); ++i) {
             const auto* now = i < count ? set.meshes[i].get() : nullptr;
+            if (now && now->body && !others)
+                now = nullptr;
             if (slots[i].data.get() == now)
                 continue;
             remove(unsigned(i));
@@ -300,8 +316,15 @@ class Store {
             }
     }
     // Once a frame: bring in what was asked for, at most `bytes` and what the last page has more. Then write what
-    // changed in the table into `copies`.
+    // changed in the table into `copies`. As much again of the pages that wait goes there too.
     void turn(std::uint64_t bytes) {
+        std::size_t sent = 0;
+        for (std::uint64_t taken = 0; sent < later.size() && taken < bytes; ++sent) {
+            taken += later[sent].bytes.size();
+            --slots[later[sent].mesh].owed;
+            copies.push_back(std::move(later[sent]));
+        }
+        later.erase(later.begin(), later.begin() + std::ptrdiff_t(sent));
         forget();
         if (!asks.empty()) {
             // What shows the most error comes first.
@@ -351,6 +374,7 @@ class Store {
         render::clusters::Coarser coarser;
         bool there = false;
         unsigned record = 0, page = 0, name = 0;
+        unsigned owed = 0;       // Its pages in `later`.
         std::uint64_t words = 0; // Of all its pages.
     };
     struct Page { // Of the table.
@@ -369,7 +393,8 @@ class Store {
     enum class Got { yes, later, full };
     struct Size {
         unsigned words = 0, meshes = 0, records = 0, pages = 0;
-        unsigned names = 0; // Words that say which joints the records of bodies follow.
+        unsigned names = 0;  // Words that say which joints the records of bodies follow.
+        unsigned joints = 0; // Whose matrices a frame has room for.
         bool operator==(const Size&) const = default;
     };
     static constexpr std::uint64_t IDLE = 60; // Pictures without a look, after which a page may go for any other.
@@ -399,7 +424,7 @@ class Store {
         };
         size = {more(old.words, wanted.words, most.words, 1u << 18), more(old.meshes, wanted.meshes, most.meshes, 64),
                 more(old.records, wanted.records, most.records, 1024), more(old.pages, wanted.pages, most.pages, 256),
-                more(old.names, wanted.names, most.names, 1024)};
+                more(old.names, wanted.names, most.names, 1024), more(old.joints, wanted.joints, MOST_JOINTS, 1024)};
         if (size == old)
             return false;
         if (size.words > old.words)
@@ -411,7 +436,7 @@ class Store {
         if (size.names > old.names)
             freeNames.give(old.names, size.names - old.names);
         pages.resize(size.pages);
-        if (size.meshes != old.meshes || size.records != old.records || size.pages != old.pages || size.names != old.names) {
+        if (Size tree = size; tree.words = old.words, tree != old) {
             std::erase_if(copies, [](const Copy& c) { return !c.pool; });
             for (unsigned i = 0; i < slots.size(); ++i)
                 if (slots[i].there)
@@ -423,7 +448,8 @@ class Store {
         auto& slot = slots[mesh];
         if (slot.there) {
             // What still waits would only keep it in memory until a frame draws clusters.
-            std::erase_if(copies, [&](const Copy& c) { return c.mesh == mesh; });
+            for (auto* waits : {&copies, &later})
+                std::erase_if(*waits, [&](const Copy& c) { return c.mesh == mesh; });
             for (unsigned p = 0; p < slot.data->head.pages; ++p) {
                 const auto i = slot.page + p;
                 if (pages[i].at != NONE)
@@ -577,9 +603,11 @@ class Store {
         const auto& slot = slots[page.mesh];
         for (const auto above : slot.coarser.of(page.number))
             ++pages[slot.page + above].finer;
-        if (page.read.empty())
-            borrow(page.mesh, true, 4ull * *at, std::as_bytes(slot.data->page(page.number)), i);
-        else {
+        if (page.read.empty()) {
+            const bool waits = slot.data->body && !scarce; // Nobody asks for it, so it may take its time.
+            slots[page.mesh].owed += waits;
+            borrow(waits ? later : copies, page.mesh, true, 4ull * *at, std::as_bytes(slot.data->page(page.number)), i);
+        } else {
             auto& c = copies.emplace_back(Copy{true, 4ull * *at, std::exchange(page.read, {}), {}, nullptr, page.mesh, i});
             c.bytes = std::as_bytes(std::span(c.own));
         }
@@ -600,6 +628,7 @@ class Store {
             for (const auto above : slot.coarser.of(page.number))
                 --pages[slot.page + above].finer;
             std::erase_if(copies, [&](const Copy& c) { return c.page == i; });
+            slots[page.mesh].owed -= unsigned(std::erase_if(later, [&](const Copy& c) { return c.page == i; }));
             release(i);
             page.changed = true;
             return true;
@@ -638,7 +667,7 @@ class Store {
         }
         copy(mesh, 16ull * (meshBase() + 3 * mesh), std::span<const render::clusters::Mesh>(&head, 1));
         // A record names those below it from the start of its mesh, so it copies as it is.
-        borrow(mesh, false, 16ull * (recordBase() + 3ull * slot.record), std::as_bytes(std::span(slot.data->records)));
+        borrow(copies, mesh, false, 16ull * (recordBase() + 3ull * slot.record), std::as_bytes(std::span(slot.data->records)));
         for (unsigned p = 0; p < head.pages; ++p)
             pages[slot.page + p].changed = true;
     }
@@ -664,8 +693,8 @@ class Store {
         auto& c = copies.emplace_back(Copy{false, to, std::move(own), {}, nullptr, mesh});
         c.bytes = std::as_bytes(std::span(c.own));
     }
-    void borrow(unsigned mesh, bool pool, std::uint64_t to, std::span<const std::byte> bytes, unsigned page = NONE) {
-        copies.push_back({pool, to, {}, bytes, slots[mesh].data, mesh, page});
+    void borrow(std::vector<Copy>& queue, unsigned mesh, bool pool, std::uint64_t to, std::span<const std::byte> bytes, unsigned page = NONE) {
+        queue.push_back({pool, to, {}, bytes, slots[mesh].data, mesh, page});
     }
     Size size, most;
     unsigned entryCount = 0, absent = 0, usedWords = 0, lacking = 0, broken = 0;
@@ -674,6 +703,7 @@ class Store {
     bool scarce = false, looked = false;
     std::size_t followed = 0;
     std::uint64_t clock = 0, arrived = 0, lastArrival = 0; // Pictures that said what they looked for.
+    std::vector<Copy> later; // Pages of bodies that wait for a turn().
     Places freeWords, freeRecords, freePages, freeNames;
     std::vector<Slot> slots;
     std::vector<Page> pages;
@@ -738,11 +768,16 @@ class Worth {
     unsigned left = 0;
 };
 
+// Whether a mesh of a scene can draw from clusters here.
+[[nodiscard]] inline bool draws(const render::clusters::Set& set) {
+    return std::ranges::any_of(set.meshes, [](const auto& mesh) { return mesh && (!mesh->body || Worth::chooses); });
+}
+
 // The matrices of the bodies that one view draws from clusters, those of this frame and those of the last frame that the
-// view has drawn. They lie behind the entries in `tree`, six rows for each joint.
+// view has drawn. They lie behind the entries in `tree`.
 class Bodies {
   public:
-    static constexpr unsigned ROWS = 6; // Three now and three before: a column each, with a part of the shift behind it.
+    static constexpr unsigned ROWS = JOINT_ROWS; // Three now and three before: a column each, with a part of the shift behind it.
     std::vector<glm::vec4> rows;
     // Before the first body of a frame. `draws` of the scene, and room for so many joints.
     void begin(std::size_t draws, std::size_t joints) {
@@ -839,6 +874,7 @@ class Lists {
     std::array<Part, TURNS> parts;
     unsigned serial = 0; // See PageWatch.
     std::uint64_t detail = 0; // Triangles of all entries together, about.
+    unsigned crowded = 0; // Draws in the camera's view that keep their triangles because the lists are full.
     float side = 1; // Texels across a shadow page.
     std::vector<render::shadows::Update> changes; // The shadow pages, with their shorter lists.
     // By view: the camera, then two for each changed page: what stands still and what moves.
@@ -872,11 +908,11 @@ class Lists {
         return sum;
     }
 
-    // Before the first view of a frame. The matrices of the bodies share the `room` of the entries and leave one for each
-    // draw, or half of it.
-    void begin(std::size_t draws, std::size_t materials, std::size_t room = 0) {
+    // Before the first view of a frame, with room for the matrices of so many `joints`. See Store::hold.
+    void begin(std::size_t draws, std::size_t materials, std::size_t joints = 0) {
         entries.clear();
-        bodies.begin(draws, (room - (std::min)(draws, room / 2)) * sizeof(Entry) / (Bodies::ROWS * sizeof(glm::vec4)));
+        bodies.begin(draws, joints);
+        crowded = 0;
         for (auto& part : parts) {
             part.seeds.clear();
             part.bins.clear();
@@ -907,17 +943,18 @@ class Lists {
             std::size_t kept = 0;
             for (const auto id : ids) {
                 const auto& choice = choices[id];
-                if (!store.has(choice.mesh) || entries.size() >= entryRoom(store) || seeds.size() >= most ||
-                    choice.joints != (store.data(choice.mesh).body != 0) || (choice.joints && (view != CAMERA || !posed(id)))) {
+                if (!store.has(choice.mesh) || choice.joints != (store.data(choice.mesh).body != 0) ||
+                    (choice.joints && (view != CAMERA || !posed(id)))) {
                     ids[kept++] = id;
                     continue;
                 }
                 const auto key = scene.draws[id].material * KINDS + kind(id);
+                if (entries.size() >= store.entries() || seeds.size() >= most || (binOf[key] == NONE && bins.size() == MOST_BINS)) {
+                    crowded += view == CAMERA;
+                    ids[kept++] = id;
+                    continue;
+                }
                 if (binOf[key] == NONE) {
-                    if (bins.size() == MOST_BINS) { // Its detail level draws.
-                        ids[kept++] = id;
-                        continue;
-                    }
                     binOf[key] = unsigned(bins.size());
                     bins.push_back({id});
                     keys.push_back(key);
@@ -937,11 +974,12 @@ class Lists {
             binOf[key] = NONE;
         keys.clear();
     }
+    [[nodiscard]] static std::size_t counters(const Part& part) { return BINS + 2 * part.bins.size(); }
     // The counters that a turn begins with. After a `cut` nothing hides anything yet, so what the turn needs says
     // nothing about the next one.
     void start(std::vector<unsigned>& counters, unsigned turn, float error, bool cut) const {
         const auto& part = parts[turn];
-        counters.assign(BINS + 2 * part.bins.size(), 0);
+        counters.assign(Lists::counters(part), 0);
         counters[QUEUE_TAIL] = counters[QUEUE_BASE] = unsigned(part.seeds.size());
         counters[SEEDS] = cut ? 0 : unsigned(part.seeds.size());
         counters[COARSER] = std::bit_cast<unsigned>(error);
@@ -966,7 +1004,7 @@ class Lists {
             return "DrawStyle::joints needs a matrix for each joint of its clusters";
         const auto first = bodies.add(id, joints, fresh);
         if (!first)
-            return "The bodies in view have too many joints";
+            return "The animated models in view have more than 262,144 joints";
         jointOf[id] = *first;
         return nullptr;
     }
@@ -975,8 +1013,6 @@ class Lists {
 
   private:
     [[nodiscard]] bool posed(unsigned id) const { return jointOf[id] != NONE; }
-    // The matrices of the frame are all there before its first entry.
-    [[nodiscard]] std::size_t entryRoom(const Store& store) const { return store.entries() - bodies.rows.size() * sizeof(glm::vec4) / sizeof(Entry); }
     unsigned entry(unsigned id, const Choice& choice, const render::Instance& instance, bool bothSides) {
         if (entryOf[id] != NONE)
             return entryOf[id];

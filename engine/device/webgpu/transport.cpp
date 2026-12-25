@@ -609,7 +609,7 @@ struct Pipeline::Impl final : MapScene {
                 clusterStore.emplace((std::min)(std::uint64_t(quality.virtualGeometry) << 20, picks.most()), clusters::ENTRIES);
                 clusterFrame = std::make_unique<clusters::Constants>();
                 // A scene that has none yet does not wait for the programs. See wakeClusters.
-                clustersAwake = !scene.clusters.empty();
+                clustersAwake = clusters::draws(scene.clusters);
                 if (clustersAwake)
                     createPicks(false);
                 enableCollected(cfg.shaderDirectory, clustersAwake);
@@ -2357,6 +2357,8 @@ fn gone(p: vec3<f32>) -> f32 {
                         all.views[view] = {packet.changes[i].matrix, glm::vec2(float(packet.shadowWords.front()))};
             if (picks.begin(queue, outputSlot, *packet.store, packet.picked, all, pixels, camera.samples, reverse, seen, farthest.texels(outputSlot), instances))
                 bindCollected(picks.drawnClusters(), picks.words(), picks.triangles(), picks.arguments());
+        } else if (packet.feed) {
+            picks.feed(queue, *packet.feed);
         }
         // What the next draws of the camera take from the clusters.
         const auto view = [&](clusters::Current::Rounds rounds) {
@@ -3101,7 +3103,7 @@ void Pipeline::switchRaster() {
 }
 const clusters::Counts& Pipeline::geometryCounts(unsigned slot) const { return impl_->picks.last(slot); }
 std::span<const clusters::Counts> Pipeline::geometryFinished(unsigned) const { return impl_->picks.finished(); }
-const char* Pipeline::geometryWaits() { return impl_->wakeClusters(); }
+const char* Pipeline::geometryWaits(unsigned, glm::uvec2, std::uint64_t) { return impl_->wakeClusters(); }
 const clusters::Room& Pipeline::geometryRoom() const { return impl_->picks.lists(); }
 std::uint64_t Pipeline::geometryBytes() const { return impl_->picks.bytes() + impl_->farthest.bytes(); }
 const char* Pipeline::cullingWaits() { return impl_->cullingWaits(); }

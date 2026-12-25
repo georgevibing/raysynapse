@@ -16,6 +16,11 @@ window.ready = (async () => {
     const query = new URLSearchParams(location.search), cost = query.has('cost');
     const gpu = await adapter.requestDevice(cost ? {requiredFeatures: ['timestamp-query'], requiredLimits: {maxBufferSize: adapter.limits.maxBufferSize,
         maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize}} : {});
+    let made = 0; // Programs so far.
+    for (const kind of ['createRenderPipeline', 'createComputePipeline', 'createRenderPipelineAsync', 'createComputePipelineAsync']) {
+        const make = gpu[kind].bind(gpu);
+        gpu[kind] = desc => { ++made; return make(desc); };
+    }
     if (cost) Object.assign(document.querySelector('#view'), {width: 1920, height: 1080});
     gpu.addEventListener('uncapturederror', e => window.errors.push(e.error.message));
     gpu.lost.then(info => window.errors.push(info.message));
@@ -26,13 +31,15 @@ window.ready = (async () => {
     const put = async (from, folder, name) => mod.FS_createDataFile(folder, name, new Uint8Array(await (await fetch(from)).arrayBuffer()), true, false, true);
     if (rig) await put(rig, '/', 'other.rig');
     window.shotLog = () => mod.UTF8ToString(mod._bodiesLog());
-    window.draw = async shot => {
+    window.draw = async shot => { // Tells how many programs it made.
+        const before = made;
         for (let drawn = 2; drawn === 2;) {
             drawn = mod._drawBodies(shot);
             if (!drawn || window.errors.length) throw Error(window.errors.join('\n') || 'The bodies did not draw');
             await gpu.queue.onSubmittedWorkDone();
             await new Promise(done => requestAnimationFrame(done));
         }
+        return made - before;
     };
     if (cost) {
         for (const [i, from] of (query.get('rigs')?.split(',') ?? []).entries()) await put(from, '/', `other${i}.rig`);
