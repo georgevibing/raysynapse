@@ -2,7 +2,7 @@
 
 One version covers the renderer, the web viewer, the C++ SDK and the TypeScript package. Each release has one tag and one page with every download. To add the SDK with vcpkg or Conan, see [Install the C++ SDK](distribution.md). For npm see [Use it from TypeScript](typescript.md).
 
-[Download v0.1.0-alpha.8](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.8) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
+[Download v0.1.0-alpha.9](https://github.com/georgevibing/raysynapse/releases/tag/v0.1.0-alpha.9) · [Changelog](../CHANGELOG.md) · [All releases](https://github.com/georgevibing/raysynapse/releases)
 
 ## Pick a version
 
@@ -24,7 +24,7 @@ A release page holds these files. The version in every name is the version of th
 Every release since alpha 5 has the SDK and vcpkg files. Earlier ones hold the web and source archives only. The npm file starts with alpha 8.
 
 ```sh
-git clone --branch v0.1.0-alpha.8 --depth 1 https://github.com/georgevibing/raysynapse.git
+git clone --branch v0.1.0-alpha.9 --depth 1 https://github.com/georgevibing/raysynapse.git
 ```
 
 ## Channels
@@ -86,7 +86,7 @@ Download `SHA256SUMS.txt` from the same release as the files. It lists every nam
 On Windows, run this in the download folder and compare each hash with the line for that filename.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.8-*.zip
+Get-FileHash -Algorithm SHA256 .\raysynapse-0.1.0-alpha.9-*.zip
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -116,7 +116,7 @@ Release only when the owner asks. Work on a local branch named `release/<version
 
 ### The first npm release
 
-npm lets only a person publish a package that does not exist yet, and shows the e-mail address of that account to everybody. Do this once, by the owner. Steps 1 to 4 are done with 0.1.0-alpha.8, so step 5 is next:
+npm lets only a person publish a package that does not exist yet, and shows the e-mail address of that account to everybody. Do this once, by the owner. Steps 1 to 4 are done, so step 5 is next:
 
 1. Create the release as above. The *npm package* workflow ends with a warning that the package is not there yet.
 2. In the folder with the downloaded files run `npm login`, then `npm publish raysynapse-<version>-npm.tgz --access public --tag latest` and approve it with the second factor within five minutes. npm shows a placeholder `0.0.0-stage` until it serves the version, which took four minutes.

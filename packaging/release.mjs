@@ -157,7 +157,7 @@ export function restamp(text, from, to) {
 }
 
 // Files that record earlier releases. A new version never rewrites them.
-const history = /^(?:CHANGELOG\.md|docs\/progress\.md|docs\/roadmap\.md|pnpm-lock\.yaml|website\/release\.test\.mjs|packaging\/names\.mjs|tools\/api-digest[^/]*|versions\/.*)$/;
+const history = /^(?:CHANGELOG\.md|docs\/progress\.md|docs\/roadmap\.md|pnpm-lock\.yaml|website\/release\.test\.mjs|packaging\/names\.mjs|tests\/fixtures\/golden\/README\.md|tools\/api-digest[^/]*|versions\/.*)$/;
 
 function setVersion(next) {
   const text = file => readFileSync(join(root, file), "utf8"), old = JSON.parse(text("package.json")).version;
