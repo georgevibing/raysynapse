@@ -396,7 +396,7 @@ bool World::search(Search& one, unsigned mostSearched) const {
     };
     finish();
     if (out.is == Is::complete && !one.whole)
-        out.is = Is::ends;
+        out.is = one.far ? Is::notLoaded : Is::ends;
     const std::scoped_lock hold(scratchLock);
     scratches.push_back(std::move(one.scratch));
     return true;
@@ -407,15 +407,18 @@ namespace engine::navigation {
 using namespace detail;
 void World::begin(Search& one) const { // Finds the ground at both ends.
     const auto& [number_, from, to, who, reach] = one.request;
-    one.out = {}, one.out.version = changes;
+    one.out = {}, one.out.version = changes, one.far = false;
     one.from = nearest(from, reach, who), one.to = {};
     if (one.scratch)
         one.scratch->started = false;
-    if (one.from.polygon == nobody)
+    if (one.from.polygon == nobody) {
+        if (missing(from, reach.side))
+            one.out.is = Is::notLoaded, one.out.missing = from, one.out.rest = length(to - from);
         return;
+    }
     one.to = nearest(to, reach, who);
     one.whole = one.to.polygon != nobody && way(one.from.polygon, one.to.polygon, who) == Way::yes;
-    if (!one.whole) { // As near as it goes, without a search that could only fail.
+    if (!one.whole && !(one.far = beyond(one))) { // As near as it goes, without a search that could only fail.
         std::vector<bool> can;
         (void)way(one.from.polygon, one.from.polygon, who, &can);
         one.to = nearestOf(to, can);
@@ -433,6 +436,7 @@ Path World::path(glm::vec3 from, glm::vec3 to, const Who& who, const Reach& reac
 void World::serve() {
     searched = 0;
     const auto all = std::max(settings.searched, 1u), least = std::max(all / 4, 1u);
+    const auto work = [&](const Search& one) { return one.whole ? 8 : 8 + unsigned(slots.size() / 16); }; // Of begin(). To find how far it gets takes a look at everything.
     const auto run = [&](Search& one, unsigned most) {
         const auto before = one.out.searched;
         const bool done = one.to.polygon == nobody || search(one, most);
@@ -444,7 +448,7 @@ void World::serve() {
     const auto go = [&](unsigned most) { // On with the long one.
         if (!running && !longer.empty()) {
             running.emplace().request = std::move(longer.front()), longer.pop_front();
-            begin(*running), searched += 8;
+            begin(*running), searched += work(*running);
         }
         if (!running)
             return;
@@ -457,7 +461,7 @@ void World::serve() {
     while (!requests.empty() && searched < all) {
         Search one;
         one.request = std::move(requests.front()), requests.pop_front();
-        begin(one), searched += 8; // Finding the ground counts too.
+        begin(one), searched += work(one);
         if (run(one, std::max(all > searched ? all - searched : 0, least)))
             continue;
         if (!running && longer.empty())

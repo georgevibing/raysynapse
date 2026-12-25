@@ -96,9 +96,28 @@ The edge of the ground is bright, obstacles are grey, ways are green and what is
 
 `map.save()` and `crowd.save()` give bytes for [a saved game](saving.md), and `restore` takes them. `map.bake()` gives the finished ground for a file, and `map.load()` reads it in a few milliseconds instead of building it.
 
+### Load a large world in parts
+
+While you build the game, bake each part of the level and one overview of all of it. The outer parts should reach a few metres beyond the world.
+
+```cpp
+write("ground-7", map.bake({.low = {64, 0}, .high = {128, 64}})); // x and z.
+write("overview", map.bakeOverview());
+```
+
+In the game, load the overview once. Then keep the parts around the player:
+
+```cpp
+map.loadOverview(read("overview"));
+map.stream(read("ground-7"));                      // A few tiles in every update().
+map.unload({.low = {64, 0}, .high = {128, 64}});   // Obstacles and doors there wait for its return.
+```
+
+A way over ground that is not there says `notLoaded`. It leads to the last place before the gap, `path.missing` is what to load next, and `path.rest` tells how far it is from there. People walk that far, wait and go on when the ground has come. [The whole loop](recipes/world-in-parts.md).
+
 ## Cost
 
-A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. [Measurements](progress.md#find-the-way).
+A thousand people take about 0.4 ms a frame on a laptop and 0.6 ms in its browser. A way across a town takes about 0.04 ms, and one of 500 metres about 1 ms. Crowds spread long ones over several frames. The ground is built in squares of about six metres, half a millisecond each on another thread on Windows and up to one millisecond a frame in the browser. A new obstacle is part of it after a few frames, and people avoid it until then. That costs the same in a world of one street and of a square kilometre. A town of 180 metres takes 2.5 MB, and 5 MB as a file. To stream a town past a player with 200 people takes 0.1 ms a frame and 0.8 ms at most. An overview has about 1.6 MB for a square kilometre, and a third of that when the server compresses it. [Measurements](progress.md#find-the-way).
 
 ## Limits
 
@@ -116,6 +135,7 @@ Wrong settings throw where you give them. Nothing throws while you play. `map.pr
 
 - **`is` is `none`, or an agent has `noGround`**: there is no ground within reach of the start. Draw the map. The place may be too narrow, too steep or too high.
 - **`unreachable`**: there is ground, and no way to it. A door may be shut, or a step may be higher than `body.step`.
+- **`notLoaded`**: the way needs ground that is not there. Load what is around `path.missing`. The map knows of it only with an overview, or if it had it once.
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
 - **Nobody uses a link**: an end is further than `reach` from the ground. It is drawn in red.
 - **The ground is upside down**: the corners of a triangle must turn to the left, seen from above.

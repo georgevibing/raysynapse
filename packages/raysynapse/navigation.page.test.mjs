@@ -249,4 +249,30 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.match(got.waiting, /^disposed: /);
     assert.ok(got.gone.every((text) => text.startsWith('disposed: ')), String(got.gone));
   });
+
+  test('a world in parts', async () => {
+    const said = await run(async () => {
+      const whole = await createMap();
+      whole.add({ positions: [0, 0, 0, 96, 0, 0, 0, 0, 20, 96, 0, 20], indices: [0, 2, 3, 0, 3, 1] }), whole.finish();
+      const part = (i) => ({ low: [i * 32, -10], high: [i * 32 + 32, 30] }), baked = [0, 1, 2].map((i) => whole.bake(part(i))), all = whole.bake().length;
+      const map = await createMap(), from = [3, 0, 10], to = [90, 0, 10], steps = (count) => { for (let i = 0; i < count; ++i) map.update(); };
+      const known = map.loadOverview(whole.bakeOverview(32)), first = map.load(baked[0]), away = map.path(from, to);
+      const crowd = map.crowd(), agent = crowd.add({ at: from, speed: 20, acceleration: 80 }), walk = (count) => { for (let i = 0; i < count; ++i) map.update(), crowd.update(1 / 60); };
+      agent.go(to), walk(240);
+      const waits = [agent.doing, agent.why, agent.at[0]], beside = [map.loaded(from), map.loaded([50, 0, 10])];
+      map.stream(baked[1]), map.stream(baked[2]);
+      const waiting = map.stats.waiting;
+      walk(480);
+      const there = [agent.doing, agent.why], near = map.path(from, to);
+      map.unload(part(1)), steps(60);
+      const gone = map.path(from, to).is, none = map.stream(new Uint8Array(9)).why;
+      return { sizes: baked.reduce((sum, one) => sum + one.length, 0) - all, known: known.ok, first: first.ok, away, waits, beside, waiting, there, near: [near.is, near.missing, near.rest, near.length], gone, none };
+    });
+    assert.ok(said.sizes >= 0 && said.sizes < 200 && said.known && said.first && said.waiting > 10);
+    assert.equal(said.away.is, 'notLoaded'), assert.ok(said.away.missing[0] > 30 && said.away.missing[0] < 42 && Math.abs(said.away.length + said.away.rest - 87) < 4, JSON.stringify(said.away));
+    assert.deepEqual(said.waits.slice(0, 2), ['stopped', 'notLoaded']), assert.ok(said.waits[2] > 25 && said.waits[2] < 40);
+    assert.deepEqual([said.beside, said.there, said.gone], [[true, false], ['arrived', 'nothing'], 'notLoaded']);
+    assert.deepEqual(said.near.slice(0, 3), ['complete', null, 0]), assert.ok(Math.abs(said.near[3] - 87) < 0.1);
+    assert.match(said.none, /cut off or empty/);
+  });
 });

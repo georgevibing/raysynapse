@@ -81,7 +81,7 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 
 | Crowd | There | The last one after | Overlap |
 |---|---|---:|---:|
-| 20 through a door | 20 | 16.1 s | 1% |
+| 20 through a door | 20 | 18.4 s | 3% |
 | 50 around a corner | 50 | 19.2 s | 0% |
 | 80 in a corridor, half of them against the others | 80 | 52.2 s | 14% |
 | 200 at a crossing, from four sides | 200 | 43.4 s | 1% |
@@ -119,7 +119,20 @@ The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile 
 
 In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
 
-**Download.** The TypeScript module has 109 kB with Brotli. The limit was 105. The first version had 103, and the corrections and long searches in parts took the rest.
+**A world in parts.** Parts of 64 m around a player who crosses the town of 500 m in 40 s, with 200 people on errands. 1,500 of 6,241 tiles are there at once.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| One frame of map and crowd, median, 99% and longest | 0.11, 0.49, 0.81 ms | 0.19, 0.74, 1.2 ms |
+| A question for a way across the town, longest | 0.30 ms | 0.42 ms |
+
+The overview has 389 kB for 500 m, 119 kB with Brotli, and 1.6 MB for 1 km. That one takes 3.5 s to make and 1.3 ms to read. A part of 64 m has 0.7 MB, and 0.12 MB with Brotli.
+
+1,440 ways in worlds of which random parts are missing were compared with the whole world. None that exists was called impossible, and with an overview none that is impossible was called missing. What is said to be left was 1.01 times the truth on average and 1.97 times at most. Somebody who loads only the parts around walked across the world in the same time as somebody who has all of it. After 60 rounds of loading and unloading no table had grown by more than a tenth, and the ground was the same to the last bit.
+
+The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest were questions for ways that are not complete, which looked at the edge of every tile and did not count as work.
+
+**Download.** The TypeScript module has 119 kB with Brotli. The limit was 105. The first version had 103, corrections and long searches in parts took 6, and a world in parts took 10.
 
 **Found on the way**
 

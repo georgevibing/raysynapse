@@ -197,7 +197,7 @@ struct Walkers {
         w.after.assign(w.path.corners.size(), 0);
         for (std::size_t i = w.path.corners.size(); i-- > 1;)
             w.after[i - 1] = w.after[i] + length(w.path.corners[i].at - w.path.corners[i - 1].at);
-        w.why = w.path.is == Is::ends ? Why::unreachable : w.path.is == Is::none ? Why::noGround : Why::nothing;
+        w.why = w.path.is == Is::ends ? Why::unreachable : w.path.is == Is::notLoaded ? Why::notLoaded : w.path.is == Is::none ? Why::noGround : Why::nothing;
         if (w.path.is == Is::none || w.path.corners.size() < 2)
             rest(w, w.path.is == Is::complete ? Doing::arrived : Doing::stopped);
         w.last = left(w);
@@ -256,6 +256,8 @@ struct Walkers {
             w.polygon = nobody; // It walks out of what stands there now, and does not jump.
         w.walled = glm::vec2(1e9f);
     }
+    // Its ground is not loaded. It stays where it is, until the ground is back.
+    bool parked(const Walker& w) const { return w.polygon == nobody && w.doing != Doing::crossing && world().missing(w.at, 0); }
     void grids() {
         cell = 0;
         for (const auto& w : all)
@@ -377,7 +379,9 @@ struct Walkers {
             } else if (w.free)
                 w.desired = away / size * std::min(w.set.speed * .3f, size * 2);
         }
-        if (w.polygon == nobody && w.doing != Doing::crossing) { // Out of what was put on it.
+        if (parked(w))
+            w.desired = glm::vec2(0);
+        else if (w.polygon == nobody && w.doing != Doing::crossing) { // Out of what was put on it.
             const auto found = m.nearest(w.at, {.side = 4, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);
             if (found.polygon != nobody)
                 w.desired = unit(flat(found.at) - here) * std::min(w.set.speed, length(flat(found.at) - here) / dt);
@@ -541,6 +545,8 @@ struct Walkers {
             if (inside(to) && !inside(flat(w.at)))
                 return;
         }
+        if (parked(w))
+            return;
         if (w.polygon == nobody) { // Nothing holds it. It walks out over what was put on it.
             w.at.x = to.x, w.at.z = to.y;
             const auto found = m.nearest(w.at, {.side = .03f, .up = m.settings.body.height, .down = m.settings.body.height}, w.set.who);

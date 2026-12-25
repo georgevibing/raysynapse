@@ -41,6 +41,7 @@ enum class Why : std::uint8_t {
     nothing,
     unreachable, // There is no way to the goal, or no ground. It goes to the nearest place.
     noGround,    // Under the agent.
+    notLoaded,   // The way goes on over ground that is not loaded. It waits there, and goes on by itself when the ground has come.
 };
 [[nodiscard]] const char* name(Doing doing);
 [[nodiscard]] const char* name(Why why);

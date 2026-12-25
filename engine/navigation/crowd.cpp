@@ -35,7 +35,7 @@ const char* name(Doing doing) {
     return names[std::size_t(doing)];
 }
 const char* name(Why why) {
-    constexpr const char* names[]{"nothing", "unreachable", "no ground"};
+    constexpr const char* names[]{"nothing", "unreachable", "no ground", "not loaded"};
     return names[std::size_t(why)];
 }
 
@@ -245,7 +245,7 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
     for (auto& w : all) {
         note(n, w);
         const auto& s = w.set;
-        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::noGround || !number(w.at) || !number(w.goal) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
+        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::notLoaded || !number(w.at) || !number(w.goal) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
             !(s.radius > 0) || s.radius > c.world().settings.body.radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !number(w.path.corners[0].at)))
             return false;
         last = w.number;

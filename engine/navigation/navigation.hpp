@@ -38,6 +38,11 @@ struct Body {
     float step = .4f;   // How high it climbs without a jump.
     float slope = .87f; // Radians. Ground that is steeper is no ground.
 };
+// A part of the world from above, in x and z. A tile belongs to the part that its middle is in, so parts that touch share none.
+// Let the outer parts reach a few metres beyond the world, or the tiles on its edge are in no part.
+struct Area {
+    glm::vec2 low{-never}, high{never};
+};
 struct Settings {
     Body body{};
     float cell = 0;          // Metres. How finely the ground is measured. 0 is a third of the radius, or less when a low step and a steep slope need it.
@@ -103,6 +108,7 @@ struct Reach {
 enum class Is : std::uint8_t {
     complete,
     ends, // There is no way, or no ground at the goal. The path goes to the nearest place that can be reached.
+    notLoaded, // The way leads over ground that is not loaded, as far as the map knows. The path goes to the last place before it. Ask again later.
     none, // No ground at the start.
 };
 [[nodiscard]] const char* name(Is is);
@@ -116,6 +122,9 @@ struct Path {
     std::vector<std::uint32_t> polygons;
     float length = 0;  // Metres on the ground, without links.
     float seconds = 0; // At Who::speed, with links and the queues in front of them.
+    // For Is::notLoaded: what has to be loaded for it to go on, and the metres from its end to the goal, roughly.
+    glm::vec3 missing{0};
+    float rest = 0;
     unsigned searched = 0; // Polygons that it took.
     std::uint64_t version = 0; // Of the ground. See Map::fresh().
     [[nodiscard]] explicit operator bool() const { return is == Is::complete; }
@@ -140,7 +149,7 @@ struct Stats {
     unsigned tiles = 0;     // Squares with ground.
     unsigned polygons = 0;  // Of all tiles.
     unsigned islands = 0;   // Parts of the ground with no ground between them.
-    unsigned waiting = 0;   // Tiles that are not built yet.
+    unsigned waiting = 0;   // Tiles that are not built or streamed yet.
     unsigned searched = 0;  // Polygons that the last update() went through for paths.
     std::uint64_t step = 0; // How often update() ran.
     std::size_t bytes = 0;  // Memory for the ground.
@@ -165,7 +174,6 @@ struct Picture {
 
 namespace detail {
 struct World;
-struct Tile;
 }
 class Map {
   public:
@@ -179,8 +187,18 @@ class Map {
     void remove(Ground ground);
     void update(); // Once in every step of the game.
     void finish(); // Everything that waits, now. For loading.
-    [[nodiscard]] std::vector<std::byte> bake() const; // All tiles, to load them next time.
-    Report load(std::span<const std::byte> bytes);
+    [[nodiscard]] std::vector<std::byte> bake(const Area& area = {}) const; // Its tiles, to load them next time.
+    Report load(std::span<const std::byte> bytes); // At once, and beside what is there.
+
+    // ---- A world that is loaded in parts ----
+    // Bake each part by itself, and an overview of all of them while the whole world is there. The game loads the
+    // overview once. It keeps the parts around the player with stream() and unload(). A path that needs more says notLoaded.
+    Report stream(std::vector<std::byte> bytes); // As load(), but a few tiles in every update(). Damaged tiles are in problems().
+    void unload(const Area& area); // What was loaded there, a few tiles in every update(). Obstacles, doors and links there wait for its return.
+    [[nodiscard]] bool loaded(glm::vec3 point, float side = 1) const; // False if ground that the map knows of is missing around it.
+    // Regions of about `side` metres and the ways between them for `who`. Without it, the map knows only what it had once.
+    [[nodiscard]] std::vector<std::byte> bakeOverview(float side = 100, const Who& who = {}) const;
+    Report loadOverview(std::span<const std::byte> bytes);
 
     // ---- Changes ----
     // remove() with an empty handle does nothing.
@@ -228,7 +246,6 @@ class Map {
     void draw(render::DebugLines& lines, const Picture& picture = {}) const;
 
   private:
-    void publishLoaded(std::span<const std::shared_ptr<const detail::Tile>> tiles);
     std::unique_ptr<detail::World> world;
     friend struct Access;
 };

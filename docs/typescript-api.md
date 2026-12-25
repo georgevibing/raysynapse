@@ -4118,6 +4118,7 @@ export interface Path {
     /**
      * - `complete`: it reaches the goal
      * - `ends`: there is no way, or no ground at the goal. The path goes to the nearest place that can be reached
+     * - `notLoaded`: the way leads over ground that is not loaded, as far as the map knows. The path goes to the last place before it. Ask again later
      * - `none`: there is no ground at the start
      */
     readonly is: Is;
@@ -4127,6 +4128,9 @@ export interface Path {
     readonly length: number;
     /** At `speed` of the walker, with links. */
     readonly seconds: number;
+    /** For `notLoaded`: what has to be loaded for it to go on, and the metres from its end to the goal, roughly. */
+    readonly missing: Vector3Tuple | null;
+    readonly rest: number;
     /** Polygons that it took. */
     readonly searched: number;
     /** For {@link NavigationMap.fresh}. */
@@ -4140,6 +4144,12 @@ export interface Hit {
     /** Of the wall, away from it. */
     readonly normal: Vector3Tuple;
     readonly distance: number;
+}
+/** A part of the world from above. A tile belongs to the part that its middle is in, so parts that touch share none. Let the outer ones reach a few metres beyond the world. */
+export interface Area {
+    /** x and z. */
+    readonly low: Vec2;
+    readonly high: Vec2;
 }
 /** How reading baked ground went. */
 export interface Report {
@@ -4186,9 +4196,20 @@ export declare class NavigationMap {
     update(): void;
     /** Build everything that waits, now. For loading. */
     finish(): void;
-    /** The finished ground as bytes for {@link load}, so that a page does not have to build it. */
-    bake(): Uint8Array;
+    /** The finished ground as bytes for {@link load}, so that a page does not have to build it. With an area, only that part. */
+    bake(area?: Area): Uint8Array;
+    /** At once, and beside what is there. */
     load(baked: Uint8Array | ArrayBuffer): Report;
+    /** The same, but a few tiles in every `update`, for a world that is loaded while the game plays. Damaged tiles are in {@link problems}. */
+    stream(baked: Uint8Array | ArrayBuffer): Report;
+    /** Take out what was loaded there, a few tiles in every `update`. Obstacles, doors and links there wait for its return. Without an area it is everything. */
+    unload(area?: Area): void;
+    /** False if ground that the map knows of is missing around this place. */
+    loaded(point: Vec3, side?: number): boolean;
+    /** Regions of about `side` metres and the ways between them, for {@link loadOverview}. Make it while the whole world is there. */
+    bakeOverview(side?: number, who?: Walker): Uint8Array;
+    /** With it the map knows of ground that is not loaded, and paths over it say `notLoaded`. Without it, it knows only what it had once. */
+    loadOverview(baked: Uint8Array | ArrayBuffer): Report;
     /** Nobody walks there, and in the room of a body around it. With `saved` false it is left out of `save`, for what the game puts there again by itself after a load. */
     block(shape: Shape, place?: Place, saved?: boolean): Obstacle;
     /** Make the ground there another kind, such as mud. */
@@ -4261,6 +4282,7 @@ export declare class Agent {
     /**
      * - `unreachable`: there is no way to the goal, or no ground there. It goes to the nearest place
      * - `noGround`: under the agent
+     * - `notLoaded`: the way goes on over ground that is not loaded. It waits there, and goes on by itself when the ground has come
      */
     get why(): Why;
     /** Metres to the goal. */
@@ -4311,8 +4333,8 @@ export declare class Crowd {
 
 ```ts
 export type Doing = 'standing' | 'going' | 'waiting' | 'crossing' | 'arrived' | 'stopped';
-export type Is = 'complete' | 'ends' | 'none';
-export type Why = 'nothing' | 'unreachable' | 'noGround';
+export type Is = 'complete' | 'ends' | 'notLoaded' | 'none';
+export type Why = 'nothing' | 'unreachable' | 'noGround' | 'notLoaded';
 /** Who walks. */
 export interface Body {
     /** @defaultValue 0.3 */
@@ -4444,7 +4466,7 @@ export interface Stats {
      */
     readonly islands: number;
     /**
-     * Tiles that are not built yet.
+     * Tiles that are not built or streamed yet.
      * @defaultValue 0
      */
     readonly waiting: number;
