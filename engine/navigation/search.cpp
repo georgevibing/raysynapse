@@ -199,7 +199,7 @@ bool World::search(Search& one, unsigned mostSearched) const {
                     bestRight = std::min(bestRight, toRight);
                 if (leftKey)
                     bestLeft = std::min(bestLeft, toLeft);
-                if (left == root || right == root) // Around the root, but never in a circle.
+                if (near(left, root) || near(right, root)) // Around the root, but never in a circle.
                     for (auto i = index; i != nobody && s.nodes[i].key == key; i = s.nodes[i].parent)
                         if (s.nodes[i].polygon == target)
                             return;
@@ -253,7 +253,9 @@ bool World::search(Search& one, unsigned mostSearched) const {
                     ++entry;
                 while (steps && all[(entry + 1) % count].to == n.from)
                     entry = (entry + 1) % count, --steps; // Two edges in one line.
-                const auto right = n.right - n.root, left = n.left - n.root;
+                // From an end of the edge itself, or a rounding error beside it, that end hides nothing.
+                const bool atRight = near(n.right, n.root), atLeft = near(n.left, n.root);
+                const auto right = atRight ? glm::vec2(0) : n.right - n.root, left = atLeft ? glm::vec2(0) : n.left - n.root;
                 const float rightSize = length(right), leftSize = length(left);
                 auto a = (entry + 1) % count;
                 { // By now a shorter way may be known.
@@ -272,19 +274,19 @@ bool World::search(Search& one, unsigned mostSearched) const {
                         // What is seen: to the left of the right ray and to the right of the left one.
                         auto start = pa, end = pb;
                         auto startKey = ka, endKey = kb;
-                        const bool hiddenRight = !(n.right == n.root) && aRight <= 0 && bRight <= 0, hiddenLeft = !(n.left == n.root) && aLeft >= 0 && bLeft >= 0;
+                        const bool hiddenRight = !atRight && aRight <= 0 && bRight <= 0, hiddenLeft = !atLeft && aLeft >= 0 && bLeft >= 0;
                         bool seen = !hiddenRight && !hiddenLeft, partRight = seen && aRight < 0, partLeft = seen && bLeft > 0;
                         if (partRight) {
                             start = pa + (pb - pa) * (aRight / (aRight - bRight)), startKey = 0;
                             if (near(start, pa))
-                                start = pa, startKey = ka, partRight = false;
+                                start = pa, startKey = ka | (n.rightKey & turns), partRight = false; // What is lost here is wide further on, so one can turn here instead.
                             else if (near(start, pb))
                                 seen = false;
                         }
                         if (partLeft) {
                             end = pa + (pb - pa) * (aLeft / (aLeft - bLeft)), endKey = 0;
                             if (near(end, pb))
-                                end = pb, endKey = kb, partLeft = false;
+                                end = pb, endKey = kb | (n.leftKey & turns), partLeft = false;
                             else if (near(end, pa))
                                 seen = false;
                         }
@@ -292,6 +294,11 @@ bool World::search(Search& one, unsigned mostSearched) const {
                             enter(a, pa, ka, partRight && seen ? start : pb, partRight && seen ? startKey : kb, n.right, n.rightKey & ~turns, n.g + rightSize * price, -1);
                         if (seen)
                             enter(a, start, startKey, end, endKey, n.root, n.key, n.g, 0);
+                        // A wall in the line of sight, and the opening behind its end. It turns there, and not where the edge ends.
+                        if (hiddenRight && !(n.rightKey & turns) && ka & turns && aRight > -same * rightSize && dot(right, pa - n.right) > 0)
+                            enter(a, pa, ka, pb, kb, pa, ka & ~turns, n.g + length(pa - n.root) * price, -1);
+                        if (hiddenLeft && !(n.leftKey & turns) && kb & turns && bLeft < same * leftSize && dot(left, pb - n.left) > 0)
+                            enter(a, pa, ka, pb, kb, pb, kb & ~turns, n.g + length(pb - n.root) * price, 1);
                         if (n.leftKey & turns && (hiddenLeft || partLeft))
                             enter(a, partLeft && seen ? end : pa, partLeft && seen ? endKey : ka, pb, kb, n.left, n.leftKey & ~turns, n.g + leftSize * price, 1);
                     }

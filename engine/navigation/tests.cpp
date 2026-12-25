@@ -345,6 +345,85 @@ void ways() {
     CHECK(map.stats().tiles == 0 && map.stats().polygons == 0);
 }
 
+void bothWays() { // The way back is as long as the way there. Many walls end in one line.
+    Dice dice{5};
+    int count = 0;
+    float most = 0;
+    for (int round = 0; round < 40; ++round) {
+        test::Level level;
+        floor(level, -3, 0, 27, 24);
+        for (int row = 1; row < 4; ++row) { // Rooms with doors to a corridor. Its wall is where a tile ends, on both sides of it.
+            const float face = float(row) * 6.4f + (round % 2 ? .3f : -.3f), in = round % 2 ? 1.f : -1.f;
+            const auto wall = [&](float x0, float x1, float z0, float z1) { test::box(level, {}, {x0, 0, std::min(face + in * z0, face + in * z1)}, {x1, 3, std::max(face + in * z0, face + in * z1)}); };
+            wall(0, 24, 3.8f, 4);
+            for (float x = 0; x < 24;) {
+                const float size = 2 + std::floor(dice() * 5), end = std::min(x + size, 24.f), middle = std::floor((x + end) * .5f);
+                wall(x, end, 0, .4f), wall(middle, middle + .2f, 0, 4);
+                x += size + (dice() < .7f ? 1.2f : 2.f);
+            }
+        }
+        Map map({.threads = 0});
+        map.add(view(level)), map.finish();
+        if (round < 6) // From every corner of every polygon, and from a rounding error beside it.
+            for (const auto& slot : Access::of(map).slots)
+                for (const auto& side : slot.sides) {
+                    const auto end = map.random(std::ref(dice))->at;
+                    for (const float x : {-1e9f, side.at.x, 1e9f})
+                        for (const float z : {-1e9f, side.at.y, 1e9f}) {
+                            const glm::vec3 start(std::nextafter(side.at.x, x), side.y, std::nextafter(side.at.y, z));
+                            CHECK(bool(map.path(start, end)) == map.reaches(start, end));
+                        }
+                }
+        for (int i = 0; i < 60; ++i) {
+            auto a = *map.random(std::ref(dice)), b = *map.random(std::ref(dice));
+            if (i % 2) // Often beside the ground, so that it begins at an edge or a corner.
+                a.at.x += dice() * 2 - 1, a.at.z += dice() * 2 - 1;
+            if (!map.nearest(a.at))
+                continue;
+            const auto there = map.path(a.at, b.at), back = map.path(b.at, a.at);
+            CHECK(bool(there) == map.reaches(a.at, b.at) && bool(back) == bool(there));
+            if (!there)
+                continue;
+            ++count, most = std::max(most, std::abs(flatLength(there) - flatLength(back)));
+            float left = flatLength(there);
+            for (std::size_t k = 1; k + 1 < there.corners.size(); ++k) { // From every corner it goes on in the same way.
+                const auto &before = there.corners[k - 1].at, &here = there.corners[k].at;
+                left -= glm::length(glm::vec2(here.x - before.x, here.z - before.z));
+                const auto rest = map.path(here, b.at);
+                CHECK(rest);
+                most = std::max(most, std::abs(flatLength(rest) - left));
+            }
+        }
+    }
+    std::printf("  %d ways and back, at most %.4f m apart\n", count, most);
+    CHECK(count > 1000 && most < .005f);
+}
+void seams() { // Parts that were made at different times: ground ends in the middle of a side that was open before.
+    for (int turned = 0; turned < 4; ++turned) {
+        const auto at = [&](float x, float z) {
+            x -= 12.8f, z -= 12.8f;
+            const auto p = turned == 0 ? glm::vec2(x, z) : turned == 1 ? glm::vec2(-x, z) : turned == 2 ? glm::vec2(z, x) : glm::vec2(z, -x);
+            return glm::vec3(p.x + 12.8f, 0, p.y + 12.8f);
+        };
+        const auto between = [&](float x0, float z0, float x1, float z1) {
+            const auto a = at(x0, z0), b = at(x1, z1);
+            return Area{{std::min(a.x, b.x), std::min(a.z, b.z)}, {std::max(a.x, b.x), std::max(a.z, b.z)}};
+        };
+        test::Level before;
+        floor(before, 0, 0, 25.6f, 25.6f);
+        auto after = before;
+        const auto wall = between(-1, 6, 7.9f, 12.6f);
+        test::box(after, {}, {wall.low.x, 0, wall.low.y}, {wall.high.x, 3, wall.high.y});
+        Map old({.threads = 0}), now({.threads = 0}), both({.threads = 0});
+        old.add(view(before)), old.finish(), now.add(view(after)), now.finish();
+        CHECK(both.load(old.bake(between(0, 12.8f, 25.6f, 25.6f))) && both.load(now.bake(between(0, 0, 25.6f, 12.8f))));
+        both.finish();
+        for (const float start : {.5f, 2.f, 5.f}) {
+            const auto there = both.path(at(start, 12.8f), at(8.5f, 7)), back = both.path(at(8.5f, 7), at(start, 12.8f));
+            CHECK(there && back && std::abs(flatLength(there) - flatLength(back)) < .005f);
+        }
+    }
+}
 void prices() {
     test::Level level, mud;
     floor(level, 0, 0, 30, 20);
@@ -982,7 +1061,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

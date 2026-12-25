@@ -137,6 +137,7 @@ Wrong settings throw where you give them. Nothing throws while you play. `map.pr
 - **`unreachable`**: there is ground, and no way to it. A door may be shut, or a step may be higher than `body.step`.
 - **`notLoaded`**: the way needs ground that is not there. Load what is around `path.missing`. The map knows of it only with an overview, or if it had it once.
 - **Nobody goes through a door frame**: it needs twice the radius and one `cell` more. Choose a smaller radius or `cell`.
+- **Somebody stands and does not arrive**: others may block a narrow place. `held` has the seconds. Send them elsewhere after a few.
 - **Nobody uses a link**: an end is further than `reach` from the ground. It is drawn in red.
 - **The ground is upside down**: the corners of a triangle must turn to the left, seen from above.
 - **A tile could not be built**: the message has its place. What was there before stays.

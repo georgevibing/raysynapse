@@ -83,7 +83,7 @@ Whole frames in Chromium grew by 0.06 to 0.63 ms with four lamps, and two runs w
 |---|---|---:|---:|
 | 20 through a door | 20 | 18.4 s | 3% |
 | 50 around a corner | 50 | 19.2 s | 0% |
-| 80 in a corridor, half of them against the others | 80 | 52.2 s | 14% |
+| 80 in a corridor, half of them against the others | 80 | 48.8 s | 14% |
 | 200 at a crossing, from four sides | 200 | 43.4 s | 1% |
 | 250 across a circle, each to the other side | 250 | 35.0 s | 14% |
 | 100 to one place | 100 | 4.3 s | |
@@ -136,6 +136,8 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 
 **Found on the way**
 
+- Random worlds whose parts come and go said "no way" six times in about 400 worlds where there was one. A line of sight that ends within a millimetre of a wall's corner forgot that one can turn there, and 15 m further on that hid a door. An opening in the line of a wall was not seen when the part beside it was made at another time. A start that is a rounding error beside a corner sent the search around that corner until it gave up: 1,107 of 27,081 such starts found nothing, and now all do. 2,392 ways through rooms on corridors are as long back as there, and each one is as long from any of its corners.
+- Somebody whose goal was at a wall stood 10 cm beside it for good if anybody else was near.
 - People kept queueing at the stepping stones of Toy Town after the bridge came down. An agent now looks for a better way when something opens, and a queue has a price.
 - The floor inside of closed houses is ground too, and errands led there. `random` takes a place to start from now, and gives only what can be reached.
 - Detailed models made new obstacles wait for up to four seconds, because the plan expected 27 times the work that a triangle takes.

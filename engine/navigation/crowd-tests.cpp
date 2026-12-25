@@ -126,7 +126,7 @@ void corridor() {
         const float side = i % 2 ? 1.f : -1.f, far = float(i / 8) * .9f, z = float(i / 2 % 4) * .9f - 1.35f;
         s.actors.push_back({{side * (8 + far), 0, z}, {-side * (8 + float(4 - i / 8) * .9f), 0, z}});
     }
-    walk(s, "corridor", 60, .25f, 6, 2, 0x632708a483b72a5a);
+    walk(s, "corridor", 60, .25f, 6, 2, 0xfcd797995ff6bc87);
 }
 void crossing() {
     Scene s;
@@ -435,6 +435,22 @@ void queues() { // Two ways over a river: stones for one at a time, and a bridge
         CHECK(busy > quiet + 1 && quiet < 5);
     }
 }
+void beside() { // A goal at a wall, nearer than a body goes, and somebody who stands around: that is there as well.
+    test::Level level;
+    test::box(level, {}, {-8, -1, -8}, {8, 0, 8}), test::box(level, {}, {-8, 0, 1}, {8, 3, 1.4f});
+    Map map({.threads = 0});
+    map.add({.points = level.points, .indices = level.indices}), map.finish();
+    for (const float size : {.1f, .2f, .3f})
+        for (const float from : {-4.f, -1.f, 0.f, 3.f}) {
+            Crowd crowd(map);
+            const auto one = crowd.add({.at = {from, 0, .6f}, .radius = size});
+            (void)crowd.add({.at = {.7f, 0, -.4f}, .radius = size});
+            crowd.go(one, {0, 0, .7f}, {.stop = 0});
+            for (int step = 0; step < 60 * 12 && crowd.state(one).doing == Doing::going; ++step)
+                map.update(), crowd.update(tick);
+            CHECK(crowd.state(one).doing == Doing::arrived && flat(crowd.state(one).at - glm::vec3(0, 0, .7f)) < .3f);
+        }
+}
 void others() { // Bodies that the game moves, and those who follow.
     Scene s;
     s.floor(-10, -10, 10, 10);
@@ -568,7 +584,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"others", others}, {"loading", loading}, {"saves", saves}};
+constexpr Part parts[]{{"door", door}, {"corner", corner}, {"corridor", corridor}, {"crossing", crossing}, {"circle", circle}, {"one-goal", oneGoal}, {"changing-world", changingWorld}, {"ladders", ladders}, {"queues", queues}, {"orders", orders}, {"beside", beside}, {"others", others}, {"loading", loading}, {"saves", saves}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

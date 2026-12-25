@@ -864,7 +864,14 @@ struct Walkers {
                         w.post = place; // As soon as the other one has left.
                     return;
                 }
-        if (w.held > 2 && away < w.how.stop + w.set.radius && (!w.nears || w.why != Why::nothing)) // No further because of a wall.
+        const auto atWall = [&] { // One is right beside it, and nobody is close.
+            if (w.walls.empty() || std::ranges::any_of(std::span(w.near).first(w.nears), [&](const Near& one) { return length(flat(all[one.index].at) - flat(w.at)) < (w.set.radius + all[one.index].set.radius) * 1.5f; }))
+                return false;
+            const auto [a, b] = w.walls.front(); // The nearest.
+            const auto edge = b - a, from = flat(w.at) - a;
+            return length(from - edge * std::clamp(dot(from, edge) / std::max(dot(edge, edge), 1e-9f), 0.f, 1.f)) < w.set.radius;
+        };
+        if (w.held > 2 && away < w.how.stop + w.set.radius && (!w.nears || w.why != Why::nothing || atWall())) // No further because of a wall.
             return there();
         if (w.held > 8 && w.why != Why::nothing && away < w.how.stop + w.set.radius * 10) // Or of others, who may have got no further either.
             for (std::uint32_t k = 0; k < w.nears; ++k)
