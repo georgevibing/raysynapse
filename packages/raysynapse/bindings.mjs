@@ -136,7 +136,7 @@ export const otherStructs = {
   },
   [stage]: {
     Model: 'the class Model', Object: 'the class SceneObject', Full: 'an error with the code budget', UpdateReport: 'an error with the code animation',
-    ObjectInfo: 'renderer.objects', Hit: 'returned by pick and raycast', Policy: 'inside the frame loop',
+    ObjectInfo: 'renderer.objects', PartInfo: 'for the C++ inspector', Hit: 'returned by pick and raycast', Policy: 'inside the frame loop',
   },
 };
 
@@ -153,7 +153,7 @@ export const classes = [
       budget: { to: 'createRenderer budget', overloads: 2 }, images: 'Renderer.stats', textureSupport: skipped('inside the frame loop'), setTextureSupport: skipped('inside the frame loop'),
       reserve: 'Renderer.reserve', load: { to: 'Renderer.load, Renderer.createMesh', overloads: 2 }, unload: 'Model.unload',
       spawn: 'Renderer.spawn', remove: 'SceneObject.remove', alive: 'SceneObject.alive', loaded: 'Model.loaded', visible: 'SceneObject.visible',
-      modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects',
+      modelOf: 'SceneObject.model', modelName: 'Model.name', clipName: 'Model.clips', objects: 'Renderer.objects', info: 'Renderer.objects', part: skipped('for the C++ inspector'),
       move: 'SceneObject.position, rotation, scale', where: skipped('TypeScript keeps the placement'), tint: 'SceneObject.tint', glow: 'SceneObject.glow', layers: 'SceneObject.layers', outline: 'SceneObject.outline', cutaway: 'SceneObject.cutaway',
       opacity: 'SceneObject.opacity', show: { to: 'SceneObject.visible, SceneObject.showPart', overloads: 2 }, reshape: 'Model.reshape',
       materials: 'Model.materials', material: 'Model.material', retexture: 'Model.setTexture', bakeThickness: 'Model.bakeThickness', fitCornea: 'Model.fitCornea', clip: 'SceneObject.play', clips: 'Model.clips',

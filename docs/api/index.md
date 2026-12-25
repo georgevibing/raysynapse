@@ -7,7 +7,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | Module | Target | Lines | Summary |
 |---|---|---:|---|
 | [host](host.md) | `starter template` | 218 | Game base class, input, world loading, presets, HUD overlay, free flight and state snapshot. |
-| [stage](stage.md) | `engine::stage` | 286 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
+| [stage](stage.md) | `engine::stage` | 300 | Load, spawn, move, tint, retexture, animate and unload models at run time with handles and budgets, and put level files on a stage. |
 | [pipeline](pipeline.md) | `engine::device` | 404 | Photometric GPU pipeline with shadows, sun cascades, automatic exposure, HDR display output, custom shaders and multi-view targets. |
 | [volumes](volumes.md) | `engine::device` | 106 | Volume, its sources, solids, movers, colours and sparks for `Pipeline::setVolumes`, and VolumeState. |
 | [device](device.md) | `engine::device` | 141 | Direct forward Device, Lighting, Config, TextureStats, UASTC pre-transcoding, Hud composition, RenderTarget and FrameStats. |
@@ -24,7 +24,7 @@ Conventions: right-handed +Y up, metres, radians, linear RGB radiance, W moves t
 | [sound](sound.md) | `engine::sound` | 321 | Mixer that plays files by name on Windows and in the browser: voices, groups, fades, places, the listener, state and problems. |
 | [assets](assets.md) | `engine::assets + engine::assets-stream` | 87 | Synchronous pack reading (`loadScene`), cancellation scopes and non-blocking background `Stream<T>`. |
 | [gameplay](gameplay.md) | `engine::render` | 74 | Fixed-topology pooled `game::World`, per-actor `Style` and BVH-accelerated `Picker` for custom loops. |
-| [debug](debug.md) | `engine::render` | 325 | A profiler for the game and the graphics card, a console and a log, what fills the memory, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |
+| [debug](debug.md) | `engine::render` | 341 | A profiler for the game and the graphics card, a console and a log, what fills the memory, pause and single steps, what a picked object is, shapes and words in the world, the layers of a picture, and the report of a stopped graphics card. |
 
 ## Quick Lookup
 - In a generated game: run `./dev docs`, `./dev docs <module>`, or `./dev docs <symbol>` (add `--json` for structured output).

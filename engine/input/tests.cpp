@@ -3,6 +3,7 @@
 #include "hid.hpp"
 #include "input.hpp"
 #include "table.hpp"
+#include "time-keys.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -975,7 +976,27 @@ void pads() {
 }
 } // namespace
 
+void pausing() {
+    Devices devices;
+    engine::render::TimeControl time;
+    const auto frame = [&](Key key, bool down) {
+        devices.post(devices.keyboard(), key, down ? 1.f : 0.f);
+        devices.advance(1. / 60);
+        drive(time, devices);
+        return time.advance(.5f);
+    };
+    check(frame(Key::w, true) == .5f && !time.paused(), "another key does nothing");
+    check(frame(Key::p, true) == 0 && time.paused(), "P stops the game");
+    check(frame(Key::none, false) == 0 && time.paused(), "a held key counts once");
+    check(frame(Key::p, false) == 0 && frame(Key::n, true) == time.stepSeconds, "N moves it by one frame");
+    check(frame(Key::n, false) == 0 && frame(Key::p, true) == .5f && !time.paused(), "P lets it go on");
+    (void)frame(Key::p, false);
+    devices.write(true);
+    check(frame(Key::p, true) == .5f && !time.paused(), "who writes a p stops nothing");
+}
+
 int main() {
+    pausing();
     pads();
     remapping(), savedControls(), recordings();
     handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();

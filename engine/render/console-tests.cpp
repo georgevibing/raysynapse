@@ -1,7 +1,9 @@
 // The log, the console and its panel. No device required.
 #include "console-panel.hpp"
 #include "console.hpp"
+#include "time-control.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
@@ -209,6 +211,37 @@ void panel() {
             draws.clear(), panel.draw(draws, {float(dice >> 20 & 1023), float(dice >> 10 & 1023)});
     }
 }
+
+void time() {
+    TimeControl time;
+    require(time.advance(.5f) == .5f && time.advance(-1) == 0 && time.advance(NAN) == 0, "it runs with the clock");
+    time.speed(.2f);
+    require(std::abs(time.advance(.5f) - .1f) < 1e-6f, "slow motion");
+    time.pause();
+    require(time.paused() && time.advance(.5f) == 0, "it stands still");
+    time.step(2);
+    require(time.advance(.5f) == time.stepSeconds && time.advance(0) == time.stepSeconds && time.advance(.5f) == 0, "two frames, each with the same length");
+    require(std::abs(time.seconds() - (.6 + 2. / 60)) < 1e-6, "all of it together");
+    time.step(5), time.pause(false);
+    require(std::abs(time.advance(.5f) - .1f) < 1e-6f, "it goes on, without the steps that were left");
+    for (const float bad : {-1.f, 101.f, NAN})
+        try {
+            time.speed(bad);
+            require(false, "a speed that makes no sense must be refused");
+        } catch (const std::invalid_argument&) {
+        }
+    Console console;
+    addCommands(console, time);
+    same(console.run("speed 2"), "speed is 2");
+    same(console.run("speed fast"), "speed needs a number from 0 to 100, not fast");
+    same(console.run("speed 2x"), "speed needs a number from 0 to 100, not 2x");
+    same(console.run("step 3"), "3 frames");
+    require(time.paused(), "step pauses");
+    same(console.run("step -1"), "step needs a whole number, not -1");
+    same(console.run("step 0"), "step needs a whole number, not 0");
+    same(console.run("pause"), "The game goes on");
+    same(console.run("pause"), "The game stands still. step moves it by one frame");
+}
 } // namespace
 
 int main() {
@@ -218,6 +251,7 @@ int main() {
         logs();
         threads();
         panel();
+        time();
     } catch (const std::exception& problem) {
         std::fprintf(stderr, "Console: %s\n", problem.what());
         return 1;

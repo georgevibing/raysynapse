@@ -130,6 +130,20 @@ struct ObjectInfo {
     double clipTime = 0;
 };
 
+// One part of a live object: what it is made of and how much of it was drawn. The pointers stay valid until
+// the next call that changes the stage.
+struct PartInfo {
+    std::uint32_t parts = 0;     // Of the model.
+    std::uint32_t triangles = 0; // At its finest.
+    std::uint32_t drawn = 0;     // In the last frame, with the level below. The same as triangles for an animated copy.
+    std::uint32_t level = 0, levels = 0; // 0 is the finest. How many simpler versions there are.
+    bool clusters = false;       // Virtual geometry chooses its triangles by itself.
+    const render::Material* material = nullptr;
+    const render::Texture* colour = nullptr; // Null without one, as the next two.
+    const render::Texture* normal = nullptr;
+    const render::Texture* surface = nullptr; // Roughness and metal.
+};
+
 // What Stage::pick() found, in world space.
 struct Hit {
     Object object{};        // The copy that was hit.
@@ -1306,27 +1320,33 @@ class Stage {
     [[nodiscard]] std::vector<ObjectInfo> objects() const {
         std::vector<ObjectInfo> out;
         out.reserve(liveObjects);
-        for (std::uint32_t slot = 0; slot < things.size(); ++slot) {
-            const auto& thing = things[slot];
-            if (!thing.alive)
-                continue;
-            const auto& asset = assets[thing.model];
-            ObjectInfo info;
-            info.object = {slot, thing.version, owner};
-            info.model = {thing.model, asset.version, owner};
-            info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
-            info.world = thing.at;
-            info.visible = thing.look.visible && thing.look.opacity > 0;
-            if (thing.pose) {
-                info.animated = true;
-                info.driven = thing.pose->player.driven();
-                info.clip = thing.pose->player.clip();
-                info.clipTime = thing.pose->player.time();
-                if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
-                    info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
-            }
-            out.push_back(info);
-        }
+        for (std::uint32_t slot = 0; slot < things.size(); ++slot)
+            if (things[slot].alive)
+                out.push_back(infoOf(slot));
+        return out;
+    }
+    // The same for one object. Empty for a stale or foreign handle.
+    [[nodiscard]] std::optional<ObjectInfo> info(Object object) const {
+        return find(object) ? std::optional(infoOf(object.slot)) : std::nullopt;
+    }
+    // One part of an object, for example Hit::part. Empty for a stale handle or a part that it does not have.
+    [[nodiscard]] std::optional<PartInfo> part(Object object, std::uint32_t number) const {
+        const auto* thing = find(object);
+        if (!thing || number >= assets[thing->model].parts.size())
+            return std::nullopt;
+        const auto& source = assets[thing->model].parts[number];
+        const auto id = thing->pose ? thing->pose->draws.first + number : thing->slots[number];
+        PartInfo out;
+        out.parts = std::uint32_t(assets[thing->model].parts.size());
+        out.triangles = out.drawn = source.indexCount / 3;
+        out.clusters = source.clusters != render::clusters::NONE;
+        out.levels = std::uint32_t(source.simpler.size());
+        if (!thing->pose && detailError > 0 && drawn[id] && drawn[id] <= source.simpler.size())
+            out.level = drawn[id], out.drawn = source.simpler[out.level - 1].indexCount / 3;
+        const auto& material = scene_.materials[scene_.draws[id].material];
+        const auto image = [&](int texture) { return texture < 0 ? nullptr : &scene_.textures[std::size_t(texture)]; };
+        out.material = &material;
+        out.colour = image(material.albedo), out.normal = image(material.normal), out.surface = image(material.orm);
         return out;
     }
 
@@ -1895,6 +1915,25 @@ class Stage {
     }
 
   private:
+    [[nodiscard]] ObjectInfo infoOf(std::uint32_t slot) const {
+        const auto& thing = things[slot];
+        const auto& asset = assets[thing.model];
+        ObjectInfo info;
+        info.object = {slot, thing.version, owner};
+        info.model = {thing.model, asset.version, owner};
+        info.modelName = asset.name ? std::string_view(*asset.name) : std::string_view{};
+        info.world = thing.at;
+        info.visible = thing.look.visible && thing.look.opacity > 0;
+        if (thing.pose) {
+            info.animated = true;
+            info.driven = thing.pose->player.driven();
+            info.clip = thing.pose->player.clip();
+            info.clipTime = thing.pose->player.time();
+            if (asset.rig && info.clip >= 0 && std::size_t(info.clip) < asset.rig->clips.size())
+                info.clipName = asset.rig->clips[std::size_t(info.clip)].name;
+        }
+        return info;
+    }
     // Whether a ray meets a box placed by `world` before `limit`.
     static bool crosses(const render::mesh_detail::RayFrame& ray, const glm::mat4& world, glm::vec3 minimum,
                         glm::vec3 maximum, double limit) {

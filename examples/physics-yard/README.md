@@ -23,7 +23,9 @@ A yard to break. Walk a crash test dummy up the stairs, swim, drive a buggy thro
 | **4** | Show what the physics sees, and its cost |
 | **5** | Show where the time of a frame goes |
 | **6** | Show the next [layer of the picture](../../docs/picture-layers.md), such as colour or shadow maps |
-| **F1** | Open the [console](../../docs/console.md). Try `time.speed 0.2`, `gravity 2`, `memory` or `help` |
+| **F1** | Open the [console](../../docs/console.md). Try `speed 0.2`, `gravity 2`, `memory` or `help` |
+| **P**, **N** | [Pause](../../docs/pause-and-inspect.md), and move on by one frame |
+| **I** | Say what is in the middle of the picture |
 | **`** | Fly freely, and back |
 
 ## What to try

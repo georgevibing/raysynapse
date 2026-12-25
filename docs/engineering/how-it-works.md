@@ -2078,6 +2078,14 @@ Guide: [Know why the graphics card failed](../graphics-failures.md).
 
 **Browser.** `uncapturederror` and `device.lost` fill a list on the page's side, and the next frame takes it. The page can listen to the same device. WebGPU tells nothing about how far the card came, so the names of the newest submission are all there is.
 
+## Pause and inspect
+
+Guide: [Pause the game and look at one thing](../pause-and-inspect.md).
+
+**Sources.** [Time](../../engine/render/time-control.hpp) · [Keys](../../engine/input/time-keys.hpp) · [Inspector](../../engine/stage/inspect.hpp)
+
+`TimeControl` holds no clock. It turns the real seconds of a frame into those of the game, so a test can drive it too. A step gives the same seconds each time, whatever the frame took. `Stage::part` reads the level that the last camera chose for a copy, and does not choose one itself.
+
 ## The check for a slower build
 
 Guide: [Check if a change made it slower](../measure.md).

@@ -1,4 +1,5 @@
 // Stage contracts on the CPU. Pass one valid rig pack for the animated cases.
+#include "inspect.hpp"
 #include "stage.hpp"
 #include "../animation/graph.hpp"
 #include "../render/mesh.hpp"
@@ -1305,6 +1306,24 @@ void picking(const std::vector<std::byte>& rig) {
     check(hit && hit->object == low && hit->part == 0 && std::abs(hit->distance - 50) < 1e-4f &&
               glm::length(hit->position - glm::vec3(.4f, 0, .3f)) < 1e-4f && glm::length(hit->normal - glm::vec3(0, -1, 0)) < 1e-5f,
           "The nearest copy, part and point");
+    // What it is, in words.
+    const auto part = stage.part(low, 1);
+    check(part && part->parts == 2 && part->triangles == 4 && part->drawn == part->triangles && !part->level && !part->clusters && part->material && !part->normal, "One part of it");
+    check(stage.info(low)->modelName == "plank" && !stage.part(low, 2) && !stage.part({}, 0) && !stage.info({}), "A part that it does not have");
+    const auto words = stage::describe(stage, *hit);
+    check(words.starts_with("plank\nPart 1 of 2, 50.00 m away\nAt 0.40 0.00 0.30\n" + std::to_string(part->triangles) + " triangles\nMaterial "), "What was hit, in words");
+    render::DebugDraw draws;
+    stage::draw(draws, stage, *hit);
+    check(!draws.empty(), "A box and the words");
+    render::Console console;
+    std::optional<render::Ray> way = up(.4f, .3f);
+    stage::addCommands(console, stage, [&] { return way; });
+    check(console.run("what") == words, "The same in the console");
+    way.reset();
+    check(console.run("what") == "Nothing", "Nothing there");
+    stage::Hit old = *hit;
+    old.object = {};
+    check(stage::describe(stage, old) == "It is gone", "A stale hit");
     check(!stage.pick(down(.4f, .3f)), "The back of a one-sided surface is passed over");
     for (auto& m : stage.materials(plank))
         m.doubleSided = true;

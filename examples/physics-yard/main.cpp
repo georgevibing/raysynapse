@@ -17,10 +17,12 @@
 #include <engine/physics/vehicle.hpp>
 #include <engine/physics/water.hpp>
 #include <engine/render/camera-director.hpp>
+#include <engine/stage/inspect.hpp>
 #include <engine/text/hud.hpp>
 
 #include <engine/device/console-commands.hpp>
 #include <engine/input/console-keys.hpp>
+#include <engine/input/time-keys.hpp>
 #include <engine/render/profile-panel.hpp>
 #include <deque>
 #include <optional>
@@ -139,7 +141,9 @@ class PhysicsYard final : public host::Game {
     render::Log log;
     render::Console console; // F1.
     render::ConsolePanel lines{console};
-    float speed = 1, pull = 9.81f, exposure = 1;
+    render::TimeControl clock; // P stops it and N moves it by one frame.
+    bool looking = false;      // Says what is in the middle of the picture. I.
+    float pull = 9.81f, exposure = 1;
 
     // What is solid. The world comes first, because all others use it.
     physics::World world{rules()};
@@ -181,12 +185,12 @@ class PhysicsYard final : public host::Game {
         return {stick.x * c + stick.y * s, 0, stick.x * s - stick.y * c};
     }
     // Plates that lie or stand, as one thing. The whole one is shown until it breaks.
-    void breakable(const Models& models, const physics::Pose& at, vec2 size, float deep, unsigned columns, unsigned rows, Look face, Look inside, const physics::BreakSettings& how, physics::BodySettings body, float wild = .8f) {
+    void breakable(const Models& models, const physics::Pose& at, vec2 size, float deep, unsigned columns, unsigned rows, Look face, Look inside, const physics::BreakSettings& how, physics::BodySettings body, std::string name, float wild = .8f) {
         std::vector<stage::Object> pieces;
         for (const auto& cell : cut(size, columns, rows, 4711 + columns, wild))
-            pieces.push_back(stage.spawn(stage.load(models.piece(cell, deep, face, inside)), (at * physics::Pose{vec3(cell.middle, 0)}).matrix()));
+            pieces.push_back(stage.spawn(stage.load(models.piece(cell, deep, face, inside), "Piece of " + name), (at * physics::Pose{vec3(cell.middle, 0)}).matrix()));
         const vec2 e = size / 2.f;
-        const auto whole = stage.spawn(stage.load(models.piece({{{-e.x, -e.y}, {e.x, -e.y}, {e.x, e.y}, {-e.x, e.y}}}, deep, face, inside)), at.matrix());
+        const auto whole = stage.spawn(stage.load(models.piece({{{-e.x, -e.y}, {e.x, -e.y}, {e.x, e.y}, {-e.x, e.y}}}, deep, face, inside), name), at.matrix());
         const physics::Cracks cracks(physics::piecesOf(stage, pieces, at));
         body.at = at.at, body.turn = at.turn;
         pictures.add(things.add(cracks, how, body), pieces, whole);
@@ -219,8 +223,8 @@ class PhysicsYard final : public host::Game {
 
         // Things that break.
         const auto still = physics::Motion::still;
-        breakable(models, {wallAt + vec3(0, wallSize.y / 2, 0)}, wallSize, .24f, 11, 6, Look::concrete, Look::inside, {.strength = 110, .carries = 900, .rubble = On::rubble}, {.motion = still, .layer = On::house, .material = Of::concrete, .mass = 1800});
-        breakable(models, {paneAt + vec3(0, paneSize.y / 2 + .01f, 0)}, paneSize, .03f, 9, 8, Look::glass, Look::glass, {.strength = 12, .shatters = true, .rubble = On::rubble}, {.motion = still, .layer = On::thing, .material = Of::glass}, 1);
+        breakable(models, {wallAt + vec3(0, wallSize.y / 2, 0)}, wallSize, .24f, 11, 6, Look::concrete, Look::inside, {.strength = 110, .carries = 900, .rubble = On::rubble}, {.motion = still, .layer = On::house, .material = Of::concrete, .mass = 1800}, "Wall");
+        breakable(models, {paneAt + vec3(0, paneSize.y / 2 + .01f, 0)}, paneSize, .03f, 9, 8, Look::glass, Look::glass, {.strength = 12, .shatters = true, .rubble = On::rubble}, {.motion = still, .layer = On::thing, .material = Of::glass}, "Pane", 1);
         roof(models);
 
         // A lift, and a bar that turns.
@@ -266,7 +270,7 @@ class PhysicsYard final : public host::Game {
                 for (int i = 0; i < 3; ++i)
                     pieces.push_back(stage.spawn(side, glm::translate(mat4(1), roofAt + vec3(x * (roofSize.x / 2 - .5f), pillar / 3 * (float(i) + .5f), z * (roofSize.y / 2 - .5f)))));
         for (const auto& cell : cut(roofSize, 7, 5, 99, .6f))
-            pieces.push_back(stage.spawn(stage.load(models.piece(cell, .28f, Look::concrete, Look::inside)), physics::Pose{roofAt + vec3(cell.middle.x, pillar + .14f, -cell.middle.y), flat}.matrix()));
+            pieces.push_back(stage.spawn(stage.load(models.piece(cell, .28f, Look::concrete, Look::inside), "Piece of roof"), physics::Pose{roofAt + vec3(cell.middle.x, pillar + .14f, -cell.middle.y), flat}.matrix()));
         const physics::Cracks cracks(physics::piecesOf(stage, pieces, {roofAt}));
         pictures.add(things.add(cracks, {.strength = 220, .carries = 36000, .rubble = On::rubble}, {.at = roofAt, .motion = physics::Motion::still, .layer = On::house, .material = Of::concrete}), pieces);
     }
@@ -323,6 +327,10 @@ class PhysicsYard final : public host::Game {
         const auto view = cameras.shown();
         const auto hit = world.ray(view.eye + view.forward() * (follow.distance + .4f), view.forward() * 60.f, {.layers = {On::ground, On::house, On::dummy, On::thing, On::car, On::rubble}});
         return hit ? std::optional(hit->at) : std::nullopt;
+    }
+    [[nodiscard]] std::optional<render::Ray> middle() const { // From just behind the driver or the walker on.
+        const auto view = cameras.shown();
+        return render::Ray{view.eye + view.forward() * (flying ? 0.f : follow.distance + .4f), view.forward(), 80};
     }
     void throwBall() {
         const vec3 forward = cameras.shown().forward(), from = subject.position + vec3(0, mode == Mode::drive ? 1.1f : .45f, 0) + glm::normalize(vec3(forward.x, 0, forward.z)) * .9f;
@@ -383,8 +391,8 @@ class PhysicsYard final : public host::Game {
         const float low = float(height) / unit;
         line("Physics Yard", {32, 22}, 36);
         line(hint(), {34, 74}, 18);
-        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times   6 layers"
-                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times   6 layers", {34, low - 42}, 18);
+        line(mode == Mode::drive ? "W S drive   A D steer   Space handbrake   E get out   1 throw   2 bomb   Q back in time   4 shapes   5 times   6 layers   P pause   I what is it"
+                                 : "W A S D walk   Shift run   Space jump   E car   1 throw   2 bomb   3 let go   Q back in time   4 shapes   5 times   6 layers   P pause   I what is it", {34, low - 42}, 18);
         const auto s = world.stats();
         const auto shown = pipeline->debugDrawStats();
         if (shapes)
@@ -430,7 +438,8 @@ class PhysicsYard final : public host::Game {
 
     // What a line in the console can change. F1 opens it, and game.console('help') in the browser's own.
     void commands() {
-        console.add("time.speed", speed, "Of the whole yard. 0.2 is slow motion", {0, 3});
+        render::addCommands(console, clock);
+        stage::addCommands(console, stage, [&] { return middle(); });
         console.add("gravity", pull, "Metres a second, each second", {0, 40}, [&] { world.gravity({0, -pull, 0}); });
         console.add("exposure", exposure, "A factor on the light of the picture", {.05, 20});
         console.add("shapes", shapes, "What the physics sees, as key 4", [&] { world.watch(shapes, shapes); });
@@ -491,7 +500,11 @@ class PhysicsYard final : public host::Game {
 
     void update(const host::Input& asked, float seconds) override {
         const auto input = input::drive(lines, *host::devices) ? host::Input{} : asked; // Who writes does not walk.
-        seconds *= speed;
+        input::drive(clock, *host::devices);
+        for (const auto& event : host::devices->events())
+            looking ^= !lines.open && event.type == input::Event::Type::control && event.control == input::Control(input::Key::i) && event.value.x == 1;
+        const float real = seconds; // For the camera, which moves also while the yard stands still.
+        seconds = clock.advance(real);
         if (input.pressed(host::Key::backtick))
             flying = !flying, fly.begin(cameras.shown());
         if (input.pressed(host::Key::digit4))
@@ -541,16 +554,16 @@ class PhysicsYard final : public host::Game {
         follow.distance += ((driving ? 7.2f : mode == Mode::down || me.rising() ? 7.2f : 4.2f) - follow.distance) * std::min(1.f, 4 * seconds);
         follow.shoulder += (vec3(driving ? 0 : .62f, mode == Mode::down ? 1.3f : .22f, 0) - follow.shoulder) * std::min(1.f, 4 * seconds);
         follow.recentre = driving ? .9f : 0;
-        auto view = follow.update(subject, flying ? vec2(0) : input.look, seconds);
+        auto view = follow.update(subject, flying ? vec2(0) : input.look, real);
         if (view.eye.x > pondLow.x && view.eye.x < pondHigh.x && view.eye.z > pondLow.z && view.eye.z < pondHigh.z)
             view.eye.y = std::max(view.eye.y, pondHigh.y + .5f); // Not under water.
         cameras.offer(0, view, {.name = "follow"});
         if (flying) {
             const auto stick = input.move();
             fly.speed = input.down(host::Key::shift) ? 15.f : 5.f;
-            cameras.offer(1, fly.update({stick.x, float(input.down(host::Key::e)) - float(input.down(host::Key::q)), stick.y}, input.look, seconds), {.priority = 1, .leave = .4f, .name = "free flight"});
+            cameras.offer(1, fly.update({stick.x, float(input.down(host::Key::e)) - float(input.down(host::Key::q)), stick.y}, input.look, real), {.priority = 1, .leave = .4f, .name = "free flight"});
         }
-        cameras.step(seconds);
+        cameras.step(real);
         if (const auto report = stage.update(seconds); !report)
             problem = report.message();
         else if (!world.problems().empty())
@@ -645,6 +658,10 @@ class PhysicsYard final : public host::Game {
             showShapes(shot.camera);
         if (profiler.running())
             panel.corner = {float(width) - 510, 40}, panel.draw(draws, profiler);
+        if (looking)
+            if (const auto way = middle())
+                if (const auto hit = stage.pick(*way))
+                    stage::draw(draws, stage, *hit, {16, 112});
         lines.draw(draws, {width, height});
         effects.debugDraw = &draws;
         effects.finish.layer = picture;
