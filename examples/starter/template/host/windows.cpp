@@ -6,6 +6,8 @@
 #include "resolution.hpp"
 #include "script.hpp"
 #include "state.hpp"
+
+#include <engine/device/capture-tool.hpp>
 #ifdef RS_TIER_REPLAY
 #include <tier-replay.hpp>
 #endif
@@ -51,6 +53,8 @@ constexpr const char* usage = R"(Options
   --debug         Enable the D3D12 debug layer from Windows Graphics Tools
   --debug-shaders The same, and check what shaders read and write. Very slow
   --software      Draw with the processor, for a test without a graphics card. Very slow
+  --gpu-capture FILE  With --smoke, let RenderDoc or PIX record the last frame to FILE
+  --capture-tool  Get PIX ready, so that `capture` in the console can record a frame
   --hdr-probe N   Play N scripted frames in the window, press 5 at a third and two thirds
                   of them and print the output state every 30 frames and after each press
 )";
@@ -81,6 +85,8 @@ struct Options {
     unsigned warm = 60;
     fs::path live, resume; // Given by ./dev. See live.hpp.
     std::string locale = "en-US";
+    fs::path gpuCapture;
+    bool captureTool = false;
     bool vsync = true, debug = false, debugShaders = false, software = false, help = false, uncompressedTextures = false;
     std::optional<host::Preset> quality;
     bool qualitySet = false; // Scripted captures keep their original size unless explicitly overridden.
@@ -125,6 +131,10 @@ Options parse(int argc, wchar_t** argv) {
             out.tour = number(next()), out.hdrProbe = true;
         else if (arg == L"--capture")
             out.capture = fs::path(next());
+        else if (arg == L"--gpu-capture")
+            out.gpuCapture = fs::path(next()), out.captureTool = true;
+        else if (arg == L"--capture-tool")
+            out.captureTool = true;
         else if (arg == L"--frames")
             out.frames = fs::path(next());
         else if (arg == L"--state")
@@ -424,6 +434,10 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
         if (recording)
             recording->frame();
         game->observeState(wantState && i + 1 == options.smoke);
+        const bool forTool = !options.gpuCapture.empty() && i + 1 == options.smoke;
+        if (forTool)
+            if (const auto answer = engine::gpu::beginCapture(options.gpuCapture); !answer)
+                throw std::runtime_error(answer.text);
         const auto t0 = Clock::now();
         phase = "Game::update";
 #ifdef RS_TIER_REPLAY
@@ -435,6 +449,8 @@ void smoke(const Options& options, std::string& stage, std::string& phase, unsig
 #endif
         if (!options.frames.empty())
             game->renderer().capture(options.frames / (std::to_string(i) + ".png"));
+        if (forTool)
+            std::cout << engine::gpu::endCapture().text << std::endl;
         framesDone = i + 1;
         times.push_back(std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
         if (trackFrames)
@@ -554,6 +570,8 @@ int wmain(int argc, wchar_t** argv) {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const auto options = parse(argc, argv);
         reportFile = options.report;
+        if (options.captureTool)
+            std::cout << "Records frames: " << engine::gpu::captureToolName(engine::gpu::prepareCapture()) << std::endl;
         if (options.help)
             std::cout << usage;
         else if (!options.script.empty())

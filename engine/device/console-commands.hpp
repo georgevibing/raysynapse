@@ -2,8 +2,11 @@
 
 #include "../render/console.hpp"
 #include "../render/profile.hpp"
+#include "capture-tool.hpp"
 #include "pipeline.hpp"
 #include <charconv>
+#include <chrono>
+#include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -17,7 +20,7 @@ struct ConsoleParts {
     PictureLayer* layer = nullptr;        // Adds `layer`. Give it to Finish::layer in each frame.
     render::Profiler* profiler = nullptr; // Adds `profiler`.
 };
-// Adds `graphics`, `memory` and `lose-device`, and what the parts allow. See docs/console.md.
+// Adds `graphics`, `memory`, `capture` and `lose-device`, and what the parts allow. See docs/console.md.
 inline void addCommands(render::Console& console, ConsoleParts parts) {
     using Words = render::Console::Words;
     if (!parts.pipeline)
@@ -38,6 +41,15 @@ inline void addCommands(render::Console& console, ConsoleParts parts) {
         if (!words.empty())
             (void)std::from_chars(words[0].data(), words[0].data() + words[0].size(), most);
         return pipeline().memory().text(most);
+    });
+    console.command("capture", "Lets RenderDoc or PIX record the next frame. capture 3 takes three", [](Words words) {
+        unsigned frames = 1;
+        if (!words.empty())
+            (void)std::from_chars(words[0].data(), words[0].data() + words[0].size(), frames);
+        // Beside those that RenderDoc makes by itself. The time keeps them apart.
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return captureTool() == CaptureTool::none ? captureFrames("none").text
+                                                  : captureFrames(std::filesystem::temp_directory_path() / "RaySynapse" / ("capture-" + std::to_string(now)), frames).text;
     });
     console.command("lose-device", "Ends the graphics card, to see what the game says then", [pipeline](Words) {
         pipeline().loseDevice();

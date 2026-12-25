@@ -283,7 +283,7 @@ jobs:
             for (const game of ["physics-yard", "toy-town"])
               for (const step of [["-S", `examples/${game}`, "-B", `out/${game}`, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"], ["--build", `out/${game}`]])
                 if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
-            for (const step of [["out/physics-yard", "-DBUILD_TESTING=ON"], ["--build", "out/physics-yard", "--target", "engine-graphics-failure-tests"]])
+            for (const step of [["-S", "engine", "-B", "out/failures", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=ON", "-DENGINE_BUILD_DEVICE=ON"], ["--build", "out/failures", "--target", "engine-graphics-failure-tests"]])
               if (spawnSync("cmake", step, { env, stdio: "inherit" }).status !== 0) process.exit(1);
           '
           test -s out/physics-yard/player/content/dummy.rig
@@ -297,7 +297,7 @@ jobs:
         if: matrix.player == 'windows'
         shell: bash
         run: |
-          "$(find out/physics-yard -name engine-graphics-failure-tests.exe | head -n 1)"
+          "$(find out/failures -name engine-graphics-failure-tests.exe | head -n 1)"
           node tools/draw-windows.mjs out/drawn out/physics-yard/player/physics-yard.exe:low:debug out/physics-yard/player/physics-yard.exe:high out/toy-town/player/toy-town.exe:high
 
       - name: Keep the pictures of Windows

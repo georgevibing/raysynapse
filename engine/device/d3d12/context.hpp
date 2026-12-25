@@ -114,6 +114,7 @@ class Context {
     [[nodiscard]] std::optional<gpu::LostDevice> lost() const;
     // Of any context that has stopped.
     [[nodiscard]] static std::optional<gpu::LostDevice> anyLost();
+    [[nodiscard]] static bool any(); // Whether one exists now.
     [[nodiscard]] UINT64 allocated() const;
     // Keeps the object in the list of what lies in memory until it is gone. Does nothing unless Choice::follow.
     void follow(ID3D12Object& object, std::string label, render::MemoryKind kind, UINT64 bytes) const;
