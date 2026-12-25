@@ -3,7 +3,7 @@ import { Cameras } from './cameras.js';
 import { renderSize, tuner } from './device-support.js';
 import { fail, RaySynapseError } from './errors.js';
 import { components } from './math.js';
-import { download, Native, preload } from './native.js';
+import { Native, preload } from './native.js';
 import { Lights, Model, SceneObject, type Light, type SpawnOptions } from './objects.js';
 import { enums, type BodyShade, type Budget, type Effects, type IndirectSurface, type LightGrid, type Lighting, type LightSettings, type Material, type Output, type Quality, type ReflectionPlane, type Structs, type ViewSettings } from './options.gen.js';
 import { assign, makeView, snapshot } from './options.js';
@@ -12,6 +12,7 @@ import { groupsFor } from './shaders.js';
 import { applySky, type SkyOptions, type SkySource } from './sky.js';
 import { takeDevice, type Started, type Support } from './support.js';
 import type { Device, Input, Level, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
+import { download } from './wasm.js';
 
 /** What {@link createRenderer} takes. Only `canvas` is required. */
 export interface RendererOptions {

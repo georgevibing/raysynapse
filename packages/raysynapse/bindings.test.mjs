@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { classes, otherStructs, structs } from './bindings.mjs';
+import { parseHeader } from '../../tools/digest.mjs';
+import { modules } from './bindings.mjs';
 import { generate, outputs, readModel, root } from './generate.mjs';
 
 const source = (file) => readFileSync(join(root, file), 'utf8').replaceAll('\r\n', '\n');
@@ -18,7 +19,7 @@ const changed = (file, from, to) => (path) => {
 };
 
 test('every public option and method is generated, bound or skipped with a reason', () => {
-  assert.deepEqual(readModel().problems, []);
+  for (const module of Object.values(modules)) assert.deepEqual(readModel(undefined, module).problems, []);
 });
 
 test('the generated files are current', () => {
@@ -29,8 +30,8 @@ test('the generated files are current', () => {
 const fog = 'engine/device/fog.hpp', line = 'struct Fog {';
 test('a new option reaches C++ and TypeScript with no other edit', () => {
   const made = generate(changed(fog, line, `${line}\n    // How brightly the test glows.\n    float testGlow = .25f;`));
-  assert.match(made[outputs.cpp], /testGlow/);
-  assert.match(made[outputs.ts], /How brightly the test glows\.\s+\* @defaultValue 0\.25\s+\*\/\s+testGlow: number;/);
+  assert.match(made[outputs.options.cpp], /testGlow/);
+  assert.match(made[outputs.options.ts], /How brightly the test glows\.\s+\* @defaultValue 0\.25\s+\*\/\s+testGlow: number;/);
 });
 
 test('an option of an unknown type, a new struct and a new method are named', () => {
@@ -44,17 +45,37 @@ test('an option of an unknown type, a new struct and a new method are named', ()
 
 test('every skipped name has a reason', () => {
   const reason = (text, what) => assert.ok(typeof text === 'string' && text.length > 8, `${what} needs a reason in bindings.mjs`);
-  for (const { cpp, skip = {} } of structs) for (const [name, why] of Object.entries(skip)) reason(why, `${cpp}::${name}`);
-  for (const names of Object.values(otherStructs)) for (const [name, why] of Object.entries(names)) reason(why, name);
-  for (const { cpp, methods } of classes) for (const [name, entry] of Object.entries(methods)) reason(entry.skip ?? entry.to ?? entry, `${cpp}::${name}`);
+  const all = (what) => Object.values(modules).flatMap((module) => Object.values(module[what]));
+  for (const { cpp, skip = {} } of all('structs')) for (const [name, why] of Object.entries(skip)) reason(why, `${cpp}::${name}`);
+  for (const names of all('otherStructs')) for (const [name, why] of Object.entries(names)) reason(why, name);
+  for (const { cpp, methods } of all('classes')) for (const [name, entry] of Object.entries(methods)) reason(entry.skip ?? entry.to ?? entry, `${cpp}::${name}`);
 });
 
-test('TypeScript calls the methods that the bridge has', () => {
-  const bridge = source('packages/raysynapse/native/bridge.cpp'), native = source('packages/raysynapse/src/native.ts');
-  const listed = bridge.slice(bridge.indexOf('#define METHOD(name)')).split('\n').slice(1).join('\n');
-  const inCpp = [...listed.matchAll(/METHOD\((\w+)\)/g)].map((m) => m[1]).sort();
-  const block = native.slice(native.indexOf('export interface NativeRenderer {')).split('\n}')[0];
-  const inTs = [...block.matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1]).sort();
-  assert.ok(inCpp.length > 50);
-  assert.deepEqual(inTs, inCpp);
+test('TypeScript calls the methods that the bridges have', () => {
+  for (const [cpp, ts, type] of [['bridge.cpp', 'native.ts', 'NativeRenderer'], ['sound.cpp', 'sound.ts', 'NativeSounds']]) {
+    const bridge = source(`packages/raysynapse/native/${cpp}`), script = source(`packages/raysynapse/src/${ts}`);
+    const listed = bridge.slice(bridge.indexOf('#define METHOD(name)')).split('\n').slice(1).join('\n');
+    const inCpp = [...listed.matchAll(/METHOD\((\w+)\)/g)].map((m) => m[1]).sort();
+    const block = script.slice(script.indexOf(`export interface ${type} {`)).split('\n}')[0];
+    const inTs = [...block.matchAll(/^ {2}(\w+)\(/gm)].map((m) => m[1]).sort();
+    assert.ok(inCpp.length > 40);
+    assert.deepEqual(inTs, inCpp, cpp);
+  }
+});
+
+test('what a sound call leaves out is the same in C++ and TypeScript', () => {
+  const { members } = parseHeader(source('engine/sound/sound.hpp'), 'sound.hpp').find((item) => item.name === 'Mixer'), script = source('packages/raysynapse/src/sound.ts');
+  let compared = 0;
+  for (const { name, signature } of members) {
+    const { to } = { to: modules.sound.classes[0].methods[name], ...modules.sound.classes[0].methods[name] };
+    if (typeof to !== 'string' || !to.startsWith('Sounds.')) continue;
+    // The one that has the code. The others only show their types.
+    const lines = [...script.matchAll(new RegExp(`^ {2}${name}\\(.*\\{.*$`, 'gm'))].map((m) => m[0]).join('\n');
+    for (const [, parameter, value] of signature.matchAll(/float (\w+) = ([\d.]+)f?(?=[,)])/g)) {
+      const own = lines.match(new RegExp(`\\b${parameter} = ([\\d.]+)`))?.[1] ?? script.match(/more as number \?\? ([\d.]+)/)[1]; // The second one is drive().
+      assert.equal(Number(own), Number(value), `${name}: ${parameter}`);
+      ++compared;
+    }
+  }
+  assert.ok(compared > 8, `only ${compared} were compared`);
 });

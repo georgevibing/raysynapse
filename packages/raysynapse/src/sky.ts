@@ -1,7 +1,8 @@
 import { fail } from './errors.js';
 import { components } from './math.js';
-import { download, type Native } from './native.js';
+import type { Native } from './native.js';
 import type { Vec3 } from './types.js';
+import { download } from './wasm.js';
 
 /** Colours of a clear sky, in linear light. */
 export interface SkyGradient { readonly top?: Vec3; readonly horizon?: Vec3; readonly ground?: Vec3 }

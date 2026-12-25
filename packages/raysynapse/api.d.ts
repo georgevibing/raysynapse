@@ -1,4 +1,4 @@
-// Every public type of the package except the options, which are in src/options.gen.ts.
+// Every public type of the package except the options, which are in src/options.gen.ts and src/sound.gen.ts.
 // Update it with: node packages/raysynapse/build.mjs --api
 
 // camera.d.ts
@@ -678,6 +678,119 @@ export interface SkyOptions {
 }
 /** The address of a Radiance `.hdr` or OpenEXR `.exr` picture, its bytes, a file, pixels, a gradient, or null for none. */
 export type SkySource = string | URL | ArrayBuffer | Blob | SkyPixels | SkyGradient | null;
+
+// sound.d.ts
+import { groups, type Barrier, type Change, type Config, type Duck, type Falloff, type Group, type Headphones, type Heard, type Info, type Limit, type Listener, type Loop, type Muffle, type Music, type Part, type Play, type Priority, type Problem, type Room, type State, type Vary, type Voice, type Zone } from './sound.gen.js';
+import type { Input, Vec3, Vector3Tuple } from './types.js';
+export { groups };
+export type { Barrier, Change, Config, Duck, Falloff, Group, Headphones, Heard, Info, Limit, Listener, Loop, Muffle, Music, Part, Play, Priority, Problem, Room, State, Vary, Voice, Zone };
+export type { Cone, Curve, Layer, LimitStop, SoundStage, SoundStatus, Space, When } from './sound.gen.js';
+export { RaySynapseError, type ErrorCode } from './errors.js';
+export type { Input, Vec2, Vec3, Vector2Tuple, Vector3Tuple } from './types.js';
+/** What {@link createSounds} takes: the options of the mixer, and where its module is. */
+export interface SoundOptions extends Input<Config> {
+    /** The address of the `dist` folder, when your bundler or server puts `raysynapse-sound.wasm` somewhere else. */
+    readonly assetBase?: string | URL;
+}
+/** Where the player hears from. `renderer.camera` is one. */
+export interface Ear {
+    readonly position: Vec3;
+    readonly direction: Vec3;
+    readonly up: Vec3;
+}
+/** Say what stands between a sound and the listener, for example with a ray of your physics engine. */
+export type Walls = (sound: Vector3Tuple, listener: Vector3Tuple) => Input<Barrier>;
+/** An address, or the bytes of a .wav, .ogg or .mp3 file. */
+export type SoundSource = string | URL | Blob | ArrayBuffer | ArrayBufferView;
+/** Volumes are factors: 1 is as recorded and 0 is silent. `decibels(-6)` is 0.5. */
+export declare const decibels: (value: number) => number;
+/**
+ * Make a mixer. Browsers let a page sound after the first click, tap or key press, and the mixer waits
+ * for it by itself. `sounds.state.status` says so.
+ */
+export declare function createSounds(options?: SoundOptions): Promise<Sounds>;
+/**
+ * Loads, plays and mixes sounds. Play them by the name you load them with. A sound that cannot play is
+ * skipped, and `problems` and the console say why. A call for a voice that ended returns false.
+ */
+export declare class Sounds {
+    #private;
+    /** Once a frame, with the seconds since the last. Sends what changed and hears what ended. */
+    update(seconds: number): void;
+    /** Download or take a sound and give it a name. A name that is in use gets the new samples, and copies that play go on with the old ones. */
+    load(name: string, source: SoundSource): Promise<Info>;
+    /** Forget a sound. Its copies stop. */
+    unload(name: string): boolean;
+    info(name: string): Info;
+    /** Nothing is being read any more. */
+    get ready(): boolean;
+    /** Play a sound. Returns null when a limit or a mistake kept it from starting. */
+    play(name: string, options?: Input<Play>): Voice | null;
+    /** Sounds that are never quite the same. `step1`, `step2` and `step3` need no more than `play('step')`. This changes pitch and volume a little too, and with `files` it makes a new name. */
+    vary(name: string, how?: Input<Vary>): boolean;
+    /** Start a sound that follows a value, then tell it the value every frame. The voice moves, fades and stops as one. */
+    drive(sound: readonly Input<Loop>[], value: number, options?: Input<Play>): Voice | null;
+    drive(voice: Voice | null, value: number, seconds?: number): boolean;
+    stop(target: Voice | Group | null, fade?: number): boolean;
+    /** A group is paused with everything below it. */
+    pause(target: Voice | Group | null): boolean;
+    resume(target: Voice | Group | null): boolean;
+    /** Set the volume of a voice or a group, or read that of a group. */
+    volume(group: Group): number;
+    volume(target: Voice | Group | null, volume: number, seconds?: number): boolean;
+    pitch(voice: Voice | null, pitch: number, seconds?: number): boolean;
+    /** Cut tones above so many hertz: 800 is behind a wall, 24000 is nothing. */
+    treble(target: Voice | Group | null, hertz: number, seconds?: number): boolean;
+    /** Give a voice a place, or a new one. Call it every frame for something that moves. */
+    move(voice: Voice | null, at: Vec3, facing?: Vec3): boolean;
+    /** Also true while it is paused, delayed or loading. */
+    playing(voice: Voice | null): boolean;
+    /** Play this music, and fade over from what plays now. Call it as often as you like: the same piece goes on. */
+    music(piece: string | Input<Music>, how?: Input<Change>): void;
+    stopMusic(how?: Input<Change>): void;
+    /** Turn a layer of the music up or down, for example with the danger the player is in. False: there is no such layer. */
+    layer(index: number, volume: number, seconds?: number): boolean;
+    /** Beats of the music since the first one, for lights and steps that follow it. 0 without a tempo. */
+    get beat(): number;
+    /** A group of your own, for example `group('engines')`. The same name gives the same group. */
+    group(name: string, parent?: Group): Group;
+    /** Turn `group` down while `under` is heard: `duck(groups.music, groups.speech)`. Call it once. */
+    duck(group: Group, under: Group, how?: Input<Duck>): boolean;
+    /** Save a mix, then `blend` it in and out. Several can be in use at once. The volumes the player chose stay. */
+    save(mix: string, parts: readonly Input<Part>[]): boolean;
+    /** 0 takes a saved mix out again. */
+    blend(mix: string, amount?: number, seconds?: number): boolean;
+    /** Play every file of a group as if it was recorded at this loudness, in LUFS. It counts for sounds that start from now on. 0 ends it. */
+    level(group: Group, lufs: number): void;
+    /** Start `state.loudness` again. */
+    measure(): void;
+    /** Limit the copies of one sound or of a whole group. */
+    limit(target: string | Group, limit: Input<Limit>): void;
+    /** Of what starts in the group from now on. */
+    priority(group: Group, priority: Priority): void;
+    /** Where the player hears from: `renderer.camera`, or a place of your own. Call it every frame, before `update`. Distances are measured from `body`, for example the character of a game seen from behind. */
+    listen(from: Ear | Input<Listener>, body?: Vec3 | null): void;
+    /** For the settings of the game. */
+    headphones(choice: Headphones): void;
+    /** The echo where the listener is. Zones blend, and where they overlap the last one counts. The list replaces the one before. Only sounds with a place echo. */
+    rooms(zones: readonly Input<Zone>[], outside?: Input<Room>): void;
+    /** Muffle what is behind walls. The query is asked during `play` and `update`. What it throws comes out of the next `update`. Null ends it. */
+    walls(query: Walls | null, how?: Input<Muffle>): void;
+    /** Open the speakers again. For a button in the settings: some phones lose the sound of a page without telling it. */
+    restart(): void;
+    /** Whether sound comes out and why not, how many copies play, how loud it is and what the music does. */
+    get state(): State;
+    /** Everything that went wrong, each once, oldest first. */
+    get problems(): readonly Problem[];
+    /** For a debug view: every copy that plays, the loudest first, and why some of them are not heard. */
+    voices(): readonly Heard[];
+    /** One sentence: why this sound is not heard, or how loud it is. */
+    why(name: string): string;
+    /** All of this as text, for tools and agents. */
+    json(): string;
+    /** Stop everything and give the memory back. */
+    dispose(): void;
+}
 
 // support.d.ts
 import type { Level } from './types.js';

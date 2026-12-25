@@ -31,7 +31,7 @@
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
 
 namespace package {
-enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point };
+enum class Kind : std::uint32_t { bool_, flag, i32, u32, u64, f32, f64, vec2, vec3, vec4, string, enum_, struct_, list, point, view, vector };
 template <class T> consteval Kind kindOf() {
     using enum Kind;
     if constexpr (std::is_same_v<T, bool>) return bool_;

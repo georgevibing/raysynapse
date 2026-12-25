@@ -1,6 +1,6 @@
 # TypeScript example
 
-The robot walks around a yard with crates and a lamp, in about 85 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) holds the keyboard, the pointer and the flying camera. Read [the guide](../../docs/typescript.md) for the package itself.
+The robot walks around a yard with crates and a lamp, and its motor hums, in about 95 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) holds the keyboard, the pointer and the flying camera. Read [the guide](../../docs/typescript.md) for the package itself.
 
 ## Play it
 
@@ -24,10 +24,11 @@ You need [Emscripten, Slang, CMake and Ninja](../../docs/build.md), because this
 
 ## Start your own
 
-Copy `index.html`, `main.ts` and `controls.ts` into a new [Vite](https://vite.dev/guide/) project with `raysynapse` installed, and put a `robot.glb` in `public/`. The robot of this example is in [the starter](../starter/template/models/).
+Copy `index.html`, `main.ts` and `controls.ts` into a new [Vite](https://vite.dev/guide/) project with `raysynapse` installed, and put `robot.glb` and `sounds/` in `public/`. The [robot](../starter/template/models/) and the [sounds](../starter/template/sounds/) of this example are in the starter.
 
 ## What to expect
 
 - The first frame shows the robot, its shadow and the crates. Fog appears a moment after the first **F**, because its shaders download then.
 - In a browser without WebGPU the page says what to do and stops before the renderer downloads.
+- The motor follows the robot, a copy and a click have a sound where they happen, and all of it starts with the first click or key.
 - If the graphics device is lost, the page asks you to reload.

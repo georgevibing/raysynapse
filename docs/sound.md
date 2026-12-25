@@ -68,7 +68,7 @@ The groups are `all`, `music`, `effects`, `speech` and `menus`. Make your own wi
 
 ### Load before the first use
 
-A file is read when it is first played, in the background, and starts a moment later. Call `sounds.load("jump")` while the level loads and it starts at once. `load(name, bytes)` takes a file from memory, and replaces the sound of that name while the game runs.
+A file is read when it is first played, in the background, and starts a moment later. Call `sounds.load("jump")` while the level loads and it starts at once. `load(name, bytes)` takes a file from memory, and replaces the sound of that name while the game runs. A page in [TypeScript](typescript.md#play-sound) loads all of its sounds by name.
 
 ### Tell the player when sound is blocked
 
