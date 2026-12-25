@@ -557,9 +557,96 @@ void comingBack() {
     frame(1, 1, {0, 1});
     check(b.input.pressed(Do::jump) && b.input.pressed(Do::fire), "until it has been let go");
 }
+// Mistakes that a player would feel.
+void handover() {
+    // A menu closes with the button that also jumps. The fixed step hears of it after the menu is gone.
+    Bench b;
+    (void)b.input.step(1.f / 60);
+    b.input.enable(Sets::menu, true);
+    b.frame();
+    (void)b.input.step(1.f / 60);
+    b.set(Pad::south, {1, 0});
+    b.frame();
+    check(b.input.pressed(Do::accept), "the menu hears the button");
+    b.input.disable(Sets::menu);
+    check(!b.input.step(1.f / 60).pressed(Do::jump), "the button that closes a menu does not jump in a step");
+    b.set(Pad::south, {0, 0});
+    b.frame();
+    const auto& later = b.input.step(1.f / 60);
+    check(!later.pressed(Do::jump) && !later.released(Do::jump), "nor when it is let go");
+
+    // A game that stops its steps while it is paused does not hear of the pause afterwards.
+    for (int i = 0; i < 120; ++i) {
+        b.key(Key::space, i % 20 == 0);
+        b.frame();
+    }
+    b.key(Key::d, true);
+    for (int i = 0; i < 40; ++i)
+        b.frame();
+    const auto& back = b.input.step(1.f / 60);
+    check(back.presses(Do::jump) == 0, "presses from a long pause are over");
+    near(back.stick(Do::move).x, 1, 1e-6, "but what is held still counts");
+    b.key(Key::space, true);
+    b.frame(.4); // One long frame is no pause.
+    check(b.input.step(1.f / 60).pressed(Do::jump), "a press in a slow frame counts");
+}
+void menuOpensWhileWalking() {
+    Bench b;
+    b.set(Pad::leftStick, {0, 1});
+    b.frame();
+    b.input.enable(Sets::menu, true);
+    int moves = 0;
+    for (int i = 0; i < 90; ++i)
+        b.frame(), moves += std::abs(b.input.navigate(Do::choose).y);
+    check(moves == 0, "a stick that is pushed while a menu opens does not move its cursor");
+    b.set(Pad::leftStick, {0, 0});
+    b.frame();
+    b.set(Pad::leftStick, {0, 1});
+    b.frame();
+    check(b.input.navigate(Do::choose) == ivec2(0, 1), "the next push does");
+}
+void chordAcrossSets() {
+    auto actions = game();
+    actions.push_back({Do::save, "save", Type::button, {chord(Key::leftControl, Key::s)}, Sets::hud});
+    Bench b(actions);
+    b.input.enable(Sets::hud);
+    b.key(Key::s, true);
+    b.frame();
+    near(b.input.stick(Do::move).y, -1, 1e-6, "S walks while Ctrl+S belongs to a set above");
+    b.key(Key::s, false), b.key(Key::leftControl, true), b.key(Key::s, true);
+    b.frame();
+    check(b.input.pressed(Do::save), "Ctrl+S saves");
+    near(b.input.stick(Do::move).y, 0, 1e-6, "and does not walk");
+}
+void joinWhileHeld() {
+    Bench b;
+    const auto other = b.devices.connect({.kind = DeviceKind::pad, .name = "Second"});
+    b.devices.post(other, Pad::south, 1);
+    b.devices.post(other, Pad::leftStick, vec2(1, 0));
+    b.frame();
+    b.input.own(b.pad);
+    b.frame();
+    check(b.input.cancelled(Do::jump) && !b.input.down(Do::jump), "a button of someone else ends when a player owns a pad");
+    near(b.input.stick(Do::move).x, 0, 1e-6, "and so does their stick");
+}
+void toggleEndsWithItsSet() {
+    auto actions = game();
+    actions.push_back({Do::step, "crouch", Type::button, {Key::c}, Sets::hud, true});
+    Bench b(actions);
+    b.input.enable(Sets::hud);
+    b.key(Key::c, true), b.key(Key::c, false);
+    b.frame();
+    b.input.enable(Sets::menu, true);
+    b.frame();
+    check(b.input.down(Do::step), "a toggle stays on under a menu");
+    b.input.disable(Sets::menu), b.input.disable(Sets::hud);
+    b.frame();
+    check(b.input.cancelled(Do::step) && !b.input.down(Do::step), "and ends with its own set");
+}
 } // namespace
 
 int main() {
+    handover(), menuOpensWhileWalking(), chordAcrossSets(), joinWhileHeld(), toggleEndsWithItsSet();
     comingBack();
     names();
     sticks();

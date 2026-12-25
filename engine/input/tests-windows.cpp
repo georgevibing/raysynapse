@@ -72,6 +72,10 @@ int main() {
         SendMessageW(window, WM_KILLFOCUS, 0, 0);
         frame();
         check(!input.down(Do::crouch) && input.cancelled(Do::crouch) && !input.released(Do::crouch), "another window lets go");
+        SendMessageW(window, WM_KEYDOWN, VK_CONTROL, key(0x1D, true, true));
+        frame();
+        check(!input.down(Do::crouch), "a key that is still held from another window starts nothing");
+        SendMessageW(window, WM_KEYUP, VK_CONTROL, key(0x1D, true, false, true));
 
         // AltGr as Windows sends it. The two have the same time, or almost.
         PostMessageW(window, WM_KEYDOWN, VK_CONTROL, key(0x1D));

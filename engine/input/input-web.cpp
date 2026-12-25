@@ -204,18 +204,21 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
     if (finger.code === 10) moveStick(finger, event);
     else if (!finger.code) put(CONTROL, 2, TOUCH | 11, dx, dy, 0, event.timeStamp);
   });
+  const rest = (finger) => {
+    finger.element?.classList.remove('down');
+    if (finger.code !== 10) return;
+    finger.element.style.setProperty('--x', 0), finger.element.style.setProperty('--y', 0);
+    if (finger.floats) for (const side of ['left', 'top', 'bottom', 'right']) finger.element.style.removeProperty(side);
+  };
   const raise = (event) => {
     const finger = fingers.get(event.pointerId);
     if (touches(event) && event.target === canvas) contact(event, true);
     if (!finger) return;
     fingers.delete(event.pointerId);
     if (finger.code && held(finger.code)) return; // Another finger is still on this button.
-    finger.element?.classList.remove('down');
-    if (finger.code === 10) {
-      finger.element.style.setProperty('--x', 0), finger.element.style.setProperty('--y', 0);
-      if (finger.floats) for (const side of ['left', 'top', 'bottom', 'right']) finger.element.style.removeProperty(side);
-      put(CONTROL, 2, TOUCH | 10, 0, 0, 0, event.timeStamp);
-    } else if (finger.code) put(CONTROL, 2, TOUCH | finger.code, 0, 0, 0, event.timeStamp);
+    rest(finger);
+    if (finger.code === 10) put(CONTROL, 2, TOUCH | 10, 0, 0, 0, event.timeStamp);
+    else if (finger.code) put(CONTROL, 2, TOUCH | finger.code, 0, 0, 0, event.timeStamp);
     if ((!finger.code || finger.floats) && event.type === 'pointerup' && finger.far < 10 && event.timeStamp - finger.at < 300)
       put(CONTROL, 2, TOUCH | 1, 1, 0, 0, event.timeStamp), put(CONTROL, 2, TOUCH | 1, 0, 0, 0, event.timeStamp);
   };
@@ -293,8 +296,9 @@ EM_JS(int, engine_input_open, (const char* selector, const char* keyList), {
   // No key or finger is seen to lift from now on.
   const leave = () => {
     s.held.clear(), s.buttons = 0, s.last = null;
-    for (const finger of fingers.values()) finger.element?.classList.remove('down');
+    for (const finger of fingers.values()) rest(finger);
     fingers.clear();
+    for (const pad of s.pads) if (pad) pad.values.clear(), pad.wait = true; // The game forgets all, so tell it again.
     put(FOCUS, 0, 0, 0, 0, 0);
   };
   listen(window, 'blur pagehide', leave);

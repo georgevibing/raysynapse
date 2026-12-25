@@ -209,6 +209,7 @@ struct Settings {
 
 namespace detail {
 struct Table;
+struct Sets;
 }
 
 // The actions of one player at one moment. Copy it to keep the moment.
@@ -265,8 +266,10 @@ class State {
         glm::vec2 value{0}, amount{0};
         glm::ivec2 way{0}, moved{0};    // For navigate.
         double wayAt = 0;
+        bool asleep = false;            // Pushed since before its set was turned on, so it moves no cursor yet.
     };
     std::shared_ptr<detail::Table> table;
+    std::shared_ptr<const detail::Sets> sets; // Those of its own moment. A step runs a little behind.
     std::vector<Now> actions;
     std::vector<Held> held;
     std::vector<Analog> analogs, amounts;
@@ -278,16 +281,19 @@ class State {
     void process(const Event& event);
     void finish();
     void cancel(Device device); // Of one device, or of all for a device that is none.
-    void refresh();             // Sets or bindings changed.
+    void keep(std::span<const Device> mine); // And cancel all others.
+    void use(std::shared_ptr<const detail::Sets> next);
     void forgetSticks();
     void press(Device device, Control control, double at);
     void release(Device device, Control control, double at);
     void setButton(Device device, Control control, bool down, double at);
     void begin(Now& action, bool toggle, double at);
     void end(Now& action, double at);
+    template <class Gone> void end(const Gone& gone);
     void drop(Now& action);
     [[nodiscard]] bool holds(Control control, bool plain = false) const;
     [[nodiscard]] glm::vec2 read(Control control, Type type, bool amount) const;
+    [[nodiscard]] glm::vec2 strength(std::size_t action) const;
     friend class Actions;
 };
 
@@ -340,13 +346,20 @@ class Actions : public State {
     Devices& devices;
     std::optional<std::vector<Device>> mine;
     State steps;
-    std::vector<Event> pending;
+    struct Pending {
+        Event event;
+        std::shared_ptr<const detail::Sets> sets; // As they were when it happened.
+    };
+    std::vector<Pending> pending;
     bool stepping = false;
+    double stepLength = 0;
     Source used = Source::keyboard, wanted = Source::keyboard;
     Device usedDevice{}, wantedDevice{};
     double switched = -1e9;
     std::uint64_t seen = UINT64_MAX; // The poll that the last update read.
 
     void notice(const Event& event);
+    void turn(Id set, bool on, bool only);
+    void hand(double now); // What waits, to the steps.
 };
 } // namespace engine::input

@@ -536,6 +536,9 @@ class Desktop final : public Backend {
                           (next.message == WM_KEYDOWN || next.message == WM_SYSKEYDOWN) && next.wParam == VK_MENU &&
                           HIWORD(next.lParam) & KF_EXTENDED && next.time - DWORD(GetMessageTime()) < 3)
                 break;
+            // It went down in another window and still repeats. It starts nothing here until it was let go.
+            if (on && HIWORD(second) & KF_REPEAT && !down[std::size_t(key)])
+                break;
             press(key, on, sent());
             // Only its release is certain to be told.
             if (on && key == Key::printScreen)

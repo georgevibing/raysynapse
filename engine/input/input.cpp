@@ -134,13 +134,7 @@ void Devices::focusLost() {
 namespace detail {
 struct Table {
     std::vector<Action> actions;
-    std::vector<std::uint16_t> byId;             // Index into actions, or none.
-    std::vector<std::vector<std::uint8_t>> open; // Which parts of each binding no higher set takes away.
-    struct On {
-        Id set;
-        bool only;
-    };
-    std::vector<On> on; // The last one is asked first.
+    std::vector<std::uint16_t> byId; // Index into actions, or none.
     Settings settings;
     std::vector<std::pair<Id, std::string>> problems; // Of questions that make no sense, once for each action.
     static constexpr std::uint16_t none = 0xFFFF;
@@ -151,39 +145,50 @@ struct Table {
         std::fprintf(stderr, "Input: %s\n", text.c_str());
         problems.emplace_back(action, std::move(text));
     }
+};
+// The sets that are on. It never changes. Another one takes its place.
+struct Sets {
+    struct On {
+        Id set;
+        bool only;
+    };
+    std::vector<On> on;                          // The last one is asked first.
+    std::vector<std::vector<std::uint8_t>> open; // Which parts of each binding no higher set takes away.
 
+    Sets(const std::vector<Action>& actions, std::vector<On> list) : on(std::move(list)) {
+        for (const auto& action : actions) {
+            auto& bindings = open.emplace_back();
+            const int at = level(action.set);
+            for (const auto& binding : action.bindings) {
+                std::uint8_t bits = 0;
+                for (unsigned p = 0; p < binding.size(); ++p)
+                    if (at >= 0 && !taken(actions, at, binding.parts[p]))
+                        bits |= std::uint8_t(1u << p);
+                bindings.push_back(bits);
+            }
+        }
+    }
     [[nodiscard]] int level(Id set) const {
         for (std::size_t i = on.size(); i--;)
             if (on[i].set == set)
                 return int(i);
         return -1;
     }
-    [[nodiscard]] bool taken(int below, Control control) const {
+
+  private:
+    // By a set above. A chord takes its last key only while the others are held, which press() looks after.
+    [[nodiscard]] bool taken(const std::vector<Action>& actions, int below, Control control) const {
         for (auto i = std::size_t(below + 1); i < on.size(); ++i) {
             if (on[i].only)
                 return true;
             for (const auto& action : actions)
                 if (action.set == on[i].set)
                     for (const auto& binding : action.bindings)
-                        for (unsigned p = 0; p < binding.size(); ++p)
+                        for (unsigned p = 0; p < binding.size() && !binding.held(); ++p)
                             if (binding.parts[p] == control)
                                 return true;
         }
         return false;
-    }
-    void rebuild() {
-        open.assign(actions.size(), {});
-        for (std::size_t a = 0; a < actions.size(); ++a) {
-            const auto& action = actions[a];
-            const int at = level(action.set);
-            for (const auto& binding : action.bindings) {
-                std::uint8_t bits = 0;
-                for (unsigned p = 0; p < binding.size(); ++p)
-                    if (at >= 0 && !taken(at, binding.parts[p]))
-                        bits |= std::uint8_t(1u << p);
-                open[a].push_back(bits);
-            }
-        }
     }
 };
 
@@ -301,8 +306,8 @@ void State::press(Device device, Control control, double at) {
         return; // A repeat.
     Held entry{device, control, at, false, {}};
     // The highest set that uses this control gets it, and in that set the binding with the most held keys.
-    for (auto i = table->on.size(); i--;) {
-        const auto [set, only] = table->on[i];
+    for (auto i = sets->on.size(); i--;) {
+        const auto [set, only] = sets->on[i];
         bool uses = false;
         unsigned longest = 0;
         for (std::size_t a = 0; a < table->actions.size(); ++a) {
@@ -314,8 +319,10 @@ void State::press(Device device, Control control, double at) {
                 const auto end = binding.parts.begin() + binding.size();
                 if (std::find(binding.parts.begin(), end, control) == end)
                     continue;
+                if (!std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
+                    continue;
                 uses = true;
-                if (action.type != Type::button || !std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
+                if (action.type != Type::button)
                     continue;
                 if (binding.held() > longest)
                     entry.claims.clear(), longest = binding.held();
@@ -357,16 +364,21 @@ void State::release(Device device, Control control, double at) {
         });
 }
 void State::cancel(Device device) {
-    const auto gone = [&](const auto& entry) { return !device || entry.device == device; };
+    end([&](Device one) { return !device || one == device; });
+}
+void State::keep(std::span<const Device> mine) {
+    end([&](Device one) { return std::ranges::find(mine, one) == mine.end(); });
+}
+template <class Gone> void State::end(const Gone& gone) {
     for (const auto& h : held)
-        if (gone(h))
+        if (gone(h.device))
             for (const auto claim : h.claims) {
                 auto& a = actions[claim.action];
                 if (!table->actions[claim.action].toggle && a.holding && !--a.holding)
                     drop(a);
             }
-    std::erase_if(held, gone);
-    std::erase_if(analogs, gone);
+    std::erase_if(held, [&](const Held& h) { return gone(h.device); });
+    std::erase_if(analogs, [&](const Analog& a) { return gone(a.device); });
 }
 // The sticks changed places. Both start again from the middle.
 void State::forgetSticks() {
@@ -378,16 +390,27 @@ void State::forgetSticks() {
         release(device, control, time);
     std::erase_if(analogs, [](const Analog& a) { return a.control.kind == Kind::pad && shape(a.control) == Shape::stick; });
 }
-void State::refresh() {
+void State::use(std::shared_ptr<const detail::Sets> next) {
+    if (sets == next)
+        return;
+    const auto last = std::exchange(sets, std::move(next));
     for (auto& h : held)
         std::erase_if(h.claims, [&](Claim claim) {
-            if (table->open[claim.action][claim.binding])
+            if (sets->open[claim.action][claim.binding])
                 return false;
             auto& a = actions[claim.action];
             if (!table->actions[claim.action].toggle && a.holding && !--a.holding)
                 drop(a);
             return true;
         });
+    for (std::size_t i = 0; i < actions.size(); ++i) {
+        const auto set = table->actions[i].set;
+        const bool was = last->level(set) >= 0, is = sets->level(set) >= 0;
+        if (was && !is && table->actions[i].toggle)
+            drop(actions[i]);
+        if (!was && is)
+            actions[i].asleep = strength(i) != glm::vec2(0);
+    }
 }
 void State::setButton(Device device, Control control, bool down, double at) {
     down ? press(device, control, at) : release(device, control, at);
@@ -486,6 +509,26 @@ glm::vec2 State::read(Control control, Type type, bool amount) const {
     }
     return sum;
 }
+// How far everything that is held or pushed drives an action now, up to 1.
+glm::vec2 State::strength(std::size_t i) const {
+    const auto& action = table->actions[i];
+    glm::vec2 value(0);
+    for (std::size_t b = 0; b < action.bindings.size(); ++b) {
+        const auto& binding = action.bindings[b];
+        const auto open = sets->open[i][b];
+        if (!open || !std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
+            continue;
+        const auto part = [&](unsigned p) { return open >> p & 1 ? read(binding.parts[p], action.type, false).x : 0.f; };
+        if (binding.form == Binding::Form::pair)
+            value.x += part(1) - part(0);
+        else if (binding.form == Binding::Form::cross)
+            value += glm::vec2(part(3) - part(1), part(0) - part(2));
+        else if (shape(binding.parts[0]) != Shape::amount)
+            value += read(binding.parts[0], action.type, false);
+    }
+    const float length = std::hypot(value.x, value.y);
+    return length > 1 ? value / length : value;
+}
 void State::finish() {
     updating = false;
     const auto& settings = table->settings;
@@ -495,38 +538,29 @@ void State::finish() {
         if (action.type == Type::button)
             continue;
         auto& a = actions[i];
-        glm::vec2 value(0), amount(0);
+        const auto value = strength(i);
+        glm::vec2 amount(0);
         for (std::size_t b = 0; b < action.bindings.size(); ++b) {
             const auto& binding = action.bindings[b];
-            const auto open = table->open[i][b];
-            if (!open || !std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
+            const auto control = binding.parts[0];
+            if (!sets->open[i][b] || binding.form != Binding::Form::single || shape(control) != Shape::amount ||
+                !std::ranges::all_of(binding.with, [&](Control c) { return !c || holds(c); }))
                 continue;
-            const auto part = [&](unsigned p) { return open >> p & 1 ? read(binding.parts[p], action.type, false).x : 0.f; };
-            if (binding.form == Binding::Form::pair)
-                value.x += part(1) - part(0);
-            else if (binding.form == Binding::Form::cross)
-                value += glm::vec2(part(3) - part(1), part(0) - part(2));
-            else if (const auto control = binding.parts[0]; shape(control) != Shape::amount)
-                value += read(control, action.type, false);
-            else {
-                // Ctrl and the wheel zooms, so the wheel alone must not scroll with it.
-                const bool longer = std::ranges::any_of(table->actions, [&](const Action& other) {
-                    return other.set == action.set && std::ranges::any_of(other.bindings, [&](const Binding& rival) {
-                        return rival.parts[0] == control && rival.held() > binding.held() &&
-                               std::ranges::all_of(rival.with, [&](Control c) { return !c || holds(c); });
-                    });
+            // Ctrl and the wheel zooms, so the wheel alone must not scroll with it.
+            const bool longer = std::ranges::any_of(table->actions, [&](const Action& other) {
+                return sets->level(other.set) >= sets->level(action.set) && std::ranges::any_of(other.bindings, [&](const Binding& rival) {
+                    return rival.parts[0] == control && rival.held() > binding.held() &&
+                           std::ranges::all_of(rival.with, [&](Control c) { return !c || holds(c); });
                 });
-                if (longer)
-                    continue;
-                const auto moved = read(control, action.type, true);
-                if (control == Control(Mouse::wheel))
-                    amount.x += moved.y;
-                else
-                    amount += moved * (control == Control(Mouse::move) ? settings.mouseTurn : settings.touchTurn);
-            }
+            });
+            if (longer)
+                continue;
+            const auto moved = read(control, action.type, true);
+            if (control == Control(Mouse::wheel))
+                amount.x += moved.y;
+            else
+                amount += moved * (control == Control(Mouse::move) ? settings.mouseTurn : settings.touchTurn);
         }
-        if (const float length = std::hypot(value.x, value.y); length > 1)
-            value /= length;
         a.value = value;
         a.amount = amount;
         if (action.type == Type::look) {
@@ -541,7 +575,10 @@ void State::finish() {
             glm::ivec2 way(on(value.x, a.way.x), on(value.y, a.way.y));
             if (way.x && way.y)
                 (std::abs(value.x) >= std::abs(value.y) ? way.y : way.x) = 0;
-            if (way != a.way)
+            a.asleep &= way != glm::ivec2(0);
+            if (a.asleep)
+                a.way = way, a.wayAt = time;
+            else if (way != a.way)
                 a.way = a.moved = way, a.wayAt = time;
             else if (repeats(time - a.wayAt, settings) > repeats(before - a.wayAt, settings))
                 a.moved = way;
@@ -640,8 +677,7 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
             detail::check(action, binding);
     }
     table->actions = std::move(list);
-    table->on.push_back({Id(), false});
-    table->rebuild();
+    sets = std::make_shared<const detail::Sets>(table->actions, std::vector<detail::Sets::On>{{Id(), false}});
     actions.resize(table->actions.size());
     time = before = devices.now();
     for (const auto& action : table->actions)
@@ -656,6 +692,9 @@ void Actions::update() {
     const auto accept = [&](const Event& event) {
         return !event.device || !mine || std::ranges::find(*mine, event.device) != mine->end();
     };
+    // A paused game takes no steps. What happened meanwhile must not start anything when it goes on.
+    if (stepping && time - steps.time > std::max(.25, 2 * stepLength))
+        hand(time);
     start(devices.now());
     // Without a new poll nothing has happened since, and a press must not count twice.
     const bool news = std::exchange(seen, devices.polls) != devices.polls;
@@ -664,7 +703,7 @@ void Actions::update() {
             notice(event);
             process(event);
             if (stepping)
-                pending.push_back(event);
+                pending.push_back({event, sets});
         }
     finish();
     // Prompts follow the player, but not back and forth while both hands are busy.
@@ -683,12 +722,19 @@ State& Actions::step(float seconds) {
     }
     // Its clock follows the real one and never runs ahead of it. After a long pause it catches up at once.
     const double now = devices.now(), next = steps.time + std::max(seconds, 0.f);
-    steps.start(next < now - .25 ? now : std::min(next, now));
-    for (const auto& event : pending)
-        steps.process(event);
-    pending.clear();
-    steps.finish();
+    stepLength = std::max(seconds, 0.f);
+    hand(next < now - .25 ? now : std::min(next, now));
     return steps;
+}
+void Actions::hand(double now) {
+    steps.start(now);
+    for (const auto& [event, then] : pending) {
+        steps.use(then); // A button that closed a menu belongs to the menu, also when the menu is gone by now.
+        steps.process(event);
+    }
+    pending.clear();
+    steps.use(sets);
+    steps.finish();
 }
 // Which device the player uses. Only what is done on purpose counts: a bumped mouse, a stick that drifts and a
 // parked throttle do not change the prompts.
@@ -703,22 +749,16 @@ void Actions::notice(const Event& event) {
              : event.control.kind == Kind::joystick ? Source::joystick : Source::keyboard;
     wantedDevice = event.device;
 }
-void Actions::enable(Id set, bool only) {
-    std::erase_if(table->on, [&](const auto& on) { return on.set == set; });
-    table->on.push_back({set, only});
-    table->rebuild();
-    refresh();
-    if (stepping)
-        steps.refresh();
+void Actions::turn(Id set, bool on, bool only) {
+    auto list = sets->on;
+    std::erase_if(list, [&](const auto& entry) { return entry.set == set; });
+    if (on)
+        list.push_back({set, only});
+    use(std::make_shared<const detail::Sets>(table->actions, std::move(list))); // The steps follow with their next one.
 }
-void Actions::disable(Id set) {
-    std::erase_if(table->on, [&](const auto& on) { return on.set == set; });
-    table->rebuild();
-    refresh();
-    if (stepping)
-        steps.refresh();
-}
-bool Actions::enabled(Id set) const { return table->level(set) >= 0; }
+void Actions::enable(Id set, bool only) { turn(set, true, only); }
+void Actions::disable(Id set) { turn(set, false, false); }
+bool Actions::enabled(Id set) const { return sets->level(set) >= 0; }
 std::span<const Action> Actions::list() const { return table->actions; }
 const Settings& Actions::settings() const { return table->settings; }
 std::vector<std::string> Actions::problems() const {
@@ -756,14 +796,22 @@ void Actions::own(Device device) {
         mine.emplace();
     if (device && std::ranges::find(*mine, device) == mine->end())
         mine->push_back(device);
+    // Nobody will hear the others let go.
+    keep(*mine);
+    if (stepping)
+        steps.keep(*mine);
+    std::erase_if(pending, [&](const Pending& p) { return p.event.device && std::ranges::find(*mine, p.event.device) == mine->end(); });
 }
 void Actions::disown(Device device) {
     if (!mine)
         return;
     std::erase(*mine, device);
+    if (!device)
+        return;
     cancel(device);
     if (stepping)
         steps.cancel(device);
+    std::erase_if(pending, [&](const Pending& p) { return p.event.device == device; });
 }
 
 std::optional<Id> Actions::action(std::string_view name) const {

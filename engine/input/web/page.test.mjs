@@ -285,6 +285,8 @@ for (const name of skip ? ['no browser'] : ENGINE_INPUT_BROWSERS.split(',')) des
     await send('pointerdown', 1, 300, 460, '#s'), await send('pointerup', 6, 720, 520, '#b');
     assert.deepEqual(await now(), [[1, 0], 1, 0], 'a finger that slides off keeps its direction');
     assert(Math.abs(await page.evaluate(() => +document.querySelector('#s').style.getPropertyValue('--x')) - 1) < .1, 'the thumb stays inside');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.deepEqual(await page.evaluate(() => { const s = document.querySelector('#s'); return [s.style.getPropertyValue('--x'), s.classList.contains('down')]; }), ['0', false], 'and goes back to the middle when the player leaves');
   });
   test('labels of the player\'s keyboard', async () => {
     await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'z' })));
