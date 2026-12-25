@@ -332,13 +332,13 @@ jobs:
       - name: Install it in a new project, compile strictly and bundle
         run: node packaging/npm.mjs check out/npm/*-npm.tgz
 
-      - name: Play its sound in a browser
+      - name: Play its sound and its input in a browser
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/playwright"
           npm --prefix "$RUNNER_TEMP/playwright" install --no-save playwright-core@1.66.0
           "$RUNNER_TEMP/playwright/node_modules/.bin/playwright-core" install --with-deps chromium
-          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/playwright/node_modules/playwright-core" RAYSYNAPSE_PACKAGE=out/npm/package node --test packages/raysynapse/sound.page.test.mjs packages/raysynapse/input.page.test.mjs
 
       # Drawing needs a graphics card, which this machine does not have. Download this file to try the commit.
       - name: Keep the package

@@ -106,6 +106,32 @@ renderer.start((seconds) => {
 
 Browsers play nothing before the first click, tap or key press. The mixer waits for it by itself, and `sounds.state.status` is `'blocked'` until then. `sounds.why('jump')` says in one sentence why a sound is not heard.
 
+### Hear keys, gamepads and fingers
+
+Input is one more part of its own. Name what the player can do and list the controls for it.
+
+```ts
+import { createDevices, cross } from 'raysynapse/input';
+
+const devices = await createDevices({ canvas });
+const player = devices.actions({
+  walk: { type: 'stick', bindings: [cross('KeyW', 'KeyA', 'KeyS', 'KeyD'), 'Pad.leftStick'] },
+  look: { type: 'look', bindings: ['Mouse.drag', 'Pad.rightStick', 'Touch.look'] },
+  jump: { bindings: ['Space', 'Pad.south'] },
+});
+
+renderer.start((seconds) => {
+  devices.poll();
+  player.update();
+  const [right, forward] = player.stick('walk');
+  hero.position.x += right * 4 * seconds;
+  hero.position.z -= forward * 4 * seconds;
+  if (player.pressed('jump')) sounds.play('jump');
+});
+```
+
+Your editor knows the actions, so `player.pressed('jmp')` is an error there. The rest is as in C++, under the same names: [sets, steps, prompts and rumble](input.md), [controls that players choose](own-controls.md) and [recordings](input-recordings.md). `Pad::south` there is `'Pad.south'` here. Settings are replaced as a whole: `player.settings = { ...player.settings, invertLookY: true }`.
+
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large and never throws in a browser. Show `support.title` and `support.steps`, which say what the player can do. There is no WebGL version.
@@ -136,7 +162,7 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.9-
 
 ## Cost
 
-A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. Sound is 0.2 MB, and nothing for a page that does not import it. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. Sound is 0.2 MB and input 0.1 MB, and nothing for a page that does not import them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
 A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more, and one with five pictures of 4096 pixels about three. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 
@@ -146,7 +172,7 @@ Every renderer has its own memory. Call `dispose()` when its page closes. Two on
 
 - **Browser only.** For a Windows game with Direct3D 12 use C++. A game in TypeScript does not become one.
 - **No surface shaders of your own.** They need the Slang compiler, so write them in the [C++ starter](shaders.md).
-- **No physics or input.** Add the libraries you like, such as Rapier.
+- **No physics.** Add the library you like, such as Rapier.
 - **Lights and cameras in a model are left out.** `model.notes` says what a file lost.
 - **WebGPU only.** Without it `checkSupport` explains what to do and nothing draws.
 - **An alpha.** Names can change between versions. The [changelog](../CHANGELOG.md) says what to do.
@@ -169,4 +195,4 @@ Every error is a `RaySynapseError` with a `code` and a sentence that says what t
 
 Errors outside your own calls, such as a lost device, go to `onError`. An effect that the device cannot draw is reported there once, and the rest goes on drawing.
 
-A sound that cannot play throws nothing, so the game goes on. `sounds.problems` and the console name it once.
+A sound that cannot play and a question about an action that is not there throw nothing, so the game goes on. `sounds.problems`, `player.problems` and the console name them once.

@@ -2,6 +2,26 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Input in the TypeScript package
+
+25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit
+
+**Outcome.** A page names its actions and asks for them with the calls of the C++ module: sticks, sets, steps, prompts, rumble, controls that players choose, saved controls and recordings. A wrong action, set or control is an error in the editor. The settings and the names of all controls come from the C++ files, and a test compares the calls and the values that they may leave out. The [example](../examples/typescript/README.md) uses it, so it plays with a gamepad too, and its own code for controls went from 75 to 40 lines.
+
+**Check.** [One test](../packages/raysynapse/input.page.test.mjs) plays the finished package in both browsers, under a policy that allows only its own files and WebAssembly: keys, a chord, the wheel, a pretended gamepad, a finger, two players, a new key that is saved and loaded, a recording and ten ordinary mistakes. All 8 parts pass in both. The 13 tests of the C++ module that WebKit can run pass there too.
+
+**Download.** 97 kB with Brotli: 72 kB for the module and 25 kB of script, some of it shared with the renderer. A page that does not import it downloads nothing more.
+
+**Calls.** In Chromium, a frame with one event, 16 actions and 16 questions takes 4 µs, and 12 µs at the 99th percentile. One question takes 0.05 µs.
+
+**Found on the way, and fixed for C++ too.**
+
+- A canvas inside a web component heard no mouse and no fingers, because the page sees only the component.
+- `record(false)` threw the recording away. It ends it now, and `recording()` still gives it.
+- 118 of 298 kB of the module were there to print a number. The browser does that now, and the module is 45 kB smaller with Brotli. A C++ game gains only if nothing else in it writes decimal numbers.
+
+**Not tried.** A real gamepad, Safari itself and a phone.
+
 ## Read PlayStation and Switch gamepads on Windows
 
 25 December 2026 · [Input](input.md), `engine::input` · Tests on Apple M5 and WebAssembly, compiled on Windows by CI · [How it works](engineering/how-it-works.md#input)
@@ -59,9 +79,9 @@
 
 **Cost.** One frame with 40 actions and 136 events, as from a mouse with 8000 reports a second: 2 µs in the middle and 5 µs at the 99th percentile on the M5, 4 and 5 µs in WebAssembly. The starter's download grows by 34.6 kB compressed, from 1016 to 1051 kB.
 
-**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The rules for them come from their documentation and source code.
+**No hand has tried this.** The gamepads in these tests are made by the test. No Xbox, PlayStation, Switch or other real gamepad was connected, no rumble was felt, and no phone, tablet, pen or touchscreen was used. Firefox and Safari were not run. The [page tests](#input-in-the-typescript-package) pass in WebKit since. The rules for them come from their documentation and source code.
 
-**Next.** Gyros, and the module in the TypeScript package.
+**Next.** Real gamepads, then gyros.
 
 ## New eyes and a shot of the headlights in Salt Flats
 

@@ -1777,6 +1777,8 @@ Guide: [Keyboard, mouse, gamepads and touch](../input.md).
 
 Through Steam every gamepad looks like one for Xbox. Steam writes a file that says which one the player holds, so a PlayStation gamepad still gets its own names in prompts.
 
+**TypeScript.** `raysynapse/input` is the same `Devices` and `Actions` in a WebAssembly module of its own. [A bridge](../../packages/raysynapse/native/input.cpp) counts actions and sets, and the script keeps their names. [The generator](../../packages/raysynapse/generate.mjs) takes the settings from the headers and the names of controls from the tables that saved controls use.
+
 **In the browser.** [A script](../../engine/input/input-web.cpp) listens to the page and writes rows of seven numbers. The game drains them once a frame in one call. Gamepads have no events, so they are compared with their last state each frame. The page corrects what browsers get wrong: the DualShock 4 without the standard order, the hat of a joystick as one axis, keys that macOS never lets go while Cmd is held, and the Escape press that ends the mouse lock without a key event.
 
 **On Windows.** [The backend](../../engine/input/input-windows.cpp) hooks the window procedure of the game's window, takes keys by scan code and passes every message on. Raw mouse movement is read in batches on a thread of its own with a hidden window, so a mouse with 8000 reports a second does not fill the queue of the game. The same thread looks for gamepads in empty XInput slots, which can take milliseconds each, and ends a rumble on time also when the game hangs. Gamepads in use are read in `poll`, as late as possible.

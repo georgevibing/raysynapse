@@ -1,6 +1,6 @@
 # TypeScript example
 
-The robot walks around a yard with crates and a lamp, and its motor hums, in about 95 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) holds the keyboard, the pointer and the flying camera. Read [the guide](../../docs/typescript.md) for the package itself.
+The robot walks around a yard with crates and a lamp, and its motor hums, in about 95 lines of [main.ts](main.ts). The game uses the `raysynapse` package and nothing else. [controls.ts](controls.ts) lists what the player can do and holds the flying camera. It plays with a keyboard and mouse or a gamepad, and fingers look around. Read [the guide](../../docs/typescript.md) for the package itself.
 
 ## Play it
 
@@ -11,16 +11,16 @@ make setup          # Once
 
 You need [Emscripten, Slang, CMake and Ninja](../../docs/build.md), because this builds the package from the checkout first.
 
-| Key | What happens |
-|---|---|
-| **W** **A** **S** **D** | Walk. Forward is where the camera looks |
-| Drag | Look around the robot. The camera turns behind it again as it walks |
-| **E** | Hold it to glide to the face, with a soft background |
-| **Space** | Leave a blue copy behind. The oldest of eight goes |
-| Click | Light up a robot or a crate |
-| **F** | Fog on and off |
-| **1** **2** **3** | Low, medium and high quality |
-| **`** | Fly the camera: drag to look, WASD to move, Q and E for down and up. Press it again to return |
+| Key | Gamepad | What happens |
+|---|---|---|
+| **W** **A** **S** **D** | Left stick | Walk. Forward is where the camera looks |
+| Drag | Right stick | Look around the robot. The camera turns behind it again as it walks |
+| **E** | Top button | Hold it to glide to the face, with a soft background |
+| **Space** | Bottom button | Leave a blue copy behind. The oldest of eight goes |
+| Click | | Light up a robot or a crate |
+| **F** | Left button | Fog on and off |
+| **1** **2** **3** | | Low, medium and high quality |
+| **`** | View or Create | Fly the camera: look and move as before, Q and E or the triggers for down and up. Press it again to return |
 
 ## Start your own
 

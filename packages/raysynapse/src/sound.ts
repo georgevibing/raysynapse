@@ -3,9 +3,10 @@
 import { fail } from './errors.js';
 import { components } from './math.js';
 import { choices, enums, groups, structs, type Barrier, type Change, type Config, type Duck, type Falloff, type Group, type Headphones, type Heard, type Info, type Limit, type Listener, type Loop, type Muffle, type Music, type Part, type Play, type Priority, type Problem, type Room, type State, type Vary, type Voice, type Zone } from './sound.gen.js';
-import { copyOf, fill, numberOf, readLayout, replace, viewOf, type Layout, type Source } from './options.js';
+import { Desk, type DeskModule } from './desk.js';
+import { copyOf, numberOf } from './options.js';
 import type { Input, Vec3, Vector3Tuple } from './types.js';
-import { compile, download, guard, lend, locate, once, start, type Memory, type Runtime } from './wasm.js';
+import { compile, download, guard, lend, locate, once, start } from './wasm.js';
 
 export { groups };
 export type { Barrier, Change, Config, Duck, Falloff, Group, Headphones, Heard, Info, Limit, Listener, Loop, Muffle, Music, Part, Play, Priority, Problem, Room, State, Vary, Voice, Zone };
@@ -66,52 +67,16 @@ export interface NativeSounds {
   why(name: string): string;
   json(): string;
 }
-interface Module extends Runtime {
+interface Module extends DeskModule {
   Sounds: new () => NativeSounds & { delete(): void };
-  readString(at: number): string;
-  readView(at: number): string;
-  writeString(at: number, value: string): void;
-  defaultsOf(index: number): number;
-  givenAt(index: number): number;
-  givenList(index: number): number;
-  clear(index: number, at: number): void;
-  resize(index: number, at: number, count: number): number;
-  layoutTable(): number;
-  layoutSize(): number;
   choice(index: number): number;
 }
+const makeDesk = (module: Module): Desk<Module> => {
+  const functions = Object.entries(choices).flatMap(([of, names]) => names.map((name) => [of, name] as const)).map(([of, name], i) => [of, name, module.choice(i)] as const);
+  return new Desk(module, structs, { ...enums, ...Object.fromEntries(Object.keys(choices).map((of) => [of, functions.filter(([own]) => own === of).map(([, name, value]) => [name, value] as const)])) });
+};
 
-/** The module, which every mixer of the page shares, and the structs that hold the options of a call. */
-class Desk implements Source {
-  readonly memory: Memory;
-  readonly layout: Layout;
-  readonly lists: NonNullable<Source['lists']>;
-  readonly module: Module;
-  readonly #views = new Map<string, object>();
-  constructor(module: Module) {
-    this.memory = this.module = module;
-    this.lists = module;
-    const at = module.layoutTable() >> 2, functions = Object.entries(choices).flatMap(([of, names]) => names.map((name) => [of, name] as const)).map(([of, name], i) => [of, name, module.choice(i)] as const);
-    const falloffs = Object.fromEntries(Object.keys(choices).map((of) => [of, functions.filter(([own]) => own === of).map(([, name, value]) => [name, value] as const)]));
-    this.layout = readLayout(module.HEAPU32.slice(at, at + module.layoutSize()), structs, { ...enums, ...falloffs });
-  }
-  readString(at: number): string { return this.module.readString(at); }
-  writeString(at: number, value: string): void { this.module.writeString(at, value); }
-  defaultsOf(index: number): number { return this.module.defaultsOf(index); }
-
-  /** Write the options of the next call. What is left out has the default of C++. */
-  give(struct: string, input: unknown, path: string): void {
-    let view = this.#views.get(path);
-    if (!view) {
-      const at = this.module.givenAt(this.layout.get(struct)!.index);
-      this.#views.set(path, (view = viewOf(this, struct, () => at, path)));
-    }
-    replace(view, input ?? {});
-  }
-  giveList(of: string, items: unknown, path: string): void { fill(this, of, this.module.givenList(this.layout.get(of)!.index), items, path); }
-}
-
-const desks = new Map<string, Promise<Desk>>();
+const desks = new Map<string, Promise<Desk<Module>>>();
 
 /** What {@link createSounds} takes: the options of the mixer, and where its module is. */
 export interface SoundOptions extends Input<Config> {
@@ -137,7 +102,7 @@ export async function createSounds(options: SoundOptions = {}): Promise<Sounds> 
   const { assetBase, ...config } = options, url = locate('raysynapse-sound.wasm', () => new URL('./raysynapse-sound.wasm', import.meta.url), assetBase);
   const desk = await once(desks, url, async () => {
     const [{ default: create }, code] = await Promise.all([import('./raysynapse-sound.js'), compile(url)]);
-    return new Desk(await start<Module>(create, code));
+    return makeDesk(await start<Module>(create, code));
   });
   return new Sounds(desk, config);
 }
@@ -150,12 +115,12 @@ const isVoice = (target: unknown): target is Voice => typeof target === 'object'
  * skipped, and `problems` and the console say why. A call for a voice that ended returns false.
  */
 export class Sounds {
-  readonly #desk: Desk;
+  readonly #desk: Desk<Module>;
   #mixer: (NativeSounds & { delete(): void }) | null;
   #query: Walls | null = null;
   #broke: unknown = null;
   /** @internal */
-  constructor(desk: Desk, config: Input<Config>) {
+  constructor(desk: Desk<Module>, config: Input<Config>) {
     this.#desk = desk;
     desk.give('Config', config, 'sound');
     this.#mixer = guard(desk.module, 'The mixer', () => new desk.module.Sounds());

@@ -4,8 +4,7 @@
 // TypeScript writes the options of a call into the structs that given() holds. See sound.gen.hpp.
 
 #include "sound.gen.hpp"
-
-#include <emscripten/bind.h>
+#include "desk.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,27 +12,10 @@
 #include <string>
 #include <vector>
 
-// The C++ library turns the type of an exception into readable text with 45 kB of code. The library
-// in ../src only looks for words in that name, and they are in its short form too.
-extern "C" char* __cxa_demangle(const char*, char*, std::size_t*, int* status) {
-    if (status)
-        *status = -2;
-    return nullptr;
-}
-
 namespace {
 using namespace emscripten;
 using namespace engine::sound;
-using package::given;
-using Address = std::uintptr_t; // Into the module's heap.
-using Text = const std::string&;
-
-template <class T> Address address(const T& value) { return reinterpret_cast<Address>(&value); }
-template <class T> Address keep(T value) { // Until the next call for one of these.
-    static T last;
-    last = std::move(value);
-    return address(last);
-}
+using package::address, package::given, package::keep, package::Address, package::Text;
 
 class Sounds {
     Mixer mixer{Config(given<Config>())};
@@ -109,16 +91,6 @@ class Sounds {
     std::string json() const { return mixer.json(); }
 };
 
-std::string readString(Address text) { return *reinterpret_cast<const std::string*>(text); }
-std::string readView(Address text) { return std::string(*reinterpret_cast<const std::string_view*>(text)); }
-void writeString(Address text, Text value) { *reinterpret_cast<std::string*>(text) = value; }
-Address defaultsOf(unsigned index) { return reinterpret_cast<Address>(package::defaults(index)); }
-Address givenAt(unsigned index) { return reinterpret_cast<Address>(given(index)); }
-Address givenList(unsigned index) { return reinterpret_cast<Address>(package::givenList(index)); }
-void clear(unsigned index, Address at) { package::clear(index, reinterpret_cast<void*>(at)); }
-Address resize(int index, Address list, unsigned count) { return reinterpret_cast<Address>(package::resize(index, reinterpret_cast<void*>(list), count)); }
-Address layoutTable() { return address(package::layout); }
-unsigned layoutSize() { return unsigned(std::size(package::layout)); }
 } // namespace
 
 EMSCRIPTEN_BINDINGS(raysynapse_sound) {
@@ -126,9 +98,7 @@ EMSCRIPTEN_BINDINGS(raysynapse_sound) {
     value_object<Voice>("Voice").field("slot", &Voice::slot).field("version", &Voice::version)
         .field("owner", +[](const Voice& voice) { return double(voice.owner); }, +[](Voice& voice, double owner) { voice.owner = std::uint64_t(owner); });
     value_object<Group>("Group").field("index", &Group::index);
-#define FUNCTION(name) function(#name, &name);
-    FUNCTION(readString) FUNCTION(readView) FUNCTION(writeString) FUNCTION(defaultsOf) FUNCTION(givenAt) FUNCTION(givenList) FUNCTION(clear) FUNCTION(resize)
-    FUNCTION(layoutTable) FUNCTION(layoutSize)
+    package::bindDesk();
     function("choice", &package::choice);
 #define METHOD(name) .function(#name, &Sounds::name)
     class_<Sounds>("Sounds").constructor<>()
