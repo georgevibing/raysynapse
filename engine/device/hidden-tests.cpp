@@ -103,13 +103,14 @@ void noRoom() {
 void pace() {
     const std::vector<unsigned> unknown(COUNTS), little{5, 900, 50, 0}, much{40, 2000, 50, 0};
     Pace view;
-    expect(view.tests(unknown, 4000, false) && view.tests(unknown, 4000, false), "a view tests until it knows more");
-    expect(view.tests(much, 4000, false) && view.tests(much, 4000, false), "and while that saves something");
+    expect(view.tests(unknown, 4000, .5f) && view.tests(unknown, 4000, .5f), "a view tests until it knows more");
+    expect(view.tests(much, 4000, .5f) && view.tests(much, 4000, .5f), "and while that saves something");
     unsigned tests = 0;
     for (unsigned i = 0; i < 4 * REST; ++i)
-        tests += view.tests(little, 4000, false);
+        tests += view.tests(little, 4000, .5f);
     expect(tests == 4, "without a gain it looks now and then");
-    expect(view.tests(little, 4000, true) && view.tests(much, 4000, false), "beside clusters the test is free, and a gain wakes it");
+    expect(view.tests(little, 4000, 0) && view.tests(much, 4000, .5f), "a test that costs nothing never rests, and a gain wakes the view");
+    expect(!view.tests(much, 4000, 2), "what pays for a cheap test does not pay for a dear one");
 }
 } // namespace
 

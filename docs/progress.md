@@ -2,6 +2,31 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Rest the test for hidden objects beside virtual geometry
+
+25 December 2026 · [Hidden objects](culling.md) and [virtual geometry](virtual-geometry.md) · Chromium WebGPU · 1920 × 1080 · RTX 4090
+
+**Outcome.** In a browser the dense town takes 0.2 to 0.5 ms less with both features on, which is how a new game has them. The test for hidden objects ran in every frame beside virtual geometry and cost more than it saved. It now rests where it saves too little.
+
+**What was wrong.** Virtual geometry leaves out hidden pieces by itself. What is left for the other test are the simple objects, here 1.4 million triangles. The code took the test for free there, because the depth pyramid exists anyway. That holds on Direct3D 12, where the test saves 0.05 to 0.09 ms. A browser pays for every indirect draw of the second round, even for an empty one. Nobody had timed the two together in a browser.
+
+**The change.** Each player now states what a test costs, in triangles for each pixel: a half and nothing beside virtual geometry on Direct3D 12, as before, and two in a browser. A view that saves less looks again in every eighth frame. The picture is the same either way.
+
+Median of the path on the graphics card in ms at High, once in each order of the kinds:
+
+| Town, browser | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Virtual geometry, before | 2.46, 2.65 | 2.88, 2.91 | 2.34, 2.14 |
+| Virtual geometry, now | 2.22, 2.20 | 2.54, 2.55 | 1.84, 1.85 |
+| Virtual geometry without the test | 2.22, 2.19 | 2.59, 2.53 | 1.83, 1.82 |
+| Detail levels, hidden objects skipped | 2.37, 2.38 | 3.05, 3.05 | 1.74, 1.73 |
+
+**A limit that is missed.** In a browser virtual geometry should take less time than detail levels on every path. Along the wall of the town it takes 1.85 and they take 1.74. It was 1.74 against 1.84 [on the day before](#draw-scanned-models-and-forests-from-clusters), when the two were timed on their own.
+
+The scan of 1.6 billion triangles takes 3.16, 2.91 and 2.30 ms now, and 3.71, 4.81 and 2.69 ms with detail levels. An open field with nothing hidden shows no steady difference with and without the test.
+
+**Checks.** `kit-check --culling` compares 64 pairs of pictures on each player, and its walk now hides enough that no view rests in a browser. `dense-web.mjs --reverse` times the kinds in the other order.
+
 ## Film Nanite beside virtual geometry
 
 25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090 · D3D12

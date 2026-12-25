@@ -47,10 +47,12 @@ The same frames in Chromium with WebGPU, on the same card. No shipped engine dra
 
 | | Street | Roofs | Close |
 |---|---:|---:|---:|
-| Town, detail levels, hidden objects skipped | 2.58 | 3.17 | 1.84 |
-| Town, virtual geometry | **2.16** | **2.40** | **1.74** |
-| Scan, detail levels, hidden objects skipped | 3.90 | 4.95 | 2.78 |
-| Scan, virtual geometry | **3.05** | **3.03** | **2.39** |
+| Town, detail levels, hidden objects skipped | 2.38 | 3.05 | **1.74** |
+| Town, virtual geometry | **2.21** | **2.55** | 1.85 |
+| Scan, detail levels, hidden objects skipped | 3.71 | 4.81 | 2.69 |
+| Scan, virtual geometry | **3.16** | **2.91** | **2.30** |
+
+Both have the test for hidden objects, as in a new game. Along the wall of the town virtual geometry takes 6% more, so it [misses its limit](../progress.md#rest-the-test-for-hidden-objects-beside-virtual-geometry) on one of the six paths.
 
 A fast picture is only worth something if it is the same picture. So the first 60 frames of each path are compared with the same frames drawn from every triangle, by the same renderer. The number is the share of blocks of 8 × 8 pixels whose mean differs by more than 2 of 255 in any colour.
 
@@ -152,7 +154,7 @@ Each stage lands on `main` by itself, with its fallback, tests and guide. The la
 | 1 | Shadow pages that choose their own detail | [Done](../progress.md#let-every-shadow-page-choose-its-detail) on 24 December 2026 |
 | 2 | Clusters from the importer | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026 |
 | 3 | The graphics card picks clusters by error, view and what is hidden, for the camera and the shadows, on both backends | [Done](../progress.md#draw-scanned-models-and-forests-from-clusters) on 24 December 2026, on by default. [The picture](../progress.md#film-nanite-beside-virtual-geometry) meets its limit on the town and misses it on the scan. The jumps meet theirs on both. The processor time missed it then and [meets it](../progress.md#leave-very-small-triangles-to-the-ordinary-draw) since 25 December |
-| 4 | Hidden objects skipped for every scene, without clusters | [Done](../progress.md#skip-objects-behind-others) on 24 December 2026, on by default. The MacBook Air run is open |
+| 4 | Hidden objects skipped for every scene, without clusters | [Done](../progress.md#skip-objects-behind-others) on 24 December 2026, on by default. [It rests](../progress.md#rest-the-test-for-hidden-objects-beside-virtual-geometry) beside virtual geometry in a browser. The MacBook Air run is open |
 | 5 | Mesh shaders and small triangles in compute, on cards that allow it. Half the error on the scan in the same time | [Left out](../progress.md#leave-very-small-triangles-to-the-ordinary-draw) on 25 December 2026. They would save about 0.2 of 1.9 ms on one of the two backends. Half the error is a setting, costs 0.34 to 0.40 ms and is [as close as Nanite](../progress.md#film-nanite-beside-virtual-geometry), but 12% slower over the roofs |
 | 6 | Clusters and textures that stream from disk | [Done](../progress.md#read-the-detail-of-a-model-while-you-play) on 25 December 2026, for clusters and for images |
 
