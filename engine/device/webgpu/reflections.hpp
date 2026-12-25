@@ -68,7 +68,7 @@ struct ReflectionImages : ReflectionLevels {
 
 class ReflectionPass {
   public:
-    void create(const wgpu::Device& device, const wgpu::ShaderModule& firstModule,
+    void create(const Device& device, const wgpu::ShaderModule& firstModule,
                 const wgpu::ShaderModule& reduceModule, const wgpu::ShaderModule& traceModule,
                 const wgpu::ShaderModule& classifyModule, const wgpu::ShaderModule& resetModule,
                 unsigned samples, const wgpu::ShaderModule& resolveModule, const wgpu::Buffer& mirrorFrame) {
@@ -317,7 +317,7 @@ class ReflectionPass {
   private:
     wgpu::Buffer uniform, camera;
     wgpu::Sampler clamp;
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout layout, traceLayout, historyLayout, dispatchLayout;
     wgpu::ComputePipeline first, reduce, trace, resolve, reset, classify;
 };

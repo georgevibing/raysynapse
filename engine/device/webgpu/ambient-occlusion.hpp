@@ -17,7 +17,7 @@ class OcclusionPass {
   public:
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
 
-    void create(const wgpu::Device& device, const wgpu::ShaderModule& horizonModule,
+    void create(const Device& device, const wgpu::ShaderModule& horizonModule,
                 const wgpu::ShaderModule& filterModule, const wgpu::ShaderModule& tracedModule,
                 const std::array<wgpu::ShaderModule, 3>& pointModules, unsigned samples) {
         using namespace wgpu;
@@ -187,7 +187,7 @@ class OcclusionPass {
         unsigned width = 0, height = 0;
         gpu::detail::OcclusionTrack track;
     };
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::BindGroupLayout layout;
     wgpu::ComputePipeline horizon, traced, filter;
     std::array<wgpu::ComputePipeline, 3> atPoints; // Rays, smoothing and the filter from light points.

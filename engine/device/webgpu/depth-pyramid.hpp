@@ -17,7 +17,7 @@ class DepthPyramid {
   public:
     static constexpr unsigned SLOTS = 1 + unsigned(gpu::maxTargets); // Window, then each render target.
     // `one` and `four`: the samples of the depth it will see.
-    void create(const wgpu::Device& device, const ComputePrograms::Load& load, bool one, bool four, bool later) {
+    void create(const Device& device, const ComputePrograms::Load& load, bool one, bool four, bool later) {
         using namespace wgpu;
         gpu = device;
         programs.begin(device, later);
@@ -60,10 +60,10 @@ class DepthPyramid {
         if (eye.pixels != pixels) {
             eye.shape = gpu::pyramid::Pyramid(pixels);
             const wgpu::BufferDescriptor desc{.label = "Depth bounds", .usage = BufferUsage::Storage, .size = 4ull * eye.shape.texels};
-            eye.texels = gpu.CreateBuffer(&desc); // The queue keeps the old one until its last frame has run.
+            gpu.replace(eye.texels, gpu.CreateBuffer(&desc));
             const gpu::pyramid::Constants constants{{glm::vec2(pixels), reversed ? 1.f : 0.f, 0}, eye.shape.mips};
             const wgpu::BufferDescriptor sizes{.label = "Depth bounds", .usage = BufferUsage::Uniform | BufferUsage::CopyDst, .size = sizeof(constants)};
-            eye.constants = gpu.CreateBuffer(&sizes);
+            gpu.replace(eye.constants, gpu.CreateBuffer(&sizes));
             queue.WriteBuffer(eye.constants, 0, &constants, sizeof(constants));
             eye.cover = eye.look = nullptr;
             eye.pixels = pixels;
@@ -115,7 +115,7 @@ class DepthPyramid {
         wgpu::BindGroup look, cover;
         wgpu::TextureView depth;
     };
-    wgpu::Device gpu;
+    Device gpu;
     ComputePrograms programs;
     ComputeKind covers;
     wgpu::ComputePipeline reduce;

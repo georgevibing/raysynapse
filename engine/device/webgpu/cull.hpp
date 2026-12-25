@@ -1,5 +1,6 @@
 #pragma once
 
+#include "own.hpp"
 #include "../cull.hpp"
 #include "scene-pass.hpp"
 #include "timing.hpp"
@@ -19,7 +20,7 @@ class CullPass {
 
     // load is called only when the device can execute the GPU path.
     template <class Load>
-    void enable(const wgpu::Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
+    void enable(const Device& device, const render::Scene& scene, const wgpu::Buffer& instances,
                 Load&& load) {
         using namespace wgpu;
         const auto draws = scene.draws.size();

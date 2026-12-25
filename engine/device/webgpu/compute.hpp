@@ -2,6 +2,7 @@
 // What the compute passes of a frame share: layouts with one group, programs that can compile in the background
 // and small results that come back a few frames later.
 
+#include "own.hpp"
 #include <webgpu/webgpu_cpp.h>
 
 #include <cstring>
@@ -23,7 +24,7 @@ class ComputePrograms {
   public:
     using Load = std::function<wgpu::ShaderModule(const char*)>;
     // With `later` the browser compiles in the background. Use no program before arrived().
-    void begin(const wgpu::Device& device, bool later) {
+    void begin(const Device& device, bool later) {
         gpu = device;
         coming = later ? std::make_shared<Coming>() : nullptr;
         places.clear();
@@ -70,7 +71,7 @@ class ComputePrograms {
     struct Coming {
         std::vector<wgpu::ComputePipeline> programs;
     };
-    wgpu::Device gpu;
+    Device gpu;
     std::shared_ptr<Coming> coming;
     std::vector<wgpu::ComputePipeline*> places;
 };
@@ -85,7 +86,7 @@ class Readback {
         T value;
         std::vector<unsigned> more;
     };
-    void create(const wgpu::Device& device) {
+    void create(const Device& device) {
         gpu = device;
         inbox = std::make_shared<Inbox>();
     }
@@ -105,7 +106,7 @@ class Readback {
         inbox->idle.pop_back();
         if (!pending || pending.GetSize() < sizeof(T) + more) {
             const wgpu::BufferDescriptor desc{.label = "Readback", .usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead, .size = sizeof(T) + more};
-            pending = gpu.CreateBuffer(&desc);
+            gpu.replace(pending, gpu.CreateBuffer(&desc));
         }
         return pending;
     }
@@ -136,7 +137,7 @@ class Readback {
         std::vector<wgpu::Buffer> idle;
         unsigned made = 0;
     };
-    wgpu::Device gpu;
+    Device gpu;
     std::shared_ptr<Inbox> inbox;
     wgpu::Buffer pending;
 };

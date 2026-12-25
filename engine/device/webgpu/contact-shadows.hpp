@@ -20,7 +20,7 @@ class ContactPass {
     using Load = std::function<wgpu::ShaderModule(const char*)>;
 
     // The programs for a camera with this many samples.
-    void add(const wgpu::Device& device, const Load& load, unsigned samples) {
+    void add(const Device& device, const Load& load, unsigned samples) {
         using namespace wgpu;
         gpu = device;
         if (!constants) {
@@ -94,7 +94,7 @@ class ContactPass {
         wgpu::TextureView depth;
         wgpu::Buffer light;
     };
-    wgpu::Device gpu;
+    Device gpu;
     std::array<Kind, 2> kinds; // One sample, then four.
     wgpu::Buffer constants;
     std::vector<Group> groups;

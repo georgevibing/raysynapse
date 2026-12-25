@@ -15,7 +15,7 @@ class TerrainLayerSet {
   public:
     wgpu::BindGroupLayout layout;
 
-    void create(const wgpu::Device& device, const wgpu::Queue& queue, render::CompressionSupport support) {
+    void create(const Device& device, const wgpu::Queue& queue, render::CompressionSupport support) {
         gpu = device;
         writer = queue;
         compression = support;
@@ -94,7 +94,7 @@ class TerrainLayerSet {
         wgpu::BindGroup group;
         std::uint32_t columns = 0;
     };
-    wgpu::Device gpu;
+    Device gpu;
     wgpu::Queue writer;
     render::CompressionSupport compression{};
     std::optional<Layers> defaults;
