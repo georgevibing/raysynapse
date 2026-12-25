@@ -1848,7 +1848,7 @@ Guide: [Save games and settings](../saving.md).
 
 **When the page goes away** there is no time for an answer. The store then gives everything to the browser in one go and ends the transaction itself. Safari still cancels it when a tab closes, and a save that waits for another one never begins in any browser. So each waiting save up to 2 MB also goes into `localStorage` as text, which needs no answer. The next start puts it in place if the slot still has the turn that it had then, and drops it otherwise.
 
-**Settings** are JSON in one file or one entry of `localStorage`. Before writing, the text is read again and only the names that this run changed are replaced, so two tabs keep each other's choices. A line that a person broke costs only itself where possible, and the text before is kept beside it on Windows.
+**Settings** are JSON in one file or one entry of `localStorage`. Before writing, the text is read again and only the names that this run changed are replaced, so two tabs keep each other's choices. In Chromium a tab can still read the old text for up to about 0.4 seconds after another tab has written, so of two changes within that time the first can be lost. A line that a person broke costs only itself where possible, and the text before is kept beside it on Windows.
 
 **TypeScript.** `raysynapse/save` has the store and the settings in a WebAssembly module. [The script](../../packages/raysynapse/src/values.ts) writes and reads the same bytes itself, which is faster than handing over one member after another, and a test sends every kind of value through C++ and back.
 
