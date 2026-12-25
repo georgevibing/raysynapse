@@ -2,6 +2,30 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Draw animated models from clusters
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md#animated-models), [simpler versions](lod.md#animated-models-on-a-stage), on by default for models from a file · D3D12 and Chromium WebGPU on an RTX 4090 at 1920 × 1080 · [Plan, sources, all tables and misses](engineering/virtual-characters.md)
+
+**Outcome.** A game with many detailed characters gets faster on Windows without a setting. Every animated model from a file now has simpler versions for the distance and pieces that bend with its joints. The renderer takes the pieces where they are usually faster, and shadows always come from the simpler versions. In the browser the pieces work too, but characters keep their simpler versions there for now, because three of eleven views were 3.7 to 4.9% slower. A frame also poses only the vertices that it reads, on both.
+
+A driver of 210,000 triangles in a town of 1.6 billion, whole frame on the graphics card on Direct3D 12, median of two halves in ms:
+
+| Drivers | Every triangle | Simpler versions | What the renderer chooses |
+|---|---:|---:|---:|
+| 1, near | 1.08 | 1.08 | 1.06 |
+| 12, near | 2.27 | 2.00 | 1.59 |
+| 24, near | 3.61 | 2.95 and 3.30 | 2.13 |
+| 24, far | 3.65 | 2.68 | 2.07 |
+
+| Limit | Direct3D 12 | Browser |
+|---|---|---|
+| No view more than 3% slower than with simpler versions | Met | **Missed** in three of eleven |
+| 24 near in the town at least 25% faster than with every triangle | Met, 41% | **Missed**, 17% |
+| At next to no error no pixel more than 3 of 255 from every triangle | **Missed** by up to 34 single pixels of 518,400 | **Missed** by up to 40 |
+| No more stray than the simpler versions, near, far and at the edge of a low sun | Met | Met |
+
+**Open.** Faces with shape keys keep all their triangles. Nothing skips a hidden character yet. Unreal has not been measured on the same scene, and nobody has watched the change between pieces and simpler versions at normal speed. Each copy of such a model keeps about 48 MB in main memory.
+
 ## See inside a running game
 
 25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)
