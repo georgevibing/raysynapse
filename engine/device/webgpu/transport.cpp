@@ -912,7 +912,7 @@ fn gone(p: vec3<f32>) -> f32 {
 @fragment fn psDepth(@builtin(position) clip: vec4<f32>, @location(0) position: vec3<f32>, @location(2) uv: vec2<f32>, @location(4) color: vec4<f32>, @interpolate(flat) @location(5) id: u32) {
     let base = textureSample(albedo, wrap, uv) * color * draws[id].base;
     if (base.a < draws[id].surface.w) { discard; }
-    if (abs(draws[id].emissive.w) >= 65536.0) {
+    if ((u32(abs(draws[id].emissive.w)) & 65536u) != 0u) {
         let pixel = floor(clip.xy);
         let share = gone(position);
         if (share > 0.0 && share > fract(52.9829189 * fract(0.06711056 * pixel.x + 0.00583715 * pixel.y) + frame.cutaways[1].w)) { discard; }

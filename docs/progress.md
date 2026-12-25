@@ -2,6 +2,48 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Contact shadows from the sun
+
+25 December 2026 · [Contact shadows](contact-shadows.md), `Quality::contactShadows` · RTX 4090, Direct3D 12 and Chromium · [Plan, sources and limits](engineering/shadows.md)
+
+**Outcome.** The sun throws the fine shadows that its map is too coarse for, on both players. Beside Unreal Engine 5.9 a third of the stray light on carved walls is gone. The shadow of a chin, an arm or a belt on a character's own body no longer ends in teeth.
+
+**Beside Unreal**, the scanned town in low sun, 30 frames of each path. Pixels that differ from Unreal by more than 12 of 255:
+
+| Path | Lighter, before | Now | Darker, before | Now | Mean difference, before | Now |
+|---|---|---|---|---|---|---|
+| Close | 0.251% | 0.174% | 0.067% | 0.076% | 0.648 | 0.624 |
+| Street | 0.509% | 0.339% | 0.255% | 0.304% | 1.707 | 1.669 |
+| Roofs | 1.070% | 1.004% | 1.276% | 1.325% | 3.179 | 3.160 |
+
+The limits were a quarter fewer light pixels in the first two, at most 0.1 points more dark ones and no larger mean in any.
+
+**Checks**
+
+| Check | Result |
+|---|---|
+| Specks on curved ground, `--receiver` | 6 at 1×, where 22 are allowed, and 154 at 4×. The same as without contact shadows, on both players |
+| Cube, wall, post and panels, `--receiver` | Pass on both players |
+| Edge of a strap's shadow on a body, `--scatter` | Moves by 1.19 mm, and by 1.05 mm with contact shadows. 1.5 is allowed. A model without a skeleton has 3.82 |
+| The starter's robot, 240 frames at Medium and High | No teeth under chin and arm. Nothing else changed but the edges of shadows |
+
+**Time** at 1920 × 1080, each path without, with, without and with them:
+
+| Path | Direct3D 12, whole frame | Chromium, the pass alone |
+|---|---|---|
+| Close | 1.394, 1.465, 1.396, 1.466 ms | 0.076 ms |
+| Street | 1.789, 1.868, 1.797, 1.870 ms | 0.069 ms |
+| Roofs | 1.962, 2.039, 1.964, 2.039 ms | 0.065 ms |
+
+The limit was 0.15 ms. In Chromium the pass first took 0.151 to 0.154 ms. Half of that went to bounds checks, one for each sample. It reads four samples at a time now. The times of Direct3D 12 are from before that change.
+
+**Found on the way**
+
+- Hills drew 669 dots at first. Pixels at the edge of an object now cast nothing, and the dots are gone.
+- A soft edge for every surface was tried and dropped. The shadow of a 5 cm cube on flat ground broke off.
+
+**Not tried.** A laptop, a phone and another make of card.
+
 ## Input in the TypeScript package
 
 25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit

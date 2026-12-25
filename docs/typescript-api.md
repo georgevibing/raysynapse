@@ -89,6 +89,8 @@ export interface RendererStats {
     readonly scatter: 'none' | 'edge' | 'blur';
     /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
     readonly focus: 'none' | 'compact' | 'layered';
+    /** Whether `contactShadows` draw. False where the shadow map alone does. */
+    readonly contactShadows: boolean;
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {
@@ -900,6 +902,13 @@ export interface Quality {
      */
     ambientOcclusion: boolean;
     /**
+     * Reserve contact shadows for `Effects.contactShadows`: readable camera depth, two compute
+     * programs and 4 bytes a pixel of the largest view. Requires photometric raster and
+     * engine_stage_contact_shadows.
+     * @defaultValue false
+     */
+    contactShadows: boolean;
+    /**
      * Volumetric fog grid for `Effects.fog`: pixels per froxel across, zero for none, and slices in
      * depth. Requires photometric raster and engine_stage_fog.
      * @defaultValue 0
@@ -1088,6 +1097,9 @@ export interface Effects {
     /** Off by default. Needs `Quality.ambientOcclusion`. */
     get ambientOcclusion(): AmbientOcclusion;
     set ambientOcclusion(value: Input<AmbientOcclusion>);
+    /** Fine shadows of the sun where things touch. Off by default. Needs `Quality.contactShadows`. */
+    get contactShadows(): ContactShadows;
+    set contactShadows(value: Input<ContactShadows>);
     /** Volumetric fog. Empty by default. Needs `Quality.fogTile`. */
     get fog(): Fog;
     set fog(value: Input<Fog>);
@@ -1334,6 +1346,21 @@ export interface AmbientOcclusion {
     strength: number;
     /** @defaultValue 'medium' */
     quality: OcclusionQuality;
+}
+/** Shadows of small things and of what touches, from the depth of the view. */
+export interface ContactShadows {
+    /** @defaultValue false */
+    enabled: boolean;
+    /**
+     * 1 darkens as much as the shadow map, 0 not at all. [0, 1].
+     * @defaultValue 1
+     */
+    strength: number;
+    /**
+     * How thick the march takes a surface to be, as a share of its distance. (0, .1].
+     * @defaultValue 0.005
+     */
+    thickness: number;
 }
 /**
  * A participating medium lit by the sun, the local lights and the ambient light. Extinction is
@@ -2516,6 +2543,7 @@ export interface Structs {
     Finish: Finish;
     Exposure: Exposure;
     AmbientOcclusion: AmbientOcclusion;
+    ContactShadows: ContactShadows;
     Fog: Fog;
     FogVolume: FogVolume;
     ScreenReflections: ScreenReflections;

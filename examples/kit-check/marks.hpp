@@ -98,11 +98,13 @@ struct Check {
         wall = draw(render::plane(12, 7), matte, {0, 0, -1});
         for (unsigned i = 0; i < cards.size(); ++i)
             cards[i] = draw(render::plane(1.2f, 1), i == 2 ? host : i == 3 ? sheen : matte, {cardAt(i), 0});
-        const auto place = [&](glm::vec4 p, glm::vec3 colour, const char* name, float z) {
-            return draw(render::plane(p.z, p.w), flat(name, colour), {p.x, p.y, z});
+        const auto place = [&](glm::vec4 p, glm::vec3 colour, const char* name, float z, float cutoff = 0) {
+            auto material = flat(name, colour);
+            material.cutoff = cutoff;
+            return draw(render::plane(p.z, p.w), material, {p.x, p.y, z});
         };
         hero = place(heroPlace, {.2f, .4f, .2f}, "Hero", 0);
-        cover = place(coverPlace, {.1f, .1f, .3f}, "Cover", 1);
+        cover = place(coverPlace, {.1f, .1f, .3f}, "Cover", 1, .5f); // In the middle of the hole, and it must stay whole.
         other = place(otherPlace, {.3f, .1f, .1f}, "Other", 0);
         thin = place({1.8f, .31f, .4f, .4f}, {.3f, .3f, .1f}, "Sticker", .02f); // Within the margin.
         auto waving = flat("Wave", glm::vec3(1)), holes = waving, glossy = waving;
@@ -127,6 +129,9 @@ struct Check {
             covers[kind] = draw(render::plane(9, 6), roof, {0, 0, roofHeight});
         }
         scene = b.finish();
+        // From the cover on they count as posed bodies. That mark shares a word with the one of a roof that opens.
+        scene.deform.firstDraw = cover;
+        scene.deform.firstVertex = *std::ranges::min_element(std::span(scene.indices).subspan(scene.draws[cover].firstIndex, scene.draws[cover].indexCount));
         policy.styles.resize(scene.draws.size());
         makeShots();
     }

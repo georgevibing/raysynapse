@@ -265,7 +265,7 @@ struct SkinCheck {
     // The CPU reference: a copy of the scene of the Stage that poses on the CPU, drawn as static
     // geometry. A Stage that poses on the CPU writes each vertex's previous position into its
     // colour for packed motion, so the copy gives the robot's vertices their rest colour back
-    // and has no deforming tail: no draw in it is packed. Its own pipeline, built per step.
+    // and says that no draw in it is packed. Its own pipeline, built per step.
     std::unique_ptr<render::Scene> frozen;
     struct FrozenPolicy { // The Stage's places and looks, for the copy of its scene.
         stage::Policy stage;
@@ -287,7 +287,9 @@ struct SkinCheck {
             throw std::runtime_error("The CPU Stage has no posed vertices");
         for (auto v = frozen->vertices.begin() + first; v != frozen->vertices.end(); ++v)
             v->color = glm::vec4(1, 1, 1, v->color.w);
-        frozen->deform = {};
+        // The tail stays marked, because a posed body has softer shadow edges than a model that stands still.
+        frozen->deform = {.firstDraw = frozen->deform.firstDraw, .firstVertex = first};
+        frozen->packedMotion = false;
         frozen->poser = nullptr;
     }
     void use(unsigned flags, render::Scene& scene, const render::Skinning* skinning) {

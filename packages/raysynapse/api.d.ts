@@ -703,6 +703,8 @@ export interface RendererStats {
     readonly scatter: 'none' | 'edge' | 'blur';
     /** What blurs the parts out of focus: `'none'` while everything is sharp, else soft layers or a simpler `'compact'` filter. */
     readonly focus: 'none' | 'compact' | 'layered';
+    /** Whether `contactShadows` draw. False where the shadow map alone does. */
+    readonly contactShadows: boolean;
 }
 /** A mesh from your own numbers. Triangles face the viewer when their corners run anticlockwise. */
 export interface MeshInput {

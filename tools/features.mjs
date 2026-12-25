@@ -14,6 +14,7 @@ const rows = [
   ['Draw a sun shadow','sun-shadows','All','Q.shadowResolution E.center E.extent E.bias E.penumbra E.shadows','A 512² depth map takes 1 MiB. A single map follows the player and has finite reach.'],
   ['Keep the shadows of a place while bodies move','sun-shadows#let-bodies-move-without-drawing-the-place-again','Opt-in','Q.movingShadows','Pages of the sun and of lamps keep the depth of what stands still. As much memory again as the pages, up to 64 MiB. DrawStyle::moves marks what moves without a skeleton. Read shadowStats().kept.'],
   ['Fit distant shadows','sun-shadows','Medium, High','Q.sunCascades Q.sunDistance Q.pageSize Q.shadowPages P.setSunCascades P.setShadowPages','The starter keeps 16 MiB of depth pages. 11 specks remain against a goal of zero, with a slight leak.'],
+  ['Draw fine shadows where things touch','contact-shadows','Medium, High','Q.contactShadows E.contactShadows','The sun only, 60 pixels far, from what the picture shows. 4 bytes a pixel. The shadow map alone draws elsewhere. Read contactShadows().'],
   ['Adapt to the room','exposure','Medium, High','E.exposure','Pass elapsed seconds. GPU metering and readback per view. A cut resets adaptation.'],
   ['Send highlights to the display','hdr-display','All if available','Q.outputPass P.setOutput','One output pass. SDR on unsupported displays. Check actual headroom on the panel.'],
   ['Spread bright highlights','finish#bloom-pyramid','Medium, High','Q.bloomPyramid E.finish','About 8.4 MB per view. Strength 0.06 is subtle. Subpixel lights still pulse.'],
@@ -104,8 +105,8 @@ export function featureMatrix(source = rules, header = pipeline, starter = tiers
   for (const key of owned) if (!options.includes(key) || owned.indexOf(key) !== owned.lastIndexOf(key))
     throw Error('Unknown or repeated feature control ' + key);
   const levels = starter.match(/inline constexpr Level levels\[\]\{([^;]+)\};/)?.[1].replace(/\s/g,'');
-  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output},' +
-    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic}' ||
+  if (levels !== '{512,0,false,0,128},{1024,.15f,true,3,1024,40,0,.01f,false,{},Scale::native,History::output,true},' +
+    '{2048,.15f,true,4,1024,80,0,.01f,true,{},Scale::native,History::automatic,true}' ||
       !starter.includes('switchQuality = false') || !starter.includes('pyramidBloom = .06f'))
     throw Error('Starter tiers changed. Check the matrix and activation examples.');
   const result = ['| Task | D3D12 | WebGPU | Starter / status | Fields or calls | Cost and limit |','|---|---|---|---|---|---|'];

@@ -34,7 +34,7 @@ A published answer to light on bumps that a surface has turned away from was als
 ## Steps
 
 1. **Contact shadows from the sun**, for every device. The lighter technique of the pair is today's shadow map alone.
-2. **A clean edge on a character's own body**, once step 1 holds the contact that the filter has to hold today.
+2. **A clean edge on a character's own body.** Everything with a skeleton gets the soft edge that skin and cloth have.
 3. **Contact shadows from lamps**, for the few that matter most in a view.
 4. **Ray-traced shadows** for the sun and lamps on Windows cards that can trace. Steps 1 to 3 draw everywhere else.
 5. **Lamp cost** on a laptop, with a default that fits.
@@ -61,3 +61,5 @@ A line is read where Unreal drew a surface. Its sky is black in these films. The
 
 - **A shadowing term for bumps**, after [Chiang, Li and Burley](https://doi.org/10.1145/3306307.3328172) (2019). It removed the stripes in one close-up, and made every frame darker than Unreal. With that term and five simpler ones, pixels too dark rose from 0.54% to between 0.73 and 0.89% over eight frames.
 - **Less room for faces almost along the light.** The filter lets a tap follow the plane of its surface toward the light. Ending that below 3 degrees brought specks back on curved ground, 11 to 76 with the hard filter. It now ends only for faces that have turned away.
+- **A soft edge at contact everywhere, with contact shadows to hold small things.** It hid the teeth on a body. But a 5 cm cube on flat ground lost its shadow in a sun 11 degrees high, 6.75 cm from the cube on, because contact shadows end after 60 pixels. In the film beside Unreal the gain in `close` fell from 31% to 5%. So the soft edge now belongs to bodies alone.
+- **Contact shadows from pixels at an edge.** The published code lets them cast unless a game asks otherwise. On hills their crests drew 669 dots. They cast nothing now, and the film beside Unreal kept its gain.

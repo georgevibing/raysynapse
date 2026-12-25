@@ -467,6 +467,13 @@ function checkSetups(dir, setups) {
   for (const setup of setups) {
     const meta = JSON.parse(readFileSync(join(dir, `receiver-${setup}.json`), 'utf8'));
     const byName = Object.fromEntries(meta.frames.map((f) => [f.name, f]));
+    if (meta.same) {
+      const picture = (name, frame) => readFileSync(join(dir, `receiver-${name}-${frame.name}.png`));
+      const views = meta.frames.filter((f) => !f.step), other = views.filter((f) => !picture(setup, f).equals(picture(meta.same, f)));
+      results.push(`${setup}: ${views.length - other.length} of ${views.length} pictures are ${meta.same} to the byte`);
+      if (other.length) failures.push(`${setup}: ${other.length} pictures differ from ${meta.same}, first ${other[0].name}`);
+      continue;
+    }
     const limited = meta.sun !== 'map';
     // Specks in each view and its ten steps.
     const rows = [];

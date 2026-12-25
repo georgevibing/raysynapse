@@ -22,7 +22,7 @@ Guide: [Sun shadows over a whole level](../sun-shadows.md). See also the [techni
 - **Covers its depth.** The depth range spans the receivers in the column away from the sun as well as the casters toward it, with a quarter to spare on each side, so ground seen from eye height in any direction stays inside its cascade.
 - **Blends.** Near the edge of a cascade, sideways or in depth, a receiver mixes it with the next. Past `sunDistance` the shadow fades out over the last tenth.
 - **Biases by texel.** Each cascade's depth bias is at least half its own texel size, so far cascades do not stripe flat lit ground. With the soft filter, a shadow that has left its caster by two to six texels gets a cone 1.6 texels in radius, so its steps are hidden. The cone also needs enough blocked samples, so one stray sample does not darken a pixel alone. At contact the edge stays one texel wide, which keeps small casters grounded and leaves teeth where a part shades the body it touches.
-- **Softens contact on skin and cloth.** What touches skin or cloth is a strap, a collar or hair, whose edge shows every step of the map. A material with `lobes.scatter` or `lobes.sheen` therefore starts with a cone 2.5 texels in radius where the caster touches it. A small caster on such a surface loses some of its shadow. Every other material keeps the narrow edge. [The strap in kit-check](../progress.md#a-face-in-motion-beside-unreal) holds both.
+- **Softens contact on bodies, skin and cloth.** What touches a body is its own chin or arm, a strap or a collar, whose edge shows every step of the map and crawls as the body turns. A draw in `Scene::deform`, which holds everything with a skeleton, and a material with `lobes.scatter` or `lobes.sheen` therefore start with a cone 2.5 texels in radius where the caster touches it. A small caster on such a surface loses some of its shadow. Every other material keeps the narrow edge. [The strap in kit-check](../progress.md#a-face-in-motion-beside-unreal) holds both.
 - **Ends that trust 32 texels up.** A surface that lies almost along the light has no end to its plane's rise, so light came through any roof above it. A blocker more than 32 texels of the page above the receiver now always counts. Up to 5 degrees off the light the widest sample needs less than that.
 - **Trusts the receiver's plane only toward the light.** Each filter sample is compared with the plane of the receiver's own triangle, extended to the sample. Where that plane falls away from the light, the sample is compared with the receiver's own depth instead, so a lit slope that rises out of a concave crease next to the pixel no longer shadows it. Where the plane comes toward the light, the sample allows twice that rise. This applies to every page filter, for cascades and nested sun pages, and costs one `abs` and one multiply-add per sample. The comparison at the pixel itself is unchanged, so contact shadows stay attached. The price is at the edge of very low casters. A blocker beside the pixel and less than about a texel above the receiver's plane is ignored on the side facing the sun, so the penumbra of such a caster narrows by less than a texel.
 - **Two bias settings, one for each path.** `shadows::Options::bias`, in metres (default 0.0005), is the least depth offset of every shadow page: sun cascades, nested sun pages and local lights. Fitted cascades add half their own texel on top of it. `Effects::bias` (default 0.002) moves only the single sun map, which Low uses and which the bounce light reads. Neither one changes the other path.
@@ -73,6 +73,22 @@ So a page never takes more draws than without the setting. A cascade that follow
 - **A change of `moves`** counts as a change of what stands still.
 
 `Stats::kept` counts the `save` and `load` steps. `engine-shadow-pages-tests` plays all steps with random movement and compares each page with one that was drawn new.
+
+## Contact shadows of the sun
+
+Guide: [Contact shadows](../contact-shadows.md). Plan, sources and limits: [Shadows plan](shadows.md).
+
+The pass runs between the depth of a view and its colour. It follows [Screen Space Shadows by Bend Studio](https://www.bendstudio.com/blog/inside-bend-screen-space-shadows/), with their published settings.
+
+- **A line, not a pixel.** All pixels on one line toward the sun look at the same depths. A group of 64 pixels lies along such a line, reads each depth once and shares it. The picture falls into up to eight fans of lines around the place of the sun.
+- **A plain slope.** Depth as the card stores it changes evenly along a straight line. So a way to the sun is one number for each pixel, and each depth on the way needs one division and one comparison.
+- **60 samples.** The first four darken alone, so that a foot is firm on the ground. The others count in fours, against jagged edges. The last eight fade.
+- **Edges cast nothing.** A line passes up to half a pixel beside the middle of its pixels. On one surface the caster moves away by as much as the surface may fall there. Where two objects meet nobody knows what is between them, so such a pixel shades nothing. When these pixels did, the crests of hills drew dots on the ground behind them, 669 where 22 are allowed. Now there are 6.
+- **The shade carries its depth.** One word for each pixel holds the shade in its low byte and the depth of its surface above. A pixel uses the shade only if the depth is its own, so glass does not take the shade of what stands behind it.
+- **The darker of the two wins.** The colour pass takes the smaller of the map's light and this one. What both see darkens once.
+- **No noise and no history.** Nothing trails, and a cut shows the shade at once.
+
+The words lie in the light buffer behind the light points, so the colour pass needs no other binding on either backend.
 
 ## Many lights
 

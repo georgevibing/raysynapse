@@ -167,6 +167,7 @@ async function captureReceiver(player, out) {
       console.log(`receiver ${meta.setup}`, JSON.stringify(ready));
       writeFileSync(join(out, `receiver-${meta.setup}.json`), JSON.stringify(meta));
       for (const [i, frame] of meta.frames.entries()) {
+        if (meta.same && frame.step) continue; // The first step of each view is enough to compare bytes.
         await page.evaluate((index) => window.draw(index), i);
         writeFileSync(join(out, `receiver-${meta.setup}-${frame.name}.png`), await page.locator('#view').screenshot());
       }
