@@ -93,7 +93,7 @@ std::vector<std::uint32_t> World::jumpers(std::span<const Laid> tiles) const {
     std::vector<std::uint32_t> out;
     for (const auto& tile : tiles) {
         const auto& own = recipes[tile.body];
-        const int around = own.farthest ? (own.farthest + own.side - 1) / own.side : -1;
+        const int around = own.farthest ? (own.farthest + 3 + own.side - 1) / own.side : -1; // ground() looks a little beside the line.
         for (int z = -around; z <= around; ++z)
             for (int x = -around; x <= around; ++x)
                 if (const auto slot = slotAt(tile.x() + x, tile.z() + z); slot != nobody && slots[slot].tile && (!slots[slot].made.empty() || !slots[slot].tile->jumps.empty()))

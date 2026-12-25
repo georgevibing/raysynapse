@@ -289,7 +289,7 @@ bool Crowd::restore(std::span<const std::byte> bytes) {
     for (auto& w : all) {
         note(n, w, c.world());
         const auto& s = w.set;
-        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::notLoaded || !number(w.at) || !number(w.goal.at) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
+        if (!n.good() || w.number <= last || w.number > numbers || w.doing > Doing::stopped || w.was > Doing::stopped || w.why > Why::notLoaded || !number(w.at) || !(w.crossed >= 0 && w.crossed < 1e9f) || !number(w.goal.at) || !number(w.post) || !number(lift(w.velocity)) || !number(lift(w.wanted)) || !number(lift(w.facing)) ||
             s.who.body >= c.world().recipes.size() || !(s.radius > 0) || s.radius > c.world().body(s.who.body).radius * 1.001f || !(s.speed >= 0) || !(s.acceleration > 0) || !(s.weight > 0) || !(s.turning > 0) || !(s.creep > 0) || !(w.how.stop >= 0) || !(w.how.pace >= 0) || !(w.held >= 0) || (w.doing == Doing::crossing && !(number(w.path.corners[0].at) && number(w.path.corners[1].at) && w.path.corners[0].top >= 0 && w.path.corners[0].top < 1e4f)))
             return false;
         last = w.number;

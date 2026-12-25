@@ -221,13 +221,13 @@ Whoever stands upright in a map with crouching has the ground of a map without i
 
 | | Walks | 0, 4, 0 | 2, 4, 1 | 5, 10, 2 |
 |---|---:|---:|---:|---:|
-| Jumps found, and islands left | 0, 159 | 3,077, 40 | 9,940, 40 | 12,531, 15 |
+| Jumps found, and islands left | 0, 159 | 3,080, 40 | 9,804, 40 | 12,363, 15 |
 | To build all of it, native and WebAssembly | 0.56, 0.64 s | 1.1, 1.2 s | 1.9, 2.1 s | 3.6, 4.2 s |
 | Memory, and as a file | 2.5, 5.2 MB | 2.9, 10.4 MB | 4.2, 14.9 MB | 4.6, 29.3 MB |
 | `path`, median and 99%, native | 0.03, 0.45 ms | 0.05, 0.61 ms | 0.07, 1.3 ms | 0.11, 3.7 ms |
 | 1,000 agents for one frame, native and WebAssembly | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.31, 0.46 ms | 0.33, 0.50 ms |
-| A box is in the ground after | 3.4 steps | 4.8 steps | 6.5 steps | 14 steps |
-| All jumps around it are right after | 3.4 steps | 10 steps | 18 steps | 66 steps |
+| A box is in the ground after | 3.4 steps | 4.8 steps | 7.3 steps | 14 steps |
+| All jumps around it are right after | 3.4 steps | 11 steps | 19 steps | 74 steps |
 
 Ways with jumps are at most 0.3% longer than those of a search that tries everything. A character of the physics module made about 10,300 of the jumps in six towns, and all but two ended where the map said. Those two end on rubble right above the landing. 40 people leave a ledge in 8 to 10 s and cross a gap in 8 to 9 s, and are at most 0.2 m into each other when they land. Without jumps the ground is the same as before, to the last bit.
 
@@ -270,7 +270,9 @@ The first try took up to 2.9 ms a frame. The ground was 0.2 ms of that. The rest
 - The search took two pieces of ground that touch in one point for one place. With a chessboard of zones that are not for everybody it found no way in 217 of 125,758 cases and a longer one in 982. Now there are none.
 - Whoever stood a few millimetres beside the line of a long wall got a way that was up to 10 m too long, or none, because a strip of view thinner than a millimetre was dropped at the wall. Made on purpose, that happened in one of ten cases. In 1.8 million it does not happen now. The search takes 0.3% more work.
 - A jump was looked for from the middle of a cell, so a body that can jump 1.3 m went over a gap of 1.5 m. The gap counts from edge to edge now.
-- A new obstacle took up to 66 steps to be in the ground when bodies jump far, since every tile in reach was built again at once. The ground comes first now, and tiles of which only jumps can change come after it.
+- A new obstacle took up to 66 steps to be in the ground when bodies jump far, since every tile in reach was built again at once. The ground comes first now, and tiles of which only jumps can change come after it, a few at a time. With two blocks a second and jumps of 4 m, each block is in the ground after two seconds at most. The jumps catch up 19 seconds after the last one, and until then nobody jumps into a block.
+- An independent review of the jumps found eight mistakes. The worst: rubble that is put down in the same step in which a wall falls stopped everybody in front of it for good. A wall that is added as ground was jumped through for a few steps. A way over uneven ground was out of date as soon as it was made. Somebody who got a new goal just before an edge jumped down, went back up and jumped again. Each has a test now.
+- Microsoft's compiler, version 19.52, gave other heights for the curve of a jump where it merged the formula into a loop of a test. The formula is a function of its own now, and the tests compare people in the air with the law of falling bodies on every platform.
 - A runner at 8 m/s overshot a sharp corner, came back and overshot it again, for ever. Whoever is past a corner looks for the way from there now.
 
 **Not tried.** Safari, a phone, and levels of more than two kilometres. Ways through air and water come later.

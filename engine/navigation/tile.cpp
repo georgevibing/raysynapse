@@ -27,6 +27,16 @@ template <class T> void put(std::vector<std::byte>& out, const T* from, std::siz
 }
 } // namespace
 
+glm::vec3 thrown(glm::vec3 from, glm::vec3 to, float top, float t) {
+    const float up = std::max(from.y, to.y) + top - from.y, by = to.y - from.y, b = 2 * (up + std::sqrt(std::max(up * (up - by), 0.f)));
+    auto at = from + (to - from) * t;
+    at.y = from.y + (b - (b - by) * t) * t;
+    return at;
+}
+float secondsOf(glm::vec3 from, glm::vec3 to, float top) {
+    const float up = std::max(to.y - from.y, 0.f) + top, down = std::max(from.y - to.y, 0.f) + top;
+    return (std::sqrt(up) + std::sqrt(down)) * std::sqrt(2 / 9.81f);
+}
 std::uint64_t hash(std::span<const std::byte> bytes, std::uint64_t seed) {
     constexpr std::uint64_t a = 0x9e3779b185ebca87, b = 0xc2b2ae3d27d4eb4f;
     std::uint64_t h = seed ^ (bytes.size() * a);
@@ -84,12 +94,15 @@ std::shared_ptr<const Tile> tileOf(std::span<const std::byte> bytes, const Recip
     for (const auto& p : out->extras)
         if (!(std::abs(p.x) < 1e5f && std::abs(p.y) < 1e5f && std::abs(p.z) < 1e5f))
             return refuse("a height is not a number");
-    const float far = float(recipe.side + recipe.farthest + 1) * recipe.cell;
-    for (const auto& jump : out->jumps)
-        for (const auto* line : {&jump.from, &jump.to})
-            for (const auto p : *line)
-                if (!recipe.farthest || !(std::abs(p.x) <= far && std::abs(p.z) <= far && std::abs(p.y) < 1e5f && jump.top >= 0 && jump.top < 1e4f))
-                    return refuse("a jump is damaged");
+    for (const auto& jump : out->jumps) { // No further from the tile than World::jumpers() looks.
+        const auto within = [&](glm::vec3 p, int beside) {
+            const float low = -float(beside) * recipe.cell, high = float(recipe.side + beside) * recipe.cell;
+            return p.x >= low && p.x <= high && p.z >= low && p.z <= high && std::abs(p.y) < 1e5f;
+        };
+        for (std::size_t end = 0; end < 2; ++end)
+            if (!recipe.farthest || !within(jump.from[end], std::min(2 * recipe.radius, recipe.farthest) + 1) || !within(jump.to[end], recipe.farthest + 1) || !(jump.top >= 0 && jump.top < 1e4f))
+                return refuse("a jump is damaged");
+    }
     std::uint32_t extras = 0, triangles = 0;
     for (std::size_t i = 0; i < edges.size(); ++i) {
         const auto& e = edges[i];

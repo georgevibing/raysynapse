@@ -65,17 +65,9 @@ struct Jump {
     std::array<glm::vec3, 2> from{}, to{};
     float top = 0;
 };
-// The place on the curve of a jump, from 0 to 1.
-inline glm::vec3 thrown(glm::vec3 from, glm::vec3 to, float top, float t) {
-    const float up = std::max(from.y, to.y) + top - from.y, by = to.y - from.y, b = 2 * (up + std::sqrt(std::max(up * (up - by), 0.f)));
-    auto at = from + (to - from) * t;
-    at.y = from.y + (b - (b - by) * t) * t;
-    return at;
-}
-inline float secondsOf(glm::vec3 from, glm::vec3 to, float top) { // Until it has fallen from there, for the usual gravity.
-    const float up = std::max(to.y - from.y, 0.f) + top, down = std::max(from.y - to.y, 0.f) + top;
-    return (std::sqrt(up) + std::sqrt(down)) * std::sqrt(2 / 9.81f);
-}
+// The place on the curve of a jump, from 0 to 1. Not inline: MSVC 19.52 mixes it with loops around it and gives other heights.
+glm::vec3 thrown(glm::vec3 from, glm::vec3 to, float top, float t);
+float secondsOf(glm::vec3 from, glm::vec3 to, float top); // Until it has fallen from there, for the usual gravity.
 struct Tile {
     int x = 0, z = 0, base = 0; // In tiles, and in voxels above 0.
     std::vector<Point> points;

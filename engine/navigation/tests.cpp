@@ -942,6 +942,58 @@ void jumpsEverywhere() { // In a town: no curve leads through anything, the ways
     CHECK(jumpsOf(map) == jumpsOf(fresh) && groundHash(map) == groundHash(fresh));
 }
 
+void jumpsFar() { // From one tile to the end of the next one, in files, and for a second body that jumps further.
+    for (const bool small : {true, false}) {
+        const float across = small ? 2.3f : 5.5f, edge = small ? -3.2f : -6.4f; // The far side of the tile over which the jump goes.
+        const Settings set{.body = {.jumpAcross = across}, .cell = .1f, .tile = small ? 32 : 64, .threads = 0};
+        test::Level s;
+        floor(s, -.3f, -8, 12, 8), floor(s, -24, -8, -across - .2f, 8);
+        Map whole(set);
+        whole.add(view(s)), whole.finish();
+        const auto bytes = whole.bake();
+        for (const bool change : {true, false}) {
+            Map map(set);
+            CHECK(map.load(bytes) && map.path({5, 0, 0}, {-12, 0, -.1f}) && wrongParts(map).empty());
+            if (change)
+                map.block(box({4, 1, 30}), {.at = {edge - 2.8f, .5f, 0}});
+            else
+                map.unload({.low = {-100, -100}, .high = {edge, 100}});
+            for (int i = 0; i < 40; ++i) {
+                map.update();
+                CHECK(wrongParts(map).empty());
+            }
+            CHECK(!map.path({5, 0, 0}, {-12, 0, -.1f}));
+        }
+    }
+    // A jump in a file that begins or ends further away than any that is made.
+    const Settings set{.body = {.jumpAcross = 1}, .cell = .1f, .threads = 0};
+    test::Level s;
+    floor(s, -30, -30, -7.5f, 30), floor(s, -4, -30, 30, 30);
+    Map map(set);
+    map.add(view(s)), map.finish();
+    const auto& w = Access::of(map);
+    int tried = 0;
+    for (const auto& slot : w.slots)
+        if (slot.tile && slot.x == 0 && slot.z == 0) {
+            const float side = float(w.recipe.side) * w.recipe.cell, most = float(w.recipe.side + w.recipe.farthest) * w.recipe.cell, y = -float(slot.tile->base) * w.recipe.rise;
+            const auto good = [&](float from, float to) {
+                auto tile = *slot.tile;
+                tile.jumps = {{.from = {glm::vec3(from, y, 1), glm::vec3(from, y, 3)}, .to = {glm::vec3(to, y, 1), glm::vec3(to, y, 3)}, .top = 1}};
+                std::string why;
+                return ++tried, detail::tileOf(detail::bytesOf(tile), w.recipe, why) != nullptr;
+            };
+            CHECK(good(side - .5f, most) && good(.5f, side - most) && !good(side - .5f, most + .2f) && !good(.5f, side - most - .2f) && !good(.5f, -most) && !good(most + .2f, 1) && !good(-most, 1));
+        }
+    CHECK(tried == 7);
+    const Settings two{.others = {{.radius = .4f, .height = 2, .jumpAcross = 4}}, .threads = 0};
+    test::Level islands;
+    for (float x = -30; x < 30; x += 8)
+        floor(islands, x, -20, x + 4.6f, 20);
+    Map made(two), loaded(two);
+    made.add(view(islands)), made.finish();
+    const auto report = loaded.load(made.bake());
+    CHECK(report && report.tiles == made.stats().tiles && jumpsOf(loaded) == jumpsOf(made) && loaded.path({-28, 0, 0}, {28, 0, 0}, {.body = 1}) && !loaded.path({-28, 0, 0}, {28, 0, 0}));
+}
 void sizes() { // Several bodies in one map. Each has the ground, the ways and the changes that a map of its own would have.
     const std::array<Body, 3> bodies{{{}, {.radius = .2f, .height = 1, .step = .3f, .slope = .8f}, {.radius = 1, .height = 2.9f, .step = .6f, .slope = .7f}}};
     const auto town = test::town(3, 5);
@@ -1850,7 +1902,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"hairlines", hairlines}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"hairlines", hairlines}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"together-sizes", hangTogether}, {"together-jumping", hangsJumping}, {"jumps", jumps}, {"jumps-everywhere", jumpsEverywhere}, {"jumps-far", jumpsFar}, {"sizes", sizes}, {"convex", convex}, {"openings", openings}, {"crouching", crouching}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"parts-jumping", partsJumping}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

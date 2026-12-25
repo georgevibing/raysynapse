@@ -724,6 +724,67 @@ struct Walkers {
         return true;
     }
     bool covers(const Mark& shape, const Walker& w, glm::vec2 p, float y) const { return covers(shape, w, p, y, bodyOf(w).height); }
+    // Whether a body that stands there, as wide as that, touches the part of a triangle between two heights.
+    static bool meets(const Triangle& t, glm::vec2 p, float radius, float low, float high) {
+        const auto &a = t.points[0], &b = t.points[1], &c = t.points[2];
+        const auto least = glm::min(a, glm::min(b, c)), most = glm::max(a, glm::max(b, c));
+        if (most.y < low || least.y > high || least.x > p.x + radius || most.x < p.x - radius || least.z > p.y + radius || most.z < p.y - radius)
+            return false;
+        std::array<glm::vec3, 5> all{a, b, c}, kept{};
+        std::size_t count = 3;
+        for (const float side : {1.f, -1.f}) { // What is above the one height and below the other.
+            const float limit = side > 0 ? low : high;
+            std::size_t left = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto from = all[i], to = all[(i + 1) % count];
+                const float in = (from.y - limit) * side, next = (to.y - limit) * side;
+                if (in >= 0)
+                    kept[left++] = from;
+                if ((in >= 0) != (next >= 0))
+                    kept[left++] = from + (to - from) * (in / (in - next));
+            }
+            all = kept, count = left;
+        }
+        bool toLeft = false, toRight = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto from = flat(all[i]), edge = flat(all[(i + 1) % count]) - from;
+            const float size = dot(edge, edge), turned = cross(edge, p - from);
+            if (length(from + edge * (size > 0 ? std::clamp(dot(p - from, edge) / size, 0.f, 1.f) : 0) - p) < radius)
+                return true;
+            toLeft |= turned > 0, toRight |= turned < 0;
+        }
+        return count > 2 && toLeft != toRight;
+    }
+    // Something was put in its way just now, and the jumps do not know it yet.
+    bool shut(const Walker& w, const Corner& from, const Corner& to) const {
+        auto& m = world();
+        if (lately.empty() && m.recent.empty())
+            return false;
+        const auto &a = from.local, &b = to.local;
+        const float radius = w.set.radius, tall = bodyOf(w).height, step = bodyOf(w).step;
+        const int count = std::max(8, int(length(flat(b - a)) / radius) + 1);
+        const auto low = glm::min(a, b) - radius, high = glm::max(a, b) + glm::vec3(radius, from.top + tall, radius);
+        const auto along = [&](const auto& hits) {
+            for (int i = 1; i <= count; ++i)
+                if (hits(thrown(a, b, from.top, float(i) / float(count))))
+                    return true;
+            return false;
+        };
+        for (const auto* mark : lately)
+            if (mark->space == w.space && along([&](glm::vec3 feet) { return covers(mark->mark, w, flat(feet), feet.y + .05f); }))
+                return true;
+        for (const auto number : m.recent)
+            if (const auto at = m.grounds.find(number); at != m.grounds.end())
+                if (const auto& ground = at->second; ground.space == w.space && !(ground.low.x > high.x || ground.low.y > high.y || ground.low.z > high.z || ground.high.x < low.x || ground.high.y < low.y || ground.high.z < low.z))
+                    for (const auto& t : ground.triangles) {
+                        const auto least = glm::min(t.points[0], glm::min(t.points[1], t.points[2])), most = glm::max(t.points[0], glm::max(t.points[1], t.points[2]));
+                        if (least.x > high.x || least.y > high.y || least.z > high.z || most.x < low.x || most.y < low.y || most.z < low.z)
+                            continue;
+                        if (along([&](glm::vec3 feet) { return meets(t, flat(feet), radius, feet.y + step, feet.y + tall); }))
+                            return true;
+                    }
+        return false;
+    }
     void jumping(Walker& w, float dt) {
         auto& m = world();
         auto &from = w.path.corners[w.next], &to = w.path.corners[w.next + 1];
@@ -753,14 +814,7 @@ struct Walkers {
                 ask(w);
             return;
         }
-        // The jumps do not know yet of what was put there just now.
-        const bool shut = std::ranges::any_of(lately, [&](const MarkData* mark) {
-            bool hit = false;
-            for (int i = 1; i <= 8 && !hit && mark->space == w.space; ++i)
-                hit = covers(mark->mark, w, flat(thrown(from.local, to.local, from.top, float(i) / 8)), thrown(from.local, to.local, from.top, float(i) / 8).y + .05f);
-            return hit;
-        });
-        if (shut || (w.held < 3 && busy(w, to.local))) {
+        if (shut(w, from, to) || (w.held < 3 && busy(w, to.local))) {
             w.doing = Doing::waiting;
             return;
         }
@@ -853,7 +907,7 @@ struct Walkers {
         }
     }
     void land(Walker& w, const Place& at) {
-        release(w);
+        release(w), forget(w); // What it asked before it left the ground begins at the other end.
         enter(w, at.space);
         w.at = at.at, w.doing = Doing::going, w.walled = glm::vec2(1e9f);
         settle(w);
@@ -905,7 +959,7 @@ struct Walkers {
         round = std::uint32_t(tick / std::uint64_t(2 / dt + .5f));
         fresh.clear(), lately.clear();
         for (const auto& [number_, mark] : m.marks)
-            if (mark.what != 'z' && (mark.batch > m.reached || mark.lap > m.lapped)) {
+            if (mark.what != 'z' && (mark.batch > m.reached || mark.turn > m.turnsDone)) {
                 lately.push_back(&mark);
                 if (mark.what == 'o' && mark.batch > m.reached)
                     fresh.push_back(&mark);

@@ -570,17 +570,17 @@ void World::tighten(Path& out, std::size_t i, const Leap& leap_, const Who& who)
 const Leap* World::leapAt(const Place& from, const Place& to, std::uint32_t body_) const {
     if (from.space != to.space)
         return nullptr;
-    const auto off = [](const std::array<glm::vec3, 2>& line, glm::vec3 at) {
-        const auto along_ = line[1] - line[0];
-        const float size = dot(flat(along_), flat(along_));
-        return length(line[0] + along_ * (size > 0 ? std::clamp(dot(flat(at - line[0]), flat(along_)) / size, 0.f, 1.f) : 0) - at);
+    const auto off = [&](const std::array<glm::vec3, 2>& line, std::uint32_t polygon, glm::vec3 at) { // The ground is not as straight as the line.
+        const auto a = flat(line[0]), way_ = flat(line[1]) - a, p = flat(at);
+        const float size = dot(way_, way_);
+        return std::max(length(a + way_ * (size > 0 ? std::clamp(dot(p - a, way_) / size, 0.f, 1.f) : 0) - p), std::abs(height(polygon, clamp(polygon, p)) - at.y));
     };
     const Leap* best = nullptr;
     float least = body(body_).step;
     for (const auto index : slotsAround(flat(from.at), .1f, from.space, body_))
         for (const auto& [polygon, number_] : slots[index].outs)
-            if (const auto& leap_ = leaps[number_]; std::abs(leap_.start[0].x - from.at.x) < 100) {
-                const float away = off(leap_.start, from.at) + off(leap_.end, to.at);
+            if (const auto& leap_ = leaps[number_]; leap_.from != nobody && leap_.to != nobody) {
+                const float away = off(leap_.start, leap_.from, from.at) + off(leap_.end, leap_.to, to.at);
                 if (away < least)
                     best = &leap_, least = away;
             }
