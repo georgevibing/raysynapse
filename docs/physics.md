@@ -1,0 +1,183 @@
+# Bodies that fall and collide
+
+Crates fall, stacks stand, doors swing and nothing goes through a wall, however fast it is. Shapes come from the models and levels you already load. The same run gives the same result on Windows and in the browser. The module is optional. A game that does not link it pays nothing, and you can use another physics library.
+
+## Use it
+
+Link the module in the `CMakeLists.txt` of your game:
+
+```cmake
+set(ENGINE_BUILD_PHYSICS ON)          # Before adding the engine
+target_link_libraries(game PRIVATE engine::physics)
+```
+
+Make a world, add bodies and move it once a frame:
+
+```cpp
+#include <engine/physics/stage.hpp>
+using namespace engine::physics;
+
+World world;
+Props props(world, stage);
+
+world.add(box({40, 1, 40}), {.at = {0, -.5f, 0}, .motion = Motion::still}); // The floor.
+props.add(stage.spawn(crate, at), {.mass = 20});                            // An object and its body.
+
+world.update(seconds);
+props.show(); // Moves the objects whose bodies moved.
+```
+
+`Props` makes the shape from the model: a hull for what falls and all triangles for what stands. Units are metres, kilograms, seconds and radians. Without a stage, include `physics.hpp` and draw at `world.where(body)`.
+
+The world moves in equal steps, 60 a second. `where` gives a smooth place between two of them, so 144 frames a second look like 144.
+
+### Choose a shape
+
+`props.add(object, shape, settings)` takes a shape of your own:
+
+| Shape | For |
+|---|---|
+| `ball`, `box`, `capsule`, `cylinder` | Anything you can. They are the fastest |
+| `hull(points)` | Crates, stones and props. It wraps them without dents |
+| `compound({...})` | A table: a box on four boxes |
+| `mesh(points, indices)` | Walls, stairs and streets. Every triangle counts, and it never falls |
+| `heights(ground)` | The ground that [terrain](terrain.md) draws |
+
+`hull`, `mesh` and `box` also take an `engine::render::Scene`, or `trianglesOf(stage, model)`. A shape is cheap to copy. Make it once and give it to a thousand bodies.
+
+### Choose how a body moves
+
+`Motion::still` never moves. `Motion::moving` falls and is pushed. `Motion::driven` goes where you say with `world.drive(lift, pose)`, and carries or pushes what is in its way. Call `drive` rather than `place` for doors and lifts. `place` puts a body somewhere at once.
+
+Kick a body with `push`, pull it with `force` during a step, and throw everything around with `blast`.
+
+### Make a level solid
+
+```cpp
+LevelBodies solid(level.file(), world);
+solid.make();
+solid.add(world);
+solid.follow(props, level, world);
+```
+
+Each model of the level becomes a mesh. Custom properties in Blender say what differs:
+
+| Property | Value |
+|---|---|
+| `collider` | `mesh`, `hull`, `box` or `none` |
+| `mass` | Kilograms. The object falls |
+| `driven` | `true` for a door or a lift that the game moves |
+| `trigger` | `true`, or a name of yours. It tells who is inside and stops nobody. An empty becomes a box of its size |
+| `material`, `layer` | A name from `Settings` |
+
+`solid.body(node)` gives the body of a node, and its `tag` is the number of the node.
+
+### Load it while the game plays
+
+`make` can run on another thread, or once a frame with a number of models. `add` and `remove` take a number of bodies for one frame:
+
+```cpp
+if (solid.make(1)) // One model a frame.
+    loaded = solid.add(world, 200);
+```
+
+### Say what touches what
+
+```cpp
+enum class On { world, player, debris };
+enum class Of { stone, wood };
+World world({.materials = {{.id = Of::stone, .name = "stone"},
+                           {.id = Of::wood, .name = "wood", .friction = .5f, .density = 600}},
+             .layers = {{.id = On::world, .name = "world"}, {.id = On::player, .name = "player"},
+                        {.id = On::debris, .name = "debris", .ignores = {On::player}}}});
+```
+
+Give a body its `layer` and `material`. Without a `mass` it weighs what its volume and material say.
+
+### Hear what happened
+
+After `update`, read what began, hit and ended:
+
+```cpp
+for (const auto& hit : world.contacts())
+    if (hit.type != Contact::Type::ended && hit.speed > 1)
+        play(sound(hit.materialA, hit.materialB), hit.at, hit.impulse);
+for (const auto& visit : world.visits())
+    if (visit.trigger == exit && visit.entered) win();
+```
+
+[A recipe](recipes/drop-and-hear.md) plays the right sound for each pair.
+
+### Ask about the world
+
+| Call | Answer |
+|---|---|
+| `ray(from, way)` | The first thing on the way: body, place, normal and material |
+| `through(from, way)` | Everything on the way |
+| `sweep(shape, pose, way)` | The same with a thick shape |
+| `overlap(shape, pose)` | Who is there |
+
+A `Filter` picks layers and leaves out the one who asks. Questions can come from any thread. They suit [cameras](game-cameras.md#stay-out-of-walls) and [sounds behind walls](sound-rooms.md).
+
+### Join bodies
+
+```cpp
+const auto door = world.join(panel, frame, Hinge{.at = edge, .lowest = 0, .highest = 1.6f});
+world.motor(door, 1, 50);                                   // Radians a second, newton metres.
+world.join(sign, wall, Weld{}, {.force = 2000});            // Breaks above 2000 newtons.
+```
+
+There are `Weld`, `Pin`, `Hinge`, `Slider`, `Rope` and `Limb`. `motor` moves one, `aim` holds it at a value like a spring, and `world.broken()` lists those that broke.
+
+### See it
+
+Give the world the [debug lines](draw-tools.md) of your frame. `world.watch(true)` keeps the points of contact:
+
+```cpp
+world.draw(lines, {.eye = camera.eye});
+```
+
+Grey bodies stand, yellow ones move, blue ones rest, purple ones are driven and green ones are triggers.
+
+### Act in every step
+
+What must happen in all steps goes into the second value of `update`. Each press of a [button](input.md#move-in-fixed-steps) then reaches one step:
+
+```cpp
+world.update(seconds, [&](float tick) {
+    if (player.step(tick).pressed(Do::fire)) world.push(ball, way * 30.f);
+});
+```
+
+### Go on from here
+
+[Characters that walk](walking.md), [characters that fall](ragdolls.md) and [vehicles](vehicles.md) are part of the module.
+
+## Cost
+
+- **Processor.** 1,000 bodies in one pile that never rests take about 1.8 ms a step on one core of a laptop, and 2.2 ms in a browser. Bodies at rest cost almost nothing. `world.stats()` has the time of the last step.
+- **Threads.** Windows uses half of the cores, at most eight. A browser uses one. `Settings::threads` changes it.
+- **Memory.** 33 MB for a world of 16,384 bodies, and 14 MB with `Settings::bodies` at 2,000. A triangle of a mesh takes 15 bytes, a height 3.
+- **Download.** About 170 kB in a browser.
+
+## Limits
+
+- **Meshes and heights never fall.** Use a hull or a compound for what moves.
+- **Fast bodies stop at walls, but may skip a trigger.** Cast a ray along the way of a bullet.
+- **32 layers and 16,384 bodies** at once. Raise `Settings::bodies` for more.
+- **Large worlds.** Places are exact to a millimetre within 8 km of the origin.
+- **Not here:** cloth on the graphics card, fluids, networking and cutting models while the game runs.
+- **Tested so far** on a Mac, in browsers and by Windows and Linux machines without a screen. The [test log](progress.md#add-physics) has the numbers.
+
+## When it fails
+
+Wrong settings throw where you give them and say what to change. Nothing throws while you play:
+
+- **Physics: The world is full.** Raise `Settings::bodies`, or remove what the player cannot see.
+- **What falls needs an inside.** A mesh cannot fall. Use a hull.
+- **The node Rock has a mass and the collider mesh.** Set its `collider` to `hull` or `box`.
+- **A body floats beside its model.** The shape has the origin of the model. Add bodies with `Props`, which starts at the object.
+- **Everything moves in slow motion.** The computer cannot keep up, and `Settings::mostSteps` holds the game together. Look at `world.stats()`.
+- **A push does nothing.** The body is gone, or it does not fall. The call returned false.
+
+[Recipe](recipes/drop-and-hear.md) · [How this was measured](progress.md#add-physics) · [How it works](engineering/how-it-works.md#physics)

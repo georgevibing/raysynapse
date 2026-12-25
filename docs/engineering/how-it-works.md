@@ -1801,6 +1801,68 @@ Through Steam every gamepad looks like one for Xbox. Steam writes a file that sa
 
 **Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
 
+## Physics
+
+Guides: [Bodies that fall and collide](../physics.md), [A character that walks](../walking.md), [A character that falls](../ragdolls.md) and [Cars, bikes and tanks](../vehicles.md).
+
+**Jolt behind our own interface.** [jolt.cmake](../../engine/physics/jolt.cmake) fetches one release by its hash and compiles its files into `engine::physics`. No public header names a type of it, so a game sees neither its headers nor its flags, and a later version changes nothing for a game.
+
+**The same result everywhere.** Jolt is built for equal results: no fused multiply and add, its own sine and square root, and one order of work whatever the number of threads. Our own code follows the same rules. A test runs 400 bodies, joints and a character for five seconds and compares one number, made of the bits of every place and speed, on ARM, x86 and WebAssembly, with one thread and with several. The authors of Jolt put the cost at 8% of the time of a step.
+
+**Equal steps, smooth places.** `update` counts the time and takes whole steps. Each body keeps its place before and after the last step, and `where` blends the two. So what is drawn is up to one step old. A body that `place` moved does not blend.
+
+**Handles.** A body is a slot, a version and a number of its world. A call with a body that is gone, or that belongs to another world, finds a different version and returns false. The slot is the number of the body in Jolt too, so no table stands between them.
+
+**Fast bodies.** Jolt sweeps a fast body along its way, but only its shape as it is turned at the start, and not when it spins. So after each step a ray goes from the old to the new centre of each body that moved. If it crosses something that stands still, the body goes back to where the ray hit. 9,000 random bodies at up to 400 m/s all stayed above a floor 1 cm thick.
+
+**Edges inside a floor.** A box that slides over a mesh can catch on the edge between two triangles. Jolt can remove those contacts at the cost of memory and time, so this is only on for meshes, heights and compounds, and not for the pile of boxes on top of them.
+
+**Contacts as news.** Jolt calls back from several threads and for each pair of parts. The world collects this, merges it by pair of bodies and sorts it. A game hears `began` once, `hit` when the two come together again faster than 1 m/s, and `ended` once.
+
+**Characters.** The character is not a body that is pushed. It is a capsule that is swept along its wish and slides along what it meets. Some rules keep it calm:
+
+- It moves in the frame of the ground below it. After the step it is carried by the way that this ground really went, so it stands still on a lift to the last digit.
+- The slope of the ground before it sets the vertical speed, so 4 m/s are 4 m/s uphill, downhill and on stairs.
+- On its round lower end a steep contact can be the edge of a flat step. Then it counts as ground.
+- When the ground falls away by less than `stair`, it is put down on it. After a jump it is not.
+- `where` lags behind a stair and catches up within `smooth` seconds.
+
+**Large pieces.** Jolt tells less exactly where something touches a piece that is kilometres long. On one box of 4 km a wheel at rest jumped by several centimetres. So triangles with an edge above 250 metres are cut in half until none is left, and a box above 500 metres becomes such a mesh.
+
+**Memory.** Jolt needs scratch memory in each step. One block grows to the most that was ever needed and is used again, because asking the system in every step made eight threads slower than one.
+
+**Levels.** `LevelBodies` splits the work: reading the nodes, making the shapes and adding the bodies. Shapes take the time, belong to no world and can be made on any thread. Bodies are added in batches that are sorted into the search tree at once.
+
+### Ragdolls
+
+**Two sources of a pose.** The clips play on a player that belongs to the ragdoll. While they lead, each limb is a driven body that follows its bone. When it lets go, the limbs fall, and the bones follow them. Bones take only the rotation of their limb, and the hips also its place, so an arm never gets longer when a joint gives way under a hard blow.
+
+**Limits from clips.** All clips are read 15 times a second. For each joint this gives the middle of its turns, the direction in which it swings most and how far. The name of the bone adds what a joint of that kind can do at least: a knee bends one way and hardly across, a shoulder nearly everywhere. A knee that the clips bend a little gets the rest of its range on the same side.
+
+**Muscles.** A motor in each joint pulls to the pose of the clip. Its strength is a multiple of what holds the limb up against gravity, so one number suits a finger and a leg. The muscles of a limp character tire.
+
+**A blow.** The limb that is hit and the branch from the hips to it become free bodies with strong muscles. The rest stays driven. The push on one limb is capped by its weight and what is left goes to the one above, so a bullet in the hand moves the arm. After the flinch the branch blends back.
+
+**Getting up.** The character is turned so that the line from hips to head in the first pose of the clip lies along the body on the floor, and it stands on the ground below. From there the pose blends into the clip.
+
+**Steady joints.** A ragdoll asks for 20 rounds of the solver in place of 10, and its limbs have four times their moment of inertia. Together that keeps its joints within 2 cm in a fall.
+
+### Vehicles
+
+**One body and rays that are as thick as wheels.** Jolt moves the body, and each wheel is a round tyre that is swept down along its spring. The wheels are not bodies.
+
+**What we changed in Jolt's tyres.** Three things, all in our own file:
+
+- On flat ground Jolt takes any point along the width of the wheel. That pulls the car to one side. We compute the point from the slope of the ground.
+- The edge of a curb pushes a wheel back along its tilted normal, and the damper took the speed of the car for that of a bump: 165,000 newtons on a wheel that carries 3,400. On an edge the direction is now mostly up. The worst is 12,600.
+- Its curve gives no grip without slip, but the solver removes all slip in one step. So a tyre held in every other step only. Our curve holds from the start.
+
+**Grip.** It is that of the tyre times the friction of the ground over 0.6, the usual one. A tyre that locks or spins holds against the way it slides and has little left for the side. That is what makes the handbrake work.
+
+**Help.** Each step knows what every tyre holds now. The brake of each wheel and the engine stay just below that. The wheels turn only as far as the tyres can follow at this speed.
+
+**Fitted defaults.** The springs, brakes and engine follow from the weight, so a cart and a truck both drive with the same few lines.
+
 ## Quality tiers and touch
 
 Guide: [Choose quality and use touch controls](../reach.md).

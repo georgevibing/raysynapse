@@ -38,7 +38,7 @@ The [earlier test](progress.md#compare-detail-and-reflections-in-play) retains t
 
 ## Building a game
 
-Start with [your own project](../examples/starter/README.md), [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets and gameplay. [Cameras](game-cameras.md), [input](input.md) and [sound](sound.md) are there when you want them.
+Start with [your own project](../examples/starter/README.md), [a first frame](build.md), [a mesh](drawing.md) or [a playable rig](playback.md). This is a general-purpose renderer. A game supplies its own assets and gameplay. [Cameras](game-cameras.md), [input](input.md), [physics](physics.md) and [sound](sound.md) are there when you want them.
 
 Try the photometric Pipeline in [Night Shift](night-shift.md) with `./dev.cmd game -- --pipeline` or pilot the tug in [Tidal Relay](../examples/orbit/README.md) with `./dev.cmd orbit`. Both games also run in a WebGPU browser. The [two game checks](progress.md#two-playable-games) build on the [first game APIs](progress.md#night-shift-and-game-apis).
 

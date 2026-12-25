@@ -35,4 +35,23 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -S "${work}/projects/installed" -B "$
 if(status EQUAL 0 OR NOT error MATCHES "Missing component 'device'")
     message(FATAL_ERROR "Core-only install did not reject a missing device as expected: ${error}")
 endif()
+
+# Physics brings Jolt inside its own archive. A consumer sees neither its headers nor its name.
+set(jolt "${root}/out/core/_deps/jolt-src")
+if(EXISTS "${jolt}/Jolt/Jolt.h")
+    run("${CMAKE_COMMAND}" -S "${root}" -B "${work}/sdk-physics" -DRAYSYNAPSE_INSTALL=ON -DENGINE_BUILD_PHYSICS=ON
+        -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON "-DFETCHCONTENT_SOURCE_DIR_JOLT=${jolt}"
+        "-Dglm_DIR=${work}/deps/share/glm")
+    run("${CMAKE_COMMAND}" --build "${work}/sdk-physics" --config Release --parallel)
+    run("${CMAKE_COMMAND}" --install "${work}/sdk-physics" --config Release --prefix "${work}/physics ${id}")
+    file(GLOB_RECURSE leaked "${work}/physics ${id}/*olt*")
+    if(leaked OR NOT EXISTS "${work}/physics ${id}/share/raysynapse/licenses/physics.txt")
+        message(FATAL_ERROR "The SDK shows files of Jolt or lacks its licence: ${leaked}")
+    endif()
+    file(COPY "${root}/packaging/physics" DESTINATION "${work}/projects")
+    run("${CMAKE_COMMAND}" -S "${work}/projects/physics" -B "${work}/consumer-physics" -DCMAKE_BUILD_TYPE=Release
+        "-DCMAKE_PREFIX_PATH=${work}/physics ${id}" "-Dglm_DIR=${work}/deps/share/glm" -URaySynapse_DIR)
+    run("${CMAKE_COMMAND}" --build "${work}/consumer-physics" --config Release)
+    run(ctest --test-dir "${work}/consumer-physics" -C Release -V --no-tests=error)
+endif()
 message(STATUS "Installed consumers passed, including missing device rejection")

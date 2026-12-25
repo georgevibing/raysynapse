@@ -44,6 +44,70 @@ The limit was 0.15 ms. In Chromium the pass first took 0.151 to 0.154 ms. Half o
 
 **Not tried.** A laptop, a phone and another make of card.
 
+## Add ragdolls and vehicles
+
+25 December 2026 · [Ragdolls](ragdolls.md), [vehicles](vehicles.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#ragdolls)
+
+**Outcome.** An animated character flinches, falls, lies still and gets up. Cars, bikes, tanks and trailers drive with defaults that fit their weight. **Nobody has played either on a real Windows computer yet.**
+
+| Ragdoll of 13 limbs, 75 kg | Result |
+|---|---|
+| Follows a walk | Limbs within 1 mm of the clip |
+| Falls, limp and with muscles | At rest after 2.1 s and 2.5 s. Joints apart by 1.7 cm at most, no knee bends forwards |
+| Twelve thrown against a wall at 35 m/s | None goes through. Joints apart by 12 cm for a moment, which the picture does not show |
+| Hit on the chest with 60 Ns while it walks | Bends by 0.13 rad, comes back, at most 0.14 rad in a frame. The feet go on |
+| Gets up | Its hips move by 1.6 cm in a frame at most |
+| 50 that play clips, 50 that fall | 0.11 ms and 1.1 ms a step on one core, 0.17 ms and 1.4 ms in WebAssembly |
+
+| Vehicle | Result |
+|---|---|
+| Car of 1,400 kg, rear-wheel drive, defaults | 0 to 100 km/h in 8.3 s, 191 km/h at most, stops from 100 km/h within 40 m |
+| Swerves at 113 km/h | Stays upright, slides by 0.21 rad |
+| A hill of 20 degrees | Stands for 5 s within 10 cm, and drives up |
+| 40 bumps of 8 cm, then rubble, at 50 km/h | Stays on its wheels |
+| Bike | 66 km/h after 5 s, leans by 0.55 rad, stops and stands |
+| Tank of 9 tonnes | Turns on the spot by 1.5 rad in 3 s |
+| Trailer | Follows on a pin through curves |
+| A car and a bike for 6.7 s, compared bit by bit | The same on ARM and WebAssembly, with and without threads. x86 in CI |
+| 1 car, 20 cars | 0.007 ms and 0.11 ms a step on one core, 0.02 ms and 0.15 ms in WebAssembly |
+
+**Found on the way.** Swing limits of a limb that bends one way were across and along the wrong way round. A new shape for a body with joints moved the joints. Both are fixed and tested.
+
+**Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
+
+## Add physics
+
+25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)
+
+**Outcome.** A game can add bodies, joints, triggers, questions and a character that walks, with the same code on Windows and in the browser. **Nobody has played it on a real Windows computer yet.** CI compiles it there and runs all tests.
+
+| Check | Result |
+|---|---|
+| A ball, a box and a stick at up to 400 m/s against a floor of 1 cm, a mesh and a height field, 9,000 random throws | None went through |
+| Ten boxes on each other for a minute | At rest within a second, moved by 1.2 cm at most |
+| A character on stairs of 20 cm | 3.00 m/s all the way, and `where()` without a jump |
+| On a lift that starts, stops and turns | Its place on the lift is exact |
+| Slopes up to and above the limit, edges, ceilings, crates, a doorway while crouched | As the guide says |
+| 36,000 bodies added and removed | No memory lost |
+| Rays from other threads during steps | No wrong answer |
+| Wrong shapes, settings, joints and level properties | Refused with a message that names the fix |
+| 400 bodies, joints and a character for 5 seconds, compared bit by bit | The same on ARM, x86 and WebAssembly, with 1 and 4 threads |
+
+**Time of one step**, half of 300 steps are faster. All bodies lie in one pile and none may rest, which a game rarely has:
+
+| Bodies | Touching pairs | M5, one thread | M5, five threads | WebAssembly |
+|---|---|---|---|---|
+| 100 | 153 | 0.10 ms | 0.08 ms | 0.12 ms |
+| 1,000 | 2,058 | 1.8 ms | 1.0 ms | 2.2 ms |
+| 5,000 | 11,290 | 11.2 ms | 5.0 ms | 13.3 ms |
+
+One character on uneven ground of 20,000 triangles takes 0.004 ms, fifty take 0.14 ms, and 0.16 ms in WebAssembly.
+
+**Download.** A program with a world, a joint and a character grows by 813 kB, which are 171 kB with Brotli and 230 kB with gzip.
+
+**Memory.** 33 MB for a default world after its first steps, of which most is room for 16,384 touching pairs. 14 MB with 2,000 bodies and 4 MB with 500.
+
+**Limits.** A tower of ten boxes that may never rest sways by up to 14 cm at its top. It stands. Fast bodies can skip a trigger. A page has no threads, because the site sends no isolation headers.
 ## Input in the TypeScript package
 
 25 December 2026 · `raysynapse/input` · MacBook Air M5, Chromium and Playwright WebKit

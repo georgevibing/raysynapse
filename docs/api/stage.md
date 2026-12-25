@@ -138,6 +138,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `std::size_t clips(Model model) const`
 - `bool shareClips(Model model, Model library, float travelScale = 1)` — Let a model play the clips of another one with the same skeleton, matched by joint name. Throws what animation::shareClips throws and leaves the model unchanged.
 - `bool fitBodyShade(Model model, unsigned most = 15)` — Wrap an animated model in at most `most` capsules, 1 to 16, so that its copies dim the light around them. False for other models.
+- `std::vector<animation::Limb> limbs(Model model, unsigned most = 15) const` — The capsules alone, for a ragdoll or another shape that follows the joints.
 - `std::span<const render::shade::Capsule> bodyShade(glm::vec3 eye, float distance = 40)` — The capsules of every visible copy of a fitted model within `distance` metres of the eye, as last posed. At most 64 copies, nearest first. Give them to Pipeline::setBodyShade after update(). The view stays valid until the next call.
 - `double duration(Model model, int clip) const` — Seconds.
 - `bool play(Object object, int clip, bool loop = true, float fadeSeconds = .2f)`
@@ -146,6 +147,7 @@ Headers: `engine/stage/stage.hpp`, `engine/stage/level.hpp`
 - `const animation::Rig* rig(Model model) const` — Skeleton and clips of an animated model, for building an animation::Graph. Null for other models. The address stays valid until the model is unloaded or replaced by a reload.
 - `bool animated(Model model) const`
 - `bool bounds(Model model, int clip, double seconds, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of an animated model at one moment of a clip, in its own space. False for other models and clips.
+- `template <std::invocable<glm::vec3, glm::vec3, glm::vec3, std::uint32_t> Face> bool faces(Model model, Face&& face) const` — Calls face(a, b, c, material) for each triangle of a static model, in its own space and counterclockwise from the front. False for an animated model.
 - `bool bounds(Model model, glm::vec3& minimum, glm::vec3& maximum) const` — Bounds of the model in its own space, for placing and sizing it.
 - `std::optional<Hit> pick(const render::Ray& ray)` — The nearest shown copy that a ray meets, tested against its triangles, for example with Perspective::ray for a click. Empty when the ray meets nothing. Throws std::invalid_argument unless the ray is finite with a unit direction and a positive reach. Changes nothing.
 - `template <std::predicate<Object> Among> std::optional<Hit> pick(const render::Ray& ray, Among&& among)` — The same among the copies for which `among(object)` is true.
