@@ -31,6 +31,7 @@ engine_stage_photometric(fires)
 engine_stage_output(fires)
 engine_stage_hud(fires)
 engine_stage_bloom(fires)
+engine_stage_focus(fires) # raster.hpp asks for it.
 engine_stage_fog(fires)         # FIRES=fog.
 engine_stage_reflections(fires) # The wet ground of the yard.
 engine_stage_lobes(fires)       # FIRES=glass.

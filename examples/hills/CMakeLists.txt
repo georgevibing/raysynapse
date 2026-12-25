@@ -28,6 +28,7 @@ engine_stage_output(hills)
 engine_stage_hud(hills)
 engine_stage_skinning(hills)
 engine_stage_bloom(hills) # Quality::bloomPyramid on Medium and High (the starter's raster.hpp).
+engine_stage_focus(hills) # raster.hpp asks for it.
 engine_stage_terrain_layers(hills) # Textured ground layers (Pipeline::setTerrainLayers).
 engine_stage_lobes(hills) # HILLS=glass: the glass pane. HILLS=ram: wool, eyes, horn and paint.
 engine_stage_scatter(hills) # HILLS=ram: light that spreads under skin at Medium and High.
