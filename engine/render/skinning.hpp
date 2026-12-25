@@ -55,6 +55,49 @@ struct SkinRun {
     bool operator==(const SkinRun&) const = default;
 };
 
+// What a frame reads of the tail: everything, or these vertices. Sorted runs that do not touch.
+struct SkinNeed {
+    bool all = true;
+    std::vector<SkinRun> runs;
+    // Put the runs in order and join those with at most `gap` vertices between them. One run costs
+    // more than a few vertices that nobody reads.
+    static void join(std::vector<SkinRun>& runs, std::uint32_t gap = 0) {
+        std::erase_if(runs, [](const SkinRun& run) { return !run.count; });
+        std::ranges::sort(runs, {}, &SkinRun::first);
+        std::size_t last = 0;
+        for (std::size_t i = 1; i < runs.size(); ++i) {
+            const auto end = runs[last].first + runs[last].count;
+            if (runs[i].first <= end + gap)
+                runs[last].count = std::max(end, runs[i].first + runs[i].count) - runs[last].first;
+            else
+                runs[++last] = runs[i];
+        }
+        if (!runs.empty())
+            runs.resize(last + 1);
+    }
+    // Add what `runs` has inside `other` to `in`, and the rest to `out`. Both lists are joined ones.
+    static void split(std::span<const SkinRun> runs, std::span<const SkinRun> other, std::vector<SkinRun>* in,
+                      std::vector<SkinRun>* out) {
+        std::size_t k = 0;
+        for (const auto& run : runs) {
+            auto at = run.first;
+            const auto end = run.first + run.count;
+            while (k < other.size() && other[k].first + other[k].count <= at)
+                ++k;
+            for (auto i = k; at < end; ++i) {
+                const auto from = i < other.size() ? std::clamp(other[i].first, at, end) : end;
+                if (out && from > at)
+                    out->push_back({at, from - at});
+                if (from == end)
+                    break;
+                at = std::min(other[i].first + other[i].count, end);
+                if (in)
+                    in->push_back({from, at - from});
+            }
+        }
+    }
+};
+
 // Rest/influence payload for the deformation tail of one scene, plus mutable
 // per-actor palettes. Pipelines borrow this object through Quality::skinning
 // and read the palettes during each draw. Mutate palettes only between draws,
@@ -163,6 +206,7 @@ class Skinning {
                     box.maximum = glm::max(box.maximum, rest[i].position);
                 }
         }
+        cast[actor].reshaped = true;
         ++layout_;
         record(a.first, a.count);
         return true;
@@ -284,15 +328,14 @@ class Skinning {
         for (const auto& a : cast)
             if (a.alive && a.shown)
                 out.push_back({a.first, a.count});
-        std::ranges::sort(out, {}, &SkinRun::first);
-        std::size_t last = 0;
-        for (std::size_t i = 1; i < out.size(); ++i)
-            if (out[last].first + out[last].count == out[i].first)
-                out[last].count += out[i].count;
-            else
-                out[++last] = out[i];
-        if (!out.empty())
-            out.resize(last + 1);
+        SkinNeed::join(out);
+    }
+    // Adds the shown actors that reshape() has changed. Their motion comes from their last positions, so
+    // they are posed whole.
+    void reshaped(std::vector<SkinRun>& out) const {
+        for (const auto& a : cast)
+            if (a.alive && a.shown && a.reshaped)
+                out.push_back({a.first, a.count});
     }
     // Advances only when a palette's bytes change. Devices skip unchanged poses.
     [[nodiscard]] std::uint64_t revision() const { return revision_; }
@@ -438,7 +481,7 @@ class Skinning {
         std::uint32_t first{}, count{}; // Vertices from the start of the tail.
         const void* identity{};
         std::uint64_t born{};
-        bool alive{}, shown{true};
+        bool alive{}, shown{true}, reshaped{};
     };
     struct Rows {
         std::uint32_t base, count;
@@ -592,13 +635,16 @@ class SkinHistory {
         bool dispatch = false;          // record a dispatch and a vertex copy for each run
         std::span<const float> current; // joints() * JOINT_FLOATS rows
         std::span<const float> prior;   // same size for palette motion, else empty
-        bool readPosed = false;         // use the last submitted output position in place of prior rows
+        bool readPosed = false;         // every run uses its last submitted position in place of prior rows
         std::span<const SkinRun> runs;  // what to pose, never empty with dispatch
+        std::size_t kept = 0;           // so many runs at the front use their last submitted position
     };
 
     // Throws std::invalid_argument when `job` does not describe `setup`.
-    // Rows stay valid until the next plan().
-    [[nodiscard]] Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false) {
+    // Rows stay valid until the next plan(). With `need` only the vertices that it names are
+    // posed. The others keep an old pose, so nothing may read them.
+    [[nodiscard]] Plan plan(const Skinning& setup, const SkinProfile& job, bool reset, bool retained = false,
+                            const SkinNeed* need = nullptr) {
         if (job.count != setup.vertices() || job.joints != setup.joints() || job.motion > 1)
             throw std::invalid_argument("Invalid skinning frame");
         const auto size = setup.joints() * Skinning::JOINT_FLOATS;
@@ -617,12 +663,26 @@ class SkinHistory {
         pending = Pending::none;
         if (!job.count || !size)
             return {};
-        // The vertex stream still holds the last committed RGBA result.
-        if (settled && !job.motion && setup.revision() == revision && setup.layout() == layout)
-            return {};
         setup.runs(runs);
         if (runs.empty()) // Everybody is hidden. Whoever is shown again starts without motion.
             return {};
+        if (need && !need->all) {
+            wanted = need->runs;
+            setup.reshaped(wanted);
+            SkinNeed::join(wanted);
+            shown.swap(runs);
+            runs.clear();
+            SkinNeed::split(wanted, shown, &runs, nullptr);
+        }
+        // The vertex stream still holds the last committed RGBA result, or a part of it.
+        more = settled && !job.motion && setup.revision() == revision && setup.layout() == layout;
+        if (more) {
+            wanted.clear();
+            SkinNeed::split(runs, held, nullptr, &wanted);
+            runs.swap(wanted);
+            if (runs.empty())
+                return {};
+        }
         setup.pack(next);
         // An actor placed since the last submitted frame has no earlier pose.
         for (std::size_t actor = 0; actor < setup.actors(); ++actor)
@@ -636,11 +696,21 @@ class SkinHistory {
         pending = job.motion ? Pending::motion : Pending::still;
         pendingRevision = setup.revision();
         pendingLayout = setup.layout();
+        wanted = runs;
+        if (runs.empty()) // Nobody looks. The pose still counts as the last one of the next frame.
+            return {};
         if (!job.motion)
             return {true, next, {}, false, runs};
-        if (readPosed)
-            return {true, next, {}, true, runs};
-        return {true, next, primed && !reset ? std::span<const float>(last) : std::span<const float>(next), false, runs};
+        const auto earlier = primed && !reset ? std::span<const float>(last) : std::span<const float>(next);
+        if (!readPosed)
+            return {true, next, earlier, false, runs};
+        // What the last frame posed is still in the output. The rest takes its last place from the rows.
+        runs.clear();
+        SkinNeed::split(wanted, held, &runs, nullptr);
+        const auto kept = runs.size();
+        SkinNeed::split(wanted, held, nullptr, &runs);
+        const bool every = kept == runs.size();
+        return {true, next, every ? std::span<const float>() : earlier, every, runs, kept};
     }
 
     // The vertex stream was replaced or its tail moved, for example by a scene edit. The
@@ -652,6 +722,12 @@ class SkinHistory {
         if (pending == Pending::none)
             return;
         std::swap(last, next);
+        if (more) {
+            held.insert(held.end(), wanted.begin(), wanted.end());
+            SkinNeed::join(held);
+        } else {
+            held.swap(wanted);
+        }
         revision = pendingRevision;
         layout = pendingLayout;
         primed = true;
@@ -663,9 +739,10 @@ class SkinHistory {
     enum class Pending : std::uint8_t { none, still, motion };
     const Skinning* owner{};
     std::vector<float> last, next; // committed pose, planned pose
-    std::vector<SkinRun> runs;
+    std::vector<SkinRun> runs, shown, wanted;
+    std::vector<SkinRun> held; // What the output has of the last committed pose.
     std::uint64_t revision{}, pendingRevision{}, layout{}, pendingLayout{};
     Pending pending = Pending::none;
-    bool primed{}, settled{};
+    bool primed{}, settled{}, more{}; // `more` adds vertices to a pose that stays.
 };
 } // namespace engine::render

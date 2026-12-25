@@ -2338,7 +2338,7 @@ fn gone(p: vec3<f32>) -> f32 {
         if (skinning.count) {
             if (!display.recorded || (!target && packet.view.reset))
                 (void)skins.encode(queue, encoder, vertices, skin.offset(), skinning,
-                                   packet.view.reset && !(target && beside), target != nullptr);
+                                   packet.view.reset && !(target && beside), target != nullptr, packet.pose);
         } else if (packet.bend.count)
             bends.encode(queue, encoder, vertices, 0, skin.offset(), packet.bend);
         if (pageTable)

@@ -835,6 +835,12 @@ Guide: [GPU skeletal skinning](../skinning.md).
 
 **Hidden actors.** `Skinning::show(actor, false)` takes an actor out of the list of runs. A run is a stretch of the tail that belongs to neighbouring shown actors, and gets one dispatch and one copy. With nobody hidden the whole tail is one run, as before. A hidden actor's last output goes stale, so when it is shown again that frame computes every actor's earlier position from the palettes, and the returning one starts without motion.
 
+**Only what a frame reads.** Before a frame is submitted, the pipeline lists the triangles that its view, its mirror, its outlines and the changed pages of its shadows draw from the shared vertices ([pose-need.hpp](../../engine/device/pose-need.hpp)). Each version of a draw uses the vertices between its lowest and its highest index. Runs with fewer than 256 vertices between them join. The importer puts the vertices of the simplest version first, so a version is a short run at the start of its part. Parts that come from clusters read none, because those pose their own corners.
+
+Some frames pose every shown actor whole: with ray tracing, automatic tracing, `DiffuseLight::enhanced`, `Finish::layers` or `Scene::thin`, and when a render target is drawn, because the views of one window frame share the pose of the first. An actor that `reshape` changed is always posed whole, because its motion comes from its last positions.
+
+Motion stays right for vertices that the last frame left out. Those take their earlier place from the last joints, the others from the last output. A frame that poses nothing still keeps its joints as the last ones. A pose that stays gets only the vertices that are missing.
+
 **Following a moved tail.** Actors keep their place relative to the start of the tail.
 
 **Palette uploads.** D3D12 writes the palette buffer of the current fenced frame slot. WebGPU uses ordered queue writes.

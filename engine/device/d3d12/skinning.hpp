@@ -70,9 +70,11 @@ class SkinPass {
     // slot's posing storage. Returns whether a dispatch and tail copy were recorded. An
     // unchanged still pose keeps the last submitted result. On true the caller owns the
     // final COPY_DEST to readable-state barrier and BLAS refits. Several views of one
-    // frame share the result: encode for the first of them only.
+    // frame share the result: encode for the first of them only. Vertices outside `need`
+    // keep an old pose.
     [[nodiscard]] bool encode(Context& context, List& list, Slot::Posing& frame, ID3D12Resource& destination,
-                              UINT64 offset, render::SkinProfile job, bool reset, bool shared) {
+                              UINT64 offset, render::SkinProfile job, bool reset, bool shared,
+                              const render::SkinNeed& need) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = UINT64(job.count) * sizeof(render::Vertex);
@@ -86,7 +88,7 @@ class SkinPass {
         if (std::exchange(recorded, false))
             synced = false;
         // A cut on one camera must not erase the other cameras' shared pose.
-        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
+        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity, &need);
         if (!plan.dispatch)
             return false;
         recorded = true;
@@ -111,8 +113,10 @@ class SkinPass {
         list.SetComputeRootShaderResourceView(3, palette.GetGPUVirtualAddress());
         list.SetComputeRootUnorderedAccessView(4, scratch->GetGPUVirtualAddress());
         // Scratch decays to COMMON between submissions and is promoted to UAV.
-        job.motion |= plan.readPosed ? 2u : 0u;
-        for (const auto& run : plan.runs) {
+        const auto motion = job.motion;
+        for (std::size_t i = 0; i < plan.runs.size(); ++i) {
+            const auto& run = plan.runs[i];
+            job.motion = motion | (i < plan.kept ? 2u : 0u);
             job.first = run.first, job.count = run.count;
             list.SetComputeRoot32BitConstants(0, sizeof(job) / 4, &job, 0);
             list.Dispatch((run.count + 127u) / 128u, 1, 1);

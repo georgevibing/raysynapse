@@ -91,6 +91,21 @@ function meets(parts) {
   return found.map((list) => Uint8Array.from(list, (place) => place.shared));
 }
 
+// Puts the vertices of the simplest version first, then those that the next one adds, and those of the mesh alone last.
+// A device then poses the start of a part for a version of it. The triangles keep their order, so nothing looks
+// different, and each part of the list keeps the order that it had. `weights` has sixteen words a vertex.
+export function simplestFirst({ vertex, index, start, weights, levels }) {
+  const count = vertex.length / 16, rank = new Uint8Array(count);
+  levels.forEach(({ index: list }, k) => { for (const i of list) rank[i - start] = k + 1; });
+  const order = Uint32Array.from({ length: count }, (_, i) => i).sort((a, b) => rank[b] - rank[a] || a - b), place = new Uint32Array(count);
+  order.forEach((from, to) => { place[from] = to; });
+  for (const list of [vertex, weights]) {
+    const old = list.slice();
+    order.forEach((from, to) => list.set(old.subarray(16 * from, 16 * from + 16), 16 * to));
+  }
+  for (const list of [index, ...levels.map((level) => level.index)]) for (let i = 0; i < list.length; ++i) list[i] = start + place[list[i] - start];
+}
+
 // Adds `clusters` and `levels` to every part, as writePack takes them, and rounds its `weights` to those that the
 // clusters store, so that all versions of a part follow its joints alike. A part has `vertex` and `index` as
 // interleave() makes them, with indices from `start`, sixteen words of `weights` a vertex and its `skin`, the first of
@@ -112,5 +127,7 @@ export async function skinnedDetail(parts, bones, bindings) {
     for (const v of shaped) still[v - start] = 1;
     const bent = moves(vertex, list, skeletons.get(skin.first));
     part.levels = simplerLevels(vertex, index, start, { moves: bent, held: still, judge: (simpler) => strays(vertex, simpler, bent) });
+    // The entries of a blend shape name their vertices, and a body with shapes is posed whole.
+    if (part.levels.length && !shaped.length) simplestFirst(part);
   }
 }

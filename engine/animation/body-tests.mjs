@@ -122,7 +122,8 @@ test('a model that is imported without the option is the same file as before the
   }
 });
 
-test('the option adds optional chunks and rounds the weights, and nothing else changes', async () => {
+// What else the option changes is the order of the vertices. The C++ reader below compares every corner.
+test('the option adds optional chunks, and a part without versions stays as it is', async () => {
   for (const [source, tags] of [[body, ['LODS', 'CLUS']], [hair, ['LODS', 'CLUS']], [small, []]]) {
     const plain = await write(source, 'plain.rig'), full = await write(source, 'full.rig', { virtualCharacters: true }), added = chunks(full);
     assert.deepEqual(added.map((c) => c.tag), tags);
@@ -131,11 +132,7 @@ test('the option adds optional chunks and rounds the weights, and nothing else c
     const end = plain.length - 4;
     assert.equal(full.length, plain.length + added.reduce((n, c) => n + 16 + c.size, 0));
     assert.equal(full.readUInt32LE(end), added.length);
-    let changed = 0, first = -1, last = 0;
-    for (let i = 0; i < end; i += 1) if (plain[i] !== full[i]) { ++changed; last = i; if (first < 0) first = i; }
-    const vertices = (source === body ? 2 * 129 + 33 + 65 : 0) * 97 || (source === hair ? 400 : 2) * 34;
-    assert(last - first <= vertices * 64, 'More than the joints and weights changed');
-    if (source !== body) assert.equal(changed, 0, 'Whole weights stay as they are');
+    if (source === small) assert.equal(Buffer.compare(plain.subarray(0, end), full.subarray(0, end)), 0, 'Whole weights stay as they are');
   }
 });
 
@@ -151,11 +148,24 @@ test('blend shapes, seen-through surfaces and rims keep their corners', async ()
     return { vertex, weights, index: Uint32Array.from(s.index, (i) => i + start), start, skin: { first: 0, count: 4 }, blends: !!s.blends, shaped: p === 3 ? Array.from({ length: count }, (_, v) => v + start).filter((v) => vertex[16 * (v - start) + 1] < .25) : [] };
   });
   const bones = [0, 1, 2, 3].map((k) => ({ parent: k - 1 })), bindings = bones.map((_, k) => ({ bone: k, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -k / 2, 0, 1] }));
+  const before = parts.map((p) => ({ vertex: p.vertex.slice(), index: p.index.slice() })), whole = (vertex, v) => vertex.subarray(16 * v, 16 * v + 16).join();
   await skinnedDetail(parts, bones, bindings);
+  // Every corner of every triangle is the one that it was. Each version uses the first vertices of its part and no
+  // others, but for the part that a blend shape moves, whose vertices keep their places.
+  const places = parts.map(({ vertex, index, start: from }, p) => {
+    assert(index.every((v, i) => whole(vertex, v - from) === whole(before[p].vertex, before[p].index[i] - from)), 'A triangle has another corner');
+    const now = new Map(Array.from({ length: vertex.length / 16 }, (_, v) => [whole(vertex, v), v + from]));
+    return (v) => now.get(whole(before[p].vertex, v - from));
+  });
+  for (const { levels, start: from } of parts.slice(0, 2)) {
+    const used = new Set();
+    for (const { index } of levels.toReversed()) { index.forEach((v) => used.add(v)); assert.equal(Math.max(...used), from + used.size - 1, 'A version uses a vertex far from the start'); }
+  }
+  assert.deepEqual(parts[3].vertex, before[3].vertex);
   assert.deepEqual(parts.map((p) => !!p.clusters), [true, true, false, false]);
   assert.deepEqual(parts.map((p) => (p.levels?.length ?? 0) > 0), [true, true, false, true]);
   const row = (p, i) => Array.from({ length: 97 }, (_, j) => parts[p].start + i * 97 + j);
-  for (const [p, stays] of [[0, row(0, 128)], [1, row(1, 0)], [3, parts[3].shaped]])
+  for (const [p, stays] of [[0, row(0, 128).map(places[0])], [1, row(1, 0).map(places[1])], [3, parts[3].shaped]])
     for (const { index } of parts[p].levels) { const used = new Set(index); assert(stays.every((v) => used.has(v)), 'A corner that has to stay is gone'); }
   for (const { levels = [], index, start: from, vertex } of parts)
     levels.forEach((level, k) => {

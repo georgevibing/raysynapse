@@ -65,9 +65,22 @@ void reader(const std::filesystem::path& dir, const char* name) {
     const auto a = animation::appendActor(before, plain, {.sourceName = name, .detail = &none});
     const auto b = animation::appendActor(after, full, {.sourceName = name, .detail = &detail});
     check(none.levels.empty() && none.levelIndices.empty() && none.clusters.empty(), "A model without the option has no versions");
-    check(before.indices == after.indices && before.draws.size() == after.draws.size() && a.rig.vertices.size() == b.rig.vertices.size() &&
+    check(before.indices.size() == after.indices.size() && before.draws.size() == after.draws.size() && a.rig.vertices.size() == b.rig.vertices.size() &&
               after.levels.empty() && after.clusters.empty(),
           "The scene is the one of a model without the option");
+    // Its vertices are in another order, and its weights are rounded. Every corner is still the one that it was.
+    const auto weight = [](const animation::Influence& f, std::uint32_t joint) {
+        float sum = 0;
+        for (std::size_t i = 0; i < f.weights.size(); ++i)
+            sum += f.bindings[i] == joint ? f.weights[i] : 0;
+        return sum;
+    };
+    for (std::size_t i = 0; i < before.indices.size(); ++i) {
+        const auto v = before.indices[i], w = after.indices[i];
+        check(!std::memcmp(&a.rig.vertices[v], &b.rig.vertices[w], sizeof(render::Vertex)), "Every corner is the one of a model without the option");
+        for (const auto joint : a.rig.influences[v].bindings)
+            check(std::abs(weight(a.rig.influences[v], joint) - weight(b.rig.influences[w], joint)) < .002f, "It follows the same joints");
+    }
     if (!std::strcmp(name, "small")) {
         check(detail.levels.empty() && detail.clusters.empty(), "A few triangles need no versions");
         return;
@@ -83,7 +96,7 @@ void reader(const std::filesystem::path& dir, const char* name) {
     animation::ActorDetail rest;
     const auto same = animation::appendActor(seen, later, {.sourceName = name, .info = &info, .detail = &rest});
     check(info.mesh.skippedOptionalExtensions == 1 && rest.clusters.empty() && rest.levelIndices == detail.levelIndices &&
-              seen.indices == before.indices && same.rig.vertices.size() == a.rig.vertices.size(),
+              seen.indices == after.indices && same.rig.vertices.size() == a.rig.vertices.size(),
           "A reader that does not know the clusters passes over them");
     int corners = 0, meshes = 0;
     for (std::size_t draw = 0; draw < after.draws.size(); ++draw) {

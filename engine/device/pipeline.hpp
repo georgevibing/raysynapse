@@ -13,6 +13,7 @@
 #include "focus.hpp"
 #include "fog.hpp"
 #include "pictures.hpp"
+#include "pose-need.hpp"
 #include "reflections.hpp"
 #include "raster-rules.hpp"
 #include <cmath>
@@ -1017,6 +1018,7 @@ class Pipeline final {
         std::vector<clusters::Choice> choices;
         clusters::Lists picked;
         clusters::Store* store = nullptr; // Null when this frame draws detail levels alone.
+        render::SkinNeed pose; // Quality::skinning: the vertices that this frame reads.
         struct Body { // A draw with DrawStyle::joints.
             unsigned draw;
             std::span<const glm::mat4> joints;
@@ -1111,6 +1113,7 @@ class Pipeline final {
     size_t bendSize{};
     bool bakedLight = false;
     const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    detail::PoseNeed poseNeed;
     bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
     std::vector<std::array<unsigned, 4>> thinRanges;
@@ -1241,6 +1244,7 @@ class Pipeline final {
     std::vector<CullingView> cullingViews; // The window and then each target.
     const char* cullingWaits(); // Why its programs cannot draw yet, or null.
     void prepareHidden(Packet&, const Effects&);
+    void preparePose(Packet&, const Effects&);
     std::span<const unsigned> cullingCounts(unsigned slot) const; // See hidden::Count.
     std::uint64_t cullingBytes() const;
     clusters::PageWatch geometryPages;
@@ -1525,6 +1529,8 @@ class Pipeline final {
                 if (output.store)
                     prepareGeometryPages(output);
             }
+            if (skinningSetup)
+                preparePose(output, effects);
             if (submit(packet, lighting, effects, stats)) {
                 output.picked.bodies.drew();
                 volumePlan.recorded();

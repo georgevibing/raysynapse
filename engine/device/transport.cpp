@@ -405,6 +405,37 @@ void Pipeline::prepareHidden(Packet& packet, const Effects& effects) {
         plan.begin(0);
 }
 
+// Everything that reads the posed vertices of this frame. Whatever comes from clusters does not: those pose their own
+// corners. Nor do contact shadows, light points, fog, body shade and the blur of skin, which read depth or joints.
+void Pipeline::preparePose(Packet& packet, const Effects& effects) {
+    const auto& scene = renderer.source();
+    // Rays meet the whole mesh. The views of one window frame share the pose of the first, which cannot know the others.
+    packet.pose.all = packet.target != UINT32_MAX || tracing() || automaticPages || effects.diffuseLight == DiffuseLight::enhanced ||
+                      effects.finish.debug == Finish::layers || !scene.thin.empty();
+    if (packet.pose.all)
+        return;
+    poseNeed.begin(scene);
+    const std::span<const render::Draw> chosen = packet.ranges.empty() ? std::span<const render::Draw>(scene.draws) : std::span<const render::Draw>(packet.ranges);
+    const auto add = [&](std::span<const unsigned> ids, std::span<const render::Draw> draws) {
+        for (const auto id : ids)
+            poseNeed.add(scene, id, draws[id]);
+    };
+    const auto standing = packet.picked.of(clusters::Lists::CAMERA);
+    for (const auto id : packet.opaque)
+        if (id >= scene.deform.firstDraw && (!packet.store || std::ranges::none_of(standing, [&](const auto& bin) { return bin.draw == id; })))
+            poseNeed.add(scene, id, chosen[id]);
+    add(packet.transparent, chosen);
+    if (packet.collectMirror)
+        add(packet.mirrorDraws, chosen);
+    add(packet.outline.draws, chosen);
+    add(packet.shadows[0], chosen);
+    if (shadowSet)
+        for (const auto& page : packet.changes)
+            for (const auto* ids : {&page.draws, &page.movers})
+                add(*ids, page.ranges.empty() ? chosen : page.ranges);
+    poseNeed.end(packet.pose);
+}
+
 CullingState Pipeline::occlusionCulling(unsigned target) const {
     CullingState out;
     out.reason = cullingReason;
@@ -956,6 +987,7 @@ SceneStorage Pipeline::edit(const render::SceneEdit& change) {
     for (const auto& view : views)
         view->renderer.checkGrowth();
     const auto storage = store(change);
+    poseNeed.edited(change);
     lastDiffuse.clear();
     diffuseRoots.clear();
     diffuseGeometry.clear();

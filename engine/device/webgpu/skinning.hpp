@@ -71,9 +71,10 @@ class SkinPass {
 
     // Records one dispatch and a copy into the vertex stream before scene
     // passes and returns true. An unchanged still pose records nothing and
-    // keeps the last submitted result.
+    // keeps the last submitted result. Vertices outside `need` keep an old pose.
     bool encode(const wgpu::Queue& queue, const wgpu::CommandEncoder& encoder,
-                const wgpu::Buffer& destination, size_t offset, render::SkinProfile job, bool reset, bool shared) {
+                const wgpu::Buffer& destination, size_t offset, render::SkinProfile job, bool reset, bool shared,
+                const render::SkinNeed& need) {
         if (!setup)
             throw std::invalid_argument("Invalid skinning frame");
         const auto bytes = size_t(job.count) * sizeof(render::Vertex);
@@ -81,7 +82,7 @@ class SkinPass {
         if (offset > extent || offset % sizeof(render::Vertex) || bytes > extent - offset)
             throw std::invalid_argument("Invalid skinning target");
         // A cut on one camera must not erase the other cameras' shared pose.
-        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity);
+        const auto plan = history.plan(*setup, job, reset && !(retained && shared), retained && job.count <= capacity, &need);
         if (!plan.dispatch)
             return false;
         sync(queue, plan.current.size_bytes() * 2, plan.runs.size());
@@ -90,8 +91,9 @@ class SkinPass {
         queue.WriteBuffer(palette, 0, plan.current.data(), half);
         if (!plan.prior.empty())
             queue.WriteBuffer(palette, half, plan.prior.data(), half);
-        job.motion |= plan.readPosed ? 2u : 0u;
+        const auto motion = job.motion;
         for (size_t i = 0; i < plan.runs.size(); ++i) {
+            job.motion = motion | (i < plan.kept ? 2u : 0u);
             job.first = plan.runs[i].first, job.count = plan.runs[i].count;
             std::memcpy(profiles.data() + i * profileStride, &job, sizeof(job));
         }

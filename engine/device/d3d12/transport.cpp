@@ -2390,7 +2390,7 @@ struct Pipeline::Impl {
             if (skinning.count)
                 deformed = (!posed || (!offscreen && packet.view.reset)) &&
                            skins.encode(context, list, slot.posing, *geometry.vertices.Get(), skin.offset(), skinning,
-                                        packet.view.reset && !(offscreen && beside), offscreen != nullptr);
+                                        packet.view.reset && !(offscreen && beside), offscreen != nullptr, packet.pose);
             else
                 bends.encode(list, *geometry.vertices.Get(), skin.offset(), packet.bend, false);
             if (deformed)
