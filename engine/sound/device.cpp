@@ -1,8 +1,9 @@
 // The Mixer's own output on a computer: one thread reads files, one feeds the speakers.
-#include "decode.hpp"
 #include "output.hpp"
+#include "shelf.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <thread>
@@ -22,7 +23,11 @@ void Feed::pull(float* out, std::uint32_t frames, unsigned channels) {
                 commands.pull({command.data() + 1, count});
                 core.take({command.data(), count + 1});
             }
+            for (core::Want piece; haves.pull({&piece, 1});)
+                core.have(piece);
             block = core.mix(), at = 0;
+            for (core::Want piece; wants.room() && core.wants({&piece, 1});)
+                wants.push({&piece, 1});
         }
         for (unsigned c = 0; c < channels; ++c)
             out[i * channels + c] = block[c * core::BLOCK + at];
@@ -41,13 +46,15 @@ class Device final : public Backend {
     struct Job {
         std::uint32_t sound = 0, version = 0;
         Source file;
+        bool forget = false; // It is not needed any more.
     };
     struct Done {
         Loaded loaded;
-        Pcm pcm;
+        std::shared_ptr<Track> track;
     };
     Feed feed;
-    std::unordered_map<std::uint32_t, Pcm> samples; // By slot. The audio thread reads them.
+    std::unordered_map<std::uint32_t, std::shared_ptr<Track>> samples; // By slot. The audio thread reads them.
+    std::vector<std::int16_t> pool; // Of the pieces of long files. Made when the first one is loaded.
     std::vector<std::uint32_t> attach;
     std::mutex mutex;
     std::condition_variable work;
@@ -56,28 +63,49 @@ class Device final : public Backend {
     bool quit = false;
     std::thread reader, player;
 
+    // Loads a file in small parts, so that long files that play never wait for it.
     void read() {
+        Shelf shelf;
+        Done now;
         for (;;) {
-            Job job;
-            {
-                std::unique_lock lock(mutex);
-                work.wait(lock, [&] { return quit || !jobs.empty(); });
-                if (quit)
-                    return;
-                job = std::move(jobs.front());
-                jobs.pop_front();
-            }
-            Done d;
-            d.loaded.sound = job.sound, d.loaded.version = job.version;
+            for (core::Want piece; feed.wants.pull({&piece, 1});)
+                if (shelf.serve(piece, pool.data()))
+                    feed.haves.push({&piece, 1});
+            if (!now.track) {
+                Job job;
+                {
+                    std::unique_lock lock(mutex);
+                    const auto called = [&] { return quit || !jobs.empty(); };
+                    if (shelf.empty())
+                        work.wait(lock, called);
+                    else if (!work.wait_for(lock, std::chrono::milliseconds(20), called)) // The audio thread cannot call.
+                        continue;
+                    if (quit)
+                        return;
+                    job = std::move(jobs.front());
+                    jobs.pop_front();
+                }
+                if (job.forget) {
+                    shelf.drop(job.sound, job.version);
+                    continue;
+                }
+                now.loaded = {job.sound, job.version, job.file.path.empty() ? std::string() : readFile(job.file.path, job.file.bytes)};
+                now.track = std::make_shared<Track>(std::move(job.file.bytes), job.file.whole);
+            } else if (const std::scoped_lock lock(mutex); quit)
+                return;
+            auto& problem = now.loaded.problem;
             try {
-                d.loaded.problem = job.file.path.empty() ? std::string() : readFile(job.file.path, job.file.bytes);
-                if (d.loaded.problem.empty())
-                    d.loaded.problem = decode(job.file.bytes, d.pcm);
+                if (problem.empty() && now.track->step())
+                    continue;
+                if (problem.empty())
+                    problem = now.track->problem;
             } catch (const std::exception& e) { // Out of memory.
-                d.loaded.problem = std::string("It could not be read: ") + e.what();
+                problem = std::string("It could not be read: ") + e.what();
             }
+            if (problem.empty() && now.track->pcm.head)
+                shelf.put(now.loaded.sound, now.loaded.version, now.track);
             const std::scoped_lock lock(mutex);
-            done.push_back(std::move(d));
+            done.push_back(std::exchange(now, {}));
         }
     }
 
@@ -98,7 +126,7 @@ class Device final : public Backend {
     void load(std::uint32_t sound, std::uint32_t version, Source file) override {
         {
             const std::scoped_lock lock(mutex);
-            jobs.push_back({sound, version, std::move(file)});
+            jobs.push_back({sound, version, std::move(file), false});
         }
         work.notify_one();
     }
@@ -115,13 +143,13 @@ class Device final : public Backend {
         for (auto& d : taken) {
             auto& l = d.loaded;
             if (l.problem.empty()) {
-                l.frames = d.pcm.frames, l.channels = d.pcm.channels, l.rate = d.pcm.rate, l.loudness = d.pcm.loudness, l.peak = d.pcm.peak;
-                l.bytes = d.pcm.samples.size() * 2, l.format = d.pcm.format;
-                const auto& kept = samples[l.sound] = std::move(d.pcm);
-                const auto address = std::uint64_t(reinterpret_cast<std::uintptr_t>(kept.samples.data()));
-                core::put(attach, core::Op::attach,
-                          core::Attach{l.sound, l.version, kept.frames, kept.channels, kept.loopStart, kept.loopEnd,
-                                       {std::uint32_t(address), std::uint32_t(address >> 32)}, kept.loudness, kept.peak});
+                const auto& pcm = d.track->pcm;
+                l.frames = pcm.frames, l.channels = pcm.channels, l.rate = pcm.rate, l.loudness = pcm.loudness, l.peak = pcm.peak;
+                l.bytes = d.track->bytes(), l.format = pcm.format, l.streamed = pcm.head != 0;
+                if (pcm.head && pool.empty()) // The other threads see it after they were told of a long file.
+                    pool.resize(core::POOL), core::put(attach, core::Op::pool, poolAt(pool.data()));
+                core::put(attach, core::Op::attach, attachOf(l.sound, l.version, pcm));
+                samples[l.sound] = d.track;
             }
             loaded.push_back(std::move(l));
         }
@@ -129,8 +157,14 @@ class Device final : public Backend {
         if (!attach.empty())
             send(attach);
         for (core::Event e; feed.events.pull({&e, 1});) {
-            if (e.what == core::What::dropped)
+            if (e.what == core::What::dropped) {
                 samples.erase(e.voice);
+                {
+                    const std::scoped_lock lock(mutex);
+                    jobs.push_back({e.voice, e.version, {}, true});
+                }
+                work.notify_one();
+            }
             events.push_back(e);
         }
         float peak = 0, reduction = 1;

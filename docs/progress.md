@@ -68,6 +68,28 @@ Frame time on the graphics card in Salt Flats, 1920 × 1080 at High, the driver 
 
 **Limits.** One streak covers at most eight frames of motion and one blur at most 32 pixels. The camera reports when a lens asks for more.
 
+## Music that follows the game
+
+25 December 2026 · [Music that follows the game](music.md), `engine::sound` · Apple M5, WebAssembly, Chromium and WebKit, a Windows build in CI · [How it works](engineering/how-it-works.md#music-that-follows-the-game)
+
+**Outcome.** One call plays music and changes it on the beat, the bar or the end. Layers follow the game. Long files are read while they play.
+
+**Tested without a sound card.** Files of 44.1, 48 and 96 kHz, with an intro and a loop, at normal, 1.37 times and double speed: read in pieces they give the same samples as from memory, all of them. A change lands on the sample of the bar at 20, 60 and 144 frames a second. Two layers of opposite noise cancel each other out to less than −120 dB, also after one of them was silent for four seconds. A fade between two pieces holds the level within 0.6 dB. When reading stops for 0.8 seconds the voice fades out without a click and comes back where it should be.
+
+**Tested in browsers.** In Chromium and WebKit the music goes on without a gap or a click while twelve files of 45 seconds load.
+
+| Apple M5, best of three | C++ | WebAssembly |
+|---|---:|---:|
+| Read three minutes of Ogg Vorbis once, before it plays | 155 ms | 174 ms |
+| Read it again while it plays | 0.05% of a core | 0.07% of a core |
+| The same for MP3 | 0.03% of a core | 0.06% of a core |
+| Longest work at once, for 43 ms of sound | 0.34 ms | 0.54 ms |
+| Memory for the 1.9 MB file | 1.9 MB + 64 kB | 1.9 MB + 64 kB |
+
+**Found on the way.** A damaged file could ask for so much memory that it opened once and not twice, and the reader went on without it. It is now reported like any broken file. ARM processors divide by zero in silence, so only the WebAssembly test showed it.
+
+**Not tested.** Real Windows audio hardware. Real music, by ear.
+
 ## Echo and walls
 
 25 December 2026 · [Echo and walls](sound-rooms.md), `engine::sound` · Apple M5, WebAssembly, a Windows build in CI · [How it works](engineering/how-it-works.md#echo-and-walls)

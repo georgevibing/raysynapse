@@ -37,6 +37,8 @@ class Feed {
     core::Ring<std::uint32_t, 1u << 16> commands;
     core::Ring<core::Event, 1u << 13> events;
     core::Ring<core::Snapshot, 1u << 8> snapshots;
+    // The thread that reads files.
+    core::Ring<core::Want, 1u << 8> wants, haves;
 
   private:
     core::Core core;
