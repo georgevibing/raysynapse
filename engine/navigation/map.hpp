@@ -193,6 +193,26 @@ struct Search { // A way that is looked for, maybe over several steps.
     unsigned again = 0; // How often the ground has changed under it.
     std::vector<Space> spaces; // As they were when it began, if there are platforms.
 };
+struct Crowded { // Many ways to one place, looked for at once from there.
+    Search one; // Its `from` is the goal of all.
+    struct Start {
+        Request request;
+        Found from, to;             // `to` is its own place near to the goal of all, or nothing if that will do.
+        float cost = 1e30f;         // Of the best way so far, and
+        std::uint32_t node = nobody; // where that comes from.
+        bool found = false, done = false; // Nothing can be shorter, and: it has its answer.
+    };
+    std::vector<Start> starts; // Sorted by polygon.
+    bool whole = true;         // They can get there.
+    std::vector<std::pair<float, std::uint32_t>> met; // A heap of ways that have arrived.
+    std::vector<std::uint32_t> finished; // Starts that are found and have no answer yet.
+    std::vector<std::uint32_t> blinds;   // Dead ends with a start in them, sorted.
+    std::array<std::uint64_t, 64> near{}; // One bit for some polygons each, to see quickly that nobody is in one.
+    glm::vec2 low{0}, high{0}; // Around all starts, or
+    bool boxed = false;        // not.
+    std::size_t left = 0;
+    unsigned again = 0;
+};
 
 struct Around { // Only ground near to a place, and only what can be reached from it.
     glm::vec2 at{0};
@@ -216,7 +236,7 @@ struct World {
     std::map<std::uint32_t, GroundData> grounds;
     std::map<std::uint32_t, MarkData> marks;
     std::map<std::uint32_t, LinkData> links;
-    std::vector<End> ends; // Sorted by polygon.
+    std::vector<End> ends, arrivals; // Sorted by polygon. `arrivals` has the polygon where the way over the link ends.
     std::map<Key, Source> sources; // Ordered, so that every platform goes through them the same way.
     std::vector<Key> dirty;
     std::deque<Batch> batches;
@@ -264,6 +284,8 @@ struct World {
     std::uint32_t tickets = 0;
     std::deque<Request> requests, longer; // `longer`: those that need more than their share of a step, one after the other.
     std::optional<Search> running;        // The first of these.
+    std::optional<Crowded> crowded;
+    unsigned alone = 0; // Requests to answer before it looks again for some with one goal.
     std::unordered_map<std::uint32_t, Path> answers;
 
     mutable Stats counted; // At change `countedAt`.
@@ -357,8 +379,15 @@ struct World {
 
     // ---- search.cpp ----
     // Goes on until about `most` polygons are done. True when the way is there. It can only go on if nothing has changed.
-    bool search(Search& one, unsigned most) const;
+    bool search(Search& one, unsigned most) const { return spread<false>(one, nullptr, most); }
+    template <bool many> bool spread(Search& one, Crowded* all, unsigned most) const;
+    void trace(const Search& one, std::uint32_t last, const Found& to, bool back, Path& out) const;
     void begin(Search& one) const;
+    bool gather();            // Takes requests with one goal out of the queue, if there are enough of them.
+    void begin(Crowded& all); // From the start, also when the ground has changed.
+    bool go(Crowded& all, unsigned most); // True when all have their way.
+    [[nodiscard]] std::optional<Path> answer(const Crowded& all, const Crowded::Start& start) const; // None if it is better looked for alone.
+    void again(Request request); // Back to its place in the queue.
     // ---- overview.cpp: ground that is not loaded ----
     [[nodiscard]] bool missing(const Key& tile) const;
     [[nodiscard]] bool missing(glm::vec3 point, float side) const;

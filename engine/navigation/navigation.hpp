@@ -242,7 +242,7 @@ class Map {
     [[nodiscard]] std::optional<Spot> nearest(glm::vec3 point, const Reach& reach = {}, const Who& who = {}) const;
     [[nodiscard]] Path path(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {}) const;
     // The same for later: it waits its turn in update(), where Settings::searched says how much is done in one step. A
-    // long search goes on over several steps, and short ones do not wait for it.
+    // long search goes on over several steps, and short ones do not wait for it. Hundreds with goals close together share one.
     Ticket find(glm::vec3 from, glm::vec3 to, const Who& who = {}, const Reach& reach = {});
     [[nodiscard]] std::optional<Path> take(Ticket ticket); // Once, when it is there. Nothing before.
     void forget(Ticket ticket);

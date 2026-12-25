@@ -744,7 +744,8 @@ void Map::remove(Link link) {
     const auto& data = world->links.at(link.number);
     if (data.from != nobody)
         world->loose.push_back(data.from), world->loose.push_back(data.to);
-    std::erase_if(world->ends, [&](const End& end) { return end.link == link.number; });
+    for (auto* all : {&world->ends, &world->arrivals})
+        std::erase_if(*all, [&](const End& end) { return end.link == link.number; });
     world->links.erase(link.number), world->newLinks = true;
 }
 
@@ -967,7 +968,7 @@ bool Map::restore(std::span<const std::byte> bytes) {
     for (const auto& [number, link] : w.links)
         if (link.from != nobody)
             w.loose.push_back(link.from), w.loose.push_back(link.to);
-    w.ends.clear(), w.links.clear();
+    w.ends.clear(), w.arrivals.clear(), w.links.clear();
     for (auto& [number, link] : links) {
         for (auto* on : {&link.set.fromOn, &link.set.toOn})
             on->map = on->number ? w.id : 0;

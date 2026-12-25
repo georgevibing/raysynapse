@@ -163,6 +163,17 @@ The limit is 2 ms of an `update` natively and 4 ms in the browser. There a tile 
 
 In WebAssembly the longest step in 500 m was 1.6 ms for `find` and 4.2 ms after an obstacle, whose tile is built on the same thread there. Other work was running on the computer.
 
+**Hundreds with one goal.** 1,000 people anywhere in the town ask for the way to its middle in the same step. Before, each had a search of its own.
+
+| | 180 m | 500 m |
+|---|---:|---:|
+| Everybody has a way after, before | 134 steps | 1,528 steps |
+| Now | 34 steps | 245 steps |
+| Work for all of them, before and now | 23, 5.9 ms | 267, 41 ms |
+| The longest step | 0.6 ms | 0.9 ms |
+
+The ways are as long as those of single searches, to 0.1%. If every one of them has a place of its own within 4 m of the middle they are 0.2% longer on average and 4% at most. In WebAssembly the town of 180 m takes 9.9 ms in all. 1,000 people who hunt somebody through a town of 300 m were 47 m away on average after half a minute. Before it was 70 m. A frame takes 0.73 ms, and took 0.69 ms.
+
 **Ground that moves.** 200 people wander about on a deck of 120 by 30 metres with 24 huts, for 50 seconds. The same deck lies on land, or sails and turns. Other work was running on the computer.
 
 | | Native | WebAssembly |

@@ -725,6 +725,142 @@ void longWays() { // A search that is too much for one step goes on in the next 
     }
     CHECK(*three && std::abs(three->length - whole.length) < 1);
 }
+// Hundreds of ways to one place are looked for at once. Each is as good as if it were alone.
+struct Together {
+    unsigned steps = 0, others = 0; // `others`: with another result than alone.
+    float worst = 0, mean = 0;
+    std::uint64_t sum = 14695981039346656037u;
+    std::vector<Path> all;
+};
+Together together(Map& map, std::span<const glm::vec3> from, std::span<const glm::vec3> to, const Who& who, const std::function<void(unsigned, std::vector<Ticket>&)>& each = {}) {
+    Together out;
+    std::vector<Ticket> tickets;
+    for (std::size_t i = 0; i < from.size(); ++i)
+        tickets.push_back(map.find(from[i], to[i % to.size()], who));
+    out.all.resize(from.size());
+    for (std::size_t left = from.size(); left && out.steps < 2000; ++out.steps) {
+        if (each)
+            each(out.steps, tickets);
+        map.update();
+        left = 0;
+        for (std::size_t i = 0; i < from.size(); ++i)
+            if (tickets[i]) {
+                if (auto path = map.take(tickets[i]))
+                    out.all[i] = std::move(*path), tickets[i] = {};
+                else
+                    ++left;
+            }
+    }
+    for (std::size_t i = 0; i < from.size(); ++i) {
+        const auto& path = out.all[i];
+        if (path.corners.empty())
+            continue;
+        const auto alone = map.path(from[i], to[i % to.size()], who);
+        const float off = path.seconds / std::max(alone.seconds, .1f) - 1;
+        out.others += path.is != alone.is || detail::length(path.corners.back().at - alone.corners.back().at) > .02f || detail::length(path.corners[0].at - alone.corners[0].at) > .02f || !map.fresh(path, who);
+        out.worst = std::max(out.worst, off), out.mean += off / float(from.size());
+        out.sum = (out.sum ^ std::uint64_t(path.length * 4096)) * 1099511628211u;
+        for (std::size_t k = 0; k + 1 < path.corners.size() && map.fresh(path, who); ++k) // Everybody can walk it.
+            if (const auto link = path.corners[k].link; !link) {
+                const auto to_ = path.corners[k + 1].at, way = to_ - path.corners[k].at;
+                const auto aside = glm::vec3(-way.z, 0, way.x) * (.002f / std::max(detail::length(way), .01f));
+                bool free = false; // Two millimetres to a side at most, past a corner.
+                for (const float side : {0.f, 1.f, -1.f}) {
+                    const auto a = map.nearest(path.corners[k].at + aside * side, {.side = .1f, .up = .5f, .down = .5f}, who);
+                    const auto hit = a ? map.line(*a, to_ + aside * side, who) : Hit{.wall = true};
+                    free = free || !hit.wall || detail::length(detail::flat(hit.at - to_)) < .02f;
+                }
+                CHECK(free);
+            }
+    }
+    return out;
+}
+void crowded() {
+    const auto town = test::town(5, 7);
+    Dice dice;
+    Map map({.threads = 0});
+    map.add(view(town)), map.finish();
+    const auto goal = map.nearest({55, 0, 55}, {.side = 12})->at;
+    std::vector<glm::vec3> from, one{goal}, places;
+    for (int i = 0; i < 500; ++i)
+        from.push_back(map.random(std::ref(dice))->at);
+    {
+        const auto all = together(map, from, one, {});
+        std::printf("  500 to one place: %u steps, worst %.2f%%, %016llx\n", all.steps, double(all.worst) * 100, static_cast<unsigned long long>(all.sum));
+        CHECK(all.steps < 20 && !all.others && all.worst < .002f);
+        CHECK(all.sum == 0xeae7fceab4b204ab);
+    }
+    for (int i = 0; i < 40; ++i)
+        places.push_back(map.random(std::ref(dice), goal, 4)->at);
+    {
+        const auto all = together(map, from, places, {});
+        std::printf("  500 to places near to it: %u steps, worst %.1f%%, mean %.2f%%\n", all.steps, double(all.worst) * 100, double(all.mean) * 100);
+        CHECK(!all.others && all.worst < .08f && all.mean < .002f);
+    }
+    // Dear and forbidden ground, a door with a key, and links, one of them quicker than walking and one in one direction only.
+    for (int i = 0; i < 8; ++i)
+        map.mark(box({12, 6, 12}), {.at = {float(i * 31 % 100), 0, float(i * 47 % 100)}}, i % 4 ? 1 : 2);
+    const auto door = map.door(box({6, 4, 6}), {.at = {float(30), 0, 40}}, 1);
+    map.open(door, false);
+    const auto place = [&](float x, float z) { // Of the starts that can get to the goal, the nearest one.
+        return *std::ranges::min_element(from, {}, [&](glm::vec3 at) { return map.reaches(at, goal) ? detail::length(detail::flat(at) - glm::vec2(x, z)) : 1e9f; });
+    };
+    const auto quick = map.link({.from = place(5, 5), .to = place(50, 52), .seconds = 2, .both = false});
+    map.link({.from = place(100, 60), .to = place(60, 60), .seconds = 9, .kind = 1}), map.link({.from = place(56, 50), .to = place(100, 100), .seconds = 1, .both = false});
+    map.finish();
+    for (const auto keys : {0u, 1u})
+        for (const auto kind : {1.f, 2.5f}) {
+            Who who{.keys = keys};
+            who.price[1] = kind, who.price[2] = never;
+            const auto all = together(map, from, one, who);
+            std::printf("  with prices of %.1f: %u steps, worst %.1f%%, mean %.2f%%\n", double(kind), all.steps, double(all.worst) * 100, double(all.mean) * 100);
+            CHECK(!all.others && all.worst < (kind == 1 ? .002f : .08f) && all.mean < .005f);
+            unsigned over = 0;
+            for (const auto& path : all.all)
+                over += unsigned(std::ranges::count(path.corners, quick, &Corner::link));
+            CHECK(over > 5);
+        }
+    // Nobody hears of a ticket that was given back, and all others get ways on the ground as it is at the end.
+    unsigned gone = 0;
+    const auto all = together(map, from, one, {}, [&](unsigned step, std::vector<Ticket>& tickets) {
+        if (step == 2)
+            for (std::size_t i = 0; i < tickets.size(); i += 5)
+                if (tickets[i])
+                    map.forget(tickets[i]), tickets[i] = {}, ++gone;
+        if (step == 4)
+            map.block(box({14, 4, 1}), {.at = goal + glm::vec3(0, 0, 3)});
+    });
+    unsigned late = 0;
+    for (const auto& path : all.all)
+        late += !path.corners.empty() && !map.fresh(path);
+    std::printf("  the ground changes meanwhile: %u steps, %u given back, %u before the change\n", all.steps, gone, late);
+    CHECK(gone > 50 && all.steps < 100 && unsigned(std::ranges::count(all.all, 0u, &Path::version)) == gone && late < 300);
+
+    // A goal that most cannot get to. Those on its island can.
+    test::Level land, island;
+    floor(land, 0, 0, 60, 60), floor(island, 65, 20, 85, 40), test::box(land, {}, {30, 0, 10}, {31, 3, 60});
+    Map sea({.threads = 0});
+    sea.add(view(land)), sea.add(view(island)), sea.finish();
+    from.clear();
+    for (int i = 0; i < 400; ++i)
+        from.push_back(i % 9 ? glm::vec3((i % 2 ? 1.f : 32.f) + dice() * 27, 0, 1 + dice() * 58) : glm::vec3(66 + dice() * 18, 0, 21 + dice() * 18));
+    one = {{75, 0, 30}};
+    auto far = together(sea, from, one, {});
+    CHECK(!far.others && far.worst < .002f && far.steps < 20);
+    CHECK(std::ranges::count(far.all, Is::ends, &Path::is) == 355);
+    // The same with a ship that goes there and turns. Everybody ends on deck, where the goal is now.
+    const auto ship = sea.platform({.at = {62.5f, 0, 30}});
+    test::Level deck;
+    floor(deck, -2, -8, 2, 8);
+    sea.add(view(deck), {}, 1, ship);
+    sea.link({.from = {59.5f, 0, 30}, .to = {-1.5f, 0, 0}, .toOn = ship}), sea.link({.from = {1.5f, 0, 0}, .to = {65.5f, 0, 30}, .fromOn = ship});
+    sea.drive(ship, {.at = {64, .3f, 31}, .turn = glm::angleAxis(.2f, glm::vec3(0, 1, 0))}), sea.finish();
+    far = together(sea, from, one, {});
+    CHECK(!far.others && far.worst < .002f && std::ranges::count(far.all, Is::complete, &Path::is) == 400);
+    one = {{64.5f, .3f, 36}};
+    far = together(sea, from, one, {});
+    CHECK(!far.others && far.worst < .002f && std::ranges::all_of(far.all, [&](const Path& path) { return path.corners.back().on == ship; }));
+}
 void changes() {
     test::Level level;
     floor(level, -16, -16, 16, 16);
@@ -1200,7 +1336,7 @@ struct Part {
     std::string_view name;
     void (*run)();
 };
-constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}};
+constexpr Part list[]{{"slopes", slopesAndSteps}, {"wrong-use", wrongUse}, {"ways", ways}, {"both-ways", bothWays}, {"seams", seams}, {"prices", prices}, {"doors", doorsAndLinks}, {"together", hangsTogether}, {"long-ways", longWays}, {"changes", changes}, {"files", files}, {"saves", saves}, {"parts", parts}, {"platforms", platforms}, {"crowded", crowded}};
 } // namespace
 
 int main(int count, char** names) { // All parts, or those that are named.

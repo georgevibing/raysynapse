@@ -36,7 +36,8 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
                     again.push_back(polygon), tied.push_back(polygon);
         };
         touch();
-        std::erase_if(ends, [&](const End& end) { return end.link == number_; });
+        for (auto* all : {&ends, &arrivals})
+            std::erase_if(*all, [&](const End& end) { return end.link == number_; });
         const Who anybody;
         const Reach reach{.side = link.set.reach, .up = settings.body.step + link.set.reach, .down = settings.body.step + link.set.reach};
         const auto a = nearest(link.set.from, reach, anybody, fromIn), b = nearest(link.set.to, reach, anybody, toIn);
@@ -50,12 +51,13 @@ void World::anchor(const std::vector<Key>& placed, std::vector<std::uint32_t>& a
             continue;
         }
         touch();
-        ends.push_back({a.polygon, number_, false});
+        ends.push_back({a.polygon, number_, false}), arrivals.push_back({b.polygon, number_, false});
         if (link.set.both)
-            ends.push_back({b.polygon, number_, true});
+            ends.push_back({b.polygon, number_, true}), arrivals.push_back({a.polygon, number_, true});
     }
     if (any) {
-        detail::sort(ends, [](const End& a, const End& b) { return a.polygon != b.polygon ? a.polygon < b.polygon : a.link < b.link; });
+        for (auto* all : {&ends, &arrivals})
+            detail::sort(*all, [](const End& a, const End& b) { return a.polygon != b.polygon ? a.polygon < b.polygon : a.link < b.link; });
         joints.clear();
         for (const auto& [number_, link] : links)
             if (link.from != nobody)
