@@ -21,7 +21,7 @@ foreach(module IN ITEMS assets animation stage materials editor text sound input
     endif()
 endforeach()
 install(DIRECTORY ${_rs_dirs} DESTINATION "${_rs_headers}"
-        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$" EXCLUDE
+        FILES_MATCHING PATTERN "*.hpp" PATTERN "*.inl" PATTERN "*.def" REGEX "sound/(web|third-party)$|input/web$" EXCLUDE
         REGEX "input/(backend|table|hid|hid-windows).hpp$" EXCLUDE)
 if(TARGET engine-sound) # The library contains two readers of sound files.
     install(FILES sound/third-party/LICENSE.txt DESTINATION "${_rs_data}/licenses" RENAME sound.txt)
