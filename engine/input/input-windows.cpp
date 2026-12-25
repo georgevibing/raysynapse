@@ -616,10 +616,10 @@ class Desktop final : public Backend {
                 high = unit;
                 break;
             }
-            const auto before = std::exchange(high, U'\0');
+            const auto half = std::exchange(high, U'\0');
             if (unit >= 0xDC00 && unit < 0xE000) {
-                if (before)
-                    typed(0x10000 + ((before - 0xD800) << 10) + (unit - 0xDC00));
+                if (half)
+                    typed(0x10000 + ((half - 0xD800) << 10) + (unit - 0xDC00));
             } else if (unit == U'\r')
                 typed(U'\n');
             else if (unit == U'\b' || (unit >= 0x20 && unit != 0x7F))
