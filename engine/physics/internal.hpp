@@ -69,6 +69,9 @@ struct ShapeAccess {
 enum class Kind : std::uint32_t { still, moving, trigger, count };
 inline JPH::ObjectLayer layerOf(Id layer, Kind kind) { return JPH::ObjectLayer(layer.value | std::uint32_t(kind) << 5); }
 inline std::uint32_t gameLayer(JPH::ObjectLayer layer) { return layer & 31; }
+inline JPH::EMotionType type(Motion motion) {
+    return motion == Motion::still ? JPH::EMotionType::Static : motion == Motion::moving ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic;
+}
 inline Kind kindOf(JPH::ObjectLayer layer) { return Kind(layer >> 5); }
 
 struct Slot {
@@ -77,6 +80,7 @@ struct Slot {
     bool trigger = false, tracked = false, pending = false;
     bool placed = false, leaving = false;
     bool driven = false, listed = false; // drive() has a goal, and it is in WorldData::driven.
+    bool held = false; // By a character, which made it and takes it away.
     Id layer{}, material{};
     std::uint32_t group = 0;
     std::uint32_t partners = 0; // Entries of WorldData::apart with it.
@@ -93,6 +97,7 @@ struct Tie {
     enum class Type : std::uint8_t { weld, pin, hinge, slider, rope, limb } type = Type::weld;
     Body a, b;
     JointSettings settings;
+    JPH::Ref<JPH::TwoBodyConstraintSettings> how; // From the centres of both bodies. The constraint is made of it, so another one made of it is the same.
     JPH::Ref<JPH::TwoBodyConstraint> constraint;
 };
 // What acts in every step: characters, vehicles, ragdolls. They live beside the world and tell it when they go.
@@ -103,10 +108,17 @@ struct Actor {
     virtual void after(float) {}  // And after it.
     virtual void leave() = 0;     // The world ends first.
     virtual void lose() {}        // Bodies are about to go, with Slot::leaving.
+    [[nodiscard]] virtual JPH::Constraint* tie() const { return nullptr; } // That it put into the world.
     virtual void save(JPH::StateRecorder&) const {}
     virtual void load(JPH::StateRecorder&) {}
     std::uint32_t order = 0;      // In which they were made.
 };
+
+struct Seat { // The number of a body.
+    std::uint32_t slot, version;
+    std::uint8_t sequence; // Tells bodies in the same slot apart for Jolt.
+};
+struct Roster;
 
 struct Raw { // From the threads of a step.
     std::uint32_t a, b, subA, subB; // Numbers of Jolt.
@@ -119,9 +131,9 @@ struct Pair {
     std::uint32_t a, b;
     auto operator<=>(const Pair&) const = default;
 };
-struct Touch { // Two bodies that touch, in one or more places.
+struct Touch { // Two bodies that touch.
     Pair pair;
-    std::uint32_t count;
+    std::uint32_t count; // Of places. 0 while both rest: Jolt forgets those, but they still lie on each other.
 };
 
 struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JPH::ObjectVsBroadPhaseLayerFilter, JPH::ObjectLayerPairFilter {
@@ -141,6 +153,10 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     std::vector<std::uint32_t> freeTies;
     std::vector<Pair> apart; // Slots that pass through each other because of a joint, in order, once for each reason.
     std::uint32_t versions = 0;
+    std::uint32_t used = 0;               // Slots that ever had a body. Jolt could number bodies too, but would not go back.
+    std::vector<std::uint32_t> freeSlots; // Of those. The last one is taken next.
+    std::vector<std::uint8_t> sequences;
+    std::shared_ptr<const Roster> made;     // For save(), until a body or a joint changes.
     std::vector<Actor*> actors;
     std::uint32_t actorsMade = 0;
 
@@ -149,13 +165,14 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     std::uint64_t stepCount = 0;
     unsigned planned = 1; // Steps that are still to come in this update.
     std::vector<std::uint32_t> tracked, pending; // Bodies that move, and those that moved() has yet to name.
-    std::vector<std::uint32_t> driven;
+    std::vector<std::uint32_t> driven, put, reshaped; // By drive(), place() and shape() since the last step.
     JPH::BodyIDVector active;
     std::vector<Moved> moved;
     std::vector<Contact> contacts;
     std::vector<Visit> visits;
     std::vector<Joint> broken;
     std::vector<Touch> touches; // In the order of their pair.
+    bool resting = false;       // Some of them have the count 0.
     std::uint32_t stepsNow = 0, stepsLast = 0;
     float milliseconds = 0;
     std::vector<Contact> laterContacts; // Of bodies that were removed between two updates.
@@ -190,15 +207,21 @@ struct WorldData final : JPH::ContactListener, JPH::BroadPhaseLayerInterface, JP
     void track(std::uint32_t slot);
     void wake(Slot& slot);
     void reshape(Slot& slot, const Shape& shape);
+    void dress(Slot& slot, const Shape& shape); // The same, without a word about its weight.
     [[nodiscard]] Slot* change(Body body, bool good, const char* what);
     void open();  // An update begins.
+    void list(); // Fills `moved`.
     void close(); // It ends.
-    std::uint32_t create(const Shape& shape, const BodySettings& settings); // Not in the world yet.
+    std::uint32_t create(const Shape& shape, const BodySettings& settings, const Seat* seat = nullptr); // Not in the world yet.
+    std::shared_ptr<const Roster> makeUp();
+    [[nodiscard]] std::vector<std::byte> moves() const;
+    bool load(const Save::Data& save, const std::function<Shape(std::uint64_t)>& shape);
     std::vector<Body> add(std::span<const New> bodies);
     Body add(const Shape& shape, const BodySettings& body) { return add(std::array{New{shape, body}})[0]; }
     void removeBodies(std::span<const std::uint32_t> slots);
     void removeBody(std::uint32_t slot) { removeBodies(std::span(&slot, 1)); }
     void removeTie(std::uint32_t tie);
+    static void moveTie(Tie& tie, const JPH::BodyID& body, JPH::Vec3 by); // The centre of this body went there.
     [[nodiscard]] bool snapped(const Tie& tie) const;
     Joint addTie(Tie tie);
     void wakeTie(const Tie& tie);

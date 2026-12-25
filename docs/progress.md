@@ -49,6 +49,36 @@
 
 **Limits.** The same fall of a ragdoll gives the same result only on one kind of computer, because clips use the sines of the compiler.
 
+## Save the physics
+
+25 December 2026 · [Save the physics and go back](physics-saves.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#saves-of-the-physics)
+
+**Outcome.** A game can save all bodies, joints, characters and vehicles at any moment, and the world goes on from there as it did the first time.
+
+| Check | Result |
+|---|---|
+| 130 bodies, every kind of joint, motors, a lift, a trigger, a character and a car, saved at several moments and played on for 300 steps | Every place and speed the same to the last bit |
+| The same save loaded into a new world from its bytes | Goes on the same, and saves the same bytes again |
+| The bytes on ARM and in WebAssembly, and on Windows and Linux in CI | The same |
+| A ragdoll that plays, flinches, falls and gets up | Goes back in each state and goes on the same |
+| Cut files, a changed byte, another version, a missing or another shape, a load in the middle of a step | Refused with a reason, and the world as it was |
+
+**Time and size**, all bodies in one pile and none at rest:
+
+| Bodies | First save | Next save | Load | File |
+|---|---|---|---|---|
+| 100 | 0.03 ms (0.22) | 0.02 ms (0.05) | 0.02 ms (0.17) | 56 kB |
+| 1,000 | 0.30 ms (1.1) | 0.21 ms (0.38) | 0.18 ms (1.2) | 559 kB |
+| 5,000 | 1.6 ms (5.8) | 1.1 ms (1.9) | 0.92 ms (4.3) | 2.8 MB |
+
+The numbers in brackets are for WebAssembly.
+
+**Download.** The program of [Add physics](#add-physics) now adds 194 kB with Brotli in place of 171 kB, because a box above 500 metres becomes a mesh. Saving adds 29 kB when it is used.
+
+**Found on the way.** Jolt forgets who touches whom when both rest, so a crate that fell asleep in a trigger seemed to leave it. It stays inside now.
+
+**Limits.** Files of another version are refused.
+
 ## Add physics
 
 25 December 2026 · [Bodies](physics.md), [characters](walking.md), `engine::physics` · Apple M5, WebAssembly in Node 26, Windows and Linux builds in CI · [How it works](engineering/how-it-works.md#physics)

@@ -108,6 +108,8 @@ Note: Ragdolls also need `engine::animation`.
 - `std::span<const float> weights() const`
 - `const glm::mat4& where() const`
 - `template <class Stage, class Object> bool show(Stage& stage, Object object) const` — Both, for an object of a stage.
+- `std::vector<std::byte> save() const` — Its bodies and joints are in the save of the world. False for a damaged one, or when the world was not loaded with it.
+- `bool load(std::span<const std::byte> bytes)`
 - `State state() const`
 - `std::span<const RagdollPart> parts() const`
 - `Body body(std::size_t part) const`

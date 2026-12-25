@@ -51,6 +51,7 @@ Note: Low-level track/morph asset structs (`Binding`, `Influence`, `Track`) rema
 - `bool seek(double seconds)` — Sample a clip absolutely, discarding fades.
 - `double time() const`
 - `int clip() const`
+- `bool looping() const`
 - `bool finished() const`
 - `bool layer(int clip, double seconds, float weight = 1, bool additive = false, int rootBone = -1, bool loop = false)` — Pose layers expire on the next sample. Targets and poles are actor-space points.
 - `bool rotate(int bone, glm::quat localDelta, float weight = 1)`

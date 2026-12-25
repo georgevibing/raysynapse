@@ -140,6 +140,7 @@ struct Vehicle::Rig final : Actor {
     std::vector<Place> before, now;
     std::vector<JPH::Ref<JPH::WheelSettingsWV>> tyres;
     std::vector<float> brakes; // Newton metres of each wheel, at most.
+    std::vector<float> holds;  // What each tyre could hold in the last step.
     std::vector<glm::vec3> tops, ways; // Where the springs begin, and where they point.
 
     Rig(WorldData& data, Body which, const VehicleSettings& settings) : world(&data), s(checked(settings)), body(which) {
@@ -194,7 +195,7 @@ struct Vehicle::Rig final : Actor {
         for (const auto& w : s.wheels)
             driven += w.drive;
         const float gravity = weight / mass;
-        tops.clear(), ways.clear(), tyres.clear(), brakes.clear();
+        tops.clear(), ways.clear(), tyres.clear(), brakes.clear(), holds.clear();
         // Braking presses the front wheels down and lifts the back ones, so the front ones get more of the brake.
         float middle = 0, spread = 1e-3f;
         for (const auto& w : s.wheels)
@@ -219,6 +220,7 @@ struct Vehicle::Rig final : Actor {
                 wheel->mLongitudinalFriction.mPoints = {{0, 1.1f}, {.1f, 1.1f}, {.4f, .9f}};
                 wheel->mMaxBrakeTorque = 1.4f * share * std::max(.3f, 1 + nose * (w.at.z - middle)) * w.radius * w.brake;
                 brakes.push_back(wheel->mMaxBrakeTorque);
+                holds.push_back(0);
                 tyres.push_back(wheel);
                 wheel->mMaxHandBrakeTorque = 2 * share * w.radius * w.hold;
                 made = wheel;
@@ -414,17 +416,15 @@ struct Vehicle::Rig final : Actor {
                 if (s.type == Type::car && widest > 0 && fast > 1)
                     bend *= std::min(1.f, (JPH::ATan(base * 11 / fast) + .06f) / widest);
                 // Brakes and pushes just below what each tyre holds now, on this ground and with this load.
-                float holds = 0;
+                float all = 0;
                 for (std::size_t i = 0; i < tyres.size(); ++i) {
-                    const auto& wheel = *static_cast<const JPH::WheelWV*>(constraint->GetWheel(JPH::uint(i)));
-                    const float hold = wheel.HasContact() ? .9f * s.wheels[i].grip * wheel.mCombinedLongitudinalFriction * wheel.GetSuspensionLambda() / tick * s.wheels[i].radius : 0;
-                    tyres[i]->mMaxBrakeTorque = std::min(brakes[i], std::max(hold, .05f * brakes[i]));
+                    tyres[i]->mMaxBrakeTorque = std::min(brakes[i], std::max(holds[i], .05f * brakes[i]));
                     if (s.wheels[i].drive > 0)
-                        holds += hold;
+                        all += holds[i];
                 }
                 const float push = c.GetEngine().mMaxTorque * std::abs(c.GetTransmission().GetCurrentRatio()) * s.axleRatio;
                 if (push > 0)
-                    go = std::clamp(go, -std::max(.1f, holds / push), std::max(.1f, holds / push));
+                    go = std::clamp(go, -std::max(.1f, all / push), std::max(.1f, all / push));
                 if (s.type == Type::bike) { // In a curve the brake would throw it over.
                     const float upright = std::abs((car.GetRotation() * JPH::Vec3::sAxisX()).GetY());
                     stop *= (1 - .8f * upright) * (1 - .8f * upright);
@@ -453,6 +453,10 @@ struct Vehicle::Rig final : Actor {
                 const float away = full * std::floor(now[i].spin / full);
                 now[i].spin -= away, before[i].spin -= away;
             }
+        }
+        for (std::size_t i = 0; i < tyres.size(); ++i) {
+            const auto& wheel = *static_cast<const JPH::WheelWV*>(wheels[JPH::uint(i)]);
+            holds[i] = wheel.HasContact() ? .9f * s.wheels[i].grip * wheel.mCombinedLongitudinalFriction * wheel.GetSuspensionLambda() / tick * s.wheels[i].radius : 0;
         }
         auto& slot = world->slots[body.slot];
         if (slot.body->IsActive())
@@ -490,6 +494,7 @@ struct Vehicle::Rig final : Actor {
         }
         return out;
     }
+    [[nodiscard]] JPH::Constraint* tie() const override { return constraint; }
     void save(JPH::StateRecorder& out) const override {
         for (const float value : {throttle, steer, brake, handbrake, turned, gas})
             out.Write(value);
@@ -497,6 +502,8 @@ struct Vehicle::Rig final : Actor {
         for (const auto& list : {before, now})
             for (const auto& place : list)
                 out.Write(place.droop), out.Write(place.steer), out.Write(place.spin);
+        for (const float value : holds)
+            out.Write(value);
     }
     void load(JPH::StateRecorder& in) override {
         for (float* value : {&throttle, &steer, &brake, &handbrake, &turned, &gas})
@@ -507,6 +514,8 @@ struct Vehicle::Rig final : Actor {
         for (auto* list : {&before, &now})
             for (auto& place : *list)
                 in.Read(place.droop), in.Read(place.steer), in.Read(place.spin);
+        for (float& value : holds)
+            in.Read(value);
     }
 };
 

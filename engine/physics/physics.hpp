@@ -222,6 +222,22 @@ struct WorldData;
 struct Access;
 }
 
+// All that moves in a world and how, at one moment. Cheap to copy. See World::save().
+class Save {
+  public:
+    Save() = default;
+    explicit Save(std::span<const std::byte> bytes); // From a file. load() refuses a damaged one.
+    // For a file. The same bytes on Windows and in the browser. Shapes are not in them.
+    [[nodiscard]] std::vector<std::byte> bytes() const;
+    [[nodiscard]] explicit operator bool() const noexcept { return data != nullptr; }
+
+  private:
+    struct Data;
+    std::shared_ptr<const Data> data;
+    friend class World;
+    friend struct detail::WorldData;
+};
+
 class World {
   public:
     explicit World(const Settings& settings = {});
@@ -293,6 +309,20 @@ class World {
     void step(); // One step, for a game that counts the time itself. Then where() and exact() are the same.
     [[nodiscard]] float tick() const;
     [[nodiscard]] std::uint64_t steps() const; // Since the world began.
+
+    // ---- Save and go back ----
+    // Between two updates. After a load, the world goes on exactly as it did after the save when the game does the same.
+    [[nodiscard]] Save save() const;
+    // Bodies and joints that were made since go, and those that are gone are back with their old handles. Characters,
+    // vehicles and ragdolls belong to the game: one that is gone stays away, and new characters have to go first.
+    // A save from a file has no shapes. For a body that this world lacks, `shape` gives the one for its tag.
+    // moved() names all bodies then, so that pictures follow at once.
+    // False for a damaged save or a missing shape. Then the world stays as it is, and problems() says why.
+    bool load(const Save& save, const std::function<Shape(std::uint64_t tag)>& shape = {});
+    [[nodiscard]] std::vector<Body> bodies() const; // All of them. After a load, their tags say who is who.
+    // A handle that the game wrote into its own file, as slot and version, for this world.
+    [[nodiscard]] Body mine(Body body) const;
+    [[nodiscard]] Joint mine(Joint joint) const;
 
     // ---- What happened since the last update ----
     [[nodiscard]] std::span<const Moved> moved() const;

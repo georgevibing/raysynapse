@@ -93,6 +93,7 @@ const sources = [
   ["Features", "Game kit", "walking", "A character that walks", "docs/walking.md", "Stairs, slopes, lifts, jumps and ladders."],
   ["Features", "Game kit", "ragdolls", "A character that falls", "docs/ragdolls.md", "Flinches, falls, lies still and gets up again."],
   ["Features", "Game kit", "vehicles", "Cars, bikes and tanks", "docs/vehicles.md", "Wheels, engine, gears, tracks and trailers."],
+  ["Features", "Game kit", "physics-saves", "Save the physics and go back", "docs/physics-saves.md", "Checkpoints, rewinds and saved games, exact to the last bit."],
   ["Features", "Game kit", "sound", "Play sounds", "docs/sound.md", "Effects, loops and volume groups on Windows and the web."],
   ["Features", "Game kit", "sound-space", "Place sounds in the world", "docs/sound-space.md", "Hear where a sound is, on speakers and headphones."],
   ["Features", "Game kit", "sound-mix", "Mix music, speech and effects", "docs/sound-mix.md", "Keep speech clear and the game at the right loudness."],

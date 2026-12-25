@@ -201,7 +201,7 @@ export const classes = [
     methods: {
       bind: skipped('inside spawn'), bound: skipped('inside spawn'), boundTo: skipped('inside spawn'), play: 'SceneObject.play', resumeFrom: skipped('for reloading assets in C++'),
       advance: skipped('inside the frame loop'), drive: skipped('for the C++ animation graph'), driven: skipped('for the C++ animation graph'), seek: 'SceneObject.seek',
-      time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished',
+      time: 'SceneObject.time', clip: 'SceneObject.clip', finished: 'SceneObject.finished', looping: skipped('the page said so in play'),
       layer: skipped('lost at the next frame without the C++ animation graph'), rotate: skipped('lost at the next frame without the C++ animation graph'),
       morph: skipped('lost at the next frame without the C++ animation graph'), retimeMorph: skipped('lost at the next frame without the C++ animation graph'),
       aim: skipped('lost at the next frame without the C++ animation graph'), reach: skipped('lost at the next frame without the C++ animation graph'),

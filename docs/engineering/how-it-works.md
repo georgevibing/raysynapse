@@ -1823,6 +1823,18 @@ Guides: [Bodies that fall and collide](../physics.md), [A character that walks](
 
 **Levels.** `LevelBodies` splits the work: reading the nodes, making the shapes and adding the bodies. Shapes take the time, belong to no world and can be made on any thread. Bodies are added in batches that are sorted into the search tree at once.
 
+### Saves of the physics
+
+**Two halves.** A save has a list of what there is (bodies, their settings, joints) and a list of how it moves. The first half changes only when a body or a joint does, so saves share it.
+
+**All that a step reads.** Jolt can write its state, but leaves out what a game sets: springs and limits of motors, gravity of a body, the order of joints, the free places in its list of bodies and the friction that a tyre had in the last step. The world keeps these and puts them back in the same order, because the order of work changes the last digits.
+
+**Joints from one description.** A joint that is built from places in the world rounds differently after its bodies moved. So each joint is made from places inside its two bodies from the start, and is built again from the same numbers.
+
+**Names.** A body is a slot and a version. The world hands out the slots itself, so a body that comes back has its old handle, and one that came later has none.
+
+**Read first, change later.** `load` checks a sum over all bytes, reads the whole list and finds a shape for every body before it touches the world. A shape is compared by a short number made from its geometry.
+
 ### Ragdolls
 
 **Two sources of a pose.** The clips play on a player that belongs to the ragdoll. While they lead, each limb is a driven body that follows its bone. When it lets go, the limbs fall, and the bones follow them. Bones take only the rotation of their limb, and the hips also its place, so an arm never gets longer when a joint gives way under a hard blow.

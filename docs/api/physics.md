@@ -205,6 +205,12 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `bool contacts = true`
 - `bool joints = true`
 
+### `engine::physics::Save` — All that moves in a world and how, at one moment.
+- `Save() = default`
+- `explicit Save(std::span<const std::byte> bytes)` — From a file. load() refuses a damaged one.
+- `std::vector<std::byte> bytes() const` — For a file. The same bytes on Windows and in the browser.
+- `explicit operator bool() const noexcept`
+
 ### `engine::physics::World`
 - `explicit World(const Settings& settings = {})`
 - `World(World&&) noexcept`
@@ -251,6 +257,11 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `void step()` — One step, for a game that counts the time itself. Then where() and exact() are the same.
 - `float tick() const`
 - `std::uint64_t steps() const` — Since the world began.
+- `Save save() const` — Between two updates.
+- `bool load(const Save& save, const std::function<Shape(std::uint64_t tag)>& shape = {})` — Bodies and joints that were made since go, and those that are gone are back with their old handles. False for a damaged save or a missing shape.
+- `std::vector<Body> bodies() const` — All of them. After a load, their tags say who is who.
+- `Body mine(Body body) const` — A handle that the game wrote into its own file, as slot and version, for this world.
+- `Joint mine(Joint joint) const`
 - `std::span<const Moved> moved() const`
 - `std::span<const Contact> contacts() const`
 - `std::span<const Visit> visits() const`

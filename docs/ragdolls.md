@@ -51,6 +51,10 @@ if (doll.rested()) {
 
 `rise` turns the character so that the first pose of the clip lies as the ragdoll does, and glides into it. It returns where to stand.
 
+### Save it
+
+`doll.save()` and `doll.load(bytes)` go with a [save of the world](physics-saves.md#take-ragdolls-with-you).
+
 ### Use it with other modules
 
 - **A walking character.** Give `.owner = hero.body()`, so the limbs pass through their own [character](walking.md).
