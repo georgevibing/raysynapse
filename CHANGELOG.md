@@ -40,6 +40,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 
 ### Changed
 
+- [The Last Coal](examples/last-coal/audio/README.md) plays through the [sound module](docs/sound.md) on Windows and in the browser, with 3 MB of tracks in memory. It no longer needs Media Foundation.
 - New games [bounce light](docs/indirect-light.md) at Medium and High, from probes around the camera. `bounceLight` in `raster.hpp` turns it off. Games made earlier stay as they are. The state that tools read says which technique drew, as `rendering.bounceLight`.
 - Probe light is right on walls and ground under an open sky, and a gap too narrow for the probes is dark instead of black.
 - A HUD sprite drawn smaller than its picture reads the [smaller levels](docs/display.md#hud-coordinates-and-colour) of its texture, so fine lines no longer break up. A picture with one level looks as before.

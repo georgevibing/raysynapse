@@ -35,6 +35,7 @@ struct Sound {
     std::uint32_t slot = UINT32_MAX, version = 0;
     std::uint64_t owner = 0;
     bool operator==(const Sound&) const = default;
+    explicit operator bool() const noexcept { return slot != UINT32_MAX; } // False when there is no such file.
 };
 // One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
 struct Voice {

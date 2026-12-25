@@ -28,6 +28,7 @@ Note: The mixing core and its commands are in `engine/sound/core.hpp`.
 - `std::uint32_t slot = UINT32_MAX`
 - `std::uint32_t version = 0`
 - `std::uint64_t owner = 0`
+- `explicit operator bool() const noexcept` — False when there is no such file.
 
 ### `engine::sound::Voice` — One copy that plays. It may end by itself at any time, and then calls with it do nothing and return false.
 - `std::uint32_t slot = UINT32_MAX`
