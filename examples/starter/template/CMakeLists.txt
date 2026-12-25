@@ -39,7 +39,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/raysynapse.json")
     endif()
 endif()
 
-# The graphics card picks what to draw of very detailed static models. The import makes the clusters for it where a
+# The graphics card picks what to draw of very detailed models. The import makes the clusters for it where a
 # model has enough triangles. OFF draws detail levels alone. See docs/virtual-geometry.md in the renderer.
 set(GAME_VIRTUAL_GEOMETRY ON)
 # Models leave the detail of such geometry and of large images in a .pages file beside them, and the game reads what the

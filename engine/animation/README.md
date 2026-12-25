@@ -114,7 +114,7 @@ Wrote out/hero.rig
 
 A file that is not glTF becomes a GLB in memory first, in [convert.mjs](../assets/convert.mjs), so everything below holds for it too. FBX, OBJ and OpenEXR files need the readers in `packages/readers` of a checkout.
 
-`--virtual-characters` adds [simpler versions](../../docs/lod.md#animated-models-on-a-stage) of the triangles and clusters that follow the joints. Both are optional chunks of the scene pack inside the rig, so an older reader still draws the model. It needs version 2 of the format. Without the option the file stays the same to the last byte. A stage uses the versions by itself. Your own loop gets them from `ReadOptions::detail`, with draws, vertices and indices that count from those of the actor. Skin weights are rounded to parts of 2,047.
+The rig also gets [simpler versions](../../docs/lod.md#animated-models-on-a-stage) of the triangles, and clusters that follow the joints for a detailed model. `--no-virtual-geometry` leaves the clusters out. Both are optional chunks of the scene pack inside the rig, so an older reader still draws the model. They need version 2 of the format. A stage uses the versions by itself. Your own loop gets them from `ReadOptions::detail`, with draws, vertices and indices that count from those of the actor. Skin weights are then rounded to parts of 2,047.
 
 From a script, call `importModel(input, output)` and print `report(name, result)`, or `failure(name, error)` after a refusal. The result has `draws`, `clips`, the material names in `materials`, the notes in `dropped`, `leftOut` and `frozen` when the animation could not be used and the model was imported as a still.
 

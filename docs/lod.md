@@ -1,12 +1,12 @@
 # Draw distant meshes with fewer triangles
 
-Near objects keep every triangle and far ones draw a simpler version that looks the same on screen. Static models on a [stage](stage.md) and in a [level](levels.md) do this by themselves. Animated models do it on request. For a renderer of your own, generate the versions once while loading and let each camera pick.
+Near objects keep every triangle and far ones draw a simpler version that looks the same on screen. Models on a [stage](stage.md) and in a [level](levels.md) do this by themselves. For a renderer of your own, generate the versions once while loading and let each camera pick.
 
 ## Use it
 
 ### Models on a stage
 
-There is nothing to turn on. The importer adds up to six simpler versions to a static model, each with at most half the triangles of the one before. The stage draws the simplest one that moves the surface by at most one pixel. Shadows pick their own version, one that moves the shadow by at most one of its texels. Import a model again if an older version of RaySynapse made its file.
+There is nothing to turn on. The importer adds up to six simpler versions to a model, each with at most half the triangles of the one before. The stage draws the simplest one that moves the surface by at most one pixel. Shadows pick their own version, one that moves the shadow by at most one of its texels. Import a model again if an older version of RaySynapse made its file.
 
 ```cpp
 stage.detail(2);    // Allow two pixels. Fewer triangles for a slower device.
@@ -18,13 +18,7 @@ stage.detail(0);    // Always draw every triangle.
 
 ### Animated models on a stage
 
-Import an animated model with `--virtual-characters`. The game's code stays the same.
-
-```sh
-node engine/animation/model.mjs hero.glb out/hero --virtual-characters
-```
-
-The importer bends every joint in a few poses and measures there how far each simpler version strays, so that it still fits when an arm bends. From a script pass `virtualCharacters: true` to `importModel`. The [starter](../examples/starter/README.md) does not pass it for you.
+They have simpler versions too, and there is nothing to turn on. The importer bends every joint in a few poses and measures there how far each version strays, so that it still fits when an arm bends. Where many detailed bodies are in view on Windows, [virtual geometry](virtual-geometry.md#animated-models) draws them and these versions draw their shadows.
 
 ### Your own mesh
 
@@ -123,7 +117,7 @@ A named policy is held by reference and must outlive the call. A temporary is mo
 ## Cost
 
 - **On a stage.** The versions share the model's vertices. Their indices take about as much memory as the model's own. A stage without room for them in `Budget::indexBytes` loads the model without them.
-- **Animated copies.** Every copy has its own indices, so every copy pays for its versions. Only the vertices of the version that is drawn are posed. Import an older file again to get this. The file grows by a fifth to a third, because it also holds pieces for [virtual geometry](virtual-geometry.md#animated-models). The import takes about [two and a half times as long](engineering/virtual-characters.md#the-option-the-reader-and-the-detail-levels).
+- **Animated copies.** Every copy has its own indices, so every copy pays for its versions. Only the vertices of the version that is drawn are posed. Import an older file again to get this. The file of a detailed one grows by a fifth to a third, because it also holds pieces for [virtual geometry](virtual-geometry.md#animated-models), and its import takes about [two and a half times as long](engineering/virtual-characters.md#the-importer-the-reader-and-the-detail-levels).
 - **Memory.** Extra mesh levels cost storage. In exchange distant objects draw less geometry.
 - **Draws.** Every placement adds one draw per level and section toward the 65,536 draw limit.
 - **CPU.** Hidden levels still cost CPU work per frame. Create the chain while loading, not during play.
@@ -132,8 +126,8 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 ## Limits
 
-- **A stage simplifies models from a file.** Animated models without `--virtual-characters`, wireframes, meshes made in code and models changed with `Stage::reshape` draw every triangle. So do bounce light and ray tracing.
-- **Watch your animated models in motion.** Their simpler versions are measured in bent poses, but nobody has reviewed the switch in a player yet. If you see it, lower `stage.detail()` or import without the option.
+- **A stage simplifies models from a file.** Wireframes, meshes made in code and models changed with `Stage::reshape` draw every triangle. So do bounce light and ray tracing.
+- **Watch your animated models in motion.** Their simpler versions are measured in bent poses, but nobody has reviewed the switch in a player yet. If you see it, lower `stage.detail()`.
 - **Faces keep their detail.** Vertices that a shape key moves stay in every version. Where two parts of an animated model meet, both keep their corners.
 - **Meshes under 128 triangles** and blended surfaces have no simpler version from the importer.
 - **The error covers original vertices only.** It does not bound every point inside a face, or changes in normals, UVs and texture detail. Inspect silhouettes and normal maps in motion.
@@ -147,7 +141,7 @@ Triangle counts do not prove a faster frame. Measure your scene on hardware.
 
 ## When it fails
 
-- **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again, an animated one with `--virtual-characters`. A full index budget also leaves the versions out.
+- **`stats().simplified` stays 0 on a stage.** The model has too few triangles, stands too close or came from an older file. Import it again. A full index budget also leaves the versions out.
 - **A distant shape looks wrong on a stage.** Lower `stage.detail()`, for example to 0.5.
 - **All levels draw on top of each other.** The scene stores every level as a draw. Pass `LodPolicy` to every `prepare` and `draw`.
 - **The chain is shorter than you asked.** Level 0 is always your input. If simplification is unsafe, the chain ends early and `chain.stop` gives the reason.

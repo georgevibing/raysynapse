@@ -500,7 +500,7 @@ void Pipeline::prepareGeometry(Packet& packet, const Effects& effects, bool refl
                 why = "Its clusters found no room";
             } else if (choice.mesh != clusters::NONE && clusterStore->data(choice.mesh).body) {
                 if (!wants) {
-                    why = FEW;
+                    why = clusters::Worth::chooses ? FEW : BROWSER;
                 } else if (auto* const body = choice.joints ? packet.body(id) : nullptr) {
                     why = packet.picked.pose(*clusterStore, id, choice, body->joints, body->fresh || packet.view.reset);
                     if (!why && first && clusterStore->data(choice.mesh).away.empty())
@@ -548,8 +548,8 @@ GeometryState Pipeline::virtualGeometry(unsigned target) const {
     out.draws = slot < geometryDraws.size() ? geometryDraws[slot] : 0;
     if (slot < geometryKept.size() && geometryKept[slot].draws)
         out.kept = geometryKept[slot].draws, out.keeps = geometryKept[slot].why;
-    if (!out.draws && out.keeps == FEW) {
-        out.technique = GeometryTechnique::levels, out.reason = FEW;
+    if (!out.draws && (out.keeps == FEW || out.keeps == BROWSER)) {
+        out.technique = GeometryTechnique::levels, out.reason = out.keeps;
         return out;
     }
     const auto& all = geometryCounts(slot);

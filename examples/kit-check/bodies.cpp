@@ -48,6 +48,7 @@ struct Look {
     // the frame so many later.
     bool few = false;
     int after = -1;
+    bool asked = true; // Clusters in a browser too. False is what a game gets there.
 };
 struct Shot {
     std::string name;
@@ -68,6 +69,7 @@ struct Check {
     std::vector<std::vector<glm::mat4>> before; // The matrices of every draw a frame ago, for Trick::late.
     int drawn = 0;
     std::uint64_t usual = 0; // Triangles from which bodies come from clusters.
+    const bool chooses = gpu::clusters::Worth::chooses; // Whether a game gets them without a check.
     static constexpr int FRAMES = 24;
 
     struct Tricks : stage::Policy {
@@ -119,6 +121,7 @@ struct Check {
             add("walk-" + std::to_string(i), {.model = i % 2 ? "star" : "trunk", .distance = 1.2f * std::pow(1.19f, float(i)), .error = 1, .temporal = false, .low = true}, true);
         // The rule that chooses between clusters and simpler versions, and the frames in which it changes its mind.
         add("few", {.error = 1, .moves = true, .few = true}, true);
+        add("default", {.error = 1, .moves = true, .asked = false}, true);
         add("beside", {.second = "stump", .distance = 3, .error = 1, .moves = true, .few = true}, true);
         for (int i = 0; i < 3; ++i) {
             add("begin-" + std::to_string(i), {.error = 1, .moves = true, .few = false, .after = i}, true);
@@ -189,6 +192,7 @@ struct Check {
             begin(shot);
         gpu::clusters::Worth::from = look.few != (drawn + look.after < FRAMES - 1 && look.after >= 0) ? usual : 0;
         gpu::clusters::Worth::hold = 0;
+        gpu::clusters::Worth::chooses = chooses || look.asked;
         if (look.trick == Trick::late)
             remember();
         (void)place->update(look.moves ? 1 / 60.f : 0.f);
@@ -226,7 +230,7 @@ struct Check {
     }
     [[nodiscard]] std::string describe() const {
         std::ostringstream text;
-        text << R"({"shots":[)";
+        text << R"({"browser":)" << (chooses ? "false" : "true") << R"(,"shots":[)";
         for (std::size_t i = 0; i < shots.size(); ++i)
             text << (i ? "," : "") << '"' << shots[i].name << '"';
         text << R"(],"states":{)";
@@ -295,6 +299,7 @@ struct Cost {
     void open(Draws draws, const fs::path& body) {
         static const auto usual = gpu::clusters::Worth::from;
         gpu::clusters::Worth::from = draws == Draws::clusters ? 0 : usual;
+        gpu::clusters::Worth::chooses = true; // The rule is what this measures, in a browser too.
         pipeline = nullptr;
         spawn(body);
         drawn = 0;
@@ -428,13 +433,13 @@ int main(int argc, char** argv) try {
             ways = {{Draws::triangles, "triangles", rigs[0]}, {Draws::levels, "levels", rigs[0]}, {Draws::clusters, "clusters", rigs[0]}, {Draws::rule, "rule", rigs[0]}};
         else
             for (const auto& file : rigs)
-                ways.push_back({Draws::clusters, fs::path(file).stem().string(), file});
+                ways.push_back({Draws::rule, fs::path(file).stem().string(), file});
         if (!some.empty())
             std::erase_if(ways, [&](const Way& way) { return !("," + some + ",").contains("," + way.name + ","); });
         Cost cost(root / "shaders", root / "bodies/plate.pack", world, std::stoi(std::string(args[1])), std::stof(std::string(args[2])));
         costcheck::Busy busy;
         std::cout << std::fixed << std::setprecision(2);
-        for (int half = 0; half < 2; ++half)
+        for (int half = 0; half < 2; ++half, std::ranges::reverse(ways)) // The other way round, so that no way always comes first.
             for (const auto& [draws, name, file] : ways) {
                 cost.open(draws, file);
                 std::vector<double> whole, light, scene, sent;

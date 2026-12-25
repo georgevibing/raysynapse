@@ -65,12 +65,13 @@ async function capture(player, out, rig) {
 }
 
 // What groups of bodies cost, drawn from every triangle, from simpler versions, from clusters and from what the renderer
-// chooses, each twice and in turns.
+// chooses, each twice, the second time in the opposite order. In a browser each group gets a page of its own, because a page
+// has at most 2 GB of main memory.
 // `player` is a program that was built with -DKIT_CHECK_COST=ON, or with --web the folder of a web player. With `world`, a
 // folder of reference/dense-scene.mjs, they stand between still objects from clusters, and each file is a way of its own.
 // `passes` also prints the time of each pass of a browser frame.
 async function cost(player, { web, world, passes, some }, scenes, rigs) {
-  const ways = (world ? rigs.map((rig, file) => [0, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0], [3, 'rule', 0]])
+  const ways = (world ? rigs.map((rig, file) => [3, basename(rig, '.rig'), file]) : [[2, 'triangles', 0], [1, 'levels', 0], [0, 'clusters', 0], [3, 'rule', 0]])
     .filter(([, name]) => !some || some.split(',').includes(name));
   const say = (label) => { // What else runs on the card. This player does not draw yet.
     const seen = spawnSync('nvidia-smi', ['--query-gpu=utilization.gpu,power.draw,clocks.gr,memory.used', '--format=csv,noheader'], { encoding: 'utf8' });
@@ -92,12 +93,12 @@ async function cost(player, { web, world, passes, some }, scenes, rigs) {
   for (const name of parts) copyFileSync(join(world, name), join(player, 'world', name));
   const query = ['cost', ...(files.length ? [`rigs=${files}`] : []), ...(world ? [`world=${parts.map((name) => `world/${name}`)}`] : []), ...(passes ? ['passes'] : [])];
   // At 60 frames a second a fast card has little to do and lowers its clock.
-  await visit(player, query, [1920, 1080], ['--disable-gpu-vsync', '--disable-frame-rate-limit'], async (page) => {
-    for (const [count, distance] of scenes) {
+  for (const [count, distance] of scenes) {
+    await visit(player, query, [1920, 1080], ['--disable-gpu-vsync', '--disable-frame-rate-limit'], async (page) => {
       await page.evaluate(([count, distance]) => window.costGroup(count, distance), [count, distance]);
       await pause(1000);
       say(`${count} at ${distance} m`);
-      for (let half = 0; half < 2; ++half) for (const [draws, name, file] of ways) {
+      for (let half = 0; half < 2; ++half, ways.reverse()) for (const [draws, name, file] of ways) {
         const { all, state } = await page.evaluate(async ([draws, file, early]) => {
           window.costOpen(draws, file);
           const all = [];
@@ -112,8 +113,8 @@ async function cost(player, { web, world, passes, some }, scenes, rigs) {
         console.log(`COST ${count} ${distance} ${name} ${half} ${part(1, .5)} ${part(1, .95)} - - ${part(0, .5)} ${part(0, .95)} | ${state}`);
         for (const pass of new Set(all.flatMap((one) => Object.keys(one[2])))) console.log(`PASS ${count} ${distance} ${name} ${half} ${middle(all.map((one) => one[2][pass] ?? 0), .5).toFixed(3)} ${pass}`);
       }
-    }
-  });
+    });
+  }
 }
 
 const read = (dir, name) => PNG.sync.read(readFileSync(join(dir, `${name}.png`)));
@@ -126,7 +127,7 @@ export function beside(dir, file, names) {
 }
 
 export function check(dir) {
-  const { states } = JSON.parse(readFileSync(join(dir, 'bodies.json'), 'utf8')), images = new Map(), failures = [], unmet = [];
+  const { states, browser } = JSON.parse(readFileSync(join(dir, 'bodies.json'), 'utf8')), images = new Map(), failures = [], unmet = [];
   if (!states.rest) throw Error(`${dir} shows another model, from --rig. It has no limits. Look at it with --beside`);
   const image = (name) => images.get(name) ?? images.set(name, read(dir, name)).get(name);
   const pixels = (a, b) => {
@@ -155,7 +156,7 @@ export function check(dir) {
     return { share: (100 * over) / (wide * high), most };
   };
   const line = ({ share, most }) => `${share.toFixed(2)}% up to ${most.toFixed(1)}`;
-  const simpler = new Set(['few', 'begin-0', 'end-0', 'end-1', 'end-2']); // The frame before the first clusters gives them the last pose.
+  const simpler = new Set(['few', ...(browser ? ['default'] : []), 'begin-0', 'end-0', 'end-1', 'end-2']); // The frame before the first clusters gives them the last pose.
   const whole = (name) => {
     const { technique, reason, draws, kept, keeps, missing, full } = states[name];
     if (simpler.has(name)) {

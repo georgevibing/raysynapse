@@ -3,8 +3,8 @@
 // viewer. See engine/animation/model.mjs. This file adds the game's own rules.
 //   node import.mjs model.glb model.pack [--project folder]    or .gltf .vrm .fbx .obj .stl .ply .usdz .usd
 //   node import.mjs --level levels/yard.glb yard.level     a level, see engine/animation/level.mjs
-// Detailed static models get the clusters of docs/virtual-geometry.md. --virtual-geometry makes them for every
-// static model and --no-virtual-geometry for none. --stream leaves their detail in a .pages file beside them.
+// Detailed models get the clusters of docs/virtual-geometry.md. --virtual-geometry makes them for every
+// model and --no-virtual-geometry for none. --stream leaves their detail in a .pages file beside them.
 // With --project the game's game.json decides whether this model is the player and which
 // clips its actions need. A missing clip stops the import.
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';

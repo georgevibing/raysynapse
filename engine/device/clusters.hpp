@@ -704,10 +704,14 @@ class Worth {
   public:
     // Triangles that the detail levels of the bodies in view have, and the frames with less than seven tenths of that
     // until clusters end. Only a check sets other numbers.
+    // In a browser clusters gain less, and near `from` they were slower. Until that is settled bodies keep their detail
+    // levels there, and only a check sets `chooses`.
 #ifdef __EMSCRIPTEN__
     static inline std::uint64_t from = 1'200'000;
+    static inline bool chooses = false;
 #else
     static inline std::uint64_t from = 450'000;
+    static inline bool chooses = true;
 #endif
     static inline unsigned hold = 60;
     // The last frame of the view handed over the matrices of its bodies. The first one with clusters needs them for the
@@ -716,7 +720,9 @@ class Worth {
     // Once a frame. `must` is true where clusters draw anyway, and for a body that streams. Its pieces come when a view
     // asks for them, so a later change would show coarse ones first.
     [[nodiscard]] bool wants(bool must, std::uint64_t triangles, bool cut) {
-        if (must || triangles >= (on ? from / 10 * 7 : from)) {
+        if (!chooses) {
+            on = false;
+        } else if (must || triangles >= (on ? from / 10 * 7 : from)) {
             on = true;
             left = hold;
         } else if (cut || !left) {

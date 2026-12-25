@@ -38,7 +38,7 @@ Pieces share `q.virtualGeometry`. Images share what `Budget::textureBytes` of th
 
 ### Animated models
 
-There is nothing to turn on here either. A [stage](stage.md) draws its copies from pieces that bend with the joints wherever that is faster. That is a view in which a still model comes from pieces too, or one with 450,000 triangles of animated models or more, 1,200,000 in a browser. Both numbers were measured on one graphics card. Below them, and in shadows, the [simpler versions](lod.md#animated-models-on-a-stage) of the file draw. You cannot see the change.
+There is nothing to turn on here either. On Windows a [stage](stage.md) draws its copies from pieces that bend with the joints where that is usually faster: in a view with a still model from pieces, or with 450,000 triangles of animated models. That number was measured on one graphics card. Elsewhere, in shadows and in a browser the file's [simpler versions](lod.md#animated-models-on-a-stage) draw.
 
 Without a stage, also set `style.joints` to the matrices that posed the draw's own triangles, and keep them until the frame is drawn.
 
@@ -80,7 +80,7 @@ The starter writes `technique` and `reason` to its [state](agents.md) as `render
 
 - **Time.** The cost follows the picture and hardly the model. A town of 1.6 billion triangles takes 1.4 to 1.9 ms on an RTX 4090 at 1920 × 1080. Detail levels take 1.9 to 3.8, even with [hidden objects](culling.md) skipped. [All times](engineering/dense-scenes.md#where-we-stand). An open field with little to skip takes 0.5 to 1 ms longer than with detail levels in a browser. Turn it off for such a game.
 - **Graphics memory.** It follows the scene, and a game without such models pays nothing. A million triangles take about 27 MB. The lists take about 25 MB in a small scene and up to 232 MB in a forest.
-- **Animated models.** 96 bytes a joint in each frame, and [a larger file](lod.md#cost). Their pieces take memory while simpler versions draw, too. Shadows need only the vertices of the version that they draw.
+- **Animated models.** 96 bytes a joint in each frame, and [a larger file](lod.md#cost). Pieces take memory while simpler versions draw, too. Each copy of 210,000 triangles keeps about 48 MB in main memory, much for a phone.
 - **Streaming.** A pack shrinks to about a twentieth, and its detail lies beside it. A new view starts coarse and is sharp within half a second from a fast disk. Pieces and images each move at most 8 MB a frame, so no frame waits. Compressed images take twice their size on the disk, so that a desktop reads its own format.
 - **Files.** The file of a model with pieces grows by about 85%, and its import takes about twice as long. The shaders add 10 KB to a compressed browser download.
 - **Start.** A scene that has such models when the pipeline starts takes up to half a second longer in a browser. One that loads the first later does not wait. Detail levels draw until the browser is ready.

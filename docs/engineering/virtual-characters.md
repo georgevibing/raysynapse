@@ -4,7 +4,7 @@
 
 [Virtual geometry](../virtual-geometry.md) draws static models and plants from small clusters. Bodies that follow joints began without them. This page says how other renderers solve that, what we should build, in which order, and what "done" means. A limit here never moves to fit a result.
 
-**State.** Three of eight stages are done, and it is on by default. The importer gives every skinned model simpler versions and clusters that keep their joints. On Direct3D 12 and in the browser the renderer draws a body from clusters [where that is faster](#clusters-or-simpler-versions), and from the [simpler versions](../lod.md#animated-models-on-a-stage) elsewhere. Shadows always come from the simpler versions. Hidden bodies, shadows from clusters and the scene beside Unreal are still to come. Lines in our code are those of `ea0f3220`.
+**State.** Three of eight stages are done. The importer gives every skinned model simpler versions and clusters that keep their joints. On Direct3D 12 the renderer draws a body from clusters [where that is usually faster](#clusters-or-simpler-versions), and from the [simpler versions](../lod.md#animated-models-on-a-stage) elsewhere. In the browser clusters work too, but bodies do not use them by default yet: [three rows were slower](#the-rule-against-the-simpler-versions). Shadows always come from the simpler versions. Hidden bodies, shadows from clusters and the scene beside Unreal are still to come. Lines in our code are those of `ea0f3220`.
 
 **The short answer**
 
@@ -406,9 +406,49 @@ The lashes of the driver are 14,280 opaque triangles. Only her hair is cut out b
 
 **The limit is missed and stays missed.** Without antialiasing 0.20% of the blocks differ and with the simpler versions 0.14%. A slack of 0.05 was allowed. Single pixels of a lash differ by up to 111 of 255 there. With antialiasing at most 3 pixels in a frame differ by more than 24. Two readers of the crops at one and three times the size, both of them programs, found nothing that a player would see. **A person should watch that turn once.** It was not drawn in the browser.
 
+### The first times
+
+Before posing changed and before the renderer chose. RTX 4090, 1920 × 1080, whole frame on the graphics card, median in ms. Every row was measured twice in turns.
+
+**The driver alone**, 210,000 triangles, 1 at 2 m or 12 and 24 at 3 m, and all at 20 m.
+
+| Bodies | Direct3D 12, every triangle | Simpler versions | Clusters | Browser, every triangle | Simpler versions | Clusters |
+|---|---|---|---|---|---|---|
+| 1 near | 0.53 | 0.53 | 0.65 | 0.75 | 0.80 | 1.06 |
+| 12 near | 1.73 | 1.58 | 1.60 | 2.13 | 2.01 | 2.27 |
+| 24 near | 2.96 | 2.65 | 2.57 | 5.5 | 3.1 | 3.2 |
+| 1 far | 0.40 | 0.39 | 0.51 | 0.61 | 0.60 | 0.93 |
+| 12 far | 1.49 | 1.29 | 1.36 | 1.99 | 1.79 | 2.02 |
+| 24 far | 2.63 | 2.23 | 2.28 | 4.4 | 2.8 | 3.0 |
+
+**Clusters were no faster than simpler versions.** They won one row of twelve, by 3%, and lost up to 0.33 ms with one body.
+
+**Where it went.** The passes that find, sort and write clusters take 0.07 ms on Direct3D 12 and 0.12 ms in the browser for one body, and the first depth with its pyramid 0.05 and 0.04 ms. The browser loses another 0.15 to 0.2 ms between its passes. **That part is unexplained.** With 24 bodies near the camera posing took 1.41 of 2.98 ms on Direct3D 12 and about 0.9 ms in the browser, the same for all three ways.
+
+**In a town** of still models from clusters most of those passes run anyway.
+
+| Drivers in the town | Direct3D 12, every triangle | Simpler versions | Clusters | Browser, every triangle | Simpler versions | Clusters |
+|---|---|---|---|---|---|---|
+| None | 0.89 | 0.89 | 0.89 | 1.70 | 1.72 | 1.74 |
+| 1 near | 1.08 | 1.07 | 1.09 | 1.93 | 1.84 | 1.89 |
+| 12 near | 2.27 | 2.10 | 2.03 | 3.23 | 3.06 | 3.14 |
+| 24 near | 3.61 | 3.21 | 2.98 | 4.48 | 4.07 | 3.88 |
+| 24 far | 3.67 | 3.10 | 2.97 | 5.12, 4.88 | 4.68, 4.09 | 4.58, 3.81 |
+
+The halves of 12 near, 24 near and 24 far in the browser, and of 24 near and 24 far on Direct3D 12, were more than 5% apart. [The later table](#clusters-or-simpler-versions) repeats them.
+
+**With finer bodies** clusters gain. The star of `kit-check-bodies` without a world:
+
+| Triangles of one body | Direct3D 12, 12 near: every triangle | Simpler versions | Clusters | Browser, 12 near: every triangle | Simpler versions | Clusters |
+|---|---|---|---|---|---|---|
+| 20,000 | 0.57 | 0.56 | 0.65 | 0.75 | 0.75 | 1.03 |
+| 82,000 | 0.87 | 0.78 | 0.85 | 1.34 | 1.24 | 1.62 |
+| 328,000 | 2.10 | 1.60 | 1.52 | 2.84 | 2.27 | 2.56 |
+| 1,311,000 | 6.98 | 4.28 | 4.19 | The page ran out of memory | | |
+
 ### Only the vertices that a frame reads
 
-The passes below showed that posing was the largest part of a frame with many bodies: every vertex, even when the picture came from clusters and the shadow from a version with a tenth of them. `Pipeline::preparePose` in [transport.cpp](../../engine/device/transport.cpp) now lists what a frame reads, and the kernel poses that.
+The passes above showed that posing was the largest part of a frame with many bodies: every vertex, even when the picture came from clusters and the shadow from a version with a tenth of them. `Pipeline::preparePose` in [transport.cpp](../../engine/device/transport.cpp) now lists what a frame reads, and the kernel poses that.
 
 | Reader | What it asks for |
 |---|---|
@@ -431,13 +471,30 @@ In a check of static models the shot `disk` once ended with four pieces still on
 - The check took its picture after a fixed 120 frames, however slow the disk was. It now waits until nothing is missing. With reads slowed by 4 ms it passes.
 - `virtualGeometry().waiting` said 0 too early in three cases: before the first answer of a view, in a browser frame without an answer, and when a second view had all it needed.
 
+### Contact shadows on a body from clusters
+
+[Contact shadows](../contact-shadows.md) march over the depth of the picture, and that depth comes from the clusters while the shadow maps come from the simpler versions. So a thin gap between the two could turn into a false shadow. The driver was drawn with contact shadows in a low sun and beside a lamp, whole from 2.4 m and the face from 0.8 m. The table counts the pixels that contact shadows darken.
+
+| | Direct3D 12: clusters | Simpler versions | Every triangle | Browser: clusters | Simpler versions | Every triangle |
+|---|---|---|---|---|---|---|
+| Sun | 885 | 885 | 872 | 893 | 888 | 878 |
+| Sun, close | 3362 | 3362 | 3336 | 3424 | 3423 | 3398 |
+| Lamp | 87 | 86 | 90 | 87 | 86 | 90 |
+| Lamp, close | 905 | 904 | 905 | 906 | 904 | 906 |
+
+No false shadow appeared. The largest difference of a block of 8 × 8 pixels to every triangle is 6.1 of 255, as with the simpler versions.
+
+### The frames in which a body changes its path
+
+`begin-0` to `begin-2` of [bodies.mjs](../../examples/kit-check/bodies.mjs) are the three frames after the rule changes to clusters. They are compared with the same frames of a body that stays with the simpler versions, on Direct3D 12 at 960 × 540. In the first the picture is the same byte for byte, because the simpler versions draw once more. In the next two 20 and 33 of 1.5 million values differ by more than 3 of 255, by up to 15. Without that one frame it would be 20, 32 and 60, because the first clusters would not know how the body moved. After the change back it is 22, by up to 14.
+
 ### A hang while timing
 
 The first browser run with 24 bodies near the camera hung once and the page lost its device. Three repeats and every later run went through. Another program on the card was stopped by force at about that time, twice, which is the **likely** cause. It is not proven. A joint count that the shader reads from memory now has an upper limit, so a wrong word there cannot make an endless loop.
 
 ### Clusters or simpler versions
 
-The owner decided on 25 December 2026 that animated models get clusters by default, like static ones. The first times below show that they do not pay for a few bodies. So the renderer chooses, once a frame for each view, and there is no setting.
+The owner decided on 25 December 2026 that animated models get clusters by default, like static ones. [The first times](#the-first-times) show that they do not pay for a few bodies. So the renderer chooses, once a frame for each view, and there is no setting.
 
 **The rule.** Bodies come from clusters
 
@@ -482,8 +539,56 @@ Else the simpler versions draw, and `keeps` says so. Clusters end after 60 frame
 
 | Limit | |
 |---|---|
-| No row of the driver alone or of the town is more than 3% slower with the rule than with simpler versions | |
-| 24 drivers near the camera in the town are at least 25% faster than with every triangle, on both backends | |
+| No row of the driver alone or of the town is more than 3% slower with the rule than with simpler versions | Direct3D 12: met. No row is slower. Browser: **missed** in three of eleven rows, by up to 4.9% |
+| 24 drivers near the camera in the town are at least 25% faster than with every triangle, on both backends | Direct3D 12: met, 41%. Browser: **missed**, 17% |
+
+### The rule against the simpler versions
+
+RTX 4090, 1920 × 1080, whole frame on the graphics card, median in ms of both halves. "Rule" is what the renderer chooses with N as above. The last column says what it chose and how the mean differs from the simpler versions.
+
+| Direct3D 12 | Every triangle | Simpler versions | Clusters | Rule | |
+|---|---|---|---|---|---|
+| 1 near | .54 / .54 | .53 / .53 | .61 / .61 | .53 / .53 | Simpler, 0% |
+| 12 near | 1.84 / 1.84 | 1.50 / 1.50 | 1.15 / 1.15 | 1.15 / 1.15 | Clusters, −23% |
+| 24 near | 3.13 / 3.14 | 2.41 / 2.41 | 1.71 / 1.70 | 1.71 / 1.71 | Clusters, −29% |
+| 1 far | .41 / .41 | .37 / .37 | .47 / .47 | .37 / .37 | Simpler, 0% |
+| 12 far | 1.59 / 1.58 | 1.08 / 1.08 | .89 / .89 | .89 / .90 | Clusters, −17% |
+| 24 far | 2.78 / 2.78 | 1.78 / 1.79 | 1.38 / 1.38 | 1.38 / 1.38 | Clusters, −23% |
+| Town, none | .89 / .89 | .89 / .89 | | .89 / .89 | 0% |
+| Town, 1 near | 1.08 / 1.08 | 1.08 / 1.08 | | 1.05 / 1.06 | Clusters, −2% |
+| Town, 12 near | 2.27 / 2.27 | 2.00 / 2.00 | | 1.59 / 1.59 | Clusters, −21% |
+| Town, 24 near | 3.60 / 3.61 | 2.95 / 3.30 | | 2.11 / 2.15 | Clusters, −32%, not firm |
+| Town, 24 far | 3.65 / 3.65 | 2.68 / 2.68 | | 2.07 / 2.07 | Clusters, −23% |
+
+| Browser | Every triangle | Simpler versions | Clusters | Rule | |
+|---|---|---|---|---|---|
+| 1 near | .80 / .82 | .80 / .82 | 1.17 / 1.18 | .84 / .84 | Simpler, **+3.7%** |
+| 12 near | 2.38 / 2.32 | 2.31 / 2.16 | 2.34 / 2.20 | 2.21 / 2.21 | Clusters, −1%, not firm |
+| 24 near | 5.56 / 5.66 | 3.40 / 3.47 | 3.07 / 3.07 | 3.06 / 3.06 | Clusters, −11% |
+| 1 far | .60 / .61 | .59 / .58 | .89 / .93 | .60 / .60 | Simpler, +2.6% |
+| 12 far | 2.12 / 2.19 | 1.88 / 1.86 | 1.95 / 1.97 | 1.93 / 1.97 | Clusters, **+4.3%** |
+| 24 far | 4.46 / 4.49 | 2.99 / 3.01 | 2.88 / 2.86 | 2.88 / 2.84 | Clusters, −5% |
+| Town, none | 1.69 / 1.66 | 1.69 / 1.68 | | 1.69 / 1.64 | −1% |
+| Town, 1 near | 1.96 / 1.93 | 1.95 / 1.95 | | 2.01 / 2.08 | Clusters, **+4.9%** |
+| Town, 12 near | 3.55 / 3.47 | 3.20 / 3.10 | | 3.32 / 2.86 | Clusters, −2%, not firm |
+| Town, 24 near | 4.67 / 4.61 | 4.42 / 5.00 | | 3.85 / 3.83 | Clusters, −18%, not firm |
+| Town, 24 far | 4.62 / 4.61 | 4.33 | | 3.95 | Clusters, one half only |
+
+- "Not firm" stands where two halves are more than 5% apart.
+- **In the browser rows 9 to 20 GB of the card were in use**, and 1.6 GB before them. That was the page itself, see [below](#a-page-that-kept-its-memory). So the browser rows are not beyond doubt.
+- In the last browser row the page ran out of main memory (`std::bad_alloc`) after one half.
+- A wallpaper that moves ran on the card all the time, at 3 to 4% before most runs and 20% before the browser town. There were no driver errors.
+
+**What follows.** Bodies come from clusters by default on Direct3D 12 and not in the browser. There they wait for the cause of that crash, and for a repeat without a row more than 3% slower. Neither N nor a limit moves for it. This was settled within the work on 25 December 2026. The owner has not confirmed the limits or a split between the backends.
+
+### A page that kept its memory
+
+The browser rows above ran while the page held far more memory than it used. This has nothing to do with animated models. It showed here because each way to draw opens a new pipeline.
+
+- **On the graphics card.** Every scene of 24 drivers left about 1.39 GB behind when it closed, in 35 buffers and some images. The browser collected them only at about the ninth, at 11 GB. A player from before this work does the same, with 70 MB for each of its smaller shots. The pipeline let go of its buffers and images and did not destroy them. A browser counts its own small objects and not the memory behind them, so it waits. Now a pipeline [destroys what it made](how-it-works.md#the-list-of-what-fills-the-memory) when it closes and what it replaces while it lives. Ten turns of opening and closing the page for static virtual geometry leave 99 MB instead of 2184.
+- **In main memory** nothing is left behind. After each close the program's heap is empty again. But one scene of 24 drivers holds 1152 MB of it, about **48 MB for each body of 210,000 triangles**, the same with every triangle, with simpler versions and with clusters. In the town it is 1174 to 1251 MB, and the heap has grown to 1874 of the 2048 MB that a page gets. A phone or a small laptop feels that. It is not part of this step.
+
+**The crash is open.** The page ended once with `std::bad_alloc`, in the second half of the last group in the town, with 1.6 to 2 GB of main memory free on the computer. The same order went through when it was played again, once with a forced collection after each scene and once as it was, with 13.8 GB free. The page was 174 MB from its limit, so a full page is a guess and not a finding. The timing now gives every group a page of its own.
 
 ## Changes that wait
 

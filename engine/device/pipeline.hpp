@@ -237,8 +237,9 @@ struct Quality {
     // The most megabytes of clusters on the graphics card, for draws with DrawStyle::clusters. It then picks
     // the detail of each piece of a model by itself, for the camera and every shadow page, and skips the
     // pieces that something else hides. Zero is off. It takes memory as models with clusters arrive, and
-    // none without them. Needs photometric raster and shadow pages. Where it cannot run the ordinary
-    // triangles draw, and Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
+    // none without them. Bodies that follow joints use it where that is usually faster than their simpler versions,
+    // and not yet in a browser. Needs photometric raster and shadow pages. Where it cannot run the ordinary triangles draw, and
+    // Pipeline::virtualGeometry() says why. See docs/virtual-geometry.md.
     unsigned virtualGeometry = 256;
     // Skip objects that something else hides. The graphics card tests the box of each one against the depth
     // of the picture. The picture stays the same and a game does nothing for it. Needs photometric raster and
@@ -1234,6 +1235,7 @@ class Pipeline final {
     std::string geometryReason;              // Why it does not draw.
     static constexpr const char* UNDRAWN = "No frame has drawn the models with clusters yet";
     static constexpr const char* FEW = "So few triangles of animated models draw faster from simpler versions";
+    static constexpr const char* BROWSER = "In a browser animated models draw from simpler versions";
     const char* geometryWait = UNDRAWN;      // Why it did not draw the last frame.
     unsigned geometryAbsent = 0;             // Meshes with clusters that detail levels drew in the last frame.
     bool geometryStale = false;              // Fewer than before, so shadow pages still hold levels of some.
