@@ -2,6 +2,34 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Compare the scan with every triangle
+
+25 December 2026 · [Virtual geometry](virtual-geometry.md) beside Unreal Engine 5.9 · 1920 × 1080 · RTX 4090
+
+**Outcome.** The dense scan meets its picture limit. Virtual geometry changes less of the picture than Nanite on all three paths. An earlier entry said that it misses this limit. That comparison was wrong.
+
+**What was wrong.** Nanite was compared with its own finest setting, `r.Nanite.MaxPixelsPerEdge=0.05`, as if that drew every triangle. On the scan it does not. The two pictures showed how far two settings of Nanite are apart, and ours how far we are from the whole model.
+
+**Now.** Unreal builds the ordinary mesh of each file with all its triangles and draws it with `r.Nanite 0` and the same virtual shadow maps. That is 1.6 billion triangles in the scene. Both engines give linear light after their temporal pass. Unreal's is scaled once for all pictures to the brightness of ours. Changed blocks at three places of each path, in percent:
+
+| Scan | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Virtual geometry against every triangle | 0.27, 0.28, 0.19 | 0.63, 0.86, 0.76 | 0.16, 0.02, 0.09 |
+| Detail levels against every triangle | 0.45, 0.69, 0.38 | 0.40, 0.63, 0.71 | 0.47, 0.09, 0.38 |
+| Nanite against every triangle | 0.52, 0.60, 0.55 | 2.62, 2.87, 2.97 | 0.40, 0.03, 0.07 |
+| Nanite against its finest setting | 0.54, 0.69, 0.62 | 2.43, 2.60, 2.69 | 0.30, 0.03, 0.06 |
+| Its finest setting against every triangle | 0.46, 0.49, 0.45 | 0.34, 0.35, 0.39 | 0.18, 0.01, 0.04 |
+
+| Town | Street | Roofs | Close |
+|---|---:|---:|---:|
+| Virtual geometry against every triangle | 0.02, 0.01, 0.01 | 0.07, 0.05, 0.08 | 0.06, 0.00, 0.00 |
+| Nanite against every triangle | 0.40, 0.46, 0.26 | 0.97, 0.86, 0.84 | 0.14, 0.04, 0.13 |
+| Nanite against its finest setting | 0.13, 0.15, 0.11 | 0.72, 0.65, 0.62 | 0.01, 0.00, 0.00 |
+
+**Checks.** A second Nanite run of the scan gave the same pictures, so none of this is noise. Normals of higher precision in Unreal's meshes changed no block of the town. A map of the changed blocks shows the same thing in both engines, the relief of distant walls, and not the edges of shadows.
+
+**Limits.** The sky behind Unreal's roofs is black and ours is not, which makes a changed outline count more there. The scripts are in [reference](../examples/kit-check/reference/README.md#dense-scenes).
+
 ## Game cameras in the TypeScript package
 
 25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
@@ -447,7 +475,7 @@ Median of the path (95th percentile), whole frame on the graphics card, ms:
 | D3D12 time no more than Nanite, six paths | Met on all six, by 7% over the scan's roofs and by 19 to 47% elsewhere |
 | Browser time less than detail levels, six paths | Met on all six |
 | Browser picture within 3 of 255 of D3D12 | Met. No block of the town, the scan or the grove is further apart |
-| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs |
+| Changed blocks no more than Nanite | Met on the street of the town and close to the scan's wall. Missed elsewhere, by up to 0.8% of the picture over the scan's roofs. [Corrected on 25 December](#compare-the-scan-with-every-triangle): Nanite was not compared with every triangle. With that it is met on all six paths |
 | Processor time under 2.7 ms | Missed. A frame takes 3.1 to 3.9 ms with either technique |
 | Largest jump between two frames no more than Nanite | Open. Unreal has not been filmed |
 | Memory while travelling | Open. Pieces do not stream yet |

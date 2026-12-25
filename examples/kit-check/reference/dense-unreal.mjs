@@ -1,17 +1,18 @@
 // Draw and time the dense comparison with an installed Unreal Engine 5.9:
-//   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-lods | unreal-full | unreal-lods-full]
+//   node dense-unreal.mjs <Unreal folder> <folder of dense-scene.mjs> [unreal | unreal-lods | unreal-full | unreal-lods-full | unreal-every]
 // `unreal` has the settings of a new project: Nanite and virtual shadow maps. `unreal-lods` has neither, and
 // switches detail levels that Unreal makes, with sun cascades. Both leave out what ours leaves out: bounce
-// light, reflections and ambient occlusion. The -full runs keep every triangle, to show what the levels change.
-// Writes <name>-<shot>-<frame>.png and the profile into <name>.log.
+// light, reflections and ambient occlusion. `unreal-full` asks Nanite for the finest detail it gives, which is not every
+// triangle of `scan`. `unreal-every` draws all of them without Nanite, with the same shadows.
+// Writes <name>-<shot>-<frame>.png, the same as linear light in .f32 for dense-compare.mjs, and the profile into <name>.log.
 // A folder that holds <name>-done.f32 already is only read again.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { draw } from './unreal.mjs';
 
-const [, , engine, folder, name = 'unreal'] = process.argv, nanite = !name.includes('lods'), full = name.endsWith('full');
+const [, , engine, folder, name = 'unreal'] = process.argv, nanite = !name.includes('lods'), full = name.endsWith('full'), every = name.endsWith('every');
 if (!existsSync(join(resolve(folder), `${name}-done.f32`))) draw(engine, folder, {
-  script: 'dense-unreal.py', name, shots: ['done'], options: { nanite, full }, frames: 60,
+  script: 'dense-unreal.py', name, shots: ['done'], options: { nanite, full, every }, frames: 60,
   settings: ['r.AntiAliasingMethod=4', `r.Nanite.ProjectEnabled=${nanite}`, ...(full ? ['r.Nanite.MaxPixelsPerEdge=0.05'] : []), `r.Shadow.Virtual.Enable=${nanite ? 1 : 0}`, 'r.Substrate=True'],
 });
 

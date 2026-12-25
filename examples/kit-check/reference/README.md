@@ -97,8 +97,11 @@ kit-check out/town --dense-cost                                          # times
 node dense-web.mjs out/web/player out/town out/town-web                  # the same pictures in a browser, or --time
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town      # Nanite, unreal-*.png and its times
 node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-lods
+node dense-unreal.mjs "C:/Program Files/Epic Games/UE_5.9" out/town unreal-every
+node dense-compare.mjs out/town clusters full                            # how much each changes the picture
+node dense-compare.mjs out/town unreal unreal-every
 ```
 
 `ours-*.png` come from detail levels, `clusters-*.png` from [virtual geometry](../../../docs/virtual-geometry.md) and `full-*.png` from every triangle. The browser needs a player built with Emscripten and `PLAYWRIGHT_PATH`.
 
-`unreal` has the settings of a new project, with Nanite and virtual shadow maps. `unreal-lods` has neither and uses detail levels that Unreal makes, with sun cascades. Add `-full` to either name for the same pictures with every triangle. Nothing else may use the graphics card while times are taken. Unreal's importer needs more than twelve minutes for one mesh of the scan without Nanite, so that pair is not part of the results. Nothing of Unreal is stored here.
+`unreal` has the settings of a new project, with Nanite and virtual shadow maps. `unreal-lods` has neither and uses detail levels that Unreal makes, with sun cascades. Its importer needs more than twelve minutes to make them for one mesh of the scan, so that pair is not part of the results. `unreal-every` draws every triangle without Nanite and is what the pictures are compared with. `unreal-full` is Nanite at its finest, which is not every triangle of the scan. A run takes four to six minutes. Nothing else may use the graphics card while times are taken. Nothing of Unreal is stored here.
