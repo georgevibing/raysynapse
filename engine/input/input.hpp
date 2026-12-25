@@ -4,7 +4,7 @@
 //
 //     enum class Do { move, look, jump, pause };
 //
-//     engine::input::Devices devices;
+//     engine::input::Devices devices({.window = handle});
 //     engine::input::Actions input(devices, {
 //         {Do::move, "move", Type::stick, {wasd, Pad::leftStick, Touch::stick}},
 //         {Do::look, "look", Type::look, {Mouse::move, Pad::rightStick, Touch::look}},
@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace engine::input {
@@ -70,11 +71,36 @@ struct Event {
     glm::vec2 value{0}; // Buttons, triggers and axes use x. Up and right are positive.
 };
 
+// The window of the game. Fill in the one of your platform.
+struct Window {
+    void* window = nullptr;        // Windows: the HWND.
+    std::string canvas = "#view";  // Browser: a CSS selector.
+};
+// A finger or a pen on the picture.
+struct Contact {
+    std::uint32_t id = 0;
+    glm::vec2 at{0};    // Pixels from the left and the top of the picture.
+    float pressure = 0; // From 0 to 1, or 0 where the screen cannot tell.
+    bool pen = false;
+};
+struct Rumble {
+    float low = 0, high = 0;                 // The heavy and the light motor, from 0 to 1.
+    float leftTrigger = 0, rightTrigger = 0; // Where DeviceInfo::triggerRumble says that there are motors.
+    float seconds = .1f;
+    bool operator==(const Rumble&) const = default;
+};
+
+namespace detail {
+struct Backend;
+}
+
 // What is plugged in, and what happened since the last frame. A game with its own window code, a test or a
 // replay adds devices and events itself.
 class Devices {
   public:
-    Devices();
+    Devices(); // Without any. Add your own with connect and post.
+    explicit Devices(const Window& window);
+    ~Devices();
     Devices(const Devices&) = delete;
     Devices& operator=(const Devices&) = delete;
 
@@ -96,15 +122,45 @@ class Devices {
     void post(Device device, Control control, float value, std::optional<double> at = {}) { post(device, control, glm::vec2(value, 0), at); }
     void focusLost();
 
+    // Hold the mouse for a camera that turns with it: the pointer hides and never reaches the edge of the screen.
+    // A browser does so at the next click. Escape or another window ends it at any time, so show your menu when
+    // captured() turns false.
+    void capture(bool on);
+    [[nodiscard]] bool captured() const { return holding; }
+    // Where the pointer is, in pixels from the left and the top. Nothing while it is held or elsewhere.
+    [[nodiscard]] std::optional<glm::vec2> pointer() const { return holding ? std::nullopt : pointerAt; }
+    [[nodiscard]] std::span<const Contact> contacts() const { return contactList; }
+
+    // Effects add up to the strongest. They stop by themselves, and when the player looks at another window.
+    void rumble(Device device, Rumble effect);
+    void stopRumble();
+
+    // What the player's own keyboard shows on this key, as far as the system tells. "W" is "Z" in France.
+    [[nodiscard]] std::string label(Key key) const;
+
   private:
+    struct Motor {
+        Device device;
+        std::vector<std::pair<Rumble, double>> effects; // Each until a time.
+        Rumble sent{.seconds = 0};
+        double at = 0;
+    };
     std::vector<DeviceInfo> infos;
     std::vector<Event> incoming, current;
-    double time = 0, begin = 0;
+    std::vector<Contact> contactList;
+    std::vector<Motor> motors;
+    std::vector<std::pair<Key, std::string>> labels;
+    std::optional<glm::vec2> pointerAt;
+    double time = 0, zero = 0;
     std::uint32_t slots = 0;
-    bool virtualTime = false;
+    bool virtualTime = false, wanted = false, holding = false;
+    std::unique_ptr<detail::Backend> backend; // Goes first.
 
     [[nodiscard]] double clock() const;
     void move();
+    void use(Control control); // An action needs it, so the page must not scroll or search with it.
+    friend struct detail::Backend;
+    friend class Actions;
 };
 
 // ---- Actions ----
@@ -139,13 +195,14 @@ struct Settings {
     bool swapSticks = false;
     PressPoints triggers;        // Triggers, and sticks used as buttons.
     float mouseTurn = .001f;     // Radians for each count of the mouse. A full turn is 20 cm at 800 dpi.
-    float touchTurn = .004f;     // Radians for each pixel of a finger.
+    float touchTurn = .004f;     // Radians for each pixel of a finger, or of a mouse that drags.
     glm::vec2 stickTurn{3, 2};   // Radians a second at the edge of the stick, sideways and up.
     float lookCurve = 1.5f;      // For sticks that turn the camera. 1 is even.
     bool invertLookX = false, invertLookY = false;
     float hold = .4f, tap = .2f; // Seconds. A press is a tap up to `tap` and a long press from `hold`.
     float doubleTap = .3f;       // Longest pause between two taps.
     float repeatDelay = .5f, repeatEvery = .1f; // For menus.
+    float rumble = 1;            // 0 turns it off. Offer this.
     bool operator==(const Settings&) const = default;
 };
 
@@ -237,6 +294,7 @@ class State {
 enum class Source : std::uint8_t { keyboard, pad, touch, joystick };
 struct Prompt {
     Binding binding;     // Empty when the action has none for this source.
+    Source source = Source::keyboard;
     Family family = Family::generic;
     std::string text;    // "Space", "A" or "Cross". Draw your own picture for it where you have one.
 };
@@ -266,8 +324,11 @@ class Actions : public State {
     [[nodiscard]] std::vector<std::string> problems() const; // Questions about actions that are not there or of another type.
 
     [[nodiscard]] Source source() const { return used; }
-    [[nodiscard]] Prompt prompt(Id action) const { return prompt(action, used); }
+    // For the device in use, or for another one where this action has nothing on it.
+    [[nodiscard]] Prompt prompt(Id action) const;
     [[nodiscard]] Prompt prompt(Id action, Source source) const;
+
+    void rumble(Rumble effect); // On the pad that the player uses, as strong as the settings allow.
 
     // For several players. The first call limits this one to the devices that it owns.
     void own(Device device);

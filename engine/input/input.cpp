@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include "backend.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -10,27 +11,36 @@
 namespace engine::input {
 // ---- Devices ----
 
-Devices::Devices() {
-    begin = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+namespace {
+double seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
+
+Devices::Devices() : zero(seconds()) {
     connect({.kind = DeviceKind::keyboard, .name = "Keyboard"});
     connect({.kind = DeviceKind::mouse, .name = "Mouse"});
     connect({.kind = DeviceKind::touch, .name = "Touch"});
     incoming.clear(); // Not news.
 }
+Devices::Devices(const Window& window) : Devices() {
+    backend = detail::openBackend(*this, window);
+}
+Devices::~Devices() = default;
 double Devices::clock() const {
-    if (virtualTime)
-        return time;
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - begin;
+    return virtualTime ? time : seconds() - zero;
 }
 void Devices::poll() {
     virtualTime = false;
+    if (backend)
+        backend->poll();
     time = std::max(time, clock());
     move();
 }
-void Devices::advance(double seconds) {
+void Devices::advance(double by) {
     virtualTime = true;
-    time += std::isfinite(seconds) ? std::max(0., seconds) : 0.;
-    begin = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - time;
+    time += std::isfinite(by) ? std::max(0., by) : 0.;
+    zero = seconds() - time;
     move();
 }
 void Devices::move() {
@@ -39,6 +49,54 @@ void Devices::move() {
     const auto later = std::ranges::upper_bound(incoming, time, {}, &Event::time);
     current.assign(incoming.begin(), later);
     incoming.erase(incoming.begin(), later);
+    // The strongest of what shakes now. A motor is told when that changes and again before it would stop.
+    for (auto& motor : motors) {
+        std::erase_if(motor.effects, [&](const auto& effect) { return effect.second <= time; });
+        Rumble sum{.seconds = .5f};
+        for (const auto& [effect, until] : motor.effects) {
+            sum.low = std::max(sum.low, effect.low);
+            sum.high = std::max(sum.high, effect.high);
+            sum.leftTrigger = std::max(sum.leftTrigger, effect.leftTrigger);
+            sum.rightTrigger = std::max(sum.rightTrigger, effect.rightTrigger);
+        }
+        if (motor.effects.empty())
+            sum.seconds = 0;
+        if (backend && (sum != motor.sent || (sum.seconds > 0 && time - motor.at > .25)))
+            backend->rumble(motor.device, sum), motor.at = time;
+        motor.sent = sum;
+    }
+    std::erase_if(motors, [](const auto& motor) { return motor.effects.empty(); });
+}
+void Devices::rumble(Device device, Rumble effect) {
+    const auto* info = find(device);
+    if (!info || !info->rumble || !(effect.seconds > 0))
+        return;
+    for (float* part : {&effect.low, &effect.high, &effect.leftTrigger, &effect.rightTrigger})
+        *part = *part > 0 ? std::min(*part, 1.f) : 0.f;
+    auto motor = std::ranges::find(motors, device, &Motor::device);
+    if (motor == motors.end())
+        motors.emplace_back().device = device, motor = motors.end() - 1;
+    if (motor->effects.size() < 32)
+        motor->effects.emplace_back(effect, time + std::min(effect.seconds, 60.f));
+}
+void Devices::stopRumble() {
+    for (auto& motor : motors)
+        motor.effects.clear();
+}
+void Devices::capture(bool on) {
+    wanted = on;
+    if (backend)
+        backend->capture(on);
+}
+std::string Devices::label(Key key) const {
+    if (const auto found = std::ranges::find(labels, key, &std::pair<Key, std::string>::first); found != labels.end())
+        return found->second;
+    const auto* entry = info(key);
+    return entry ? std::string(entry->label) : "";
+}
+void Devices::use(Control control) {
+    if (backend)
+        backend->use(control);
 }
 const DeviceInfo* Devices::find(Device device) const {
     const auto found = std::ranges::find(infos, device, &DeviceInfo::id);
@@ -55,6 +113,7 @@ void Devices::disconnect(Device device) {
     if (!device || found == infos.end() || found - infos.begin() < 3)
         return;
     infos.erase(found);
+    std::erase_if(motors, [&](const Motor& motor) { return motor.device == device; });
     incoming.push_back({.type = Event::Type::lost, .time = clock(), .device = device});
 }
 void Devices::post(Device device, Control control, glm::vec2 value, std::optional<double> at) {
@@ -63,6 +122,8 @@ void Devices::post(Device device, Control control, glm::vec2 value, std::optiona
     incoming.push_back({.time = at.value_or(clock()), .device = device, .control = control, .value = value});
 }
 void Devices::focusLost() {
+    stopRumble();
+    contactList.clear();
     incoming.push_back({.type = Event::Type::focusLost, .time = clock()});
 }
 
@@ -581,6 +642,13 @@ Actions::Actions(Devices& devices, std::vector<Action> list, const Settings& set
     table->rebuild();
     actions.resize(table->actions.size());
     time = before = devices.now();
+    for (const auto& action : table->actions)
+        for (const auto& binding : action.bindings) {
+            for (const auto part : binding.parts)
+                devices.use(part);
+            for (const auto held : binding.with)
+                devices.use(held);
+        }
 }
 void Actions::update() {
     const auto accept = [&](const Event& event) {
@@ -694,6 +762,13 @@ void Actions::disown(Device device) {
         steps.cancel(device);
 }
 
+void Actions::rumble(Rumble effect) {
+    const float strength = table->settings.rumble;
+    effect.low *= strength, effect.high *= strength, effect.leftTrigger *= strength, effect.rightTrigger *= strength;
+    if (used == Source::pad && strength > 0)
+        devices.rumble(usedDevice, effect);
+}
+
 namespace {
 // What is printed on the buttons. South, east, west, north, then the bumpers, triggers, sticks and the small ones.
 constexpr std::string_view letters[][4]{{"Bottom button", "Right button", "Left button", "Top button"},
@@ -713,17 +788,15 @@ constexpr std::string_view padWords[]{"", "", "", "", "", "Up", "Down", "Left", 
                                       "Right stick left", "Right stick right", "Left stick", "Right stick"};
 constexpr std::string_view mouseWords[]{"", "Left mouse button", "Right mouse button", "Middle mouse button", "Mouse back",
                                         "Mouse forward", "Mouse 6", "Mouse 7", "Mouse 8", "Wheel up", "Wheel down",
-                                        "Wheel left", "Wheel right", "Mouse", "Mouse wheel"};
+                                        "Wheel left", "Wheel right", "Mouse", "Drag", "Mouse wheel"};
 constexpr std::string_view touchWords[]{"", "Tap", "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6",
                                         "Button 7", "Button 8", "Stick", "Drag"};
+static_assert(std::size(mouseWords) == std::size_t(Mouse::wheel) + 1 && std::size(touchWords) == std::size_t(Touch::look) + 1);
 static_assert(std::size(padWords) == std::size_t(Pad::rightStick) + 1);
 
-std::string label(Control control, Family family) {
+std::string label(const Devices& devices, Control control, Family family) {
     switch (control.kind) {
-    case Kind::key: {
-        const auto* entry = info(Key(control.code));
-        return entry ? std::string(entry->label) : "";
-    }
+    case Kind::key: return devices.label(Key(control.code));
     case Kind::mouse: return std::string(mouseWords[control.code]);
     case Kind::touch: return std::string(touchWords[control.code]);
     case Kind::joystick:
@@ -739,8 +812,17 @@ std::string label(Control control, Family family) {
 }
 } // namespace
 
+Prompt Actions::prompt(Id action) const {
+    const auto best = prompt(action, used);
+    if (best.text.empty())
+        for (const auto other : {Source::keyboard, Source::pad, Source::touch, Source::joystick})
+            if (auto out = prompt(action, other); !out.text.empty())
+                return out;
+    return best;
+}
 Prompt Actions::prompt(Id action, Source source) const {
     Prompt out;
+    out.source = source;
     if (const auto* device = devices.find(usedDevice); device && device->kind == DeviceKind::pad)
         out.family = device->family;
     else // Before the first press, or while the keyboard is in use: the pad that is there.
@@ -760,12 +842,12 @@ Prompt Actions::prompt(Id action, Source source) const {
         out.binding = binding;
         for (const auto held : binding.with)
             if (held)
-                out.text += label(held, out.family) + " + ";
+                out.text += label(devices, held, out.family) + " + ";
         if (binding == dpad)
             out.text += "D-pad";
         else
             for (unsigned p = 0; p < binding.size(); ++p)
-                out.text += (p ? " " : "") + label(binding.parts[p], out.family);
+                out.text += (p ? " " : "") + label(devices, binding.parts[p], out.family);
         break;
     }
     return out;

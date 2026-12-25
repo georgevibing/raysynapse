@@ -478,6 +478,7 @@ void prompts() {
     check(b.input.prompt(Do::jump).text == "B" && b.input.prompt(Do::jump).binding == Binding(Pad::south), "the bottom button is B on this pad");
     check(b.input.prompt(Do::accept, Source::keyboard).text == "Enter" && b.input.prompt(Do::look, Source::touch).text == "Drag", "asked for one source");
     check(b.input.prompt(Do::choose, Source::pad).text == "D-pad" && b.input.prompt(Do::zoom, Source::pad).text.empty(), "and for one that has none");
+    check(b.input.prompt(Do::zoom).source == Source::keyboard && !b.input.prompt(Do::zoom).text.empty(), "a player with a pad still learns how to zoom");
     // A steering wheel or a flight stick at rest is no pad.
     const auto throttle = b.devices.connect({.kind = DeviceKind::joystick, .name = "Throttle"});
     b.devices.post(throttle, joystickAxis(2), -1);

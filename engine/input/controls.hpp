@@ -20,7 +20,8 @@ namespace engine::input {
 enum class Mouse : std::uint8_t {
     none, left, right, middle, back, forward, button6, button7, button8,
     wheelUp, wheelDown, wheelLeft, wheelRight, // One press for each notch.
-    move,  // How far it moved.
+    move,  // How far it moved while the game holds it. See Devices::capture.
+    drag,  // How far it moved with a button down while the game does not hold it.
     wheel, // How far it turned, in notches. Up and right are positive.
 };
 enum class Pad : std::uint8_t {

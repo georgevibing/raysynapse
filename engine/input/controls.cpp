@@ -6,7 +6,7 @@
 namespace engine::input {
 namespace {
 constexpr std::string_view mouseNames[]{"none", "left", "right", "middle", "back", "forward", "button6", "button7", "button8",
-                                        "wheelUp", "wheelDown", "wheelLeft", "wheelRight", "move", "wheel"};
+                                        "wheelUp", "wheelDown", "wheelLeft", "wheelRight", "move", "drag", "wheel"};
 constexpr std::string_view padNames[]{"none", "south", "east", "west", "north", "up", "down", "left", "right",
                                       "leftBumper", "rightBumper", "leftTrigger", "rightTrigger",
                                       "leftStickPress", "rightStickPress", "start", "select", "guide", "share", "touchpad",
