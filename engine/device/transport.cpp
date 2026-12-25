@@ -469,7 +469,7 @@ void Pipeline::preparePose(Packet& packet, const Effects& effects) {
                       effects.finish.debug == Finish::layers || !scene.thin.empty();
     if (packet.pose.all)
         return;
-    poseNeed.begin(scene);
+    poseNeed.begin(scene, skinningSetup);
     const std::span<const render::Draw> chosen = packet.ranges.empty() ? std::span<const render::Draw>(scene.draws) : std::span<const render::Draw>(packet.ranges);
     const auto add = [&](std::span<const unsigned> ids, std::span<const render::Draw> draws) {
         for (const auto id : ids)

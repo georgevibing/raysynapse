@@ -553,16 +553,16 @@ void reading() {
     gpu::detail::PoseNeed reads;
     render::SkinNeed need;
     using Runs = std::vector<render::SkinRun>;
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.end(need);
     require(!need.all && need.runs.empty(), "Nobody looks");
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.add(scene, 0, scene.draws[0]);
     reads.add(scene, 1, {0, 0, 6, 3});
     reads.add(scene, 2, scene.draws[2]);
     reads.end(need);
     require(!need.all && need.runs == Runs{{0, 3}, {2000, 5}}, "The simpler version of one and all of the other");
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.add(scene, 1, scene.draws[1]);
     reads.add(scene, 1, {0, 0, 6, 3});
     reads.end(need);
@@ -571,16 +571,16 @@ void reading() {
     scene.indices[6] = 1500;
     const render::SceneEdit::Range triangles{6, 3};
     reads.edited({.indices = {&triangles, 1}});
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.add(scene, 1, {0, 0, 6, 3});
     reads.end(need);
     require(need.runs == Runs{{1, 500}}, "An edit is read again");
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.add(scene, 1, {0, 0, 12, 3});
     reads.end(need);
     require(need.all, "Triangles that are gone need everything");
     scene.deform.firstVertex = 3002;
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     reads.add(scene, 2, scene.draws[2]);
     reads.end(need);
     require(need.all, "So does a draw that also uses still vertices");
@@ -592,11 +592,52 @@ void reading() {
         for (std::uint32_t k = 0; k < 3; ++k)
             scene.indices.push_back(1000 * i + k);
     }
-    reads.begin(scene);
+    reads.begin(scene, nullptr);
     for (std::uint32_t i = 0; i < 1000; ++i)
         reads.add(scene, i, scene.draws[i]);
     reads.end(need);
     require(need.runs == Runs{{0, 999003}}, "Too many runs join");
+}
+
+// A crowd that arrives in one frame. Only some of its triangles are read then, and the rest of the bodies are posed whole.
+void arriving() {
+    constexpr std::uint32_t bodies = 5, corners = 3000, indices = gpu::detail::PoseNeed::LOOK / 2;
+    render::Scene scene;
+    scene.vertices.assign(1 + bodies * corners, vertex({0, 0, 0}, 0));
+    scene.deform.firstVertex = 1, scene.deform.firstDraw = 0;
+    std::vector<render::SkinWeights> weights(corners);
+    for (auto& w : weights)
+        w.weights[0] = 1;
+    std::vector<render::SkinActor> actors;
+    for (std::uint32_t i = 0; i < bodies; ++i) {
+        const std::uint32_t first = 1 + i * corners;
+        actors.push_back({std::span(scene.vertices).subspan(first, corners), weights, 1, first});
+        scene.draws.push_back({0, 0, i * indices, indices});
+        for (std::uint32_t k = 0; k < indices; ++k) // The simpler version uses the first hundred.
+            scene.indices.push_back(first + k % 100);
+    }
+    const render::Skinning setup(scene, actors);
+    gpu::detail::PoseNeed reads;
+    render::SkinNeed need;
+    using Runs = std::vector<render::SkinRun>;
+    const auto frame = [&] {
+        reads.begin(scene, &setup);
+        for (std::uint32_t i = 0; i < bodies; ++i)
+            reads.add(scene, i, scene.draws[i]);
+        reads.end(need);
+        return need.runs;
+    };
+    const auto run = [&](std::uint32_t body, std::uint32_t count) { return render::SkinRun{body * corners, count}; };
+    require(frame() == Runs{run(0, 100), run(1, 100), {2 * corners, 3 * corners}} && !need.all, "Two are read, three are posed whole");
+    require(frame() == Runs{run(0, 100), run(1, 100), run(2, 100), run(3, 100), run(4, corners)}, "Two more in the next frame");
+    require(frame() == Runs{run(0, 100), run(1, 100), run(2, 100), run(3, 100), run(4, 100)}, "And then all of them");
+    // One draw with many versions in turn remembers the last ones and is right about all.
+    for (std::uint32_t k = 0; k < 50; ++k) {
+        reads.begin(scene, &setup);
+        reads.add(scene, 0, {0, 0, 3 * k, 3});
+        reads.end(need);
+        require(need.runs.size() == 1 && need.runs[0].count <= 100, "Each version is read");
+    }
 }
 
 // High dynamic range affine terms whose translation cancels a large rotated term.
@@ -800,6 +841,7 @@ int main() try {
     hiding();
     parts();
     reading();
+    arriving();
     cancellation();
     std::puts("skinning tests passed");
     return 0;

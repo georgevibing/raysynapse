@@ -1154,7 +1154,7 @@ class Pipeline final {
     void switchRaster();
     size_t bendSize{};
     bool bakedLight = false;
-    const void* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
+    const render::Skinning* skinningSetup{}; // Quality::skinning, to compare with Scene::poser.
     detail::PoseNeed poseNeed;
     bool stripWidths = false, solidWidths = false, radialWidths = false;
     size_t thinVertices{}; // The static width stream and draw classification are uploaded together.
