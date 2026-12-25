@@ -1,0 +1,97 @@
+#pragma once
+// The cameras of the npm package: engine::camera behind the calls of src/cameras.ts. They run once a
+// frame, so cameras.cpp is built for size while bridge.cpp is built for speed.
+#include <engine/device/pipeline.hpp>
+#include <engine/render/camera-director.hpp>
+#include <engine/render/camera-shots.hpp>
+#include <engine/stage/stage.hpp>
+
+#include <emscripten/val.h>
+
+#include <cstddef>
+#include <deque>
+#include <string>
+#include <vector>
+
+namespace package {
+namespace camera = engine::camera;
+using Address = std::uintptr_t; // Into the module's heap.
+
+// What cameras.step gives back. src/cameras.ts reads this layout.
+struct Shown {
+    double shot;
+    glm::vec3 eye, forward, up;
+    float fov, height, far; // far is how many metres away the subject is.
+    std::uint32_t touched;  // Focus or motion blur began or ended.
+};
+static_assert(offsetof(Shown, eye) == 8 && offsetof(Shown, far) == 52 && offsetof(Shown, touched) == 56);
+
+class Cameras {
+  public:
+    Cameras(engine::stage::Stage& scene, engine::gpu::Effects& look);
+    ~Cameras();
+    unsigned makeOrbit();
+    Address orbitAt(unsigned orbit);
+    Address bodiesAt(unsigned count);
+    Address updateOrbit(unsigned orbit, double teleports, unsigned others, float x, float y, float z, float right, float up, float seconds);
+    unsigned makeFilm(unsigned shots);
+    Address filmShot(unsigned film, unsigned shot, unsigned keys);
+    Address filmKeys(unsigned film, unsigned shot);
+    float finishFilm(unsigned film);
+    float filmTime(unsigned film) const;
+    unsigned filmShown(unsigned film) const;
+    bool filmPlays(unsigned film) const;
+    void playFilm(unsigned film, float seconds);
+    void stopFilm(unsigned film);
+    void updateFilm(unsigned film, float seconds);
+    bool filmPassed(unsigned film, float seconds) const;
+    Address filmState(unsigned film);
+    unsigned makeRail(Address points, unsigned count);
+    float railLength(unsigned rail) const;
+    Address railAt(unsigned rail, float metres);
+    float railNearest(unsigned rail, float x, float y, float z) const;
+    Address lookAt(float x, float y, float z, float tx, float ty, float tz, float roll);
+    Address withinPlace(float x, float y, float z, float qx, float qy, float qz, float qw);
+    unsigned nameCamera(const std::string& name);
+    void offerCamera(unsigned camera);
+    void ignoreWalls(Address objects, unsigned count);
+    void setWalls(bool scene, emscripten::val ask);
+    Address stepCameras(float seconds, unsigned width, unsigned height, float nearClip, float farClip);
+    void shakeCamera(float strength);
+    void cutCameras();
+    Address shownCamera() const;
+    bool cameraLives(unsigned camera) const;
+    float cameraProgress() const;
+    unsigned cameraChange() const;
+    float cameraPulled() const;
+    float cameraDistance() const;
+    std::string whyCamera() const;
+
+  protected:
+    // Where one of its structs is, or 0 for another name.
+    Address cameraRoot(const std::string& name);
+
+  private:
+    struct Reel {
+        std::vector<std::vector<camera::Key>> keys;
+        std::vector<camera::Shot> shots;
+        camera::Film film;
+    };
+
+    engine::stage::Stage& stage;
+    engine::gpu::Effects& effects;
+    camera::Director director;
+    camera::State proposed; // Of the camera that is made or offered now.
+    camera::Offer how;
+    std::deque<camera::Orbit> orbits; // Deques, because a page keeps addresses into them.
+    std::deque<Reel> reels;
+    std::deque<camera::Rail> rails;
+    std::deque<std::string> cameraNames;
+    std::vector<camera::Body> bodies;
+    std::vector<double> ignored;
+    glm::vec3 spot{};
+    Shown shown{};
+    engine::render::LensBlur sharp; // Focus and motion blur of the page.
+    bool blurred = false;
+};
+} // namespace package

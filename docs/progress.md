@@ -2,6 +2,22 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Game cameras in the TypeScript package
+
+25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
+
+**Outcome.** `renderer.cameras` has the follow camera, the director, film shots, rails, walls, shake and lenses of C++. It is the same compiled code, and the options come from the headers.
+
+**Same path as C++.** One scene of 360 frames ran as a native C++ program and through the package in a browser: a follow camera with a wall, a teleport and a second character, a blend to a fixed camera and back, a shake, a film of two shots and a camera on a moving place. Eye, direction, lens, focus, blur, wall distance and rail differ by at most 0.00001. Cuts, blends and shot numbers are equal in every frame.
+
+**Cost.** A frame of that scene takes 0.06 ms in the browser, most of it copying values between JavaScript and the module.
+
+**Download, compressed with Brotli.** The module has 397 instead of 380 kB, and `cameras.js` 3 kB. Compiling the cameras for size instead of speed saved 3 kB. A first visit of the example with its robot downloads 619 kB. The module had 327 kB [a day before](#load-only-the-shaders-that-a-page-draws-with). Other new features of the renderer brought the 53 kB in between.
+
+**Found on the way.** Embind files an inherited method under the class that declares it and says nothing when that class is not registered. The test that compares the names cannot see this. The run in a browser did.
+
+**Example.** The robot game was played with keys and the pointer: walking where the camera looks, a crate that holds the camera back, the glide to the face with a soft background and back, a copy behind the robot, free flight and the return from it.
+
 ## Blur what is out of focus in layers
 
 25 December 2026 · [Focus and motion blur](game-optics.md) · New games reserve it · Chromium WebGPU on a MacBook Air with an Apple M5. Direct3D 12 was only built, without a picture

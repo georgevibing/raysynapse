@@ -48,6 +48,7 @@ function read(view: View, field: Field): unknown {
     case 'f32': return round(memory.HEAPF32[at >> 2]!);
     case 'f64': return memory.HEAPF64[at >> 3];
     case 'vec2': case 'vec3': case 'vec4': return Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + sizes[field.kind]!), round));
+    case 'point': return memory.HEAPU8[at + 12] ? Object.freeze(Array.from(memory.HEAPF32.subarray(at >> 2, (at >> 2) + 3), round)) : null;
     case 'string': return native.call('readString', at);
     case 'enum': {
       const value = memory.HEAPU32[at >> 2];
@@ -96,6 +97,10 @@ function write(view: View, field: Field, value: unknown): void {
     case 'f32': memory.HEAPF32[at >> 2] = number(); break;
     case 'f64': memory.HEAPF64[at >> 3] = number(); break;
     case 'vec2': case 'vec3': case 'vec4': memory.HEAPF32.set(components(value, sizes[field.kind]!, name), at >> 2); break;
+    case 'point': // std::optional<glm::vec3>. bridge.cpp proves where its mark is.
+      if (value !== null) memory.HEAPF32.set(components(value, 3, name), at >> 2);
+      memory.HEAPU8[at + 12] = value === null ? 0 : 1;
+      break;
     case 'string':
       if (typeof value !== 'string') fail('option', `${name} takes text, not ${show(value)}`);
       native.call('writeString', at, value as string);
@@ -171,8 +176,8 @@ export function assign<T extends object>(target: T, input: Input<T> | undefined)
   return target;
 }
 
-/** Write the given fields and put the others back to the defaults of the engine, as an assignment does. */
-function replace(target: object, input: unknown): void {
+/** @internal Write the given fields and put the others back to the defaults of the engine, as an assignment does. */
+export function replace(target: object, input: unknown): void {
   const view = views.get(target)!;
   if (input === target) return;
   if (input === null || typeof input !== 'object') fail('option', `${view.path} takes an object, not ${show(input)}`);
@@ -197,7 +202,7 @@ export function reset(target: object): void {
 /** @internal A plain copy of a struct, for results that must not change later. */
 export function snapshot<K extends keyof Structs>(native: Native, name: K, address: number): Structs[K] {
   const view = views.get(makeView(native, name, () => address, name))!, out: Record<string, unknown> = {};
-  for (const field of view.struct.fields.values()) out[field.name] = read(view, field);
+  for (const field of view.struct.fields.values()) out[field.name] = field.kind === 'struct' ? snapshot(native, field.of as keyof Structs, address + field.at) : read(view, field);
   return Object.freeze(out) as unknown as Structs[K];
 }
 

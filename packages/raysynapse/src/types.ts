@@ -18,6 +18,7 @@ export type Input<T> = {
   -readonly [K in keyof T]?: T[K] extends Vector2Tuple ? Vec2
     : T[K] extends Vector3Tuple ? Vec3
     : T[K] extends Vector4Tuple ? Vec4
+    : T[K] extends Vector3Tuple | null ? Vec3 | null
     : T[K] extends readonly (infer Item)[] ? readonly Input<Item>[]
     : T[K] extends object ? Input<T[K]>
     : T[K];

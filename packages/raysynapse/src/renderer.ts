@@ -1,4 +1,5 @@
 import { Camera } from './camera.js';
+import { Cameras } from './cameras.js';
 import { renderSize, tuner } from './device-support.js';
 import { fail, RaySynapseError } from './errors.js';
 import { components } from './math.js';
@@ -155,7 +156,10 @@ const floats = (value: Float32Array | readonly number[] | undefined, name: strin
 /** Draws one scene into one canvas. Make it with {@link createRenderer}. */
 export class Renderer {
   readonly canvas: HTMLCanvasElement;
+  /** Where the picture is taken from. Set it yourself, or let `cameras` do it. */
   readonly camera = new Camera();
+  /** Cameras that follow, blend, cut and stay out of walls, and film shots. */
+  readonly cameras: Cameras;
   /** The sun and the colour behind the scene. `direction` points towards the sun. It starts as a clear day. */
   readonly lighting: Lighting;
   /** Everything that can change from one frame to the next: fog, bloom, exposure, reflections and more. */
@@ -240,6 +244,7 @@ export class Renderer {
     this.lightGrid = root('LightGrid', 'lightGrid');
     this.bodyShade = root('BodyShade', 'bodyShade');
     this.#lights = new Lights(this);
+    this.cameras = new Cameras({ native, camera: this.camera, size: () => [this.#width, this.#height], touch, flush: () => this.#flush() });
     this.#penumbra = this.effects.penumbra;
     const asked = options.quality ?? 'auto';
     this.#level = asked === 'auto' ? started.support.quality : asked;
@@ -512,7 +517,7 @@ export class Renderer {
     const cut = this.camera._write(native, this.#width / this.#height);
     this.#centreShadows();
     if (this.#touched) this.#provide();
-    native.run('draw', this.#width, this.#height, cut);
+    native.run('draw', this.#width, this.#height, cut, this.camera._shot);
   }
   /** Set the size of the picture in pixels. Only with `resize: 'manual'`. */
   resize(width: number, height: number): void {

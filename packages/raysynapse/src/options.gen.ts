@@ -1121,6 +1121,247 @@ export interface Budget {
   gpuVertices: number;
 }
 
+/** The glass of a camera. The default sees 0.75 radians, 43 degrees, from the bottom to the top. */
+export interface Lens {
+  /**
+   * Focal length in millimetres. Longer is closer.
+   * @defaultValue 30.4857
+   */
+  focal: number;
+  /**
+   * Height of the sensor in millimetres. 24 is a full-frame photo camera.
+   * @defaultValue 24
+   */
+  sensor: number;
+  /**
+   * The narrowest picture that must fit, as width / height. In a narrower window the view opens up
+   * until its full width shows.
+   * @defaultValue 0
+   */
+  frame: number;
+  /**
+   * The f-number.
+   * @defaultValue 0
+   */
+  stop: number;
+  /**
+   * How long a picture is exposed, as the angle of a film shutter at 24 pictures a second.
+   * @defaultValue 0
+   */
+  shutter: number;
+}
+
+/** One camera for one frame. */
+export interface CameraState {
+  /** @defaultValue [0, 2, 6] */
+  get eye(): Vector3Tuple;
+  set eye(value: Vec3);
+  /** @defaultValue 0 */
+  yaw: number;
+  /** @defaultValue 0 */
+  pitch: number;
+  /**
+   * Leans the camera to the right.
+   * @defaultValue 0
+   */
+  roll: number;
+  get lens(): Lens;
+  set lens(value: Input<Lens>);
+  /**
+   * A positive height in metres draws without perspective.
+   * @defaultValue 0
+   */
+  orthoHeight: number;
+  /**
+   * The point the camera turns around.
+   * @defaultValue null
+   */
+  get pivot(): Vector3Tuple | null;
+  set pivot(value: Vec3 | null);
+  /**
+   * What must stay in sight when it is not in the middle, like the player in a fight. Without it the
+   * pivot must.
+   * @defaultValue null
+   */
+  get sight(): Vector3Tuple | null;
+  set sight(value: Vec3 | null);
+  /**
+   * The point in the world that is sharp when the lens has a stop.
+   * @defaultValue null
+   */
+  get focus(): Vector3Tuple | null;
+  set focus(value: Vec3 | null);
+  /**
+   * 1 moves the picture like a camera on a shoulder. 0 is a tripod.
+   * @defaultValue 0
+   */
+  handheld: number;
+  /**
+   * Keep `sight` in sight. `Director.walls` says what is in the way.
+   * @defaultValue false
+   */
+  walls: boolean;
+  /**
+   * Raise it when this camera jumps to another place. The picture then cuts.
+   * @defaultValue 0
+   */
+  jumps: number;
+}
+
+/** Something that belongs in the picture beside the subject: an enemy, a friend, a goal. */
+export interface Body {
+  /** @defaultValue [0, 0, 0] */
+  get position(): Vector3Tuple;
+  set position(value: Vec3);
+  /**
+   * Metres around the position that must show.
+   * @defaultValue 1
+   */
+  radius: number;
+}
+
+/** Follows a subject and turns around it. */
+export interface Orbit {
+  /** @defaultValue 4.6 */
+  distance: number;
+  /**
+   * Moves the eye right, up and back, in the axes of the picture.
+   * @defaultValue [0, 0, 0]
+   */
+  get shoulder(): Vector3Tuple;
+  set shoulder(value: Vec3);
+  /**
+   * How the camera trails the subject. Looking around never waits.
+   * @defaultValue 0.42
+   */
+  settle: number;
+  /**
+   * It never trails further than this, however fast the subject.
+   * @defaultValue 1.5
+   */
+  slack: number;
+  /**
+   * Limits of the pitch.
+   * @defaultValue -1.3
+   */
+  lowest: number;
+  /** @defaultValue 0.14 */
+  highest: number;
+  /** @defaultValue 0 */
+  yaw: number;
+  /** @defaultValue -0.35 */
+  pitch: number;
+  get lens(): Lens;
+  set lens(value: Input<Lens>);
+  /**
+   * Comes closer when something is in the way. See `Director.walls`.
+   * @defaultValue true
+   */
+  walls: boolean;
+  /**
+   * The subject can move this far, in metres, before the camera follows.
+   * @defaultValue 0
+   */
+  roam: number;
+  /**
+   * Seconds without look input until it turns behind a moving subject. 0 never does.
+   * @defaultValue 0
+   */
+  recentre: number;
+  /**
+   * How softly it makes room for the others in the picture, as `settle`.
+   * @defaultValue 1.2
+   */
+  gather: number;
+  /**
+   * It moves no further back than this for them. The subject stays in the picture.
+   * @defaultValue 20
+   */
+  farthest: number;
+}
+
+/** How a camera takes the view. */
+export interface Offer {
+  /** @defaultValue 0 */
+  priority: number;
+  /**
+   * Seconds to blend in when this camera takes over. 0 cuts.
+   * @defaultValue 0
+   */
+  enter: number;
+  /**
+   * Seconds to blend back when it ends. 0 cuts.
+   * @defaultValue 0
+   */
+  leave: number;
+}
+
+/** How much the picture may do for effect, from 0 for none to 1. */
+export interface Comfort {
+  /** @defaultValue 1 */
+  shake: number;
+  /** @defaultValue 1 */
+  motionBlur: number;
+  /** @defaultValue 1 */
+  focusBlur: number;
+}
+
+/** One moment of a shot. */
+export interface CameraKey {
+  /**
+   * Seconds since the start of the shot. Every key comes later than the one before.
+   * @defaultValue 0
+   */
+  at: number;
+  /** @defaultValue [0, 0, 0] */
+  get eye(): Vector3Tuple;
+  set eye(value: Vec3);
+  /** @defaultValue [0, 0, -1] */
+  get target(): Vector3Tuple;
+  set target(value: Vec3);
+  /** @defaultValue 0 */
+  roll: number;
+  /** @defaultValue 35 */
+  focal: number;
+  /**
+   * The f-number. 0 keeps everything sharp.
+   * @defaultValue 0
+   */
+  stop: number;
+  /**
+   * What is sharp. Without it the target is.
+   * @defaultValue null
+   */
+  get focus(): Vector3Tuple | null;
+  set focus(value: Vec3 | null);
+  /**
+   * The camera comes to rest here. Without it the first and the last key are in motion.
+   * @defaultValue false
+   */
+  rest: boolean;
+}
+
+/** One shot of a film. */
+export interface FilmShot {
+  /**
+   * 0 ends with the last key.
+   * @defaultValue 0
+   */
+  seconds: number;
+  /**
+   * Motion blur, as `Lens.shutter`.
+   * @defaultValue 180
+   */
+  shutter: number;
+  /**
+   * As `State.handheld`.
+   * @defaultValue 0
+   */
+  handheld: number;
+  /** The picture that always fits, as `Lens.frame`. */
+  frame: number;
+}
+
 export interface StageStats {
   /** @defaultValue 0 */
   readonly models: number;
@@ -1502,6 +1743,14 @@ export interface Structs {
   Material: Material;
   MaterialLobes: MaterialLobes;
   Budget: Budget;
+  Lens: Lens;
+  CameraState: CameraState;
+  Body: Body;
+  Orbit: Orbit;
+  Offer: Offer;
+  Comfort: Comfort;
+  CameraKey: CameraKey;
+  FilmShot: FilmShot;
   StageStats: StageStats;
   LightStats: LightStats;
   ShadowStats: ShadowStats;
@@ -1517,7 +1766,7 @@ export interface Structs {
   TextureStats: TextureStats;
 }
 
-export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list';
+export type Kind = 'bool' | 'flag' | 'i32' | 'u32' | 'u64' | 'f32' | 'f64' | 'vec2' | 'vec3' | 'vec4' | 'string' | 'enum' | 'struct' | 'list' | 'point';
 /** Name, kind and, for an enum, a struct or a list, what it is of. A readonly field ends with true. */
 export type FieldRow = readonly [name: string, kind: Kind, of?: string | undefined, readonly?: boolean];
 
@@ -1798,6 +2047,73 @@ export const structs: readonly (readonly [name: keyof Structs, fields: readonly 
     ['materials', 'u32'],
     ['editBytes', 'u64'],
     ['gpuVertices', 'u32'],
+  ]],
+  ['Lens', [
+    ['focal', 'f32'],
+    ['sensor', 'f32'],
+    ['frame', 'f32'],
+    ['stop', 'f32'],
+    ['shutter', 'f32'],
+  ]],
+  ['CameraState', [
+    ['eye', 'vec3'],
+    ['yaw', 'f32'],
+    ['pitch', 'f32'],
+    ['roll', 'f32'],
+    ['lens', 'struct', 'Lens'],
+    ['orthoHeight', 'f32'],
+    ['pivot', 'point'],
+    ['sight', 'point'],
+    ['focus', 'point'],
+    ['handheld', 'f32'],
+    ['walls', 'bool'],
+    ['jumps', 'u64'],
+  ]],
+  ['Body', [
+    ['position', 'vec3'],
+    ['radius', 'f32'],
+  ]],
+  ['Orbit', [
+    ['distance', 'f32'],
+    ['shoulder', 'vec3'],
+    ['settle', 'f32'],
+    ['slack', 'f32'],
+    ['lowest', 'f32'],
+    ['highest', 'f32'],
+    ['yaw', 'f32'],
+    ['pitch', 'f32'],
+    ['lens', 'struct', 'Lens'],
+    ['walls', 'bool'],
+    ['roam', 'f32'],
+    ['recentre', 'f32'],
+    ['gather', 'f32'],
+    ['farthest', 'f32'],
+  ]],
+  ['Offer', [
+    ['priority', 'i32'],
+    ['enter', 'f32'],
+    ['leave', 'f32'],
+  ]],
+  ['Comfort', [
+    ['shake', 'f32'],
+    ['motionBlur', 'f32'],
+    ['focusBlur', 'f32'],
+  ]],
+  ['CameraKey', [
+    ['at', 'f32'],
+    ['eye', 'vec3'],
+    ['target', 'vec3'],
+    ['roll', 'f32'],
+    ['focal', 'f32'],
+    ['stop', 'f32'],
+    ['focus', 'point'],
+    ['rest', 'bool'],
+  ]],
+  ['FilmShot', [
+    ['seconds', 'f32'],
+    ['shutter', 'f32'],
+    ['handheld', 'f32'],
+    ['frame', 'f32'],
   ]],
   ['StageStats', [
     ['models', 'u32'],
