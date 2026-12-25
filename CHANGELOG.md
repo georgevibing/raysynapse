@@ -33,6 +33,12 @@ Notable changes to the RaySynapse developer preview are recorded here.
 - [Let players choose their controls](docs/own-controls.md). `player.listen` waits for the next key, button or stick, `bind` swaps it with an action that has it already, and `save` and `load` keep the choices as text. `host::settings()` stores them on Windows and in the browser. [A recipe](docs/recipes/choose-controls.md) has the menu.
 - [Find the way](docs/navigation.md) as an optional module. Give it your level, and people walk the shortest way over stairs, slopes, bridges and ladders, by the hundred, without running into each other. Put something in their way, shut a door or add a new piece of level, and they go around it. Mud and roads have a price. Blender marks doors, links and kinds of ground. The same run gives the same result on Windows and in the browser, and it can be saved.
 - [Pathfinding in TypeScript](docs/typescript.md#find-the-way), from `raysynapse/navigation`, without the renderer if you like.
+- [Physics in TypeScript](docs/typescript.md#let-things-fall-collide-and-break), from `raysynapse/physics`: bodies, joints, characters that walk and fall, vehicles, water, things that break and saves, under the same names as in C++. It downloads only for pages that use it, and it needs no renderer.
+- [Levels, ground and fire in TypeScript](docs/typescript.md#load-a-level-and-make-ground). `renderer.loadLevel` reads a Blender level with its places, lamps, cameras, film shots and custom properties, and `LevelBodies` makes it solid. `renderer.createTerrain` draws hills with painted layers that you can dig, and `renderer.addFire` burns.
+- [An animation graph in TypeScript](docs/typescript.md#blend-clips-and-reach-for-things), from `raysynapse/animation`, with blends by speed, layers, footsteps, and hands and heads that reach. Objects have `joint` and `pose`.
+- [Particles in TypeScript](docs/typescript.md#add-fire-rain-and-sparks), from `raysynapse/particles`: rain, snow, smoke, sparks that bounce, trails, bullet holes and posters.
+- [Debug shapes, the profiler and the memory list in TypeScript](docs/typescript.md#see-what-happens-while-you-work), as `renderer.debug`, `renderer.profiler` and `renderer.memory()`. The physics, the walkable ground and a crowd draw themselves there. `object.pickable = false` lets clicks and rays through.
+- `collider` in a Blender level can be `cylinder`, for posts and barrels. The lamp posts of the starter's own level say so already, and the physics refused them.
 - [Toy Town](examples/toy-town/README.md), an example with two hundred wooden people on errands and a bridge that you can lift.
 - [Save games and settings](docs/saving.md) as an optional module. Say once what belongs to a type, and it saves and loads on Windows and in the browser. Slots with a list and pictures, autosaves in turn, a save when the player leaves, and saves of older versions that still load. The game never stops for it, and a save is there completely or not at all. Recipes [save and continue](docs/recipes/save-and-continue.md) and [keep settings](docs/recipes/settings-that-stay.md). In TypeScript it comes [from `raysynapse/save`](docs/typescript.md#save-and-keep-settings).
 - [Record and replay input](docs/input-recordings.md), to repeat a mistake, test a level or run a demo.
@@ -46,6 +52,7 @@ Notable changes to the RaySynapse developer preview are recorded here.
 ### Changed
 
 - [Hills](examples/hills/README.md) is no longer dark at Low.
+- The npm package downloads about 0.7 MB on a first visit instead of 0.6, for all that is new in the renderer.
 - The shadow of a chin, an arm or a belt on a character's own body has a soft edge. It used to end in teeth that crawled as the body turned. Everything with a skeleton gets it, whatever its material.
 - A face that has turned away from the sun no longer lets some of it through beside a close caster.
 - The starter's `host/` hears all input through `engine::input`. `host::Input` has `stick`, and `move()` walks slowly when a stick is pushed a little. The start button of a gamepad asks `Game::escape()`. A page also asks it for Escape.

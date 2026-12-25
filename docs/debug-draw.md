@@ -97,7 +97,7 @@ A group that is hidden, and all calls after `enable(false)`, return at once. To 
 - **65,536 lines and triangles, 1,024 texts and 32 groups.** A shape that does not fit is left out whole and counted in `dropped`. What you draw on the screen has room of its own.
 - **Letters are ASCII.** Every other character is a box. Use the [HUD](text.md) for real text.
 - **Glass and smoke hide nothing**, because the picture keeps the distance of solid surfaces.
-- **One thread for each `DebugDraw`.** Give each thread its own and `add` them once a frame.
+- **One thread for each `DebugDraw`.** Give each thread its own and `add` them once a frame. Between two WebAssembly modules, `take` and `put` hand over plain lists.
 - **Not with ray tracing, a custom resolve or field programs.** Creating the pipeline fails and names the setting. The same drawing runs on Windows and in the browser, so nothing has to stand in for it. The forward `Device` has [lines on top of the picture](draw-tools.md) instead.
 
 ## When it fails

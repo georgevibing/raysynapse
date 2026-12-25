@@ -21,15 +21,17 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `inline Triangles engine::physics::trianglesOf(const render::Scene& model)`
 - `inline Shape engine::physics::mesh(const Triangles& made, std::span<const Id> materials = {})` — Its triangles, for levels.
 - `inline Shape engine::physics::box(const Triangles& made, Made material = {})` — The box around it.
+- `inline Shape engine::physics::cylinder(const Triangles& made, Made material = {})` — Upright, around all of it.
 - `inline Shape engine::physics::hull(const Triangles& made, Made material = {})` — The tightest wrapping without dents.
 - `inline Shape engine::physics::mesh(const render::Scene& model, std::span<const Id> materials = {})`
 - `inline Shape engine::physics::hull(const render::Scene& model, Made material = {})`
 - `inline Shape engine::physics::box(const render::Scene& model, Made material = {})`
+- `inline Shape engine::physics::cylinder(const render::Scene& model, Made material = {})`
 - `inline Shape engine::physics::heights(const render::Heights& ground, std::span<const Id> materials = {})` — The ground that engine/stage/terrain.hpp draws, split along the same lines.
 - `inline Stand engine::physics::standOf(const glm::mat4& at)`
 - `inline Triangles engine::physics::trianglesOf(const stage::Stage& stage, stage::Model model)` — The triangles of a model on a stage, for shapes: hull(trianglesOf(stage, model)).
 - `inline std::vector<Piece> engine::physics::piecesOf(const stage::Stage& stage, std::span<const stage::Object> objects, const Pose& origin = {})` — The pieces of a thing that breaks, from objects that stand where they belong.
-- `enum class engine::physics::Collider { none, mesh, hull, box }` — A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what a cube-shaped empty shows in Blender.
+- `enum class engine::physics::Collider { none, mesh, hull, box, cylinder }` — A node without a model gets a body only when it has a collider or a trigger: a box of twice its scale, which is what a cube-shaped empty shows in Blender.
 
 ### `engine::physics::Material`
 - `Id id{}`
@@ -206,7 +208,8 @@ Note: Without a stage, `physics.hpp` alone needs only GLM.
 - `bool shapes = true` — Contacts need watch().
 - `bool contacts = true`
 - `bool joints = true`
-- `enum class Paint : std::uint8_t { state, layer, material }` — The rest is for render::DebugDraw.
+- `enum class Paint : std::uint8_t { state, layer, material }` — What the colour of a body says.
+- `Paint paint = Paint::state`
 - `bool questions = true` — What ray(), through(), sweep() and overlap() asked since the last draw(), up to 512. Needs watch().
 - `bool centres = false` — Of the mass, with the three axes.
 - `bool speeds = false` — An arrow as far as a body goes in a quarter of a second.

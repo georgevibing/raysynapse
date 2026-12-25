@@ -346,6 +346,36 @@ for (const name of skip ? ['no browser'] : ENGINE_PHYSICS_BROWSERS.split(',')) d
     assert.deepEqual([got.solid, got.objects, got.end[2], got.jumps, got.removed], [false, 2, [0, -5, 9], 1, [true, false, false, false]]);
   });
 
+  test('the nodes of a level are solid, fall, are driven and break', async () => {
+    const got = await run(async () => {
+      const { LevelBodies, Props, Shards } = physics, world = await createWorld({ materials: [{ name: 'brick' }], layers: [{ name: 'world' }, { name: 'rubble' }] }), things = world.breakables(), props = new Props(world), shards = new Shards(things);
+      const small = cube(0.25), big = cube(), node = (name, position, properties = {}, triangles = null, parent = null, scale = [1, 1, 1]) => ({ name, position, rotation: [0, 0, 0, 1], scale, parent, properties, object: triangles && thing(triangles, { position, scale }) });
+      const nodes = [
+        node('Ground', [0, -0.5, 0], { collider: 'box' }, big, null, [40, 1, 40]), node('Crate', [5, 3, 0], { mass: 20, material: 'brick' }, big), node('Lift', [9, 0.5, 0], { driven: true, collider: 'hull' }, big), node('Post', [12, 1, 0], { collider: 'cylinder' }, big, null, [1, 2, 1]),
+        node('Picture', [15, 1, 0], { collider: 'none' }, big), node('Empty', [0, 0, 9]), node('Gate', [5, 1, 0], { trigger: 'gate' }),
+        node('Wall', [0, 0.5, 0], { breaks: 5, rubble: 'rubble' }, big), ...[0, 1, 2, 3].map((i) => node('Brick' + i, [i % 2 ? 0.25 : -0.25, i < 2 ? 0.25 : 0.75, 0], i < 2 ? { held: true } : {}, small, 7)),
+      ];
+      const solid = new LevelBodies(world, { nodes }, { things, layer: 'world', firstTag: 100 });
+      solid.follow(props, shards);
+      const post = solid.body('Post'), side = world.ray([12.6, 1, 5], [0, 0, -10]), corner = world.ray([12.6, 1, 5], [0, 0, -4.55]), out = { motions: ['Ground', 'Crate', 'Lift', 'Post', 'Gate'].map((name) => solid.body(name).motion), none: [solid.body('Picture'), solid.body('Empty'), solid.body('Wall')], tag: solid.body(1).tag, post: [post !== null, side !== null, corner !== null], whole: solid.thing('Wall').whole, seen: [nodes[7].object.visible, nodes[8].object.visible] };
+      let visits = 0;
+      for (let i = 0; i < 90; ++i) world.update(1 / 60), props.show(), visits += world.visits.length;
+      out.fell = nodes[1].object.position[1], out.visits = visits > 0;
+      things.hit(solid.thing('Wall').body(3), [0, 0, -60], [0.25, 0.75, 0.25]);
+      for (let i = 0; i < 60; ++i) world.update(1 / 60), things.update(1 / 60), shards.show();
+      out.broken = [solid.thing('Wall').whole, nodes[7].object.visible, nodes[8].object.visible];
+      out.wrong = [await refusal(() => new LevelBodies(world, { nodes }, {})), await refusal(() => new LevelBodies(world, { nodes: [node('Rock', [0, 0, 0], { collider: 'mash' })] })), await refusal(() => new LevelBodies(world, { nodes: [node('Rock', [0, 0, 0], { collider: 'mesh', mass: 2 }, big)] })), await refusal(() => new LevelBodies(world, { nodes: [node('Rock', [0, 0, 0], { mass: 'heavy' }, big)] })), await refusal(() => new LevelBodies(world, { nodes: [node('Glass', [0, 0, 0], { breaks: 3 })] }, { things })), await refusal(() => solid.body('Crat'))];
+      const before = world.bodies.length;
+      solid.remove(), out.left = [before > 5, world.bodies.length];
+      return out;
+    });
+    assert.deepEqual([got.motions, got.none, got.tag], [['still', 'moving', 'driven', 'still', 'still'], [null, null, null], 101]);
+    assert.deepEqual([got.post, got.whole, got.seen], [[true, true, false], true, [true, false]], 'A cylinder of the model is round, as wide as its corners');
+    near(got.fell, 0.5, 0.05), assert.equal(got.visits, true), assert.deepEqual(got.broken, [false, false, true]);
+    for (const [i, part] of ['Wall breaks. Give LevelBodies', 'mash. It can be mesh, hull, box, cylinder or none', 'mesh. What falls needs hull or box', 'takes a number above 0 for mass, not heavy', 'Glass breaks and has no pieces', 'no node Crat'].entries()) assert.ok(got.wrong[i].includes(part), got.wrong[i]);
+    assert.deepEqual(got.left, [true, 0]);
+  });
+
   test('a drawing hands over lines, faces and words', async () => {
     const got = await run(async () => {
       const { world } = await yard(), sheets = [], target = { eye: [0, 2, 5], put: (records, words, channel) => sheets.push([records.length, records.length % 48, words.map((w) => w.text), channel]) };

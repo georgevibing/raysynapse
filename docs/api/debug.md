@@ -363,6 +363,8 @@ Headers: `engine/render/profile.hpp`, `engine/render/profile-panel.hpp`, `engine
 - `DebugDraw& screenBox(glm::vec2 low, glm::vec2 high, const DebugStyle& style = {})`
 - `DebugDraw& screenText(glm::vec2 corner, std::string_view words, const DebugStyle& style = {}, float size = 12)`
 - `DebugDraw& add(const DebugDraw& other)` — Everything another one holds now, such as that of a second thread, for one frame.
+- `void take(std::vector<DebugRecord>& records, std::vector<DebugLabel>& labels) const` — For a part of the program with a memory of its own, such as a second WebAssembly module: what the shown groups hold for the world, as plain lists. put() of another one draws them, with the group and the time of its style.
+- `DebugDraw& put(std::span<const DebugRecord> records, std::span<const DebugLabel> labels, const DebugStyle& style = {})`
 - `std::size_t size() const noexcept`
 - `std::size_t labelCount() const noexcept`
 - `bool empty() const noexcept`

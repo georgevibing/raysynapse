@@ -1084,23 +1084,25 @@ export class World {
 }
 
 /** Something with a life of its own in the module, that ends with its world or before. */
-abstract class Child<Own extends Owned> {
+abstract class Child {
   /** @internal */
   readonly _inside: Inside;
-  #own: Own | null;
+  /** @internal What it is in the module. Only a type, so that the public types need no name for it. */
+  declare readonly _own: Owned;
+  #own: Owned | null;
   /** @internal */
-  constructor(inside: Inside, own: Own) { this._inside = inside, this.#own = own; }
+  constructor(inside: Inside, own: Owned) { this._inside = inside, this.#own = own; }
   /** @internal */
-  _run<T>(call: (own: Own) => T): T {
+  _run<T>(call: (own: this['_own']) => T): T {
     const own = this.#own ?? fail('disposed', 'This was disposed, by itself or with its world');
     return this._inside.run(() => call(own));
   }
   /** @internal */
-  _row(call: (own: Own) => number, count: number): Float64Array { return this._inside.row(this._run(call), count); }
+  _row(call: (own: this['_own']) => number, count: number): Float64Array { return this._inside.row(this._run(call), count); }
   /** @internal */
-  _list<T>(call: (own: Own) => number, columns: number, read: (n: Float64Array) => T): T[] { return this._inside.rows(this._run(call), columns, read); }
+  _list<T>(call: (own: this['_own']) => number, columns: number, read: (n: Float64Array) => T): T[] { return this._inside.rows(this._run(call), columns, read); }
   /** @internal */
-  _draw(to: DebugTarget, options: PictureOptions | undefined, call: (own: Own) => number): void { this._inside.draw(to, options, () => this._run(call)); }
+  _draw(to: DebugTarget, options: PictureOptions | undefined, call: (own: this['_own']) => number): void { this._inside.draw(to, options, () => this._run(call)); }
   /** Take it out of the world. */
   dispose(): void {
     this.#own?.delete();
@@ -1113,7 +1115,9 @@ abstract class Child<Own extends Owned> {
  * Somebody who walks. Say what it wants, and the world moves it in each of its steps. It keeps what it wants until it is
  * told something else. Make it with {@link World.character}.
  */
-export class Character extends Child<NativeWalker> {
+export class Character extends Child {
+  /** @internal */
+  declare readonly _own: NativeWalker;
   #options: Input<CharacterSettings>;
   /** @internal */
   constructor(inside: Inside, own: NativeWalker, options: Input<CharacterSettings>) { super(inside, own), this.#options = options; }
@@ -1177,7 +1181,9 @@ export const axle = (left: Input<Wheel>): [Input<Wheel>, Input<Wheel>] => {
 };
 
 /** A car, truck, motorcycle, tank or trailer. Make it with {@link World.vehicle}. */
-export class Vehicle extends Child<NativeCar> {
+export class Vehicle extends Child {
+  /** @internal */
+  declare readonly _own: NativeCar;
   readonly body: Body;
   #options: Input<VehicleSettings>;
   /** @internal */
@@ -1263,7 +1269,9 @@ export class Thing {
 }
 
 /** All that can break in a world. Make it with {@link World.breakables}. */
-export class Breakables extends Child<NativeFragile> {
+export class Breakables extends Child {
+  /** @internal */
+  declare readonly _own: NativeFragile;
   readonly #things = new Map<number, WeakRef<Thing>>();
   #broke: Broke[] | null = null;
   /** `motion: 'still'` for a wall, `'moving'` for a vase. The mass is that of all pieces together. */
@@ -1316,7 +1324,9 @@ export class Breakables extends Child<NativeFragile> {
 }
 
 /** Water that carries, takes along and slows down. Make it with {@link World.water}. */
-export class Water extends Child<NativePool> {
+export class Water extends Child {
+  /** @internal */
+  declare readonly _own: NativePool;
   /** Of the surface: a tide, a lock, a cellar that fills up. */
   level(height: number): void { this._run((own) => own.level(number(height, 'level'))); }
   flow(velocity: Vec3): void { const by = three(velocity, 'flow'); this._run((own) => own.flow(...by)); }
@@ -1338,7 +1348,9 @@ export class Water extends Child<NativePool> {
  * A character that plays its clips, falls when it must and gets up again. Once a frame, after `world.update`: `place`, `update`,
  * `show`. Play its clips here and not on the copy in the scene. Make it with {@link World.ragdoll}.
  */
-export class Ragdoll extends Child<NativeDoll> {
+export class Ragdoll extends Child {
+  /** @internal */
+  declare readonly _own: NativeDoll;
   readonly #object: Animated;
   readonly #joints: number;
   readonly #morphs: number;

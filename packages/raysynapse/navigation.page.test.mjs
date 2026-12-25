@@ -333,4 +333,20 @@ for (const name of skip ? ['no browser'] : ENGINE_NAVIGATION_BROWSERS.split(',')
     assert.deepEqual(said.near.slice(0, 3), ['complete', null, 0]), assert.ok(Math.abs(said.near[3] - 87) < 0.1);
     assert.match(said.none, /cut off or empty/);
   });
+
+  test('a drawing shows the ground, and the crowd with where it goes', async () => {
+    const got = await run(async () => {
+      const map = await yard(), crowd = map.crowd(), sheets = [], to = { eye: [0, 5, 0], put: (records, words, channel) => sheets.push([channel, records.length, words.length]) };
+      crowd.add({ at: [-8, 0, -5] }).go([-8, 0, 5]);
+      for (let i = 0; i < 30; ++i) map.update(), crowd.update(1 / 60);
+      map.draw(to), map.draw(to, { channel: 'near', eye: [-9, 0, -9], distance: 2 }), crowd.draw(to), map.crowd().draw(to, { channel: 'nobody' });
+      return { sheets, wrong: await refusal(() => map.draw(to, { distanse: 1 })) };
+    });
+    const [all, near, people, nobody] = got.sheets;
+    assert.ok(all[0] === 'navigation' && all[1] > 48 * 20 && all[1] % 48 === 0, String(all));
+    assert.ok(near[0] === 'near' && near[1] < all[1], String(near));
+    assert.ok(people[0] === 'crowd' && people[1] >= 48, String(people));
+    assert.ok(!nobody || nobody[1] === 0);
+    assert.match(got.wrong, /distanse.*distance/);
+  });
 });

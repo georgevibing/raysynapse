@@ -47,6 +47,10 @@ export function check(what) {
       await createMap().then(() => { throw Error("It made a map"); }, error => { if (error.code !== "unsupported") throw error; });
       const {createWorld} = await import("raysynapse/physics");
       await createWorld().then(() => { throw Error("It made a world"); }, error => { if (error.code !== "unsupported") throw error; });
+      const {createGraph} = await import("raysynapse/animation");
+      await createGraph({}, {}).then(() => { throw Error("It made a graph"); }, error => { if (error.name !== "RaySynapseError") throw error; });
+      const {createParticles} = await import("raysynapse/particles");
+      await createParticles(null).then(() => { throw Error("It made particles"); }, error => { if (error.name !== "RaySynapseError") throw error; });
       if (support.ok || !support.title || !support.steps.length) throw Error("No help without WebGPU: " + JSON.stringify(support));
       await createRenderer({canvas: null}).then(() => { throw Error("It made a renderer"); }, error => { if (error.name !== "RaySynapseError") throw error; });`);
     execFileSync(process.execPath, ["server.mjs"], {cwd: folder});
@@ -59,7 +63,7 @@ export function check(what) {
     npm("exec -- tsc -p .", folder);
     npm("exec -- vite build", folder);
     const built = readdirSync(join(folder, "dist/assets"));
-    for (const part of [/^raysynapse-(?!sound|input|save|navigation|physics).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
+    for (const part of [/^raysynapse-(?!sound|input|save|navigation|physics|animation|particles).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
       if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
     return version;
   } finally {

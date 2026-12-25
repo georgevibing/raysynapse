@@ -8,6 +8,7 @@ export const controls = {
   look: { type: 'look', bindings: ['Mouse.drag', 'Pad.rightStick', 'Touch.look'] },
   face: { bindings: ['KeyE', 'Pad.north'] },
   copy: { bindings: ['Space', 'Pad.south'] },
+  throw: { bindings: ['KeyT', 'Pad.rightBumper'] },
   fog: { bindings: ['KeyF', 'Pad.west'] },
   low: { bindings: ['Digit1'] },
   medium: { bindings: ['Digit2'] },

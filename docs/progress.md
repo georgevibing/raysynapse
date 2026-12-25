@@ -2,6 +2,33 @@
 
 [Roadmap](roadmap.md) · [Acceptance tests](qualification.md)
 
+## Bring the rest of C++ to TypeScript
+
+25 December 2026 · the `raysynapse` package · MacBook Air M5, Chromium WebGPU · no Windows run
+
+**Outcome.** The package has the physics module, levels, terrain, fire, the animation graph, particles, trails, decals, debug shapes, the profiler and the memory list. It is the same compiled code, and the options come from the headers. A test names each public option and method that is neither there nor left out with a reason.
+
+| Check | Result |
+|---|---|
+| Physics, animation graph, particles and pathfinding in headless Chromium, without a graphics card | 35 tests pass. They run on every commit |
+| A level, a fire, terrain, a robot with a graph, the profiler, debug shapes and picture layers on the graphics card | 5 tests pass in 18 s. `RAYSYNAPSE_GPU=1` turns them on, and CI has no card for them |
+| The starter's level, made solid | 22 bodies in 5 ms |
+| Terrain and the physics on it | The same heights within 0.01 m |
+| Snow, flames, sparks and a trail in one scene | 0.9 ms of the processor in a frame |
+| The example, played with keys | The robot shoves crates and throws balls, a copy stands behind it, and the camera flies |
+
+| Download with Brotli | alpha.9 | Now |
+|---|---:|---:|
+| A first visit with a box | 556 kB | 662 kB |
+| The module in it | 454 kB | 542 kB |
+| Physics | | 360 kB |
+| Animation graph | | 61 kB |
+| Particles | | 50 kB |
+
+Most of the 88 kB in the module are the profiler, debug shapes, levels, terrain and fire. Building the rare functions of the bridge for size saved 3 kB and was taken back.
+
+**Found on the way.** The published types of the physics named internal ones that the package leaves out, so a strict project could not compile. The check that compiles the example found it. Fields declared only for the compiler hold them now.
+
 ## See inside a running game
 
 25 December 2026 · `render::Profiler`, `render::DebugDraw`, `physics::World::draw`, `Finish::layer`, `render::Console`, `render::Log`, `Pipeline::lost`, `Pipeline::memory`, `./dev measure`, `render::TimeControl`, `render::DebugHistory`, `gpu::captureFrames`, `Effects::lastPass` · MacBook Air M5, native and Chromium with WebGPU; Windows in CI with Direct3D 12 on the processor; Linux in CI, without a picture · [Profiler](profiler.md) · [Shapes](debug-draw.md) · [Picture layers](picture-layers.md) · [Console](console.md) · [Failures](graphics-failures.md) · [Memory](memory.md) · [Slower or not](measure.md) · [Pause and inspect](pause-and-inspect.md) · [Look back](look-back.md) · [RenderDoc and PIX](frame-capture.md) · [Own panels](own-panels.md) · [How it works](engineering/how-it-works.md#the-profiler)

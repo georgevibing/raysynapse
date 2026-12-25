@@ -1,6 +1,7 @@
 // A small game in TypeScript. Change this file first.
 import { checkSupport, createRenderer, RaySynapseError, type SceneObject } from 'raysynapse';
 import { createDevices } from 'raysynapse/input';
+import { createWorld, Props, type Body } from 'raysynapse/physics';
 import { createSounds } from 'raysynapse/sound';
 import { controls, Fly } from './controls';
 
@@ -13,12 +14,20 @@ const say = (title: string, steps: readonly string[] = []): void => {
 async function play(): Promise<void> {
   const renderer = await createRenderer({ canvas, onError: (error) => say('The picture stopped', [error.message, 'Reload the page to play on.']) });
 
+  // What is solid. Crates fall, and the robot shoves them.
+  const world = await createWorld(), props = new Props(world), walker = world.character({ height: 1.6, radius: 0.35 });
+  for (const [x, z] of [[0, 15.5], [0, -15.5], [15.5, 0], [-15.5, 0]] as const) world.add({ box: x ? [1, 9, 32] : [32, 9, 1] }, { position: [x, 4, z], motion: 'still' }); // Nobody falls off the edge.
+
   // The ground and some crates, made here from shapes.
   const ground = renderer.createShape('box', { size: [30, 0.2, 30], material: { base: [0.42, 0.42, 0.4, 1], roughness: 0.9 } });
-  renderer.spawn(ground, { position: [0, -0.1, 0] });
+  props.add(renderer.spawn(ground, { position: [0, -0.1, 0] }), { motion: 'still' });
   const crate = renderer.createShape('box', { size: [1, 1, 1], material: { base: [0.55, 0.36, 0.2, 1], roughness: 0.75 } });
-  for (const [x, z, turn] of [[-3, -2.5, 0.2], [-4.2, -2.2, 0.9], [3.4, -3, 0.5], [2.2, -6, 0]] as const)
-    renderer.spawn(crate, { position: [x, 0.5, z] }).rotation.setAxisAngle([0, 1, 0], turn);
+  for (const [x, y, z, turn] of [[-3, 0.5, -2.5, 0.2], [-4.2, 0.5, -2.2, 0.9], [3.4, 0.5, -3, 0.5], [2.2, 0.5, -6, 0], [2.2, 1.5, -6, 0.1], [2.2, 2.5, -6, 0]] as const) {
+    const one = renderer.spawn(crate, { position: [x, y, z] });
+    one.rotation.setAxisAngle([0, 1, 0], turn);
+    props.add(one, { mass: 25 });
+  }
+  const ball = renderer.createShape('sphere', { radius: 0.15, material: { base: [0.9, 0.3, 0.1, 1], roughness: 0.5 } }), balls: Body[] = [];
   renderer.addLight({ position: [-3.4, 2.6, -1], intensity: [22, 15, 8], range: 9 });
 
   // An animated character from a glTF file.
@@ -61,24 +70,38 @@ async function play(): Promise<void> {
       sounds.play('copy', { at: copies.at(-1)!.position });
       if (copies.length > 8) copies.shift()!.remove();
     }
+    if (player.pressed('throw')) {
+      const { x, y, z } = hero.position, [aside, ahead] = [Math.sin(heading), Math.cos(heading)], thrown = renderer.spawn(ball, { position: [x + aside * 0.6, y + 1.3, z + ahead * 0.6] });
+      cameras.ignore.add(thrown);
+      balls.push(props.add(thrown, { ball: 0.15 }, { mass: 6 }));
+      balls.at(-1)!.push([aside * 70, 12, ahead * 70]);
+      if (balls.length > 12) props.remove(balls.shift()!);
+    }
 
     const flying = fly.active, turn = player.look('look'), way = player.stick('walk'), [right, forward] = way;
     const speed = flying ? 0 : 4 * Math.hypot(right, forward), walking = speed > 0; // A stick can also walk slowly.
+    let step: readonly [number, number, number] = [0, 0, 0];
     if (walking) {
       // Forward is where the camera looks.
       const { yaw } = follow.settings, x = right * Math.cos(yaw) + forward * Math.sin(yaw), z = right * Math.sin(yaw) - forward * Math.cos(yaw);
       const aside = Math.atan2(x, z) - heading;
       heading += Math.atan2(Math.sin(aside), Math.cos(aside)) * Math.min(1, 10 * seconds);
-      hero.position.set(Math.max(-14, Math.min(14, hero.position.x + x * 4 * seconds)), 0, Math.max(-14, Math.min(14, hero.position.z + z * 4 * seconds)));
+      step = [x * 4, 0, z * 4];
       hero.rotation.setAxisAngle([0, 1, 0], heading);
     }
+    walker.move(step);
+    world.update(seconds);
+    props.show();
+    hero.position = walker.position;
+    for (const { type, speed: hard, at } of world.contacts) if (type === 'began' && hard > 2) sounds.play('look', { at, volume: Math.min(1, hard / 12) });
+
     const clip = walking ? 'Walk' : 'Idle';
     if (hero.clip !== clip) hero.play(clip);
 
     if (flying) fly.move(renderer.camera, turn, way, player.axis('rise'), (player.down('hurry') ? 15 : 5) * seconds);
     else {
-      const { x, z } = hero.position;
-      cameras.offer('follow', follow.update([x, 1, z], turn, seconds), { enter: 0.6 });
+      const { x, y, z } = hero.position;
+      cameras.offer('follow', follow.update([x, y + 1, z], turn, seconds), { enter: 0.6 });
       if (player.down('face')) {
         const eye = [x + Math.sin(heading) * 2.4 + 0.5, 1.6, z + Math.cos(heading) * 2.4] as const;
         cameras.offer('face', { ...cameras.look(eye, [x, 1.35, z], { focal: 45, stop: 2 }), walls: true }, { priority: 1, enter: 0.8 });
