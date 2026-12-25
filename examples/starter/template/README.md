@@ -55,8 +55,9 @@ In the browser, open the address `./dev --web` prints and leave the tab open. On
 | Fonts | [fonts](fonts), then the file name in [host/hud.hpp](host/hud.hpp) |
 | Sounds | Put a `.wav`, `.ogg` or `.mp3` in [sounds](sounds) and write `sounds.play("name")` in [main.cpp](main.cpp). See [Play sounds](https://github.com/georgevibing/raysynapse/blob/main/docs/sound.md) |
 | Keys, gamepad buttons and touch | [actions.hpp](actions.hpp) names what the player can do and lists the controls for it. See [input](https://github.com/georgevibing/raysynapse/blob/main/docs/input.md) |
+| Saves and settings | `host::settings()` keeps what the player chose, and `host::saveOptions()` starts a store for saved games. See [Save games and settings](https://github.com/georgevibing/raysynapse/blob/main/docs/saving.md) |
 | Window and loading | [host](host) |
-| Title | `raysynapse.json` |
+| Title | `raysynapse.json`. Saves are found by it. Before you change the title of a game that people play, add `"id"` with the old one |
 
 The build prints the clips it found in each file. If `game.json` asks for a clip the file does not have, for example after an action was renamed in Blender, the build stops, lists the clips the file does have and keeps the game you built last. Export walks in place, without forward movement.
 

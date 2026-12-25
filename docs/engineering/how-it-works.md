@@ -1807,6 +1807,28 @@ Through Steam every gamepad looks like one for Xbox. Steam writes a file that sa
 
 **Without a window.** With no window and no canvas there is no backend. Tests, replays and games with a window library post their own events. The scripted runs of the starter do that, so they cannot hear a real key.
 
+## Save games and settings
+
+Guide: [Save games and settings](../saving.md).
+
+**One function for both ways.** `fields(Fields&, T&)` names each member once. A `Fields` either writes or reads, so nothing can be saved and then forgotten when it is loaded. Templates turn each type into one of eleven kinds of value, and [the code for those](../../engine/save/fields.cpp) is compiled once.
+
+**The bytes describe themselves.** Each value starts with its kind, objects and lists with their length, and names stand once in a table at the end. So a field that is unknown is skipped, one that is missing keeps its start value, and a tool can show a save as JSON without the game. Rows of numbers stay as they are in memory. Reading checks every length first and stops at 200 levels, so damaged bytes give an error and nothing else.
+
+**Parts.** `Parts::put` packs at once, which is the only work on the thread of the game. A part is then cut into blocks of 256 kB in [the LZ4 format](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md), each with an XXH64 fingerprint. A copy of `Parts` shares them. A part with the same fingerprint as before keeps its blocks, so a second save compresses only what changed.
+
+**A turn in place of a lock.** Each save has a number that grows, about the time in milliseconds. The store remembers the one it last saw in a slot and writes only over that one. Another tab, another copy of the game or a cloud service leaves a different number, and the answer is `changed`. A lock would stay when a tab crashes.
+
+**On Windows** [one thread](../../engine/save/files.cpp) writes a new file, asks the disk to keep it, and renames it over the old one after moving that aside. A test ends the program after each of these steps in turn. The next start finds a whole file each time, and finishes an exchange that was interrupted.
+
+**In the browser** [a script](../../engine/save/web.cpp) writes to IndexedDB: the head of each save in one table, so that a list reads nothing else, and the blocks in another. One save is one transaction with strict durability. It goes in pieces of a megabyte, one after the other, so that no frame copies all of it. Everything stored is a list in a fixed order, because the release build shortens names, and the next version would shorten them differently.
+
+**When the page goes away** there is no time for an answer. The store then gives everything to the browser in one go and ends the transaction itself. Safari still cancels it when a tab closes, and a save that waits for another one never begins in any browser. So each waiting save up to 2 MB also goes into `localStorage` as text, which needs no answer. The next start puts it in place if the slot still has the turn that it had then, and drops it otherwise.
+
+**Settings** are JSON in one file or one entry of `localStorage`. Before writing, the text is read again and only the names that this run changed are replaced, so two tabs keep each other's choices. A line that a person broke costs only itself where possible, and the text before is kept beside it on Windows.
+
+**TypeScript.** `raysynapse/save` has the store and the settings in a WebAssembly module. [The script](../../packages/raysynapse/src/values.ts) writes and reads the same bytes itself, which is faster than handing over one member after another, and a test sends every kind of value through C++ and back.
+
 ## Physics
 
 Guides: [Bodies that fall and collide](../physics.md), [A character that walks](../walking.md), [A character that falls](../ragdolls.md) and [Cars, bikes and tanks](../vehicles.md).

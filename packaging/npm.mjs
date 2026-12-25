@@ -41,6 +41,8 @@ export function check(what) {
       await createSounds().then(() => { throw Error("It made a mixer"); }, error => { if (error.code !== "unsupported") throw error; });
       const {createDevices} = await import("raysynapse/input");
       await createDevices({canvas: null}).then(() => { throw Error("It made devices"); }, error => { if (error.code !== "unsupported") throw error; });
+      const {openSaves} = await import("raysynapse/save");
+      await openSaves({game: "a"}).then(() => { throw Error("It opened saves"); }, error => { if (error.code !== "unsupported") throw error; });
       if (support.ok || !support.title || !support.steps.length) throw Error("No help without WebGPU: " + JSON.stringify(support));
       await createRenderer({canvas: null}).then(() => { throw Error("It made a renderer"); }, error => { if (error.name !== "RaySynapseError") throw error; });`);
     execFileSync(process.execPath, ["server.mjs"], {cwd: folder});
@@ -53,7 +55,7 @@ export function check(what) {
     npm("exec -- tsc -p .", folder);
     npm("exec -- vite build", folder);
     const built = readdirSync(join(folder, "dist/assets"));
-    for (const part of [/^raysynapse-(?!sound|input).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
+    for (const part of [/^raysynapse-(?!sound|input|save).*\.wasm$/, /^raysynapse-sound-.*\.wasm$/, /^raysynapse-input-.*\.wasm$/, /^base-.*\.json$/, /^gltf-worker-.*\.js$/, /^draco_decoder-.*\.wasm$/, /^draco_decoder-.*\.js$/, /^usd-.*\.js$/, /^tangents-.*\.wasm$/])
       if (!built.some(file => part.test(file))) throw new Error("Vite left out " + part);
     return version;
   } finally {

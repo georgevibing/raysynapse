@@ -14,8 +14,9 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `inline engine::input::Devices* host::devices = nullptr` — Keyboard, mouse, gamepads and touch.
 - `inline const engine::input::Actions* host::keys = nullptr` — The actions behind Input, for prompts.
 - `enum class host::Saved { values, models, shaders, sounds }` — What ./dev saw saved while the game runs.
-- `bool host::keep(std::string_view name, std::string_view text)` — Small texts that stay on the player's device: their controls, their volume, how far they came. False when the device refuses.
-- `std::string host::kept(std::string_view name)` — Empty when there is none.
+- `engine::save::Settings& host::settings()` — What the player chose, from one start to the next: controls, volume, language.
+- `engine::save::Store::Options host::saveOptions()` — For the saved games of your game: engine::save::Store saves{host::saveOptions()};
+- `engine::save::Picture host::picture(unsigned width = 320, unsigned height = 180)` — What the player sees, small, for a list of saves.
 - `inline void host::settle(Game& game, const Input& input, unsigned width, unsigned height)` — For ./dev shot with "record", after the draw of a picture.
 - `std::unique_ptr<Game> host::createGame(const engine::gpu::Config& config, const std::filesystem::path& content)` — Defined in main.cpp. content holds fonts/ and the imported models/.
 - `inline std::vector<std::byte> host::readFile(const std::filesystem::path& path)`
@@ -87,6 +88,7 @@ Note: Internal serialization helpers (`Description`, `PackStamp`, `serializeStat
 - `virtual Input script(unsigned frame)` — Input for automated runs: --smoke and --tour on Windows, ?smoke=N in the browser.
 - `virtual void choose()` — The active host::preset changed. A game that does not override this keeps the quality it started with.
 - `virtual bool escape()` — Escape or the start button of a gamepad went down.
+- `virtual void leave()` — The player closes the game or turns to another tab, and may never come back.
 - `virtual void reload(Saved saved)` — Used by ./dev while the game runs.
 - `virtual std::vector<float> save() const` — What to keep when a C++ edit restarts the game, and how to take it back.
 - `virtual void restore(std::span<const float> saved)`

@@ -3,6 +3,7 @@
 
 #include <engine/device/pipeline.hpp>
 #include <engine/input/input.hpp>
+#include <engine/save/save.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -61,11 +62,13 @@ enum class Saved {
     sounds,  // A file in sounds/.
 };
 
-// Small texts that stay on the player's device: their controls, their volume, how far they came. Windows keeps
-// them in the player's local app data, a browser in the storage of the page. False when the device refuses.
-// Scripted runs keep nothing and find nothing, so a test never depends on who runs it.
-bool keep(std::string_view name, std::string_view text);
-[[nodiscard]] std::string kept(std::string_view name); // Empty when there is none.
+// What the player chose, from one start to the next: controls, volume, language. Written soon after each change.
+// Scripted runs find nothing and keep nothing, so a test never depends on who runs it. The same holds for saves.
+[[nodiscard]] engine::save::Settings& settings();
+// For the saved games of your game: engine::save::Store saves{host::saveOptions()};
+[[nodiscard]] engine::save::Store::Options saveOptions();
+// What the player sees, small, for a list of saves. Call it at the end of Game::draw. Empty in scripted runs.
+[[nodiscard]] engine::save::Picture picture(unsigned width = 320, unsigned height = 180);
 
 inline Input scripted(unsigned frame);
 
@@ -165,6 +168,9 @@ class Game {
     // cannot close itself. Asked once a press, before the update of that frame. Alt+F4 and the close
     // button always close.
     virtual bool escape() { return false; }
+
+    // The player closes the game or turns to another tab, and may never come back. Save here.
+    virtual void leave() {}
 
     // Used by ./dev while the game runs. A packaged game never calls these.
     // A model, a shader, a sound or game.json was saved.

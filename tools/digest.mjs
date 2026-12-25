@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 export const BUDGETS = Object.freeze({
   indexMaxLines: 120,
   moduleMaxLines: 400,
-  totalMaxLines: 3400, // An agent reads the index and one or two pages, never all.
+  totalMaxLines: 3600, // An agent reads the index and one or two pages, never all.
 });
 
 export const MODULES = Object.freeze([
@@ -150,6 +150,15 @@ export const MODULES = Object.freeze([
     headers: ['engine/input/input.hpp', 'engine/input/controls.hpp', 'engine/input/keys.hpp', 'engine/input/shape.hpp'],
     skipSymbols: new Set(['keys', 'KeyInfo', 'info', 'keyFromScan', 'keyFromCode', 'shape', 'Shape', 'presses', 'shapeAxis', 'pressedAt']),
     note: 'The table of keys with their codes is in `engine/input/keys.hpp`.',
+  },
+  {
+    id: 'save',
+    title: 'Save games and settings',
+    target: 'engine::save',
+    include: '#include <engine/save/save.hpp>',
+    summary: 'Saved games with slots, facts, parts and autosaves, settings that stay, and the functions that say what belongs to a type.',
+    headers: ['engine/save/store.hpp', 'engine/save/settings.hpp', 'engine/save/fields.hpp', 'engine/save/value.hpp'],
+    skipSymbols: new Set(),
   },
   {
     id: 'characters',

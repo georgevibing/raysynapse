@@ -132,6 +132,30 @@ renderer.start((seconds) => {
 
 Your editor knows the actions, so `player.pressed('jmp')` is an error there. The rest is as in C++, under the same names: [sets, steps, prompts and rumble](input.md), [controls that players choose](own-controls.md) and [recordings](input-recordings.md). `Pad::south` there is `'Pad.south'` here. Settings are replaced as a whole: `player.settings = { ...player.settings, invertLookY: true }`.
 
+### Save and keep settings
+
+Saves are one more part of their own. Any plain values go in: numbers, texts, lists, objects, maps, dates and typed arrays.
+
+```ts
+import { openSaves, openSettings, takePicture } from 'raysynapse/save';
+
+const saves = await openSaves({ game: 'Night Harbour', studio: 'Pier Nine', leaving: () => { saves.autosave({ day }); } }); // Never change either name.
+let day = 1;
+
+const { ok, message, parts } = await saves.load('slot-1');
+if (ok) day = parts.get<number>('day') ?? 1;
+else console.log(message);
+
+renderer.render(0); // A canvas forgets its picture after the frame.
+await saves.save('slot-1', { day, bag: ['rope', 'lamp'] }, { title: 'The old pier', picture: takePicture(canvas) });
+
+const settings = await openSettings({ game: 'Night Harbour', studio: 'Pier Nine' });
+sounds.volume(groups.music, settings.get('music', 0.8));
+settings.set('music', 0.5); // Written by itself.
+```
+
+The names and answers are those of C++: [slots, lists, autosaves, versions and what can go wrong](saving.md). Each member of the object is a part, and a part that stays the same is not compressed again. For a large world keep one `saves.parts()` and `put` only the regions that changed. Look at `status` when a save is not `ok`. It is never an exception.
+
 ### Help players without WebGPU
 
 `checkSupport` downloads nothing large and never throws in a browser. Show `support.title` and `support.steps`, which say what the player can do. There is no WebGL version.
@@ -162,7 +186,7 @@ and in your project `npm install ../raysynapse/out/npm/raysynapse-0.1.0-alpha.9-
 
 ## Cost
 
-A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. Sound is 0.2 MB and input 0.1 MB, and nothing for a page that does not import them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
+A first visit downloads about 0.5 MB, compressed: the module, its script and the shaders of the chosen level. The first model brings the importer, 0.1 MB more. Some files need a decoder, which downloads with the first of them: 0.02 MB for USD, 0.06 MB for Draco, 0.12 MB for FBX or OBJ, 0.2 MB for KTX2 pictures and 0.05 MB for an OpenEXR sky. Effects download their shaders when you first use them. Sound is 0.2 MB, input 0.1 MB and saves 0.1 MB, and nothing for a page that does not import them. A browser without WebGPU downloads 32 kB. For comparison, the WebGPU build of three.js is about 0.2 MB.
 
 A frame takes the same processor time as in the C++ player. Moving 1,000 separate objects takes about 4 ms of it on a MacBook Air, drawing included, much like three.js. Models import in a worker, so the picture goes on moving. A large one with many pictures takes a second or more, and one with five pictures of 4096 pixels about three. Without a worker, that import stops the picture for most of that time. This happens when a page imports the package's script from another site, or when its policy forbids workers. [Measurements](progress.md#use-the-renderer-from-typescript).
 

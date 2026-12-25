@@ -53,6 +53,42 @@ So row 4 stays open.
 
 **Not tried.** A laptop, a phone and another make of card.
 
+## Save games and settings
+
+25 December 2026 · `engine::save` · `raysynapse/save` · MacBook Air M5, native and WebAssembly, Chromium and Playwright WebKit, Firefox and Windows in CI · [How it works](engineering/how-it-works.md#save-games-and-settings)
+
+**Outcome.** One function for each type says what belongs to it, and the same function saves and loads. Saves have slots, a list with pictures, autosaves in turn, the copy before each one, and versions. Settings are a readable text beside them. The starter has both, and TypeScript has them under the same names.
+
+| Check | Result |
+|---|---|
+| A write that ends after each single step on the disk | The old save or the new one, never half of one |
+| 60,000 damaged packs and 120 damaged files, with memory checks | An error, or the copy before |
+| A browser page that is reloaded, closed or left while it saves | The last save is there |
+| Leaving while a save of 40 MB is still on its way | The save made on leaving is there at the next start |
+| Two tabs that save in one slot | The second one hears that it `changed` |
+| A storage that is full, closed or lost in between | The game goes on, and the answer says why |
+| All kinds of values of a script through C++ and back | Equal, to the last bit |
+
+**Speed.** Objects with eight fields: a number, two texts, a place, a turn, health, a switch and a count.
+
+| | Native | WebAssembly |
+|---|---:|---:|
+| Pack 10,000 objects, 0.7 MB | 1.1 ms | 1.4 ms |
+| Unpack them | 1.2 ms | 2.1 ms |
+| Pack 100,000 objects, 7.2 MB | 9.3 ms | 14.4 ms |
+| Unpack them | 9.4 ms | 21.2 ms |
+| Ask for one of 60 settings | 0.16 µs | 0.24 µs |
+
+A save of 40 MB in Chromium took 125 ms from the call to the answer, and no `update` took longer than 2.2 ms. In TypeScript 100,000 objects take 54 ms to copy, and then at most 6 ms at a time.
+
+**The picture for the list.** `host::picture()` in the starter game at 1280 × 720 in Chromium shows the frame with its HUD at 320 × 180. It takes 13 to 16 ms, because it waits until the graphics card has drawn the frame. Reading it on the processor took longer.
+
+**Compression.** The blocks are in the LZ4 format. The reference program reads ours and we read its. The 100,000 objects take 2.21 MB, 3% less than with the reference at its normal setting, in 5.4 ms against 4.3, and 2.6 ms against 1.1 to read.
+
+**Download.** With Brotli, 10 kB in a starter game that uses only the settings and 52 kB with saved games too. The TypeScript module has 73 kB. Half of it was there to print numbers, which the browser does now.
+
+**Not tried.** Safari itself, a phone, and the picture of a Direct3D 12 window on a real computer. CI takes the picture of an ordinary window.
+
 ## Text in every script
 
 25 December 2026 · `engine::shaping` · MacBook Air M5, native and WebAssembly, Chromium

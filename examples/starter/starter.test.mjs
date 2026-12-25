@@ -1756,6 +1756,8 @@ test('starter CMake switches transcoder cleanly in both orders, rejects mismatch
     'add_library(engine::sound ALIAS engine_sound)',
     'add_library(engine_input INTERFACE)',
     'add_library(engine::input ALIAS engine_input)',
+    'add_library(engine_save INTERFACE)',
+    'add_library(engine::save ALIAS engine_save)',
     // Every staging function the template calls, so a new one cannot break this stub.
     ...[...new Set(readFileSync(join(template, 'CMakeLists.txt'), 'utf8').match(/\bengine_stage_\w+/g))]
       .map((name) => `function(${name} target)\nendfunction()`),

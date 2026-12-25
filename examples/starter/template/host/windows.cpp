@@ -237,6 +237,7 @@ void play(const Options& options) {
 
     // A tour plays the game's own script in place of the player.
     host::Listener listener(options.tour ? std::nullopt : std::optional(engine::input::Window{.window = window.handle}));
+    host::detail::window = options.tour ? nullptr : window.handle;
     const auto game = start(options, window.handle);
     window.quality = options.quality;
     const auto suggested = host::chooseResolution(game->renderer().localMemoryHeadroom());
@@ -302,6 +303,7 @@ void play(const Options& options) {
         }
         game->draw(w, h);
         live.drawn();
+        host::keepSettings();
         if (options.hdrProbe && (frame % 30 == 0 || frame == options.tour / 3 + 2 || frame == 2 * options.tour / 3 + 2)) {
             const auto state = game->renderer().output();
             std::cout << "hdr-probe frame=" << frame << " hdr=" << state.hdr << " format=" << state.format
@@ -311,6 +313,7 @@ void play(const Options& options) {
         if (options.tour && ++frame == options.tour)
             break;
     }
+    game->leave();
 }
 void writeFileText(const fs::path& file, std::string_view text) {
     if (file.has_parent_path())
